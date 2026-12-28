@@ -9,12 +9,15 @@
 #include <QBuffer>
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QImage>
 #include <QJsonDocument>
 #include <QPixmap>
+#include <QUuid>
 
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -158,6 +161,63 @@ namespace CppProject
 					return i;
 			}
 			return -1;
+		}
+
+		bool IsAssetsReady()
+		{
+			if (!global::_app || global::mc_res == null_)
+				return false;
+			if (global::_app->window_state.QStr() == "load_assets")
+				return false;
+			if (global::_app->bench_settings == null_)
+				return false;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			return mcRes != nullptr && bool(mcRes->ready);
+		}
+
+		void ComputeLookAtAngles(double cx, double cy, double cz, double tx, double ty, double tz, double& outRx, double& outRz)
+		{
+			constexpr double RadToDeg = 180.0 / 3.14159265358979323846;
+			double dx = tx - cx;
+			double dy = ty - cy;
+			double dz = tz - cz;
+			double horiz = std::hypot(dx, dy);
+			outRz = std::atan2(dx, dy) * RadToDeg;
+			outRx = -std::atan2(dz, horiz) * RadToDeg;
+		}
+
+		void CollectChildrenRecursive(obj_timeline* parent, QJsonArray& out)
+		{
+			List* tree = FindList(parent->tree_list);
+			if (!tree)
+				return;
+			for (IntType i = 0; i < tree->vec.size(); i++)
+			{
+				obj_timeline* child = ObjTypeOpt(obj_timeline, tree->vec[i].value.ToInt());
+				if (!child)
+					continue;
+				QJsonObject co;
+				co["id"] = qint64(child->id);
+				co["save_id"] = child->save_id.ToStr().QStr();
+				co["name"] = child->display_name.ToStr().QStr();
+				co["type"] = child->type_name.ToStr().QStr();
+				co["parent_save_id"] = parent->save_id.ToStr().QStr();
+				out.append(co);
+				CollectChildrenRecursive(child, out);
+			}
+		}
+
+		IntType ImportResourceFile(const QString& filePath, IntType resType)
+		{
+			if (filePath.isEmpty() || !QFileInfo::exists(filePath))
+				return null_;
+			IntType resId = new_res(ScopeAny(global::_app->id), StringType(filePath), resType);
+			if (obj_resource* res = ObjTypeOpt(obj_resource, resId))
+			{
+				res->loaded = true;
+				res_load(ScopeAny(resId));
+			}
+			return resId;
 		}
 
 		QJsonObject SerializeTimelineSummary(obj_timeline* tl)
@@ -338,6 +398,8 @@ namespace CppProject
 			health["app"] = "Mine-imator";
 			health["protocol"] = "2025-03-26";
 			health["port"] = int(listenPort);
+			health["assets_ready"] = IsAssetsReady();
+			health["window_state"] = global::_app ? global::_app->window_state.QStr() : QString();
 			SendHttpResponse(socket, 200, "OK", "application/json", QJsonDocument(health).toJson(QJsonDocument::Compact));
 			return;
 		}
@@ -593,7 +655,77 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["save_path"] = MakeProp("string", "Optional PNG file path to also save screenshot on disk");
-			tools.append(MakeToolDef("capture_viewport", "Capture the live Mine-imator viewport/window as a PNG image for visual inspection.", p));
+			tools.append(MakeToolDef("capture_viewport", "Capture the live Mine-imator editor window as a PNG image.", p));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id (defaults to active timeline_camera or first camera)");
+			p["frame"] = MakeProp("number", "Optional timeline frame to render (defaults to current timeline_marker)");
+			p["width"] = MakeProp("integer", "Render width in pixels (default 960)");
+			p["height"] = MakeProp("integer", "Render height in pixels (default 540)");
+			p["renderer"] = MakeProp("string", "Renderer: realistic, standard, or quick (default realistic)");
+			p["samples"] = MakeProp("integer", "Optional temporary sample count override for fast previews (e.g. 8-16)");
+			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
+			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera and return it as a PNG image for fast visual verification.", p));
+		}
+		{
+			QJsonObject p;
+			tools.append(MakeToolDef("get_environment", "Get all environment/sky/lighting/fog/ground/godray/wind settings.", p));
+		}
+		{
+			QJsonObject p;
+			p["sky_time"] = MakeProp("number", "Time of day angle in degrees (e.g. -120 night, -45 sunset, 0 sunrise, 45 morning, 90 noon)");
+			p["sky_rotation"] = MakeProp("number", "Sky horizontal rotation in degrees");
+			p["sunlight_strength"] = MakeProp("number", "Sunlight intensity (0..5)");
+			p["sunlight_angle"] = MakeProp("number", "Sunlight softness angle");
+			p["twilight"] = MakeProp("boolean", "Enable twilight tinting");
+			p["sky_clouds_show"] = MakeProp("boolean", "Show clouds");
+			p["sky_clouds_speed"] = MakeProp("number", "Cloud drift speed");
+			p["ground_show"] = MakeProp("boolean", "Show Minecraft ground plane");
+			p["sky_color"] = MakeProp("string", "Day sky hex color (#RRGGBB)");
+			p["sky_clouds_color"] = MakeProp("string", "Cloud hex color (#RRGGBB)");
+			p["sunlight_color"] = MakeProp("string", "Sunlight hex color (#RRGGBB)");
+			p["ambient_color"] = MakeProp("string", "Ambient light hex color (#RRGGBB)");
+			p["night_sky_color"] = MakeProp("string", "Night sky hex color (#RRGGBB)");
+			p["night_color"] = MakeProp("string", "Night ambient hex color (#RRGGBB)");
+			p["fog_show"] = MakeProp("boolean", "Enable distance fog");
+			p["fog_sky"] = MakeProp("boolean", "Apply fog to sky");
+			p["fog_color_custom"] = MakeProp("boolean", "Use custom fog color");
+			p["fog_color"] = MakeProp("string", "Fog hex color (#RRGGBB)");
+			p["fog_distance"] = MakeProp("number", "Fog start distance");
+			p["fog_size"] = MakeProp("number", "Fog falloff size");
+			p["fog_height"] = MakeProp("number", "Fog height");
+			p["wind"] = MakeProp("boolean", "Enable foliage/cloth wind");
+			p["wind_speed"] = MakeProp("number", "Wind speed");
+			p["wind_strength"] = MakeProp("number", "Wind strength");
+			p["brightness"] = MakeProp("number", "Global environment brightness");
+			p["godray_show"] = MakeProp("boolean", "Enable volumetric godrays");
+			p["godray_strength"] = MakeProp("number", "Godray strength");
+			p["godray_density"] = MakeProp("number", "Godray density");
+			tools.append(MakeToolDef("set_environment", "Configure sky time (day/sunset/night), fog, ground visibility, clouds, ambient/sunlight colors, wind, and godrays.", p));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Camera timeline save_id (or camera_save_id)");
+			p["pos"] = MakeProp("array", "Optional camera position [x, y, z] to set before aiming");
+			p["target"] = MakeProp("array", "Target world position [x, y, z] to look at");
+			p["target_save_id"] = MakeProp("string", "Optional timeline save_id to aim at (uses its world_pos)");
+			p["target_offset"] = MakeProp("array", "Optional [dx, dy, dz] offset added to target_save_id world_pos (e.g. [0, 0, 18] for character head)");
+			p["frame"] = MakeProp("number", "Optional frame to keyframe the camera position and rotation");
+			p["transition"] = MakeProp("string", "Optional easing transition (e.g. easeinoutcubic)");
+			tools.append(MakeToolDef("camera_look_at", "Aim a camera cleanly at a world coordinate [x,y,z] or another timeline's world_pos without manual angle math.", p));
+		}
+		{
+			QJsonObject p;
+			p["path"] = MakeProp("string", "Absolute file path to import (.png, .schem, .schematic, .mimodel, .ogg, .mp3, .wav, .ttf, .zip)");
+			p["type"] = MakeProp("string", "Resource type: skin, texture, schematic, model, sound, font, pack");
+			tools.append(MakeToolDef("import_asset", "Import an external asset (skin, texture, schematic, model, audio, font, resource pack) into the project.", p, {"path", "type"}));
+		}
+		tools.append(MakeToolDef("list_resources", "List all imported resources (skins, textures, schematics, models, sounds, packs) in the project.", QJsonObject()));
+		{
+			QJsonObject p;
+			p["action"] = MakeProp("string", "History action: undo or redo");
+			tools.append(MakeToolDef("history_action", "Undo or redo the last scene action in Mine-imator.", p, {"action"}));
 		}
 		{
 			QJsonObject p;
@@ -626,6 +758,11 @@ namespace CppProject
 		QJsonObject args = params["arguments"].toObject();
 
 		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "list_enums") return ToolListEnums();
+		if (!IsAssetsReady())
+			return MakeTextResult("Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
+		if (name == "get_environment") return ToolGetEnvironment();
+		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();
 		if (name == "get_timeline") return ToolGetTimeline(args);
 		if (name == "create_object") return ToolCreateObject(args);
@@ -636,6 +773,7 @@ namespace CppProject
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
+		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "set_playback") return ToolSetPlayback(args);
@@ -645,7 +783,11 @@ namespace CppProject
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "project_action") return ToolProjectAction(args);
+		if (name == "import_asset") return ToolImportAsset(args);
+		if (name == "list_resources") return ToolListResources();
+		if (name == "history_action") return ToolHistoryAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
+		if (name == "render_camera_frame") return ToolRenderCameraFrame(args);
 		if (name == "export_video") return ToolExportVideo(args);
 		if (name == "list_enums") return ToolListEnums();
 
@@ -664,6 +806,7 @@ namespace CppProject
 			resources.append(r);
 		};
 		addRes("mineimator://state", "App State", "Live Mine-imator project, playback, and render state");
+		addRes("mineimator://environment", "Environment & Sky", "Live sky time, lighting, fog, clouds, ground, and godray settings");
 		addRes("mineimator://scene", "Scene Graph", "Live hierarchy of all timelines in the current project");
 		addRes("mineimator://enums", "Valid Enums", "All valid e_value, e_tl_type, e_cam_fx, and e_modifier names");
 		QJsonObject res;
@@ -677,6 +820,8 @@ namespace CppProject
 		QJsonObject toolRes;
 		if (uri == "mineimator://state")
 			toolRes = ToolGetAppState();
+		else if (uri == "mineimator://environment")
+			toolRes = ToolGetEnvironment();
 		else if (uri == "mineimator://scene")
 			toolRes = ToolListTimelines();
 		else if (uri == "mineimator://enums")
@@ -701,8 +846,12 @@ namespace CppProject
 	QJsonObject McpServer::ToolGetAppState()
 	{
 		QJsonObject o;
+		o["assets_ready"] = IsAssetsReady();
+		o["world_axes"] = "+X right, +Y forward, +Z up";
 		o["project_name"] = global::_app->project_name.ToStr().QStr();
 		o["project_folder"] = global::_app->project_folder.QStr();
+		o["project_video_width"] = global::_app->project_video_width.ToInt();
+		o["project_video_height"] = global::_app->project_video_height.ToInt();
 		o["timeline_marker"] = global::_app->timeline_marker.ToReal();
 		o["timeline_length"] = global::_app->timeline_length.ToReal();
 		o["project_tempo"] = global::_app->project_tempo.ToReal();
@@ -712,6 +861,11 @@ namespace CppProject
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
 		o["project_render_smoke_simulation"] = bool(global::_app->project_render_smoke_simulation);
 		o["window_state"] = global::_app->window_state.QStr();
+		if (global::_app->timeline_camera != null_)
+		{
+			if (obj_timeline* cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt()))
+				o["active_camera_save_id"] = cam->save_id.ToStr().QStr();
+		}
 		if (global::_app->window_state.QStr() == "export_movie")
 		{
 			o["export_filename"] = global::_app->export_filename.QStr();
@@ -719,9 +873,105 @@ namespace CppProject
 			double durSec = (global::_app->exportmovie_marker_end.ToReal() - global::_app->exportmovie_marker_start.ToReal()) / std::max(1.0, global::_app->project_tempo.ToReal());
 			o["export_total_frames"] = std::ceil(durSec * global::_app->exportmovie_framespersecond.ToReal());
 		}
+		QJsonArray selIds;
 		if (List* tls = FindList(global::_app->project_timeline_list))
+		{
 			o["timeline_count"] = qint64(tls->vec.size());
+			for (IntType i = 0; i < tls->vec.size(); i++)
+			{
+				if (obj_timeline* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt()))
+					if (bool(tl->selected))
+						selIds.append(tl->save_id.ToStr().QStr());
+			}
+		}
+		o["selected_save_ids"] = selIds;
 		return MakeJsonResult(o);
+	}
+
+	QJsonObject McpServer::ToolGetEnvironment()
+	{
+		QJsonObject o;
+		auto* a = global::_app;
+		o["sky_time"] = a->env_sky_time.ToReal();
+		o["sky_rotation"] = a->env_sky_rotation.ToReal();
+		o["sunlight_strength"] = a->env_sunlight_strength.ToReal();
+		o["sunlight_volume_strength"] = a->env_sunlight_volume_strength.ToReal();
+		o["sunlight_specular_strength"] = a->env_sunlight_specular_strength.ToReal();
+		o["sunlight_angle"] = a->env_sunlight_angle.ToReal();
+		o["twilight"] = bool(a->env_twilight);
+		o["sky_clouds_show"] = bool(a->env_sky_clouds_show);
+		o["sky_clouds_speed"] = a->env_sky_clouds_speed.ToReal();
+		o["ground_show"] = bool(a->env_ground_show);
+		o["ground_name"] = a->env_ground_name.ToStr().QStr();
+		o["biome"] = a->env_biome.ToStr().QStr();
+		o["sky_color"] = ColorToHex(a->env_sky_color.ToInt());
+		o["sky_clouds_color"] = ColorToHex(a->env_sky_clouds_color.ToInt());
+		o["sunlight_color"] = ColorToHex(a->env_sunlight_color.ToInt());
+		o["ambient_color"] = ColorToHex(a->env_ambient_color.ToInt());
+		o["night_sky_color"] = ColorToHex(a->env_night_sky_color.ToInt());
+		o["night_sky_clouds_color"] = ColorToHex(a->env_night_sky_clouds_color.ToInt());
+		o["night_sky_stars_color"] = ColorToHex(a->env_night_sky_stars_color.ToInt());
+		o["night_color"] = ColorToHex(a->env_night_color.ToInt());
+		o["fog_show"] = bool(a->env_fog_show);
+		o["fog_sky"] = bool(a->env_fog_sky);
+		o["fog_color_custom"] = bool(a->env_fog_color_custom);
+		o["fog_color"] = ColorToHex(a->env_fog_color.ToInt());
+		o["fog_custom_object_color"] = bool(a->env_fog_custom_object_color);
+		o["fog_object_color"] = ColorToHex(a->env_fog_object_color.ToInt());
+		o["fog_distance"] = a->env_fog_distance.ToReal();
+		o["fog_size"] = a->env_fog_size.ToReal();
+		o["fog_height"] = a->env_fog_height.ToReal();
+		o["wind"] = bool(a->env_wind);
+		o["wind_speed"] = a->env_wind_speed.ToReal();
+		o["wind_strength"] = a->env_wind_strength.ToReal();
+		o["brightness"] = a->env_brightness.ToReal();
+		o["godray_show"] = bool(a->env_godray_show);
+		o["godray_strength"] = a->env_godray_strength.ToReal();
+		o["godray_density"] = a->env_godray_density.ToReal();
+		return MakeJsonResult(o);
+	}
+
+	QJsonObject McpServer::ToolSetEnvironment(const QJsonObject& args)
+	{
+		auto* a = global::_app;
+		if (args.contains("sky_time")) a->env_sky_time = args["sky_time"].toDouble();
+		if (args.contains("sky_rotation")) a->env_sky_rotation = args["sky_rotation"].toDouble();
+		if (args.contains("sunlight_strength")) a->env_sunlight_strength = args["sunlight_strength"].toDouble();
+		if (args.contains("sunlight_volume_strength")) a->env_sunlight_volume_strength = args["sunlight_volume_strength"].toDouble();
+		if (args.contains("sunlight_specular_strength")) a->env_sunlight_specular_strength = args["sunlight_specular_strength"].toDouble();
+		if (args.contains("sunlight_angle")) a->env_sunlight_angle = args["sunlight_angle"].toDouble();
+		if (args.contains("twilight")) a->env_twilight = BoolType(args["twilight"].toBool());
+		if (args.contains("sky_clouds_show")) a->env_sky_clouds_show = BoolType(args["sky_clouds_show"].toBool());
+		if (args.contains("sky_clouds_speed")) a->env_sky_clouds_speed = args["sky_clouds_speed"].toDouble();
+		if (args.contains("ground_show")) a->env_ground_show = BoolType(args["ground_show"].toBool());
+		if (args.contains("sky_color")) a->env_sky_color = ParseColorValue(args["sky_color"], a->env_sky_color.ToInt());
+		if (args.contains("sky_clouds_color")) a->env_sky_clouds_color = ParseColorValue(args["sky_clouds_color"], a->env_sky_clouds_color.ToInt());
+		if (args.contains("sunlight_color")) a->env_sunlight_color = ParseColorValue(args["sunlight_color"], a->env_sunlight_color.ToInt());
+		if (args.contains("ambient_color")) a->env_ambient_color = ParseColorValue(args["ambient_color"], a->env_ambient_color.ToInt());
+		if (args.contains("night_sky_color")) a->env_night_sky_color = ParseColorValue(args["night_sky_color"], a->env_night_sky_color.ToInt());
+		if (args.contains("night_sky_clouds_color")) a->env_night_sky_clouds_color = ParseColorValue(args["night_sky_clouds_color"], a->env_night_sky_clouds_color.ToInt());
+		if (args.contains("night_sky_stars_color")) a->env_night_sky_stars_color = ParseColorValue(args["night_sky_stars_color"], a->env_night_sky_stars_color.ToInt());
+		if (args.contains("night_color")) a->env_night_color = ParseColorValue(args["night_color"], a->env_night_color.ToInt());
+		if (args.contains("fog_show")) a->env_fog_show = BoolType(args["fog_show"].toBool());
+		if (args.contains("fog_sky")) a->env_fog_sky = BoolType(args["fog_sky"].toBool());
+		if (args.contains("fog_color_custom")) a->env_fog_color_custom = BoolType(args["fog_color_custom"].toBool());
+		if (args.contains("fog_color")) a->env_fog_color = ParseColorValue(args["fog_color"], a->env_fog_color.ToInt());
+		if (args.contains("fog_custom_object_color")) a->env_fog_custom_object_color = BoolType(args["fog_custom_object_color"].toBool());
+		if (args.contains("fog_object_color")) a->env_fog_object_color = ParseColorValue(args["fog_object_color"], a->env_fog_object_color.ToInt());
+		if (args.contains("fog_distance")) a->env_fog_distance = args["fog_distance"].toDouble();
+		if (args.contains("fog_size")) a->env_fog_size = args["fog_size"].toDouble();
+		if (args.contains("fog_height")) a->env_fog_height = args["fog_height"].toDouble();
+		if (args.contains("wind")) a->env_wind = BoolType(args["wind"].toBool());
+		if (args.contains("wind_speed")) a->env_wind_speed = args["wind_speed"].toDouble();
+		if (args.contains("wind_strength")) a->env_wind_strength = args["wind_strength"].toDouble();
+		if (args.contains("brightness")) a->env_brightness = args["brightness"].toDouble();
+		if (args.contains("godray_show")) a->env_godray_show = BoolType(args["godray_show"].toBool());
+		if (args.contains("godray_strength")) a->env_godray_strength = args["godray_strength"].toDouble();
+		if (args.contains("godray_density")) a->env_godray_density = args["godray_density"].toDouble();
+
+		env_sky_update();
+		env_sky_update_sun(ScopeAny(global::_app->id));
+		return ToolGetEnvironment();
 	}
 
 	QJsonObject McpServer::ToolListTimelines()
@@ -806,6 +1056,14 @@ namespace CppProject
 			sm["baked"] = bool(tl->smoke_sim_baked);
 			o["smoke_simulation_settings"] = sm;
 		}
+		if (tl->type == e_tl_type_TEXT && e_value_TEXT < tl->value.Arr().Size())
+			o["text"] = tl->value.Value(e_value_TEXT).ToStr().QStr();
+
+		QJsonArray childrenArr;
+		CollectChildrenRecursive(tl, childrenArr);
+		if (!childrenArr.isEmpty())
+			o["children"] = childrenArr;
+
 		return MakeJsonResult(o);
 	}
 
@@ -859,6 +1117,12 @@ namespace CppProject
 
 			VarType oldTab = global::_app->bench_tab;
 			VarType oldPlaceNew = global::_app->setting_place_new;
+			if (typeStr == "block" && args.contains("block_name") && args["block_name"].isString())
+				bench->block_name = StringType(args["block_name"].toString());
+			if ((typeStr == "character" || typeStr == "char") && args.contains("character_model") && args["character_model"].isString())
+				bench->model_name = StringType(args["character_model"].toString());
+			if (typeStr == "text" && args.contains("text") && args["text"].isString())
+				bench->text = StringType(args["text"].toString());
 			global::_app->bench_tab = benchTab;
 			global::_app->setting_place_new = false;
 			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE);
@@ -888,18 +1152,55 @@ namespace CppProject
 			if (pref != null_)
 				tl_set_parent(ScopeAny(created->id), pref);
 		}
+		if (args.contains("text") && args["text"].isString() && created->type == e_tl_type_TEXT)
+		{
+			QJsonObject vargs;
+			vargs["save_id"] = created->save_id.ToStr().QStr();
+			QJsonObject v;
+			v["text"] = args["text"].toString();
+			vargs["values"] = v;
+			ToolSetTimelineValues(vargs);
+		}
+		if (args.contains("skin_path") && args["skin_path"].isString())
+		{
+			IntType resId = ImportResourceFile(args["skin_path"].toString(), e_res_type_SKIN);
+			if (resId != null_ && created->temp != null_)
+				if (obj_template* tmp = ObjTypeOpt(obj_template, created->temp.ToInt()))
+					tmp->model_tex = resId;
+		}
+		if (args.contains("texture_path") && args["texture_path"].isString())
+		{
+			IntType resId = ImportResourceFile(args["texture_path"].toString(), e_res_type_TEXTURE);
+			if (resId != null_ && created->temp != null_)
+				if (obj_template* tmp = ObjTypeOpt(obj_template, created->temp.ToInt()))
+					tmp->shape_tex = resId;
+		}
 		if (args.contains("values") && args["values"].isObject())
 		{
 			QJsonObject vargs;
 			vargs["save_id"] = created->save_id.ToStr().QStr();
 			vargs["values"] = args["values"].toObject();
+			if (args.contains("look_at"))
+				vargs["look_at"] = args["look_at"];
 			ToolSetTimelineValues(vargs);
+		}
+		else if (args.contains("look_at") && args["look_at"].isArray())
+		{
+			QJsonObject la;
+			la["save_id"] = created->save_id.ToStr().QStr();
+			la["target"] = args["look_at"];
+			ToolCameraLookAt(la);
 		}
 		tl_update_list(ScopeAny(global::_app->id));
 		tl_update_matrix(ScopeAny(created->id));
 		project_update_counts();
 
-		return MakeJsonResult(SerializeTimelineSummary(created));
+		QJsonObject summary = SerializeTimelineSummary(created);
+		QJsonArray childrenArr;
+		CollectChildrenRecursive(created, childrenArr);
+		if (!childrenArr.isEmpty())
+			summary["children"] = childrenArr;
+		return MakeJsonResult(summary);
 	}
 
 	QJsonObject McpServer::ToolDeleteTimeline(const QJsonObject& args)
@@ -1010,6 +1311,22 @@ namespace CppProject
 		QJsonArray applied;
 		QJsonArray unknown;
 
+		if (args.contains("text") && args["text"].isString() && !valuesObj.contains("text"))
+			valuesObj["text"] = args["text"].toString();
+
+		// Optional look_at: [x, y, z] auto-computes rot_x & rot_z
+		if (args.contains("look_at") && args["look_at"].isArray() && args["look_at"].toArray().size() >= 3)
+		{
+			QJsonArray tgt = args["look_at"].toArray();
+			double cx = valuesObj.contains("pos_x") ? valuesObj["pos_x"].toDouble() : tl->value.Value(e_value_POS_X).ToReal();
+			double cy = valuesObj.contains("pos_y") ? valuesObj["pos_y"].toDouble() : tl->value.Value(e_value_POS_Y).ToReal();
+			double cz = valuesObj.contains("pos_z") ? valuesObj["pos_z"].toDouble() : tl->value.Value(e_value_POS_Z).ToReal();
+			double rx = 0.0, rz = 0.0;
+			ComputeLookAtAngles(cx, cy, cz, tgt[0].toDouble(), tgt[1].toDouble(), tgt[2].toDouble(), rx, rz);
+			valuesObj["rot_x"] = rx;
+			valuesObj["rot_z"] = rz;
+		}
+
 		tl_value_set_start(ScopeAny(global::_app->id), null_, false);
 		for (auto it = valuesObj.begin(); it != valuesObj.end(); ++it)
 		{
@@ -1036,6 +1353,97 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	QJsonObject McpServer::ToolCameraLookAt(const QJsonObject& args)
+	{
+		obj_timeline* cam = FindTimelineByArg(args, "save_id", "name");
+		if (!cam)
+			cam = FindTimelineByArg(args, "camera_save_id", "camera_name");
+		if (!cam && global::_app->timeline_camera != null_)
+			cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt());
+		if (!cam)
+			return MakeTextResult("Camera timeline not found.", true);
+
+		double cx = cam->value.Value(e_value_POS_X).ToReal();
+		double cy = cam->value.Value(e_value_POS_Y).ToReal();
+		double cz = cam->value.Value(e_value_POS_Z).ToReal();
+		QJsonObject vals;
+		if (args.contains("pos") && args["pos"].isArray() && args["pos"].toArray().size() >= 3)
+		{
+			QJsonArray p = args["pos"].toArray();
+			cx = p[0].toDouble();
+			cy = p[1].toDouble();
+			cz = p[2].toDouble();
+			vals["pos_x"] = cx;
+			vals["pos_y"] = cy;
+			vals["pos_z"] = cz;
+		}
+
+		double tx = 0.0, ty = 0.0, tz = 0.0;
+		bool hasTarget = false;
+		if (args.contains("target") && args["target"].isArray() && args["target"].toArray().size() >= 3)
+		{
+			QJsonArray t = args["target"].toArray();
+			tx = t[0].toDouble();
+			ty = t[1].toDouble();
+			tz = t[2].toDouble();
+			hasTarget = true;
+		}
+		else if (args.contains("target_save_id") && args["target_save_id"].isString())
+		{
+			VarType found = save_id_find(StringType(args["target_save_id"].toString()));
+			if (found != null_)
+			{
+				if (obj_timeline* tgt = ObjTypeOpt(obj_timeline, found.ToInt()))
+				{
+					tl_update_matrix(ScopeAny(tgt->id));
+					tx = tgt->world_pos.Value(X_).ToReal();
+					ty = tgt->world_pos.Value(Y_).ToReal();
+					tz = tgt->world_pos.Value(Z_).ToReal();
+					hasTarget = true;
+				}
+			}
+		}
+		if (!hasTarget)
+			return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
+
+		if (args.contains("target_offset") && args["target_offset"].isArray() && args["target_offset"].toArray().size() >= 3)
+		{
+			QJsonArray off = args["target_offset"].toArray();
+			tx += off[0].toDouble();
+			ty += off[1].toDouble();
+			tz += off[2].toDouble();
+		}
+
+		double rx = 0.0, rz = 0.0;
+		ComputeLookAtAngles(cx, cy, cz, tx, ty, tz, rx, rz);
+		vals["rot_x"] = rx;
+		vals["rot_y"] = 0.0;
+		vals["rot_z"] = rz;
+		if (args.contains("transition") && args["transition"].isString())
+			vals["transition"] = args["transition"].toString();
+
+		QJsonObject callArgs;
+		callArgs["save_id"] = cam->save_id.ToStr().QStr();
+		callArgs["values"] = vals;
+		if (args.contains("frame") && args["frame"].isDouble())
+		{
+			callArgs["frame"] = args["frame"].toDouble();
+			ToolAddKeyframe(callArgs);
+		}
+		else
+		{
+			ToolSetTimelineValues(callArgs);
+		}
+
+		QJsonObject out;
+		out["save_id"] = cam->save_id.ToStr().QStr();
+		out["pos"] = QJsonArray{cx, cy, cz};
+		out["target"] = QJsonArray{tx, ty, tz};
+		out["rot_x"] = rx;
+		out["rot_z"] = rz;
+		return MakeJsonResult(out);
+	}
+
 	QJsonObject McpServer::ToolAddKeyframe(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
@@ -1045,16 +1453,21 @@ namespace CppProject
 		IntType kfId = tl_keyframe_add(ScopeAny(tl->id), frame);
 		tl_update_length();
 
-		if (args.contains("values") && args["values"].isObject())
-		{
-			QJsonObject vargs = args;
-			vargs["frame"] = frame;
-			ToolSetTimelineValues(vargs);
-		}
 		QJsonObject out;
 		out["keyframe_id"] = qint64(kfId);
 		out["frame"] = frame;
 		out["save_id"] = tl->save_id.ToStr().QStr();
+
+		if ((args.contains("values") && args["values"].isObject()) || args.contains("look_at") || args.contains("text"))
+		{
+			QJsonObject vargs = args;
+			vargs["frame"] = frame;
+			QJsonObject vres = ToolSetTimelineValues(vargs);
+			QString vtxt = vres["content"].toArray()[0].toObject()["text"].toString();
+			QJsonObject vobj = QJsonDocument::fromJson(vtxt.toUtf8()).object();
+			if (vobj.contains("applied")) out["applied"] = vobj["applied"];
+			if (vobj.contains("unknown")) out["unknown"] = vobj["unknown"];
+		}
 		return MakeJsonResult(out);
 	}
 
@@ -1380,6 +1793,66 @@ namespace CppProject
 		if (err.ToInt() < 0)
 			return MakeTextResult(QString("movie_start failed with error code %1").arg(err.ToInt()), true);
 
+		if (includeAudio)
+		{
+			withAll (obj_resource, global::_app->id)
+			{
+				if ((self->type == e_res_type_SOUND || self->is_video) && self->ready && self->sound_index != null_)
+				{
+					global::_app->exportmovie_current_sound = self->sound_index;
+					self->sound_file_id = movie_audio_file_add(temp_file);
+					if (self->sound_file_id < IntType(0))
+					{
+						movie_done();
+						return MakeTextResult(QString("movie_audio_file_add failed with error code %1").arg(self->sound_file_id.ToInt()), true);
+					}
+				}
+			}
+			withAll (obj_timeline, global::_app->id)
+			{
+				if (self->hide > 0)
+					continue;
+				self->modifier_shake_step = IntType(0);
+				global::_app->exportmovie_current_timeline = self->id;
+				if (self->type == e_tl_type_SURFACE && self->temp != null_)
+				{
+					VarType mediares, firstframe;
+					withOne (Object, self->temp, self->id)
+						mediares = temp_get_shape_texobj(self, static_cast<obj_timeline*>(Obj(self.otherId))->value_inherit.Value(e_value_TEXTURE_OBJ));
+					firstframe = ds_list_size(self->keyframe_list) > IntType(0) ? VarType(static_cast<obj_keyframe*>(Obj(DsList(self->keyframe_list).Value(IntType(0))))->position) : VarType(0.0);
+					if (mediares != null_ && Obj(mediares)->subAssetId == ID_obj_resource && idBool(mediares, is_video) && idBool(mediares, ready) && idInt(mediares, sound_index) != null_)
+						movie_audio_plane_add(self->id, idInt(mediares, sound_index), firstframe, idReal(mediares, video_duration));
+				}
+				if (self->type != e_tl_type_AUDIO_TRACK)
+					continue;
+				for (IntType k = IntType(0); k < ds_list_size(self->keyframe_list); k++)
+				{
+					withOne (obj_keyframe, DsList(self->keyframe_list).Value(k), global::_app->id)
+					{
+						if (self->value.Value(e_value_SOUND_OBJ) != null_ && idBool(self->value.Value(e_value_SOUND_OBJ), ready) &&
+							self->value.Value(e_value_SOUND_VOLUME) > IntType(0) && self->value.Value(e_value_SOUND_PITCH) > IntType(0) &&
+							tl_keyframe_length(self->id) > IntType(0) &&
+							self->position < global::_app->exportmovie_marker_end &&
+							self->position + tl_keyframe_length(self->id) >= global::_app->exportmovie_marker_start)
+						{
+							VarType ret = movie_audio_sound_add(
+								idVar(self->value.Value(e_value_SOUND_OBJ), sound_file_id),
+								max({ IntType(0), self->position - global::_app->exportmovie_marker_start }) / global::_app->project_tempo,
+								self->value.Value(e_value_SOUND_VOLUME),
+								self->value.Value(e_value_SOUND_PITCH),
+								self->value.Value(e_value_SOUND_START) + max({ IntType(0), global::_app->exportmovie_marker_start - self->position }) / global::_app->project_tempo,
+								self->value.Value(e_value_SOUND_END));
+							if (ret < IntType(0))
+							{
+								movie_done();
+								return MakeTextResult(QString("movie_audio_sound_add failed with error code %1").arg(ret.ToInt()), true);
+							}
+						}
+					}
+				}
+			}
+		}
+
 		global::render_background = true;
 		global::render_hidden = false;
 		global::render_watermark = watermark;
@@ -1402,6 +1875,213 @@ namespace CppProject
 		out["end_frame"] = endFrame;
 		out["total_frames"] = std::ceil(durSec * fps);
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolImportAsset(const QJsonObject& args)
+	{
+		QString path = args["path"].toString().trimmed();
+		QString typeStr = args["type"].toString().trimmed().toLower();
+		if (path.isEmpty() || !QFileInfo::exists(path))
+			return MakeTextResult("Asset file does not exist: " + path, true);
+
+		IntType resType = -1;
+		if (typeStr == "skin") resType = e_res_type_SKIN;
+		else if (typeStr == "texture") resType = e_res_type_TEXTURE;
+		else if (typeStr == "schematic" || typeStr == "scenery") resType = e_res_type_SCHEMATIC;
+		else if (typeStr == "model") resType = e_res_type_MODEL;
+		else if (typeStr == "sound" || typeStr == "audio") resType = e_res_type_SOUND;
+		else if (typeStr == "font") resType = e_res_type_FONT;
+		else if (typeStr == "pack") resType = e_res_type_PACK;
+		else if (typeStr == "item_sheet") resType = e_res_type_ITEM_SHEET;
+		else if (typeStr == "block_sheet") resType = e_res_type_BLOCK_SHEET;
+		else if (typeStr == "particle_sheet") resType = e_res_type_PARTICLE_SHEET;
+		else
+			return MakeTextResult("Unknown resource type: " + typeStr, true);
+
+		IntType resId = ImportResourceFile(path, resType);
+		obj_resource* res = ObjTypeOpt(obj_resource, resId);
+		if (!res)
+			return MakeTextResult("Failed to import resource: " + path, true);
+
+		QJsonObject out;
+		out["id"] = qint64(res->id);
+		out["save_id"] = res->save_id.ToStr().QStr();
+		out["type"] = typeStr;
+		out["filename"] = res->filename.ToStr().QStr();
+		out["display_name"] = res->display_name.ToStr().QStr();
+		out["ready"] = bool(res->ready);
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolListResources()
+	{
+		QJsonArray arr;
+		withAll (obj_resource, global::_app->id)
+		{
+			QJsonObject o;
+			o["id"] = qint64(self->id);
+			o["save_id"] = self->save_id.ToStr().QStr();
+			o["type_id"] = qint64(self->type.ToInt());
+			o["filename"] = self->filename.ToStr().QStr();
+			o["display_name"] = self->display_name.ToStr().QStr();
+			o["ready"] = bool(self->ready);
+			arr.append(o);
+		}
+		QJsonObject out;
+		out["count"] = arr.size();
+		out["resources"] = arr;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolHistoryAction(const QJsonObject& args)
+	{
+		QString act = args["action"].toString().trimmed().toLower();
+		if (act == "undo")
+		{
+			action_toolbar_undo(ScopeAny(global::_app->id));
+			QJsonObject out;
+			out["action"] = "undo";
+			out["ok"] = true;
+			return MakeJsonResult(out);
+		}
+		if (act == "redo")
+		{
+			action_toolbar_redo(ScopeAny(global::_app->id));
+			QJsonObject out;
+			out["action"] = "redo";
+			out["ok"] = true;
+			return MakeJsonResult(out);
+		}
+		return MakeTextResult("Unknown history action (use undo or redo): " + act, true);
+	}
+
+	QJsonObject McpServer::ToolRenderCameraFrame(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
+			return MakeTextResult("Cannot render camera frame while an export is in progress.", true);
+
+		obj_timeline* cam = FindTimelineByArg(args, "camera_save_id", "camera_name");
+		if (!cam && global::_app->timeline_camera != null_)
+			cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt());
+		if (!cam)
+		{
+			if (List* tls = FindList(global::_app->project_timeline_list))
+			{
+				for (IntType i = 0; i < tls->vec.size(); i++)
+				{
+					obj_timeline* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt());
+					if (tl && tl->type == e_tl_type_CAMERA) { cam = tl; break; }
+				}
+			}
+		}
+		if (!cam)
+			return MakeTextResult("No camera found in scene. Create a camera first.", true);
+
+		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : 960;
+		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : 540;
+		width = std::clamp<IntType>(width, 64, 3840);
+		height = std::clamp<IntType>(height, 64, 2160);
+
+		IntType renderer = e_renderer_REALISTIC;
+		if (args.contains("renderer") && args["renderer"].isString())
+		{
+			QString r = args["renderer"].toString().toLower();
+			if (r == "standard") renderer = e_renderer_STANDARD;
+			else if (r == "quick" || r == "low") renderer = e_renderer_QUICK;
+			else renderer = e_renderer_REALISTIC;
+		}
+
+		VarType prevMarker = global::_app->timeline_marker;
+		VarType prevSamples = global::_app->project_render_samples;
+		VarType prevCam = global::_app->timeline_camera;
+
+		if (args.contains("frame") && args["frame"].isDouble())
+			global::_app->timeline_marker = RealType(args["frame"].toDouble());
+		if (args.contains("samples") && args["samples"].isDouble())
+			global::_app->project_render_samples = std::max(1.0, args["samples"].toDouble());
+
+		global::_app->timeline_camera = cam->id;
+		app_update_animate(ScopeAny(global::_app->id));
+
+		global::renderer_current = renderer;
+		global::render_lights = (renderer != e_renderer_QUICK || global::_app->setting_quick_mode_shading > 0);
+		global::render_effects = true;
+		global::render_background = true;
+		global::render_hidden = false;
+		global::render_watermark = false;
+		global::render_active = StringType("image");
+		global::render_samples = -IntType(1);
+		global::render_samples_done = false;
+
+		VarType surf = null_;
+		IntType maxSteps = (renderer == e_renderer_REALISTIC) ? std::max<IntType>(1, global::_app->project_render_samples.ToInt()) : 1;
+		for (IntType s = 0; s < maxSteps; s++)
+		{
+			render_start(ScopeAny(global::_app->id), surf, cam->id, global::render_active, RealType(width), RealType(height));
+			if (renderer == e_renderer_REALISTIC || renderer == e_renderer_STANDARD)
+				render_high(ScopeAny(global::_app->id));
+			else
+			{
+				render_low(ScopeAny(global::_app->id));
+				global::render_samples_done = true;
+			}
+			surf = render_done();
+			if (renderer == e_renderer_STANDARD || global::render_samples_done || global::render_samples >= maxSteps)
+				break;
+		}
+
+		global::render_active = null_;
+		global::render_samples = -IntType(1);
+
+		QString savePath = args["save_path"].toString().trimmed();
+		bool tempFile = savePath.isEmpty();
+		if (tempFile)
+			savePath = QDir::temp().filePath("mi_mcp_frame_" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png");
+		else
+			QDir().mkpath(QFileInfo(savePath).absolutePath());
+
+		surface_save_lib(surf, StringType(savePath), false);
+		render_free(ScopeAny(global::_app->id));
+		if (surf != null_)
+			surface_free(surf.ToInt());
+
+		global::_app->timeline_marker = prevMarker;
+		global::_app->project_render_samples = prevSamples;
+		global::_app->timeline_camera = prevCam;
+
+		QFile f(savePath);
+		if (!f.open(QIODevice::ReadOnly))
+			return MakeTextResult("Failed to read rendered frame PNG: " + savePath, true);
+		QByteArray pngBytes = f.readAll();
+		f.close();
+		if (tempFile)
+			QFile::remove(savePath);
+
+		QJsonObject imgItem;
+		imgItem["type"] = "image";
+		imgItem["mimeType"] = "image/png";
+		imgItem["data"] = QString::fromLatin1(pngBytes.toBase64());
+
+		QJsonObject meta;
+		meta["camera_save_id"] = cam->save_id.ToStr().QStr();
+		meta["frame"] = args.contains("frame") ? args["frame"].toDouble() : prevMarker.ToReal();
+		meta["width"] = qint64(width);
+		meta["height"] = qint64(height);
+		meta["bytes"] = pngBytes.size();
+		if (!tempFile)
+			meta["saved_path"] = savePath;
+
+		QJsonObject txtItem;
+		txtItem["type"] = "text";
+		txtItem["text"] = QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact));
+
+		QJsonArray content;
+		content.append(txtItem);
+		content.append(imgItem);
+		QJsonObject res;
+		res["content"] = content;
+		res["isError"] = false;
+		return res;
 	}
 
 	QJsonObject McpServer::ToolListEnums()

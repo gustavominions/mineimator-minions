@@ -42,6 +42,8 @@ namespace CppProject
 
 		// Tool executors
 		QJsonObject ToolGetAppState();
+		QJsonObject ToolGetEnvironment();
+		QJsonObject ToolSetEnvironment(const QJsonObject& args);
 		QJsonObject ToolListTimelines();
 		QJsonObject ToolGetTimeline(const QJsonObject& args);
 		QJsonObject ToolCreateObject(const QJsonObject& args);
@@ -52,6 +54,7 @@ namespace CppProject
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
+		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetPlayback(const QJsonObject& args);
@@ -61,7 +64,11 @@ namespace CppProject
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
+		QJsonObject ToolImportAsset(const QJsonObject& args);
+		QJsonObject ToolListResources();
+		QJsonObject ToolHistoryAction(const QJsonObject& args);
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);
+		QJsonObject ToolRenderCameraFrame(const QJsonObject& args);
 		QJsonObject ToolExportVideo(const QJsonObject& args);
 		QJsonObject ToolListEnums();
 

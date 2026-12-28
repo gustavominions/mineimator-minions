@@ -16,6 +16,7 @@ function tl_modifier_value_range(modifiertype)
 		case e_modifier.LIMIT_SCALE: return [ e_value.LIMIT_SCALE_MIN_ENABLED_X, e_value.LIMIT_SCALE_MAX_Z ]
 		case e_modifier.FRAMESKIP: return [ e_value.MODIFIER_FRAMESKIP, e_value.MODIFIER_FRAMESKIP_VALUE ]
 		case e_modifier.SHAKE: return [ e_value.MODIFIER_SHAKE, e_value.MODIFIER_SHAKE_KEYFRAME_INFLUENCE ]
+		case e_modifier.AUDIO_REACTIVE: return [ e_value.MODIFIER_AUDIO_REACTIVE, e_value.MODIFIER_AUDIO_STRENGTH ]
 		case e_modifier.FOG_NOISE: return [ e_value.FOG_NOISE_STRENGTH, e_value.FOG_NOISE_POWER ]
 		case e_modifier.FOG_COLOR_RAMP: return [ e_value.FOG_COLOR_RAMP_ENABLED, e_value.FOG_COLOR_RAMP_DIRECTION_Z ]
 		case e_modifier.FOG_EMISSIVE: return [ e_value.FOG_EMISSIVE_COLOR, e_value.FOG_EMISSIVE_SOFTNESS ]
@@ -81,6 +82,7 @@ function tl_modifier_supported(target, modifiertype)
 		case e_modifier.LOOK_AT:
 		case e_modifier.FRAMESKIP:
 		case e_modifier.SHAKE:
+		case e_modifier.AUDIO_REACTIVE:
 			return target.value_type[e_value_type.TRANSFORM]
 		case e_modifier.FOG_NOISE:
 		case e_modifier.FOG_COLOR_RAMP:

@@ -9,7 +9,7 @@ function tab_frame_editor_modifier()
 		tab_control_menu()
 		draw_button_menu("frame_editor/modifier_add_effects", e_menu.LIST, dx, dy, dw, 24, null, "+", action_tl_modifier_add)
 		tab_next()
-		tab_frame_editor_modifier_tree(e_modifier.FRAMESKIP, e_modifier.SHAKE)
+		tab_frame_editor_modifier_tree(e_modifier.FRAMESKIP, e_modifier.AUDIO_REACTIVE)
 		return 0
 	}
 
@@ -19,7 +19,7 @@ function tab_frame_editor_modifier()
 		return 0
 	}
 
-	if (tl_edit.modifier_type != e_modifier.FRAMESKIP && tl_edit.modifier_type != e_modifier.SHAKE)
+	if (tl_edit.modifier_type != e_modifier.FRAMESKIP && tl_edit.modifier_type != e_modifier.SHAKE && tl_edit.modifier_type != e_modifier.AUDIO_REACTIVE)
 		return 0
 
 	if (tl_edit.modifier_type = e_modifier.FRAMESKIP)
@@ -101,6 +101,43 @@ function tab_frame_editor_modifier()
 		if (frame_inline_target = null)
 			tab_collapse_end()
 	}
+	}
+	if (tl_edit.modifier_type = e_modifier.AUDIO_REACTIVE)
+	{
+		tab_control_switch()
+		draw_switch(frame_inline_target != null ? "frame_editor/enabled" : "frame_editor/modifier/audio_reactive", dx, dy, tl_edit.value[e_value.MODIFIER_AUDIO_REACTIVE], action_tl_frame_modifier_audio_reactive)
+		tab_next()
+		if (tl_edit.value[e_value.MODIFIER_AUDIO_REACTIVE])
+		{
+			var src = tl_edit.value[e_value.MODIFIER_AUDIO_SOURCE];
+			var srcname = (src != null && instance_exists(src)) ? src.display_name : text_get("list/none");
+			tab_control_menu()
+			draw_button_menu("frame_editor/modifier/audio_source", e_menu.LIST, dx, dy, dw, 24, src, srcname, action_tl_frame_modifier_audio_source)
+			tab_next()
+			
+			tab_control_menu()
+			draw_button_menu("frame_editor/modifier/audio_mode", e_menu.LIST, dx, dy, dw, 24, tl_edit.value[e_value.MODIFIER_AUDIO_MODE], text_get("frame_editor/modifier/audio_mode/" + tl_edit.value[e_value.MODIFIER_AUDIO_MODE]), action_tl_frame_modifier_audio_mode)
+			tab_next()
+			
+			tab_control_menu()
+			draw_button_menu("frame_editor/modifier/audio_response_mode", e_menu.LIST, dx, dy, dw, 24, tl_edit.value[e_value.MODIFIER_AUDIO_RESPONSE_MODE], text_get("frame_editor/modifier/audio_response_mode/" + tl_edit.value[e_value.MODIFIER_AUDIO_RESPONSE_MODE]), action_tl_frame_modifier_audio_response_mode)
+			tab_next()
+			
+			if (tl_edit.value[e_value.MODIFIER_AUDIO_MODE] = "frequency")
+			{
+				tab_control_dragger()
+				draw_dragger("frame_editor/modifier/audio_freq_min", dx, dy, dragger_width, tl_edit.value[e_value.MODIFIER_AUDIO_FREQ_MIN], 5, 20, 20000, 60, 1, tab.modifier.tbx_modifier_audio_freq_min, action_tl_frame_modifier_audio_freq_min)
+				tab_next()
+				
+				tab_control_dragger()
+				draw_dragger("frame_editor/modifier/audio_freq_max", dx, dy, dragger_width, tl_edit.value[e_value.MODIFIER_AUDIO_FREQ_MAX], 5, 20, 20000, 250, 1, tab.modifier.tbx_modifier_audio_freq_max, action_tl_frame_modifier_audio_freq_max)
+				tab_next()
+			}
+			
+			tab_control_dragger()
+			draw_dragger("frame_editor/modifier/audio_strength", dx, dy, dragger_width, tl_edit.value[e_value.MODIFIER_AUDIO_STRENGTH], 0.05, 0, 10, 1, 0.01, tab.modifier.tbx_modifier_audio_strength, action_tl_frame_modifier_audio_strength)
+			tab_next()
+		}
 	}
 }
 

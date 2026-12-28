@@ -400,6 +400,21 @@ function tl_update_matrix(usepaths = false, updateik = true, updatepose = false)
 					}
 				}
 				
+				// Vexel Audio-Reactive modifier
+				if (value[e_value.MODIFIER_AUDIO_REACTIVE] && value[e_value.MODIFIER_AUDIO_STRENGTH] != 0)
+				{
+					var audiosrc = value[e_value.MODIFIER_AUDIO_SOURCE];
+					if (audio_reactive_source_valid(audiosrc))
+					{
+						var audiomode = (value[e_value.MODIFIER_AUDIO_MODE] = "frequency" ? 1 : 0);
+						var raw_amp = audio_reactive_timeline_sample(audiosrc, app.timeline_marker, audiomode, value[e_value.MODIFIER_AUDIO_FREQ_MIN], value[e_value.MODIFIER_AUDIO_FREQ_MAX]);
+						var resp = audio_reactive_response_sample(raw_amp, value[e_value.MODIFIER_AUDIO_RESPONSE_MODE], app.timeline_marker * 0.25, value[e_value.MODIFIER_AUDIO_STRENGTH]);
+						var s_boost = max(0.01, 1 + resp * 0.5);
+						var audiomat = matrix_create(vec3(0, 0, resp * 4), vec3(0), vec3(s_boost, s_boost, s_boost));
+						matrix = matrix_multiply(audiomat, matrix)
+					}
+				}
+				
 				var copyrotation = false;
 				var rot_target = value[e_value.ROT_TARGET];
 				var copyrot_enabled = false;

@@ -34,26 +34,22 @@ function tab_timeline_list(listx, listy, listw, listh, tlx, tly, tlw, tlh, bary,
 	draw_divide_vertical(content_x + listw, tly - barh, content_height - headerh)
 	draw_divide(content_x, bary, listw)
 	
-	// Filter (advanced mode only)
-	if (setting_advanced_mode)
+	// Timeline filters are available in both editor modes
+	if (draw_button_icon("timeline/filter", listx + 8, bary + 4, 24, 24,
+		setting_timeline_hide_nonanimated || setting_timeline_hide_ghosts ||
+		!array_equals(timeline_hide_color_tag, array_create(array_length(timeline_hide_color_tag), false)),
+		icons.FILTER, null, false, "tooltip/tl/filter"))
 	{
-		if (draw_button_icon("timeline/filter", listx + 8, bary + 4, 24, 24,
-			setting_timeline_hide_nonanimated || setting_timeline_hide_ghosts ||
-			!array_equals(timeline_hide_color_tag, array_create(array_length(timeline_hide_color_tag), false)),
-			icons.FILTER, null, false, "tooltip/tl/filter"))
-		{
-			menu_settings_set(listx + 8, bary + 4, "timeline/filter", 24)
-			settings_menu_script = tl_filter_draw
-			settings_menu_above = true
-		}
-	
-		if (settings_menu_name = "timeline/filter" && settings_menu_ani_type != "hide")
-			current_microani.active.value = true
+		menu_settings_set(listx + 8, bary + 4, "timeline/filter", 24)
+		settings_menu_script = tl_filter_draw
+		settings_menu_above = true
 	}
+	if (settings_menu_name = "timeline/filter" && settings_menu_ani_type != "hide")
+		current_microani.active.value = true
 	
 	// Draw search bar
-	searchx = (setting_advanced_mode ? listx + (24 + 16) : listx + 8) 
-	searchwid = (setting_advanced_mode ? listw - (24 + 24) : listw - 16) 
+	searchx = listx + 40
+	searchwid = listw - 48
 	timeline.tbx_search.text = timeline_search
 	draw_textfield("timeline/search", searchx, bary + 4, searchwid, 24, timeline.tbx_search, action_tl_search, text_get("list/search"), "none")
 	
@@ -104,13 +100,23 @@ function tab_timeline_list(listx, listy, listw, listh, tlx, tly, tlw, tlh, bary,
 			{
 				// Hide
 				if (draw_button_icon("timeline/hide" + string(tl), xx, itemy + buttonpad, buttonsize, buttonsize, tl.hide, tl.hide ? icons.HIDDEN_SMALL : icons.VISIBLE_SMALL, null, false, tl.hide ? "tooltip/tl/show" : "tooltip/tl/hide"))
-					action_tl_hide(tl)
+				{
+					if (tl.selected)
+						action_tl_hide_select(!tl.hide)
+					else
+						action_tl_hide(tl)
+				}
 			}
 			else
 			{
 				// Mute
 				if (draw_button_icon("timeline/hide" + string(tl), xx, itemy + buttonpad, buttonsize, buttonsize, tl.hide, tl.hide ? icons.MUTE_SMALL : icons.VOLUME_SMALL, null, false, tl.hide ? "tooltip/tl/unmute" : "tooltip/tl/mute"))
-					action_tl_hide(tl)
+				{
+					if (tl.selected)
+						action_tl_hide_select(!tl.hide)
+					else
+						action_tl_hide(tl)
+				}
 			}
 			
 			buttonhover = buttonhover || app_mouse_box(xx, itemy + buttonpad, buttonsize, buttonsize, "place")
@@ -123,22 +129,32 @@ function tab_timeline_list(listx, listy, listw, listh, tlx, tly, tlw, tlh, bary,
 		if (itemhover || tl.lock)
 		{
 			if (draw_button_icon("timeline/lock" + string(tl), xx, itemy + buttonpad, buttonsize, buttonsize, tl.lock, tl.lock ? icons.LOCK_SMALL : icons.UNLOCK_SMALL, null, false, (tl.lock ? "tooltip/tl/unlock" : "tooltip/tl/lock")))
-				action_tl_lock(tl)
+			{
+				if (tl.selected)
+					action_tl_lock_select(!tl.lock)
+				else
+					action_tl_lock(tl)
+			}
 			
 			buttonhover = buttonhover || app_mouse_box(xx, itemy + buttonpad, buttonsize, buttonsize, "place")
 		}
 		
 		itemmaxw += buttonsize + buttonpad
 		
-		// Ghost toggle (Advanced mode only)
-		if (!setting_timeline_hide_ghosts && setting_advanced_mode)
+		// Ghost toggle (available in both editor modes, matching Vexel 1.3.9)
+		if (!setting_timeline_hide_ghosts)
 		{
 			xx -= (buttonsize + 4) * (itemhover || tl.ghost)
 			
 			if (itemhover || tl.ghost)
 			{
 				if (draw_button_icon("timeline/ghosttl" + string(tl), xx, itemy + buttonpad, buttonsize, buttonsize, tl.ghost, icons.GHOST_SMALL, null, false, (tl.ghost ? "tooltip/tl/unghost" : "tooltip/tl/ghost")))
-					action_tl_ghost(tl)
+				{
+					if (tl.selected)
+						action_tl_ghost_select(!tl.ghost)
+					else
+						action_tl_ghost(tl)
+				}
 				
 				buttonhover = buttonhover || app_mouse_box(xx, itemy + buttonpad, buttonsize, buttonsize, "place")
 			}

@@ -2,8 +2,11 @@ function tl_filter_draw()
 {
 	draw_set_font(font_label)
 	
-	var switchwid, colorwid, px;
-	switchwid = max(text_max_width("timeline/hide_nonanimated"), text_max_width("timeline/hide_ghosts")) + 64
+	var switchwid, colorwid, px, shownonanimated;
+	shownonanimated = setting_advanced_mode || setting_timeline_hide_nonanimated
+	switchwid = text_max_width("timeline/hide_ghosts") + 64
+	if (shownonanimated)
+		switchwid = max(switchwid, text_max_width("timeline/hide_nonanimated") + 64)
 	colorwid = max(text_max_width("timeline/filter_tags"), (24 * 9) - 4)
 	
 	// Color tags
@@ -39,10 +42,12 @@ function tl_filter_draw()
 	}
 	tab_next()
 
-	// Hide non-animated timelines
-	tab_control_switch()
-	draw_switch("timeline/hide_nonanimated", dx, dy, setting_timeline_hide_nonanimated, action_setting_timeline_hide_nonanimated, "timeline/hide_nonanimated_tip")
-	tab_next()
+	if (shownonanimated)
+	{
+		tab_control_switch()
+		draw_switch("timeline/hide_nonanimated", dx, dy, setting_timeline_hide_nonanimated, action_setting_timeline_hide_nonanimated, "timeline/hide_nonanimated_tip")
+		tab_next()
+	}
 	
 	// Hide ghosts
 	tab_control_switch()

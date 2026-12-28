@@ -56,7 +56,7 @@ function list_init(name)
 			var isconstraint = (name = "frame_editor/modifier_add_constraints");
 			var isfog = (name = "frame_editor/modifier_add_fog");
 			var firsttype = (isconstraint ? e_modifier.PATH : (isfog ? e_modifier.FOG_NOISE : e_modifier.FRAMESKIP));
-			var lasttype = (isconstraint ? e_modifier.LIMIT_SCALE : (isfog ? e_modifier.FOG_TOP_CUTOFF : e_modifier.SHAKE));
+			var lasttype = (isconstraint ? e_modifier.LIMIT_SCALE : (isfog ? e_modifier.FOG_TOP_CUTOFF : e_modifier.AUDIO_REACTIVE));
 			for (var modifiertype = firsttype; modifiertype <= lasttype; modifiertype++)
 			{
 				if (!setting_advanced_mode && isconstraint && tl_modifier_is_advanced(modifiertype))
@@ -343,6 +343,7 @@ function list_init(name)
 		}
 		
 		// Terrain
+		case "bench/scenery":
 		case "library/scenery":
 		{
 			// None
@@ -892,6 +893,7 @@ function list_init(name)
 		// Path objects
 		case "frame_editor/path":
 		case "frame_editor/fog_density_path":
+		case "frame_editor/volume_path":
 		{
 			menu_add_item(null, text_get("list/none"))
 			
@@ -922,6 +924,67 @@ function list_init(name)
 			menu_add_item(e_fog_interpolation.LINEAR, text_get("frame_editor/fog_interpolation/linear"))
 			menu_add_item(e_fog_interpolation.SMOOTH, text_get("frame_editor/fog_interpolation/smooth"))
 			menu_add_item(e_fog_interpolation.INSTANT, text_get("frame_editor/fog_interpolation/instant"))
+			break
+		}
+
+		// Vexel volume shape and shading options
+		case "bench/volume_shape":
+		case "frame_editor/volume/shape":
+		{
+			for (var i = 0; i < 6; i++)
+				menu_add_item(i, text_get("frame_editor/volume/shape/" + string(i)))
+			break
+		}
+
+		case "frame_editor/volume/scale_mode":
+		{
+			menu_add_item(e_fog_scale_mode.BOUNDS, text_get("frame_editor/fog_scale_mode/bounds"))
+			menu_add_item(e_fog_scale_mode.TEXTURE, text_get("frame_editor/fog_scale_mode/texture"))
+			break
+		}
+
+		case "frame_editor/volume/gradient/direction":
+		{
+			for (var i = 0; i < 7; i++)
+				menu_add_item(i, text_get("frame_editor/volume/gradient/direction/" + string(i)))
+			break
+		}
+
+		case "frame_editor/volume/gradient/interpolation":
+		{
+			for (var i = 0; i < 3; i++)
+				menu_add_item(i, text_get("frame_editor/volume/gradient/interpolation/" + string(i)))
+			break
+		}
+
+		case "frame_editor/volume/phase_model":
+		{
+			menu_add_item(e_fog_phase_model.POWER_LOBE, text_get("frame_editor/fog_phase_model/power_lobe"))
+			menu_add_item(e_fog_phase_model.DUAL_HG, text_get("frame_editor/fog_phase_model/dual_hg"))
+			break
+		}
+
+		// Vexel audio-reactive modifier lists
+		case "frame_editor/modifier/audio_source":
+		{
+			menu_add_item(null, text_get("list/none"))
+			with (obj_timeline)
+				if (type = e_tl_type.AUDIO_TRACK)
+					menu_add_item(id, display_name)
+			break
+		}
+
+		case "frame_editor/modifier/audio_mode":
+		{
+			menu_add_item("overall", text_get("frame_editor/modifier/audio_overall"))
+			menu_add_item("frequency", text_get("frame_editor/modifier/audio_frequency"))
+			break
+		}
+
+		case "frame_editor/modifier/audio_response_mode":
+		{
+			menu_add_item("pulse", text_get("frame_editor/modifier/audio_pulse"))
+			menu_add_item("sway", text_get("frame_editor/modifier/audio_sway"))
 			break
 		}
 		
@@ -1309,6 +1372,23 @@ function list_init(name)
 		
 		// Camera lens dirt texture
 		case "frame_editor/camera_effect/lens_dirt/texture":
+		{
+			menu_add_item(null, text_get("list/default", text_get("list/none")))
+			
+			// Import from file
+			menu_add_item(e_option.BROWSE, text_get("list/browse"), null, icons.FOLDER, action_tl_frame_cam_fx_lens_dirt_tex_browse)
+			
+			for (var i = 0; i < ds_list_size(res_list.display_list); i++)
+			{
+				var res = res_list.display_list[|i];
+				if (res.texture)
+					menu_add_item(res, res.display_name, res.texture)
+			}
+			
+			break
+		}
+		
+		// Light gobo texture (Vexel 1.3.9 also lists camera timelines)
 		case "frame_editor/light/gobo/texture":
 		{
 			menu_add_item(null, text_get("list/default", text_get("list/none")))
@@ -1323,6 +1403,23 @@ function list_init(name)
 					menu_add_item(res, res.display_name, res.texture)
 			}
 			
+			with (obj_timeline)
+				if (type = e_tl_type.CAMERA)
+					menu_add_item(id, display_name)
+			
+			break
+		}
+		
+		// Vexel video file list (texture resources act as video entries until e_res_type.VIDEO is added)
+		case "frame_editor/video/file":
+		{
+			menu_add_item(null, text_get("list/none"))
+			for (var i = 0; i < ds_list_size(res_list.display_list); i++)
+			{
+				var res = res_list.display_list[|i];
+				if (res.type = e_res_type.TEXTURE)
+					menu_add_item(res, res.display_name)
+			}
 			break
 		}
 		
@@ -1382,6 +1479,14 @@ function list_init(name)
 			break
 		}
 		
+		// Vexel update channel
+		case "settings/update_channel":
+		{
+			menu_add_item("release", text_get("settings/update_channel/release"))
+			menu_add_item("beta", text_get("settings/update_channel/beta"))
+			break
+		}
+		
 		// Raytrace resolution
 		case "render/indirect/resolution":
 		case "render/reflections/resolution":
@@ -1393,20 +1498,29 @@ function list_init(name)
 			break
 		}
 
-		// Shadow map detail
+		// Shadow map detail (expanded to Vexel 1.3.9 range 128..12288)
 		case "render/shadows/sun_buffer_size":
 		case "render/shadows/spot_buffer_size":
 		case "render/shadows/point_buffer_size":
 		{
+			menu_add_item(128, text_get("render/shadows/buffer_size_128") + " (128x128)")
 			menu_add_item(256, text_get("render/shadows/buffer_size_256") + " (256x256)")
+			menu_add_item(384, text_get("render/shadows/buffer_size_384") + " (384x384)")
 			menu_add_item(512, text_get("render/shadows/buffer_size_512") + " (512x512)")
+			menu_add_item(768, text_get("render/shadows/buffer_size_768") + " (768x768)")
 			menu_add_item(1024, text_get("render/shadows/buffer_size_1024") + " (1024x1024)")
+			menu_add_item(1536, text_get("render/shadows/buffer_size_1536") + " (1536x1536)")
 			menu_add_item(2048, text_get("render/shadows/buffer_size_2048") + " (2048x2048)")
+			menu_add_item(3072, text_get("render/shadows/buffer_size_3072") + " (3072x3072)")
 			menu_add_item(4096, text_get("render/shadows/buffer_size_4096") + " (4096x4096)")
 			
-			// 8192 is too big, creates a 24576*16384 atlas for shadow depth (also buggy anyways?)
+			// Point light shadow atlas stays capped at 4096 (matches Vexel 1.3.9)
 			if (name != "render/shadows/point_buffer_size")
+			{
+				menu_add_item(6144, text_get("render/shadows/buffer_size_6144") + " (6144x6144)")
 				menu_add_item(8192, text_get("render/shadows/buffer_size_8192") + " (8192x8192)")
+				menu_add_item(12288, text_get("render/shadows/buffer_size_12288") + " (12288x12288)")
+			}
 			
 			break
 		}
@@ -1508,6 +1622,45 @@ function list_init(name)
 			menu_add_item(30, "30")
 			menu_add_item(60, "60")
 			menu_add_item(0, text_get("export_movie/frame_rate/custom"))
+			break
+		}
+		
+		// Vexel video quality preset list
+		case "export_movie/video_quality":
+		{
+			menu_add_item(0, text_get("export_movie/video_quality/custom"))
+			break
+		}
+		
+		// Vexel render preset selector (format 38 presets + custom *.mirender files)
+		case "project/render_settings":
+		{
+			menu_add_item("", text_get("project/render_settings/custom"))
+			menu_add_item("Ultra Performance (Very low)", text_get("project/render_settings/ultra_performance"))
+			menu_add_item("Performance (Low)", text_get("project/render_settings/performance"))
+			menu_add_item("Balanced (Medium)", text_get("project/render_settings/balanced"))
+			menu_add_item("Quality (High)", text_get("project/render_settings/quality"))
+			
+			var renderdir = user_directory_get() + "Render/";
+			if (!directory_exists_lib(renderdir))
+				renderdir = data_directory + "Render/"
+			
+			var renderfiles = file_find(renderdir, ".mirender");
+			for (var i = 0; i < array_length(renderfiles); i++)
+			{
+				var fn = filename_name(renderfiles[i]);
+				if (fn = "Ultra Performance (Very low).mirender" ||
+					fn = "Performance (Low).mirender" ||
+					fn = "Balanced (Medium).mirender" ||
+					fn = "Quality (High).mirender" ||
+					fn = "Developer's Choice.mirender")
+					continue
+				
+				var presetname = filename_new_ext(fn, "");
+				menu_add_item(presetname, presetname)
+			}
+			
+			menu_add_item("Developer's Choice", text_get("project/render_settings/developers_choice"))
 			break
 		}
 		
@@ -1666,11 +1819,15 @@ function list_init(name)
 			break
 		}
 		
-		// Alpha mode
+		// Alpha mode (Vexel 1.3.9 includes Default for timeline and clouds)
 		case "render/alpha_mode":
+		case "background/sky/clouds/alpha_mode":
+		case "environment/sky/clouds/alpha_mode":
 		case "timeline_editor/alpha_mode":
 		{
-			if (name = "timeline_editor/alpha_mode")
+			if (name = "timeline_editor/alpha_mode" ||
+				name = "background/sky/clouds/alpha_mode" ||
+				name = "environment/sky/clouds/alpha_mode")
 				menu_add_item(e_alpha_mode.DEFAULT, text_get("render/alpha_mode/default"))
 			
 			menu_add_item(e_alpha_mode.HASHED, text_get("render/alpha_mode/hashed"))
@@ -1688,9 +1845,20 @@ function list_init(name)
 		
 		// Tone mapper
 		case "render/tonemapper":
+		case "frame_editor/camera/tonemapper":
 		{
 			for (var i = 0; i < array_length(render_tonemapper_names); i++)
 				menu_add_item(i, text_get("render/tonemapper/" + render_tonemapper_names[i]))
+			
+			break
+		}
+		
+		// Vexel camera outline & bloom blend modes
+		case "frame_editor/camera/outline/blend_mode":
+		case "frame_editor/camera/bloom/blend_mode":
+		{
+			for (var i = 0; i < ds_list_size(blend_mode_list); i++)
+				menu_add_item(blend_mode_list[|i], text_get("timeline_editor/blend_mode/" + blend_mode_list[|i]))
 			
 			break
 		}

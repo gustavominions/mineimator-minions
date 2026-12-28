@@ -7,7 +7,9 @@
 #include "Asset/Video.hpp"
 #include "AppHandler.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <unordered_map>
 
 namespace CppProject
@@ -193,6 +195,69 @@ namespace CppProject
 			return sound->IsReady();
 		
 		return false;
+	}
+
+	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)
+	{
+		Sound* sound = FindSound(index);
+		if (!sound || !sound->IsReady() || sound->pcm.isEmpty())
+			return 0.0;
+
+		constexpr int sampleRate = 44100;
+		constexpr int channels = 2;
+		const int totalFrames = sound->pcm.size() / (int(sizeof(int16_t)) * channels);
+		if (totalFrames <= 0)
+			return 0.0;
+
+		int centerFrame = int(std::round(timeSec * sampleRate));
+		if (centerFrame < 0 || centerFrame >= totalFrames)
+			return 0.0;
+
+		const int windowSize = 512;
+		int startFrame = std::max(0, centerFrame - windowSize / 2);
+		int endFrame = std::min(totalFrames, startFrame + windowSize);
+		int count = endFrame - startFrame;
+		if (count <= 0)
+			return 0.0;
+
+		const int16_t* samples = reinterpret_cast<const int16_t*>(sound->pcm.constData());
+		if (mode == 0)
+		{
+			// Overall RMS amplitude in [0, 1]
+			double sumSq = 0.0;
+			for (int i = startFrame; i < endFrame; i++)
+			{
+				double mono = (double(samples[i * channels]) + double(samples[i * channels + 1])) * (0.5 / 32768.0);
+				sumSq += mono * mono;
+			}
+			return std::clamp(std::sqrt(sumSq / double(count)) * 1.41421356, 0.0, 1.0);
+		}
+		else
+		{
+			// Frequency band energy via Goertzel across 4 log-spaced probes in [freqMin, freqMax]
+			double fLo = std::clamp(freqMin, 20.0, 20000.0);
+			double fHi = std::clamp(freqMax, fLo, 20000.0);
+			constexpr int probes = 4;
+			double totalEnergy = 0.0;
+			for (int p = 0; p < probes; p++)
+			{
+				double t = (probes > 1) ? double(p) / double(probes - 1) : 0.0;
+				double freq = fLo * std::pow(fHi / fLo, t);
+				double omega = 2.0 * 3.14159265358979323846 * freq / double(sampleRate);
+				double coeff = 2.0 * std::cos(omega);
+				double s1 = 0.0, s2 = 0.0;
+				for (int i = startFrame; i < endFrame; i++)
+				{
+					double mono = (double(samples[i * channels]) + double(samples[i * channels + 1])) * (0.5 / 32768.0);
+					double s0 = mono + coeff * s1 - s2;
+					s2 = s1;
+					s1 = s0;
+				}
+				double magSq = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+				totalEnergy += std::sqrt(std::max(0.0, magSq)) / double(count);
+			}
+			return std::clamp((totalEnergy / double(probes)) * 4.0, 0.0, 1.0);
+		}
 	}
 
 	void res_load_audio(ScopeAny self)

@@ -80,15 +80,19 @@ function tab_timeline_keyframes(tlx, tly, tlw, tlh, itemh, tlstartpos, mouseintl
 			}
 		}
 		
-		// Draw keyframes
-		var framecolor, framealpha;
-		framecolor = c_text_secondary
-		framealpha = a_text_secondary
-		
+		// Draw keyframes (Vexel 1.3.9 color tinting)
+		var framecolor, framecolorsel, framealpha;
 		if (tl.color_tag != null)
 		{
-			framecolor = setting_theme.accent_list[tl.color_tag]
-			framealpha = .75	
+			framecolor = color_multiply(setting_theme.accent_list[tl.color_tag], hex_to_color("a6a6a6"))
+			framecolorsel = c_accent
+			framealpha = .75
+		}
+		else
+		{
+			framecolor = color_multiply(c_text_secondary, hex_to_color("a6a6a6"))
+			framecolorsel = color_multiply(framecolor, hex_to_color("7a8ca3"))
+			framealpha = a_text_secondary + .1
 		}
 		
 		for (var k = 0; k < ds_list_size(tl.keyframe_list); k++)
@@ -145,8 +149,8 @@ function tab_timeline_keyframes(tlx, tly, tlw, tlh, itemh, tlstartpos, mouseintl
 					miny = clamp(dy + itemhalf - minv * wavehei, dy, dy + itemh) + 1
 					maxy = clamp(dy + itemhalf - maxv * wavehei, dy, dy + itemh)
 					
-					draw_vertex_color(boxx + xx + 1, maxy, kf.selected ? c_accent : framecolor, kf.selected ? 1 : framealpha)
-					draw_vertex_color(boxx + xx + 1, miny, kf.selected ? c_accent : framecolor, kf.selected ? 1 : framealpha)
+					draw_vertex_color(boxx + xx + 1, maxy, kf.selected ? framecolorsel : framecolor, kf.selected ? 1 : framealpha)
+					draw_vertex_color(boxx + xx + 1, miny, kf.selected ? framecolorsel : framecolor, kf.selected ? 1 : framealpha)
 				}
 				draw_primitive_end()
 				
@@ -198,7 +202,7 @@ function tab_timeline_keyframes(tlx, tly, tlw, tlh, itemh, tlstartpos, mouseintl
 				}
 				
 				draw_image(spr_icons, kfspr, dx + 1, dy + itemhalf, 1, 1, c_level_top, 1)
-				draw_image(spr_icons, kfspr, dx + 1, dy + itemhalf, 1, 1, kf.selected ? c_accent : framecolor, kf.selected ? 1 : framealpha)
+				draw_image(spr_icons, kfspr, dx + 1, dy + itemhalf, 1, 1, kf.selected ? framecolorsel : framecolor, kf.selected ? 1 : framealpha)
 			}
 			
 			if (mouse && mouseintl && !tl.lock)

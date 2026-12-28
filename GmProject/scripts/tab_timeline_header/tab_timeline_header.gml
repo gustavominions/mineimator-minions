@@ -223,19 +223,15 @@ function tab_timeline_header(headerx, headery, headerw, headerh, listw)
 	buttonsx = max(buttonsx, buttonsxstart)
 	buttonsxstart = buttonsx
 	
-	// Loop
-	var simpleseam = (!setting_advanced_mode && timeline_seamless_repeat);
-	tooltip = timeline_repeat || simpleseam ? "tooltip/tl/disable_loop" : "tooltip/tl/enable_loop"
-	if (draw_button_icon("timeline/loop", buttonsx, buttonsy, 24, 24, timeline_repeat || simpleseam, simpleseam ? icons.REPEAT_SEAMLESS : icons.REPEAT, null, false, tooltip))
+	// Loop (3-state cycle matching Vexel 1.3.9: off -> repeat -> seamless -> off)
+	if (!timeline_repeat && !timeline_seamless_repeat)
+		tooltip = "tooltip/tl/enable_loop"
+	else if (timeline_repeat && !timeline_seamless_repeat)
+		tooltip = "tooltip/tl/enable_seamless_loop"
+	else
+		tooltip = "tooltip/tl/disable_loop"
+	if (draw_button_icon("timeline/loop", buttonsx, buttonsy, 24, 24, timeline_repeat || timeline_seamless_repeat, timeline_seamless_repeat ? icons.REPEAT_SEAMLESS : icons.REPEAT, null, false, tooltip))
 		action_tl_play_repeat()
-	
-	if (setting_advanced_mode)
-	{
-		buttonsx += 24 + 4
-		tooltip = timeline_seamless_repeat ? "tooltip/tl/disable_seamless_loop" : "tooltip/tl/enable_seamless_loop"
-		if (draw_button_icon("timeline/seamlessloop", buttonsx, buttonsy, 24, 24, timeline_seamless_repeat, icons.REPEAT_SEAMLESS, null, false, tooltip))
-			action_tl_play_repeat(true)
-	}
 		
 	buttonsx += 24 + 6
 	draw_divide_vertical(buttonsx, buttonsy, 24)

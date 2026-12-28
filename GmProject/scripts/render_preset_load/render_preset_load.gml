@@ -24,8 +24,15 @@ function render_preset_load(fn, setname = true)
 	
 	// Format
 	load_format = map[?"format"]
-	if (load_format < e_render_settings.FORMAT_210 ||
-		load_format > render_settings_format)
+	var settings = map[?"render"];
+	var createdin = map[?"created_in"];
+	var legacyvexel = false;
+	if (load_format = 38 && is_string(createdin) && ds_map_valid(settings))
+		legacyvexel = string_pos("Mine-imator Vexel Build v", createdin) = 1 &&
+			is_real(settings[?"render_samples"])
+
+	if (!legacyvexel && (load_format < e_render_settings.FORMAT_210 ||
+		load_format > render_settings_format))
 	{
 		ds_map_destroy(map)
 		return false
@@ -38,7 +45,9 @@ function render_preset_load(fn, setname = true)
 		name = filename_new_ext(filename_name(fn), "")
 		
 	// Settings
-	if (!render_preset_load_settings(map[?"render"]))
+	if (legacyvexel)
+		project_load_legacy_render(settings, id)
+	else if (!render_preset_load_settings(settings))
 	{
 		ds_map_destroy(map)
 		return false

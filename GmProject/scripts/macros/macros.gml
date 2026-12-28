@@ -3,11 +3,11 @@
 function macros()
 {
 	// Versions
-	#macro mineimator_version			"2.1 Pre-release 1"				// Base Mine-imator version
-	#macro mineimator_version_sub		"Simply Upscaled"				// Mod name and version (e.g. "Community Build 1.0.0")
-	#macro mineimator_version_extra		"Build 1.1.0.0 (Beta 0)"		// Additional suffix (e.g. "Alpha 1" or "Pre-release 2")
-	#macro mineimator_version_date		"2026.12.12"
-	#macro minecraft_assets_version		"1.21.5" // 26.4 test
+	#macro mineimator_version			"1.3.9"							// Vexel Build version
+	#macro mineimator_version_sub		"Vexel Build"					// Mod name
+	#macro mineimator_version_extra		""								// Additional suffix
+	#macro mineimator_version_date		"2026.12.23"
+	#macro minecraft_assets_version		"26.4"
 	
 	// File formats
 	#macro project_format				e_project.FORMAT_SU_1101
@@ -38,11 +38,11 @@ function macros()
 	#macro download_image_file				file_directory_get() + "download.png"
 	#macro unzip_directory					file_directory_get() + "unzip/"
 	#macro packcache_directory				file_directory_get() + "packcache/"
-	#macro render_default					"performance"
+	#macro render_default					"Balanced (Medium)"
 	#macro render_default_file				render_directory + render_default + ".mirender"
-	#macro render_presets					[ "performance.mirender", "balanced.mirender", "extreme.mirender" ]
-	#macro render_preset_default			"balanced.mirender"
-	#macro render_preset_default_name		"balanced"
+	#macro render_presets					[ "Ultra Performance (Very low).mirender", "Performance (Low).mirender", "Balanced (Medium).mirender", "Quality (High).mirender", "Developer's Choice.mirender" ]
+	#macro render_preset_default			"Balanced (Medium).mirender"
+	#macro render_preset_default_name		"Balanced (Medium)"
 	#macro asset_exts						"*.miobject;*.miframes;*.zip;*.schematic;*.schem;*.litematic;*.miproject;*.miparticles;*.mimodel;*.png;*.jpg;*.json;*.ttf;*.mp3;*.wav;*.ogg;*.flac;*.wma;*.m4a;*.object;*.keyframes;*.particles;*.mproj;*.mani;*.blocks;*.nbt;*.dat;"
 	
 	// Minecraft structure
@@ -82,7 +82,7 @@ function macros()
 	#macro mc_unknown_asset_warning			" is not defined in the translation, the key will be formatted"
 	
 	// Links
-	#macro link_website					"https://www.mineimator.com"
+	#macro link_website					"https://vexelmineimator.com"
 	#macro link_tutorials				"https://www.mineimator.com/tutorials2"
 	#macro link_download				"https://www.mineimator.com/download"
 	#macro link_upgrade					"https://www.mineimator.com/upgrade"
@@ -94,8 +94,8 @@ function macros()
 	#macro link_forums_upload			"https://www.mineimatorforums.com/index.php?/topic/10-guide-how-to-post-a-mine-imator-project/"
 	#macro link_minecraft				"https://www.minecraft.net"
 	#macro link_modelbench				"https://www.mineimator.com/modelbench"
-	#macro link_twitter					"https://www.mineimator.com/tweets"
-	#macro link_discord					"https://www.mineimator.com/discord"
+	#macro link_twitter					"https://x.com/Vexel_Studios"
+	#macro link_discord					"https://discord.vexelmineimator.com"
 	#macro link_donate					"https://www.mineimator.com/donate"
 	#macro show_modelbench_popup		!debug_mode && true
 	#macro http_ok						200

@@ -1,19 +1,68 @@
 {
     "splashes": [
         {
-            "file": "Mysu-1.png",
-            "credits": "Wolviza",
-            "description": "Use 0.02 Bias and high shadow blur size for a cool style!"
+            "file": "splash_01.png",
+            "credits": "Frosty"
         },
         {
-            "file": "Mysu-2.png",
-            "credits": "Wolviza",
-            "description": "Spotlight is faster than Pointlight, but pointlight is easier to use"
+            "file": "splash_02.png",
+            "credits": "Frosty"
         },
         {
-            "file": "Mysu-3.png",
-            "credits": "Wolviza",
-            "description": "Always disable Glow in Render Settings when you don't need it"
+            "file": "splash_03.png",
+            "credits": "Frosty"
+        },
+        {
+            "file": "splash_04.png",
+            "credits": "Frosty"
+        },
+        {
+            "file": "splash_05.png",
+            "credits": "Frosty"
+        },
+        {
+            "file": "splash_06.png",
+            "credits": "Invix"
+        },
+        {
+            "file": "splash_07.png",
+            "credits": "Invix"
+        },
+        {
+            "file": "splash_08.png",
+            "credits": "ChrisLight"
+        },
+        {
+            "file": "splash_09.png",
+            "credits": "CreeZ"
+        },
+        {
+            "file": "splash_10.png",
+            "credits": "H4ppiP33p"
+        },
+        {
+            "file": "splash_11.png",
+            "credits": "CozyCoren"
+        },
+        {
+            "file": "splash_12.png",
+            "credits": "JaystepherMLG"
+        },
+        {
+            "file": "splash_13.png",
+            "credits": "ItsMeDlan"
+        },
+        {
+            "file": "splash_14.png",
+            "credits": "exotic"
+        },
+        {
+            "file": "splash_15.png",
+            "credits": "CozyCoren"
+        },
+        {
+            "file": "splash_16.png",
+            "credits": "Em Z"
         }
     ]
 }

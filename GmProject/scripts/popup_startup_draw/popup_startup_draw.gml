@@ -76,7 +76,7 @@ function popup_startup_draw()
 	
 	// Main version
 	draw_label(
-		"Mine-imator " + string(mineimator_version) + trial,
+		"Mine-imator " + string(mineimator_version_sub) + trial,
 		dx + afterlogo, dy + 37,
 		fa_left, fa_bottom,
 		c_white, a_text_main,
@@ -84,16 +84,13 @@ function popup_startup_draw()
 	);
 
 	// Version subtitle
-	if (mineimator_version_sub != "")
-	{
-		draw_label(
-			string_upper(mineimator_version_sub),
-			dx + afterlogo, dy + 57,
-			fa_left, fa_bottom,
-			c_white, a_text_main,
-			font_subheading
-		);
-	}
+	draw_label(
+		"v" + string(mineimator_version),
+		dx + afterlogo, dy + 57,
+		fa_left, fa_bottom,
+		c_white, a_text_main,
+		font_subheading
+	);
 
 	// Extra version information
 	if (mineimator_version_extra != "")

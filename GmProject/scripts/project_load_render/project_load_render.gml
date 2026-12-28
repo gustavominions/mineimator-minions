@@ -18,7 +18,7 @@ function project_load_render(map)
 		}
 	}
 	else
-		project_load_legacy_render(map)
+		project_load_legacy_render(map, custom)
 	
 	// Match saved performance settings to a loaded preset for each renderer
 	for (var renderer = e_renderer.STANDARD; renderer <= e_renderer.REALISTIC; renderer++)

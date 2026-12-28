@@ -36,7 +36,7 @@ function minecraft_assets_load_startup_version()
 	if (!is_real(format))
 		format = e_minecraft_assets.FORMAT_110_PRE_1
 	
-	if (format != minecraft_assets_format)
+	if (format != minecraft_assets_format && format != 9)
 	{
 		log("Unsupported archive, format", format)
 		return false

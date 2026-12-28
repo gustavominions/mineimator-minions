@@ -572,6 +572,7 @@ install(DIRECTORY DESTINATION "Skins")
 install(DIRECTORY DESTINATION "Packs")
 
 if(WIN32)
+	set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "Mine-imator Vexel Build")
 	install(FILES "${EXTERNAL_PLATFORM_DIR}/vcomp140.dll" DESTINATION ".")
 	install(DIRECTORY DESTINATION "Projects")
 elseif(APPLE)

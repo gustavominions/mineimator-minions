@@ -68,55 +68,50 @@ function popup_about_draw()
 	dy += 26
 	draw_button_text("David Andrei", dx, dy, open_url, devlink, devlink, font_label)
 	
-	// Development
+	// Development (Original + Vexel Build)
 	dy += 34
-	draw_label(text_get("about/development"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
+	draw_label(text_get("about/mod_development_vexel"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
 	dy += 26
-	draw_button_text("David", dx, dy, open_url, devlink, devlink, font_label)
+	draw_button_text("Invix", dx, dy, open_url, "https://x.com/InvixGG", "https://x.com/InvixGG", font_label)
 	dy += 19
-	devlink = "https://github.com/NimiSqrd"
-	draw_button_text("Nimi", dx, dy, open_url, devlink, devlink, font_label)
+	draw_button_text("Kranky", dx, dy, open_url, "https://x.com/van_houtum", "https://x.com/van_houtum", font_label)
 	dy += 19
-	devlink = "https://github.com/mbandersmc"
-	draw_button_text("mbanders", dx, dy, open_url, devlink, devlink, font_label)
-	dy += 19
-	devlink = "https://github.com/minetoblend"
-	draw_button_text("Marvin", dx, dy, open_url, devlink, devlink, font_label)
+	draw_button_text("FrostyIzHere", dx, dy, open_url, "https://x.com/FrostyIzHere", "https://x.com/FrostyIzHere", font_label)
 	
 	// UI/Branding
 	dy += 34
-	draw_label(text_get("about/ui_branding"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
+	draw_label(text_get("about/ui_branding_vexel"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
 	dy += 26
-	draw_label("Voxy", dx, dy, fa_left, fa_bottom, c_text_secondary, a_text_secondary, font_label)
+	draw_label("Invix, ReddiLuvsCola, Voxy", dx, dy, fa_left, fa_bottom, c_text_secondary, a_text_secondary, font_label)
 	
 	dx += 130 + 24
 	dy = content_y + 176
 	
-	// Beta testing
+	// Beta testing (Vexel Build)
 	dy += 12
-	draw_label(text_get("about/beta_testing"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
+	draw_label(text_get("about/beta_testing_vexel"), dx, dy, fa_left, fa_bottom, c_text_tertiary, a_text_tertiary, font_subheading)
 	dy += 26
 	
 	var list = [
-		"9redwoods",
-		"Achilleus",
-		"Alpha Toostrr",
-		"AnxiousCynic",
-		"Cade [CaZaKoJa]",
+		"AntPlayz",
+		"BNMBrandonMI",
 		"Chrisation",
-		"ForestWolf99",
-		"Hozq",
-		"Jnick",
-		"Jossamations",
-		"KeepOnChucking",
-		"Rollo",
-		"SKIBBZ",
-		"SoundsDotZip",
-		"Swooplezz",
-		"UpgradedMoon",
-		"Vash",
-		"YogaindoCR",
-		"__Mine__"
+		"Em Z",
+		"EvelynAnimation",
+		"FLRX",
+		"IssacFelix",
+		"JakeandMason",
+		"Just Crafting Table",
+		"WinnythailandFX",
+		"David",
+		"Nimi",
+		"mbanders",
+		"Wolviza",
+		"CreeZ",
+		"LensKase23",
+		"Azaron",
+		"Nirwandra",
+		"Randi(11X)Stres"
 	];
 	
 	for (var i = 0; i < array_length(list); i++)

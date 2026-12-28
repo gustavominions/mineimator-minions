@@ -1,7 +1,6 @@
-function project_load_legacy_render(map)
+function project_load_legacy_render(map, preset)
 {
-	var custom = render_preset_map[?"custom"];
-	with (custom)
+	with (preset)
 	{
 		// Pre-2.1 projects stored one flat set of render settings
 		has_standard = true

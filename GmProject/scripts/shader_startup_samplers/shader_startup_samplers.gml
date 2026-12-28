@@ -35,6 +35,17 @@ function shader_startup_samplers()
 		"uTextureMaterial",
 		"uTextureNormal",
 		"uVolumeBack",
-		"uVolumeFront"
+		"uVolumeFront",
+		"uScreen",
+		"uCurvesLUT",
+		"uPrevSurface",
+		"uAlphaSurface",
+		"uEmissiveBuffer",
+		"uIndirectTex",
+		"uGoboTexture",
+		"uCapture",
+		"uBaseEmission",
+		"uVolumeBuffer",
+		"uVolumeExtinctionBuffer"
 	]
 }

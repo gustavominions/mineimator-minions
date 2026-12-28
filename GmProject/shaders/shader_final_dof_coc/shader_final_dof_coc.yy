@@ -1,0 +1,12 @@
+{
+  "$GMShader":"",
+  "%Name":"shader_final_dof_coc",
+  "name":"shader_final_dof_coc",
+  "parent":{
+    "name":"Effects",
+    "path":"folders/Shaders/Effects.yy",
+  },
+  "resourceType":"GMShader",
+  "resourceVersion":"2.0",
+  "type":1,
+}

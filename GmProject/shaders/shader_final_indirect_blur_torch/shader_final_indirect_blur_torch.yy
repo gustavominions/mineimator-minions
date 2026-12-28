@@ -1,0 +1,12 @@
+{
+  "$GMShader":"",
+  "%Name":"shader_final_indirect_blur_torch",
+  "name":"shader_final_indirect_blur_torch",
+  "parent":{
+    "name":"Effects",
+    "path":"folders/Shaders/Effects.yy",
+  },
+  "resourceType":"GMShader",
+  "resourceVersion":"2.0",
+  "type":1,
+}

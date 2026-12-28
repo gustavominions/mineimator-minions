@@ -172,6 +172,13 @@ function render_setup(target, camera, owner, wid, hei)
 	render_camera_distort = false
 	render_camera_vhs = false
 	render_camera_pixelate = false
+	render_camera_smaa = false
+	render_camera_heat_distortion = false
+	render_camera_outline = false
+	render_camera_curves = false
+	render_camera_remove_background = false
+	render_camera_bilateral_blur = false
+	render_camera_emission_glow = false
 
 	render_camera_lens_dirt = false
 	render_camera_lens_dirt_bloom = false
@@ -203,6 +210,13 @@ function render_setup(target, camera, owner, wid, hei)
 			render_camera_distort = render_camera_effect_enabled[e_cam_fx.DISTORT]
 			render_camera_pixelate = render_camera_effect_enabled[e_cam_fx.PIXELATE]
 			render_camera_vhs = render_camera_effect_enabled[e_cam_fx.VHS]
+			render_camera_smaa = render_camera_effect_enabled[e_cam_fx.SMAA]
+			render_camera_heat_distortion = render_camera_effect_enabled[e_cam_fx.HEAT_DISTORTION]
+			render_camera_outline = render_camera_effect_enabled[e_cam_fx.OUTLINE]
+			render_camera_curves = render_camera_effect_enabled[e_cam_fx.CURVES]
+			render_camera_remove_background = (render_camera_effect_enabled[e_cam_fx.REMOVE_BACKGROUND] && render_camera_effects[e_value.CAM_FX_REMOVE_BACKGROUND_ENABLE])
+			render_camera_bilateral_blur = render_camera_effect_enabled[e_cam_fx.BILATERAL_BLUR]
+			render_camera_emission_glow = render_camera_effect_enabled[e_cam_fx.EMISSION_GLOW]
 
 			render_camera_lens_dirt = (
 				render_camera_effect_enabled[e_cam_fx.LENS_DIRT] &&

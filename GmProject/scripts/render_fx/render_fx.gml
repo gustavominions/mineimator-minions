@@ -67,6 +67,41 @@ function render_fx(finalsurf, scenefx = true, postfx = true, hdr = false)
 		finalsurf = render_fx_pixelate(finalsurf)
 	render_fx_update()
 	
+	// Vexel Outline
+	if (render_camera_outline && postfx && !hdr)
+		finalsurf = render_fx_outline(finalsurf)
+	render_fx_update()
+	
+	// Vexel Heat distortion
+	if (render_camera_heat_distortion && postfx && !hdr)
+		finalsurf = render_fx_heat_distortion(finalsurf)
+	render_fx_update()
+	
+	// Vexel Curves
+	if (render_camera_curves && postfx && !hdr)
+		finalsurf = render_fx_curves(finalsurf)
+	render_fx_update()
+	
+	// Vexel Emission glow
+	if (render_camera_emission_glow && postfx && !hdr)
+		finalsurf = render_fx_emission_glow(finalsurf)
+	render_fx_update()
+	
+	// Vexel Bilateral blur
+	if (render_camera_bilateral_blur && postfx && !hdr)
+		finalsurf = render_fx_bilateral_blur(finalsurf)
+	render_fx_update()
+	
+	// Vexel Remove background
+	if (render_camera_remove_background && postfx && !hdr)
+		finalsurf = render_fx_remove_background(finalsurf)
+	render_fx_update()
+	
+	// Vexel SMAA
+	if (render_camera_smaa && postfx && !hdr)
+		finalsurf = render_fx_smaa(finalsurf)
+	render_fx_update()
+	
 	// 2D overlay (camera colors/watermark)
 	if (render_overlay && postfx && !hdr)
 		finalsurf = render_fx_overlay(finalsurf)

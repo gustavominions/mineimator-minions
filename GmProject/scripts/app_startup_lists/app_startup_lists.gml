@@ -145,6 +145,24 @@ function app_startup_lists()
 		"CAM_FX_VHS_SCANLINES",
 		"CAM_FX_VHS_CHROMA_SHIFT",
 		"CAM_FX_PIXELATE_AMOUNT",
+		"CAM_FX_SMAA_POWER",
+		"CAM_FX_HEAT_STRENGTH",
+		"CAM_FX_HEAT_SCALE",
+		"CAM_FX_HEAT_SPEED",
+		"CAM_FX_OUTLINE_RADIUS",
+		"CAM_FX_OUTLINE_POWER",
+		"CAM_FX_OUTLINE_COLOR",
+		"CAM_FX_OUTLINE_THRESHOLD_DEPTH",
+		"CAM_FX_OUTLINE_THRESHOLD_NORMAL",
+		"CAM_FX_OUTLINE_NORMAL",
+		"CAM_FX_OUTLINE_BLEND_MODE",
+		"CAM_FX_CURVES_BLACK",
+		"CAM_FX_CURVES_WHITE",
+		"CAM_FX_REMOVE_BACKGROUND_ENABLE",
+		"CAM_FX_BILATERAL_RADIUS",
+		"CAM_FX_BILATERAL_DEPTH_SIGMA",
+		"CAM_FX_BILATERAL_NORMAL_SIGMA",
+		"CAM_FX_EMISSION_GLOW_INTENSITY",
 		"ENV_IMAGE_SHOW",
 		"ENV_IMAGE_ROTATION",
 		"ENV_SKY_MOON_PHASE",
@@ -276,6 +294,13 @@ function app_startup_lists()
 		"MODIFIER_SHAKE_OFFSET",
 		"MODIFIER_SHAKE_OFFSET_AUTOMATIC",
 		"MODIFIER_SHAKE_KEYFRAME_INFLUENCE",
+		"MODIFIER_AUDIO_REACTIVE",
+		"MODIFIER_AUDIO_SOURCE",
+		"MODIFIER_AUDIO_MODE",
+		"MODIFIER_AUDIO_RESPONSE_MODE",
+		"MODIFIER_AUDIO_FREQ_MIN",
+		"MODIFIER_AUDIO_FREQ_MAX",
+		"MODIFIER_AUDIO_STRENGTH",
 		"MODIFIER_FRAMESKIP",
 		"MODIFIER_FRAMESKIP_VALUE",
 		"VISIBLE",
@@ -438,7 +463,14 @@ function app_startup_lists()
 		"color_correction",
 		"motion_blur",
 		"vhs",
-		"pixelate"
+		"pixelate",
+		"smaa",
+		"heat_distortion",
+		"outline",
+		"curves",
+		"remove_background",
+		"bilateral_blur",
+		"emission_glow"
 	)
 	
 	camera_effect_value_range_list = ds_list_create()
@@ -456,7 +488,14 @@ function app_startup_lists()
 		[ e_value.CAM_FX_CONTRAST, e_value.CAM_FX_COLOR_BURN ],
 		[ e_value.CAM_FX_MOTION_BLUR_STRENGTH, e_value.CAM_FX_MOTION_BLUR_STRENGTH ],
 		[ e_value.CAM_FX_VHS_DISTORTION, e_value.CAM_FX_VHS_CHROMA_SHIFT ],
-		[ e_value.CAM_FX_PIXELATE_AMOUNT, e_value.CAM_FX_PIXELATE_AMOUNT ]
+		[ e_value.CAM_FX_PIXELATE_AMOUNT, e_value.CAM_FX_PIXELATE_AMOUNT ],
+		[ e_value.CAM_FX_SMAA_POWER, e_value.CAM_FX_SMAA_POWER ],
+		[ e_value.CAM_FX_HEAT_STRENGTH, e_value.CAM_FX_HEAT_SPEED ],
+		[ e_value.CAM_FX_OUTLINE_RADIUS, e_value.CAM_FX_OUTLINE_BLEND_MODE ],
+		[ e_value.CAM_FX_CURVES_BLACK, e_value.CAM_FX_CURVES_WHITE ],
+		[ e_value.CAM_FX_REMOVE_BACKGROUND_ENABLE, e_value.CAM_FX_REMOVE_BACKGROUND_ENABLE ],
+		[ e_value.CAM_FX_BILATERAL_RADIUS, e_value.CAM_FX_BILATERAL_NORMAL_SIGMA ],
+		[ e_value.CAM_FX_EMISSION_GLOW_INTENSITY, e_value.CAM_FX_EMISSION_GLOW_INTENSITY ]
 	)
 	
 	camera_effect_legacy_name_list = ds_list_create()
@@ -474,7 +513,14 @@ function app_startup_lists()
 		"CAM_COLOR_CORRECTION",
 		"",
 		"CAM_VHS",
-		"CAM_VERTEX_SNAP"
+		"CAM_VERTEX_SNAP",
+		"CAM_SMAA",
+		"CAM_HEAT_DISTORTION",
+		"CAM_OUTLINE",
+		"CAM_CURVES",
+		"CAM_REMOVE_BACKGROUND",
+		"CAM_BILATERAL_BLUR",
+		"CAM_EMISSION_GLOW"
 	)
 	
 	// Template types
@@ -545,6 +591,7 @@ function app_startup_lists()
 		"limit_scale",
 		"frameskip",
 		"shake",
+		"audio_reactive",
 		"fog_noise",
 		"fog_color_ramp",
 		"fog_emissive",

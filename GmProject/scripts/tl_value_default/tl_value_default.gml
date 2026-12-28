@@ -128,6 +128,13 @@ function tl_value_default(valueid)
 		case e_value.MODIFIER_FRAMESKIP_VALUE: return 1
 		case e_value.MODIFIER_SHAKE_OFFSET:
 		case e_value.MODIFIER_SHAKE_KEYFRAME_INFLUENCE: return 0
+		case e_value.MODIFIER_AUDIO_REACTIVE: return true
+		case e_value.MODIFIER_AUDIO_SOURCE: return null
+		case e_value.MODIFIER_AUDIO_MODE: return "overall"
+		case e_value.MODIFIER_AUDIO_RESPONSE_MODE: return "pulse"
+		case e_value.MODIFIER_AUDIO_FREQ_MIN: return 60
+		case e_value.MODIFIER_AUDIO_FREQ_MAX: return 250
+		case e_value.MODIFIER_AUDIO_STRENGTH: return 1
 		case e_value.SEED: return ceil(random(32000))
 		case e_value.FORCE: return 1
 		case e_value.FORCE_DIRECTIONAL:
@@ -196,6 +203,24 @@ function tl_value_default(valueid)
 		case e_value.CAM_FX_VHS_SCANLINES:
 		case e_value.CAM_FX_VHS_CHROMA_SHIFT: return 0.5
 		case e_value.CAM_FX_PIXELATE_AMOUNT: return 4
+		case e_value.CAM_FX_SMAA_POWER: return 1
+		case e_value.CAM_FX_HEAT_STRENGTH: return 0.01
+		case e_value.CAM_FX_HEAT_SCALE: return 10
+		case e_value.CAM_FX_HEAT_SPEED: return 1
+		case e_value.CAM_FX_OUTLINE_RADIUS: return 1
+		case e_value.CAM_FX_OUTLINE_POWER: return 1
+		case e_value.CAM_FX_OUTLINE_COLOR: return c_black
+		case e_value.CAM_FX_OUTLINE_THRESHOLD_DEPTH: return 0.1
+		case e_value.CAM_FX_OUTLINE_THRESHOLD_NORMAL: return 0.4
+		case e_value.CAM_FX_OUTLINE_NORMAL: return true
+		case e_value.CAM_FX_OUTLINE_BLEND_MODE: return 0
+		case e_value.CAM_FX_CURVES_BLACK: return c_black
+		case e_value.CAM_FX_CURVES_WHITE: return c_white
+		case e_value.CAM_FX_REMOVE_BACKGROUND_ENABLE: return true
+		case e_value.CAM_FX_BILATERAL_RADIUS: return 2
+		case e_value.CAM_FX_BILATERAL_DEPTH_SIGMA: return 0.1
+		case e_value.CAM_FX_BILATERAL_NORMAL_SIGMA: return 0.25
+		case e_value.CAM_FX_EMISSION_GLOW_INTENSITY: return 1
 		case e_value.CAM_FX_MOTION_BLUR_STRENGTH: return 1
 		case e_value.CAM_FX_GRAIN_STRENGTH:
 		case e_value.CAM_FX_GRAIN_SATURATION: return .10

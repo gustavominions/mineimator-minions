@@ -1,0 +1,12 @@
+{
+  "$GMShader":"",
+  "%Name":"shader_final_dof_coc_blur",
+  "name":"shader_final_dof_coc_blur",
+  "parent":{
+    "name":"Effects",
+    "path":"folders/Shaders/Effects.yy",
+  },
+  "resourceType":"GMShader",
+  "resourceVersion":"2.0",
+  "type":1,
+}

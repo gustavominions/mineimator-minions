@@ -18,7 +18,7 @@ function render_startup()
 	
 	globalvar render_effects, render_fx_done, render_fx_list, render_fx_progress, render_camera_bloom, render_camera_dof,
 			  render_glow, render_glint, render_camera_ca, render_camera_distort, render_camera_cc, render_camera_grain,
-			  render_camera_vignette, render_camera_vhs, render_camera_pixelate, render_overlay, render_camera_lens_dirt, render_camera_lens_dirt_bloom, render_camera_lens_dirt_glow,
+			  render_camera_vignette, render_camera_vhs, render_camera_pixelate, render_camera_smaa, render_camera_heat_distortion, render_camera_outline, render_camera_curves, render_camera_remove_background, render_camera_bilateral_blur, render_camera_emission_glow, render_overlay, render_camera_lens_dirt, render_camera_lens_dirt_bloom, render_camera_lens_dirt_glow,
 			  render_ssao, render_shadows, render_indirect, render_reflections, render_resolution_factors, render_pass,
 			  render_tonemapper, render_tonemapper_names, render_exposure, render_gamma, render_auxiliary, render_auxiliary_material,
 			  render_fog_combined, render_sun_combined, render_color_combined, render_custom_blend_mode, render_place_parent_list;
@@ -34,6 +34,7 @@ function render_startup()
 			  shader_uniform_glow_color, shader_uniform_wind_strength, shader_uniform_wind_directional_strength;
 	
 	globalvar render_pass_surf, render_pass_surfs;
+	globalvar render_planar_mirror_list, render_planar_capturing;
 	
 	log("Render init")
 	
@@ -96,6 +97,13 @@ function render_startup()
 	render_camera_vignette = false
 	render_camera_vhs = false
 	render_camera_pixelate = false
+	render_camera_smaa = false
+	render_camera_heat_distortion = false
+	render_camera_outline = false
+	render_camera_curves = false
+	render_camera_remove_background = false
+	render_camera_bilateral_blur = false
+	render_camera_emission_glow = false
 	render_overlay = false
 	render_camera_lens_dirt = true
 	render_camera_lens_dirt_bloom = true
@@ -106,6 +114,8 @@ function render_startup()
 	render_auxiliary = false
 	
 	render_place_parent_list = ds_list_create()
+	render_planar_mirror_list = ds_list_create()
+	render_planar_capturing = false
 	
 	render_auxiliary_material = false
 	render_fog_combined = false
@@ -152,7 +162,10 @@ function render_startup()
 			  render_surface_diffuse, render_surface_material, render_surface_shadows, render_surface_specular, render_surface_lens,
 			  render_surface_mask, render_surface_fog, render_surface_sss, render_surface_sss_range, render_surface_glow,
 			  render_surface_indirect_raydata, render_surface_reflections_raydata,
-			  render_surface_samples, render_surface_post, render_surface_specular_base, depth_near, depth_far, render_fx_index;
+			  render_surface_samples, render_surface_post, render_surface_specular_base, render_surface_curves_lut, render_surface_smoke_vol, depth_near, depth_far, render_fx_index;
+
+	render_surface_curves_lut = null
+	render_surface_smoke_vol = null
 
 	render_surface_pool_list = ds_list_create()
 	render_surface_pool_current = null

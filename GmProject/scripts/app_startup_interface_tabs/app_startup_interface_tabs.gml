@@ -863,6 +863,28 @@ function app_startup_interface_tabs()
 			tbx_pixelate_amount = new_textbox_integer()
 			tbx_pixelate_amount.suffix = "px"
 			
+			// Vexel camera effects
+			tbx_smaa_power = new_textbox_integer()
+			tbx_smaa_power.suffix = "%"
+			tbx_heat_strength = new_textbox_integer()
+			tbx_heat_scale = new_textbox_integer()
+			tbx_heat_speed = new_textbox_integer()
+			tbx_heat_speed.suffix = "%"
+			tbx_outline_radius = new_textbox_decimals()
+			tbx_outline_power = new_textbox_integer()
+			tbx_outline_power.suffix = "%"
+			tbx_outline_threshold_depth = new_textbox_integer()
+			tbx_outline_threshold_depth.suffix = "%"
+			tbx_outline_threshold_normal = new_textbox_integer()
+			tbx_outline_threshold_normal.suffix = "%"
+			tbx_bilateral_radius = new_textbox_decimals()
+			tbx_bilateral_depth_sigma = new_textbox_integer()
+			tbx_bilateral_depth_sigma.suffix = "%"
+			tbx_bilateral_normal_sigma = new_textbox_integer()
+			tbx_bilateral_normal_sigma.suffix = "%"
+			tbx_emission_glow_intensity = new_textbox_integer()
+			tbx_emission_glow_intensity.suffix = "%"
+			
 			tbx_vignette_radius = new_textbox_integer()
 			tbx_vignette_radius.suffix = "%"
 			tbx_vignette_softness = new_textbox_integer()
@@ -1026,6 +1048,11 @@ function app_startup_interface_tabs()
 			tbx_modifier_shake_bend_power.suffix = "x"
 			tbx_modifier_shake_offset = new_textbox_decimals()
 			tbx_modifier_shake_keyframe_influence = new_textbox_integer()
+			tbx_modifier_audio_freq_min = new_textbox_integer()
+			tbx_modifier_audio_freq_min.suffix = "Hz"
+			tbx_modifier_audio_freq_max = new_textbox_integer()
+			tbx_modifier_audio_freq_max.suffix = "Hz"
+			tbx_modifier_audio_strength = new_textbox_decimals()
 			tbx_modifier_frameskip_value = new_textbox_decimals()
 		}
 		

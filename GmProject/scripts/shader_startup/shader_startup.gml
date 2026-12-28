@@ -98,6 +98,50 @@ function shader_startup()
 		new_shader("shader_tonemap")
 		new_shader("shader_clip")
 		
+		// Vexel Build shaders (all 42 Vexel-exclusive shaders)
+		new_shader("shader_SMAA_Antialiasing")
+		new_shader("shader_final_heat_distortion")
+		new_shader("shader_final_outline")
+		new_shader("shader_curves")
+		new_shader("shader_remove_background")
+		new_shader("shader_bilateral_blur")
+		new_shader("shader_preview_gobo")
+		new_shader("shader_final_planar_mirror")
+		new_shader("shader_alpha_test")
+		new_shader("shader_border")
+		new_shader("shader_final_bloom_threshold")
+		new_shader("shader_final_depth_normal")
+		new_shader("shader_final_dof_coc")
+		new_shader("shader_final_dof_coc_blur")
+		new_shader("shader_final_dof_torch")
+		new_shader("shader_final_emission_strength_gm")
+		new_shader("shader_final_fog")
+		new_shader("shader_final_fog_apply")
+		new_shader("shader_final_gbuffer")
+		new_shader("shader_final_gbuffer_gm")
+		new_shader("shader_final_glint")
+		new_shader("shader_final_godray")
+		new_shader("shader_final_hdr_add")
+		new_shader("shader_final_hdr_blur")
+		new_shader("shader_final_hdr_resolve")
+		new_shader("shader_final_indirect_blur_torch")
+		new_shader("shader_final_light_point_shadowless")
+		new_shader("shader_final_light_point_torch")
+		new_shader("shader_final_light_spot_torch")
+		new_shader("shader_final_light_sun_torch")
+		new_shader("shader_final_lighting_apply")
+		new_shader("shader_final_material")
+		new_shader("shader_final_raytrace_resolve_torch")
+		new_shader("shader_final_raytrace_torch")
+		new_shader("shader_final_samples_add")
+		new_shader("shader_final_samples_unpack")
+		new_shader("shader_final_ssao_torch")
+		new_shader("shader_final_subsurface")
+		new_shader("shader_final_subsurface_scatter")
+		new_shader("shader_final_volume_composite")
+		new_shader("shader_final_volume_debug")
+		new_shader("shader_final_volume_raymarch")
+		
 		shader_texture_surface = false
 		shader_texture_filter_linear = false
 		shader_texture_filter_mipmap = false
@@ -841,6 +885,116 @@ function shader_startup()
 	{
 		new_shader_uniform(e_uniform.BOX)
 		new_shader_uniform(e_uniform.SCREEN_SIZE)
+	}
+	
+	// Vexel Build shader bindings
+	with (shader_map[?shader_SMAA_Antialiasing])
+	{
+		new_shader_sampler(e_sampler.SCREEN)
+		new_shader_uniform(e_uniform.RESOLUTION)
+		new_shader_uniform(e_uniform.POWER)
+	}
+	
+	with (shader_map[?shader_final_heat_distortion])
+	{
+		new_shader_uniform(e_uniform.TIME)
+		new_shader_uniform(e_uniform.STRENGTH)
+		new_shader_uniform(e_uniform.SCALE)
+		new_shader_uniform(e_uniform.RESOLUTION)
+	}
+	
+	with (shader_map[?shader_final_outline])
+	{
+		new_shader_sampler(e_sampler.DEPTH_BUFFER)
+		new_shader_sampler(e_sampler.NORMAL_BUFFER)
+		new_shader_sampler(e_sampler.EMISSIVE_BUFFER)
+		new_shader_uniform(e_uniform.NORMAL_BUFFER_SCALE)
+		new_shader_uniform(e_uniform.NEAR)
+		new_shader_uniform(e_uniform.FAR)
+		new_shader_uniform(e_uniform.PROJ_MATRIX_INV)
+		new_shader_uniform(e_uniform.RADIUS)
+		new_shader_uniform(e_uniform.POWER)
+		new_shader_uniform(e_uniform.THRESHOLD_DEPTH)
+		new_shader_uniform(e_uniform.THRESHOLD_DEPTH_FADE)
+		new_shader_uniform(e_uniform.THRESHOLD_NORMAL)
+		new_shader_uniform(e_uniform.THRESHOLD_NORMAL_FADE)
+		new_shader_uniform(e_uniform.OUTLINE_NORMAL)
+		new_shader_uniform(e_uniform.COLOR)
+		new_shader_uniform(e_uniform.SCREEN_SIZE)
+		new_shader_uniform(e_uniform.BLEND_MODE)
+	}
+	
+	with (shader_map[?shader_curves])
+	{
+		new_shader_sampler(e_sampler.CURVES_LUT)
+		new_shader_uniform(e_uniform.CURVES_BLACK)
+		new_shader_uniform(e_uniform.CURVES_WHITE)
+	}
+	
+	with (shader_map[?shader_remove_background])
+	{
+		new_shader_sampler(e_sampler.PREV_SURFACE)
+		new_shader_sampler(e_sampler.ALPHA_SURFACE)
+	}
+	
+	with (shader_map[?shader_bilateral_blur])
+	{
+		new_shader_sampler(e_sampler.INDIRECT_TEX)
+		new_shader_sampler(e_sampler.DEPTH_BUFFER)
+		new_shader_sampler(e_sampler.NORMAL_BUFFER)
+		new_shader_uniform(e_uniform.SCREEN_SIZE)
+		new_shader_uniform(e_uniform.DEPTH_SIGMA)
+		new_shader_uniform(e_uniform.NORMAL_SIGMA)
+		new_shader_uniform(e_uniform.BILATERAL_RADIUS)
+		new_shader_uniform(e_uniform.NORMAL_BUFFER_SCALE)
+	}
+	
+	with (shader_map[?shader_final_planar_mirror])
+	{
+		new_shader_sampler(e_sampler.CAPTURE)
+		new_shader_sampler(e_sampler.DEPTH_BUFFER)
+		new_shader_sampler(e_sampler.BASE_EMISSION)
+		new_shader_uniform(e_uniform.CAPTURE_TEXEL)
+		new_shader_uniform(e_uniform.SCREEN_SIZE)
+		new_shader_uniform(e_uniform.TINT)
+		new_shader_uniform(e_uniform.ROUGHNESS)
+		new_shader_uniform(e_uniform.MIX)
+		new_shader_uniform(e_uniform.NEAR)
+		new_shader_uniform(e_uniform.FAR)
+		new_shader_uniform(e_uniform.HDR_RANGE)
+		new_shader_uniform(e_uniform.EMISSION_MODE)
+		new_shader_uniform(e_uniform.USE_PACKED_HDR)
+	}
+	
+	with (shader_map[?shader_final_volume_composite])
+	{
+		new_shader_sampler(e_sampler.VOLUME_BUFFER)
+		new_shader_sampler(e_sampler.VOLUME_EXTINCTION_BUFFER)
+		new_shader_sampler(e_sampler.DEPTH_BUFFER)
+		new_shader_sampler(e_sampler.NORMAL_BUFFER)
+		new_shader_uniform(e_uniform.VOLUME_BUFFER_SIZE)
+		new_shader_uniform(e_uniform.SCREEN_SIZE)
+		new_shader_uniform(e_uniform.BLUR_STRENGTH)
+		new_shader_uniform(e_uniform.NORMAL_BUFFER_SCALE)
+	}
+	
+	with (shader_map[?shader_final_hdr_blur])
+	{
+		new_shader_uniform(e_uniform.SCREEN_SIZE)
+		new_shader_uniform(e_uniform.RADIUS)
+		new_shader_uniform(e_uniform.DIRECTION)
+		new_shader_uniform(e_uniform.KERNEL)
+		new_shader_uniform(e_uniform.SAMPLES)
+		new_shader_uniform(e_uniform.USE_PACKED_HDR)
+		new_shader_uniform(e_uniform.HDR_RANGE)
+	}
+	
+	with (shader_map[?shader_final_hdr_add])
+	{
+		new_shader_sampler(e_sampler.ADD_TEXTURE)
+		new_shader_uniform(e_uniform.AMOUNT)
+		new_shader_uniform(e_uniform.USE_PACKED_HDR)
+		new_shader_uniform(e_uniform.HDR_RANGE)
 	}
 	
 	return true

@@ -19,6 +19,13 @@ function render_fx_refresh(scenefx = true, postfx = true, hdr = false)
 		render_camera_vignette && postfx && !hdr,
 		render_camera_vhs && postfx && !hdr,
 		render_camera_pixelate && postfx && !hdr,
+		render_camera_outline && postfx && !hdr,
+		render_camera_heat_distortion && postfx && !hdr,
+		render_camera_curves && postfx && !hdr,
+		render_camera_emission_glow && postfx && !hdr,
+		render_camera_bilateral_blur && postfx && !hdr,
+		render_camera_remove_background && postfx && !hdr,
+		render_camera_smaa && postfx && !hdr,
 		render_overlay && postfx && !hdr
 	)
 	

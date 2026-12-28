@@ -572,6 +572,168 @@ function tab_frame_editor_camera_effect_type(fxtype)
 			
 			break
 		}
+		
+		// Vexel SMAA
+		case e_cam_fx.SMAA:
+		{
+			if (frame_editor_child_section("frame_editor/smaa", nameprefix + "smaa", nameprefix + "smaa/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "smaa/power", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_SMAA_POWER] * 100), 0, 200, 100, 1, tab.camera_effects.tbx_smaa_power, action_tl_frame_cam_fx_smaa_power)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Heat distortion
+		case e_cam_fx.HEAT_DISTORTION:
+		{
+			if (frame_editor_child_section("frame_editor/heat_distortion", nameprefix + "heat_distortion", nameprefix + "heat_distortion/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "heat_distortion/strength", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_HEAT_STRENGTH] * 1000), 0, 100, 10, 1, tab.camera_effects.tbx_heat_strength, action_tl_frame_cam_fx_heat_strength)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "heat_distortion/scale", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_HEAT_SCALE]), 1, 100, 10, 1, tab.camera_effects.tbx_heat_scale, action_tl_frame_cam_fx_heat_scale)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "heat_distortion/speed", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_HEAT_SPEED] * 100), 0, 500, 100, 1, tab.camera_effects.tbx_heat_speed, action_tl_frame_cam_fx_heat_speed)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Outline
+		case e_cam_fx.OUTLINE:
+		{
+			if (frame_editor_child_section("frame_editor/outline", nameprefix + "outline", nameprefix + "outline/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_color()
+				draw_button_color(nameprefix + "outline/color", dx, dy, dw, tl_edit.value[e_value.CAM_FX_OUTLINE_COLOR], c_black, false, action_tl_frame_cam_fx_outline_color)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "outline/radius", dx, dy, dw, tl_edit.value[e_value.CAM_FX_OUTLINE_RADIUS], 0.5, 10, 1, 0.1, tab.camera_effects.tbx_outline_radius, action_tl_frame_cam_fx_outline_radius)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "outline/power", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_OUTLINE_POWER] * 100), 0, 200, 100, 1, tab.camera_effects.tbx_outline_power, action_tl_frame_cam_fx_outline_power)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "outline/threshold_depth", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_OUTLINE_THRESHOLD_DEPTH] * 100), 0, 100, 10, 1, tab.camera_effects.tbx_outline_threshold_depth, action_tl_frame_cam_fx_outline_threshold_depth)
+				tab_next()
+				
+				tab_control_switch()
+				draw_switch(nameprefix + "outline/normal", dx, dy, tl_edit.value[e_value.CAM_FX_OUTLINE_NORMAL], action_tl_frame_cam_fx_outline_normal)
+				tab_next()
+				
+				if (tl_edit.value[e_value.CAM_FX_OUTLINE_NORMAL])
+				{
+					tab_control_meter()
+					draw_meter(nameprefix + "outline/threshold_normal", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_OUTLINE_THRESHOLD_NORMAL] * 100), 0, 100, 40, 1, tab.camera_effects.tbx_outline_threshold_normal, action_tl_frame_cam_fx_outline_threshold_normal)
+					tab_next()
+				}
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Curves
+		case e_cam_fx.CURVES:
+		{
+			if (frame_editor_child_section("frame_editor/curves", nameprefix + "curves", nameprefix + "curves/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_color()
+				draw_button_color(nameprefix + "curves/black", dx, dy, dw, tl_edit.value[e_value.CAM_FX_CURVES_BLACK], c_black, false, action_tl_frame_cam_fx_curves_black)
+				tab_next()
+				
+				tab_control_color()
+				draw_button_color(nameprefix + "curves/white", dx, dy, dw, tl_edit.value[e_value.CAM_FX_CURVES_WHITE], c_white, false, action_tl_frame_cam_fx_curves_white)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Remove background
+		case e_cam_fx.REMOVE_BACKGROUND:
+		{
+			if (frame_editor_child_section("frame_editor/remove_background", nameprefix + "remove_background", nameprefix + "remove_background/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_switch()
+				draw_switch(nameprefix + "remove_background/enable", dx, dy, tl_edit.value[e_value.CAM_FX_REMOVE_BACKGROUND_ENABLE], action_tl_frame_cam_fx_remove_background_enable)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Bilateral blur
+		case e_cam_fx.BILATERAL_BLUR:
+		{
+			if (frame_editor_child_section("frame_editor/bilateral_blur", nameprefix + "bilateral_blur", nameprefix + "bilateral_blur/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "bilateral_blur/radius", dx, dy, dw, tl_edit.value[e_value.CAM_FX_BILATERAL_RADIUS], 0.5, 8, 2, 0.1, tab.camera_effects.tbx_bilateral_radius, action_tl_frame_cam_fx_bilateral_radius)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "bilateral_blur/depth_sigma", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_BILATERAL_DEPTH_SIGMA] * 100), 1, 100, 10, 1, tab.camera_effects.tbx_bilateral_depth_sigma, action_tl_frame_cam_fx_bilateral_depth_sigma)
+				tab_next()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "bilateral_blur/normal_sigma", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_BILATERAL_NORMAL_SIGMA] * 100), 1, 100, 25, 1, tab.camera_effects.tbx_bilateral_normal_sigma, action_tl_frame_cam_fx_bilateral_normal_sigma)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
+		
+		// Vexel Emission glow
+		case e_cam_fx.EMISSION_GLOW:
+		{
+			if (frame_editor_child_section("frame_editor/emission_glow", nameprefix + "emission_glow", nameprefix + "emission_glow/tip"))
+			{
+				tab_collapse_start()
+				
+				tab_control_meter()
+				draw_meter(nameprefix + "emission_glow/intensity", dx, dy, dw, round(tl_edit.value[e_value.CAM_FX_EMISSION_GLOW_INTENSITY] * 100), 0, 400, 100, 1, tab.camera_effects.tbx_emission_glow_intensity, action_tl_frame_cam_fx_emission_glow_intensity)
+				tab_next()
+				
+				tab_collapse_end()
+			}
+			
+			break
+		}
 	}
 	
 	context_menu_group_temp = null

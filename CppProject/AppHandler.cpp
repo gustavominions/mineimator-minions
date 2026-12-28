@@ -1,4 +1,5 @@
 #include "AppHandler.hpp"
+#include "Mcp/McpServer.hpp"
 #include "AppWindow.hpp"
 
 #include "Asset/Font.hpp"
@@ -150,9 +151,23 @@ namespace
 
 int main(int argc, char* argv[])
 {
+	quint16 mcpPort = CppProject::McpServer::DefaultPort;
+	bool mcpStdio = false;
 	for (int index = 1; index < argc; index++)
-		if (QString::fromLocal8Bit(argv[index]) == "--ignore-gamingoverlay")
+	{
+		QString arg = QString::fromLocal8Bit(argv[index]);
+		if (arg == "--ignore-gamingoverlay")
 			return 0;
+		if (arg == "--mcp-stdio")
+			mcpStdio = true;
+		if (arg == "--mcp-port" && index + 1 < argc)
+			mcpPort = quint16(QString::fromLocal8Bit(argv[++index]).toUShort());
+	}
+	if (mcpStdio)
+	{
+		QCoreApplication coreApp(argc, argv);
+		return CppProject::McpServer::RunStdioBridge(mcpPort);
+	}
 
 	QString executablePath = argc > 0 ? QString::fromLocal8Bit(argv[0]) : QString();
 	CppProject::Diagnostics::Initialize(executablePath);
@@ -312,6 +327,20 @@ namespace CppProject
 				}
 				else if (arg == "--verbose-logs")
 					continue;
+				else if (arg == "--no-mcp")
+				{
+					mcpEnabled = false;
+					continue;
+				}
+				else if (arg == "--mcp-port")
+				{
+					if (!nextArg.isEmpty())
+					{
+						mcpPort = quint16(nextArg.toUShort());
+						a++;
+					}
+					continue;
+				}
 				else if (arg == "--test" && !RELEASE_MODE)
 					headless = true;
 
@@ -555,7 +584,20 @@ namespace CppProject
 		if (!qApp)
 			return 0;
 
+		if (mcpEnabled)
+		{
+			mcpServer = new McpServer();
+			mcpServer->Start(mcpPort);
+		}
+
 		int result = qApp->exec();
+
+		if (mcpServer)
+		{
+			mcpServer->Stop();
+			delete mcpServer;
+			mcpServer = nullptr;
+		}
 
 	#if OS_WINDOWS
 		if (!result)

@@ -23,6 +23,7 @@ namespace CppProject
 	struct GraphicsApiHandler;
 	struct Font;
 	struct Object;
+	class McpServer;
 	struct PrimitiveRenderer;
 	struct Raycast;
 	struct Shader;
@@ -74,6 +75,9 @@ namespace CppProject
 		PrimitiveRenderer* prRenderer = nullptr;
 		VertexBufferRenderer* vbRenderer = nullptr;
 		Raycast* worldRaycast = nullptr;
+		McpServer* mcpServer = nullptr;
+		bool mcpEnabled = true;
+		quint16 mcpPort = 47321;
 		
 		QVector<QString> args;
 		AppWindow* mainWindow = nullptr;

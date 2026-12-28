@@ -82,24 +82,31 @@ set(OPENAL_SOURCE_DIR "${DEV_DIR}/OpenAL/openal-soft-1.24.3")
 set(ZSTD_SOURCE_DIR "${DEV_DIR}/Zstd/zstd-1.5.7")
 
 set(ASSET_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Asset")
-set(GM_SHADERS_DIR "${REPO_DIR}/GmProject/shaders")
-set(CPPGEN_DIR "${REPO_DIR}/CppGen")
+set(GM_SHADERS_DIR "${ASSET_SOURCE_DIR}/Shaders")
 set(INSTALL_DIR "${REPO_DIR}/install")
+
+# Enable sccache compiler launcher automatically when available
+option(USE_SCCACHE "Use sccache to cache C/C++ compilations" ON)
+if(USE_SCCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+	find_program(SCCACHE_PROGRAM sccache)
+	if(SCCACHE_PROGRAM)
+		message(STATUS "Using sccache = ${SCCACHE_PROGRAM}")
+		set(CMAKE_C_COMPILER_LAUNCHER "${SCCACHE_PROGRAM}")
+		set(CMAKE_CXX_COMPILER_LAUNCHER "${SCCACHE_PROGRAM}")
+	endif()
+endif()
 
 if(WIN32 AND CMAKE_GENERATOR_PLATFORM STREQUAL "Win32")
 	set(WINDOWS_ARCH "Win32")
 	set(EXTERNAL_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/Win32")
 	set(QT_INSTALL_DIR "${QT_BASE_DIR}-Win32/install")
 	set(QT_SOURCE_DIR "${QT_BASE_DIR}-Win32/qt5")
-	set(CPPGEN_EXE "${CPPGEN_DIR}/Win32/CppGen.exe")
 	set(INSTALL_DIR "${REPO_DIR}/install-Win32")
 elseif(WIN32)
 	set(WINDOWS_ARCH "x64")
 	set(EXTERNAL_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/Win64")
-	set(CPPGEN_EXE "${CPPGEN_DIR}/Win64/CppGen.exe")
 elseif(APPLE)
 	set(EXTERNAL_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/Mac")
-	set(CPPGEN_EXE "${CPPGEN_DIR}/Mac/CppGen")
 	execute_process(COMMAND brew --prefix libomp
 		RESULT_VARIABLE LIBOMP_RESULT
 		OUTPUT_VARIABLE LIBOMP_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -120,13 +127,11 @@ elseif(APPLE)
 	set(OpenMP_CXX_INCLUDE_DIR "${LIBOMP_PREFIX}/include" CACHE PATH "" FORCE)
 else()
 	set(EXTERNAL_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/Linux")
-	set(CPPGEN_EXE "${CPPGEN_DIR}/Linux/CppGen")
 	if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 21)
 		list(APPEND CLANG21_WARNING_SUPPRESSIONS -Wno-nontrivial-memcall)
 	endif()
 endif()
 
-message(STATUS "CppGen location = ${CPPGEN_EXE}")
 message(STATUS "External libraries = ${EXTERNAL_PLATFORM_DIR}")
 message(STATUS "Qt installation = ${QT_INSTALL_DIR}")
 
@@ -158,173 +163,44 @@ set(CMAKE_AUTORCC OFF)
 set(CMAKE_AUTOUIC OFF)
 
 # Find OpenMP
-find_package(OpenMP REQUIRED COMPONENTS CXX)
+find_package(OpenMP COMPONENTS CXX)
 
-# Track GameMaker inventory changes so an existing build tree reconfigures
-# before consuming a refreshed asset manifest
-set(CPPGEN_INVENTORY_GLOBS
-	"${REPO_DIR}/GmProject/*.gml"
-	"${REPO_DIR}/GmProject/*.yy"
-	"${REPO_DIR}/GmProject/*.png"
-	"${REPO_DIR}/GmProject/*.vsh"
-	"${REPO_DIR}/GmProject/*.fsh"
+# Discover sprites, shaders, and compiled D3D11 bytecode directly from CppProject/Asset
+file(GLOB_RECURSE ASSET_SPRITE_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
+	"${ASSET_SOURCE_DIR}/Sprites/*.png"
 )
-# Xcode cannot safely reload its project while a build is active
-if(CMAKE_GENERATOR STREQUAL "Xcode") 
-	file(GLOB_RECURSE CPPGEN_CONFIGURE_INVENTORY LIST_DIRECTORIES FALSE ${CPPGEN_INVENTORY_GLOBS})
-else()
-	file(GLOB_RECURSE CPPGEN_CONFIGURE_INVENTORY CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE ${CPPGEN_INVENTORY_GLOBS})
-endif()
+list(SORT ASSET_SPRITE_FILES)
 
-# Refresh Assets.cmake manifest using CppGen
-set(CPPGEN_ASSET_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Generated/Assets.cmake")
-execute_process(
-	COMMAND "${CPPGEN_EXE}" "${REPO_DIR}" "${CPPGEN_DIR}/gml.json" "--assets-manifest"
-	WORKING_DIRECTORY "${CPPGEN_DIR}"
-	RESULT_VARIABLE CPPGEN_ASSET_MANIFEST_RESULT
-	OUTPUT_VARIABLE CPPGEN_ASSET_MANIFEST_OUTPUT
-	ERROR_VARIABLE CPPGEN_ASSET_MANIFEST_ERROR
-)
-if(NOT CPPGEN_ASSET_MANIFEST_RESULT EQUAL 0)
-	message(FATAL_ERROR
-		"CppGen did not create ${CPPGEN_ASSET_MANIFEST} (exit ${CPPGEN_ASSET_MANIFEST_RESULT}).\n"
-		"${CPPGEN_ASSET_MANIFEST_OUTPUT}${CPPGEN_ASSET_MANIFEST_ERROR}")
-endif()
-if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
-	# Refresh frame ordering and asset folders when GameMaker metadata changes
-	set(CPPGEN_METADATA_FILES ${CPPGEN_CONFIGURE_INVENTORY})
-	list(FILTER CPPGEN_METADATA_FILES INCLUDE REGEX "\\.yy$")
-	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-		"${CPPGEN_ASSET_MANIFEST}" ${CPPGEN_METADATA_FILES})
-endif()
-include("${CPPGEN_ASSET_MANIFEST}")
-
-# Perform conversion of modified scripts
-execute_process(
-	COMMAND "${CPPGEN_EXE}" "${REPO_DIR}" "${CPPGEN_DIR}/gml.json"
-	WORKING_DIRECTORY "${CPPGEN_DIR}"
-	RESULT_VARIABLE CPPGEN_BUILD_RESULT
-	OUTPUT_VARIABLE CPPGEN_BUILD_OUTPUT
-	ERROR_VARIABLE CPPGEN_BUILD_ERROR
-)
-if(NOT CPPGEN_BUILD_RESULT EQUAL 0)
-	message(FATAL_ERROR
-		"CppGen failed while refreshing generated sources (exit ${CPPGEN_BUILD_RESULT}).\n"
-		"${CPPGEN_BUILD_OUTPUT}${CPPGEN_BUILD_ERROR}")
-endif()
-
-# Updating a GameMaker file runs CppGen without reconfiguring CMake
-set(CPPGEN_BUILD_STAMP "${CMAKE_CURRENT_BINARY_DIR}/CppGen.stamp")
-add_custom_command(
-	OUTPUT "${CPPGEN_BUILD_STAMP}"
-	COMMAND "${CPPGEN_EXE}" "${REPO_DIR}" "${CPPGEN_DIR}/gml.json"
-		"$<$<CONFIG:Release>:--clean>"
-	COMMAND "${CMAKE_COMMAND}" -E touch "${CPPGEN_BUILD_STAMP}"
-	DEPENDS ${CPPGEN_CONFIGURE_INVENTORY} "${CPPGEN_EXE}" "${CPPGEN_DIR}/gml.json"
-	WORKING_DIRECTORY "${CPPGEN_DIR}"
-	COMMENT "Running CppGen"
-	VERBATIM
-)
-
-# Reconstruct GameMaker folder hierarchy
-function(add_gm_manifest_entries CATEGORY ENTRIES_VARIABLE FILES_VARIABLE RESOURCE_ENTRIES_VARIABLE ALIASES_VARIABLE)
-	set(GM_FILES)
-	if(RESOURCE_ENTRIES_VARIABLE)
-		set(GM_RESOURCE_ENTRIES)
-	endif()
-	if(ALIASES_VARIABLE)
-		set(GM_ALIASES)
-	endif()
-
-	foreach(GM_ENTRY IN LISTS ${ENTRIES_VARIABLE})
-		string(REPLACE "|" ";" GM_ENTRY_PARTS "${GM_ENTRY}")
-		list(GET GM_ENTRY_PARTS 0 GM_ENTRY_PATH)
-		set(GM_ENTRY_FILE "${REPO_DIR}/${GM_ENTRY_PATH}")
-		list(APPEND GM_FILES "${GM_ENTRY_FILE}")
-
-		if(RESOURCE_ENTRIES_VARIABLE)
-			list(GET GM_ENTRY_PARTS 1 GM_ENTRY_ALIAS)
-			list(GET GM_ENTRY_PARTS 2 GM_ENTRY_GROUP)
-			list(APPEND GM_RESOURCE_ENTRIES "${GM_ENTRY_FILE}|${GM_ENTRY_ALIAS}")
-			if(ALIASES_VARIABLE)
-				list(APPEND GM_ALIASES "${GM_ENTRY_ALIAS}")
-			endif()
-			if(CATEGORY STREQUAL "Sprites")
-				get_filename_component(GM_ENTRY_DIRECTORY "${GM_ENTRY_FILE}" DIRECTORY)
-				get_filename_component(GM_ENTRY_NAME "${GM_ENTRY_DIRECTORY}" NAME)
-				if(GM_ENTRY_GROUP STREQUAL "")
-					set(GM_ENTRY_GROUP "${GM_ENTRY_NAME}")
-				else()
-					set(GM_ENTRY_GROUP "${GM_ENTRY_GROUP}/${GM_ENTRY_NAME}")
-				endif()
-			endif()
-		else()
-			list(GET GM_ENTRY_PARTS 1 GM_ENTRY_GROUP)
-		endif()
-
-		set(GM_SOURCE_GROUP "GmProject/${CATEGORY}")
-		if(NOT GM_ENTRY_GROUP STREQUAL "")
-			string(APPEND GM_SOURCE_GROUP "/${GM_ENTRY_GROUP}")
-		endif()
-		source_group("${GM_SOURCE_GROUP}" FILES "${GM_ENTRY_FILE}")
-	endforeach()
-
-	set(${FILES_VARIABLE} "${GM_FILES}" PARENT_SCOPE)
-	if(RESOURCE_ENTRIES_VARIABLE)
-		set(${RESOURCE_ENTRIES_VARIABLE} "${GM_RESOURCE_ENTRIES}" PARENT_SCOPE)
-	endif()
-	if(ALIASES_VARIABLE)
-		set(${ALIASES_VARIABLE} "${GM_ALIASES}" PARENT_SCOPE)
-	endif()
-endfunction()
-
-add_gm_manifest_entries("Sprites" CPPGEN_SPRITE_RESOURCE_ENTRIES
-	GM_SPRITE_FILES GM_SPRITE_RESOURCE_ENTRIES "")
-add_gm_manifest_entries("Shaders" CPPGEN_SHADER_RESOURCE_ENTRIES
-	GM_SHADER_FILES GM_SHADER_RESOURCE_ENTRIES GM_SHADER_ALIASES)
-add_gm_manifest_entries("Scripts" CPPGEN_SCRIPT_ENTRIES
-	GM_SCRIPT_FILES "" "")
-
-# Combine shaders from CppProject/Asset/Shaders and GmProject/shaders
-file(GLOB_RECURSE ASSET_SHADER_SOURCE_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
+file(GLOB_RECURSE SHADER_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 	"${ASSET_SOURCE_DIR}/Shaders/*.vsh"
 	"${ASSET_SOURCE_DIR}/Shaders/*.fsh"
 	"${ASSET_SOURCE_DIR}/Shaders/*.gsh.hlsl"
 	"${ASSET_SOURCE_DIR}/Shaders/*.gsh.glsl"
 )
-list(SORT ASSET_SHADER_SOURCE_FILES)
-set(SHADER_FILES)
-foreach(ASSET_SHADER_SOURCE_FILE IN LISTS ASSET_SHADER_SOURCE_FILES)
-	get_filename_component(ASSET_SHADER_NAME "${ASSET_SHADER_SOURCE_FILE}" NAME)
-	list(FIND GM_SHADER_ALIASES "Shaders/${ASSET_SHADER_NAME}" GAME_MAKER_SHADER_INDEX)
-	if(GAME_MAKER_SHADER_INDEX EQUAL -1)
-		list(APPEND SHADER_FILES "${ASSET_SHADER_SOURCE_FILE}")
-	endif()
-endforeach()
+list(SORT SHADER_FILES)
 
-# Exclude compiled D3D bytecode from source tree
 file(GLOB_RECURSE D3D_SHADER_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 	"${ASSET_SOURCE_DIR}/Shaders/*.d3d"
 )
 list(SORT D3D_SHADER_FILES)
 
-# Assemble embedded
-set(ASSET_RESOURCE_ENTRIES ${GM_SPRITE_RESOURCE_ENTRIES})
+# Assemble embedded Qt resource entries
+set(ASSET_RESOURCE_ENTRIES)
+foreach(SPRITE_FILE IN LISTS ASSET_SPRITE_FILES)
+	get_filename_component(SPRITE_NAME "${SPRITE_FILE}" NAME)
+	list(APPEND ASSET_RESOURCE_ENTRIES "${SPRITE_FILE}|Sprites/${SPRITE_NAME}")
+endforeach()
 foreach(SHADER_FILE IN LISTS SHADER_FILES)
 	get_filename_component(SHADER_NAME "${SHADER_FILE}" NAME)
-	list(APPEND ASSET_RESOURCE_ENTRIES
-		"${SHADER_FILE}|Shaders/${SHADER_NAME}")
+	list(APPEND ASSET_RESOURCE_ENTRIES "${SHADER_FILE}|Shaders/${SHADER_NAME}")
 endforeach()
-list(APPEND ASSET_RESOURCE_ENTRIES ${GM_SHADER_RESOURCE_ENTRIES})
 foreach(D3D_SHADER_FILE IN LISTS D3D_SHADER_FILES)
 	file(RELATIVE_PATH D3D_SHADER_ALIAS "${ASSET_SOURCE_DIR}" "${D3D_SHADER_FILE}")
 	file(TO_CMAKE_PATH "${D3D_SHADER_ALIAS}" D3D_SHADER_ALIAS)
-	list(APPEND ASSET_RESOURCE_ENTRIES
-		"${D3D_SHADER_FILE}|${D3D_SHADER_ALIAS}")
+	list(APPEND ASSET_RESOURCE_ENTRIES "${D3D_SHADER_FILE}|${D3D_SHADER_ALIAS}")
 endforeach()
 
-# Show GameMaker assets in the main project
-set(IDE_ONLY_FILES ${GM_SPRITE_FILES} ${GM_SHADER_FILES} ${GM_SCRIPT_FILES} ${SHADER_FILES})
+set(IDE_ONLY_FILES ${SHADER_FILES})
 set_source_files_properties(${IDE_ONLY_FILES} PROPERTIES HEADER_FILE_ONLY TRUE)
 source_group("CppProject/Asset/Shaders" FILES ${SHADER_FILES})
 
@@ -375,13 +251,13 @@ qt5_wrap_cpp(WORLD_MOC_SOURCES
 target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})
 
-set_source_files_properties("${CPPGEN_BUILD_STAMP}" PROPERTIES GENERATED TRUE HEADER_FILE_ONLY TRUE)
-target_sources(${PROJECT_NAME} PRIVATE "${CPPGEN_BUILD_STAMP}")
-
+# Precompiled header for Common.hpp (also force-included across all TUs)
+target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Common.hpp")
+set_source_files_properties(${RESOURCE_SOURCES} ${WORLD_MOC_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 if(MSVC)
-	target_compile_options(${PROJECT_NAME} PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/Common.hpp")
+	set_source_files_properties(${RESOURCE_SOURCES} ${WORLD_MOC_SOURCES} PROPERTIES COMPILE_OPTIONS "/FI${CMAKE_CURRENT_SOURCE_DIR}/Common.hpp")
 else()
-	target_compile_options(${PROJECT_NAME} PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/Common.hpp")
+	set_source_files_properties(${RESOURCE_SOURCES} ${WORLD_MOC_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/Common.hpp")
 endif()
 target_include_directories(${PROJECT_NAME} PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}"
@@ -413,9 +289,9 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 	"RELEASE_MODE=$<IF:$<CONFIG:Release>,1,0>"
 	"OPTIMIZED=$<IF:$<OR:$<CONFIG:RelWithDebInfo>,$<CONFIG:Release>>,1,0>"
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE
-	OpenMP::OpenMP_CXX
-)
+if(OpenMP_CXX_FOUND)
+	target_link_libraries(${PROJECT_NAME} PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 if(WIN32)
 	message(STATUS "Windows platform (${WINDOWS_ARCH})")
@@ -423,10 +299,33 @@ if(WIN32)
 
 	# Qt and the bundled static libraries are built against the static MSVC CRT
 	set_property(TARGET ${PROJECT_NAME} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
-	target_compile_options(${PROJECT_NAME} PRIVATE /MP /bigobj)
+	if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+		target_compile_options(${PROJECT_NAME} PRIVATE
+			/bigobj
+			/arch:AVX2
+			/clang:-Wno-nontrivial-memcall
+			/clang:-Wno-unused-value
+			/clang:-Wno-parentheses
+			/clang:-Wno-logical-op-parentheses
+			/clang:-Wno-switch
+			/clang:-Wno-dangling-else
+			/clang:-Wno-deprecated-declarations
+			/clang:-Wno-ignored-attributes
+			/clang:-Wno-macro-redefined
+			/clang:-Wno-unknown-pragmas
+			/clang:-Wno-tautological-compare
+			/clang:-Wno-microsoft-enum-value
+		)
+	else()
+		target_compile_options(${PROJECT_NAME} PRIVATE /MP /bigobj)
+	endif()
 	target_compile_definitions(${PROJECT_NAME} PRIVATE OS_WINDOWS)
 	if(MSVC)
-		target_compile_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:/Zi>")
+		if(SCCACHE_PROGRAM OR CMAKE_CXX_COMPILER_LAUNCHER)
+			target_compile_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:/Z7>")
+		else()
+			target_compile_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:/Zi>")
+		endif()
 		target_link_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>")
 	endif()
 
@@ -535,8 +434,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 	Qt5::Network
 )
 
-# Copy datafiles from GmProjects into build folder for developer configurations
-set(DATAFILES_SOURCE_DIR "${REPO_DIR}/GmProject/datafiles")
+# Copy datafiles from Assets into build folder for developer configurations
+set(DATAFILES_SOURCE_DIR "${REPO_DIR}/Assets")
 if(WIN32)
 	set(DATAFILES_OUTPUT_DIR "${CMAKE_BINARY_DIR}")
 else()

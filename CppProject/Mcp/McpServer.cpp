@@ -595,6 +595,21 @@ namespace CppProject
 			p["save_path"] = MakeProp("string", "Optional PNG file path to also save screenshot on disk");
 			tools.append(MakeToolDef("capture_viewport", "Capture the live Mine-imator viewport/window as a PNG image for visual inspection.", p));
 		}
+		{
+			QJsonObject p;
+			p["output_path"] = MakeProp("string", "Destination video file path (e.g. 'C:/path/to/video.mp4')");
+			p["width"] = MakeProp("integer", "Video width in pixels (default 1280)");
+			p["height"] = MakeProp("integer", "Video height in pixels (default 720)");
+			p["fps"] = MakeProp("number", "Framerate (default 30)");
+			p["renderer"] = MakeProp("string", "Renderer mode: realistic, standard, or quick (default realistic)");
+			p["bitrate"] = MakeProp("integer", "Video bitrate in bps (default 4000000)");
+			p["start_frame"] = MakeProp("number", "Optional start frame (default 0)");
+			p["end_frame"] = MakeProp("number", "Optional end frame (default timeline_length)");
+			p["watermark"] = MakeProp("boolean", "Include watermark (default false)");
+			p["include_audio"] = MakeProp("boolean", "Include audio tracks (default false)");
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to render from");
+			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_app_state until window_state is empty.", p, {"output_path"}));
+		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, and e_modifier names.", QJsonObject()));
 
 		QJsonObject res;
@@ -631,6 +646,7 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
+		if (name == "export_video") return ToolExportVideo(args);
 		if (name == "list_enums") return ToolListEnums();
 
 		return MakeTextResult("Unknown tool: " + name, true);
@@ -695,6 +711,14 @@ namespace CppProject
 		o["project_render_shadows"] = bool(global::_app->project_render_shadows);
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
 		o["project_render_smoke_simulation"] = bool(global::_app->project_render_smoke_simulation);
+		o["window_state"] = global::_app->window_state.QStr();
+		if (global::_app->window_state.QStr() == "export_movie")
+		{
+			o["export_filename"] = global::_app->export_filename.QStr();
+			o["export_frame"] = global::_app->exportmovie_frame;
+			double durSec = (global::_app->exportmovie_marker_end.ToReal() - global::_app->exportmovie_marker_start.ToReal()) / std::max(1.0, global::_app->project_tempo.ToReal());
+			o["export_total_frames"] = std::ceil(durSec * global::_app->exportmovie_framespersecond.ToReal());
+		}
 		if (List* tls = FindList(global::_app->project_timeline_list))
 			o["timeline_count"] = qint64(tls->vec.size());
 		return MakeJsonResult(o);
@@ -841,15 +865,13 @@ namespace CppProject
 			global::_app->setting_place_new = oldPlaceNew;
 			global::_app->bench_tab = oldTab;
 
-			created = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
-			if (!created)
+			if (List* tlList = FindList(global::_app->project_timeline_list))
 			{
-				if (List* tlList = FindList(global::_app->project_timeline_list))
-				{
-					if (tlList->vec.size() > prevCount)
-						created = ObjTypeOpt(obj_timeline, tlList->vec.last().value.ToInt());
-				}
+				if (tlList->vec.size() > prevCount)
+					created = ObjTypeOpt(obj_timeline, tlList->vec[prevCount].value.ToInt());
 			}
+			if (!created)
+				created = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
 		}
 
 		if (!created)
@@ -1288,6 +1310,98 @@ namespace CppProject
 		QJsonObject res;
 		res["content"] = content;
 		return res;
+	}
+
+	QJsonObject McpServer::ToolExportVideo(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
+			return MakeTextResult("An export is already in progress.", true);
+
+		QString outPath = args["output_path"].toString().trimmed();
+		if (outPath.isEmpty())
+			return MakeTextResult("output_path is required.", true);
+
+		QDir().mkpath(QFileInfo(outPath).absolutePath());
+		QString ext = QFileInfo(outPath).suffix().toLower();
+		if (ext.isEmpty()) { ext = "mp4"; outPath += ".mp4"; }
+
+		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : global::_app->project_video_width.ToInt();
+		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : global::_app->project_video_height.ToInt();
+		if (width <= 0) width = 1280;
+		if (height <= 0) height = 720;
+		width = IntType(std::ceil(double(width) / 2.0) * 2.0);
+		height = IntType(std::ceil(double(height) / 2.0) * 2.0);
+
+		RealType fps = args.contains("fps") ? args["fps"].toDouble() : 30.0;
+		if (fps <= 0) fps = 30.0;
+		IntType bitrate = args.contains("bitrate") ? IntType(args["bitrate"].toInt()) : 4000000;
+		BoolType includeAudio = args.contains("include_audio") ? BoolType(args["include_audio"].toBool()) : false;
+		BoolType watermark = args.contains("watermark") ? BoolType(args["watermark"].toBool()) : false;
+
+		IntType renderer = e_renderer_REALISTIC;
+		if (args.contains("renderer") && args["renderer"].isString())
+		{
+			QString r = args["renderer"].toString().toLower();
+			if (r == "standard") renderer = e_renderer_STANDARD;
+			else if (r == "quick" || r == "low") renderer = e_renderer_QUICK;
+			else renderer = e_renderer_REALISTIC;
+		}
+
+		if (args.contains("camera_save_id") && args["camera_save_id"].isString())
+		{
+			if (obj_timeline* cam = FindTimelineByArg(args, "camera_save_id", "camera_name"))
+				global::_app->timeline_camera = cam->id;
+		}
+
+		RealType startFrame = args.contains("start_frame") ? args["start_frame"].toDouble() : 0.0;
+		RealType endFrame = args.contains("end_frame") ? args["end_frame"].toDouble() : global::_app->timeline_length.ToReal();
+		if (endFrame <= startFrame)
+			endFrame = startFrame + global::_app->project_tempo.ToReal() * 3.0;
+
+		popup_close(ScopeAny(global::_app->id));
+
+		global::_app->project_video_width = width;
+		global::_app->project_video_height = height;
+		global::_app->export_filename = StringType(outPath);
+		global::_app->exportmovie_marker_previous = global::_app->timeline_marker;
+		global::_app->exportmovie_format = StringType(ext);
+		global::_app->exportmovie_framespersecond = fps;
+		global::_app->exportmovie_renderer = renderer;
+		global::_app->exportmovie_current_sound = null_;
+		global::_app->exportmovie_current_timeline = null_;
+		global::_app->exportmovie_marker_start = startFrame;
+		global::_app->exportmovie_marker_end = endFrame;
+		global::_app->exportmovie_width = RealType(width);
+		global::_app->exportmovie_height = RealType(height);
+
+		QString fmt = (ext == "wmv") ? "asf" : ext;
+		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
+		VarType err = movie_start(StringType(outPath), StringType(fmt));
+		if (err.ToInt() < 0)
+			return MakeTextResult(QString("movie_start failed with error code %1").arg(err.ToInt()), true);
+
+		global::render_background = true;
+		global::render_hidden = false;
+		global::render_watermark = watermark;
+		global::_app->exportmovie_start = get_timer();
+		global::_app->exportmovie_frame_last_time = global::_app->exportmovie_start;
+		global::_app->exportmovie_frame = 0;
+		export_start(ScopeAny(global::_app->id), StringType("export_movie"));
+		global::_app->timeline_marker = startFrame;
+		action_tl_play_start(ScopeAny(global::_app->id));
+		app_update_animate(ScopeAny(global::_app->id));
+
+		double durSec = (endFrame - startFrame) / std::max(1.0, global::_app->project_tempo.ToReal());
+		QJsonObject out;
+		out["started"] = true;
+		out["output_path"] = outPath;
+		out["width"] = qint64(width);
+		out["height"] = qint64(height);
+		out["fps"] = fps;
+		out["start_frame"] = startFrame;
+		out["end_frame"] = endFrame;
+		out["total_frames"] = std::ceil(durSec * fps);
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolListEnums()

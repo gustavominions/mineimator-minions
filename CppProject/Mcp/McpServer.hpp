@@ -62,6 +62,7 @@ namespace CppProject
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);
+		QJsonObject ToolExportVideo(const QJsonObject& args);
 		QJsonObject ToolListEnums();
 
 		QTcpServer* server = nullptr;

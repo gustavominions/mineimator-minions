@@ -32,6 +32,8 @@ function project_startup()
 	tl_focus = null
 	
 	project_bend_style = "blocky"
+	project_render_planar_mirrors = true
+	project_render_smoke_simulation = true
 
 	project_matrix_update_id = 0
 	project_matrix_order_key = null

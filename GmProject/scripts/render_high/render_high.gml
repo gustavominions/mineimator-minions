@@ -202,6 +202,8 @@ function render_high()
 			render_high_shadows_sun()
 		}
 		
+		if (app.project_render_planar_mirrors)
+			render_planar_mirrors_prepare()
 		render_high_create_gbuffers()
 		
 		// Shadows
@@ -228,10 +230,18 @@ function render_high()
 		if (render_reflections)
 			render_high_reflections(finalsurf)
 		
-		// Fog
+		// Vexel Planar Mirrors
+		if (ds_list_size(render_planar_mirror_list) > 0)
+			finalsurf = render_planar_mirrors_composite(finalsurf)
+		
+		// Fog & Vexel Smoke Simulation update
 		if (env_fog_show && renderer_current != e_renderer.STANDARD)
 			render_high_fog(finalsurf)
+		with (obj_timeline)
+			if (smoke_sim_enabled && !hide)
+				volume_simulation_live_update(id)
 		render_volumetric_fog(finalsurf, render_surface_depth)
+		finalsurf = render_smoke_volumes(finalsurf)
 
 		// Apply HDR effects before tonemapping (DoF, Bloom, Glow, Lens Dirt)
 		render_fx_refresh(true, true, true)

@@ -23,6 +23,20 @@ function tl_copy(to)
 	to.video_volume = video_volume
 	to.video_loop = video_loop
 	to.video_spatial = video_spatial
+	to.planar_mirror = planar_mirror
+	to.planar_mirror_mix = planar_mirror_mix
+	to.planar_mirror_roughness = planar_mirror_roughness
+	to.planar_mirror_tint = planar_mirror_tint
+	to.smoke_sim_enabled = smoke_sim_enabled
+	to.smoke_sim_emit = smoke_sim_emit
+	to.smoke_sim_live_preview = smoke_sim_live_preview
+	to.smoke_sim_density = smoke_sim_density
+	to.smoke_sim_buoyancy = smoke_sim_buoyancy
+	to.smoke_sim_dissipation = smoke_sim_dissipation
+	to.smoke_sim_emission_strength = smoke_sim_emission_strength
+	to.smoke_sim_resolution = smoke_sim_resolution
+	to.smoke_sim_baked = smoke_sim_baked
+	to.smoke_sim_affect_simulations = smoke_sim_affect_simulations
 	
 	to.lock_bend = lock_bend
 	to.part_mixing_shapes = part_mixing_shapes

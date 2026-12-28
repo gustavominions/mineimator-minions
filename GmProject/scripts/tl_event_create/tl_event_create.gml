@@ -56,6 +56,26 @@ function tl_event_create()
 	video_texture = null
 	video_sound_play_index = null
 	
+	// Vexel Planar Mirror properties
+	planar_mirror = false
+	planar_mirror_mix = 0.85
+	planar_mirror_roughness = 0.05
+	planar_mirror_tint = c_white
+	planar_mirror_capture = null
+	
+	// Vexel Smoke Simulation properties
+	smoke_sim_enabled = false
+	smoke_sim_emit = true
+	smoke_sim_live_preview = true
+	smoke_sim_density = 1.0
+	smoke_sim_buoyancy = 0.5
+	smoke_sim_dissipation = 0.98
+	smoke_sim_emission_strength = 0.0
+	smoke_sim_resolution = 32
+	smoke_sim_baked = false
+	smoke_sim_affect_simulations = true
+	smoke_sim_surface = null
+	
 	model_part = null
 	model_part_name = ""
 	

@@ -32,6 +32,26 @@ function project_save_timeline()
 			json_save_var("video_volume", video_volume)
 			json_save_var_bool("video_loop", video_loop)
 			json_save_var_bool("video_spatial", video_spatial)
+			if (planar_mirror)
+			{
+				json_save_var_bool("planar_mirror", planar_mirror)
+				json_save_var("planar_mirror_mix", planar_mirror_mix)
+				json_save_var("planar_mirror_roughness", planar_mirror_roughness)
+				json_save_var_color("planar_mirror_tint", planar_mirror_tint)
+			}
+			if (smoke_sim_enabled)
+			{
+				json_save_var_bool("smoke_sim_enabled", smoke_sim_enabled)
+				json_save_var_bool("smoke_sim_emit", smoke_sim_emit)
+				json_save_var_bool("smoke_sim_live_preview", smoke_sim_live_preview)
+				json_save_var("smoke_sim_density", smoke_sim_density)
+				json_save_var("smoke_sim_buoyancy", smoke_sim_buoyancy)
+				json_save_var("smoke_sim_dissipation", smoke_sim_dissipation)
+				json_save_var("smoke_sim_emission_strength", smoke_sim_emission_strength)
+				json_save_var("smoke_sim_resolution", smoke_sim_resolution)
+				json_save_var_bool("smoke_sim_baked", smoke_sim_baked)
+				json_save_var_bool("smoke_sim_affect_simulations", smoke_sim_affect_simulations)
+			}
 		}
 		json_save_var("render_depth", render_depth)
 		json_save_var_bool("render_depth_custom", render_depth_custom)

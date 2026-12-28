@@ -202,6 +202,37 @@ function tab_timeline_editor_appearance()
 	tab_next()
 
 	tab_set_columns(false)
+	
+	// Vexel Planar Mirror (Surface timelines)
+	if (tl_edit.type = e_tl_type.SURFACE)
+	{
+		tab_control_switch()
+		draw_button_collapse("timeline_editor/planar_mirror", collapse_map[?"timeline_editor/planar_mirror"], action_tl_planar_mirror, tl_edit.planar_mirror, "timeline_editor/planar_mirror/name", "timeline_editor/planar_mirror/tip")
+		tab_next()
+		
+		if (tl_edit.planar_mirror && collapse_map[?"timeline_editor/planar_mirror"])
+		{
+			tab_collapse_start()
+			
+			tab_control_meter()
+			draw_meter("timeline_editor/planar_mirror/mix", dx, dy, dw, round(tl_edit.planar_mirror_mix * 100), 0, 100, 85, 1, tab.appearance.tbx_glint_scale, action_tl_planar_mirror_mix)
+			tab_next()
+			
+			tab_control_meter()
+			draw_meter("timeline_editor/planar_mirror/roughness", dx, dy, dw, round(tl_edit.planar_mirror_roughness * 100), 0, 100, 5, 1, tab.appearance.tbx_glint_speed, action_tl_planar_mirror_roughness)
+			tab_next()
+			
+			tab_control_color()
+			draw_button_color("timeline_editor/planar_mirror/tint", dx, dy, dw, tl_edit.planar_mirror_tint, c_white, false, action_tl_planar_mirror_tint)
+			tab_next()
+			
+			tab_collapse_end()
+		}
+	}
+	
+	// Vexel Smoke Simulation
+	if (tl_edit.type = e_tl_type.CUBE || tl_edit.type = e_tl_type.SPHERE || tl_edit.type = e_tl_type.CYLINDER || tl_edit.type = e_tl_type.CONE)
+		tab_timeline_editor_smoke_simulation()
 		
 	// Mode visibility
 	tab_control_switch()

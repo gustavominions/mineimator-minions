@@ -566,6 +566,16 @@ function tab_renderer()
 	tab_control_switch()
 	draw_switch("render/material_maps", dx, dy, project_render_material_maps, action_project_render_material_maps, "render/material_maps_tip")
 	tab_next()
+	
+	// Vexel Planar Mirrors
+	tab_control_switch()
+	draw_switch("render/planar_mirrors", dx, dy, project_render_planar_mirrors, action_project_render_planar_mirrors, "render/planar_mirrors_tip")
+	tab_next()
+	
+	// Vexel Smoke Simulation
+	tab_control_switch()
+	draw_switch("render/smoke_simulation", dx, dy, project_render_smoke_simulation, action_project_render_smoke_simulation, "render/smoke_simulation_tip")
+	tab_next()
 
 	tab_control(24)
 

@@ -1,5 +1,6 @@
 #include "World/World.hpp"
 #include "Asset/Object.hpp"
+#include "Asset/DataStructure.hpp"
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -209,8 +210,537 @@ namespace CppProject
 		std::fprintf(stderr, "newest multiplayer record and embedded player precedence verified\n");
 	}
 
+	static void CheckNativeKeyframeMove(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		obj_timeline* ta = ObjTypeOpt(obj_timeline, a);
+		obj_timeline* tb = ObjTypeOpt(obj_timeline, b);
+		if (!ta || !tb || ds_list_size(ta->keyframe_list) || ds_list_size(tb->keyframe_list))
+			throw QString("native keyframe fixture creation failed");
+
+		const QVector<IntType> originalA{0, 4, 8, 12};
+		const QVector<IntType> originalB{0, 3, 6, 9};
+		auto create = [&](IntType timeline, const QVector<IntType>& positions, IntType offset)
+		{
+			QVector<IntType> ids;
+			for (IntType i = 0; i < positions.size(); i++)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(timeline), positions[i]);
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != positions[i])
+					throw QString("native keyframe fixture insertion failed");
+				key->value[e_value_POS_X] = offset + i * 10;
+				ids.append(id);
+			}
+			return ids;
+		};
+		const QVector<IntType> af = create(a, originalA, 20);
+		const QVector<IntType> bf = create(b, originalB, 100);
+		const QVector<IntType> originalOrder{0, 1, 2, 3};
+
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+
+		auto check = [&](IntType timeline, const QVector<IntType>& ids, const QVector<IntType>& order,
+			const QVector<IntType>& positions, IntType offset, const char* phase, bool isA)
+		{
+			obj_timeline* target = ObjTypeOpt(obj_timeline, timeline);
+			List* list = target ? FindList(target->keyframe_list) : nullptr;
+			QString error;
+			if (!list || list->vec.size() != order.size())
+				error = QString("%1: %2 expected %3 keyframes, got %4").arg(phase)
+					.arg(isA ? "target" : "unrelated").arg(order.size()).arg(list ? list->vec.size() : -1);
+			else
+				for (int i = 0; i < order.size(); i++)
+				{
+					IntType id = list->vec[i].value.ToInt();
+					obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+					if (id != ids[order[i]] || !key || key->position.ToReal() != positions[i] ||
+						key->value.Value(e_value_POS_X).ToReal() != offset + order[i] * 10)
+					{
+						error = QString("%1: %2 frame %3 expected id %4 at %5, got id %6")
+							.arg(phase).arg(isA ? "target" : "unrelated").arg(i)
+							.arg(qint64(ids[order[i]])).arg(qint64(positions[i])).arg(qint64(id));
+						break;
+					}
+				}
+			if (!error.isEmpty())
+			{
+				if (list)
+					for (int i = 0; i < order.size(); i++)
+					{
+						const IntType id = ids[order[i]];
+						if (ds_list_find_index(target->keyframe_list, id) < 0 && ObjTypeOpt(obj_keyframe, id))
+							tl_keyframe_add(ScopeAny(timeline), positions[i], id);
+					}
+				throw error;
+			}
+		};
+
+		auto verify = [&](const QVector<IntType>& order, const QVector<IntType>& positions, const char* phase)
+		{
+			check(a, af, order, positions, 20, phase, true);
+			check(b, bf, originalOrder, originalB, 100, phase, false);
+		};
+		auto selectOther = [&](bool keyframe)
+		{
+			tl_deselect_all();
+			if (keyframe)
+				tl_keyframe_select(bf[2]);
+			else
+				tl_select(ScopeAny(b));
+			app_update_tl_edit(appScope);
+		};
+		auto checkSelection = [&](bool selected, bool keyframe)
+		{
+			if (ta->selected || bool(tb->selected) != selected)
+				throw QString("native keyframe move replay changed timeline selection");
+			for (IntType id : af)
+				if (ObjTypeOpt(obj_keyframe, id)->selected)
+					throw QString("native keyframe move replay selected target keyframe");
+			for (IntType id : bf)
+				if (bool(ObjTypeOpt(obj_keyframe, id)->selected) != (keyframe && id == bf[2]))
+					throw QString("native keyframe move replay changed unrelated keyframe selection");
+		};
+		auto move = [&](IntType delta, const QVector<IntType>& newOrder, const QVector<IntType>& newPositions)
+		{
+			tl_deselect_all();
+			tl_keyframe_select(af[1]);
+			tl_keyframe_select(af[2]);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+			action_tl_keyframes_move_start(appScope, af[1]);
+			if (global::_app->timeline_move_kf_stretch)
+				throw QString("unexpected native stretch mode");
+			global::_app->timeline_mouse_pos = IntType(4) + delta;
+			action_tl_keyframes_move(appScope);
+			action_tl_keyframes_move_done(appScope);
+			verify(newOrder, newPositions, "move");
+
+			selectOther(false);
+			action_toolbar_undo(appScope);
+			verify(originalOrder, originalA, "undo after selecting unrelated timeline");
+			checkSelection(true, false);
+
+			selectOther(true);
+			action_toolbar_redo(appScope);
+			verify(newOrder, newPositions, "redo after selecting unrelated keyframe");
+			checkSelection(true, true);
+
+			tl_deselect_all();
+			app_update_tl_edit(appScope);
+			action_toolbar_undo(appScope);
+			verify(originalOrder, originalA, "undo after deselection");
+			checkSelection(false, false);
+		};
+		verify(originalOrder, originalA, "initial");
+		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
+		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
+		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeKeyframeMoveTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native keyframe move startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeKeyframeMove(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native keyframe move failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native keyframe move failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static void CheckNativeKeyframePaste(ScopeAny appScope)
+	{
+		struct Key
+		{
+			IntType id, position;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		obj_timeline* ta = ObjTypeOpt(obj_timeline, a);
+		obj_timeline* tb = ObjTypeOpt(obj_timeline, b);
+		obj_timeline* tc = ObjTypeOpt(obj_timeline, c);
+		if (!ta || !tb || !tc || ds_list_size(ta->keyframe_list) ||
+			ds_list_size(tb->keyframe_list) || ds_list_size(tc->keyframe_list))
+			throw QString("native paste fixture creation failed");
+
+		auto snapshot = [&](obj_keyframe* key)
+		{
+			Key result{key->id, key->position.ToInt(), {}};
+			result.values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; v++)
+				result.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+			return result;
+		};
+		QVector<IntType> originals;
+		auto create = [&](IntType timeline, const QVector<IntType>& positions, IntType offset)
+		{
+			QVector<Key> keys;
+			for (IntType i = 0; i < positions.size(); i++)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(timeline), positions[i]);
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != positions[i])
+					throw QString("native paste fixture insertion failed");
+				key->value[e_value_POS_X] = offset + i * 10;
+				key->value[e_value_POS_Z] = offset - i * 7;
+				keys.append(snapshot(key));
+				originals.append(id);
+			}
+			return keys;
+		};
+		const QVector<Key> af = create(a, {0, 4, 8, 12}, 20);
+		const QVector<Key> bf = create(b, {0, 6, 12}, 100);
+		const QVector<Key> cf = create(c, {0, 2, 5}, 200);
+		Key firstPaste = af[1], secondPaste = af[2];
+		firstPaste.id = secondPaste.id = null_;
+		firstPaste.position = 7;
+		secondPaste.position = 10;
+		const QVector<Key> pasted{bf[0], bf[1], firstPaste, secondPaste, bf[2]};
+
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_values(ScopeAny(c));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+
+		auto check = [&](IntType timeline, const QVector<Key>& expected, const char* phase, const char* name)
+		{
+			obj_timeline* target = ObjTypeOpt(obj_timeline, timeline);
+			List* list = target ? FindList(target->keyframe_list) : nullptr;
+			if (!list || list->vec.size() != expected.size())
+				throw QString("%1: %2 expected %3 keyframes, got %4").arg(phase)
+					.arg(name).arg(expected.size()).arg(list ? list->vec.size() : -1);
+			QVector<IntType> newIds;
+			for (int i = 0; i < expected.size(); i++)
+			{
+				IntType id = list->vec[i].value.ToInt();
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				const Key& wanted = expected[i];
+				if (!key || key->position.ToReal() != wanted.position ||
+					(wanted.id != null_ && wanted.id != id) ||
+					(wanted.id == null_ && (originals.contains(id) || newIds.contains(id))))
+					throw QString("%1: %2 keyframe %3 identity/position mismatch").arg(phase).arg(name).arg(i);
+				for (IntType v = 0; v < e_value_amount; v++)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != wanted.values[v])
+						throw QString("%1: %2 keyframe %3 value %4 mismatch").arg(phase).arg(name).arg(i).arg(qint64(v));
+				if (wanted.id == null_)
+					newIds.append(id);
+			}
+			return newIds;
+		};
+		auto verify = [&](const QVector<Key>& expectedB, const char* phase)
+		{
+			check(a, af, phase, "source");
+			check(c, cf, phase, "unrelated");
+			return check(b, expectedB, phase, "destination");
+		};
+		auto select = [&](IntType timeline, IntType keyframe = null_)
+		{
+			tl_deselect_all();
+			if (keyframe != null_)
+				tl_keyframe_select(keyframe);
+			else if (timeline != null_)
+				tl_select(ScopeAny(timeline));
+			app_update_tl_edit(appScope);
+		};
+		auto restoredSelection = [&]()
+		{
+			if (ta->selected || !tb->selected || tc->selected)
+				throw QString("native paste undo did not restore original destination selection");
+			for (IntType id : originals)
+				if (ObjTypeOpt(obj_keyframe, id)->selected)
+					throw QString("native paste undo changed original keyframe selection");
+		};
+		auto deleted = [&](const QVector<IntType>& ids)
+		{
+			for (IntType id : ids)
+				if (instance_exists(id))
+					throw QString("native paste undo left pasted keyframe object alive");
+		};
+
+		verify(bf, "initial");
+		tl_deselect_all();
+		tl_keyframe_select(af[1].id);
+		tl_keyframe_select(af[2].id);
+		app_update_tl_edit(appScope);
+		tl_keyframes_copy(appScope);
+		if (global::_app->copy_kf_amount != 2)
+			throw QString("native paste fixture copy count mismatch");
+
+		select(b);
+		action_tl_keyframes_paste(appScope, IntType(6));
+		const QVector<IntType> firstIds = verify(pasted, "paste collision");
+		if (firstIds.size() != 2)
+			throw QString("native paste fixture expected two new keyframes");
+
+		select(c);
+		action_toolbar_undo(appScope);
+		verify(bf, "undo after selecting unrelated timeline");
+		deleted(firstIds);
+		restoredSelection();
+
+		select(null_);
+		action_toolbar_redo(appScope);
+		const QVector<IntType> redoIds = verify(pasted, "redo after deselection");
+		if (redoIds.size() != 2)
+			throw QString("native paste redo expected two new keyframes");
+
+		select(c, cf[1].id);
+		action_toolbar_undo(appScope);
+		verify(bf, "undo after selecting unrelated keyframe");
+		deleted(redoIds);
+		restoredSelection();
+		std::fprintf(stderr, "native keyframe paste history and collision checks passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeKeyframePasteTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native keyframe paste startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeKeyframePaste(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native keyframe paste failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native keyframe paste failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static void CheckNativeResetTemplate(ScopeAny appScope)
+	{
+		auto createCube = [&]() -> IntType
+		{
+			const auto before = Object::GetAll(ID_obj_timeline);
+			obj_bench_settings* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			if (!bench)
+				throw QString("native template fixture missing bench");
+			const VarType oldTab = global::_app->bench_tab;
+			const VarType oldPlace = global::_app->setting_place_new;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(appScope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+				{
+					obj_timeline* timeline = ObjTypeOpt(obj_timeline, id);
+					if (timeline && ObjTypeOpt(obj_template, timeline->temp.ToInt()))
+						return id;
+				}
+			throw QString("native template fixture did not create a cube");
+		};
+		auto linkCamera = [&](IntType target) -> IntType
+		{
+			const IntType camera = new_tl(e_tl_type_CAMERA);
+			const IntType id = tl_keyframe_add(ScopeAny(camera), 10);
+			obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+			if (!key || key->position.ToInt() != 10)
+				throw QString("native template fixture missing keyframe");
+			key->value[e_value_POS_X] = IntType(37);
+			key->value[e_value_LOOK_AT_TARGET] = target;
+			return id;
+		};
+
+		const IntType doomedCube = createCube();
+		const IntType doomedKey = linkCamera(doomedCube);
+		project_reset(appScope);
+		if (ObjTypeOpt(obj_timeline, doomedCube) || ObjTypeOpt(obj_keyframe, doomedKey))
+			throw QString("native reset left doomed timelines or keyframes alive");
+
+		const IntType cube = createCube();
+		obj_timeline* target = ObjTypeOpt(obj_timeline, cube);
+		if (!target)
+			throw QString("native ordinary template fixture missing target");
+		const IntType temp = target->temp.ToInt();
+		obj_template* library = ObjTypeOpt(obj_template, temp);
+		if (!library)
+			throw QString("native ordinary template fixture missing library object");
+		const VarType cubeSave = target->save_id;
+		const VarType tempSave = library->save_id;
+		const IntType keyId = linkCamera(cube);
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, keyId);
+		const IntType camera = key->timeline.ToInt();
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(camera));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+		history_clear(appScope);
+
+		auto checkSurvivor = [&](const VarType& expected)
+		{
+			obj_keyframe* live = ObjTypeOpt(obj_keyframe, keyId);
+			if (!live || live->timeline != camera || live->position != IntType(10) ||
+				live->value.Value(e_value_POS_X) != IntType(37) ||
+				live->value.Value(e_value_LOOK_AT_TARGET) != expected)
+				throw QString("native ordinary template removal changed survivor or left stale keyframe reference");
+		};
+		checkSurvivor(cube);
+		global::temp_edit = temp;
+		action_lib_remove(appScope);
+		if (save_id_find(cubeSave) != null_ || save_id_find(tempSave) != null_)
+			throw QString("native ordinary template removal left target alive");
+		checkSurvivor(null_);
+		action_toolbar_undo(appScope);
+		const VarType restoredCube = save_id_find(cubeSave);
+		const VarType restoredTemp = save_id_find(tempSave);
+		if (restoredCube == null_ || restoredTemp == null_)
+			throw QString("native ordinary template undo did not restore target");
+		obj_keyframe* survivor = ObjTypeOpt(obj_keyframe, keyId);
+		if (!survivor)
+			throw QString("native ordinary template undo lost survivor");
+		survivor->value[e_value_LOOK_AT_TARGET] = restoredCube;
+		checkSurvivor(restoredCube);
+		action_toolbar_redo(appScope);
+		if (save_id_find(cubeSave) != null_ || save_id_find(tempSave) != null_)
+			throw QString("native ordinary template redo left target alive");
+		checkSurvivor(null_);
+		std::fprintf(stderr, "native reset scope and ordinary template removal/undo/redo passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeResetTemplateTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native reset template startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeResetTemplate(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native reset template failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native reset template failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest())
+			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");
 		static QElapsedTimer deadline;

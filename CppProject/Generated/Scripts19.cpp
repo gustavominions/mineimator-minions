@@ -79,6 +79,7 @@ namespace CppProject
 		{
 			withOne (Object, global::history_data, self->id)
 			{
+				history_restore_tl_select_new(self);
 				tl_keyframes_remove();
 				history_restore_tl_select(self);
 				for (IntType t = IntType(0); t < sInt(paste_static_amount); t++)
@@ -100,8 +101,12 @@ namespace CppProject
 		else
 		{
 			VarType pos;
+			IntType hobj;
 			if (global::history_redo)
 			{
+				hobj = global::history_data;
+				withOne (Object, hobj, self->id)
+					history_restore_tl_select(self);
 				pos = idVar(global::history_data, paste_pos);
 				sInt(copy_kf_amount) = idInt(global::history_data, copy_kf_amount);
 				sArr(copy_kf_tl_save_id) = array_copy_1d(idArr(global::history_data, copy_kf_tl_save_id));
@@ -113,7 +118,8 @@ namespace CppProject
 			else
 			{
 				pos = position;
-				withOne (obj_history, history_set(self, ID_action_tl_keyframes_paste), self->id)
+				hobj = history_set(self, ID_action_tl_keyframes_paste);
+				withOne (obj_history, hobj, self->id)
 				{
 					self->paste_pos = pos;
 					self->paste_static_amount = IntType(0);
@@ -138,6 +144,8 @@ namespace CppProject
 			}
 			
 			tl_keyframes_paste(self, pos);
+			withOne (obj_history, hobj, self->id)
+				history_save_tl_select_new(self);
 		}
 		
 		withAll (obj_timeline, self->id)

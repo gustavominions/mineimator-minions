@@ -2972,6 +2972,26 @@ namespace CppProject
 						}
 						if (sourceExists && !destinationExists)
 							return MakeTextResult("Destination is missing project resource: " + filename + ". Use save_as to copy project resources.", true);
+						if (resource->type == e_res_type_MODEL && resource->model_format == e_model_format_BLOCK &&
+							resource->model_texture_map != null_)
+						{
+							const QString stem = QFileInfo(filename).completeBaseName();
+							IntType map = resource->model_texture_map;
+							for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
+							{
+								const QString sidecar = stem + "/" + key.ToStr().QStr() + ".png";
+								QFile original(source.filePath(sidecar)), copy(destination.filePath(sidecar));
+								bool same = original.open(QIODevice::ReadOnly) && copy.open(QIODevice::ReadOnly) &&
+									original.size() == copy.size();
+								while (same && !original.atEnd())
+								{
+									const QByteArray a = original.read(65536), b = copy.read(65536);
+									same = !a.isEmpty() && a == b;
+								}
+								if (!same)
+									return MakeTextResult("Destination requires matching model texture: " + sidecar, true);
+							}
+						}
 					}
 				}
 			}
@@ -3656,16 +3676,16 @@ namespace CppProject
 			app->project_render_samples = sampleOverride;
 
 		mark("setup");
+		global::renderer_current = renderer;
+		global::render_hidden = false;
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
-		global::renderer_current = renderer;
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
 		global::render_effects = true;
 		global::render_background = !removeBg;
-		global::render_hidden = false;
 		global::render_watermark = false;
 		global::render_active = StringType("image");
 		global::render_samples = -IntType(1);

@@ -106,6 +106,8 @@ def main():
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_world_export.py", ("--compression", "zlib")),
+                        ("mcp_mode_visible.py", ()),
+                        ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
                 for filename, extra in checks:

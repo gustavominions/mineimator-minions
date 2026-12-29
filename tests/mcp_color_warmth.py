@@ -99,8 +99,8 @@ def render(camera, transparent=False):
 
 def compare(base, warm, cool):
     for renderer in ("standard", "realistic"):
-        assert warm[renderer][0] != base[renderer][0] != cool[renderer][0]
-        assert warm[renderer][0] != cool[renderer][0]
+        assert warm[renderer][0] != base[renderer][0] != cool[renderer][0], (renderer, base[renderer], warm[renderer], cool[renderer])
+        assert warm[renderer][0] != cool[renderer][0], (renderer, base[renderer], warm[renderer], cool[renderer])
         b, w, c = base[renderer][1], warm[renderer][1], cool[renderer][1]
         assert b[3] == w[3] == c[3] == 255
         assert base[renderer][2] == warm[renderer][2] == cool[renderer][2]

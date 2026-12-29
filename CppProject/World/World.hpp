@@ -547,6 +547,7 @@ namespace CppProject
 		Region* region = nullptr;
 		Format format;
 		Section* sections[CHUNK_SECTIONS];
+		Section* emptyPreviewSection = nullptr;
 		Heap<uint16_t> legacyBiomes;
 		BoolType leftEdge, rightEdge, backEdge, frontEdge;
 		BoolType error = false;

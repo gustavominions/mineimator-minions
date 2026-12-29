@@ -249,10 +249,16 @@ namespace CppProject
 				}
 			}
 			else
-				// Add sections where needed for preview mesh generation
+			{
 				for (IntType i = 0; i < CHUNK_SECTIONS; i++)
-					if (!sections[i])
-						sections[i] = new Section(this, i + CHUNK_SECTION_MIN, box);
+				{
+					if (sections[i])
+						continue;
+					if (!emptyPreviewSection)
+						emptyPreviewSection = new Section(this, i + CHUNK_SECTION_MIN, box);
+					region->loadedSections[i * REGION_SECTIONS_XZ + regionIndex] = emptyPreviewSection;
+				}
+			}
 		}
 		catch (const QString& ex)
 		{
@@ -265,6 +271,7 @@ namespace CppProject
 	Chunk::~Chunk()
 	{
 		delete exportData;
+		delete emptyPreviewSection;
 
 		// Erase sections not needed by the scenery builder
 		for (Section* section : sections)

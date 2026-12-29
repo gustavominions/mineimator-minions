@@ -58,6 +58,7 @@ namespace CppProject
 			if (chunk)
 				delete chunk;
 		memset(chunks, 0, sizeof(chunks));
+		memset(loadedSections, 0, sizeof(loadedSections));
 
 		if (Region* right = adjacent[RIGHT])
 			right->adjacent[LEFT] = nullptr;

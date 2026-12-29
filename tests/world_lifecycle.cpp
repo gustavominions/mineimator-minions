@@ -169,6 +169,48 @@ namespace CppProject
 							airFirst.IsBlock() || airSecond.IsBlock() || airFirst.GetLight() != 3 || airSecond.GetLight() != 4)
 							{ fail("uniform material preview lookup lost local or neighboring light"); return; }
 						std::fprintf(stderr, "uniform stone and neighboring air light verified\n");
+						const PreviewState omittedTop = stone->GetPreviewState({0, 16, 0}, Region::FIRST);
+						const PreviewState omittedBottom = stone->GetPreviewState({0, -1, 0}, Region::FIRST);
+						const PreviewState omittedNeighbor = region->GetPreviewState({16, 80, 0}, Region::FIRST);
+						const PreviewState missingChunk = region->GetPreviewState({6 * SECTION_SIZE, 80, 0}, Region::FIRST);
+						const PreviewState missingEdge = region->GetPreviewState({REGION_SIZE - 1, 80, 0}, Region::FIRST);
+						const PreviewState above = region->GetPreviewState({0, CHUNK_HEIGHT_MAX, 0}, Region::FIRST);
+						const PreviewState below = region->GetPreviewState({0, CHUNK_HEIGHT_MIN - 1, 0}, Region::FIRST);
+						const PreviewState darkAir(false, false, false, 0), solid(true, true, false, 0), litAir(false, false, false, 15);
+						if (omittedTop.value != darkAir.value || omittedBottom.value != darkAir.value ||
+							omittedNeighbor.value != darkAir.value || missingChunk.value != solid.value ||
+							missingEdge.value != solid.value || above.value != litAir.value || below.value != solid.value)
+							{ fail("omitted section or missing chunk preview semantics changed"); return; }
+						for (IntType slot = 0; slot < 6; ++slot)
+						{
+							const Chunk* chunk = region->chunks[slot];
+							if (!chunk || chunk->error)
+								{ fail("expected fixture chunk missing"); return; }
+							const Section* empty = nullptr;
+							IntType sections = 0;
+							for (IntType i = 0; i < CHUNK_SECTIONS; ++i)
+							{
+								const Section* lookup = region->loadedSections[i * REGION_SECTIONS_XZ + slot];
+								if (!lookup || lookup->chunk != chunk)
+									{ fail("preview section lookup lost chunk ownership"); return; }
+								if (i == 64 / SECTION_SIZE - CHUNK_SECTION_MIN)
+								{
+									if (lookup != chunk->sections[i])
+										{ fail("actual section lookup changed"); return; }
+									sections++;
+								}
+								else
+								{
+									if (chunk->sections[i] || lookup->preview.hasBlocks || lookup->preview.states.Size() ||
+										lookup->preview.singleState.value != darkAir.value || (empty && lookup != empty))
+										{ fail("omitted sections not shared within chunk"); return; }
+									empty = lookup;
+								}
+							}
+							if (sections != 1 || !empty)
+								{ fail("fixture expected one material and one shared empty section"); return; }
+						}
+						std::fprintf(stderr, "omitted section lookup shares one owned dark air section per chunk\n");
 						const IntType base = (64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ;
 						for (IntType slot : {2, 4})
 						{

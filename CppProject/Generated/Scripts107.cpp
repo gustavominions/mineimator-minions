@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "Render/NativeViewTiming.hpp"
 
 namespace CppProject
 {
@@ -1013,24 +1012,10 @@ namespace CppProject
 		}
 		if ((sVar(window_busy) == /*"render/control"*/ STR(81) || sVar(window_busy) == /*"render/control_click"*/ STR(5689)) && sInt(view_control_edit_view) == view && (!(sInt(mouse_still) > 0) || !sBool(mouse_left)))
 			static_cast<obj_view*>(Obj(view))->update_gizmos = true;
-		if (NativeViewTiming::Enabled() && !sBool(place_build))
-		{
-			auto* observed = static_cast<obj_view*>(Obj(view));
-			const int role = view == sInt(view_main) ? 1 : (view == sInt(view_second) ? 2 : 0);
-			if (observed->update)
-				NativeViewTiming::View(1, role, int(observed->renderer.ToInt()), int(sVar(content_width).ToInt()),
-					int(sVar(content_height).ToInt()), [&]() { view_update_surface(self, view, cam); });
-			if (observed->update_gizmos && !sBool(place_build))
-				NativeViewTiming::View(2, role, int(observed->renderer.ToInt()), int(sVar(content_width).ToInt()),
-					int(sVar(content_height).ToInt()), [&]() { view_update_gizmos(self, view, cam); });
-		}
-		else
-		{
-			if (static_cast<obj_view*>(Obj(view))->update && !sBool(place_build))
-				view_update_surface(self, view, cam);
-			if (static_cast<obj_view*>(Obj(view))->update_gizmos && !sBool(place_build))
-				view_update_gizmos(self, view, cam);
-		}
+		if (static_cast<obj_view*>(Obj(view))->update && !sBool(place_build))
+			view_update_surface(self, view, cam);
+		if (static_cast<obj_view*>(Obj(view))->update_gizmos && !sBool(place_build))
+			view_update_gizmos(self, view, cam);
 		if (sBool(place_build) && sBool(mouse_middle_pressed) && sBool(content_mouseon) && !static_cast<obj_view*>(Obj(view))->overlay_mouseon && sVar(window_busy) == sVar(place_busy) && (!sBool(build_first_person) || view == sInt(view_main)))
 		{
 			sVar(place_view_pos) = null_;

@@ -9,7 +9,6 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
-#include "Render/NativeViewTiming.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -33,6 +32,7 @@
 #include <QScopedValueRollback>
 #include <QUuid>
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <iostream>
@@ -52,6 +52,148 @@ namespace CppProject
 		bool ValidConfiguredToken(const QByteArray& token)
 		{
 			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
+		}
+
+		int PoolSurfaceReferences(obj_render_surface_pool* pool, IntType match)
+		{
+			int surfaceCount = 0;
+			auto count = [&](IntType handle) {
+				return surface_exists(handle) && (match == null_ || handle == match) ? 1 : 0;
+			};
+			auto countArray = [&](ArrType& arr) {
+				for (IntType i = 0; i < array_length(VarType::CreateRef(arr)); ++i)
+					surfaceCount += count(arr.Value(i).ToInt());
+			};
+			for (IntType i = 0; i < array_length(VarType::CreateRef(pool->surface)); ++i)
+				surfaceCount += count(pool->surface.Value(i).ToInt());
+			countArray(idArr(pool->id, surface_hdr));
+			countArray(idArr(pool->id, surface_hdr_post));
+			countArray(idArr(pool->id, surface_blur));
+			countArray(idArr(pool->id, surface_blur_temp));
+			countArray(idArr(pool->id, surface_post));
+			countArray(idArr(pool->id, surface_sun_buffer));
+			for (const IntType handle : {
+				pool->surface_specular_base.ToInt(), pool->surface_depth.ToInt(),
+				pool->surface_depth_low.ToInt(), pool->surface_volume_front.ToInt(),
+				pool->surface_volume_back.ToInt(), pool->surface_normal.ToInt(),
+				pool->surface_material.ToInt(), pool->surface_diffuse.ToInt(), pool->surface_mask.ToInt(),
+				pool->surface_shadows.ToInt(), pool->surface_specular.ToInt(), pool->surface_fog.ToInt(),
+				pool->surface_sss.ToInt(), pool->surface_sss_range.ToInt(), pool->surface_glow.ToInt(),
+				pool->surface_indirect_raydata.ToInt(), pool->surface_reflections_raydata.ToInt(),
+				pool->surface_lens.ToInt(), pool->surface_samples.ToInt(), pool->surface_grain_noise.ToInt(),
+				pool->surface_spot_buffer.ToInt(), pool->surface_point_buffer.ToInt(), pool->surface_point_atlas_buffer.ToInt()})
+				surfaceCount += count(handle);
+
+			return surfaceCount;
+		}
+
+		Surface* NativePreviewAtlas(obj_render_surface_pool* pool, IntType side)
+		{
+			auto* view = pool &&
+				(pool->owner == global::_app->view_main || pool->owner == global::_app->view_second) ?
+				ObjTypeOpt(obj_view, pool->owner.ToInt()) : nullptr;
+			if (!view || view->show <= 0 || view->renderer != e_renderer_STANDARD ||
+				pool->width != view->surface_width || pool->height != view->surface_height ||
+				pool->shadow_cache == null_ || pool->shadow_cache_ready == null_ ||
+				ds_map_size(pool->shadow_cache) || ds_map_size(pool->shadow_cache_ready))
+				return nullptr;
+			auto* atlas = FindSurface(pool->surface_point_atlas_buffer.ToInt());
+			if (!atlas || !atlas->frameBuffer || side <= 0 ||
+				atlas->size.width() != side * 3 || atlas->size.height() != side * 2 ||
+				atlas->frameBuffer->format != surface_r32float || !atlas->frameBuffer->depthBuffer ||
+				atlas->frameBuffer->depthOnly || atlas->frameBuffer->size != atlas->size ||
+				!GFX || atlas->frameBuffer->fboContext != GFX->glContext ||
+				!atlas->frameBuffer->glFboId || !atlas->frameBuffer->glColorTexId ||
+				!atlas->frameBuffer->glDepthStencilRboId)
+				return nullptr;
+			return atlas;
+		}
+
+		void FreePreviewRenderPoolsRetainingNativeAtlas(ScopeAny self, IntType nativePointSide)
+		{
+			if (!GFX || QOpenGLContext::currentContext() != GFX->glContext)
+			{
+				render_free(self);
+				return;
+			}
+			struct Saved
+			{
+				VarType owner, width, height;
+				IntType atlas = null_;
+			};
+			std::array<Saved, 2> saved;
+			std::size_t count = 0;
+			render_surface_pool_save();
+			for (IntType i = 0; i < ds_list_size(global::render_surface_pool_list); ++i)
+			{
+				auto* pool = ObjTypeOpt(obj_render_surface_pool,
+					DsList(global::render_surface_pool_list).Value(i).ToInt());
+				auto* atlas = NativePreviewAtlas(pool, nativePointSide);
+				if (!atlas || atlas == GFX->surface || count == saved.size() ||
+					pool->id == global::render_surface_pool_current ||
+					pool->surface_point_atlas_buffer == global::render_surface_point_atlas_buffer)
+					continue;
+				auto handle = pool->surface_point_atlas_buffer.ToInt();
+				bool unique = PoolSurfaceReferences(pool, handle) == 1 && global::render_pass_surf != handle;
+				for (IntType k = 0; k < array_length(VarType::CreateRef(global::render_pass_surfs)); ++k)
+					if (global::render_pass_surfs.ValueRef(k) == handle)
+						unique = false;
+				withAll (obj_view, global::_app->id)
+					if (self->surface == handle || self->surface_gizmos == handle || self->surface_gizmos_temp == handle)
+						unique = false;
+				for (IntType j = 0; j < ds_list_size(global::render_surface_pool_list); ++j)
+				{
+					if (i == j)
+						continue;
+					auto* other = ObjTypeOpt(obj_render_surface_pool,
+						DsList(global::render_surface_pool_list).Value(j).ToInt());
+					if (!other)
+						continue;
+					if (PoolSurfaceReferences(other, handle) || other->owner == pool->owner)
+						unique = false;
+					if (other->shadow_cache != null_)
+					{
+						auto key = ds_map_find_first(other->shadow_cache);
+						while (!is_undefined(key))
+						{
+							if (DsMap(other->shadow_cache).Value(key) == handle)
+								unique = false;
+							key = ds_map_find_next(other->shadow_cache, key);
+						}
+					}
+				}
+				if (!unique)
+					continue;
+				saved[count++] = {pool->owner, pool->width, pool->height, handle};
+			}
+			for (IntType i = 0; i < ds_list_size(global::render_surface_pool_list); ++i)
+			{
+				auto* pool = ObjTypeOpt(obj_render_surface_pool,
+					DsList(global::render_surface_pool_list).Value(i).ToInt());
+				if (!pool)
+					continue;
+				for (std::size_t j = 0; j < count; ++j)
+					if (pool->surface_point_atlas_buffer == saved[j].atlas)
+						pool->surface_point_atlas_buffer = null_;
+			}
+			auto release = qScopeGuard([&]() {
+				for (auto& item : saved)
+					if (item.atlas != null_ && surface_exists(item.atlas))
+						surface_free(item.atlas);
+			});
+			render_free(self);
+			for (std::size_t j = 0; j < count; ++j)
+			{
+				auto& item = saved[j];
+				render_surface_pool_set(item.owner, item.width, item.height);
+				global::render_surface_point_atlas_buffer = item.atlas;
+				render_surface_pool_save();
+				item.atlas = null_;
+			}
+			global::render_surface_pool_current = null_;
+			render_surface_pool_clear();
+			if (GFX)
+				GFX->ResetTextureBindings();
 		}
 
 		struct PreviewGlScope
@@ -1193,6 +1335,18 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id");
+			p["name"] = MakeProp("string", "Timeline display name");
+			QJsonObject frames = MakeArrayProp("integer", "Unique existing frame positions; empty is a no-op");
+			frames["items"] = QJsonObject{{"type", "integer"}, {"minimum", 0}};
+			frames["minItems"] = 0;
+			frames["maxItems"] = MaxKeyframeBatch;
+			frames["uniqueItems"] = true;
+			p["frames"] = frames;
+			tools.append(MakeToolDef("delete_keyframes", "Delete existing keyframes on one timeline as one native history action. Validates all frames before editing.", p, {"frames"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1469,11 +1623,7 @@ namespace CppProject
 						"Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
-		if (name == "get_app_state")
-		{
-			NativeViewTiming::Drain();
-			return ToolGetAppState();
-		}
+		if (name == "get_app_state") return ToolGetAppState();
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
@@ -1505,6 +1655,7 @@ namespace CppProject
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
+		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -2076,32 +2227,30 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSelectTimelines(const QJsonObject& args)
 	{
+		QVector<obj_timeline*> targets;
 		if (args.contains("save_ids"))
 		{
 			if (!args["save_ids"].isArray())
 				return MakeTextResult("save_ids must be an array of strings.", true);
 			for (const QJsonValue& id : args["save_ids"].toArray())
+			{
 				if (!id.isString())
 					return MakeTextResult("save_ids must be an array of strings.", true);
+				VarType found = save_id_find(StringType(id.toString()));
+				obj_timeline* tl = found != null_ ? ObjTypeOpt(obj_timeline, found.ToInt()) : nullptr;
+				if (!tl)
+					return MakeTextResult("Timeline not found: " + id.toString(), true);
+				targets.append(tl);
+			}
 		}
 		tl_deselect_all();
 		int selectedCount = 0;
-		if (args.contains("save_ids") && args["save_ids"].isArray())
+		for (obj_timeline* tl : targets)
 		{
-			for (const QJsonValue& v : args["save_ids"].toArray())
+			if (!tl->selected)
 			{
-				VarType found = save_id_find(StringType(v.toString()));
-				if (found != null_)
-				{
-					if (obj_timeline* tl = ObjTypeOpt(obj_timeline, found.ToInt()))
-					{
-						if (!tl->selected)
-						{
-							tl_select(ScopeAny(tl->id));
-							selectedCount++;
-						}
-					}
-				}
+				tl_select(ScopeAny(tl->id));
+				selectedCount++;
 			}
 		}
 		app_update_tl_edit(ScopeAny(global::_app->id));
@@ -2201,6 +2350,10 @@ namespace CppProject
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
 
+		if (args.contains("values") && !args["values"].isObject())
+			return MakeTextResult("values must be an object.", true);
+		if (args.contains("text") && !args["text"].isString())
+			return MakeTextResult("text must be a string.", true);
 		QJsonObject valuesObj = args["values"].toObject();
 		QJsonArray applied;
 		QJsonArray unknown;
@@ -2231,29 +2384,11 @@ namespace CppProject
 			valuesObj["ease_out_y"] = eo[1].toDouble();
 		}
 
-		// Optional look_at: [x, y, z] auto-computes rot_x & rot_z
-		if (args.contains("look_at") && args["look_at"].isArray() && args["look_at"].toArray().size() >= 3)
+		const bool lookAt = args.contains("look_at");
+		if (lookAt)
 		{
-			QJsonArray tgt = args["look_at"].toArray();
-			if (args.contains("frame"))
-			{
-				action_tl_play_break(ScopeAny(global::_app->id));
-				global::_app->timeline_marker = frame;
-				tl_update_values(ScopeAny(tl->id));
-			}
-			double cx = tl->value.Value(e_value_POS_X).ToReal();
-			double cy = tl->value.Value(e_value_POS_Y).ToReal();
-			double cz = tl->value.Value(e_value_POS_Z).ToReal();
-			for (auto it = valuesObj.begin(); it != valuesObj.end(); ++it)
-			{
-				if (it.key().compare("pos_x", Qt::CaseInsensitive) == 0) cx = it.value().toDouble(cx);
-				if (it.key().compare("pos_y", Qt::CaseInsensitive) == 0) cy = it.value().toDouble(cy);
-				if (it.key().compare("pos_z", Qt::CaseInsensitive) == 0) cz = it.value().toDouble(cz);
-			}
-			double rx = 0.0, rz = 0.0;
-			ComputeLookAtAngles(cx, cy, cz, tgt[0].toDouble(), tgt[1].toDouble(), tgt[2].toDouble(), rx, rz);
-			valuesObj["rot_x"] = rx;
-			valuesObj["rot_z"] = rz;
+			valuesObj["rot_x"] = 0.0;
+			valuesObj["rot_z"] = 0.0;
 		}
 
 		QList<QPair<IntType, VarType>> edits;
@@ -2279,6 +2414,36 @@ namespace CppProject
 		}
 		if (edits.isEmpty())
 			return MakeTextResult("No values provided.", true);
+
+		// Optional look_at: [x, y, z] auto-computes rot_x & rot_z
+		if (lookAt)
+		{
+			QJsonArray tgt = args["look_at"].toArray();
+			if (args.contains("frame"))
+			{
+				action_tl_play_break(ScopeAny(global::_app->id));
+				global::_app->timeline_marker = frame;
+				tl_update_values(ScopeAny(tl->id));
+			}
+			double cx = tl->value.Value(e_value_POS_X).ToReal();
+			double cy = tl->value.Value(e_value_POS_Y).ToReal();
+			double cz = tl->value.Value(e_value_POS_Z).ToReal();
+			for (auto it = valuesObj.begin(); it != valuesObj.end(); ++it)
+			{
+				if (it.key().compare("pos_x", Qt::CaseInsensitive) == 0) cx = it.value().toDouble(cx);
+				if (it.key().compare("pos_y", Qt::CaseInsensitive) == 0) cy = it.value().toDouble(cy);
+				if (it.key().compare("pos_z", Qt::CaseInsensitive) == 0) cz = it.value().toDouble(cz);
+			}
+			double rx = 0.0, rz = 0.0;
+			ComputeLookAtAngles(cx, cy, cz, tgt[0].toDouble(), tgt[1].toDouble(), tgt[2].toDouble(), rx, rz);
+			for (int i = 0; i < edits.size(); i++)
+			{
+				if (applied[i].toString() == "rot_x")
+					edits[i].second = RealType(rx);
+				else if (applied[i].toString() == "rot_z")
+					edits[i].second = RealType(rz);
+			}
+		}
 
 		if (!ApplyTimelineEdits(tl, frame, args.contains("frame") || tl->animated, edits))
 			return MakeTextResult("Failed to create keyframe.", true);
@@ -2422,6 +2587,9 @@ namespace CppProject
 		if (!ReadFrame(args, frame, true))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
 
+		if (args.contains("values") && !args["values"].isObject())
+			return MakeTextResult("values must be an object.", true);
+
 		QJsonObject valueResult;
 		if (!args["values"].toObject().isEmpty() || args.contains("look_at") || args.contains("text") || args.contains("ease_in") || args.contains("ease_out"))
 		{
@@ -2535,6 +2703,56 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	QJsonObject McpServer::ToolDeleteKeyframes(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+
+		QVector<double> frames;
+		const QString error = ReadKeyframeDeleteBatch(args["frames"], frames);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		QJsonObject out{{"save_id", tl->save_id.ToStr().QStr()}, {"undo_grouped", true},
+			{"removed", 0}, {"frames", QJsonArray()}};
+		if (frames.isEmpty())
+			return MakeJsonResult(out);
+
+		QSet<qint64> requested;
+		for (double frame : frames)
+			requested.insert(qint64(frame));
+		QHash<qint64, IntType> found;
+		if (List* list = FindList(tl->keyframe_list))
+			for (const auto& entry : list->vec)
+			{
+				obj_keyframe* kf = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (kf && ValidKeyframeFrame(kf->position.ToReal()) &&
+					requested.contains(qint64(kf->position.ToReal())))
+					found.insert(qint64(kf->position.ToReal()), kf->id);
+			}
+		for (double frame : frames)
+			if (!found.contains(qint64(frame)))
+				return MakeTextResult("Keyframe not found: " + QString::number(frame, 'f', 0), true);
+
+		tl_deselect_all();
+		QJsonArray removed;
+		for (double frame : frames)
+		{
+			tl_keyframe_select(found.value(qint64(frame)));
+			removed.append(frame);
+		}
+		action_tl_keyframes_remove(ScopeAny(global::_app->id));
+		tl->keyframe_value_cache_valid = false;
+		tl_update_values(ScopeAny(tl->id));
+		tl_update_matrix(ScopeAny(tl->id));
+		global::_app->project_changed = true;
+		out["removed"] = removed.size();
+		out["frames"] = removed;
+		return MakeJsonResult(out);
+	}
+
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
 		for (const QString& key : {QString("marker"), QString("tempo")})
@@ -2550,7 +2768,15 @@ namespace CppProject
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))
-			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
+		{
+			const RealType tempo = std::max(1.0, args["tempo"].toDouble());
+			if (global::_app->project_tempo.ToReal() != tempo)
+			{
+				QScopedValueRollback<BoolType> separate(global::history_separate, true);
+				action_project_tempo(ScopeAny(global::_app->id), tempo, false);
+				global::_app->project_changed = true;
+			}
+		}
 		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();
@@ -2559,8 +2785,23 @@ namespace CppProject
 		}
 		if (args.contains("repeat"))
 		{
-			global::_app->timeline_repeat = repeat == "repeat";
-			global::_app->timeline_seamless_repeat = repeat == "seamless";
+			const bool normal = repeat == "repeat";
+			const bool seamless = repeat == "seamless";
+			if (bool(global::_app->timeline_repeat) != normal ||
+				bool(global::_app->timeline_seamless_repeat) != seamless)
+			{
+				global::_app->timeline_repeat = normal;
+				global::_app->timeline_seamless_repeat = seamless;
+				global::_app->project_changed = true;
+				if (global::_app->timeline_playing && global::_app->timeline_length > IntType(0))
+				{
+					global::_app->timeline_playing_start_time = current_time();
+					if (global::_app->timeline_marker > global::_app->timeline_length)
+						global::_app->timeline_playing_start_marker = IntType(0);
+					else
+						global::_app->timeline_playing_start_marker = global::_app->timeline_marker;
+				}
+			}
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));
@@ -2796,14 +3037,31 @@ namespace CppProject
 	QJsonObject McpServer::ToolSetPlanarMirror(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
-		if (!tl)
-			return MakeTextResult("Timeline not found.", true);
-		if (args.contains("enabled")) tl->planar_mirror = BoolType(args["enabled"].toBool());
-		if (args.contains("mix")) tl->planar_mirror_mix = std::clamp(args["mix"].toDouble(), 0.0, 1.0);
-		if (args.contains("roughness")) tl->planar_mirror_roughness = std::clamp(args["roughness"].toDouble(), 0.0, 1.0);
-		if (args.contains("tint")) tl->planar_mirror_tint = ParseColorValue(args["tint"], tl->planar_mirror_tint.ToInt());
-		global::_app->project_changed = true;
-		render_world_changed();
+		if (!tl || tl->type != e_tl_type_SURFACE)
+			return MakeTextResult("Surface timeline not found.", true);
+		if (args.contains("enabled") && !args["enabled"].isBool())
+			return MakeTextResult("enabled must be a boolean.", true);
+
+		bool changed = false;
+		if (args.contains("enabled"))
+		{
+			BoolType enabled = args["enabled"].toBool();
+			if (BoolType(tl->planar_mirror) != enabled)
+			{
+				VarType hobj = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_planar_mirror, false);
+				history_save_var(ScopeAny(hobj.ToInt()), tl->id, tl->planar_mirror, enabled);
+				tl->planar_mirror = enabled;
+				changed = true;
+			}
+		}
+		if (args.contains("mix")) { tl->planar_mirror_mix = std::clamp(args["mix"].toDouble(), 0.0, 1.0); changed = true; }
+		if (args.contains("roughness")) { tl->planar_mirror_roughness = std::clamp(args["roughness"].toDouble(), 0.0, 1.0); changed = true; }
+		if (args.contains("tint")) { tl->planar_mirror_tint = ParseColorValue(args["tint"], tl->planar_mirror_tint.ToInt()); changed = true; }
+		if (changed)
+		{
+			global::_app->project_changed = true;
+			render_world_changed();
+		}
 		return ToolGetTimeline(args);
 	}
 
@@ -2939,6 +3197,7 @@ namespace CppProject
 						switch (resource->type.ToInt())
 						{
 							case e_res_type_SCHEMATIC:
+							case e_res_type_FROM_WORLD:
 								sourceExists = QFileInfo(src).isFile() || QFileInfo(src + ".meshcache").isFile();
 								destinationExists = QFileInfo(dst).isFile() || QFileInfo(dst + ".meshcache").isFile();
 								break;
@@ -2958,6 +3217,26 @@ namespace CppProject
 						}
 						if (sourceExists && !destinationExists)
 							return MakeTextResult("Destination is missing project resource: " + filename + ". Use save_as to copy project resources.", true);
+						if (resource->type == e_res_type_MODEL && resource->model_format == e_model_format_BLOCK &&
+							resource->model_texture_map != null_)
+						{
+							const QString stem = QFileInfo(filename).completeBaseName();
+							IntType map = resource->model_texture_map;
+							for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
+							{
+								const QString sidecar = stem + "/" + key.ToStr().QStr() + ".png";
+								QFile original(source.filePath(sidecar)), copy(destination.filePath(sidecar));
+								bool same = original.open(QIODevice::ReadOnly) && copy.open(QIODevice::ReadOnly) &&
+									original.size() == copy.size();
+								while (same && !original.atEnd())
+								{
+									const QByteArray a = original.read(65536), b = copy.read(65536);
+									same = !a.isEmpty() && a == b;
+								}
+								if (!same)
+									return MakeTextResult("Destination requires matching model texture: " + sidecar, true);
+							}
+						}
 					}
 				}
 			}
@@ -3599,6 +3878,9 @@ namespace CppProject
 		VarType savedEnv = null_;
 		VarType surf = null_;
 		bool renderStarted = false;
+		bool renderSucceeded = false;
+		const bool retainNativeAtlas = IS_OPENGL && qgetenv("MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS") == "1";
+		const IntType nativePointSide = app->project_render_shadows_point_buffer_size.ToInt();
 		obj_render_preset_renderer* renderPreset = nullptr;
 		VarType prevPresetSamples;
 		if (renderer == e_renderer_REALISTIC)
@@ -3613,7 +3895,10 @@ namespace CppProject
 			if (renderStarted)
 			{
 				graphics.RestoreRenderTarget();
-				render_free(ScopeAny(app->id));
+				if (retainNativeAtlas && renderSucceeded)
+					FreePreviewRenderPoolsRetainingNativeAtlas(ScopeAny(app->id), nativePointSide);
+				else
+					render_free(ScopeAny(app->id));
 				if (surf != null_ && surface_exists(surf.ToInt()))
 					surface_free(surf.ToInt());
 				global::render_target = null_;
@@ -3642,16 +3927,16 @@ namespace CppProject
 			app->project_render_samples = sampleOverride;
 
 		mark("setup");
+		global::renderer_current = renderer;
+		global::render_hidden = false;
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
-		global::renderer_current = renderer;
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
 		global::render_effects = true;
 		global::render_background = !removeBg;
-		global::render_hidden = false;
 		global::render_watermark = false;
 		global::render_active = StringType("image");
 		global::render_samples = -IntType(1);
@@ -3715,6 +4000,7 @@ namespace CppProject
 			meta["saved_path"] = savePath;
 
 		mark("response");
+		renderSucceeded = true;
 		if (profile)
 		{
 			restore.dismiss();

@@ -1,4 +1,5 @@
 import gzip
+import os
 import struct
 import sys
 import zlib
@@ -39,17 +40,31 @@ def make_region(folder, block, varying=False):
         blocklight.append((1 + x // 4) | ((1 + (x + 1) // 4) << 4))
     locations = bytearray(4096)
     body = bytearray()
-    for x, material in enumerate([block, "minecraft:air"] if varying else [block]):
+    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 if varying else [block]
+    for x, material in enumerate(materials):
+        lava = x >= 2
+        unlit = 2 <= x <= 3
+        palette = [text("Name", material) + (compound("Properties", text("level", "0")) if lava else b"") + b"\0"]
+        packed = b""
+        if x in (3, 5):
+            palette.append(text("Name", "minecraft:stone") + b"\0")
+            words = [0] * 255 + [1 << 60]
+            packed = tag(12, "data", pack(">i", len(words)) + b"".join(pack(">q", word) for word in words))
+        light = b""
+        if lava and not unlit:
+            stored = bytes([255]) * 2048 if x == 4 else bytes([255]) * 2047 + bytes([15])
+            light = tag(7, "BlockLight", pack(">i", 2048) + stored)
+        elif not unlit:
+            light = (tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048))
+                     + tag(7, "BlockLight", pack(">i", 2048) + (bytes(blocklight) if varying else bytes(2048))))
         section = (tag(1, "Y", bytes([4]))
-                   + compound("block_states", sequence("palette", 10, [text("Name", material) + b"\0"]))
+                   + compound("block_states", sequence("palette", 10, palette), packed)
                    + compound("biomes", sequence("palette", 8, [string("minecraft:plains")]))
-                   + tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048))
-                   + tag(7, "BlockLight", pack(">i", 2048) + (bytes(blocklight) if varying else bytes(2048)))
-                   + b"\0")
+                   + light + b"\0")
         chunk = compound("", integer("DataVersion", 2975), integer("xPos", x),
                          integer("yPos", -4), integer("zPos", 0), text("Status", "full"),
                          long("LastUpdate", 0), long("InhabitedTime", 0),
-                         tag(1, "isLightOn", b"\x01"),
+                         tag(1, "isLightOn", b"\0" if unlit else b"\x01"),
                          sequence("sections", 10, [section]),
                          sequence("block_entities", 10, []),
                          sequence("block_ticks", 10, []),
@@ -71,3 +86,32 @@ level = compound("", compound("Data", text("LevelName", "fixture world"),
 (p / "level.dat").write_bytes(gzip.compress(level, mtime=0))
 make_region(p / "region", "minecraft:stone", True)
 make_region(p / "DIM-1" / "region", "minecraft:netherrack")
+
+def player_fields(x, y, z, yaw, pitch, dimension, uuid_tail):
+    return (integer("DataVersion", 2975)
+            + tag(11, "UUID", pack(">iiiii", 4, 0, 0, 0, uuid_tail))
+            + sequence("Pos", 6, [pack(">d", n) for n in (x, y, z)])
+            + sequence("Rotation", 5, [pack(">f", n) for n in (yaw, pitch)])
+            + text("Dimension", dimension))
+
+def player_world(folder, embedded=False):
+    players = folder / "playerdata"
+    players.mkdir(parents=True, exist_ok=True)
+    data = (text("LevelName", "player order fixture")
+            + integer("version", 19133) + integer("DataVersion", 2975)
+            + integer("SpawnX", 8) + integer("SpawnY", 64) + integer("SpawnZ", 8))
+    if embedded:
+        data += compound("Player", player_fields(3, 64, 5, 90, 5, "minecraft:the_nether", 3))
+    (folder / "level.dat").write_bytes(gzip.compress(compound("", compound("Data", data)), mtime=0))
+    old = players / "00000000-0000-0000-0000-000000000001.dat"
+    new = players / "00000000-0000-0000-0000-000000000002.dat"
+    old.write_bytes(gzip.compress(compound("", player_fields(8, 64, 8, 0, 0, "minecraft:the_nether", 1)), mtime=0))
+    new.write_bytes(gzip.compress(compound("", player_fields(25, 70, 5, 30, -10, "minecraft:overworld", 2)), mtime=0))
+    os.utime(old, (1700000000, 1700000000))
+    os.utime(new, (1700086400, 1700086400))
+    assert new.stat().st_mtime_ns - old.stat().st_mtime_ns >= 3600 * 10**9
+    make_region(folder / "region", "minecraft:stone", True)
+    make_region(folder / "DIM-1" / "region", "minecraft:netherrack")
+
+player_world(p / "player-order")
+player_world(p / "player-embedded", True)

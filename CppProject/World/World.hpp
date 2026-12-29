@@ -538,7 +538,7 @@ namespace CppProject
 		// Stores the vertices in a chunk.
 		struct VertexData
 		{
-			uint16_t blockData;
+			uint32_t blockData;
 			uint32_t index;
 		};
 

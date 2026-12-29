@@ -2657,6 +2657,54 @@ namespace CppProject
 #else
 				pathKey(activePath) == pathKey(path);
 #endif
+			QString sourceFolder = global::_app->project_folder.QStr();
+			QDir destination = QFileInfo(path).absoluteDir();
+			if (!activeSave && !sourceFolder.isEmpty() && destination.exists())
+			{
+				QDir source(sourceFolder);
+				bool sameFolder = QFileInfo(source.absolutePath()) == QFileInfo(destination.absolutePath()) ||
+#if OS_WINDOWS
+					pathKey(source.absolutePath()).compare(pathKey(destination.absolutePath()), Qt::CaseInsensitive) == 0;
+#else
+					pathKey(source.absolutePath()) == pathKey(destination.absolutePath());
+#endif
+				if (!sameFolder)
+				{
+					for (IntType id : project_save_resource_ids(ScopeAny(global::_app->id)))
+					{
+						auto* resource = ObjTypeOpt(obj_resource, id);
+						if (!resource)
+							continue;
+						QString filename = resource->filename.ToStr().QStr();
+						if (filename.isEmpty() || QFileInfo(filename).fileName() != filename)
+							continue;
+						QString src = source.filePath(filename), dst = destination.filePath(filename);
+						bool sourceExists = false, destinationExists = false;
+						switch (resource->type.ToInt())
+						{
+							case e_res_type_SCHEMATIC:
+								sourceExists = QFileInfo(src).isFile() || QFileInfo(src + ".meshcache").isFile();
+								destinationExists = QFileInfo(dst).isFile() || QFileInfo(dst + ".meshcache").isFile();
+								break;
+							case e_res_type_SKIN:
+							case e_res_type_DOWNLOADED_SKIN:
+							case e_res_type_ITEM_SHEET:
+							case e_res_type_LEGACY_BLOCK_SHEET:
+							case e_res_type_BLOCK_SHEET:
+							case e_res_type_PARTICLE_SHEET:
+							case e_res_type_TEXTURE:
+							case e_res_type_FONT:
+							case e_res_type_SOUND:
+							case e_res_type_MODEL:
+								sourceExists = QFileInfo(src).isFile();
+								destinationExists = QFileInfo(dst).isFile();
+								break;
+						}
+						if (sourceExists && !destinationExists)
+							return MakeTextResult("Destination is missing project resource: " + filename + ". Use save_as to copy project resources.", true);
+					}
+				}
+			}
 			auto changed = global::_app->project_changed;
 			auto recent = global::_app->recent_add_wait;
 			BoolType saved = project_save(ScopeAny(global::_app->id), StringType(path));

@@ -9602,7 +9602,7 @@ namespace CppProject
 	void app_startup_shortcut_bar();
 	void app_startup_themes(ScopeAny self);
 	void app_startup_window(ScopeAny self);
-	VarType app_update_animate(ScopeAny self, BoolType temppose = false, VarType restoreenv = null_);
+	VarType app_update_animate(ScopeAny self, BoolType temppose = false, VarType restoreenv = null_, BoolType forcevalues = false);
 	RealType app_update_audio_scrub();
 	void app_update_backup(ScopeAny self);
 	void app_update_cameras(VarType renderer, BoolType movie);

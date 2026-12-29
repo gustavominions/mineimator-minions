@@ -810,7 +810,7 @@ namespace CppProject
 		gc_target_frame_time(IntType(0));
 	}
 	
-	VarType app_update_animate(ScopeAny self, BoolType temppose, VarType restoreenv)
+	VarType app_update_animate(ScopeAny self, BoolType temppose, VarType restoreenv, BoolType forcevalues)
 	{
 		if (sInt(timeline_move_obj) != null_)
 			return IntType(0);
@@ -825,7 +825,7 @@ namespace CppProject
 		BoolType updatevalues, updatepaths, biomeani;
 		ArrType spawnerarr;
 		IntType starttime;
-		updatevalues = (sVar(timeline_marker_previous) != sVar(timeline_marker));
+		updatevalues = forcevalues || (sVar(timeline_marker_previous) != sVar(timeline_marker));
 		updatepaths = (updatevalues || sBool(history_resource_update) || sInt(project_path_update_id) != sInt(project_matrix_update_id));
 		biomeani = (sVar(env_biome_next) != sVar(env_biome));
 		spawnerarr = ArrType::From({});

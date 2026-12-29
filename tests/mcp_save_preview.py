@@ -32,6 +32,35 @@ def call(name, /, *, error=False, raw=False, **args):
     return json.loads(result["content"][0]["text"])
 
 
+def call_batch(*calls):
+    global rid
+    requests = []
+    for name, args in calls:
+        rid += 1
+        requests.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                         "params": {"name": name, "arguments": args}})
+    req = urllib.request.Request(url, json.dumps(requests).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as response:
+        replies = json.load(response)
+    assert isinstance(replies, list) and len(replies) == len(requests), replies
+    by_id = {reply["id"]: reply for reply in replies}
+    results = []
+    for request in requests:
+        reply = by_id[request["id"]]
+        assert "error" not in reply, reply
+        result = reply["result"]
+        assert not result.get("isError", False), (request, result)
+        results.append(json.loads(result["content"][0]["text"]))
+    return results
+
+
+def assert_pose(state, x):
+    expected = [x, 0, 0]
+    assert all(abs(a - b) < 1e-6 for a, b in zip(state["world_pos"], expected)) and len(state["world_pos"]) == 3, state
+    assert abs(state["values"].get("POS_X", 0) - x) < 1e-6, state
+
+
 def preview(path, camera, **kwargs):
     result = call("render_camera_frame", camera_save_id=camera, width=96, height=64,
                   save_path=str(path), raw=True, **kwargs)
@@ -49,9 +78,22 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
     call("project_action", action="new", name="save-preview", folder=tmp)
     cam = call("create_object", type="camera", name="preview camera")["save_id"]
     cube = call("create_object", type="cube", name="preview cube")["save_id"]
-    call("add_keyframe", save_id=cube, frame=0, values={"POS_X": 0})
-    call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 20})
-    call("set_playback", marker=0)
+    poses = call_batch(
+        ("set_playback", {"marker": 0, "playing": False}),
+        ("add_keyframe", {"save_id": cube, "frame": 0, "values": {"POS_X": 0, "TRANSITION": "linear"}}),
+        ("add_keyframe", {"save_id": cube, "frame": 10, "values": {"POS_X": 20}}),
+        ("set_playback", {"marker": 0}),
+        ("get_timeline", {"save_id": cube}),
+        ("set_playback", {"marker": 5}),
+        ("get_timeline", {"save_id": cube}),
+        ("set_playback", {"marker": 10}),
+        ("get_timeline", {"save_id": cube}),
+        ("set_playback", {"marker": 0}),
+        ("get_timeline", {"save_id": cube}),
+    )
+    for index, marker, x in ((4, 0, 0), (6, 5, 10), (8, 10, 20), (10, 0, 0)):
+        assert poses[index - 1]["timeline_marker"] == marker, poses[index - 1]
+        assert_pose(poses[index], x)
     app = call("get_app_state")
     assert app["project_changed"]
     failure = call("project_action", action="save", path=str(root / "missing" / "scene.miproject"), error=True)
@@ -69,18 +111,26 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
 
     app = call("get_app_state")
     cube_state = call("get_timeline", save_id=cube)
+    assert app["timeline_marker"] == 0
+    assert_pose(cube_state, 0)
+
+    def assert_restored():
+        assert call("get_app_state") == app
+        actual = call("get_timeline", save_id=cube)
+        assert_pose(actual, 0)
+        assert actual["world_pos"] == cube_state["world_pos"], actual
+        assert actual["values"] == cube_state["values"], actual
 
     out = root / "preview.png"
     meta = preview(out, cam, renderer="quick", frame=10)
     assert meta["frame"] == 10
+    assert_restored()
 
     meta = preview(out, cam, renderer="realistic", frame=10, samples=2)
     assert meta["samples"] == 2, meta
+    assert_restored()
 
     call("render_camera_frame", camera_save_id=cam, renderer="quick", frame=5,
          width=96, height=64, save_path=str(root), error=True)
-    assert call("get_app_state") == app
-    actual_cube = call("get_timeline", save_id=cube)
-    assert actual_cube["world_pos"] == cube_state["world_pos"], actual_cube
-    assert actual_cube["values"] == cube_state["values"], actual_cube
+    assert_restored()
     print("save and preview regression checks passed")

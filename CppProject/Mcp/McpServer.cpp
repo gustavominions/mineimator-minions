@@ -2263,7 +2263,7 @@ namespace CppProject
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));
-		app_update_animate(ScopeAny(global::_app->id));
+		app_update_animate(ScopeAny(global::_app->id), false, null_, args["marker"].isDouble());
 		return ToolGetAppState();
 	}
 
@@ -3222,7 +3222,7 @@ namespace CppProject
 				renderPreset->samples = prevPresetSamples;
 			settings = previous;
 			app->timeline_marker = prevMarker;
-			app_update_animate(ScopeAny(app->id), true, savedEnv);
+			app_update_animate(ScopeAny(app->id), true, savedEnv, true);
 			app->timeline_marker_previous = prevMarkerPrevious;
 			app->timeline_camera = prevCam;
 			global::render_samples = -IntType(1);
@@ -3242,7 +3242,7 @@ namespace CppProject
 
 		mark("setup");
 		app->timeline_marker = frame;
-		savedEnv = app_update_animate(ScopeAny(app->id), true);
+		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();

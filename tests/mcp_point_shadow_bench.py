@@ -27,15 +27,24 @@ def main():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     rid = 0
 
-    def call(name, /, *, raw=False, **args):
+    def call(name, /, *, raw=False, client_timing=None, **args):
         nonlocal rid
         rid += 1
         body = json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
             "params": {"name": name, "arguments": args}}).encode()
         req = urllib.request.Request(url, body, headers={"Content-Type": "application/json",
             "Accept": "application/json"})
+        opened = time.perf_counter()
         with opener.open(req, timeout=180) as response:
-            reply = json.load(response)
+            headers = time.perf_counter()
+            payload = response.read()
+            body_done = time.perf_counter()
+        reply = json.loads(payload)
+        if client_timing is not None:
+            client_timing.update(headers_ms=(headers - opened) * 1000,
+                body_ms=(body_done - headers) * 1000,
+                json_ms=(time.perf_counter() - body_done) * 1000,
+                response_bytes=len(payload))
         assert reply["id"] == rid and "error" not in reply, reply
         result = reply["result"]
         assert not result.get("isError", False), (name, result)
@@ -73,13 +82,15 @@ def main():
             samples, hashes = [], []
             for rep in range(opts.warmup + opts.repeats):
                 start = time.perf_counter()
-                result = call("render_camera_frame", raw=True, profile=True, frame=0,
+                client = {}
+                result = call("render_camera_frame", raw=True, client_timing=client, profile=True, frame=0,
                     camera_save_id=camera, renderer=renderer, samples=2, width=width, height=height)
                 elapsed = (time.perf_counter() - start) * 1000
                 meta = json.loads(result["content"][0]["text"])
                 passes = meta["point_shadow_passes"]
                 multiview = meta["point_multiview_passes"]
-                assert passes > 0, meta
+                expected = opts.lights * (1 if renderer == "standard" else 2)
+                assert passes == expected * (6 if opts.mode == "six-pass" else 1), meta
                 if opts.mode == "six-pass":
                     assert multiview == 0 and passes % 6 == 0, meta
                 else:
@@ -89,9 +100,14 @@ def main():
                 assert struct.unpack(">II", png[16:24]) == (width, height)
                 if rep >= opts.warmup:
                     hashes.append(hashlib.sha256(png).hexdigest())
-                    samples.append({"wall_ms": elapsed, "render_ms": meta["timing_ms"]["render"],
+                    timing = meta["timing_ms"]
+                    assert 0 <= timing["total"] <= elapsed + 1, timing
+                    samples.append({"wall_ms": elapsed, "render_ms": timing["render"],
+                        "server_total_ms": timing["total"], "restore_ms": timing["restore"],
+                        "outside_server_ms": elapsed - timing["total"],
                         "shadows_ms": meta["render_pass_ms"]["shadows"],
-                        "point_shadow_passes": passes, "point_multiview_passes": multiview})
+                        "point_shadow_passes": passes, "point_multiview_passes": multiview,
+                        **client})
                 assert call("get_app_state") == state
             assert len(set(hashes)) == 1, hashes
             if opts.output:

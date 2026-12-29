@@ -1,11 +1,8 @@
 #pragma shady: skip_compilation
 void main() {}
 
-#region WORLD_POSITION_LIB
-#pragma shady: macro_begin WORLD_POSITION_LIB
-
-#pragma shady: inline(common_constants.MATH)
-#pragma shady: inline(common_bend.BEND_LIB)
+#region VERTEX_DATA_LIB
+#pragma shady: macro_begin VERTEX_DATA_LIB
 
 uniform vec4 uBlockColors[255]; // static
 
@@ -29,6 +26,17 @@ vec4 getVertexCustom(vec4 custom)
 	// W: subsurface flag
 	return vec4(custom.xyz, mod(custom.w, 2.0));
 }
+
+#pragma shady: macro_end
+#endregion
+
+#region WORLD_POSITION_LIB
+#pragma shady: macro_begin WORLD_POSITION_LIB
+
+#pragma shady: inline(common_constants.MATH)
+#pragma shady: inline(common_bend.BEND_LIB)
+
+#pragma shady: inline(common_position.VERTEX_DATA_LIB)
 
 // Wind
 uniform float uTime; // static

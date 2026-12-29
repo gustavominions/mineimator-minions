@@ -182,6 +182,11 @@ namespace CppProject
 		return ids;
 	}
 
+	StringType project_save_pack_source(StringType localPath, StringType filename)
+	{
+		return file_exists_lib(localPath) ? localPath : packs_directory_get() + filename;
+	}
+
 	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict)
 	{
 		log({ /*"Saving project as new"*/ STR(3517), dirname });
@@ -212,6 +217,8 @@ namespace CppProject
 					[](const StringType& path) { return file_exists_lib(path) > 0; },
 					[](const StringType& from, const StringType& to) { return file_copy_lib(from, to) > 0; });
 			}
+			if (strict && resource->type == e_res_type_PACK)
+				src = project_save_pack_source(src, resource->filename.ToStr());
 			if (strict)
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));
@@ -948,6 +955,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -1158,7 +1167,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

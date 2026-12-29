@@ -112,6 +112,20 @@ jobs:
           for lib in libavcodec libavformat libavutil libswresample libswscale libx264 libzip libopenal libzstd; do
             test "$(lipo -archs "CppProject/External/Mac-arm64/$lib.a")" = arm64
           done
+          archive=CppProject/External/Mac-arm64/libx264.a
+          members=$(ar -t "$archive" | grep -c '\.o$')
+          otool -l "$archive" | awk -v members="$members" '
+            $1 == "minos" {
+              count++
+              if ($2 != "11.0" && $2 != "11.0.0") {
+                print "unexpected x264 minos:", $2
+                bad = 1
+              }
+            }
+            END {
+              print "x264 object deployment targets checked:", count
+              if (!members || count != members || bad) exit 1
+            }'
 
       - uses: actions/cache/save@v4
         if: steps.libraries.outputs.cache-hit != 'true'

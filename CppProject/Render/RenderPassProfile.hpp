@@ -39,6 +39,17 @@ namespace CppProject
 
 		double Milliseconds(Stage stage) const { return elapsed[stage] / 1000000.0; }
 
+		static void PointShadowPass(bool multiview)
+		{
+			if (active)
+			{
+				active->pointShadowPasses++;
+				if (multiview)
+					active->pointMultiviewPasses++;
+			}
+		}
+		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
 		struct StorageStats
 		{
 			std::uint64_t updates = 0, requestedBytes = 0;

@@ -267,6 +267,7 @@ jobs:
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"

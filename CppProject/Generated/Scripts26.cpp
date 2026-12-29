@@ -682,7 +682,7 @@ namespace CppProject
 		window_set_focus();
 		window_set_min_width(IntType(100));
 		window_set_min_height(IntType(100));
-		window_set_caption(/*"Mine-imator Vexel Build"*/ STR(1087));
+		window_set_caption(/*"Mine-imator Minions"*/ STR(1087));
 		sStr(window_scroll_focus) = /*""*/ STR(0);
 		sStr(window_scroll_focus_prev) = /*""*/ STR(0);
 		sStr(window_state) = /*""*/ STR(0);

@@ -498,7 +498,7 @@ namespace CppProject
 			sStr(new_assets_stage) = /*""*/ STR(0);
 			sReal(new_assets_download_progress) = IntType(0);
 			window_set_size(IntType(540), IntType(480));
-			window_set_caption(/*"Mine-imator Vexel Build"*/ STR(1087));
+			window_set_caption(/*"Mine-imator Minions"*/ STR(1087));
 			sArr(alarm)[IntType(0)] = IntType(1);
 		}
 		else

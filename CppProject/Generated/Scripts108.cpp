@@ -488,7 +488,7 @@ namespace CppProject
 				view_draw(self, sInt(view_second));
 				if (sInt(menu_popup) == null_ && sInt(popup_current) > 0)
 					menu_draw(self);
-				window_set_caption(static_cast<obj_view*>(Obj(sInt(view_second)))->title + /*" - Mine-imator Vexel Build"*/ STR(5778));
+				window_set_caption(static_cast<obj_view*>(Obj(sInt(view_second)))->title + /*" - Mine-imator Minions"*/ STR(5778));
 				break;
 			}
 			
@@ -500,7 +500,7 @@ namespace CppProject
 				window_draw_timeline_move(self);
 				if (sInt(menu_popup) == null_ && sInt(popup_current) > 0)
 					menu_draw(self);
-				window_set_caption(text_get({ /*"tab/timeline"*/ STR(4798) }) + /*" - Mine-imator Vexel Build"*/ STR(5778));
+				window_set_caption(text_get({ /*"tab/timeline"*/ STR(4798) }) + /*" - Mine-imator Minions"*/ STR(5778));
 				break;
 			}
 			
@@ -621,7 +621,7 @@ namespace CppProject
 			samplerate = sInt(export_sample_rate_count) * 1000000.0 / max({ IntType(1), get_timer() - sInt(export_sample_rate_start) });
 		samplehint = usesamples ? VarType(text_get({ /*"export_movie/samples_per_second"*/ STR(5790), string_format(samplerate, IntType(0), IntType(1)) })) : VarType(/*""*/ STR(0));
 		draw_loading_bar(self, (framex + (RealType)framew / 2.0) - (RealType)loadw / 2.0, framey + frameh + IntType(40), loadw, IntType(8), perc, sVar(content_text), samplehint);
-		window_set_caption(loadtext + /*" - Mine-imator Vexel Build"*/ STR(5778));
+		window_set_caption(loadtext + /*" - Mine-imator Minions"*/ STR(5778));
 		draw_label(self, sStr(window_state) == /*"export_movie"*/ STR(101) ? VarType(text_get({ /*"export_movie/title"*/ STR(5791) })) : VarType(text_get({ /*"export_image/title"*/ STR(5792) })), framex + (RealType)framew / 2.0, framey - IntType(35), fa_center, fa_bottom, global::c_accent, IntType(1), sInt(font_heading_big));
 		draw_label(self, text_get({ /*"export_movie/stop"*/ STR(5793) }), framex + (RealType)framew / 2.0, framey - IntType(16), fa_center, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_caption));
 		return 0.0;

@@ -1099,7 +1099,7 @@ namespace CppProject
 		Add("000000");
 		Add("darker");
 		Add("Window startup");
-		Add("Mine-imator Vexel Build");
+		Add("Mine-imator Minions");
 		Add(" * ");
 		Add(" - ");
 		Add("keyboard_check");
@@ -2474,7 +2474,7 @@ namespace CppProject
 		Add("load_pack/cache");
 		Add("load_pack/unzip");
 		Add("1.3.9");
-		Add("Vexel Build");
+		Add("Minions");
 		Add("2026.12.23");
 		Add("26.4");
 		Add("Data/");
@@ -2528,7 +2528,7 @@ namespace CppProject
 		Add("misc/enchanted_glint_armor.png");
 		Add("misc/enchanted_glint_item.png");
 		Add(" is not defined in the translation, the key will be formatted");
-		Add("https://vexelmineimator.com");
+		Add("https://github.com/gustavominions/mineimator-minions");
 		Add("https://www.mineimator.com/tutorials2");
 		Add("https://www.mineimator.com/download");
 		Add("https://www.mineimator.com/upgrade");
@@ -2540,8 +2540,8 @@ namespace CppProject
 		Add("https://www.mineimatorforums.com/index.php?/topic/10-guide-how-to-post-a-mine-imator-project/");
 		Add("https://www.minecraft.net");
 		Add("https://www.mineimator.com/modelbench");
-		Add("https://x.com/Vexel_Studios");
-		Add("https://discord.vexelmineimator.com");
+		Add("https://github.com/gustavominions/mineimator-minions");
+		Add("https://github.com/gustavominions/mineimator-minions");
 		Add("https://www.mineimator.com/donate");
 		Add("80DF10");
 		Add("208030");
@@ -2889,16 +2889,16 @@ namespace CppProject
 		Add("https://www.stuffbydavid.com");
 		Add("about/created_by");
 		Add("David Andrei");
-		Add("about/mod_development_vexel");
+		Add("about/mod_development_minions");
 		Add("Invix");
 		Add("https://x.com/InvixGG");
 		Add("Kranky");
 		Add("https://x.com/van_houtum");
 		Add("FrostyIzHere");
 		Add("https://x.com/FrostyIzHere");
-		Add("about/ui_branding_vexel");
+		Add("about/ui_branding_minions");
 		Add("Invix, ReddiLuvsCola, Voxy");
-		Add("about/beta_testing_vexel");
+		Add("about/beta_testing_minions");
 		Add("AntPlayz");
 		Add("BNMBrandonMI");
 		Add("Chrisation");
@@ -3608,7 +3608,7 @@ namespace CppProject
 		Add("distance");
 		Add("Unknown setting");
 		Add("Loading render preset");
-		Add("Mine-imator Vexel Build v");
+		Add("Mine-imator Minions v");
 		Add("standard");
 		Add("Render init");
 		Add("quick");
@@ -5790,7 +5790,7 @@ namespace CppProject
 		Add("/.mine-imator-volume-cache/");
 		Add("/frame_");
 		Add(".vxsmoke");
-		Add(" - Mine-imator Vexel Build");
+		Add(" - Mine-imator Minions");
 		Add("export_movie/time_left/hour");
 		Add("export_movie/time_left/hours");
 		Add("export_movie/time_left/minute");

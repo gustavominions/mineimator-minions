@@ -273,10 +273,10 @@ namespace CppProject
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
 		VarType settings = DsMap(map).Value(/*"render"*/ STR(3031));
 		VarType createdin = DsMap(map).Value(/*"created_in"*/ STR(3542));
-		BoolType legacyvexel = false;
+		BoolType legacyminions = false;
 		if (global::load_format == IntType(38) && is_string(createdin) && ds_map_valid(settings))
-			legacyvexel = string_pos(/*"Mine-imator Vexel Build v"*/ STR(3596), createdin) == IntType(1) && is_real(DsMap(settings).Value(/*"render_samples"*/ STR(3121)));
-		if (!legacyvexel && (global::load_format < e_render_settings_FORMAT_210 || global::load_format > render_settings_format))
+			legacyminions = string_pos(/*"Mine-imator Minions v"*/ STR(3596), createdin) == IntType(1) && is_real(DsMap(settings).Value(/*"render_samples"*/ STR(3121)));
+		if (!legacyminions && (global::load_format < e_render_settings_FORMAT_210 || global::load_format > render_settings_format))
 		{
 			ds_map_destroy(map);
 			return false;
@@ -284,7 +284,7 @@ namespace CppProject
 		log({ /*"load_format"*/ STR(1976), global::load_format });
 		if (setname)
 			self->name = filename_new_ext(filename_name(fn), /*""*/ STR(0));
-		if (legacyvexel)
+		if (legacyminions)
 			project_load_legacy_render(settings, self->id);
 		else
 			if (!render_preset_load_settings(self, settings))

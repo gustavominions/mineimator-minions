@@ -133,7 +133,7 @@ namespace CppProject
 	
 	void app_update_caption()
 	{
-		VarType cap = /*"Mine-imator Vexel Build"*/ STR(1087);
+		VarType cap = /*"Mine-imator Minions"*/ STR(1087);
 		if (global::_app->project_name != /*""*/ STR(0))
 			cap = global::_app->project_name + string_repeat(/*" * "*/ STR(1088), global::_app->project_changed) + /*" - "*/ STR(1089) + cap;
 		window_set_caption(cap);

@@ -12,7 +12,7 @@
 namespace CppProject
 {
 	#define mineimator_version /*"1.3.9"*/ STR(2461)
-	#define mineimator_version_sub /*"Vexel Build"*/ STR(2462)
+	#define mineimator_version_sub /*"Minions"*/ STR(2462)
 	#define mineimator_version_extra /*""*/ STR(0)
 	#define mineimator_version_date /*"2026.12.23"*/ STR(2463)
 	#define minecraft_assets_version /*"26.4"*/ STR(2464)
@@ -79,7 +79,7 @@ namespace CppProject
 	#define mc_glint_armor_file mc_textures_directory + /*"misc/enchanted_glint_armor.png"*/ STR(2513)
 	#define mc_glint_item_file mc_textures_directory + /*"misc/enchanted_glint_item.png"*/ STR(2514)
 	#define mc_unknown_asset_warning /*" is not defined in the translation, the key will be formatted"*/ STR(2515)
-	#define link_website /*"https://vexelmineimator.com"*/ STR(2516)
+	#define link_website /*"https://github.com/gustavominions/mineimator-minions"*/ STR(2516)
 	#define link_tutorials /*"https://www.mineimator.com/tutorials2"*/ STR(2517)
 	#define link_download /*"https://www.mineimator.com/download"*/ STR(2518)
 	#define link_upgrade /*"https://www.mineimator.com/upgrade"*/ STR(2519)
@@ -91,8 +91,8 @@ namespace CppProject
 	#define link_forums_upload /*"https://www.mineimatorforums.com/index.php?/topic/10-guide-how-to-post-a-mine-imator-project/"*/ STR(2525)
 	#define link_minecraft /*"https://www.minecraft.net"*/ STR(2526)
 	#define link_modelbench /*"https://www.mineimator.com/modelbench"*/ STR(2527)
-	#define link_twitter /*"https://x.com/Vexel_Studios"*/ STR(2528)
-	#define link_discord /*"https://discord.vexelmineimator.com"*/ STR(2529)
+	#define link_twitter /*"https://github.com/gustavominions/mineimator-minions"*/ STR(2528)
+	#define link_discord /*"https://github.com/gustavominions/mineimator-minions"*/ STR(2529)
 	#define link_donate /*"https://www.mineimator.com/donate"*/ STR(2530)
 	#define show_modelbench_popup !gmlGlobal::debug_mode && true
 	#define http_ok IntType(200)

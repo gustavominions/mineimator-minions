@@ -200,7 +200,7 @@ namespace CppProject
 		sVar(dy) += IntType(26);
 		draw_button_text(self, /*"David Andrei"*/ STR(2876), sVar(dx), sVar(dy), ID_open_url, devlink, devlink, sInt(font_label));
 		sVar(dy) += IntType(34);
-		draw_label(self, text_get({ /*"about/mod_development_vexel"*/ STR(2877) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
+		draw_label(self, text_get({ /*"about/mod_development_minions"*/ STR(2877) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
 		sVar(dy) += IntType(26);
 		draw_button_text(self, /*"Invix"*/ STR(2878), sVar(dx), sVar(dy), ID_open_url, /*"https://x.com/InvixGG"*/ STR(2879), /*"https://x.com/InvixGG"*/ STR(2879), sInt(font_label));
 		sVar(dy) += IntType(19);
@@ -208,13 +208,13 @@ namespace CppProject
 		sVar(dy) += IntType(19);
 		draw_button_text(self, /*"FrostyIzHere"*/ STR(2882), sVar(dx), sVar(dy), ID_open_url, /*"https://x.com/FrostyIzHere"*/ STR(2883), /*"https://x.com/FrostyIzHere"*/ STR(2883), sInt(font_label));
 		sVar(dy) += IntType(34);
-		draw_label(self, text_get({ /*"about/ui_branding_vexel"*/ STR(2884) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
+		draw_label(self, text_get({ /*"about/ui_branding_minions"*/ STR(2884) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
 		sVar(dy) += IntType(26);
 		draw_label(self, /*"Invix, ReddiLuvsCola, Voxy"*/ STR(2885), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_secondary, global::a_text_secondary, sInt(font_label));
 		sVar(dx) += IntType(130) + IntType(24);
 		sVar(dy) = sVar(content_y) + IntType(176);
 		sVar(dy) += IntType(12);
-		draw_label(self, text_get({ /*"about/beta_testing_vexel"*/ STR(2886) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
+		draw_label(self, text_get({ /*"about/beta_testing_minions"*/ STR(2886) }), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_subheading));
 		sVar(dy) += IntType(26);
 		ArrType list = ArrType::From({ /*"AntPlayz"*/ STR(2887), /*"BNMBrandonMI"*/ STR(2888), /*"Chrisation"*/ STR(2889), /*"Em Z"*/ STR(2890), /*"EvelynAnimation"*/ STR(2891), /*"FLRX"*/ STR(2892), /*"IssacFelix"*/ STR(2893), /*"JakeandMason"*/ STR(2894), /*"Just Crafting Table"*/ STR(2895), /*"WinnythailandFX"*/ STR(2896), /*"David"*/ STR(2897), /*"Nimi"*/ STR(2898), /*"mbanders"*/ STR(2899), /*"Wolviza"*/ STR(2900), /*"CreeZ"*/ STR(2901), /*"LensKase23"*/ STR(2902), /*"Azaron"*/ STR(2903), /*"Nirwandra"*/ STR(2904), /*"Randi(11X)Stres"*/ STR(2905) });
 		for (IntType i = IntType(0); i < array_length(VarType::CreateRef(list)); i++)

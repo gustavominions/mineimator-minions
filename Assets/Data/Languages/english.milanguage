@@ -5,7 +5,7 @@
 		"translator": "David, Nimi, mbanders",
 		"for_version": "2.1-pre2",
 		"last_change": "2026.12.18",
-		"forversion": "Mine-imator Vexel Build v1.3.0",
+		"forversion": "Mine-imator Minions v1.3.0",
 		"lastchange": "2026.08.24"
 	},
 	"tooltip/": {
@@ -436,13 +436,13 @@
 		"developmentoriginal": "ORIGINAL DEVELOPMENT",
 		"moddevelopmentcontinuation": "CONTINUATION DEVELOPMENT",
 		"moddevelopmentsimplyupscaled": "SIMPLY UPSCALED DEVELOPMENT",
-		"moddevelopmentvexel": "VEXEL DEVELOPMENT",
+		"moddevelopmentminions": "MINIONS DEVELOPMENT",
 		"uibrandingoriginal": "ORIGINAL UI & BRANDING",
-		"uibrandingvexel": "VEXEL UI & BRANDING",
+		"uibrandingminions": "MINIONS UI & BRANDING",
 		"betatesting": "BETA TESTING",
 		"betatestingoriginal": "ORIGINAL BETA TESTING",
 		"betatestingsimplyupscaled": "SIMPLY UPSCALED BETA TESTING",
-		"betatestingvexel": "VEXEL BETA TESTING",
+		"betatestingminions": "MINIONS BETA TESTING",
 		"donatecontinuation": "Donate to continuation"
 	},
 	"recent/": {
@@ -696,7 +696,7 @@
 		"buffersizewarning": "WARNING: This setting may or may not crash the program when rendering. Only proceed if you think your graphics card and RAM can handle it.\nContinue?",
 		"qualitywarning": "WARNING: This setting may or may not slow down Mine-imator to an unusable state. Only proceed if you think your graphics card can handle it.\nContinue?",
 		"stoprender": "Are you sure you want to stop rendering?",
-		"assetsnewer": "These assets require a newer version of Mine-imator to work. Close Mine-imator Vexel Build?",
+		"assetsnewer": "These assets require a newer version of Mine-imator to work. Close Mine-imator Minions?",
 		"unlimitedvalues": "WARNING: Values will be able to be set outside of their normal limits, which could crash the program, cause project corruption or other undefined behaviour depending on the value being changed.\nContinue?",
 		"restorecontrols": "Are you sure you want to restore all controls?",
 		"setasdefault": "Are you sure you want to set these settings as the default? This cannot be undone.",
@@ -4852,7 +4852,7 @@
 		"mode/": {
 			"torch": "Torch",
 			"beacon": "Beacon",
-			"beacontip": "Beacon will be the future path tracer for Mine-imator Vexel Build. Torch is the realtime renderer."
+			"beacontip": "Beacon will be the future path tracer for Mine-imator Minions. Torch is the realtime renderer."
 		},
 		"experimentalfeatures": "Experimental features",
 		"experimentalfeaturestip": "Choose unfinished renderer features individually. These features may be incomplete, unstable, or change without compatibility guarantees.",
@@ -6774,7 +6774,7 @@
 			"scale": "Scale",
 			"opacity": "Opacity",
 			"imagelocation": "Image",
-			"default": "Vexel Build logo (default)"
+			"default": "Minions logo (default)"
 		},
 		"spawn_cameras": "Copy work camera into new cameras",
 		"unlimited_values": "Allow unlimited values",
@@ -6995,12 +6995,12 @@
 		"filepath": "FILE PATH",
 		"filepath/": {
 			"project": "Project",
-			"mineimator": "Mine-imator Vexel Build",
+			"mineimator": "Mine-imator Minions",
 			"mctemp": "Temp Unzip",
 			"language": "Language"
 		}
 	},
-	"description": "Mine-imator Vexel Build language file.",
+	"description": "Mine-imator Minions language file.",
 	"volumeshape0": "Box",
 	"volumeshape1": "Cone",
 	"volumeshape2": "Cylinder",
@@ -8601,7 +8601,7 @@
 		"camera_effect": {
 			"smaa": {
 				"name": "SMAA Anti-aliasing",
-				"tip": "Smooths jagged edges using Vexel SMAA post-processing.",
+				"tip": "Smooths jagged edges using Minions SMAA post-processing.",
 				"power": "Power"
 			},
 			"heat_distortion": {
@@ -8624,13 +8624,13 @@
 			},
 			"curves": {
 				"name": "Curves",
-				"tip": "Remaps RGB black and white levels using Vexel's Curves shader.",
+				"tip": "Remaps RGB black and white levels using Minions's Curves shader.",
 				"black": "Black point",
 				"white": "White point"
 			},
 			"remove_background": {
 				"name": "Remove background",
-				"tip": "Removes the sky and background using the scene alpha mask (Vexel shader_remove_background).",
+				"tip": "Removes the sky and background using the scene alpha mask (Minions shader_remove_background).",
 				"enable": "Remove sky & background"
 			},
 			"bilateral_blur": {
@@ -8642,7 +8642,7 @@
 			},
 			"emission_glow": {
 				"name": "Emission glow",
-				"tip": "Adds Vexel emissive glow compositing over glowing surfaces.",
+				"tip": "Adds Minions emissive glow compositing over glowing surfaces.",
 				"intensity": "Intensity"
 			}
 		},
@@ -8679,14 +8679,14 @@
 	"timeline_editor": {
 		"planar_mirror": {
 			"name": "Planar mirror",
-			"tip": "Renders a real-time planar reflection onto this surface using Vexel's planar mirror shader.",
+			"tip": "Renders a real-time planar reflection onto this surface using Minions's planar mirror shader.",
 			"mix": "Reflectivity",
 			"roughness": "Roughness",
 			"tint": "Tint"
 		},
 		"smoke_simulation": {
 			"name": "Smoke simulation",
-			"tip": "Runs Vexel's 3D Eulerian smoke fluid solver with live preview and disk bake cache.",
+			"tip": "Runs Minions's 3D Eulerian smoke fluid solver with live preview and disk bake cache.",
 			"emit": "Emit smoke",
 			"live_preview": "Live preview",
 			"density": "Density",
@@ -8697,7 +8697,7 @@
 		}
 	},
 	"render/planar_mirrors": "Planar mirrors",
-	"render/planar_mirrors_tip": "Enables real-time planar mirror reflections on surfaces using Vexel shader_final_planar_mirror.",
+	"render/planar_mirrors_tip": "Enables real-time planar mirror reflections on surfaces using Minions shader_final_planar_mirror.",
 	"render/smoke_simulation": "3D Smoke simulation",
-	"render/smoke_simulation_tip": "Enables Vexel 3D Eulerian smoke simulation and volumetric compositing."
+	"render/smoke_simulation_tip": "Enables Minions 3D Eulerian smoke simulation and volumetric compositing."
 }

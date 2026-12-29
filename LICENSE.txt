@@ -1,16 +1,15 @@
-Mine-imator Vexel Build
+Mine-imator Minions
 Project License and Third-Party Notices
 
-Copyright (C) 2026 Vexel Studios, for original Vexel Build contributions owned by
-or licensed to Vexel Studios.
+Copyright (C) 2026 Minions, for original Minions contributions owned by
+or licensed to Minions.
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-Mine-imator Vexel Build (also known as Vexel Build or MI VB) is a modified build
-of Mine-imator maintained by Invix for Vexel Studios. The Vexel Build project,
-including Vexel Studios' original modifications, is offered under the GNU Affero
-General Public License, version 3 only (AGPL-3.0-only), to the extent Vexel
-Studios holds the necessary copyright or licensing rights.
+Mine-imator Minions (also known as Minions or MI VB) is a modified build
+of Mine-imator maintained by Invix for Minions. The Minions project,
+including Minions' original modifications, is offered under the GNU Affero
+General Public License, version 3 only (AGPL-3.0-only), to the extent Minions holds the necessary copyright or licensing rights.
 
 The GNU Affero General Public License text below is reproduced verbatim. The
 project and third-party notices after that text are supplementary notices; they
@@ -18,19 +17,19 @@ do not amend or restrict the rights granted by the AGPL-3.0.
 
 IMPORTANT LICENSING SCOPE
 
-1. The AGPL-3.0 applies to the covered Vexel Build program and its corresponding
+1. The AGPL-3.0 applies to the covered Minions program and its corresponding
    source code. It permits use, copying, modification, commercial use, and
    redistribution subject to the conditions in the license below. These rights
    cannot be restricted by account status, supporter status, Studio membership,
-   release channel, device limits, or a separate Vexel Build access tier.
+   release channel, device limits, or a separate Minions access tier.
 
 2. When distributing executable/object-code builds, the distributor must also
    provide the Corresponding Source as required by the AGPL-3.0. If a modified
    version is made available for remote network interaction, Section 13 requires
    offering its Corresponding Source to the users interacting with it remotely.
 
-3. This license does not grant trademark rights in the names or logos of Vexel
-   Studios, Vexel Build, Mine-imator, Minecraft, GameMaker, or other third-party
+3. This license does not grant trademark rights in the names or logos of Minions
+   Studios, Minions, Mine-imator, Minecraft, GameMaker, or other third-party
    brands. It does not grant rights to third-party materials that are not part
    of the AGPL-covered program and are distributed under separate terms. Any
    separate trademark, hosted-service, account, website, or privacy terms must
@@ -41,8 +40,8 @@ IMPORTANT LICENSING SCOPE
    responsible for rights in their own output and in imported third-party assets.
 
 5. Copyright in contributions remains with their respective copyright holders
-   unless it has been assigned or otherwise licensed to Vexel Studios. Before
-   releasing the integrated project under AGPL-3.0, Vexel Studios must have the
+   unless it has been assigned or otherwise licensed to Minions. Before
+   releasing the integrated project under AGPL-3.0, Minions must have the
    necessary permission from each contributor whose work is not already covered
    by a compatible license or an applicable agreement.
 
@@ -689,16 +688,16 @@ Mine-imator Simply Upscaled is maintained by YogaindoCR and is based on
 Mine-imator 2.0.2 Continuation Build:
 https://github.com/YogaindoCR/Mine-imator-2.0.2-Simply-Upscaled-Build
 
-Mine-imator Vexel Build is maintained by Invix for Vexel Studios and is based
+Mine-imator Minions is maintained by Invix for Minions and is based
 on Mine-imator Simply Upscaled. Additional contributions include work from
-HimAgain and Vexel Studios testers.
+HimAgain and Minions testers.
 
 Original Mine-imator notice
 ---------------------------
 
-The following notice is reproduced from the previous Vexel Build license for
+The following notice is reproduced from the previous Minions license for
 upstream attribution and historical context. It is not a restriction on the
-rights granted by the AGPL-3.0 to the Vexel Build covered work, and it does not
+rights granted by the AGPL-3.0 to the Minions covered work, and it does not
 replace the MIT license notices below for the original Mine-imator source code.
 
 This software, while using graphics from the game Minecraft by Mojang AB, is a
@@ -723,21 +722,20 @@ https://www.mineimatorforums.com
 Minecraft and Mine-imator notice
 --------------------------------
 
-Mine-imator Vexel Build is not affiliated with Mojang, Microsoft, Minecraft,
+Mine-imator Minions is not affiliated with Mojang, Microsoft, Minecraft,
 or the official Mine-imator project.
 
 GameMaker notice
 ----------------
 
-Mine-imator Vexel Build was made using GameMaker. GameMaker is the intellectual
-property of YoYo Games Ltd. YoYo Games is not responsible for Mine-imator Vexel
-Build, Vexel Studios modifications, support, licensing, updates, or any content
+Mine-imator Minions was made using GameMaker. GameMaker is the intellectual
+property of YoYo Games Ltd. YoYo Games is not responsible for Mine-imator Minions, Minions modifications, support, licensing, updates, or any content
 created with this build.
 
 Upstream MIT notices
 --------------------
 
-Mine-imator Vexel Build includes source code from the upstream projects below.
+Mine-imator Minions includes source code from the upstream projects below.
 Their original MIT copyright and permission notices are reproduced here and
 must be retained with copies or substantial portions of the applicable code.
 

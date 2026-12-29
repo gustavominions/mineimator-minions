@@ -10,6 +10,7 @@
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/Shader.hpp"
+#include "AppHandler.hpp"
 #include <cstdio>
 
 namespace CppProject

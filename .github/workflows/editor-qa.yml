@@ -153,6 +153,8 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          export MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL="$smoke/project-load-mode.txt"
+          printf '%s\n' 'adaptive setup' > "$MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
@@ -483,9 +485,9 @@ jobs:
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 
-      - name: report project id oracle
+      - name: report project open benchmark
         if: always()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
-            if [ -f "$log" ]; then grep -F 'project load adaptive id benchmark' "$log" || true; fi
+            if [ -f "$log" ]; then grep -F 'native project load benchmark' "$log" || true; fi
           done

@@ -1,50 +1,91 @@
 #include "World.hpp"
 
-#include <QTimer>
-
 namespace CppProject
 {
 	RegionLoader::RegionLoader()
 	{
-		QTimer* timer = new QTimer(this);
+		timer = new QTimer(this);
 		timer->setInterval(50);
-		timer->connect(timer, &QTimer::timeout, this, &RegionLoader::UpdateLoadRegions);
-		timer->start();
+		connect(timer, &QTimer::timeout, this, &RegionLoader::UpdateLoadRegions);
 
-		QThread* thread = new QThread;
-		StringType::AddQThread(thread);
-		VecType::AddQThread(thread);
-		QObject::moveToThread(thread);
+		worker = new QThread;
+		StringType::AddQThread(worker);
+		VecType::AddQThread(worker);
+		moveToThread(worker);
+		worker->start();
+	}
 
-		thread->start();
+	void RegionLoader::Pause(PauseAction action)
+	{
+		const quint64 token = state.Pause(action);
+		QMetaObject::invokeMethod(this, [this, token]
+		{
+			if (!state.Current(token))
+				return;
+			timer->stop();
+			emit Paused(token);
+		}, Qt::QueuedConnection);
+	}
+
+	void RegionLoader::Resume()
+	{
+		const quint64 token = state.Resume();
+		QMetaObject::invokeMethod(this, [this, token]
+		{
+			if (state.Current(token) && state.Active())
+				timer->start();
+		}, Qt::QueuedConnection);
+	}
+
+	RegionLoader::PauseAction RegionLoader::TakePause(quint64 token)
+	{
+		return state.Take(token);
+	}
+
+	void RegionLoader::Stop()
+	{
+		if (!worker)
+			return;
+		state.Stop();
+		QThread* owner = QThread::currentThread();
+		QMetaObject::invokeMethod(this, [this, owner]
+		{
+			timer->stop();
+			VecType::CleanHeapData();
+			moveToThread(owner);
+		}, Qt::BlockingQueuedConnection);
+		worker->quit();
+		worker->wait();
+
+		deleteAndReset(worker);
 	}
 
 	void RegionLoader::UpdateLoadRegions()
 	{
-		// Load regions
+		if (!state.Active())
+			return;
+
 		for (Region* region : World::regions)
 		{
-			if (!active) // Set on main thread
+			if (!state.Active())
 				break;
-
 			if (region->loadStatus == Region::LOADING)
 				region->Load();
-
 			if (region->unload)
 				region->Unload();
 		}
 
-		for (Region* region : World::regions)
+		if (state.Active())
 		{
-			if (!active) // Set on main thread
-				break;
-
-			if (region->meshStatus == Region::UPDATE_MESH)
-				region->UpdateMesh();
+			for (Region* region : World::regions)
+			{
+				if (!state.Active())
+					break;
+				if (region->meshStatus == Region::UPDATE_MESH)
+					region->UpdateMesh();
+			}
 		}
 
 		VecType::CleanHeapData();
-
-		emit UpdateDone();
 	}
 }

@@ -16,6 +16,8 @@ namespace CppProject
 		uint64_t frames = 0;
 		uint64_t total = 0;
 		ExportPhase phase = ExportPhase::Idle;
+		bool mcpStarted = false;
+		bool cancelRequested = false;
 		std::string type;
 		std::string path;
 		std::string error;
@@ -51,12 +53,14 @@ namespace CppProject
 
 		bool Active() const { return phase == ExportPhase::Starting || phase == ExportPhase::Running; }
 
-		void Begin(std::string kind, std::string filename, uint64_t count)
+		void Begin(std::string kind, std::string filename, uint64_t count, bool fromMcp = false)
 		{
 			++id;
 			frames = 0;
 			total = count;
 			phase = ExportPhase::Starting;
+			mcpStarted = fromMcp;
+			cancelRequested = false;
 			type = std::move(kind);
 			path = std::move(filename);
 			error.clear();
@@ -106,6 +110,14 @@ namespace CppProject
 				error = std::move(message);
 				errorCode = code;
 			}
+		}
+
+		bool RequestCancel()
+		{
+			if (!mcpStarted || !Active())
+				return false;
+			cancelRequested = true;
+			return true;
 		}
 
 		void Cancel()

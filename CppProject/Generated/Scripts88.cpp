@@ -872,6 +872,9 @@ namespace CppProject
 			tab_control_dragger(self);
 			draw_dragger(self, /*"render/gamma"*/ STR(5203), sVar(dx), sVar(dy), dragger_width, sVar(project_render_gamma), 0.01, IntType(0), no_limit, default_gamma, 0.01, idInt(sVar(tab), tbx_gamma), ID_action_project_render_gamma);
 			tab_next(self);
+			tab_control_dragger(self);
+			draw_dragger(self, StringType("render/grade_warmth"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_warmth), 0.01, -1.0, 1.0, 0.0, 0.01, idInt(sVar(tab), tbx_grade_warmth), ID_action_project_grade_warmth);
+			tab_next(self);
 			tab_collapse_end(self);
 		}
 		tab_control_switch(self);

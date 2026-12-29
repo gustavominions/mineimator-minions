@@ -51,10 +51,7 @@ namespace CppProject
 
 		World::preview->resetUpdate = update;
 		World::preview->exportFilename.clear();
-		Region::loader->active = false;
-
-		// Open world once currently loaded regions are done
-		QObject::connect(Region::loader, SIGNAL(UpdateDone()), World::preview, SLOT(Reset()));
+		Region::loader->Pause(RegionLoader::PauseAction::Reset);
 	}
 
 	BoolType world_import_has_dimension(StringType dim)
@@ -101,12 +98,10 @@ namespace CppProject
 	void world_import_confirm()
 	{
 		// Confirm when region loading is done
-		if (World::preview->selection.active && (Region::loader->active || !World::preview->exportFilename.isEmpty()))
+		if (World::preview->selection.active && (Region::loader->IsActive() || !World::preview->exportFilename.isEmpty()))
 		{
 			World::preview->exportFilename.clear();
-			Region::loader->active = false;
-
-			QObject::connect(Region::loader, SIGNAL(UpdateDone()), World::preview, SLOT(Confirm()));
+			Region::loader->Pause(RegionLoader::PauseAction::Confirm);
 		}
 	}
 
@@ -115,12 +110,10 @@ namespace CppProject
 		World::preview->selection.active = false;
 
 		// Unload world when region loading is done
-		if (global::_app->world_import_world_root != "" && (Region::loader->active || !World::preview->exportFilename.isEmpty()))
+		if (global::_app->world_import_world_root != "" && (Region::loader->IsActive() || Region::loader->HasPause() || !World::preview->exportFilename.isEmpty()))
 		{
 			World::preview->exportFilename.clear();
-			Region::loader->active = false;
-
-			QObject::connect(Region::loader, SIGNAL(UpdateDone()), World::preview, SLOT(Cancel()));
+			Region::loader->Pause(RegionLoader::PauseAction::Cancel);
 		}
 
 		global::_app->window_state = "";
@@ -133,7 +126,7 @@ namespace CppProject
 
 	void world_import_export_schematic()
 	{
-		if (!World::preview->selection.active || !Region::loader->active || !World::preview->exportFilename.isEmpty())
+		if (!World::preview->selection.active || !Region::loader->IsActive() || !World::preview->exportFilename.isEmpty())
 			return;
 
 		IntType dataVersion = World::saves.value(global::_app->world_import_world_root).dataVersion;
@@ -143,7 +136,7 @@ namespace CppProject
 			ext = ".schematic";
 
 		QString fn = file_dialog_save_schematic(global::_app->world_import_world_name.Str() + ext, ext);
-		if (fn.isEmpty() || !Region::loader->active || !World::preview->exportFilename.isEmpty())
+		if (fn.isEmpty() || !Region::loader->IsActive() || !World::preview->exportFilename.isEmpty())
 			return;
 
 		if (!fn.endsWith(ext, Qt::CaseInsensitive))
@@ -151,12 +144,6 @@ namespace CppProject
 
 		World::preview->exportFilename = fn;
 		World::preview->exportBox = box;
-		Region::loader->active = false;
-
-		// Export when region loading is done
-		QObject::connect(
-			Region::loader, &RegionLoader::UpdateDone, World::preview, &Preview::ExportSchematic,
-			Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection)
-		);
+		Region::loader->Pause(RegionLoader::PauseAction::Export);
 	}
 }

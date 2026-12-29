@@ -1840,6 +1840,8 @@ namespace CppProject
 		e_uniform_USE_PACKED_HDR,
 		e_uniform_VOLUME_BUFFER_SIZE,
 		e_uniform_BLUR_STRENGTH,
+		e_uniform_GRADE_WARMTH,
+		e_uniform_GRADE_CAMERA,
 		e_uniform_amount
 	};
 	
@@ -3711,6 +3713,7 @@ namespace CppProject
 		VarType project_render_tonemapper;
 		VarType project_render_exposure;
 		VarType project_render_gamma;
+		RealType project_grade_warmth = 0.0;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -7498,6 +7501,7 @@ namespace CppProject
 		IntType tbx_texture_filtering_level;
 		IntType tbx_exposure;
 		IntType tbx_gamma;
+		IntType tbx_grade_warmth;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8462,7 +8466,7 @@ namespace CppProject
 	RealType action_bench_block_tex_normal(ScopeAny self, IntType res);
 	void action_bench_camera_effect(ScopeAny self, VarType fxtype);
 	void action_bench_camera_effect_camera(ScopeAny self, VarType cam = null_);
-	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE);
+	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE, BoolType allowPlacement = true);
 	void action_bench_item_3d(ScopeAny self, VarType enabled);
 	void action_bench_item_bounce(ScopeAny self, VarType enabled);
 	void action_bench_item_face_camera(ScopeAny self, VarType enabled);
@@ -8847,6 +8851,7 @@ namespace CppProject
 	void action_project_render_dof_realistic_blur(ScopeAny self, VarType enabled);
 	void action_project_render_exposure(ScopeAny self, VarType value, VarType add);
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add);
+	void action_project_grade_warmth(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_strength(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glow(ScopeAny self, VarType enabled);
@@ -9602,7 +9607,7 @@ namespace CppProject
 	void app_startup_shortcut_bar();
 	void app_startup_themes(ScopeAny self);
 	void app_startup_window(ScopeAny self);
-	VarType app_update_animate(ScopeAny self, BoolType temppose = false, VarType restoreenv = null_);
+	VarType app_update_animate(ScopeAny self, BoolType temppose = false, VarType restoreenv = null_, BoolType forcevalues = false);
 	RealType app_update_audio_scrub();
 	void app_update_backup(ScopeAny self);
 	void app_update_cameras(VarType renderer, BoolType movie);
@@ -10482,6 +10487,7 @@ namespace CppProject
 	BoolType project_save(ScopeAny self, VarType fn = /*""*/ STR(0));
 	RealType project_save_as(ScopeAny self);
 	QVector<IntType> project_save_resource_ids(ScopeAny self);
+	StringType project_save_pack_source(StringType localPath, StringType filename);
 	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict);
 	BoolType project_save_done();
 	void project_save_environment(ScopeAny self);
@@ -11185,6 +11191,15 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
+	class ProjectResetKeyframeScope
+	{
+		bool previous;
+	public:
+		explicit ProjectResetKeyframeScope(bool enabled = true);
+		~ProjectResetKeyframeScope();
+		ProjectResetKeyframeScope(const ProjectResetKeyframeScope&) = delete;
+		ProjectResetKeyframeScope& operator=(const ProjectResetKeyframeScope&) = delete;
+	};
 	void tl_remove_clean(ScopeAny self);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);
@@ -14794,6 +14809,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_project_grade_warmth IntType(3296)
 	
 	#define M_aa IntType(0)
 	#define M_aa_mode IntType(1)
@@ -18473,5 +18489,7 @@ namespace CppProject
 	#define M_zangle IntType(3675)
 	#define M_zoom IntType(3676)
 	#define M_zoomable IntType(3677)
+	#define M_project_grade_warmth IntType(3685)
+	#define M_tbx_grade_warmth IntType(3686)
 	
 }

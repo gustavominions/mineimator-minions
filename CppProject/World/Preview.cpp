@@ -44,7 +44,6 @@ namespace CppProject
 
 	void Preview::Reset()
 	{
-		Region::loader->disconnect();
 		openLoadRegions.clear();
 
 		// Open world
@@ -97,7 +96,7 @@ namespace CppProject
 			if (region->loadStatus == Region::LOADING)
 				openLoadRegions.append(region);
 
-		Region::loader->active = true;
+		Region::loader->Resume();
 		resetUpdate = false;
 		
 		mode = OPENWORLD;
@@ -105,9 +104,6 @@ namespace CppProject
 
 	void Preview::Confirm()
 	{
-		Region::loader->disconnect();
-		Region::loader->active = false;
-
 		std::unique_ptr<SchematicExport> schematic;
 		try
 		{
@@ -163,6 +159,7 @@ namespace CppProject
 		}
 
 		World::Close();
+		openLoadRegions.clear();
 
 		selection.active = false;
 		dimension = "overworld";
@@ -172,20 +169,16 @@ namespace CppProject
 
 	void Preview::Cancel()
 	{
-		Region::loader->disconnect();
-		Region::loader->active = false;
-
 		dimension = "overworld";
 
 		World::Close();
+		openLoadRegions.clear();
 	}
 
 	void Preview::ExportSchematic()
 	{
 		if (exportFilename.isEmpty())
 			return;
-
-		QObject::disconnect(Region::loader, &RegionLoader::UpdateDone, this, &Preview::ExportSchematic);
 
 		QString filename = exportFilename;
 		exportFilename.clear();
@@ -201,7 +194,7 @@ namespace CppProject
 		}
 
 		// Keep the importer open and resume loading even if saving failed
-		Region::loader->active = true;
+		Region::loader->Resume();
 		if (!err.isEmpty())
 		{
 			WARNING("Schematic export failed: " + err);

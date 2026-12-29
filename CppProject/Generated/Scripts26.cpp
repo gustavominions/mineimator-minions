@@ -810,7 +810,7 @@ namespace CppProject
 		gc_target_frame_time(IntType(0));
 	}
 	
-	VarType app_update_animate(ScopeAny self, BoolType temppose, VarType restoreenv)
+	VarType app_update_animate(ScopeAny self, BoolType temppose, VarType restoreenv, BoolType forcevalues)
 	{
 		if (sInt(timeline_move_obj) != null_)
 			return IntType(0);
@@ -823,12 +823,13 @@ namespace CppProject
 			secondgizmos = static_cast<obj_view*>(Obj(sInt(view_second)))->update_gizmos;
 		}
 		BoolType updatevalues, updatepaths, biomeani;
-		ArrType spawnerarr;
+		ArrType spawnerarr, lightarr;
 		IntType starttime;
-		updatevalues = (sVar(timeline_marker_previous) != sVar(timeline_marker));
+		updatevalues = forcevalues || (sVar(timeline_marker_previous) != sVar(timeline_marker));
 		updatepaths = (updatevalues || sBool(history_resource_update) || sInt(project_path_update_id) != sInt(project_matrix_update_id));
 		biomeani = (sVar(env_biome_next) != sVar(env_biome));
 		spawnerarr = ArrType::From({});
+		lightarr = ArrType::From({});
 		starttime = get_timer();
 		if (updatevalues)
 			tl_modifier_update_values(temppose);
@@ -902,9 +903,7 @@ namespace CppProject
 			{
 				if ((self->hide > 0 && !(global::render_hidden > 0)) || !self->mode_visible.Value(global::renderer_current))
 					continue;
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(0)] = self->world_pos.Value(X_);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(1)] = self->world_pos.Value(Y_);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(2)] = self->world_pos.Value(Z_);
+				lightarr.Append(self->id);
 				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(3)] = self->value.Value(e_value_LIGHT_RANGE);
 				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(4)] = ((RealType)color_get_red((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
 				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(5)] = ((RealType)color_get_green((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
@@ -949,6 +948,13 @@ namespace CppProject
 			withOne (obj_timeline, spawnerarr.Value(i), self->id)
 				particle_spawner_update(ScopeAny(self), spawnerarr.ValueRef(i));
 		
+		for (IntType n = IntType(0); n < array_length(VarType::CreateRef(lightarr)); n++)
+			withOne (obj_timeline, lightarr.Value(n), self->id)
+			{
+				global::_app->env_light_data[(n + IntType(1)) * IntType(8) + IntType(0)] = self->world_pos.Value(X_);
+				global::_app->env_light_data[(n + IntType(1)) * IntType(8) + IntType(1)] = self->world_pos.Value(Y_);
+				global::_app->env_light_data[(n + IntType(1)) * IntType(8) + IntType(2)] = self->world_pos.Value(Z_);
+			}
 		sVar(project_ik_part_array) = null_;
 		VarType prevenv = sVar(timeline_environment);
 		sVar(timeline_camera) = null_;

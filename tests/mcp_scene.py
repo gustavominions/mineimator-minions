@@ -1,0 +1,88 @@
+import argparse
+import json
+import urllib.request
+import uuid
+
+
+parser = argparse.ArgumentParser(description="scene tool regression test for a disposable running editor")
+parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+opts = parser.parse_args()
+url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
+rid = 0
+created = []
+
+
+def rpc(method, params):
+    global rid
+    rid += 1
+    data = json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode()
+    req = urllib.request.Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        result = json.load(response)
+    assert "error" not in result, result
+    return result["result"]
+
+
+def call(name, *, error=False, **args):
+    result = rpc("tools/call", {"name": name, "arguments": args})
+    assert result.get("isError", False) == error, (name, args, result)
+    if error:
+        return result
+    return json.loads(result["content"][0]["text"])
+
+
+def create(type, name, **kwargs):
+    result = call("create_object", type=type, name=name, **kwargs)
+    sid = result["save_id"]
+    assert sid not in created, result
+    created.append(sid)
+    return sid
+
+
+prefix = "mcp-test-" + uuid.uuid4().hex[:10]
+assert call("get_app_state")["assets_ready"]
+
+try:
+    folder = create("folder", prefix)
+    sibling = create("folder", prefix + "-sibling")
+    cube = create("cube", prefix + "-cube", parent_save_id=folder)
+    assert call("get_timeline", save_id=cube)["parent_save_id"] == folder
+    assert call("get_timeline", save_id=sibling)["name"] == prefix + "-sibling"
+
+    call("set_timeline_parent", save_id=folder, parent_save_id=folder, error=True)
+    call("set_timeline_parent", save_id=folder, parent_save_id=cube, error=True)
+    call("set_timeline_parent", save_id=cube, parent_save_id="invalid-parent", error=True)
+    assert call("get_timeline", save_id=cube)["parent_save_id"] == folder
+
+    a = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 3})
+    b = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 5})
+    assert a["keyframe_id"] == b["keyframe_id"]
+    c = call("set_timeline_values", save_id=cube, frame=20, values={"POS_X": 8})
+    assert c["frame"] == 20
+    state = call("get_timeline", save_id=cube)
+    assert state["animated"]
+    keys = {k["frame"]: k for k in state["keyframes"]}
+    assert len(keys) == 2 and keys[10]["values"]["POS_X"] == 5 and keys[20]["values"]["POS_X"] == 8, state
+    call("add_keyframe", save_id=cube, frame=-1, error=True)
+    call("add_keyframe", save_id=cube, frame=12.5, error=True)
+    call("set_timeline_values", save_id=cube, frame=15, values={"NOT_A_REAL_PROPERTY": 1}, error=True)
+    call("delete_keyframe", save_id=cube, frame=10)
+    assert [k["frame"] for k in call("get_timeline", save_id=cube)["keyframes"]] == [20]
+    call("history_action", action="undo")
+    assert sorted(k["frame"] for k in call("get_timeline", save_id=cube)["keyframes"]) == [10, 20]
+
+    label = create("text", prefix + "-text", text="#abcdef")
+    assert call("get_timeline", save_id=label)["text"] == "#abcdef"
+    call("set_timeline_values", save_id=label, values={"TEXT": cube})
+    assert call("get_timeline", save_id=label)["text"] == cube
+
+    cam = create("camera", prefix + "-camera")
+    call("camera_look_at", save_id=cam, target=[0, 50, 20])
+    call("camera_look_at", save_id=cube, target=[0, 50, 20], error=True)
+    call("camera_look_at", save_id="invalid-camera", target=[0, 50, 20], error=True)
+    call("list_camera_effects", camera_save_id="invalid-camera", error=True)
+    call("configure_particles", save_id=cube, spawn_amount=10, error=True)
+    print("scene regression checks passed")
+finally:
+    for sid in reversed(created):
+        call("delete_timeline", save_id=sid)

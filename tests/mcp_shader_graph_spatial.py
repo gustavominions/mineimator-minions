@@ -195,11 +195,37 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
         assert {mode: render(camera, mode) for mode in modes} == spatial
         references[cutout] = spatial
 
+    def image_diff(label, actual, expected):
+        for mode in modes:
+            changes = [(i % 192, i // 192, x, y) for i, (x, y) in enumerate(zip(actual[mode], expected[mode])) if x != y]
+            alpha = sum(x[3] != y[3] for x, y in zip(actual[mode], expected[mode]))
+            print(label, mode, "changed", len(changes), "alpha", alpha,
+                  "samples", changes[::max(1, len(changes) // 12)][:12], flush=True)
+
+    def snapshot():
+        ids = [entry["save_id"] for entry in call("list_timelines")["timelines"]]
+        return {"timelines": {sid: call("get_timeline", save_id=sid) for sid in ids},
+                "resources": {entry["save_id"]: entry for entry in call("list_resources")["resources"]},
+                "environment": call("get_environment"), "app": call("get_app_state")}
+
+    def state_diff(before, after):
+        for section in before:
+            old, new = before[section], after[section]
+            for key in sorted(set(old) | set(new)):
+                if old.get(key) != new.get(key):
+                    print("reopen diff", section, key, "before", old.get(key), "after", new.get(key), flush=True)
+
     saved = call("project_action", action="save")
     assert saved["saved"]
     native = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     records = {entry["id"]: entry for entry in native["timelines"]}
     assert json.loads(records[a]["material_graph"]) == graph and "material_graph" not in records[b]
+    templates = {entry["id"]: entry for entry in native["templates"]}
+    assert templates[records[a]["temp"]]["shape"]["tex"] == resources[True, False], templates[records[a]["temp"]]["shape"]
+    after_save = {mode: render(camera, mode) for mode in modes}
+    image_diff("after save", after_save, references[True])
+    assert after_save == references[True], "save changed rendered pixels"
+    before = snapshot()
     invalid = checker()
     invalid["outputs"]["roughness"] = 3
     call("set_shader_graph", save_id=a, graph=invalid, error=True)
@@ -207,7 +233,21 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
     assert call("get_shader_graph", save_id=a)["graph"] == graph
     call("project_action", action="open", path=saved["path"])
     assert call("get_shader_graph", save_id=a)["graph"] == graph
-    assert {mode: render(camera, mode) for mode in modes} == references[True]
+    after = snapshot()
+    state_diff(before, after)
+    reopened = {mode: render(camera, mode) for mode in modes}
+    image_diff("reopened graph", reopened, references[True])
+    if reopened != references[True]:
+        call("set_shader_graph", save_id=a, graph=None)
+        reopened_original = {mode: render(camera, mode) for mode in modes}
+        image_diff("reopened legacy", reopened_original, original)
+        call("history_action", action="undo")
+        assert call("get_shader_graph", save_id=a)["graph"] == graph
+        call("set_playback", marker=0, playing=False)
+        reapplied = {mode: render(camera, mode) for mode in modes}
+        image_diff("reopened graph after native marker and history", reapplied, references[True])
+        print("reopen legacy exact", reopened_original == original, "reapplied graph exact", reapplied == references[True], flush=True)
+    assert reopened == references[True], "project reopen changed rendered pixels"
     copy_id = call("duplicate_timeline", save_id=a)["save_id"]
     assert call("get_shader_graph", save_id=copy_id)["graph"] == graph
     call("set_shader_graph", save_id=copy_id, graph=None)

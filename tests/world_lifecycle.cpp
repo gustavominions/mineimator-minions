@@ -12,6 +12,7 @@
 #include <QDialog>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QLabel>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
@@ -843,10 +844,23 @@ namespace CppProject
 				renderer->setCurrentIndex(renderer->findData(QString("quick")));
 				first = QDir(directory.path()).filePath("first.mp4");
 				second = QDir(directory.path()).filePath("second.mp4");
+				auto* message = window->findChild<QLabel*>("queueMessage");
+				auto* status = window->findChild<QLabel*>("queueStatus");
+				if (!message || !status)
+					throw QString("native queue feedback controls missing");
+				std::fprintf(stderr, "queue ui prep: project=%s exists=%d canonical=%s dirty=%d window=%s popup=%lld place=%d status=%s start=%d add=%d\n",
+					qPrintable(global::_app->project_file.ToStr().QStr()), int(QFileInfo::exists(global::_app->project_file.ToStr().QStr())),
+					qPrintable(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()), int(bool(global::_app->project_changed)),
+					qPrintable(global::_app->window_state.QStr()), static_cast<long long>(global::_app->popup_current.ToInt()),
+					int(bool(global::_app->window_place)), qPrintable(status->text()), int(run->isEnabled()), int(add->isEnabled()));
 				for (const QString& path : {first, second})
 				{
 					output->setText(path);
 					add->click();
+					std::fprintf(stderr, "queue ui add: output=%s parent=%s selected=%s rows=%d add=%d run=%d status=%s result=%s\n",
+						qPrintable(path), qPrintable(QFileInfo(path).absoluteDir().canonicalPath()), qPrintable(cameras->currentData().toString()),
+						table->rowCount(), int(add->isEnabled()), int(run->isEnabled()), qPrintable(status->text()), qPrintable(message->text()));
+					std::fflush(stderr);
 				}
 				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
 					table->item(1, 3)->text() != "pending" || !run->isEnabled())

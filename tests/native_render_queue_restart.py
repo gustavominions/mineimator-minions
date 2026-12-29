@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--fixture-root", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
+    parser.add_argument("--ui-only", action="store_true")
     args = parser.parse_args()
     app = args.disposable_editor.resolve(strict=True)
     root = args.fixture_root.resolve()
@@ -76,15 +77,16 @@ def main():
                 output.flush()
                 print(log.read_text(encoding="utf-8", errors="replace")[-24000:], flush=True)
 
-    restart = root / "restart"
-    env = phase_environment(restart)
-    run_phase("prepare", restart, env)
-    run_phase("verify", restart, env)
+    if not args.ui_only:
+        restart = root / "restart"
+        env = phase_environment(restart)
+        run_phase("prepare", restart, env)
+        run_phase("verify", restart, env)
 
-    corrupt = root / "corrupt"
-    env = phase_environment(corrupt)
-    (corrupt / "render-queue.json").write_bytes(b"{invalid queue manifest")
-    run_phase("corrupt", corrupt, env)
+        corrupt = root / "corrupt"
+        env = phase_environment(corrupt)
+        (corrupt / "render-queue.json").write_bytes(b"{invalid queue manifest")
+        run_phase("corrupt", corrupt, env)
 
     ui = root / "ui"
     env = phase_environment(ui)

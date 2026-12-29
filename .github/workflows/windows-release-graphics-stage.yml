@@ -98,7 +98,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           . .\WinUtils.ps1
           Import-VisualStudioEnvironment -TargetArchitecture x64
-          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR"
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-editor --config Release --parallel $env:JOBS
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -202,3 +202,33 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: verify native world lifecycle
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $fixture = "$env:RUNNER_TEMP\world-lifecycle"
+          python tests/world_lifecycle_fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE = $fixture
+          $stdout = "$env:RUNNER_TEMP\world-lifecycle-out.log"
+          $stderr = "$env:RUNNER_TEMP\world-lifecycle-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory (Split-Path -Parent $app) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native world lifecycle timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native world lifecycle failed" }
+            $log = Get-Content -Raw $stderr
+            if ($log -notmatch 'preview packed vertex keys and expanded triangles verified' -or $log -notmatch 'world lifecycle checks passed') {
+              throw "missing world lifecycle evidence"
+            }
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE -ErrorAction SilentlyContinue
+            Get-Content $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content $stderr -Tail 60 -ErrorAction SilentlyContinue
+          }

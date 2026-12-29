@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - '.github/workflows/windows-graphics-stage.yml'
+      - 'tests/CMakeLists.txt'
+      - 'tests/legacy_vertex_inputs.cpp'
 
 permissions:
   contents: read

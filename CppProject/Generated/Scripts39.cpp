@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <cstdio>
+#include "../AppHandler.hpp"
+#include "../AppWindow.hpp"
 
 namespace CppProject
 {
@@ -72,6 +75,20 @@ namespace CppProject
 		draw_box(easeinxpos - IntType(3), easeinypos - IntType(3), IntType(6), IntType(6), false, global::c_level_top, IntType(1));
 		draw_box(easeoutxpos - IntType(6), easeoutypos - IntType(6), IntType(12), IntType(12), false, colorout, IntType(1));
 		draw_box(easeoutxpos - IntType(3), easeoutypos - IntType(3), IntType(6), IntType(6), false, global::c_level_top, IntType(1));
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") &&
+			global::_app->timeline_marker == IntType(10) && AppWin)
+		{
+			static IntType loggedAt = -1000;
+			const IntType now = App->GetMsec();
+			if (now - loggedAt >= 500)
+			{
+				loggedAt = now;
+				std::fprintf(stderr, "CURVE_HANDLE frame=10 wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f\n",
+					(unsigned long long)AppWin->winId(), (double)((RealType)easeinxpos * App->scale),
+					(double)(easeinypos * App->scale), (double)(boxw * App->scale), (double)(boxh * App->scale));
+				std::fflush(stderr);
+			}
+		}
 		if (app_mouse_box(self, easeinxpos - IntType(5), easeinypos - IntType(5), IntType(10), IntType(10)))
 		{
 			sInt(mouse_cursor) = cr_handpoint;

@@ -58,7 +58,7 @@ jobs:
             libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
             libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
-            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool imagemagick
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
@@ -355,6 +355,27 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
+
+      - name: native curve workspace with xvfb
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/curve-workspace"
+          mkdir -p "$out"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          timeout -k 10s 375s xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX" \
+            bash "$GITHUB_WORKSPACE/tests/curve_cards_stage.sh" "$PWD/Mine-imator" "$out"
+
+      - name: save native curve workspace evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-curve-workspace
+          path: |
+            ${{ runner.temp }}/curve-workspace/*.png
+            ${{ runner.temp }}/curve-workspace/*.log
+            ${{ runner.temp }}/curve-workspace/health.json
+          if-no-files-found: warn
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

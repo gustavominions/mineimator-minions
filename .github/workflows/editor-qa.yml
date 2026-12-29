@@ -7,6 +7,10 @@ on:
         description: run scene and sdk checks with bundled assets
         type: boolean
         default: false
+      render_bench:
+        description: benchmark preview requests using software OpenGL
+        type: boolean
+        default: false
       render_tests:
         description: run preview and video checks on software OpenGL
         type: boolean
@@ -109,7 +113,9 @@ jobs:
 
       - name: build and test editor
         run: |
-          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=Debug \
+          build_type=Debug
+          if [ "${{ inputs.render_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
@@ -130,7 +136,8 @@ jobs:
       - name: smoke test with xvfb
         timeout-minutes: 15
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests }}
+          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
         run: |
           set -euo pipefail
@@ -239,6 +246,11 @@ jobs:
           PY
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+          fi
+          if [ "$RENDER_BENCH" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --objects 32 --repeats 7 --warmup 2
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"

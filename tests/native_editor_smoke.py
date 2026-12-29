@@ -106,6 +106,8 @@ def main():
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_playback_tempo.py", ()),
+                        ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_delete_keyframes_bulk.py", ()),
                         ("mcp_world_export.py", ("--compression", "zlib")),
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),

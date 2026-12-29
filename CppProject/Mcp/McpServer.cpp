@@ -1335,6 +1335,18 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id");
+			p["name"] = MakeProp("string", "Timeline display name");
+			QJsonObject frames = MakeArrayProp("integer", "Unique existing frame positions; empty is a no-op");
+			frames["items"] = QJsonObject{{"type", "integer"}, {"minimum", 0}};
+			frames["minItems"] = 0;
+			frames["maxItems"] = MaxKeyframeBatch;
+			frames["uniqueItems"] = true;
+			p["frames"] = frames;
+			tools.append(MakeToolDef("delete_keyframes", "Delete existing keyframes on one timeline as one native history action. Validates all frames before editing.", p, {"frames"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1643,6 +1655,7 @@ namespace CppProject
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
+		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -2687,6 +2700,56 @@ namespace CppProject
 		QJsonObject out;
 		out["removed"] = 1;
 		out["frame"] = frame;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolDeleteKeyframes(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+
+		QVector<double> frames;
+		const QString error = ReadKeyframeDeleteBatch(args["frames"], frames);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		QJsonObject out{{"save_id", tl->save_id.ToStr().QStr()}, {"undo_grouped", true},
+			{"removed", 0}, {"frames", QJsonArray()}};
+		if (frames.isEmpty())
+			return MakeJsonResult(out);
+
+		QSet<qint64> requested;
+		for (double frame : frames)
+			requested.insert(qint64(frame));
+		QHash<qint64, IntType> found;
+		if (List* list = FindList(tl->keyframe_list))
+			for (const auto& entry : list->vec)
+			{
+				obj_keyframe* kf = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (kf && ValidKeyframeFrame(kf->position.ToReal()) &&
+					requested.contains(qint64(kf->position.ToReal())))
+					found.insert(qint64(kf->position.ToReal()), kf->id);
+			}
+		for (double frame : frames)
+			if (!found.contains(qint64(frame)))
+				return MakeTextResult("Keyframe not found: " + QString::number(frame, 'f', 0), true);
+
+		tl_deselect_all();
+		QJsonArray removed;
+		for (double frame : frames)
+		{
+			tl_keyframe_select(found.value(qint64(frame)));
+			removed.append(frame);
+		}
+		action_tl_keyframes_remove(ScopeAny(global::_app->id));
+		tl->keyframe_value_cache_valid = false;
+		tl_update_values(ScopeAny(tl->id));
+		tl_update_matrix(ScopeAny(tl->id));
+		global::_app->project_changed = true;
+		out["removed"] = removed.size();
+		out["frames"] = removed;
 		return MakeJsonResult(out);
 	}
 

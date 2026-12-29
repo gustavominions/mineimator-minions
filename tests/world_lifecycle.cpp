@@ -755,7 +755,7 @@ namespace CppProject
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
 		static QElapsedTimer deadline;
 		static int phase = 0;
-		static QString first, second;
+		static QString first, second, cameraSaveId;
 		if (!enabled)
 			return false;
 		static QTemporaryDir directory;
@@ -799,7 +799,11 @@ namespace CppProject
 			{
 				if (global::_app->window_state != "")
 					return true;
-				popup_close(scope);
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
 				project_reset(scope);
 				const QString folder = QDir(directory.path()).filePath("project");
 				if (!QDir().mkpath(folder))
@@ -816,10 +820,36 @@ namespace CppProject
 				project_update_counts();
 				if (!project_save(scope))
 					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				phase = 10;
+			}
+			else if (phase == 10)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				popup_show(scope, global::_app->popup_exportmovie);
 				script_execute(scope, {ID_action_show_render_queue});
 				QDialog* window = dialog();
 				if (!window || !window->isVisible())
 					throw QString("registered native queue action did not show its dialog");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				if (!add || !run || global::_app->popup_current == null_ || add->isEnabled() || run->isEnabled())
+					throw QString("queue controls enabled before native popup finished closing");
+				phase = 11;
+			}
+			else if (phase == 11)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue dialog disappeared");
 				auto* cameras = window->findChild<QComboBox*>("queueCamera");
 				auto* output = window->findChild<QLineEdit*>("queueOutput");
 				auto* width = window->findChild<QSpinBox*>("queueWidth");
@@ -832,7 +862,9 @@ namespace CppProject
 				auto* table = window->findChild<QTableWidget*>("queueJobs");
 				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !run || !table)
 					throw QString("native render queue controls missing");
-				const int cameraIndex = cameras->findData(camera->save_id.ToStr().QStr());
+				if (!add->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
 				if (cameraIndex < 0)
 					throw QString("saved camera missing from queue list");
 				cameras->setCurrentIndex(cameraIndex);

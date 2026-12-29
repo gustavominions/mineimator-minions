@@ -130,6 +130,9 @@ def main():
                     if path.is_file():
                         print(path, flush=True)
                         with path.open("rb") as report:
+                            for line in report:
+                                if b"minecraft map full pixel oracle" in line or b"minecraft map pixel offset" in line:
+                                    print(line.decode("utf-8", errors="replace").rstrip(), flush=True)
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
         print(f"native {opts.gfx} editor scene and previews verified")

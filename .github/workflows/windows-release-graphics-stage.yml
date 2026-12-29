@@ -8,6 +8,8 @@ on:
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_save_preview.py'
+      - 'CppProject/Generated/Scripts55.cpp'
       - 'tests/mcp_scene.py'
       - 'tests/mcp_resource_persistence.py'
       - 'tests/mcp_world_export.py'

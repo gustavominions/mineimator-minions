@@ -664,12 +664,8 @@ namespace CppProject
 		project_update_counts();
 	}
 	
-	bool project_load_use_value_name_index();
-
 	static IntType project_load_value_name_index(const VarType& name)
 	{
-		if (!project_load_use_value_name_index())
-			return ds_list_find_index(global::value_name_list, name);
 		if (is_string(name))
 		{
 			IntType candidate = name.Str().GetId() - STR(455).GetId();

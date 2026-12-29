@@ -881,9 +881,17 @@ namespace CppProject
 		if (it != buffers.end())
 			it->timeout->start(RequestTimeout);
 		if (socket->write(resp) < 0 || socket->write(body) < 0)
-			socket->abort();
-		else
-			socket->disconnectFromHost();
+		{
+			if (socket) socket->abort();
+		}
+		else if (socket)
+		{
+			constexpr qint64 immediateLimit = 4 * 1024 * 1024;
+			const qint64 queued = socket->bytesToWrite();
+			if (queued > 0 && queued <= immediateLimit)
+				socket->flush();
+			if (socket) socket->disconnectFromHost();
+		}
 	}
 
 	void McpServer::HandleHttpRequest(QPointer<QTcpSocket> socket, const QByteArray& method, const QByteArray& path, const QByteArray& body)
@@ -1591,6 +1599,8 @@ namespace CppProject
 		o["timeline_length"] = global::_app->timeline_length.ToReal();
 		o["project_tempo"] = global::_app->project_tempo.ToReal();
 		o["timeline_playing"] = bool(global::_app->timeline_playing);
+		o["timeline_repeat_mode"] = bool(global::_app->timeline_seamless_repeat) ? "seamless" :
+			(bool(global::_app->timeline_repeat) ? "repeat" : "off");
 		o["project_render_samples"] = global::_app->project_render_samples.ToReal();
 		o["project_render_shadows"] = bool(global::_app->project_render_shadows);
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
@@ -2279,6 +2289,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolCameraLookAt(const QJsonObject& args)
 	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* cam = FindCameraByArg(args);
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
@@ -2287,12 +2299,32 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		if (args.contains("pos") && !IsNumericPoint(args["pos"], 3))
+		auto validPoint = [](const QJsonValue& value) {
+			if (!IsNumericPoint(value, 3))
+				return false;
+			for (const QJsonValue& component : value.toArray())
+				if (!std::isfinite(component.toDouble()))
+					return false;
+			return true;
+		};
+		if (args.contains("pos") && !validPoint(args["pos"]))
 			return MakeTextResult("pos must contain three numbers.", true);
-		if (args.contains("target") && !IsNumericPoint(args["target"], 3))
+		if (args.contains("target") && !validPoint(args["target"]))
 			return MakeTextResult("target must contain three numbers.", true);
-		if (args.contains("target_offset") && !IsNumericPoint(args["target_offset"], 3))
+		if (args.contains("target_offset") && !validPoint(args["target_offset"]))
 			return MakeTextResult("target_offset must contain three numbers.", true);
+		obj_timeline* targetTimeline = nullptr;
+		if (!args.contains("target"))
+		{
+			if (args["target_save_id"].isString())
+			{
+				VarType found = save_id_find(StringType(args["target_save_id"].toString()));
+				if (found != null_)
+					targetTimeline = ObjTypeOpt(obj_timeline, found.ToInt());
+			}
+			if (!targetTimeline)
+				return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
+		}
 		if (args.contains("frame"))
 		{
 			action_tl_play_break(ScopeAny(global::_app->id));
@@ -2317,32 +2349,20 @@ namespace CppProject
 		}
 
 		double tx = 0.0, ty = 0.0, tz = 0.0;
-		bool hasTarget = false;
-		if (args.contains("target") && args["target"].isArray() && args["target"].toArray().size() >= 3)
+		if (args.contains("target"))
 		{
 			QJsonArray t = args["target"].toArray();
 			tx = t[0].toDouble();
 			ty = t[1].toDouble();
 			tz = t[2].toDouble();
-			hasTarget = true;
 		}
-		else if (args.contains("target_save_id") && args["target_save_id"].isString())
+		else
 		{
-			VarType found = save_id_find(StringType(args["target_save_id"].toString()));
-			if (found != null_)
-			{
-				if (obj_timeline* tgt = ObjTypeOpt(obj_timeline, found.ToInt()))
-				{
-					tl_update_matrix(ScopeAny(tgt->id));
-					tx = tgt->world_pos.Value(X_).ToReal();
-					ty = tgt->world_pos.Value(Y_).ToReal();
-					tz = tgt->world_pos.Value(Z_).ToReal();
-					hasTarget = true;
-				}
-			}
+			tl_update_matrix(ScopeAny(targetTimeline->id));
+			tx = targetTimeline->world_pos.Value(X_).ToReal();
+			ty = targetTimeline->world_pos.Value(Y_).ToReal();
+			tz = targetTimeline->world_pos.Value(Z_).ToReal();
 		}
-		if (!hasTarget)
-			return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
 
 		if (args.contains("target_offset") && args["target_offset"].isArray() && args["target_offset"].toArray().size() >= 3)
 		{
@@ -2512,22 +2532,30 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
-		if (args.contains("marker") && args["marker"].isDouble())
+		for (const QString& key : {QString("marker"), QString("tempo")})
+			if (args.contains(key) && (!args[key].isDouble() || !std::isfinite(args[key].toDouble())))
+				return MakeTextResult(key + " must be a number.", true);
+		if (args.contains("playing") && !args["playing"].isBool())
+			return MakeTextResult("playing must be a boolean.", true);
+		const QString repeat = args["repeat"].toString().toLower();
+		if (args.contains("repeat") && (!args["repeat"].isString() ||
+			(repeat != "off" && repeat != "repeat" && repeat != "seamless")))
+			return MakeTextResult("repeat must be off, repeat or seamless.", true);
+
+		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
-		if (args.contains("tempo") && args["tempo"].isDouble())
+		if (args.contains("tempo"))
 			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
-		if (args.contains("playing") && args["playing"].isBool())
+		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();
 			if (wantPlay != bool(global::_app->timeline_playing))
 				action_tl_play(ScopeAny(global::_app->id), false);
 		}
-		if (args.contains("repeat") && args["repeat"].isString())
+		if (args.contains("repeat"))
 		{
-			QString r = args["repeat"].toString().toLower();
-			if (r == "off") { global::_app->timeline_repeat = false; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "repeat") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "seamless") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = true; }
+			global::_app->timeline_repeat = repeat == "repeat";
+			global::_app->timeline_seamless_repeat = repeat == "seamless";
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));
@@ -2822,18 +2850,37 @@ namespace CppProject
 		QString act = args["action"].toString().toLower();
 		if (act == "new")
 		{
+			if (args.contains("name") && !args["name"].isString())
+				return MakeTextResult("Project name must be a string.", true);
+			if (args.contains("folder") && !args["folder"].isString())
+				return MakeTextResult("Project folder must be a string.", true);
+			QString name = args["name"].toString();
+			bool hasFolder = args.contains("folder");
+			QString folder = args["folder"].toString();
+			QString path;
+			if (hasFolder)
+			{
+				QString pname = name.isEmpty() ? QString("New Project") : name;
+				QString filename = filename_get_valid(StringType(pname)).ToStr().QStr();
+				if (filename.isEmpty() || filename == "." || filename == ".." || QFileInfo(filename).fileName() != filename)
+					return MakeTextResult("Invalid project name.", true);
+				QDir directory(folder);
+				path = directory.filePath(filename + ".miproject");
+				QFileInfo target(path);
+				if (target.exists() || target.isSymLink())
+					return MakeTextResult("Project file already exists: " + path + ". Use open to work on it.", true);
+				if ((!directory.exists() && !QDir().mkpath(folder)) || !QDir(folder).exists())
+					return MakeTextResult("Could not create project folder: " + folder, true);
+			}
+
 			popup_close(ScopeAny(global::_app->id));
 			project_reset(ScopeAny(global::_app->id));
 			if (args.contains("name") && args["name"].isString())
-				global::_app->project_name = StringType(args["name"].toString());
-			if (args.contains("folder") && args["folder"].isString())
+				global::_app->project_name = StringType(name);
+			if (hasFolder)
 			{
-				QString folder = args["folder"].toString();
-				QDir().mkpath(folder);
 				global::_app->project_folder = StringType(folder);
-				QString pname = global::_app->project_name.ToStr().QStr();
-				if (pname.isEmpty()) pname = "New Project";
-				global::_app->project_file = StringType(QDir(folder).filePath(pname + ".miproject"));
+				global::_app->project_file = StringType(path);
 			}
 			return ToolGetAppState();
 		}

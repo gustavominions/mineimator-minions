@@ -90,7 +90,8 @@ namespace CppProject
 		// Append new object
 		currentBatch->objects[currentBatch->numObjects] = buffer->id;
 		currentBatch->isInstanced = instanced;
-		currentBatch->matrixM[currentBatch->numObjects] = GFX->matrixM;
+		if (!currentBatch->numObjects)
+			currentBatch->firstMatrix = GFX->matrixM;
 		currentBatch->bounds.AddBounds(worldBounds);
 		currentBatch->mesh.numVertices += buffer->numVertices;
 		currentBatch->mesh.numIndices += buffer->numIndices;
@@ -116,7 +117,7 @@ namespace CppProject
 		if (currentBatch->numObjects == 1)
 		{
 			VertexBuffer* buffer = FindVertexBuffer(currentBatch->objects[0]);
-			IntType calls = buffer->Submit(GFX->shader, currentBatch->matrixM[0]);
+			IntType calls = buffer->Submit(GFX->shader, currentBatch->firstMatrix);
 
 			renderCalls += calls;
 
@@ -139,17 +140,15 @@ namespace CppProject
 		}
 		else if (GFX->IsVisible(currentBatch->bounds))
 		{
-			// Look for identical batches
-			for (IntType b = 0; b < activeBatches.size(); b++)
+			uint64_t key = currentBatch->Hash();
+			auto matches = batchIndex.equal_range(key);
+			for (auto match = matches.first; match != matches.second; ++match)
 			{
-				Batch* frameBatch = activeBatches[b];
+				Batch* frameBatch = match->second;
 				if (*currentBatch == *frameBatch)
 				{
 					submitBatch = frameBatch;
-
-					// Keep the most recently used batches at the end
-					activeBatches.removeAt(b);
-					activeBatches.append(frameBatch);
+					activeBatches.splice(activeBatches.end(), activeBatches, frameBatch->cachePosition);
 					break;
 				}
 			}
@@ -160,7 +159,9 @@ namespace CppProject
 				submitBatch = currentBatch;
 				submitBatch->CreateBuffers();
 
-				activeBatches.append(submitBatch);
+				submitBatch->cacheKey = key;
+				submitBatch->cachePosition = activeBatches.insert(activeBatches.end(), submitBatch);
+				batchIndex.emplace(key, submitBatch);
 				cacheBytes += submitBatch->GetSizeBytes();
 			}
 
@@ -192,20 +193,16 @@ namespace CppProject
 		SubmitBatch();
 
 		// Retain batches across idle viewport frames and evict the oldest unused entries first
-		for (IntType b = 0; b < activeBatches.size(); b++)
+		for (auto b = activeBatches.begin(); b != activeBatches.end();)
 		{
-			Batch* batch = activeBatches[b];
+			Batch* batch = *b;
 			if (!batch->isInCurrentFrame && cacheBytes > MAX_BATCH_CACHE_BYTES)
-			{
-				cacheBytes -= batch->GetSizeBytes();
-				if (submitBatch == batch)
-					submitBatch = nullptr;
-
-				delete batch;
-				activeBatches.removeAt(b--);
-			}
+				b = DeleteCachedBatch(b);
 			else
+			{
 				batch->isInCurrentFrame = false;
+				++b;
+			}
 		}
 
 		if (batchesCreated)
@@ -222,19 +219,35 @@ namespace CppProject
 			currentBatch->objects + currentBatch->numObjects)
 			SubmitBatch();
 
-		for (IntType b = 0; b < activeBatches.size(); b++)
+		for (auto b = activeBatches.begin(); b != activeBatches.end();)
 		{
-			Batch* batch = activeBatches[b];
+			Batch* batch = *b;
 			if (std::find(batch->objects, batch->objects + batch->numObjects, buffer) == batch->objects + batch->numObjects)
-				continue;
-
-			cacheBytes -= batch->GetSizeBytes();
-			if (submitBatch == batch)
-				submitBatch = nullptr;
-
-			delete batch;
-			activeBatches.removeAt(b--);
+				++b;
+			else
+				b = DeleteCachedBatch(b);
 		}
+	}
+
+	VertexBufferRenderer::BatchList::iterator VertexBufferRenderer::DeleteCachedBatch(BatchList::iterator position)
+	{
+		Batch* batch = *position;
+		auto matches = batchIndex.equal_range(batch->cacheKey);
+		for (auto match = matches.first; match != matches.second; ++match)
+		{
+			if (match->second == batch)
+			{
+				batchIndex.erase(match);
+				break;
+			}
+		}
+
+		cacheBytes -= batch->GetSizeBytes();
+		if (submitBatch == batch)
+			submitBatch = nullptr;
+
+		delete batch;
+		return activeBatches.erase(position);
 	}
 
 	VertexBufferRenderer::Batch::~Batch()
@@ -255,6 +268,16 @@ namespace CppProject
 				return false;
 
 		return true;
+	}
+
+	uint64_t VertexBufferRenderer::Batch::Hash() const
+	{
+		uint64_t key = 14695981039346656037ull;
+		for (IntType i = 0; i < numObjects; i++)
+			key = (key ^ uint64_t(objects[i])) * 1099511628211ull;
+
+		key = (key ^ uint64_t(mesh.numVertices)) * 1099511628211ull;
+		return (key ^ uint64_t(mesh.numIndices)) * 1099511628211ull;
 	}
 
 	void VertexBufferRenderer::Batch::Reset()

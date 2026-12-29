@@ -126,10 +126,15 @@ namespace CppProject
 	    };
 	    for (Chunk* chunk : region.chunks)
 	        if (chunk)
-	            chunks.append(QJsonObject{{"x", qint64(chunk->x)}, {"z", qint64(chunk->z)},
+	        {
+	            int sections = 0;
+	            for (Section* section : chunk->sections)
+	                sections += section != nullptr;
+	            chunks.append(QJsonObject{{"x", qint64(chunk->x)}, {"z", qint64(chunk->z)}, {"allocated_sections", sections},
 	                {"opaque", digest(chunk->meshes[Region::DEFAULT])},
 	                {"transparent", digest(chunk->meshes[Region::TRANSPARENT])}});
-	    return QJsonObject{{"plains", int(plains)}, {"atlas_colors", BlockStyle::previewColors.size()}, {"styles", styles}, {"chunks", chunks}};
+	        }
+	    return QJsonObject{{"plains", int(plains)}, {"atlas_colors", BlockStyle::previewColors.size()}, {"section_size_bytes", int(sizeof(Section))}, {"styles", styles}, {"chunks", chunks}};
 	}
 
 	void RunWorldLifecycleTest()

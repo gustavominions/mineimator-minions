@@ -26,6 +26,8 @@ for width in (4,8):
         runs[r]=rows
     all_rows=[v for rows in runs.values() for v in rows]
     assert len({v["omp_max_threads"] for v in all_rows})==1
+    allocated_sections={}
+    section_sizes=set()
     expanded_digests=[]
     for r in runs:
         details=[json.loads(line.removeprefix("WORLD_BENCH_DETAIL ")) for line in
@@ -34,7 +36,11 @@ for width in (4,8):
         assert len(details)==1
         d=details[0]
         assert len(d["chunks"])==width*width
-        out={"width":width,"round":r,"plains":d["plains"],"atlas_colors":d["atlas_colors"],"styles":d["styles"]}
+        allocated_sections[r]=sum(c["allocated_sections"] for c in d["chunks"])
+        section_sizes.add(d["section_size_bytes"])
+        expected=fixture["chunks"]*25 if r.startswith("baseline") else fixture["sections"]
+        assert allocated_sections[r]==expected, (r, allocated_sections[r], expected)
+        out={"width":width,"round":r,"plains":d["plains"],"atlas_colors":d["atlas_colors"],"styles":d["styles"],"allocated_sections":allocated_sections[r]}
         for layer in ("opaque","transparent"):
             chunks=[c[layer] for c in d["chunks"]]
             out[layer]={k:sum(c[k] for c in chunks) for k in ("vertices","indices","high_atlas_vertices")}
@@ -51,7 +57,8 @@ for width in (4,8):
     paths={name:{k:statistics.median(v[k] for r,rows in runs.items() if r.startswith(name) for v in rows)
                  for k in keys} for name in ("baseline","candidate")}
     ratios={k:paths["baseline"][k]/paths["candidate"][k] for k in keys if paths["candidate"][k]>0}
-    summary[str(width)]={"pack_cache":"warmed separately for both builds","common_vertex_key_bits":32,"fixture":fixture,"mesh_opaque":reference[0],"mesh_transparent":reference[1],
+    assert len(section_sizes)==1 and next(iter(section_sizes))>0
+    summary[str(width)]={"allocated_sections":allocated_sections,"section_size_bytes":next(iter(section_sizes)),"section_allocations_eliminated":fixture["chunks"]*25-fixture["sections"],"pack_cache":"warmed separately for both builds","common_vertex_key_bits":32,"fixture":fixture,"mesh_opaque":reference[0],"mesh_transparent":reference[1],
                          "omp_max_threads":all_rows[0]["omp_max_threads"],
                          "median_ms":paths,"process_medians_ms":process_medians,"speedup":ratios,
                          "chunks_per_second":{k:1000*fixture["chunks"]/v["cpu_pipeline_ms"] for k,v in paths.items()}}

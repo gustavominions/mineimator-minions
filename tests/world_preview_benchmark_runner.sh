@@ -5,8 +5,8 @@ mkdir -p "$root"
 stage="$GITHUB_WORKSPACE"
 baseline="$stage/baseline-source"
 candidate="$stage/candidate-source"
-test "$(git -C "$baseline" rev-parse HEAD)" = fb798dd3a503f7dae221bbbe22ee9c0de2dd2417
-test "$(git -C "$candidate" rev-parse HEAD)" = 2edaca5b2178fc1671491bd9030fdb517a6cc75d
+test "$(git -C "$baseline" rev-parse HEAD)" = 2637420d30c8bc5c809e583231a0f3ffeddba776
+test "$(git -C "$candidate" rev-parse HEAD)" = 315842850a0f74819ae638de4f098257fcd8d96d
 for which in baseline candidate; do
   src="$stage/$which-source"
   git -C "$src" ls-tree -r HEAD -- Setup.sh Assets CppProject/External > "$root/$which-assets.txt"
@@ -34,15 +34,10 @@ for old,new in hunks:
     source=source.replace(old,new)
 p.write_text(source)
 PY
-  python3 - "$src/CppProject/World/World.hpp" "$src/CppProject/Generated/Scripts50.cpp" <<'PY'
+  python3 - "$src/CppProject/Generated/Scripts50.cpp" <<'PY'
 import sys
 from pathlib import Path
 p=Path(sys.argv[1])
-s=p.read_text()
-old='struct VertexData\n\t\t{\n\t\t\tuint16_t blockData;'
-assert s.count(old)==1
-p.write_text(s.replace(old,old.replace('uint16_t','uint32_t')))
-p=Path(sys.argv[2])
 s=p.read_text()
 old='sBool(pack_cache_loaded) = file_exists_lib(cachefile) && res_load_pack_cache(Scope<obj_resource>(self), cachefile);'
 assert s.count(old)==1

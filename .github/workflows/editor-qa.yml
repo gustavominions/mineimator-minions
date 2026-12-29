@@ -103,17 +103,17 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: fb798dd3a503f7dae221bbbe22ee9c0de2dd2417
+          ref: 2637420d30c8bc5c809e583231a0f3ffeddba776
           path: baseline-source
           persist-credentials: false
 
       - uses: actions/checkout@v4
         with:
-          ref: 2edaca5b2178fc1671491bd9030fdb517a6cc75d
+          ref: 315842850a0f74819ae638de4f098257fcd8d96d
           path: candidate-source
           persist-credentials: false
 
-      - name: compare world preview cpu pipeline
+      - name: compare sparse world preview cpu pipeline
         run: bash tests/world_preview_benchmark_runner.sh
 
       - name: save world preview benchmark results

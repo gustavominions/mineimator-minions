@@ -319,8 +319,12 @@ namespace CppProject
 		tl_modifier_update_values();
 	}
 	
+	void project_load_keyframe_copy_oracle_begin();
+	void project_load_keyframe_copy_oracle_end();
+
 	void project_load_objects(IntType map)
 	{
+		project_load_keyframe_copy_oracle_begin();
 		VarType templist = DsMap(map).Value(/*"templates"*/ STR(3111));
 		if (ds_list_valid(templist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(templist)); i++)
@@ -329,6 +333,7 @@ namespace CppProject
 		if (ds_list_valid(tllist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(tllist)); i++)
 				project_load_timeline(DsList(tllist).Value(i));
+		project_load_keyframe_copy_oracle_end();
 		VarType reslist = DsMap(map).Value(/*"resources"*/ STR(339));
 		if (ds_list_valid(reslist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(reslist)); i++)

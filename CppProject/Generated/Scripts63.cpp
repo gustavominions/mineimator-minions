@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include <QDebug>
+#include <cstring>
 
 namespace CppProject
 {
@@ -55,6 +57,151 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	namespace
+	{
+		struct KeyframeCopyOracle
+		{
+			bool enabled = false;
+			qint64 frames = 0, guarded = 0, fallback = 0, fields = 0, containers = 0;
+		};
+		thread_local KeyframeCopyOracle keyframeCopyOracle;
+
+		bool sameRealBits(RealType a, RealType b)
+		{
+			return std::memcmp(&a, &b, sizeof(RealType)) == 0;
+		}
+
+		bool sameSnapshot(const VarType& a, const VarType& b)
+		{
+			++keyframeCopyOracle.fields;
+			if (a.GetType() != b.GetType() || a.IsRealRef() || a.IsMatrixRef() ||
+				a.IsArrayRef() || a.IsVariantRef() || b.IsRealRef() || b.IsMatrixRef() ||
+				b.IsArrayRef() || b.IsVariantRef())
+				return false;
+			switch (a.GetType())
+			{
+				case UNDEFINED_t: return true;
+				case REAL_t: return sameRealBits(a.Real(), b.Real());
+				case INTEGER_t: return a.Int() == b.Int();
+				case BOOLEAN_t: return a.Bool() == b.Bool();
+				case STRING_t: return a.Str().GetId() == b.Str().GetId();
+				case VECTOR_t:
+				{
+					++keyframeCopyOracle.containers;
+					const VecType& x = a.Vec();
+					const VecType& y = b.Vec();
+					return &x != &y && x.size == y.size && sameRealBits(x.x,y.x) &&
+						sameRealBits(x.y,y.y) && sameRealBits(x.z,y.z) && sameRealBits(x.w,y.w);
+				}
+				case MATRIX_t:
+				{
+					++keyframeCopyOracle.containers;
+					const MatrixType& x = a.Mat();
+					const MatrixType& y = b.Mat();
+					if (&x == &y)
+						return false;
+					for (IntType i = 0; i < 16; ++i)
+						if (!sameSnapshot(x.Value(i), y.Value(i)))
+							return false;
+					return true;
+				}
+				case ARRAY_t:
+				{
+					++keyframeCopyOracle.containers;
+					const ArrType& x = a.Arr();
+					const ArrType& y = b.Arr();
+					if (&x == &y || x.Size() != y.Size() || (x.Size() && x.vec.Data() == y.vec.Data()))
+						return false;
+					for (IntType i = 0; i < x.Size(); ++i)
+						if (!sameSnapshot(x.ValueRef(i), y.ValueRef(i)))
+							return false;
+					return true;
+				}
+				default: return false;
+			}
+		}
+
+		bool independentSnapshot(const VarType& src, const VarType& dst)
+		{
+			if (src.GetType() != dst.GetType())
+				return true;
+			if (dst.IsVec())
+				return &src.Vec() != &dst.Vec();
+			if (dst.IsMatrix())
+				return &src.Mat() != &dst.Mat();
+			if (!dst.IsArray())
+				return true;
+			const ArrType& a = src.Arr();
+			const ArrType& b = dst.Arr();
+			if (&a == &b || a.Size() != b.Size() || (a.Size() && a.vec.Data() == b.vec.Data()))
+				return false;
+			for (IntType i = 0; i < a.Size(); ++i)
+				if (!independentSnapshot(a.ValueRef(i), b.ValueRef(i)))
+					return false;
+			return true;
+		}
+
+		void verifySyntheticKeyframeCopy()
+		{
+			RealType referenceReal = -0.0;
+			MatrixType referenceMatrix = matrix_create(vec3(1,2,3), vec3(4,5,6), vec3(7,8,9));
+			ArrType referenceArray = ArrType::From({StringType("reference"), IntType(42)});
+			VarType referenceVariant = StringType("variant");
+			ArrType source;
+			source[0].SetUndefined();
+			source[1] = RealType(-0.0);
+			source[2] = IntType(1) << 40;
+			source[3] = true;
+			source[4] = StringType("text");
+			source[5] = VecType(1,2,3,4);
+			source[6] = referenceMatrix;
+			source[7].Arr()[0] = StringType("nested");
+			source[7].Arr()[1].SetVar(VarType::CreateRef(referenceReal), false);
+			source[8].SetVar(VarType::CreateRef(referenceReal), false);
+			source[9].SetVar(VarType::CreateRef(referenceMatrix), false);
+			source[10].SetVar(VarType::CreateRef(referenceArray), false);
+			source[11].SetVar(VarType::CreateRef(referenceVariant), false);
+			VarType legacy, candidate;
+			legacy.Arr().vec.Alloc(source.Size());
+			for (IntType i = 0; i < source.Size(); ++i)
+				legacy[i] = source.Value(i);
+			candidate = source;
+			if (!sameSnapshot(legacy, candidate))
+				qFatal("keyframe synthetic copy mismatch");
+			for (IntType i = 0; i < source.Size(); ++i)
+				if (!independentSnapshot(source.ValueRef(i), candidate.Arr().ValueRef(i)))
+					qFatal("keyframe synthetic copy alias");
+			referenceReal = 17.0;
+			referenceArray[0] = StringType("changed");
+			referenceMatrix.Real(0) = 999.0;
+			referenceVariant = IntType(7);
+			if (!sameSnapshot(legacy, candidate))
+				qFatal("keyframe synthetic reference mutation changed copy");
+		}
+	}
+
+	void project_load_keyframe_copy_oracle_begin()
+	{
+		keyframeCopyOracle = KeyframeCopyOracle{};
+		keyframeCopyOracle.enabled = qgetenv("MINEIMATOR_KEYFRAME_COPY_ORACLE") == "1";
+		if (keyframeCopyOracle.enabled)
+		{
+			verifySyntheticKeyframeCopy();
+			qInfo() << "keyframe default copy synthetic exact" << keyframeCopyOracle.fields
+				<< "containers" << keyframeCopyOracle.containers;
+			keyframeCopyOracle.fields = keyframeCopyOracle.containers = 0;
+		}
+	}
+
+	void project_load_keyframe_copy_oracle_end()
+	{
+		if (keyframeCopyOracle.enabled)
+			qInfo() << "keyframe default copy oracle" << "frames" << keyframeCopyOracle.frames
+				<< "guarded" << keyframeCopyOracle.guarded << "fallback" << keyframeCopyOracle.fallback
+				<< "fields" << keyframeCopyOracle.fields << "containers" << keyframeCopyOracle.containers;
+		keyframeCopyOracle.enabled = false;
+	}
+
 	RealType project_load_timeline(VarType map)
 	{
 		if (!ds_map_valid(map))
@@ -374,6 +521,24 @@ namespace CppProject
 						self->value.Arr().vec.Alloc(e_value_amount);
 						for (IntType v = IntType(0); v < e_value_amount; v++)
 							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						if (keyframeCopyOracle.enabled)
+						{
+							++keyframeCopyOracle.frames;
+							const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+							if (defaults.Size() == e_value_amount)
+							{
+								++keyframeCopyOracle.guarded;
+								VarType candidate;
+								candidate = defaults;
+								if (!sameSnapshot(self->value, candidate))
+									qFatal("keyframe default copy mismatch");
+								for (IntType v = 0; v < e_value_amount; ++v)
+									if (!independentSnapshot(defaults.ValueRef(v), candidate.Arr().ValueRef(v)))
+										qFatal("keyframe default copy alias");
+							}
+							else
+								++keyframeCopyOracle.fallback;
+						}
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
 						project_load_values_update(self, DsMap(kfmap).Value(key));
 						if (global::load_format < e_project_FORMAT_210 && static_cast<obj_timeline*>(Obj(self.otherId))->type == e_tl_type_CAMERA)

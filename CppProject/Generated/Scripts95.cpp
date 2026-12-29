@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -930,6 +931,7 @@ namespace CppProject
 	
 	void tl_copy(ScopeAny self, IntType to)
 	{
+		MaterialGraph::Copy(Obj(self->id), Obj(to));
 		idBool(to, keyframe_value_cache_valid) = false;
 		idVar(to, type) = sVar(type);
 		idInt(to, modifier_type) = sInt(modifier_type);

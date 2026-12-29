@@ -9,6 +9,7 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/MaterialGraphScene.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -1436,6 +1437,20 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
+			tools.append(MakeToolDef("get_shader_graph", "Get a timeline material node graph and its connected outputs.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
+			p["graph"] = QJsonObject{
+				{"description", "Version 1 typed graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Outputs: tint, roughness, metallic, emissive. Existing texture map precedence is unchanged."},
+				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
+			};
+			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
+		}
+		{
+			QJsonObject p;
 			p["samples"] = MakeProp("number", "Render samples");
 			p["shadows"] = MakeProp("boolean", "Enable shadows");
 			p["planar_mirrors"] = MakeProp("boolean", "Enable planar mirrors globally");
@@ -1445,6 +1460,16 @@ namespace CppProject
 			presetRenderer["enum"] = QJsonArray{"standard", "realistic"};
 			p["renderer"] = presetRenderer;
 			tools.append(MakeToolDef("set_render_settings", "Configure project render settings or load a render preset.", p));
+		}
+		{
+			tools.append(MakeToolDef("get_color_grading", "Read the project color grading controls shared by Standard and Realistic rendering.", QJsonObject{}));
+		}
+		{
+			QJsonObject p;
+			p["tonemapper"] = MakeProp("string", "Tone mapper name from get_color_grading");
+			p["exposure"] = MakeProp("number", "Scene exposure multiplier (nonnegative)");
+			p["gamma"] = MakeProp("number", "Gamma (nonnegative; renderer floors effective gamma at 0.01)");
+			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
 			QJsonObject p;
@@ -1687,7 +1712,7 @@ namespace CppProject
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
-			if (name != "get_environment" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
+			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
 				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
@@ -1730,6 +1755,10 @@ namespace CppProject
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
+		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
+		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
+		if (name == "get_color_grading") return ToolGetColorGrading();
+		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -3635,6 +3664,86 @@ namespace CppProject
 		return ToolGetTimeline(args);
 	}
 
+	QJsonObject McpServer::ToolGetColorGrading()
+	{
+		const auto& names = global::render_tonemapper_names;
+		const IntType current = global::_app->project_render_tonemapper.ToInt();
+		QJsonArray tonemappers;
+		for (IntType i = 0; i < names.Size(); ++i)
+			tonemappers.append(names.Value(i).ToStr().QStr());
+
+		QJsonObject out;
+		out["scope"] = "project";
+		out["tonemapper"] = current >= 0 && current < names.Size() ?
+			QJsonValue(names.Value(current).ToStr().QStr()) : QJsonValue(QJsonValue::Null);
+		out["tonemappers"] = tonemappers;
+		out["exposure"] = global::_app->project_render_exposure.ToReal();
+		out["gamma"] = global::_app->project_render_gamma.ToReal();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetColorGrading(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+
+		auto* app = global::_app;
+		IntType tonemapper = app->project_render_tonemapper.ToInt();
+		const IntType oldTonemapper = tonemapper;
+		double exposure = app->project_render_exposure.ToReal();
+		double gamma = app->project_render_gamma.ToReal();
+
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+		{
+			if (it.key() == "tonemapper")
+			{
+				if (!it.value().isString())
+					return MakeTextResult("tonemapper must be a name from get_color_grading.", true);
+				const auto& names = global::render_tonemapper_names;
+				const QString name = it.value().toString().trimmed().toLower();
+				IntType match = -1;
+				for (IntType i = 0; i < names.Size(); ++i)
+					if (names.Value(i).ToStr().QStr() == name)
+					{
+						match = i;
+						break;
+					}
+				if (match < 0)
+					return MakeTextResult("Unknown tonemapper: " + name, true);
+				tonemapper = match;
+			}
+			else if (it.key() == "exposure" || it.key() == "gamma")
+			{
+				const double value = it.value().toDouble();
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0 || value > no_limit)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "exposure")
+					exposure = value;
+				else
+					gamma = value;
+			}
+			else
+				return MakeTextResult("Unknown grading control: " + it.key(), true);
+		}
+
+		const bool changeTone = tonemapper != oldTonemapper;
+		const bool changeExposure = exposure != app->project_render_exposure.ToReal();
+		const bool changeGamma = gamma != app->project_render_gamma.ToReal();
+		if (changeTone || changeExposure || changeGamma)
+		{
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			if (changeTone)
+				action_project_render_tonemapper(ScopeAny(app->id), tonemapper);
+			if (changeExposure)
+				action_project_render_exposure(ScopeAny(app->id), RealType(exposure), IntType(0));
+			if (changeGamma)
+				action_project_render_gamma(ScopeAny(app->id), RealType(gamma), IntType(0));
+			app->project_changed = true;
+			view_changed();
+		}
+		return ToolGetColorGrading();
+	}
+
 	QJsonObject McpServer::ToolSetRenderSettings(const QJsonObject& args)
 	{
 		QString presetName;
@@ -3689,6 +3798,38 @@ namespace CppProject
 			view_changed();
 		}
 		return ToolGetAppState();
+	}
+
+	QJsonObject McpServer::ToolGetShaderGraph(const QJsonObject& args)
+	{
+		obj_timeline* timeline = FindTimelineByArg(args);
+		if (!timeline)
+			return MakeTextResult("Timeline not found.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetShaderGraph(const QJsonObject& args)
+	{
+		obj_timeline* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		if (!args.contains("graph"))
+			return MakeTextResult("graph is required; use null to clear.", true);
+		std::shared_ptr<const MaterialGraph::Document> document;
+		const QJsonValue graph = args["graph"];
+		if (!graph.isNull())
+		{
+			MaterialGraph::Compiled compiled;
+			QString error;
+			if (!MaterialGraph::ReadGraph(graph, compiled, error))
+				return MakeTextResult(error, true);
+			document = MaterialGraph::MakeDocument(std::move(compiled));
+		}
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not set shader graph.", true);
+		return ToolGetShaderGraph(args);
 	}
 
 	QJsonObject McpServer::ToolProjectAction(const QJsonObject& args)

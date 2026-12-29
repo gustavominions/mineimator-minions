@@ -92,6 +92,18 @@ namespace CppProject
 				case 1:
 					if (ready("region"))
 					{
+						Region* region = World::regions.first();
+						Section* stone = region->loadedSections[(64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
+						if (!stone || stone->preview.blockStyleIndices.Size() || stone->preview.states.Size() != SECTION_SIZE3)
+							{ fail("uniform stone preview lost varying light"); return; }
+						const PreviewState stoneFirst = stone->GetPreviewState({0, 0, 0}, Region::FIRST);
+						const PreviewState stoneSecond = stone->GetPreviewState({2, 0, 0}, Region::FIRST);
+						const PreviewState airFirst = stone->GetPreviewState({16, 0, 0}, Region::FIRST);
+						const PreviewState airSecond = stone->GetPreviewState({18, 0, 0}, Region::FIRST);
+						if (!stoneFirst.IsBlock() || !stoneSecond.IsBlock() || stoneFirst.GetLight() != 3 || stoneSecond.GetLight() != 4 ||
+							airFirst.IsBlock() || airSecond.IsBlock() || airFirst.GetLight() != 3 || airSecond.GetLight() != 4)
+							{ fail("uniform material preview lookup lost local or neighboring light"); return; }
+						std::fprintf(stderr, "uniform stone and neighboring air light verified\n");
 						select();
 						World::preview->exportFilename = output;
 						World::preview->exportBox = World::preview->selection;
@@ -123,6 +135,10 @@ namespace CppProject
 				case 4:
 					if (ready("DIM-1/region"))
 					{
+						Section* uniform = World::regions.first()->loadedSections[(64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
+						if (!uniform || uniform->preview.blockStyleIndices.Size() || uniform->preview.states.Size() ||
+							uniform->GetPreviewState({0, 0, 0}, Region::FIRST).GetLight() != 15)
+							{ fail("uniform light preview did not retain the compact path"); return; }
 						select();
 						resourceCount = Object::GetAll(ID_obj_resource).size();
 						world_import_confirm();

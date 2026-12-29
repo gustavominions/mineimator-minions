@@ -1,6 +1,7 @@
 #include "World.hpp"
 #include "NBT.hpp"
 #include "PackedPalette.hpp"
+#include "PreviewLight.hpp"
 #include "LegacyChunk.hpp"
 
 #include <bitset>
@@ -143,7 +144,10 @@ namespace CppProject
 					if (nbt->HasKey("block_states"))
 						blocksRoot = nbt->Compound("block_states");
 					else
+					{
+						preview.states.FreeData();
 						return true;
+					}
 				}
 				else
 				{
@@ -439,10 +443,14 @@ namespace CppProject
 			};
 			preview.hasTransparent = (!state.IsSolid() || (entry.waterlogged && !state.IsBlock()));
 
-			preview.states.FreeData();
+			if (!preview.hasLight || !KeepVaryingPreviewStates(preview.states.data, preview.states.Size(),
+				preview.singleState.value, state.GetLight()))
+				preview.states.FreeData();
 		}
 		else if (blockStylePalette.Size() > 1)
 			throw QString("Missing section block indices");
+		else
+			preview.states.FreeData();
 	}
 
 	void Section::ParseBiomePalettePreview(NbtCompound* nbt, Chunk::Format format)
@@ -634,6 +642,7 @@ namespace CppProject
 	void Section::GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
 	{
 		BoolType uniform = !preview.blockStyleIndices.Size();
+		const BoolType uniformState = !preview.states.Size();
 		IntType waterIndex = -1;
 
 		// Match the array layout, visiting only boundary blocks for uniform sections
@@ -655,7 +664,7 @@ namespace CppProject
 				uint16_t blockIndex = y * SECTION_SIZE2 + z * SECTION_SIZE + x; // YZX order
 
 				PreviewState state;
-				if (uniform)
+				if (uniformState)
 					state = preview.singleState;
 				else
 					state = preview.states[blockIndex];
@@ -771,7 +780,7 @@ namespace CppProject
 			return region->GetPreviewState(preview.regionPos + pos, mode);
 
 		uint16_t blockIndex = pos.y * SECTION_SIZE2 + pos.z * SECTION_SIZE + pos.x; // YZX order
-		if (preview.blockStyleIndices.Size())
+		if (preview.states.Size())
 			return preview.states[blockIndex];
 		else
 			return preview.singleState;

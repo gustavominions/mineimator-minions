@@ -3700,6 +3700,12 @@ namespace CppProject
 			if (result["isError"].toBool())
 				return result;
 		}
+		else if (slot == "font" && tl->type == e_tl_type_TEXT && !tl->has_temp && tl->part_of == null_)
+		{
+			if (!font_exists(res->font))
+				return MakeTextResult("Font binding requires a font resource.", true);
+			tl->text_font = res->id;
+		}
 		else
 		{
 			obj_template* tmp = (tl->temp != null_) ? ObjTypeOpt(obj_template, tl->temp.ToInt()) : nullptr;

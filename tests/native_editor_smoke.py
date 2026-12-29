@@ -78,9 +78,18 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
-            folder = root / var.lower()
-            folder.mkdir()
+        user_dirs = {var: root / var.lower() for var in (
+            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+        )}
+        if os.name == "nt":
+            profile = user_dirs["USERPROFILE"]
+            user_dirs["HOME"] = profile
+            user_dirs["APPDATA"] = profile / "AppData" / "Roaming"
+            user_dirs["LOCALAPPDATA"] = profile / "AppData" / "Local"
+            env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(str(profile))
+        for var, folder in user_dirs.items():
+            folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
         log = root / "editor.log"
         with log.open("wb") as output:

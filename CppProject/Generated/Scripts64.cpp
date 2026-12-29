@@ -172,6 +172,81 @@ namespace CppProject
 		return true;
 	}
 	
+	QVector<IntType> project_save_resource_ids(ScopeAny self)
+	{
+		QVector<IntType> ids;
+		for (IntType i = IntType(0); i < ds_list_size(idInt(sInt(res_list), list)); i++)
+			withOne (obj_resource, DsList(idInt(sInt(res_list), list)).Value(i), self->id)
+				if (self->id != global::mc_res)
+					ids.append(self->id);
+		return ids;
+	}
+
+	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict)
+	{
+		log({ /*"Saving project as new"*/ STR(3517), dirname });
+		VarType oldName = sVar(project_name);
+		VarType oldAuthor = sVar(project_author);
+		VarType oldDescription = sVar(project_description);
+		VarType oldFile = sVar(project_file);
+		StringType oldFolder = sStr(project_folder);
+		StringType oldLoadFolder = global::load_folder;
+		StringType oldSaveFolder = global::save_folder;
+		sVar(project_name) = name;
+		sVar(project_author) = author;
+		sVar(project_description) = description;
+		global::load_folder = sStr(project_folder);
+		sStr(project_folder) = dirname;
+		sVar(project_file) = sStr(project_folder) + /*"/"*/ STR(17) + filename_get_valid(sVar(project_name)) + /*".miproject"*/ STR(1106);
+		global::save_folder = sStr(project_folder);
+		BoolType resourcesSaved = true;
+		auto saveResource = [&](Scope<obj_resource>& resource) -> BoolType
+		{
+			StringType src = global::load_folder + /*"/"*/ STR(17) + resource->filename;
+			StringType dst = global::save_folder + /*"/"*/ STR(17) + resource->filename;
+			if (resource->type == e_res_type_SCHEMATIC || resource->type == e_res_type_FROM_WORLD)
+			{
+				StringType srcCache = src + /*".meshcache"*/ STR(20);
+				StringType dstCache = dst + /*".meshcache"*/ STR(20);
+				return CopySceneryFiles(src, dst, srcCache, dstCache,
+					[](const StringType& path) { return file_exists_lib(path) > 0; },
+					[](const StringType& from, const StringType& to) { return file_copy_lib(from, to) > 0; });
+			}
+			if (strict)
+				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
+			res_save(ScopeAny(resource));
+			return true;
+		};
+		if (strict)
+		{
+			for (IntType id : project_save_resource_ids(self))
+			{
+				if (!resourcesSaved)
+					break;
+				withOne (obj_resource, id, self->id)
+					resourcesSaved = saveResource(self);
+			}
+		}
+		else
+		{
+			withAll (obj_resource, self->id)
+				if (resourcesSaved && self->id != global::mc_res)
+					resourcesSaved = saveResource(self);
+		}
+		if (!resourcesSaved || !project_save(self))
+		{
+			sVar(project_name) = oldName;
+			sVar(project_author) = oldAuthor;
+			sVar(project_description) = oldDescription;
+			sVar(project_file) = oldFile;
+			sStr(project_folder) = oldFolder;
+			global::load_folder = oldLoadFolder;
+			global::save_folder = oldSaveFolder;
+			return false;
+		}
+		return true;
+	}
+
 	RealType project_save_as(ScopeAny self)
 	{
 		StringType dirname = sStr(setting_project_folder) + static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->folder;
@@ -187,48 +262,12 @@ namespace CppProject
 			error(/*"error/new_project_access"*/ STR(3023));
 			return IntType(0);
 		}
-		log({ /*"Saving project as new"*/ STR(3517), dirname });
-		VarType oldName = sVar(project_name);
-		VarType oldAuthor = sVar(project_author);
-		VarType oldDescription = sVar(project_description);
-		VarType oldFile = sVar(project_file);
-		StringType oldFolder = sStr(project_folder);
-		StringType oldLoadFolder = global::load_folder;
-		StringType oldSaveFolder = global::save_folder;
-		sVar(project_name) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_name))->text;
-		sVar(project_author) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_author))->text;
-		sVar(project_description) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_description))->text;
-		global::load_folder = sStr(project_folder);
-		sStr(project_folder) = dirname;
-		sVar(project_file) = sStr(project_folder) + /*"/"*/ STR(17) + filename_get_valid(sVar(project_name)) + /*".miproject"*/ STR(1106);
-		global::save_folder = sStr(project_folder);
-		BoolType resourcesSaved = true;
-		withAll (obj_resource, self->id)
+		auto* popup = static_cast<obj_popup*>(Obj(sInt(popup_save_as)));
+		if (!project_save_as_to(self, dirname,
+			static_cast<obj_textbox*>(Obj(popup->tbx_name))->text,
+			static_cast<obj_textbox*>(Obj(popup->tbx_author))->text,
+			static_cast<obj_textbox*>(Obj(popup->tbx_description))->text, false))
 		{
-			if (!resourcesSaved || self->id == global::mc_res)
-				continue;
-			if (self->type == e_res_type_SCHEMATIC || self->type == e_res_type_FROM_WORLD)
-			{
-				StringType src = global::load_folder + /*"/"*/ STR(17) + self->filename;
-				StringType dst = global::save_folder + /*"/"*/ STR(17) + self->filename;
-				StringType srcCache = src + /*".meshcache"*/ STR(20);
-				StringType dstCache = dst + /*".meshcache"*/ STR(20);
-				resourcesSaved = CopySceneryFiles(src, dst, srcCache, dstCache,
-					[](const StringType& path) { return file_exists_lib(path) > 0; },
-					[](const StringType& from, const StringType& to) { return file_copy_lib(from, to) > 0; });
-			}
-			else
-				res_save(ScopeAny(self));
-		}
-		if (!resourcesSaved || !project_save(self))
-		{
-			sVar(project_name) = oldName;
-			sVar(project_author) = oldAuthor;
-			sVar(project_description) = oldDescription;
-			sVar(project_file) = oldFile;
-			sStr(project_folder) = oldFolder;
-			global::load_folder = oldLoadFolder;
-			global::save_folder = oldSaveFolder;
 			error(/*"error/save_project"*/ STR(131));
 			return IntType(0);
 		}

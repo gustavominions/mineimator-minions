@@ -10481,6 +10481,8 @@ namespace CppProject
 	void project_reset_loaded(ScopeAny self);
 	BoolType project_save(ScopeAny self, VarType fn = /*""*/ STR(0));
 	RealType project_save_as(ScopeAny self);
+	QVector<IntType> project_save_resource_ids(ScopeAny self);
+	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict);
 	BoolType project_save_done();
 	void project_save_environment(ScopeAny self);
 	RealType project_save_markers(ScopeAny self);

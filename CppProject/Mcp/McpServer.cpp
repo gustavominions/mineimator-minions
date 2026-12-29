@@ -1075,10 +1075,10 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "Action: new, save, open, list_presets");
+			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
-			p["name"] = MakeProp("string", "Optional project name for new");
-			p["folder"] = MakeProp("string", "Optional project folder for new");
+			p["name"] = MakeProp("string", "Optional project name for new or save_as");
+			p["folder"] = MakeProp("string", "Project folder for new or new destination folder for save_as");
 			tools.append(MakeToolDef("project_action", "Create, open, or save a .miproject or list available render presets.", p, {"action"}));
 		}
 		{
@@ -2569,6 +2569,84 @@ namespace CppProject
 			out["saved"] = bool(saved);
 			out["path"] = path;
 			return MakeJsonResult(out, !saved);
+		}
+		if (act == "save_as")
+		{
+			QString folder = args["folder"].toString();
+			if (folder.trimmed().isEmpty())
+				return MakeTextResult("A new destination folder is required.", true);
+			QFileInfo target(QDir::cleanPath(QFileInfo(folder).absoluteFilePath()));
+			if (target.exists() || target.isSymLink() || target.fileName().isEmpty())
+				return MakeTextResult("Save As requires a new destination folder.", true);
+
+			QString name = args["name"].toString(global::_app->project_name.ToStr().QStr());
+			if (name.trimmed().isEmpty())
+				return MakeTextResult("A project name is required.", true);
+			QString validName = filename_get_valid(StringType(name)).ToStr().QStr();
+			if (validName.isEmpty() || validName == "." || validName == ".." || QFileInfo(validName).fileName() != validName)
+				return MakeTextResult("Invalid project name.", true);
+
+			QDir source(global::_app->project_folder.QStr());
+			QSet<QString> destinations;
+			destinations.insert((validName + ".miproject").toCaseFolded());
+			for (IntType id : project_save_resource_ids(ScopeAny(global::_app->id)))
+			{
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				if (!resource)
+					return MakeTextResult("Save As could not resolve a project resource.", true);
+				switch (resource->type.ToInt())
+				{
+					case e_res_type_SCHEMATIC:
+					case e_res_type_FROM_WORLD:
+					case e_res_type_SKIN:
+					case e_res_type_DOWNLOADED_SKIN:
+					case e_res_type_ITEM_SHEET:
+					case e_res_type_LEGACY_BLOCK_SHEET:
+					case e_res_type_BLOCK_SHEET:
+					case e_res_type_PARTICLE_SHEET:
+					case e_res_type_TEXTURE:
+					case e_res_type_FONT:
+					case e_res_type_SOUND:
+						break;
+					default:
+						return MakeTextResult("Save As does not support resource type " + QString::number(qint64(resource->type.ToInt())) + ": " + resource->filename.ToStr().QStr(), true);
+				}
+				QString filename = resource->filename.ToStr().QStr();
+				if (filename.isEmpty() || filename == "." || filename == ".." || filename.contains('/') || filename.contains('\\') || QFileInfo(filename).fileName() != filename)
+					return MakeTextResult("Save As requires a local resource filename: " + filename, true);
+
+				QString path = source.filePath(filename);
+				QFileInfo sourceFile(path), cacheFile(path + ".meshcache");
+				bool scenery = resource->type == e_res_type_SCHEMATIC || resource->type == e_res_type_FROM_WORLD;
+				if ((!sourceFile.isFile() && !(scenery && cacheFile.isFile())) ||
+					(sourceFile.exists() && !sourceFile.isFile()) ||
+					(scenery && cacheFile.exists() && !cacheFile.isFile()))
+					return MakeTextResult("Save As requires a local resource file or scenery cache: " + filename, true);
+				QString key = filename.toCaseFolded();
+				if (destinations.contains(key))
+					return MakeTextResult("Save As resource filename collision: " + filename, true);
+				destinations.insert(key);
+				if (scenery && cacheFile.isFile())
+				{
+					QString cacheName = filename + ".meshcache";
+					QString key = cacheName.toCaseFolded();
+					if (destinations.contains(key))
+						return MakeTextResult("Save As resource filename collision: " + cacheName, true);
+					destinations.insert(key);
+				}
+			}
+
+			QDir parent = target.absoluteDir();
+			if (!parent.mkdir(target.fileName()))
+				return MakeTextResult("Could not create new destination folder.", true);
+			if (!project_save_as_to(ScopeAny(global::_app->id), StringType(target.absoluteFilePath()), StringType(name),
+				global::_app->project_author, global::_app->project_description, true))
+				return MakeTextResult("Save As failed; the original project is still active.", true);
+
+			QJsonObject out;
+			out["saved"] = true;
+			out["path"] = global::_app->project_file.ToStr().QStr();
+			return MakeJsonResult(out);
 		}
 		if (act == "open")
 		{

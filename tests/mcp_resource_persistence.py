@@ -14,7 +14,7 @@ url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
 
-def call(name, /, **args):
+def call(name, /, *, error=False, **args):
     global rid
     rid += 1
     data = json.dumps({
@@ -26,7 +26,9 @@ def call(name, /, **args):
         result = json.load(response)
     assert "error" not in result, result
     result = result["result"]
-    assert not result.get("isError", False), (name, args, result)
+    assert result.get("isError", False) == error, (name, args, result)
+    if error:
+        return result
     return json.loads(result["content"][0]["text"])
 
 
@@ -69,4 +71,25 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     entries = [x for x in call("list_resources")["resources"] if x["save_id"] == sid]
     assert len(entries) == 1 and entries[0]["filename"] == resource["filename"], entries
     assert copied.read_bytes() == png
-    print("asset import, project dirty state, and resource round-trip verified")
+    original = scene.read_bytes()
+    clone = root / "copy"
+    result = call("project_action", action="save_as", name="resource-copy", folder=str(clone))
+    assert result["saved"]
+    clone_project = Path(result["path"])
+    assert clone_project.parent == clone and clone_project.is_file()
+    assert (clone / resource["filename"]).read_bytes() == png
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+    app = call("get_app_state")
+    assert Path(app["project_file"]) == clone_project and not app["project_changed"]
+    assert app["project_name"] == "resource-copy"
+    cloned_data = clone_project.read_bytes()
+    call("project_action", action="save_as", name="overwrite", folder=str(clone), error=True)
+    assert clone_project.read_bytes() == cloned_data
+    assert call("get_app_state") == app
+
+    assert call("project_action", action="open", path=str(clone_project))["loaded"]
+    entries = [x for x in call("list_resources")["resources"] if x["save_id"] == sid]
+    assert len(entries) == 1 and entries[0]["filename"] == resource["filename"], entries
+    assert (clone / resource["filename"]).read_bytes() == png
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+    print("asset import, project dirty state, resource round-trip, and Save As verified")

@@ -139,7 +139,7 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0
 
       - name: install optional render tools
-        if: inputs.render_tests || github.ref == 'refs/heads/mcp-integration'
+        if: inputs.render_tests
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
@@ -147,7 +147,7 @@ jobs:
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/mcp-integration' }}
           RENDER_BENCH: ${{ inputs.render_bench }}
-          RENDER_TESTS: ${{ inputs.render_tests || github.ref == 'refs/heads/mcp-integration' }}
+          RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
@@ -258,6 +258,7 @@ jobs:
           PY
           if [ "$ASSET_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -326,6 +327,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
+            grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

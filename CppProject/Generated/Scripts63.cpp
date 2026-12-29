@@ -371,6 +371,7 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
+						self->value.Arr().vec.Alloc(e_value_amount);
 						for (IntType v = IntType(0); v < e_value_amount; v++)
 							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
@@ -944,15 +945,18 @@ namespace CppProject
 			}
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
-		withAll (obj_template, self->id)
-			instance_destroy(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			if (!self->delete_ready)
-				tl_remove_clean(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			instance_destroy(ScopeAny(self));
+		{
+			ProjectResetKeyframeScope discardKeyframes;
+			withAll (obj_template, self->id)
+				instance_destroy(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				if (!self->delete_ready)
+					tl_remove_clean(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				instance_destroy(ScopeAny(self));
+		}
 		
 		VarType key = ds_map_find_first(global::render_item_vbuffer_map);
 		while (!is_undefined(key))

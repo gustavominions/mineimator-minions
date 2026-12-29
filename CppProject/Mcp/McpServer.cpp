@@ -2951,6 +2951,7 @@ namespace CppProject
 						switch (resource->type.ToInt())
 						{
 							case e_res_type_SCHEMATIC:
+							case e_res_type_FROM_WORLD:
 								sourceExists = QFileInfo(src).isFile() || QFileInfo(src + ".meshcache").isFile();
 								destinationExists = QFileInfo(dst).isFile() || QFileInfo(dst + ".meshcache").isFile();
 								break;

@@ -60,6 +60,7 @@ def main():
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
+    parser.add_argument("--extended-correctness", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -100,9 +101,22 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
-                for filename in ("mcp_scene.py", "mcp_save_preview.py"):
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.extended_correctness:
+                    checks.extend([
+                        ("mcp_resource_persistence.py", ()),
+                        ("mcp_playback_tempo.py", ()),
+                        ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_delete_keyframes_bulk.py", ()),
+                        ("mcp_world_export.py", ("--compression", "zlib")),
+                        ("mcp_mode_visible.py", ()),
+                        ("mcp_light_mode_visible.py", ()),
+                        ("mcp_transport_backpressure.py", ()),
+                    ])
+                for filename, extra in checks:
+                    print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
-                        [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
+                        [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
                 assert proc.poll() is None, proc.returncode

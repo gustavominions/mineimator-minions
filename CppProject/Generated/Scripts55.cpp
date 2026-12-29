@@ -8,6 +8,9 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
+#include "AppHandler.hpp"
+#include "Asset/Sprite.hpp"
+#include "Render/GraphicsApiHandler.hpp"
 
 namespace CppProject
 {
@@ -375,24 +378,27 @@ namespace CppProject
 			log({ /*"Minecraft map error"*/ STR(2833), /*"Colors not found"*/ STR(2836) });
 			return IntType(0);
 		}
-		IntType surf = surface_create({ IntType(128), IntType(128) });
-		surface_set_target(surf);
-	{
-		draw_clear_alpha(c_black, 0.0);
-		IntType col;
-		for (IntType xx = IntType(0); xx < IntType(128); xx++)
+		QImage image(128, 128, QImage::Format_RGBA8888);
+		image.fill(Qt::transparent);
+		const int yOffset = IS_OPENGL ? 1 : 0;
+		for (int y = yOffset; y < 128; y++)
 		{
-			for (IntType yy = IntType(0); yy < IntType(128); yy++)
+			uchar* row = image.scanLine(y);
+			for (int x = 0; x < 128; x++)
 			{
-				col = buffer_peek(global::buffer_current, (IntType)(colors + (xx + yy * IntType(128))), buffer_u8);
-				if (col > IntType(3))
-					draw_point_color(xx + (IntType(1) * (IntType)is_cpp()), yy + (IntType(1) * (IntType)is_cpp()), (IntType)(global::minecraft_map_color_array.ValueRef(col)));
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - yOffset) * 128)), buffer_u8);
+				if (col > 3)
+				{
+					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
+					uchar* pixel = row + x * 4;
+					pixel[0] = rgb.red();
+					pixel[1] = rgb.green();
+					pixel[2] = rgb.blue();
+					pixel[3] = 255;
+				}
 			}
 		}
-	}
-		surface_reset_target();
-		map = texture_surface(surf);
-		surface_free(surf);
+		map = texture_page_add_res((new Sprite(image, QPoint()))->id, true);
 		ds_map_destroy(rootmap);
 		return map;
 	}
@@ -483,20 +489,20 @@ namespace CppProject
 				
 			}
 		
-		BoolType untrackedTextureCollision = false;
-		if (type == e_res_type_TEXTURE && res == null_ && !copied)
+		BoolType untrackedMediaCollision = false;
+		if ((type == e_res_type_TEXTURE || type == e_res_type_SOUND) && res == null_ && !copied)
 		{
 			QFileInfo target(newfn.QStr());
-			untrackedTextureCollision = (target.exists() || target.isSymLink()) &&
+			untrackedMediaCollision = (target.exists() || target.isSymLink()) &&
 				QFileInfo(fn.ToStr().QStr()) != target;
-			if (untrackedTextureCollision)
+			if (untrackedMediaCollision)
 				copied = true;
 		}
 		if (copied)
 		{
 			if (type == e_res_type_SCHEMATIC)
 				newfn = sStr(project_folder) + /*"/"*/ STR(17) + res_get_world_filename(self, filename_new_ext(filename_name(fn), /*""*/ STR(0)), filename_ext(fn));
-			else if (untrackedTextureCollision)
+			else if (untrackedMediaCollision)
 			{
 				StringType path = filename_dir(newfn) + /*"/"*/ STR(17);
 				VarType noext = filename_new_ext(filename_name(newfn), /*""*/ STR(0));

@@ -5,6 +5,10 @@
 #include "Asset/Surface.hpp"
 #include "Generated/GmlFunc.hpp"
 #include "GraphicsApiHandler.hpp"
+#include "RenderPassProfile.hpp"
+#include "TexturePage.hpp"
+#include "Texture.hpp"
+#include <QOpenGLContext>
 
 namespace CppProject
 {
@@ -42,6 +46,37 @@ namespace CppProject
 			uvRect = GFX->shader->SubmitTexture("_uBaseTexture", texture, true);
 		else // UV transform is done in shader
 			uvRect = { 0.0, 0.0, 1.0, 1.0 };
+
+		if (texture <= 0 && GFX->shader == prShader)
+			if (auto* trace = RenderPassProfile::TracePrimitive(); trace && !trace->begun)
+			{
+				trace->begun = true;
+				trace->uv = { uvRect.x, uvRect.y, uvRect.w, uvRect.h };
+				trace->sampler = prShader->GetSamplerIndex("_uBaseTexture");
+				if (trace->sampler >= 0 && trace->sampler < prShader->numSamplers)
+					trace->selectedTexture = prShader->samplerState[trace->sampler].currentTexId;
+				if (auto* page = Shader::currentPage)
+				{
+					if (page->defaultLocation) trace->pageLocation = page->defaultLocation->id;
+					if (page->texture) trace->pageTexture = page->texture->GetId();
+					if (!page->image.isNull())
+					{
+						QColor white = page->image.pixelColor(0, 0);
+						trace->white = { white.red(), white.green(), white.blue(), white.alpha() };
+					}
+				}
+				if (IS_OPENGL)
+				{
+					trace->contextBegin = QOpenGLContext::currentContext() && QOpenGLContext::currentContext() == GFX->glContext;
+					if (prShader->program) trace->expectedProgram = prShader->program->programId();
+					if (trace->contextBegin)
+					{
+						GLint program;
+						GFX->glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+						trace->beginProgram = program;
+					}
+				}
+			}
 
 		this->mode = mode;
 		this->renderMode = renderMode;
@@ -223,6 +258,29 @@ namespace CppProject
 		// Submit
 		GFX->shader->SubmitMatrix(Shader::MVP, GFX->surface->ortho, true);
 		GFX->shader->SubmitVertices(renderMode, indices.Size());
+		if (GFX->shader == prShader)
+			if (auto* trace = RenderPassProfile::TracePrimitive(); trace && trace->begun && !trace->submitted)
+			{
+				trace->submitted = true;
+				if (IS_OPENGL)
+				{
+					trace->contextSubmit = QOpenGLContext::currentContext() == GFX->glContext;
+					if (trace->contextSubmit)
+					{
+						GLint program, activeTexture, boundTexture = -1;
+						GFX->glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+						GFX->glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+						if (trace->sampler >= 0 && trace->sampler < prShader->numSamplers)
+						{
+							GFX->glActiveTexture(GL_TEXTURE0 + trace->sampler);
+							GFX->glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTexture);
+							GFX->glActiveTexture(activeTexture);
+						}
+						trace->submitProgram = program;
+						trace->boundTexture = boundTexture;
+					}
+				}
+			}
 
 	#if OS_WINDOWS
 		if (IS_D3D11)

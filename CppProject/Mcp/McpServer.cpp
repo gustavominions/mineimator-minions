@@ -9,6 +9,9 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include "Render/PrimitiveRenderer.hpp"
+#include <QOpenGLContext>
 
 #include <QBuffer>
 #include <QColor>
@@ -3342,6 +3345,34 @@ namespace CppProject
 			return MakeTextResult("profile_scene requires profile=true and must be a boolean.", true);
 		const bool profileScene = profile && args["profile_scene"].toBool();
 		QJsonArray sceneInputs;
+		auto graphicsSnapshot = []() {
+			QJsonObject state;
+			if (!IS_OPENGL) return state;
+			auto* context = QOpenGLContext::currentContext();
+			state["context_exists"] = context != nullptr;
+			state["offscreen_context"] = context && context == GFX->glContext;
+			state["offscreen_surface"] = context && context->surface() == GFX->glOffScreenSurface;
+			auto* primitive = PrimitiveRenderer::GetShader();
+			state["shader_is_primitive"] = GFX->shader == primitive;
+			state["primitive_program"] = qint64(primitive && primitive->program ? primitive->program->programId() : 0);
+			state["default_surface"] = GFX->surface == (App->headless ? App->headlessSurface : AppWin->GetSurface());
+			if (context && context == GFX->glContext)
+			{
+				GLint program, vao, drawFbo, readFbo;
+				GFX->glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+				GFX->glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+				GFX->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+				GFX->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+				state["program"] = program;
+				state["vao"] = vao;
+				state["expected_vao"] = qint64(GFX->glCurrentVboId);
+				state["draw_fbo"] = drawFbo;
+				state["read_fbo"] = readFbo;
+			}
+			return state;
+		};
+		QJsonObject graphicsBefore;
+		if (profileScene) graphicsBefore = graphicsSnapshot();
 		QElapsedTimer timer;
 		QJsonObject timings;
 		qint64 lastTime = 0;
@@ -3458,7 +3489,7 @@ namespace CppProject
 
 		mark("animate");
 		IntType maxSteps = 1;
-		RenderPassProfile passProfile(profile);
+		RenderPassProfile passProfile(profile, profileScene);
 		renderStarted = true;
 		for (IntType s = 0; s < maxSteps; s++)
 		{
@@ -3581,7 +3612,28 @@ namespace CppProject
 			meta["point_shadow_passes"] = qint64(passProfile.pointShadowPasses);
 			meta["point_multiview_passes"] = qint64(passProfile.pointMultiviewPasses);
 			if (profileScene)
+			{
 				meta["scene_inputs"] = sceneInputs;
+				meta["graphics_before"] = graphicsBefore;
+				meta["graphics_after"] = graphicsSnapshot();
+				const auto& trace = passProfile.primitiveTrace;
+				QJsonObject primitive;
+				primitive["begun"] = trace.begun;
+				primitive["submitted"] = trace.submitted;
+				primitive["context_begin"] = trace.contextBegin;
+				primitive["context_submit"] = trace.contextSubmit;
+				primitive["expected_program"] = qint64(trace.expectedProgram);
+				primitive["begin_program"] = qint64(trace.beginProgram);
+				primitive["submit_program"] = qint64(trace.submitProgram);
+				primitive["page_location"] = qint64(trace.pageLocation);
+				primitive["page_texture"] = qint64(trace.pageTexture);
+				primitive["selected_texture"] = qint64(trace.selectedTexture);
+				primitive["bound_texture"] = qint64(trace.boundTexture);
+				primitive["sampler"] = qint64(trace.sampler);
+				primitive["uv"] = QJsonArray{trace.uv[0], trace.uv[1], trace.uv[2], trace.uv[3]};
+				primitive["cpu_white"] = QJsonArray{trace.white[0], trace.white[1], trace.white[2], trace.white[3]};
+				meta["primitive_trace"] = primitive;
+			}
 			if (renderer != e_renderer_QUICK)
 			{
 				QJsonObject passes;

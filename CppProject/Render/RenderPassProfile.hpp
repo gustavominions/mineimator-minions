@@ -21,7 +21,7 @@ namespace CppProject
 			"lighting", "atmosphere", "effects", "sample_output", "resolve_post"
 		};
 
-		explicit RenderPassProfile(bool enabled) : previous(active)
+		explicit RenderPassProfile(bool enabled, bool sceneDiagnostic = false) : previous(active), traceScene(sceneDiagnostic)
 		{
 			active = enabled ? this : nullptr;
 		}
@@ -49,6 +49,17 @@ namespace CppProject
 			}
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
+		struct PrimitiveTrace
+		{
+			bool begun = false, submitted = false, contextBegin = false, contextSubmit = false;
+			std::int64_t expectedProgram = -1, beginProgram = -1, submitProgram = -1;
+			std::int64_t pageLocation = -1, pageTexture = -1, selectedTexture = -1, boundTexture = -1, sampler = -1;
+			std::array<double, 4> uv{};
+			std::array<int, 4> white{};
+		};
+		static PrimitiveTrace* TracePrimitive() { return active && active->traceScene ? &active->primitiveTrace : nullptr; }
+		PrimitiveTrace primitiveTrace;
 
 		struct StorageStats
 		{
@@ -162,6 +173,7 @@ namespace CppProject
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;
+		bool traceScene = false;
 		std::array<std::int64_t, Count> elapsed{};
 		std::array<DrawStats, Count> draws{};
 		std::array<StorageStats, Count + 1> storage{};

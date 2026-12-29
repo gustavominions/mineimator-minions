@@ -241,6 +241,8 @@ namespace CppProject
 				gizmoCount += (gizmo >= 0) + (temp >= 0);
 				const bool live = (self->id == global::_app->view_main || self->id == global::_app->view_second) && self->show > 0;
 				views.append(QJsonObject{{"id", qint64(self->id)}, {"surface", surface}, {"live", live},
+					{"role", self->id == global::_app->view_main ? "main" : (self->id == global::_app->view_second ? "second" : "other")},
+					{"width", double(self->surface_width.ToReal())}, {"height", double(self->surface_height.ToReal())},
 					{"gizmo", gizmo}, {"gizmo_temp", temp}, {"dirty", bool(self->update)},
 					{"gizmo_dirty", bool(self->update_gizmos)}});
 			}
@@ -1666,6 +1668,9 @@ namespace CppProject
 		if (name == "get_app_state")
 		{
 			NativeViewTiming::Drain();
+			if (qEnvironmentVariableIsSet("MINEIMATOR_NATIVE_ATLAS_LIFECYCLE") && IsAssetsReady())
+				Diagnostics::LogInfo("Native atlas lifecycle: " + QString::fromUtf8(
+					QJsonDocument(PreviewRenderOwnership()).toJson(QJsonDocument::Compact)));
 			return ToolGetAppState();
 		}
 		if (name == "list_enums") return ToolListEnums();

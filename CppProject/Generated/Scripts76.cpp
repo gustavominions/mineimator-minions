@@ -307,7 +307,7 @@ namespace CppProject
 						break;
 					}
 					else
-						sVar(texture) = new_minecraft_map(fn);
+						sVar(texture) = map;
 					
 				}
 				else

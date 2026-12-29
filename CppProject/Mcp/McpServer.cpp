@@ -1566,6 +1566,9 @@ namespace CppProject
 			p["exposure"] = MakeProp("number", "Scene exposure multiplier (nonnegative)");
 			p["gamma"] = MakeProp("number", "Gamma (nonnegative; renderer floors effective gamma at 0.01)");
 			p["warmth"] = MakeProp("number", "Display-referred creative warmth from -1 (cool) to 1 (warm); zero is neutral");
+			p["lift"] = MakeProp("number", "Creative shadow lift from -1 to 1; zero is neutral");
+			p["grade_gamma"] = MakeProp("number", "Creative midtone gamma from 0.1 to 4; one is neutral, distinct from technical gamma");
+			p["gain"] = MakeProp("number", "Creative highlight gain from 0 to 4; one is neutral");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -4251,6 +4254,9 @@ namespace CppProject
 		out["exposure"] = global::_app->project_render_exposure.ToReal();
 		out["gamma"] = global::_app->project_render_gamma.ToReal();
 		out["warmth"] = global::_app->project_grade_warmth;
+		out["lift"] = global::_app->project_grade_lift;
+		out["grade_gamma"] = global::_app->project_grade_gamma;
+		out["gain"] = global::_app->project_grade_gain;
 		return MakeJsonResult(out);
 	}
 
@@ -4265,6 +4271,9 @@ namespace CppProject
 		double exposure = app->project_render_exposure.ToReal();
 		double gamma = app->project_render_gamma.ToReal();
 		double warmth = app->project_grade_warmth;
+		double lift = app->project_grade_lift;
+		double gradeGamma = app->project_grade_gamma;
+		double gain = app->project_grade_gain;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4302,6 +4311,20 @@ namespace CppProject
 					return MakeTextResult("warmth must be between -1 and 1.", true);
 				warmth = value;
 			}
+			else if (it.key() == "lift" || it.key() == "grade_gamma" || it.key() == "gain")
+			{
+				const double value = it.value().toDouble();
+				const double minimum = it.key() == "lift" ? -1.0 : (it.key() == "grade_gamma" ? 0.1 : 0.0);
+				const double maximum = it.key() == "lift" ? 1.0 : 4.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < minimum || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "lift")
+					lift = value;
+				else if (it.key() == "grade_gamma")
+					gradeGamma = value;
+				else
+					gain = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4310,7 +4333,10 @@ namespace CppProject
 		const bool changeExposure = exposure != app->project_render_exposure.ToReal();
 		const bool changeGamma = gamma != app->project_render_gamma.ToReal();
 		const bool changeWarmth = warmth != app->project_grade_warmth;
-		if (changeTone || changeExposure || changeGamma || changeWarmth)
+		const bool changeLift = lift != app->project_grade_lift;
+		const bool changeGradeGamma = gradeGamma != app->project_grade_gamma;
+		const bool changeGain = gain != app->project_grade_gain;
+		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4321,6 +4347,12 @@ namespace CppProject
 				action_project_render_gamma(ScopeAny(app->id), RealType(gamma), IntType(0));
 			if (changeWarmth)
 				action_project_grade_warmth(ScopeAny(app->id), RealType(warmth), IntType(0));
+			if (changeLift)
+				action_project_grade_lift(ScopeAny(app->id), RealType(lift), IntType(0));
+			if (changeGradeGamma)
+				action_project_grade_gamma(ScopeAny(app->id), RealType(gradeGamma), IntType(0));
+			if (changeGain)
+				action_project_grade_gain(ScopeAny(app->id), RealType(gain), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}

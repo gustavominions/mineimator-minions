@@ -1116,6 +1116,7 @@ namespace CppProject
 			p["remove_background"] = MakeProp("boolean", "Render with transparent background alpha channel (default false)");
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = MakeProp("boolean", "Return preview stage wall times in milliseconds (default false)");
+			p["profile_scene"] = MakeProp("boolean", "Include render input state in a profiled preview (default false)");
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -3337,6 +3338,10 @@ namespace CppProject
 		if (args.contains("profile") && !args["profile"].isBool())
 			return MakeTextResult("profile must be a boolean.", true);
 		const bool profile = args["profile"].toBool();
+		if (args.contains("profile_scene") && (!args["profile_scene"].isBool() || (args["profile_scene"].toBool() && !profile)))
+			return MakeTextResult("profile_scene requires profile=true and must be a boolean.", true);
+		const bool profileScene = profile && args["profile_scene"].toBool();
+		QJsonArray sceneInputs;
 		QElapsedTimer timer;
 		QJsonObject timings;
 		qint64 lastTime = 0;
@@ -3458,6 +3463,46 @@ namespace CppProject
 		for (IntType s = 0; s < maxSteps; s++)
 		{
 			render_start(ScopeAny(app->id), surf, cam->id, global::render_active, RealType(width), RealType(height));
+			if (profileScene)
+			{
+				QJsonObject scene;
+				scene["from"] = QJsonArray{global::cam_from.RealValue(X_), global::cam_from.RealValue(Y_), global::cam_from.RealValue(Z_)};
+				scene["to"] = QJsonArray{global::cam_to.RealValue(X_), global::cam_to.RealValue(Y_), global::cam_to.RealValue(Z_)};
+				scene["up"] = QJsonArray{global::cam_up.Real(X_), global::cam_up.Real(Y_), global::cam_up.Real(Z_)};
+				scene["fov"] = global::cam_fov.ToReal();
+				scene["near"] = double(global::cam_near);
+				scene["far"] = global::cam_far_prev.ToReal();
+				auto listJson = [](IntType id) {
+					QJsonArray items;
+					if (List* list = FindList(id))
+						for (const auto& item : list->vec)
+							items.append(qint64(item.value.ToInt()));
+					return items;
+				};
+				scene["default_list"] = listJson(global::render_list_default);
+				scene["negative_list"] = listJson(global::render_depth_list_current.Value(e_depth_list_NEGATIVE).ToInt());
+				scene["positive_list"] = listJson(global::render_depth_list_current.Value(e_depth_list_POSITIVE).ToInt());
+				QJsonArray lightData;
+				for (IntType i = 0; i < app->env_light_data.Size() && i < app->env_light_amount * 8; i++)
+					lightData.append(app->env_light_data.RealValue(i));
+				scene["light_data"] = lightData;
+				QJsonArray timelines;
+				if (List* list = FindList(app->project_timeline_list))
+					for (const auto& entry : list->vec)
+						if (auto* tl = ObjTypeOpt(obj_timeline, entry.value.ToInt()))
+						{
+							QJsonObject item;
+							item["id"] = qint64(tl->id);
+							item["name"] = tl->display_name.ToStr().QStr();
+							item["visible"] = bool(tl->render_visible);
+							QJsonArray matrix;
+							for (IntType i = 0; i < 16; i++) matrix.append(tl->matrix_render.Real(i));
+							item["matrix"] = matrix;
+							timelines.append(item);
+						}
+				scene["timelines"] = timelines;
+				sceneInputs.append(scene);
+			}
 			if (renderer == e_renderer_REALISTIC)
 				maxSteps = std::clamp<IntType>(app->project_render_samples.ToInt(), 1, 256);
 			if (renderer == e_renderer_REALISTIC || renderer == e_renderer_STANDARD)
@@ -3535,12 +3580,21 @@ namespace CppProject
 			meta["framebuffer_storage"] = storage;
 			meta["point_shadow_passes"] = qint64(passProfile.pointShadowPasses);
 			meta["point_multiview_passes"] = qint64(passProfile.pointMultiviewPasses);
+			if (profileScene)
+				meta["scene_inputs"] = sceneInputs;
 			if (renderer != e_renderer_QUICK)
 			{
 				QJsonObject passes;
 				for (std::size_t i = 0; i < RenderPassProfile::Count; i++)
 					passes[RenderPassProfile::names[i]] = passProfile.Milliseconds(RenderPassProfile::Stage(i));
 				meta["render_pass_ms"] = passes;
+				QJsonObject draws;
+				for (std::size_t i = 0; i < RenderPassProfile::Count; i++)
+				{
+					const auto& stat = passProfile.Draws(RenderPassProfile::Stage(i));
+					draws[RenderPassProfile::names[i]] = QJsonObject{{"calls",qint64(stat.calls)},{"triangles",qint64(stat.triangles)},{"world_passes",qint64(stat.worldPasses)}};
+				}
+				meta["render_pass_draws"] = draws;
 			}
 		}
 

@@ -256,11 +256,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
-              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
-              --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
-              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 1 --objects 32 --lights 4 --renderers standard --diagnostics-dir "$RUNNER_TEMP/static-batch-diagnostic"
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
@@ -424,6 +421,13 @@ jobs:
             ${{ runner.temp }}/point-shadow/*/*.log
           if-no-files-found: warn
 
+
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.render_bench
+        with:
+          name: static-batch-diagnostic
+          path: ${{ runner.temp }}/static-batch-diagnostic/*
+          if-no-files-found: warn
 
       - name: report diagnostics
         if: failure()

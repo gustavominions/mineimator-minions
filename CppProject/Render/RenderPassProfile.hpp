@@ -65,6 +65,12 @@ namespace CppProject
 
 		const StorageStats& Storage(std::size_t stage) const { return storage[stage]; }
 
+		struct DrawStats
+		{
+			std::int64_t calls = 0, triangles = 0, worldPasses = 0;
+		};
+		const DrawStats& Draws(Stage stage) const { return draws[stage]; }
+
 		class StorageClock
 		{
 		public:
@@ -115,6 +121,20 @@ namespace CppProject
 			Clock(const Clock&) = delete;
 			Clock& operator=(const Clock&) = delete;
 
+			bool Enabled() const { return outer; }
+			void DrawBaseline(std::int64_t calls, std::int64_t triangles, std::int64_t worldPasses)
+			{
+				lastDraws = { calls, triangles, worldPasses };
+			}
+			void MarkDraws(Stage stage, std::int64_t calls, std::int64_t triangles, std::int64_t worldPasses)
+			{
+				auto& stats = profile->draws[stage];
+				stats.calls += calls - lastDraws.calls;
+				stats.triangles += triangles - lastDraws.triangles;
+				stats.worldPasses += worldPasses - lastDraws.worldPasses;
+				DrawBaseline(calls, triangles, worldPasses);
+			}
+
 			void Mark(Stage stage)
 			{
 				if (!outer)
@@ -128,6 +148,7 @@ namespace CppProject
 		private:
 			RenderPassProfile* profile;
 			bool outer = false;
+			DrawStats lastDraws;
 			std::chrono::steady_clock::time_point last;
 		};
 
@@ -142,6 +163,7 @@ namespace CppProject
 		RenderPassProfile* previous;
 		bool capturing = true;
 		std::array<std::int64_t, Count> elapsed{};
+		std::array<DrawStats, Count> draws{};
 		std::array<StorageStats, Count + 1> storage{};
 		StorageStats pendingStorage;
 		unsigned depth = 0;

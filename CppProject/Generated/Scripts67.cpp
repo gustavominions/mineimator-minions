@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/VertexBufferRenderer.hpp"
+#include "AppHandler.hpp"
 
 namespace CppProject
 {
@@ -849,6 +851,13 @@ namespace CppProject
 	void render_high(ScopeAny self)
 	{
 		RenderPassProfile::Clock passClock;
+		if (passClock.Enabled())
+			passClock.DrawBaseline(VB->renderCalls, VB->trianglesSubmitted, global::render_world_count);
+		auto mark = [&](RenderPassProfile::Stage stage) {
+			if (passClock.Enabled())
+				passClock.MarkDraws(stage, VB->renderCalls, VB->trianglesSubmitted, global::render_world_count);
+			passClock.Mark(stage);
+		};
 		global::render_alpha_hash = (global::render_alpha_hash_allowed && sVar(project_render_alpha_mode) > 0);
 		if (!global::render_use_samples && global::renderer_current == e_renderer_REALISTIC)
 		{
@@ -902,14 +911,14 @@ namespace CppProject
 			if (strength > IntType(0) && global::renderer_current == e_renderer_STANDARD)
 				camerablur = render_motion_blur_camera(self, owner, strength);
 		
-		passClock.Mark(RenderPassProfile::Setup);
+		mark(RenderPassProfile::Setup);
 		for (RealType s = samplestart; s < sampleend; s++)
 		{
 			global::render_sample_current = s;
 			random_set_seed((IntType)(global::render_sample_current));
 			render_high_update_jitter();
 			global::render_sun_combined = (is_cpp() && global::renderer_current == e_renderer_STANDARD && global::render_shadows && sInt(env_sunlight_color_final) != c_black && render_mask_blend_is_supported() && global::cam_far_prev <= global::cam_near + global::depth_far && !global::render_gbuffers_cache_enabled);
-			passClock.Mark(RenderPassProfile::Jitter);
+			mark(RenderPassProfile::Jitter);
 			if (global::render_sun_combined)
 			{
 				render_shadow_cache_update(ArrType::From({}), true);
@@ -917,20 +926,20 @@ namespace CppProject
 			}
 			if (global::_app->project_render_planar_mirrors > 0)
 				render_planar_mirrors_prepare(self);
-			passClock.Mark(RenderPassProfile::Prepasses);
+			mark(RenderPassProfile::Prepasses);
 			render_high_create_gbuffers(self);
-			passClock.Mark(RenderPassProfile::Gbuffers);
+			mark(RenderPassProfile::Gbuffers);
 			if (global::render_shadows)
 				render_high_shadows(self);
-			passClock.Mark(RenderPassProfile::Shadows);
+			mark(RenderPassProfile::Shadows);
 			if (global::render_indirect)
 				render_high_indirect();
 			VarType ssaosurf = null_;
 			if (global::render_ssao)
 				ssaosurf = render_high_ssao();
-			passClock.Mark(RenderPassProfile::IndirectSsao);
+			mark(RenderPassProfile::IndirectSsao);
 			finalsurf = render_high_lighting(ssaosurf);
-			passClock.Mark(RenderPassProfile::Lighting);
+			mark(RenderPassProfile::Lighting);
 			if (sVar(env_godray_show) > 0 && sVar(env_sunlight_strength) > IntType(0) && sInt(env_sunlight_color_final) != c_black)
 				render_high_godray(finalsurf);
 			if (global::render_reflections)
@@ -945,14 +954,14 @@ namespace CppProject
 			
 			render_volumetric_fog(self, finalsurf, global::render_surface_depth);
 			finalsurf = render_smoke_volumes(finalsurf);
-			passClock.Mark(RenderPassProfile::Atmosphere);
+			mark(RenderPassProfile::Atmosphere);
 			render_fx_refresh(true, true, true);
 			finalsurf = render_fx(finalsurf, true, true, true);
-			passClock.Mark(RenderPassProfile::Effects);
+			mark(RenderPassProfile::Effects);
 			if (hdrsamples)
 			{
 				render_high_samples_add(finalsurf);
-				passClock.Mark(RenderPassProfile::SampleOutput);
+				mark(RenderPassProfile::SampleOutput);
 				continue;
 			}
 			if (camerablur != null_)
@@ -1003,7 +1012,7 @@ namespace CppProject
 			}
 			if (global::render_use_samples)
 				render_high_samples_add(global::render_target);
-			passClock.Mark(RenderPassProfile::SampleOutput);
+			mark(RenderPassProfile::SampleOutput);
 		}
 		if (samplestate != null_)
 		{
@@ -1040,7 +1049,7 @@ namespace CppProject
 		if (global::render_use_samples)
 			global::render_samples_clear = false;
 		global::render_alpha_hash = false;
-		passClock.Mark(RenderPassProfile::ResolvePost);
+		mark(RenderPassProfile::ResolvePost);
 	}
 	
 }

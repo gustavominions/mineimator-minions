@@ -1539,11 +1539,16 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Particle spawner timeline save_id");
 			p["spawn_constant"] = MakeProp("boolean", "Continuously spawn particles");
-			p["spawn_amount"] = MakeProp("number", "Particles spawned per second/burst");
+			p["spawn_amount"] = MakeProp("number", "Particles per minute when continuous, or per burst");
 			p["spawn_region_use"] = MakeProp("boolean", "Use spawn region");
 			p["spawn_region_type"] = MakeProp("string", "Region type: sphere, cube, box, or path");
 			p["spawn_region_sphere_radius"] = MakeProp("number", "Sphere spawn radius");
 			p["spawn_region_cube_size"] = MakeProp("number", "Cube spawn size");
+			p["spawn_region_box_size"] = MakeArrayProp("number", "Box dimensions [x, y, z]", 3);
+			QJsonObject path = MakeProp("string", "Path timeline save_id (null clears the path)");
+			path["type"] = QJsonArray{"string", "null"};
+			p["spawn_region_path_save_id"] = path;
+			p["spawn_region_path_radius"] = MakeProp("number", "Path spawn radius");
 			p["destroy_at_time"] = MakeProp("boolean", "Destroy particles after time");
 			p["destroy_at_time_seconds"] = MakeProp("number", "Particle lifetime in seconds");
 			p["destroy_at_amount"] = MakeProp("boolean", "Limit max active particle count");
@@ -3007,18 +3012,101 @@ namespace CppProject
 		if (!tmp)
 			return MakeTextResult("Particle template not found.", true);
 
-		if (args.contains("spawn_constant")) tmp->pc_spawn_constant = BoolType(args["spawn_constant"].toBool());
-		if (args.contains("spawn_amount")) tmp->pc_spawn_amount = std::max(0.0, args["spawn_amount"].toDouble());
-		if (args.contains("spawn_region_use")) tmp->pc_spawn_region_use = BoolType(args["spawn_region_use"].toBool());
-		if (args.contains("spawn_region_type")) tmp->pc_spawn_region_type = StringType(args["spawn_region_type"].toString().toLower());
-		if (args.contains("spawn_region_sphere_radius")) tmp->pc_spawn_region_sphere_radius = std::max(0.0, args["spawn_region_sphere_radius"].toDouble());
-		if (args.contains("spawn_region_cube_size")) tmp->pc_spawn_region_cube_size = std::max(0.0, args["spawn_region_cube_size"].toDouble());
-		if (args.contains("destroy_at_time")) tmp->pc_destroy_at_time = BoolType(args["destroy_at_time"].toBool());
-		if (args.contains("destroy_at_time_seconds")) tmp->pc_destroy_at_time_seconds = std::max(0.0, args["destroy_at_time_seconds"].toDouble());
-		if (args.contains("destroy_at_amount")) tmp->pc_destroy_at_amount = BoolType(args["destroy_at_amount"].toBool());
-		if (args.contains("destroy_at_amount_val")) tmp->pc_destroy_at_amount_val = std::max(1.0, args["destroy_at_amount_val"].toDouble());
+		for (const QString& key : {QString("spawn_constant"), QString("spawn_region_use"),
+			QString("destroy_at_time"), QString("destroy_at_amount")})
+			if (args.contains(key) && !args[key].isBool())
+				return MakeTextResult(key + " must be a boolean.", true);
+		for (const QString& key : {QString("spawn_amount"), QString("spawn_region_sphere_radius"),
+			QString("spawn_region_cube_size"), QString("spawn_region_path_radius"),
+			QString("destroy_at_time_seconds"), QString("destroy_at_amount_val")})
+			if (args.contains(key) && (!args[key].isDouble() || !std::isfinite(args[key].toDouble())))
+				return MakeTextResult(key + " must be a number.", true);
 
-		global::_app->project_changed = true;
+		QString region = args["spawn_region_type"].toString().toLower();
+		if (args.contains("spawn_region_type") && (!args["spawn_region_type"].isString() ||
+			(region != "sphere" && region != "cube" && region != "box" && region != "path")))
+			return MakeTextResult("spawn_region_type must be sphere, cube, box or path.", true);
+		std::array<RealType, 3> box{};
+		if (args.contains("spawn_region_box_size"))
+		{
+			const QJsonArray values = args["spawn_region_box_size"].toArray();
+			if (!args["spawn_region_box_size"].isArray() || values.size() != 3)
+				return MakeTextResult("spawn_region_box_size must contain three numbers [x, y, z].", true);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				if (!values[axis].isDouble() || !std::isfinite(values[axis].toDouble()))
+					return MakeTextResult("spawn_region_box_size must contain three numbers [x, y, z].", true);
+				box[axis] = std::max(0.0, values[axis].toDouble());
+			}
+		}
+		IntType path = null_;
+		if (args.contains("spawn_region_path_save_id") && !args["spawn_region_path_save_id"].isNull())
+		{
+			if (!args["spawn_region_path_save_id"].isString())
+				return MakeTextResult("spawn_region_path_save_id must be a path save_id or null.", true);
+			const QString sid = args["spawn_region_path_save_id"].toString().trimmed();
+			const VarType found = save_id_find(StringType(sid));
+			obj_timeline* target = found != null_ ? ObjTypeOpt(obj_timeline, found.ToInt()) : nullptr;
+			if (!target || target->type != e_tl_type_PATH)
+				return MakeTextResult("Path timeline not found: " + sid, true);
+			path = target->id;
+		}
+
+		bool changed = false;
+		auto setBool = [&](const QString& key, VarType& field)
+		{
+			if (args.contains(key) && bool(field) != args[key].toBool())
+			{
+				field = BoolType(args[key].toBool());
+				changed = true;
+			}
+		};
+		auto setNumber = [&](const QString& key, VarType& field, RealType minimum = 0.0)
+		{
+			if (args.contains(key))
+			{
+				const RealType value = std::max(minimum, args[key].toDouble());
+				if (field.ToReal() != value)
+				{
+					field = value;
+					changed = true;
+				}
+			}
+		};
+
+		setBool("spawn_constant", tmp->pc_spawn_constant);
+		setNumber("spawn_amount", tmp->pc_spawn_amount);
+		setBool("spawn_region_use", tmp->pc_spawn_region_use);
+		if (args.contains("spawn_region_type") && tmp->pc_spawn_region_type.ToStr().QStr() != region)
+		{
+			tmp->pc_spawn_region_type = StringType(region);
+			changed = true;
+		}
+		setNumber("spawn_region_sphere_radius", tmp->pc_spawn_region_sphere_radius);
+		setNumber("spawn_region_cube_size", tmp->pc_spawn_region_cube_size);
+		if (args.contains("spawn_region_box_size"))
+			for (int axis = 0; axis < 3; axis++)
+				if (tmp->pc_spawn_region_box_size.Value(axis).ToReal() != box[axis])
+				{
+					tmp->pc_spawn_region_box_size[axis] = box[axis];
+					changed = true;
+				}
+		if (args.contains("spawn_region_path_save_id") && tmp->pc_spawn_region_path != path)
+		{
+			tmp->pc_spawn_region_path = path;
+			changed = true;
+		}
+		setNumber("spawn_region_path_radius", tmp->pc_spawn_region_path_radius);
+		setBool("destroy_at_time", tmp->pc_destroy_at_time);
+		setNumber("destroy_at_time_seconds", tmp->pc_destroy_at_time_seconds);
+		setBool("destroy_at_amount", tmp->pc_destroy_at_amount);
+		setNumber("destroy_at_amount_val", tmp->pc_destroy_at_amount_val, 1.0);
+
+		if (changed)
+		{
+			global::_app->project_changed = true;
+			view_changed();
+		}
 		QJsonObject out;
 		out["save_id"] = tl->save_id.ToStr().QStr();
 		out["spawn_constant"] = bool(tmp->pc_spawn_constant);
@@ -3027,6 +3115,16 @@ namespace CppProject
 		out["spawn_region_type"] = tmp->pc_spawn_region_type.ToStr().QStr();
 		out["spawn_region_sphere_radius"] = tmp->pc_spawn_region_sphere_radius.ToReal();
 		out["spawn_region_cube_size"] = tmp->pc_spawn_region_cube_size.ToReal();
+		out["spawn_region_box_size"] = QJsonArray{
+			tmp->pc_spawn_region_box_size.Value(X_).ToReal(),
+			tmp->pc_spawn_region_box_size.Value(Y_).ToReal(),
+			tmp->pc_spawn_region_box_size.Value(Z_).ToReal()};
+		out["spawn_region_path_save_id"] = QJsonValue(QJsonValue::Null);
+		if (tmp->pc_spawn_region_path != null_)
+			if (obj_timeline* target = ObjTypeOpt(obj_timeline, tmp->pc_spawn_region_path.ToInt()))
+				if (target->type == e_tl_type_PATH)
+					out["spawn_region_path_save_id"] = target->save_id.ToStr().QStr();
+		out["spawn_region_path_radius"] = tmp->pc_spawn_region_path_radius.ToReal();
 		out["destroy_at_time"] = bool(tmp->pc_destroy_at_time);
 		out["destroy_at_time_seconds"] = tmp->pc_destroy_at_time_seconds.ToReal();
 		out["destroy_at_amount"] = bool(tmp->pc_destroy_at_amount);

@@ -1,12 +1,12 @@
 set -euo pipefail
 
-root="$RUNNER_TEMP/world-preview-benchmark"
+root="$RUNNER_TEMP/world-preview-cache-regression"
 mkdir -p "$root"
 stage="$GITHUB_WORKSPACE"
 baseline="$stage/baseline-source"
 candidate="$stage/candidate-source"
-test "$(git -C "$baseline" rev-parse HEAD)" = fb798dd3a503f7dae221bbbe22ee9c0de2dd2417
-test "$(git -C "$candidate" rev-parse HEAD)" = 2edaca5b2178fc1671491bd9030fdb517a6cc75d
+test "$(git -C "$baseline" rev-parse HEAD)" = 2637420d30c8bc5c809e583231a0f3ffeddba776
+test "$(git -C "$candidate" rev-parse HEAD)" = 2637420d30c8bc5c809e583231a0f3ffeddba776
 for which in baseline candidate; do
   src="$stage/$which-source"
   git -C "$src" ls-tree -r HEAD -- Setup.sh Assets CppProject/External > "$root/$which-assets.txt"
@@ -34,21 +34,29 @@ for old,new in hunks:
     source=source.replace(old,new)
 p.write_text(source)
 PY
-  python3 - "$src/CppProject/World/World.hpp" "$src/CppProject/Generated/Scripts50.cpp" <<'PY'
+  python3 - "$src/CppProject/Generated/Scripts50.cpp" <<'PY'
 import sys
 from pathlib import Path
 p=Path(sys.argv[1])
-s=p.read_text()
-old='struct VertexData\n\t\t{\n\t\t\tuint16_t blockData;'
-assert s.count(old)==1
-p.write_text(s.replace(old,old.replace('uint16_t','uint32_t')))
-p=Path(sys.argv[2])
 s=p.read_text()
 old='sBool(pack_cache_loaded) = file_exists_lib(cachefile) && res_load_pack_cache(Scope<obj_resource>(self), cachefile);'
 assert s.count(old)==1
 s=s.replace('#include "Scripts.hpp"','#include "Scripts.hpp"\n#include <cstdio>\n#include <QFileInfo>',1)
 p.write_text(s.replace(old,old+'\n\t\t\t\t\t\tstd::fprintf(stderr, "WORLD_BENCH_CACHE_PATH %d %s\\n", int(sBool(pack_cache_loaded)), qPrintable(QFileInfo(cachefile.QStr()).absoluteFilePath()));'))
 PY
+  if [ "$which" = candidate ]; then
+    python3 - "$src/CppProject/Generated/Scripts76.cpp" "$stage/tests/world_preview_cached_filter_candidate.cpp" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+start='\tRealType res_load_pack_block_preview_buffers(ScopeAny self)\n'
+end='\tvoid res_load_pack_block_sheet(ScopeAny self, StringType type, StringType suffix)\n'
+assert s.count(start)==1 and s.count(end)==1
+a=s.index(start);b=s.index(end,a)
+p.write_text(s[:a]+Path(sys.argv[2]).read_text().rstrip()+'\n\t\n'+s[b:])
+PY
+  fi
   (cd "$src" && sh Setup.sh Sources)
   cmake -S "$src/CppProject" -B "$src/build-editor" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDEV_DIR="$DEV_DIR" \
@@ -56,7 +64,7 @@ PY
   cmake --build "$src/build-editor" --parallel "$JOBS"
 done
 run_editor() {
-  local which="$1" out="$2" fixture="$3" expected="$4" warm="$5"
+  local which="$1" out="$2" fixture="$3" expected="$4"
   local src="$stage/$which-source" state="$root/startup-$which"
   mkdir -p "$out" "$state"/{home,cache,config,data,runtime}
   chmod 700 "$state/runtime"
@@ -66,7 +74,6 @@ run_editor() {
     export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
     export MINEIMATOR_WORLD_BENCHMARK_FIXTURE="$fixture"
     export MINEIMATOR_WORLD_BENCHMARK_CHUNKS="$expected"
-    export MINEIMATOR_WORLD_BENCHMARK_PREWARM="$warm"
     unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_LIFECYCLE_FIXTURE MINEIMATOR_POINT_SHADOW_MULTIVIEW
     cd "$src/build-editor"
     timeout -k 10s 240s xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
@@ -74,31 +81,24 @@ run_editor() {
   ) || { tail -160 "$out/editor.log"; return 1; }
   grep '^WORLD_BENCH_CACHE_PATH ' "$out/editor.log"
 }
-for width in 4 8; do
-  fixture="$root/world-$width"
-  python3 "$stage/tests/world_preview_benchmark_fixture.py" "$fixture" --width "$width" --compression zlib | tee "$root/fixture-$width.json"
-done
+fixture="$root/world-4"
+python3 "$stage/tests/world_preview_benchmark_fixture.py" "$fixture" --width 4 --compression zlib | tee "$root/fixture-4.json"
 for which in baseline candidate; do
-  out="$root/prewarm-$which"
-  run_editor "$which" "$out" "$root/world-4/region/r.0.0.mca" 16 1
-  grep '^WORLD_BENCH_WARMUP 0$' "$out/editor.log"
-  grep '^WORLD_BENCH_CACHE_PATH 0 ' "$out/editor.log" > "$out/cache-path.txt"
-  test "$(wc -l < "$out/cache-path.txt")" = 1
-  cache_path="$(cut -d' ' -f3- "$out/cache-path.txt")"
-  test -s "$cache_path"
-  sha256sum "$cache_path" | tee "$out/cache-sha.txt"
-done
-for width in 4 8; do
-  fixture="$root/world-$width"
-  for round in baseline-1 candidate-1 candidate-2 baseline-2; do
-    which="${round%-*}"
-    out="$root/$width-$round"
-    run_editor "$which" "$out" "$fixture/region/r.0.0.mca" "$((width*width))" 0
-    grep '^WORLD_BENCH_CACHE_PATH 1 ' "$out/editor.log" > "$out/cache-path.txt"
+  for condition in cold warm; do
+    out="$root/$which-$condition"
+    run_editor "$which" "$out" "$fixture/region/r.0.0.mca" 16
+    hit=0
+    if [ "$condition" = warm ]; then hit=1; fi
+    grep "^WORLD_BENCH_CACHE_PATH $hit " "$out/editor.log" > "$out/cache-path.txt"
     test "$(wc -l < "$out/cache-path.txt")" = 1
-    test "$(cut -d' ' -f3- "$out/cache-path.txt")" = "$(cut -d' ' -f3- "$root/prewarm-$which/cache-path.txt")"
+    cache_path="$(cut -d' ' -f3- "$out/cache-path.txt")"
+    test -s "$cache_path"
+    sha256sum "$cache_path" | tee "$out/cache-sha.txt"
+    if [ "$condition" = warm ]; then
+      test "$cache_path" = "$(cut -d' ' -f3- "$root/$which-cold/cache-path.txt")"
+    fi
     grep '^WORLD_BENCH ' "$out/editor.log" | tee "$out/samples.jsonl"
-    test "$(wc -l < "$out/samples.jsonl")" = 3
+    test "$(wc -l < "$out/samples.jsonl")" = 1
   done
 done
 python3 "$stage/tests/world_preview_benchmark_report.py" "$root" | tee "$root/report.json"

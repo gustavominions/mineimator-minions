@@ -103,27 +103,27 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: fb798dd3a503f7dae221bbbe22ee9c0de2dd2417
+          ref: 2637420d30c8bc5c809e583231a0f3ffeddba776
           path: baseline-source
           persist-credentials: false
 
       - uses: actions/checkout@v4
         with:
-          ref: 2edaca5b2178fc1671491bd9030fdb517a6cc75d
+          ref: 2637420d30c8bc5c809e583231a0f3ffeddba776
           path: candidate-source
           persist-credentials: false
 
-      - name: compare world preview cpu pipeline
+      - name: compare cold and cached world preview
         run: bash tests/world_preview_benchmark_runner.sh
 
-      - name: save world preview benchmark results
+      - name: save cache color regression
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: world-preview-benchmark
+          name: world-preview-cache-regression
           path: |
-            ${{ runner.temp }}/world-preview-benchmark/*.json
-            ${{ runner.temp }}/world-preview-benchmark/*.txt
-            ${{ runner.temp }}/world-preview-benchmark/*/samples.jsonl
-            ${{ runner.temp }}/world-preview-benchmark/*/*.log
+            ${{ runner.temp }}/world-preview-cache-regression/*.json
+            ${{ runner.temp }}/world-preview-cache-regression/*.txt
+            ${{ runner.temp }}/world-preview-cache-regression/*/samples.jsonl
+            ${{ runner.temp }}/world-preview-cache-regression/*/*.log
           if-no-files-found: warn

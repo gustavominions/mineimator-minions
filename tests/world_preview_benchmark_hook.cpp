@@ -129,7 +129,15 @@ namespace CppProject
 	            chunks.append(QJsonObject{{"x", qint64(chunk->x)}, {"z", qint64(chunk->z)},
 	                {"opaque", digest(chunk->meshes[Region::DEFAULT])},
 	                {"transparent", digest(chunk->meshes[Region::TRANSPARENT])}});
-	    return QJsonObject{{"plains", int(plains)}, {"atlas_colors", BlockStyle::previewColors.size()}, {"styles", styles}, {"chunks", chunks}};
+	    QCryptographicHash atlasHash(QCryptographicHash::Sha256);
+	    for (int y = 0; y < PREVIEW_TEXTURE_SIZE; y++)
+	        for (int x = 0; x < PREVIEW_TEXTURE_SIZE; x++)
+	        {
+	            const uint32_t rgba = BlockStyle::previewImage.pixelColor(x, y).rgba();
+	            const char bytes[4] = {char(rgba >> 24), char(rgba >> 16), char(rgba >> 8), char(rgba)};
+	            atlasHash.addData(bytes, 4);
+	        }
+	    return QJsonObject{{"plains", int(plains)}, {"atlas_colors", BlockStyle::previewColors.size()}, {"atlas_sha256", QString::fromLatin1(atlasHash.result().toHex())}, {"styles", styles}, {"chunks", chunks}};
 	}
 
 	void RunWorldLifecycleTest()
@@ -156,16 +164,8 @@ namespace CppProject
 		if (!mcRes || !mcRes->ready)
 			return;
 		done = true;
-		if (qEnvironmentVariableIntValue("MINEIMATOR_WORLD_BENCHMARK_PREWARM") == 1)
-		{
-			std::fprintf(stderr, "WORLD_BENCH_WARMUP %d\n", int(mcRes->pack_cache_loaded));
-			qApp->exit(0);
-			return;
-		}
 		try
 		{
-			if (!mcRes->pack_cache_loaded)
-				throw QString("benchmark expected warmed pack cache");
 			if (Region::loader->IsActive() || Region::loader->HasPause() || !World::regions.isEmpty() ||
 			    global::_app->setting_world_filter_enabled || expected <= 0 || !QFileInfo(path).isFile())
 				throw QString("world benchmark requires an idle unfiltered editor and fixture");
@@ -180,7 +180,7 @@ namespace CppProject
 			const QString fixtureHash = QString::fromLatin1(QCryptographicHash::hash(input, QCryptographicHash::Sha256).toHex());
 			warm.close();
 			input.clear();
-			const int repeats = 3;
+			const int repeats = 1;
 			QJsonObject referenceOpaque, referenceTransparent;
 			for (int sample = -1; sample < repeats; ++sample)
 			{
@@ -225,7 +225,7 @@ namespace CppProject
 				{
 					if (referenceOpaque != opaque || referenceTransparent != transparent)
 						throw QString("world benchmark mesh digest changed");
-					const QJsonObject result{{"sample", sample}, {"pack_cache_loaded", true}, {"chunks", expected}, {"fixture_sha256", fixtureHash},
+					const QJsonObject result{{"sample", sample}, {"pack_cache_loaded", bool(mcRes->pack_cache_loaded)}, {"chunks", expected}, {"fixture_sha256", fixtureHash},
 						{"omp_max_threads", omp_get_max_threads()},
 						{"file_and_records_ms", elapsed(marks[0], marks[1])},
 						{"decode_parse_ms", elapsed(marks[1], marks[2])},

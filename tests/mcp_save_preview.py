@@ -32,7 +32,7 @@ def call(name, /, *, error=False, raw=False, **args):
     return json.loads(result["content"][0]["text"])
 
 
-def call_batch(*calls):
+def call_batch(*calls, raw=False):
     global rid
     requests = []
     for name, args in calls:
@@ -51,7 +51,7 @@ def call_batch(*calls):
         assert "error" not in reply, reply
         result = reply["result"]
         assert not result.get("isError", False), (request, result)
-        results.append(json.loads(result["content"][0]["text"]))
+        results.append(result if raw else json.loads(result["content"][0]["text"]))
     return results
 
 
@@ -149,3 +149,75 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
          width=96, height=64, save_path=str(root), error=True)
     assert_restored()
     print("save and preview regression checks passed")
+
+with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
+    call("project_action", action="new", name="animated light", folder=tmp)
+    cam = call("create_object", type="camera", name="light camera")["save_id"]
+    cube = call("create_object", type="cube", name="lit cube",
+                values={"SCA_X": 4, "SCA_Y": 4, "SCA_Z": 4})["save_id"]
+    parent = call("create_object", type="folder", name="light folder")["save_id"]
+    call("camera_look_at", save_id=cam, pos=[0, -220, 130], target=[0, 0, 0])
+    call("set_environment", sunlight_strength=0, sunlight_color="#000000",
+         ambient_color="#202020", sky_time=90, sky_clouds_show=False, ground_show=False)
+    light = call("create_object", type="point_light", name="moving light", parent_save_id=parent, values={
+        "POS_X": -60, "POS_Y": -50, "POS_Z": 70,
+        "LIGHT_RANGE": 180, "LIGHT_STRENGTH": 2, "LIGHT_COLOR": "#FFFFFF",
+    })["save_id"]
+    call_batch(
+        ("add_keyframe", {"save_id": light, "frame": 0, "values": {"POS_X": -60, "TRANSITION": "linear"}}),
+        ("add_keyframe", {"save_id": light, "frame": 10, "values": {"POS_X": 60}}),
+        ("set_playback", {"marker": 5, "playing": False}),
+    )
+
+    def check_light(state, x):
+        assert state["parent_save_id"] == parent, state
+        assert len(state["world_pos"]) == 3
+        assert all(abs(a-b) < 1e-6 for a,b in zip(state["world_pos"], (x, -50, 70))), state
+        assert abs((state["values"].get("POS_X", 0) if x == 0 else state["values"]["POS_X"]) - x) < 1e-6, state
+
+    def render_args(frame):
+        return {"camera_save_id": cam, "renderer": "quick", "frame": frame,
+                "width": 160, "height": 96}
+
+    def image(response, frame):
+        meta = json.loads(response["content"][0]["text"])
+        assert meta["frame"] == frame, meta
+        assert response["content"][1]["mimeType"] == "image/png"
+        data = base64.b64decode(response["content"][1]["data"], validate=True)
+        assert data.startswith(bytes.fromhex("89504e470d0a1a0a"))
+        assert struct.unpack(">II", data[16:24]) == (160, 96)
+        return data
+
+    app = call("get_app_state")
+    baseline = call("get_timeline", save_id=light)
+    cube_state = call("get_timeline", save_id=cube)
+    parent_state = call("get_timeline", save_id=parent)
+    assert app["timeline_marker"] == 5
+    check_light(baseline, 0)
+    frames = (0, 10, 0)
+    calls = [("render_camera_frame", render_args(frame)) for frame in frames]
+    responses = call_batch(*calls, raw=True)
+    images = [image(response, frame) for response, frame in zip(responses, frames)]
+    assert call("get_app_state") == app
+    restored = call("get_timeline", save_id=light)
+    check_light(restored, 0)
+    assert restored["world_pos"] == baseline["world_pos"] and restored["values"] == baseline["values"], restored
+    assert call("get_timeline", save_id=cube) == cube_state
+    assert call("get_timeline", save_id=parent) == parent_state
+    assert images[0] == images[2], "repeated frame differs"
+    assert images[0] != images[1], "animated light is not visible in quick preview"
+
+    for frame, x, expected in zip((0, 10), (-60, 60), images[:2]):
+        pose, response, static = call_batch(
+            ("set_playback", {"marker": frame}),
+            ("get_timeline", {"save_id": light}),
+            ("render_camera_frame", render_args(frame)),
+            ("get_timeline", {"save_id": cube}),
+            raw=True,
+        )[1:]
+        check_light(json.loads(pose["content"][0]["text"]), x)
+        assert image(response, frame) == expected, "explicit frame depends on original marker"
+        assert json.loads(static["content"][0]["text"]) == cube_state
+    call("set_playback", marker=5)
+    check_light(call("get_timeline", save_id=light), 0)
+    print("animated light explicit frame regression passed")

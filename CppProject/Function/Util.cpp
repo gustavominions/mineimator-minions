@@ -228,7 +228,8 @@ namespace CppProject
 #if RELEASE_MODE
 #if OS_WINDOWS
 #if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
-		if (qEnvironmentVariableIntValue("MINEIMATOR_WORLD_ATLAS_TEST") == 1)
+		if (qEnvironmentVariableIntValue("MINEIMATOR_WORLD_ATLAS_TEST") == 1 ||
+			qEnvironmentVariableIntValue("MINEIMATOR_WORLD_LIFECYCLE_ISOLATED") == 1)
 		{
 			const QFileInfo info(qEnvironmentVariable("MINEIMATOR_TEST_DATA_ROOT"));
 			const QFileInfo fixture(qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE"));
@@ -242,7 +243,7 @@ namespace CppProject
 				rootPath.isEmpty() || runnerPath.isEmpty() || fixturePath.isEmpty() ||
 				!rootPath.startsWith(runnerPath + "/", Qt::CaseInsensitive) ||
 				!fixturePath.startsWith(rootPath + "/", Qt::CaseInsensitive))
-				qFatal("invalid disposable atlas test data root");
+				qFatal("invalid disposable world test data root");
 			return rootPath + "/";
 		}
 #endif

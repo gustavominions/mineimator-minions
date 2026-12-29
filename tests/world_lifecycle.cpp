@@ -193,6 +193,22 @@ namespace CppProject
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
 	}
 
+	static void CheckPlayerOrder(const QString& root)
+	{
+		SaveInfo info;
+		if (!World::ReadSave(QDir(root).filePath("player-order"), info) || !info.hasPlayer ||
+			info.playerDim != "overworld" || info.playerPos.x != 25 || info.playerPos.y != 71.5 ||
+			info.playerPos.z != 5 || info.playerRot.x != 10 || info.playerRot.y != 150)
+			throw QString("multiplayer preview did not choose newest player");
+		if (!World::ReadSave(QDir(root).filePath("player-order"), info, false) || info.hasPlayer)
+			throw QString("player metadata loaded without request");
+		if (!World::ReadSave(QDir(root).filePath("player-embedded"), info) || !info.hasPlayer ||
+			info.playerDim != "the_nether" || info.playerPos.x != 3 || info.playerPos.y != 65.5 ||
+			info.playerPos.z != 5 || info.playerRot.x != -5 || info.playerRot.y != 90)
+			throw QString("embedded local player did not retain precedence");
+		std::fprintf(stderr, "newest multiplayer record and embedded player precedence verified\n");
+	}
+
 	void RunWorldLifecycleTest()
 	{
 		CheckPreviewAtlasCache();
@@ -217,8 +233,31 @@ namespace CppProject
 		};
 		if (!deadline.isValid())
 			deadline.start();
+		auto reportStartup = [&]()
+		{
+			const bool appReady = global::_app != nullptr;
+			const bool loaderReady = Region::loader != nullptr;
+			const bool previewReady = World::preview != nullptr;
+			const obj_resource* resource = global::mc_res == null_ ? nullptr :
+				ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			std::fprintf(stderr,
+				"world lifecycle startup: elapsed=%lld app=%d loader=%d preview=%d load_active=%d resource=%d ready=%d state=%s asset_stage=%s\n",
+				static_cast<long long>(deadline.elapsed()), int(appReady), int(loaderReady),
+				int(previewReady), int(appReady && load_active()), int(resource != nullptr),
+				int(resource && resource->ready > 0),
+				appReady ? qPrintable(global::_app->window_state.QStr()) : "-",
+				qPrintable(StringType(global::load_assets_stage).QStr()));
+			std::fflush(stderr);
+		};
+		static qint64 nextStartupReport = 0;
+		if (phase == 0 && deadline.elapsed() >= nextStartupReport)
+		{
+			reportStartup();
+			nextStartupReport = deadline.elapsed() + 5000;
+		}
 		if (deadline.elapsed() > 90000)
 		{
+			reportStartup();
 			if (global::_app && Region::loader)
 				std::fprintf(stderr, "state=%s active=%d pending=%d regions=%d path=%s\n",
 					qPrintable(global::_app->window_state.QStr()), int(Region::loader->IsActive()),
@@ -264,6 +303,7 @@ namespace CppProject
 					if (global::_app->window_state != "")
 						return;
 					CheckPreviewVertexReuse();
+					CheckPlayerOrder(root);
 					popup_close(scope);
 					project_reset(scope);
 					const QString folder = QDir(root).filePath("project");

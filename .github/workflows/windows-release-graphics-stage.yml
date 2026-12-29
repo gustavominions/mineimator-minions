@@ -208,14 +208,31 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          $fixture = "$env:RUNNER_TEMP\world-lifecycle"
+          $root = "$env:RUNNER_TEMP\world-lifecycle-isolated"
+          if (Test-Path -LiteralPath $root) { throw "isolated lifecycle root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed lifecycle editor missing" }
+          $fixture = Join-Path $root "fixture"
           python tests/world_lifecycle_fixture.py $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
           $env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE = $fixture
-          $stdout = "$env:RUNNER_TEMP\world-lifecycle-out.log"
-          $stderr = "$env:RUNNER_TEMP\world-lifecycle-error.log"
-          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory (Split-Path -Parent $app) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          $env:MINEIMATOR_WORLD_LIFECYCLE_ISOLATED = "1"
+          $env:MINEIMATOR_TEST_DATA_ROOT = $root
+          $stdout = Join-Path $root "world-lifecycle-out.log"
+          $stderr = Join-Path $root "world-lifecycle-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
@@ -223,14 +240,21 @@ jobs:
             }
             if ($proc.ExitCode -ne 0) { throw "native world lifecycle failed" }
             $log = Get-Content -Raw $stderr
-            if ($log -notmatch 'preview packed vertex keys and expanded triangles verified' -or $log -notmatch 'world lifecycle checks passed') {
+            if ($log -notmatch 'preview packed vertex keys and expanded triangles verified' -or
+                $log -notmatch 'uniform stone and neighboring air light verified' -or
+                $log -notmatch 'uniform and packed lava preview emission verified' -or
+                $log -notmatch 'newest multiplayer record and embedded player precedence verified' -or
+                $log -notmatch 'world lifecycle checks passed') {
               throw "missing world lifecycle evidence"
             }
           }
           finally {
             Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE -ErrorAction SilentlyContinue
-            Get-Content $stdout -Tail 60 -ErrorAction SilentlyContinue
-            Get-Content $stderr -Tail 60 -ErrorAction SilentlyContinue
+            Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_ISOLATED -ErrorAction SilentlyContinue
+            Remove-Item Env:MINEIMATOR_TEST_DATA_ROOT -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
       - name: verify native atlas cold and cache hit

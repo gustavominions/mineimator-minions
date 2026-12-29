@@ -30,6 +30,8 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QMap>
 #include <QScopedValueRollback>
 #include <QUuid>
 
@@ -761,6 +763,46 @@ namespace CppProject
 			return false;
 		}
 
+		constexpr std::array<IntType, 14> ClipChannels = {
+			e_value_POS_X, e_value_POS_Y, e_value_POS_Z, e_value_ROT_X, e_value_ROT_Y, e_value_ROT_Z,
+			e_value_SCA_X, e_value_SCA_Y, e_value_SCA_Z, e_value_TRANSITION,
+			e_value_EASE_IN_X, e_value_EASE_IN_Y, e_value_EASE_OUT_X, e_value_EASE_OUT_Y
+		};
+
+		QString ClipChannelName(IntType channel)
+		{
+			return DsList(global::value_name_list).Value(channel).ToStr().QStr();
+		}
+
+		bool ClipChannelValue(IntType channel, const QJsonValue& json, VarType& value)
+		{
+			if (channel == e_value_TRANSITION)
+			{
+				if (!json.isString() || ds_list_find_index(global::transition_list, StringType(json.toString())) < 0)
+					return false;
+			}
+			else if (!json.isDouble() || !std::isfinite(json.toDouble()) ||
+				((channel == e_value_EASE_IN_X || channel == e_value_EASE_OUT_X) &&
+				 (json.toDouble() < 0 || json.toDouble() > 1)))
+				return false;
+			return JsonToGmlVar(channel, json, value);
+		}
+
+		bool ClipTimelineSupported(const obj_timeline* tl)
+		{
+			return tl && tl->value_type.IntValue(e_value_type_TRANSFORM_POS) > 0 &&
+				tl->value_type.IntValue(e_value_type_TRANSFORM_ROT) > 0 &&
+				tl->value_type.IntValue(e_value_type_TRANSFORM_SCA) > 0;
+		}
+
+		bool ClipEditorIdle()
+		{
+			return global::frame_inline_target == null_ && global::_app->window_state == "" &&
+				global::_app->window_busy == "" && !global::_app->timeline_playing &&
+				!global::history_undo && !global::history_redo;
+		}
+
+
 		obj_keyframe* FindKeyframe(obj_timeline* tl, RealType frame)
 		{
 			if (List* kfs = FindList(tl->keyframe_list))
@@ -1369,6 +1411,21 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Source timeline save_id");
+			p["start_frame"] = MakeProp("integer", "First included source frame");
+			p["end_frame"] = MakeProp("integer", "Last included source frame");
+			p["output_path"] = MakeProp("string", "Absolute path to a new .miframes file");
+			tools.append(MakeToolDef("save_animation_clip", "Save local transform and easing keys from one timeline as a reusable native .miframes clip. Existing files are never replaced.", p, {"save_id","start_frame","end_frame","output_path"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Destination timeline save_id of the same type");
+			p["path"] = MakeProp("string", "Absolute path to a clip saved by save_animation_clip");
+			p["frame"] = MakeProp("integer", "Destination position of the first clip key");
+			tools.append(MakeToolDef("apply_animation_clip", "Insert reusable local transform/easing keys with native FPS remapping and one undo action. Existing destination key collisions are rejected; other channels use destination defaults.", p, {"save_id","path","frame"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Nonnegative frame position of keyframe to delete");
@@ -1739,6 +1796,8 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
+		if (name == "save_animation_clip") return ToolSaveAnimationClip(args);
+		if (name == "apply_animation_clip") return ToolApplyAnimationClip(args);
 		if (name == "set_keyframe_positions") return ToolSetKeyframePositions(args);
 		if (name == "set_keyframe_curve") return ToolSetKeyframeCurve(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
@@ -3031,6 +3090,185 @@ namespace CppProject
 		}
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
+
+	QJsonObject McpServer::ToolSaveAnimationClip(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle())
+			return MakeTextResult("Finish the current editor operation first.", true);
+		obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+		if (!ClipTimelineSupported(tl))
+			return MakeTextResult("Choose a timeline with position, rotation and scale channels.", true);
+		const double start = args["start_frame"].toDouble(-1), end = args["end_frame"].toDouble(-1);
+		if (!ValidKeyframeFrame(start) || !ValidKeyframeFrame(end) || start > end)
+			return MakeTextResult("Invalid clip frame range.", true);
+		const double tempo = global::_app->project_tempo.ToReal();
+		if (!std::isfinite(tempo) || tempo <= 0)
+			return MakeTextResult("Invalid project tempo.", true);
+		const QFileInfo info(args["output_path"].toString());
+		if (!info.isAbsolute() || info.suffix().compare("miframes", Qt::CaseInsensitive) != 0 ||
+			info.exists() || !info.absoluteDir().exists())
+			return MakeTextResult("Choose a new absolute .miframes path in an existing directory.", true);
+
+		QMap<double, QJsonObject> frames;
+		if (List* list = FindList(tl->keyframe_list))
+		{
+			for (const auto& entry : list->vec)
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (!key)
+					continue;
+				const double frame = key->position.ToReal();
+				if (frame < start || frame > end)
+					continue;
+				if (!ValidKeyframeFrame(frame) || frames.contains(frame) || frames.size() >= MaxKeyframeBatch)
+					return MakeTextResult("Clip contains unsupported or too many keyframes.", true);
+				QJsonObject values;
+				for (IntType channel : ClipChannels)
+				{
+					const VarType value = key->value.Value(channel);
+					const QJsonValue json = channel == e_value_TRANSITION ? QJsonValue(value.ToStr().QStr()) : QJsonValue(value.ToReal());
+					VarType checked;
+					if (!ClipChannelValue(channel, json, checked))
+						return MakeTextResult("Clip contains unsupported transform or easing values.", true);
+					values[ClipChannelName(channel)] = json;
+				}
+				frames.insert(frame, values);
+			}
+		}
+		if (frames.isEmpty())
+			return MakeTextResult("No keyframes in clip range.", true);
+		const double first = frames.firstKey();
+		QJsonArray keys;
+		for (auto it = frames.constBegin(); it != frames.constEnd(); ++it)
+			keys.append(QJsonObject{{"position", it.key() - first}, {"values", it.value()}});
+		const QJsonObject document{
+			{"format", int(project_format)}, {"is_model", false}, {"tempo", tempo},
+			{"length", frames.lastKey() - first}, {"keyframes", keys},
+			{"minions_clip", 1}, {"timeline_type", int(tl->type.ToInt())}
+		};
+		QTemporaryFile staged(info.absoluteDir().filePath(".clip-XXXXXX"));
+		const QByteArray bytes = QJsonDocument(document).toJson(QJsonDocument::Compact);
+		if (!staged.open() || staged.write(bytes) != bytes.size() || !staged.flush())
+			return MakeTextResult("Could not write clip.", true);
+		if (!staged.rename(info.absoluteFilePath()))
+			return MakeTextResult("Could not publish clip without replacing an existing file.", true);
+		staged.setAutoRemove(false);
+		return MakeJsonResult(QJsonObject{{"path", info.absoluteFilePath()}, {"keyframes", keys.size()},
+			{"length", frames.lastKey() - first}, {"tempo", tempo}});
+	}
+
+	QJsonObject McpServer::ToolApplyAnimationClip(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle())
+			return MakeTextResult("Finish the current editor operation first.", true);
+		obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+		if (!ClipTimelineSupported(tl) || tl->lock)
+			return MakeTextResult("Destination timeline lacks transform channels or is locked.", true);
+		RealType first;
+		if (!ReadFrame(args, first, true))
+			return MakeTextResult("frame must be a nonnegative integer.", true);
+		const QFileInfo path(args["path"].toString());
+		QFile file(path.absoluteFilePath());
+		if (!path.isAbsolute() || !path.isFile() || path.suffix().compare("miframes", Qt::CaseInsensitive) != 0 ||
+			!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 1024 * 1024)
+			return MakeTextResult("Choose a saved local .miframes clip.", true);
+		QJsonParseError parseError;
+		const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
+		const QJsonObject clip = document.object();
+		if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
+			clip["format"] != QJsonValue(int(project_format)) || clip["minions_clip"] != QJsonValue(1) ||
+			clip["is_model"] != QJsonValue(false) || clip["timeline_type"] != QJsonValue(int(tl->type.ToInt())))
+			return MakeTextResult("Apply a saved single-track clip to the same timeline type.", true);
+		const double sourceTempo = clip["tempo"].toDouble(-1), targetTempo = global::_app->project_tempo.ToReal();
+		const double length = clip["length"].toDouble(-1);
+		const QJsonArray keys = clip["keyframes"].toArray();
+		if (!std::isfinite(sourceTempo) || sourceTempo <= 0 || !std::isfinite(targetTempo) || targetTempo <= 0 ||
+			!ValidKeyframeFrame(length) || keys.isEmpty() || keys.size() > MaxKeyframeBatch)
+			return MakeTextResult("Invalid clip timing.", true);
+
+		ArrType positions, values, ids, roots, parts;
+		QJsonArray placed;
+		double previous = -1, previousTarget = -1;
+		for (const QJsonValue& item : keys)
+		{
+			const double offset = item.toObject()["position"].toDouble(-1);
+			const QJsonObject channels = item.toObject()["values"].toObject();
+			const double target = first + std::round(offset * targetTempo / sourceTempo);
+			if (!ValidKeyframeFrame(offset) || offset <= previous || (previous < 0 && offset != 0) ||
+				offset > length || !ValidKeyframeFrame(target) || target <= previousTarget ||
+				channels.size() != int(ClipChannels.size()) || FindKeyframe(tl, target))
+				return MakeTextResult("Clip frame collision or invalid timing.", true);
+			ArrType row;
+			for (IntType v = 0; v < e_value_amount; ++v)
+				row.Append(tl_value_get_save_id(v, tl->value_default.Value(v)));
+			for (IntType channel : ClipChannels)
+			{
+				VarType value;
+				if (!ClipChannelValue(channel, channels[ClipChannelName(channel)], value))
+					return MakeTextResult("Invalid clip channel value.", true);
+				row[channel] = tl_value_get_save_id(channel, value);
+			}
+			positions.Append(target - first);
+			values.Append(row);
+			ids.Append(tl->save_id);
+			roots.Append(tl->save_id);
+			parts.Append(StringType(""));
+			placed.append(target);
+			previous = offset;
+			previousTarget = target;
+		}
+		if (previous != length)
+			return MakeTextResult("Clip length does not match its final key.", true);
+
+		auto* app = global::_app;
+		const IntType oldAmount = app->copy_kf_amount;
+		const ArrType oldPositions = app->copy_kf_pos, oldValues = app->copy_kf_value,
+			oldIds = app->copy_kf_tl_save_id, oldRoots = app->copy_kf_tl_part_of_save_id,
+			oldParts = app->copy_kf_tl_model_part_name;
+		QVector<IntType> selectedTimelines, selectedKeys;
+		const IntType active = global::tl_edit.ToInt();
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+			if (ObjType(obj_timeline, id)->selected)
+				selectedTimelines.append(id);
+		for (IntType id : Object::GetAll(ID_obj_keyframe))
+			if (ObjType(obj_keyframe, id)->selected)
+				selectedKeys.append(id);
+		const auto restore = qScopeGuard([&] {
+			app->copy_kf_amount = oldAmount;
+			app->copy_kf_pos = oldPositions;
+			app->copy_kf_value = oldValues;
+			app->copy_kf_tl_save_id = oldIds;
+			app->copy_kf_tl_part_of_save_id = oldRoots;
+			app->copy_kf_tl_model_part_name = oldParts;
+			tl_deselect_all();
+			for (IntType id : selectedTimelines)
+				if (id != active && ObjTypeOpt(obj_timeline, id))
+					tl_select(ScopeAny(id));
+			if (selectedTimelines.contains(active) && ObjTypeOpt(obj_timeline, active))
+				tl_select(ScopeAny(active));
+			for (IntType id : selectedKeys)
+				if (ObjTypeOpt(obj_keyframe, id))
+					tl_keyframe_select(id);
+			app_update_tl_edit(ScopeAny(app->id));
+		});
+		tl_deselect_all();
+		tl_select(ScopeAny(tl->id));
+		app_update_tl_edit(ScopeAny(app->id));
+		app->copy_kf_amount = keys.size();
+		app->copy_kf_pos = positions;
+		app->copy_kf_value = values;
+		app->copy_kf_tl_save_id = ids;
+		app->copy_kf_tl_part_of_save_id = roots;
+		app->copy_kf_tl_model_part_name = parts;
+		QScopedValueRollback<BoolType> separate(global::history_separate, true);
+		action_tl_keyframes_paste(ScopeAny(app->id), first);
+		for (const QJsonValue& frame : placed)
+			if (!FindKeyframe(tl, frame.toDouble()))
+				return MakeTextResult("Native clip paste did not complete.", true);
+		return MakeJsonResult(QJsonObject{{"save_id", tl->save_id.ToStr().QStr()}, {"frames", placed},
+			{"undo_grouped", true}});
+	}
+
 
 	QJsonObject McpServer::ToolDeleteKeyframe(const QJsonObject& args)
 	{

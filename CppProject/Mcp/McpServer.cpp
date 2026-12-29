@@ -3656,16 +3656,16 @@ namespace CppProject
 			app->project_render_samples = sampleOverride;
 
 		mark("setup");
+		global::renderer_current = renderer;
+		global::render_hidden = false;
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
-		global::renderer_current = renderer;
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
 		global::render_effects = true;
 		global::render_background = !removeBg;
-		global::render_hidden = false;
 		global::render_watermark = false;
 		global::render_active = StringType("image");
 		global::render_samples = -IntType(1);

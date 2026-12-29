@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -590,6 +592,8 @@ namespace CppProject
 	{
 		if (!ds_map_valid(map))
 			return IntType(0);
+		const RealType warmth = value_get_real(DsMap(map).Value(StringType("grade_warmth")), 0.0).ToReal();
+		sReal(project_grade_warmth) = std::isfinite(warmth) ? clamp(warmth, -1.0, 1.0) : 0.0;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)
@@ -769,27 +773,30 @@ namespace CppProject
 		}
 	}
 	
-	IntType project_load_start(VarType fn)
+	IntType project_load_start(VarType fn, BoolType allowlayers, BoolType quiet)
 	{
 		IntType map = json_load({ fn });
 		if (!ds_map_valid(map))
 		{
 			log({ /*"Could not parse JSON file"*/ STR(3357), fn });
-			error(/*"error/file_corrupted"*/ STR(3158));
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
 			return null_;
 		}
 		if (!is_real(DsMap(map).Value(/*"format"*/ STR(143))))
 		{
 			log({ /*"Missing parameter \"format\""*/ STR(3358) });
-			error(/*"error/file_corrupted"*/ STR(3158));
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
 			ds_map_destroy(map);
 			return null_;
 		}
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
-		if (global::load_format > project_format)
+		if (global::load_format > project_format && !(allowlayers && global::load_format == IntType(AnimationLayerProjectFormat)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
-			error(/*"error/open_project_newer"*/ STR(3360));
+			if (!quiet)
+				error(/*"error/open_project_newer"*/ STR(3360));
 			ds_map_destroy(map);
 			return null_;
 		}
@@ -797,11 +804,19 @@ namespace CppProject
 			if (global::load_format < e_project_FORMAT_110_PRE_1)
 			{
 				log({ /*"Invalid format"*/ STR(3157), global::load_format });
-				error(/*"error/file_corrupted"*/ STR(3158));
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
 				ds_map_destroy(map);
 				return null_;
 			}
 		
+		if (global::load_format != IntType(AnimationLayerProjectFormat) && ds_map_exists(map, StringType("animation_layers")))
+		{
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
+			ds_map_destroy(map);
+			return null_;
+		}
 		log({ /*"load_format"*/ STR(1976), global::load_format });
 		return map;
 	}

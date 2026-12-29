@@ -230,9 +230,11 @@ namespace CppProject
 		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
 		{
 			const QString root = qEnvironmentVariable("RUNNER_TEMP");
-			if (!QDir::isAbsolutePath(root) || !QDir(root).exists(QStringLiteral("curve-workspace/cache")))
+			const QString fixture = qEnvironmentVariable("MINEIMATOR_CURVE_CARDS_QA") == QStringLiteral("value") ?
+				QStringLiteral("value-curve-workspace/cache") : QStringLiteral("curve-workspace/cache");
+			if (!QDir::isAbsolutePath(root) || !QDir(root).exists(fixture))
 				qFatal("missing disposable curve fixture cache");
-			return QDir(root).filePath(QStringLiteral("curve-workspace/cache/"));
+			return QDir(root).filePath(fixture + QStringLiteral("/"));
 		}
 		return QStandardPaths::standardLocations(QStandardPaths::AppDataLocation)[0] + "_tmp/";
 #else

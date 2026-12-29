@@ -1,12 +1,12 @@
 $ErrorActionPreference = "Stop"
-$root = Join-Path $env:RUNNER_TEMP "curve-workspace"
+$root = Join-Path $env:RUNNER_TEMP "value-curve-workspace"
 if (Test-Path $root) { throw "curve fixture directory already exists" }
 New-Item -ItemType Directory -Path "$root\cache", "$root\tmp" -Force | Out-Null
 cmake --install build-editor --config Release --prefix "$root\install"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $app = "$root\install\Mine-imator Minions.exe"
 if (!(Test-Path $app)) { throw "disposable editor missing" }
-$env:MINEIMATOR_CURVE_CARDS_QA = "1"
+$env:MINEIMATOR_CURVE_CARDS_QA = "value"
 $env:QT_SCALE_FACTOR = "1"
 $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
 $oldTemp = $env:TEMP
@@ -14,7 +14,7 @@ $oldTmp = $env:TMP
 $env:TEMP = "$root\tmp"
 $env:TMP = "$root\tmp"
 Remove-Item Env:MINEIMATOR_MCP_TOKEN,Env:MINEIMATOR_WORLD_ATLAS_TEST,Env:MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -ErrorAction SilentlyContinue
-$port = 47427
+$port = 47428
 $editor = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port") -WorkingDirectory (Split-Path -Parent $app) -RedirectStandardOutput "$root\editor-out.log" -RedirectStandardError "$root\editor.log" -PassThru
 try {
   $ready = $false
@@ -32,7 +32,7 @@ try {
     Start-Sleep -Seconds 1
   }
   if (!$ready) { throw "native curve fixture readiness timed out" }
-  $script = (Resolve-Path "tests/mcp_curve_cards_windows_stage.py").Path
+  $script = (Resolve-Path "tests/mcp_value_curves_windows_stage.py").Path
   $arguments = @("`"$script`"", "--disposable-editor", "$port", "--editor-pid", "$($editor.Id)", "--trace", "`"$root\editor.log`"", "--screenshot", "`"$root\curve-workspace.png`"")
   $test = Start-Process -FilePath (Get-Command python).Source -ArgumentList $arguments -RedirectStandardOutput "$root\fixture-out.log" -RedirectStandardError "$root\fixture-error.log" -PassThru
   try {
@@ -44,7 +44,7 @@ try {
   }
   $log = Get-Content -Raw "$root\install\logs\latest.log"
   if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native D3D startup evidence" }
-  foreach ($name in @("curve-workspace.png", "curve-workspace-edited.png")) {
+  foreach ($name in @("value-0.png", "value-1.png", "value-2.png")) {
     if (!(Test-Path "$root\$name") -or (Get-Item "$root\$name").Length -le 0) { throw "missing native screenshot: $name" }
   }
 } finally {

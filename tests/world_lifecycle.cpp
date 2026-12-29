@@ -737,8 +737,12 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeShaderGraphUiTest();
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeShaderGraphUiTest())
+			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest())
 			return;
 		CheckPreviewAtlasCache();

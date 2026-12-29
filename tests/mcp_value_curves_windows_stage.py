@@ -155,55 +155,6 @@ def capture(path, handle):
         return False
     wait_for(presented, label="actual foreground D3D client screenshot with visible native handle")
 
-CARD = r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) top=([0-9.]+) bottom=([0-9.]+) outer=(\d+),(\d+),(\d+) inner=(\d+),(\d+),(\d+)"
-
-
-def capture_card(card, path):
-    window, cx, cy, cardw, cardh, top, bottom, *colors = card
-    x, y, w, h = map(float, (cx, cy, cardw, cardh))
-    assert float(top)+h/2+3 <= y <= float(bottom)-h/2-3, card
-    outer, inner = tuple(map(int, colors[:3])), tuple(map(int, colors[3:]))
-    assert outer != inner, (outer, inner)
-    def presented():
-        ox, oy, width, height = client_bounds(window)
-        img = ImageGrab.grab(bbox=(ox,oy,ox+width,oy+height), all_screens=True).convert("RGB")
-        assert img.size == (width,height)
-        def matches(px, py, rgb, radius):
-            xx, yy = round(px), round(py)
-            assert radius <= xx < width-radius and radius <= yy < height-radius, (xx,yy,width,height)
-            pixels = img.crop((xx-radius, yy-radius, xx+radius+1, yy+radius+1)).getdata()
-            return sum(all(abs(a-b) <= 8 for a,b in zip(pixel,rgb)) for pixel in pixels)
-        # Actual opaque outer margin and inner shaded graph-band colors.
-        if matches(x-w/2+2, y+h/2-5, outer, 1) >= 2 and matches(x, y+7, inner, 2) >= 4:
-            img.save(path)
-            return True
-        return False
-    wait_for(presented, label="actual card colors in visible D3D client")
-
-
-HANDLE = r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+) top=([0-9.]+) bottom=([0-9.]+)"
-
-def settled_drag(offset):
-    def read():
-        with opts.trace.open("rb") as stream:
-            stream.seek(offset)
-            lines = stream.read().decode(errors="replace").splitlines()
-        update = None
-        settled = None
-        for line in lines:
-            match = re.fullmatch(r"CURVE_UPDATE frame=10 x=([0-9.]+) y=([0-9.]+)", line)
-            if match:
-                update = match.groups()
-                settled = None
-            elif line == "CURVE_STILL frame=10" and update:
-                settled = update
-        if settled and 42 <= float(settled[0]) <= 48 and 27 <= float(settled[1]) <= 33:
-            return settled
-        return None
-    return wait_for(read, label="native moved and stationary handle")
-
-
-
 def mouse(window, x, y):
     ox, oy, width, height = client_bounds(window)
     x, y = round(float(x)), round(float(y))
@@ -223,105 +174,83 @@ def mouse(window, x, y):
     assert root == int(window), ("physical cursor is not over disposable editor", actual, root, window)
 
 
-def curves(tl):
-    return {k["frame"]: k["curve"] for k in call("get_timeline", save_id=tl)["keyframes"]}
+def visible(pattern, offset, *, point=False):
+    data = event(pattern, offset, stable=True)
+    focus(data[0])
+    for _ in range(8):
+        y, top, bottom = map(float, (data[2], data[-2], data[-1]))
+        if top + 20 <= y <= bottom - 20:
+            return data
+        mouse(data[0], data[1], (top + bottom) / 2)
+        offset = opts.trace.stat().st_size
+        direction = "5" if y > bottom - 20 else "4"
+        wheel(direction, steps=2 if abs(y-(top+bottom)/2) > 120 else 1)
+        data = event(pattern, offset, stable=True, accept=lambda h: abs(float(h[2])-y) > 2)
+    raise AssertionError(("control remains clipped", data))
+
+
+def control(number):
+    regex = rf"VALUE_CONTROL id={number} wid=(\d+) x=([0-9.]+) y=([0-9.]+) top=([0-9.]+) bottom=([0-9.]+)"
+    data = visible(regex, opts.trace.stat().st_size)
+    window, x, y, *_ = data
+    focus(window)
+    mouse(window, x, y)
+    offset = opts.trace.stat().st_size
+    button(True)
+    try:
+        event(r"(VALUE_EXPANDED 1)" if number == 3 else rf"(VALUE_GROUP_PICK {number})", offset)
+    finally:
+        button(False)
 
 
 assert call("get_app_state")["assets_ready"]
-with tempfile.TemporaryDirectory(prefix="minions-curve-workspace-") as tmp:
-    call("project_action", action="new", name="curve-workspace-test", folder=tmp)
-    tl = call("create_object", type="cube", name="curve-target")["save_id"]
-    for frame, x in ((0, 0), (10, 80), (20, 120), (30, 160)):
-        call("add_keyframe", save_id=tl, frame=frame, values={"POS_X": x})
-    call("set_keyframe_curve", save_id=tl, frame=0, transition="linear")
-    call("set_keyframe_curve", save_id=tl, frame=10, ease_in=[.25, 0], ease_out=[.75, 0])
+with tempfile.TemporaryDirectory(prefix="minions-value-curves-") as tmp:
+    call("project_action", action="new", name="value-curves-test", folder=tmp)
+    tl = call("create_object", type="cube", name="value-target")["save_id"]
+    channels = ["POS_X","POS_Y","POS_Z","ROT_X","ROT_Y","ROT_Z","SCA_X","SCA_Y","SCA_Z"]
+    poses = [
+        [0,1,2, 0,10,20, 1,2,3],
+        [80,100,120, 30,40,50, 2,3,4],
+        [120,140,180, 90,100,110, 4,5,6],
+        [160,200,300, 130,150,190, 7,8,9],
+    ]
+    for frame, pose in zip((0,10,20,30), poses):
+        call("add_keyframe", save_id=tl, frame=frame, values=dict(zip(channels,pose)))
+    call("set_keyframe_curve", save_id=tl, frame=10, ease_in=[.25,0], ease_out=[.75,0])
     call("set_keyframe_curve", save_id=tl, frame=20, transition="instant")
     call("select_timelines", save_ids=[tl])
-    call("set_playback", marker=0, playing=False)
-
-    before = curves(tl)
-    offset = opts.trace.stat().st_size
-    card = event(CARD, offset, stable=True)
-    window = card[0]
-    focus(window)
-    ox, oy, width, height = client_bounds(window)
-    ImageGrab.grab(bbox=(ox, oy, ox+width, oy+height), all_screens=True).save(opts.screenshot.with_name("curve-before-scroll.png"))
-    for _ in range(8):
-        card_y, card_h, top, bottom = map(float, (card[2],card[4],card[5],card[6]))
-        margin = card_h/2+3
-        if top+margin <= card_y <= bottom-margin:
-            break
-        mouse(card[0], card[1], (top+bottom)/2)
+    call("set_playback", marker=10, playing=False)
+    original = call("get_timeline", save_id=tl)["keyframes"]
+    changed = call("get_app_state")["project_changed"]
+    control(3)
+    for group in range(3):
+        if group:
+            control(group)
+        pattern = rf"VALUE_POINT group={group} wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+) top=([0-9.]+) bottom=([0-9.]+)"
         offset = opts.trace.stat().st_size
-        direction = "5" if card_y > bottom-margin else "4"
-        wheel(direction, steps=2 if abs(card_y-(top+bottom)/2) > 120 else 1)
-        card = event(CARD, offset, stable=True, accept=lambda h: abs(float(h[2])-card_y)>2)
-    capture_card(card, opts.screenshot.with_name("curve-pre-hover.png"))
-    window, x, y, *_ = card
-    offset = opts.trace.stat().st_size
-    mouse(window, x, y)
-    event(r"(CURVE_CARD_HOVER frame=10)", offset)
-    offset = opts.trace.stat().st_size
-    button(True)
-    try:
-        event(r"(CURVE_PICK frame=10)", offset)
-    finally:
-        button(False)
-    wait_for(lambda: call("get_app_state")["timeline_marker"] == 10, label="native frame selection")
-    actual = call("get_timeline", save_id=tl)
-    assert [k["frame"] for k in actual["keyframes"] if k["selected"]] == [10], actual
-    assert curves(tl) == before
-
-    offset = opts.trace.stat().st_size
-    handle = event(HANDLE, offset, stable=True)
-    for _ in range(6):
-        handle_y, top, bottom = map(float, (handle[2], handle[-2], handle[-1]))
-        if top + 20 <= handle_y <= bottom - 20:
-            break
-        # The keyframe inspector scrolls independently of the timeline.
-        mouse(handle[0], handle[1], (top + bottom) / 2)
-        offset = opts.trace.stat().st_size
-        direction = "5" if handle_y > bottom - 20 else "4"
-        wheel(direction)
-        handle = event(HANDLE, offset, stable=True, accept=lambda h: abs(float(h[2])-handle_y) > 2)
-    assert float(handle[-2])+20 <= float(handle[2]) <= float(handle[-1])-20, ("handle remains clipped", handle)
-    handle_window, x, y, w, h, *_ = handle
-    assert handle_window == window
-    opts.screenshot.parent.mkdir(parents=True, exist_ok=True)
-    capture(opts.screenshot, handle)
-    offset = opts.trace.stat().st_size
-    mouse(window, x, y)
-    event(r"(CURVE_HOVER frame=10)", offset)
-    offset = opts.trace.stat().st_size
-    button(True)
-    try:
-        event(r"(CURVE_BEGIN frame=10)", offset)
-        offset = opts.trace.stat().st_size
-        mouse(window, float(x) + float(w) * .2, float(y) - float(h) * .3)
-        vx, vy = settled_drag(offset)
-        assert 42 <= float(vx) <= 48 and 27 <= float(vy) <= 33, (vx, vy)
-    finally:
-        offset = opts.trace.stat().st_size
-        button(False)
-    event(r"(CURVE_END frame=10)", offset)
-    after = wait_for(lambda: c if (c := curves(tl)) != before else None, label="native handle mutation")
-    assert after[10]["transition"] == "bezier"
-    assert after[10]["ease_in"] == [float(vx)/100, float(vy)/100], after
-    assert after[10]["ease_out"] == before[10]["ease_out"], after
-    assert set(after) == set(before)
-    assert all(after[k] == before[k] for k in before if k != 10)
-
-    offset = opts.trace.stat().st_size
-    moved_handle = event(HANDLE, offset, stable=True)
-    assert moved_handle[0] == window and moved_handle[1:3] != handle[1:3], moved_handle
-    edited = opts.screenshot.with_stem(opts.screenshot.stem + "-edited")
-    capture(edited, moved_handle)
-    assert edited.read_bytes() != opts.screenshot.read_bytes()
-    call("history_action", action="undo")
-    assert curves(tl) == before
-    call("history_action", action="redo")
-    assert curves(tl) == after
+        point = visible(pattern, offset, point=True)
+        values = event(rf"VALUE_MID group={group} x=([-+0-9.eE]+) y=([-+0-9.eE]+) z=([-+0-9.eE]+)", offset)
+        screenshot = opts.screenshot.with_name(f"value-{group}.png")
+        capture(screenshot, point)
+        call("set_playback", marker=15, playing=False)
+        live = call("get_timeline", save_id=tl)["values"]
+        for axis, expected in enumerate(values):
+            channel = channels[group*3+axis]
+            actual = live[channel]
+            assert abs(actual-float(expected)) < 1e-9, (channel, actual, expected)
+            # Bézier control y values are both zero, so halfway progress is exactly 1/8.
+            numeric = poses[1][group*3+axis] + (poses[2][group*3+axis]-poses[1][group*3+axis])*.125
+            assert abs(actual-numeric) < 1e-9, (channel, actual, numeric)
+        call("set_playback", marker=10, playing=False)
+    assert call("get_timeline", save_id=tl)["keyframes"] == original
+    assert call("get_app_state")["project_changed"] == changed
     saved = call("project_action", action="save")
     call("project_action", action="open", path=saved["path"])
-    assert curves(tl) == after
-print("native curve workspace selection, handle edit, undo/redo and persistence verified")
+    reopened = call("get_timeline", save_id=tl)["keyframes"]
+    def authored(keys):
+        for key in keys:
+            assert set(key) == {"id", "frame", "selected", "values", "curve"}, key
+        return [{name: key[name] for name in ("frame", "values", "curve")} for key in keys]
+    assert authored(reopened) == authored(original), (authored(original), authored(reopened))
+    assert not call("get_app_state")["project_changed"]
+print("native position, rotation and scale visualization matches playback and leaves authored keyframes unchanged")

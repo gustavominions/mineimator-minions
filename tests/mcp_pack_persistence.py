@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -12,7 +13,11 @@ import zipfile
 
 parser = argparse.ArgumentParser(description="resource persistence regression test for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--packs-directory", type=Path)
 opts = parser.parse_args()
+if os.name == "nt" and opts.packs_directory is None:
+    parser.error("--packs-directory is required on Windows")
+packs_directory = opts.packs_directory or Path.home() / "Mine-imator" / "Packs"
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
@@ -131,8 +136,7 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     local = project / filename
     assert local.read_bytes() == pack_bytes
 
-    # Current Linux editor QA isolates HOME for the process and test.
-    shared = Path.home() / "Mine-imator" / "Packs" / filename
+    shared = packs_directory / filename
     assert shared.read_bytes() == pack_bytes
 
     clone = root / "local-copy"
@@ -173,4 +177,5 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     assert not cleared["project_file"] and not cleared["project_folder"], cleared
     resources = call("list_resources")["resources"]
     assert len(resources) == 1 and resources[0]["save_id"] == "minecraft", resources
+    shared.unlink()
     print("project-local and shared-cache resource pack Save As verified; fixture released")

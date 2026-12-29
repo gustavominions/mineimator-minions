@@ -127,10 +127,11 @@ def main():
                 if opts.extended_correctness:
                     for test in ("mcp_keyframe_curve.py", "mcp_pose.py", "mcp_color_grading.py", "mcp_shader_graph.py", "mcp_pack_persistence.py"):
                         print("native editor check:", test, flush=True)
-                        subprocess.run(
-                            [sys.executable, str(tests / test), "--disposable-editor", str(port)],
-                            env=env, check=True, timeout=240,
-                        )
+                        command = [sys.executable, str(tests / test), "--disposable-editor", str(port)]
+                        if test == "mcp_pack_persistence.py":
+                            packs = app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"
+                            command += ["--packs-directory", str(packs)]
+                        subprocess.run(command, env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

@@ -26,8 +26,10 @@ def measure(request, camera, renderer, frames, width, height, samples, batch):
               width=width, height=height, samples=samples, frame=frame, profile=True))
              for frame in frames]
     start = time.perf_counter()
+    begin_ns = time.monotonic_ns()
     client = []
     results = request(calls, batch, client_timing=client)
+    end_ns = time.monotonic_ns()
     wall = (time.perf_counter() - start) * 1000
     hashes = []
     stages = {}
@@ -47,7 +49,8 @@ def measure(request, camera, renderer, frames, width, height, samples, batch):
     assert len(client) == (1 if batch else len(frames))
     server = stages["total"]
     http = {k: sum(x[k] for x in client) for k in client[0]}
-    return {"wall_ms": wall, "preview_ms": server, "outside_preview_ms": wall - server,
+    return {"begin_ns": begin_ns, "end_ns": end_ns,
+            "wall_ms": wall, "preview_ms": server, "outside_preview_ms": wall - server,
             "headers_ms": http["headers_ms"], "outside_preview_headers_ms": http["headers_ms"] - server,
             "body_ms": http["body_ms"], "json_ms": http["json_ms"],
             "response_bytes": http["response_bytes"], "http_requests": len(client),
@@ -63,6 +66,7 @@ def main():
     parser.add_argument("--graphics", required=True)
     parser.add_argument("--objects", type=int, choices=(8, 32, 128), default=32)
     parser.add_argument("--groups", type=int, default=5)
+    parser.add_argument("--native-view-timing", action="store_true")
     parser.add_argument("--lights", type=int, choices=(0, 1, 4), default=0)
     parser.add_argument("--expect-sky", action="store_true", help="use daytime sky and assert opaque sky corner")
     parser.add_argument("--renderers", nargs="+", choices=("quick", "standard", "realistic"),
@@ -163,6 +167,14 @@ def main():
 
         timelines_before = timeline_states()
         assert before["timeline_marker"] == 5
+        idle = None
+        if opts.native_view_timing:
+            assert call("get_app_state") == before
+            idle_begin = time.monotonic_ns()
+            time.sleep(2)
+            idle_end = time.monotonic_ns()
+            assert call("get_app_state") == before
+            idle = [idle_begin, idle_end]
         frames = [0, 10, 10, 0]
         results = []
         for renderer in opts.renderers:
@@ -216,6 +228,7 @@ def main():
         "system": platform.platform(), "revision": opts.revision, "graphics": opts.graphics,
         "objects": opts.objects, "lights": opts.lights, "width": opts.width, "height": opts.height,
         "samples": opts.samples, "groups": opts.groups, "results": results,
+        "native_idle_ns": idle,
     }, indent=2))
 
 

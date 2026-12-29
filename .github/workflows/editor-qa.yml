@@ -11,6 +11,10 @@ on:
         description: benchmark preview requests using software OpenGL
         type: boolean
         default: false
+      native_view_timing:
+        description: measure native viewport redraw intervals
+        type: boolean
+        default: false
       point_shadow_bench:
         description: compare point shadow paths on software OpenGL
         type: boolean
@@ -118,7 +122,7 @@ jobs:
       - name: build and test editor
         run: |
           build_type=Debug
-          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          if [ "${{ inputs.render_bench || inputs.point_shadow_bench || inputs.native_view_timing }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
@@ -142,6 +146,7 @@ jobs:
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          REQUIRE_ASSETS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.native_view_timing }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
         run: |
@@ -175,14 +180,14 @@ jobs:
           trap cleanup EXIT
           ready=0
           limit=120
-          if [ "$ASSET_TESTS" = true ]; then limit=240; fi
+          if [ "$REQUIRE_ASSETS" = true ]; then limit=240; fi
           for ((i=0; i<limit; ++i)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if python3 - "$smoke/health.json" "$REQUIRE_ASSETS" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:
@@ -288,6 +293,92 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
+
+      - name: measure native viewport redraws
+        if: inputs.native_view_timing
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/native-view-timing"
+          mkdir -p "$out"/{home/Mine-imator,cache,config,data,runtime}
+          chmod 700 "$out/runtime"
+          export HOME="$out/home" XDG_CONFIG_HOME="$out/config"
+          export XDG_CACHE_HOME="$out/cache" XDG_DATA_HOME="$out/data"
+          export XDG_RUNTIME_DIR="$out/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null MINEIMATOR_NATIVE_VIEW_TIMING=1
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_PREVIEW_POOL_STAGE MINEIMATOR_PREVIEW_VIEW_HASH
+          printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          touch "$out/session-start"
+          setsid xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+            "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
+          wrapper=$!
+          active_log="$PWD/logs/latest.log"
+          owned_group() {
+            ps -eo stat=,pgid=,sid= | awk -v owner="$wrapper" '
+              $2 == owner && $3 == owner && $1 !~ /^Z/ { found=1 }
+              END { exit !found }'
+          }
+          cleanup() {
+            if owned_group; then
+              kill -TERM -- "-$wrapper" 2>/dev/null || true
+              for ((j=0; j<20; ++j)); do
+                owned_group || break
+                sleep 0.25
+              done
+              if owned_group; then kill -KILL -- "-$wrapper" 2>/dev/null || true; fi
+            fi
+            for ((j=0; j<20; ++j)); do
+              kill -0 "$wrapper" 2>/dev/null || break
+              sleep 0.25
+            done
+            if kill -0 "$wrapper" 2>/dev/null || owned_group; then return 1; fi
+            wait "$wrapper" 2>/dev/null || true
+            cp "$active_log" "$out/native.log" || true
+          }
+          trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
+          ready=0
+          deadline=$((SECONDS + 120))
+          while ((SECONDS < deadline)); do
+            kill -0 "$wrapper" 2>/dev/null || break
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$out/health.json" &&
+              python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") and h.get("window_state") == ""))' "$out/health.json" "$port"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then tail -120 "$out/editor.log"; exit 1; fi
+          fallback=$(sed -n 's/^Mine-imator: another instance owns latest.log; writing to //p' "$out/editor.log" | tail -1)
+          if [ -n "$fallback" ]; then
+            case "$fallback" in "$PWD"/logs/session-*.log) active_log="$fallback";; *) exit 1;; esac
+          fi
+          test -f "$active_log" && test "$active_log" -nt "$out/session-start"
+          grep -q "Session started" "$active_log"
+          curl --noproxy '*' -fs --max-time 30 "http://127.0.0.1:$port/mcp" \
+            -H 'Content-Type: application/json' -H 'Accept: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_app_state","arguments":{}}}' \
+            > "$out/drain.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert "error" not in r and not r["result"].get("isError",False)' "$out/drain.json"
+          offset=$(stat -c %s "$active_log")
+          timeout -k 5s 360s python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+            --native-view-timing --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+            --groups 7 --objects 32 --lights 4 --renderers standard realistic > "$out/benchmark.json"
+          tail -c "+$((offset+1))" "$active_log" > "$out/measured.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_native_view_timing_report.py" "$out/measured.log" "$out/benchmark.json" | tee "$out/summary.json"
+
+      - name: save native viewport timing
+        if: always() && inputs.native_view_timing
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-view-timing
+          path: |
+            ${{ runner.temp }}/native-view-timing/*.json
+            ${{ runner.temp }}/native-view-timing/*.log
+          if-no-files-found: warn
+
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

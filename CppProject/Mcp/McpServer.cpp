@@ -9,6 +9,7 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/NativeViewTiming.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -1468,7 +1469,11 @@ namespace CppProject
 						"Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
-		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "get_app_state")
+		{
+			NativeViewTiming::Drain();
+			return ToolGetAppState();
+		}
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{

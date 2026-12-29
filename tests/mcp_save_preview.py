@@ -14,7 +14,7 @@ url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
 
-def call(name, *, error=False, raw=False, **args):
+def call(name, /, *, error=False, raw=False, **args):
     global rid
     rid += 1
     data = json.dumps({

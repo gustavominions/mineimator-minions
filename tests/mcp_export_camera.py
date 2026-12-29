@@ -17,7 +17,7 @@ ffmpeg = shutil.which("ffmpeg")
 assert ffmpeg, "ffmpeg is required to compare the video frames"
 
 
-def call(name, *, raw=False, **args):
+def call(name, /, *, raw=False, **args):
     global rid
     rid += 1
     data = json.dumps({

@@ -23,7 +23,7 @@ def rpc(method, params):
     return result["result"]
 
 
-def call(name, *, error=False, **args):
+def call(name, /, *, error=False, **args):
     result = rpc("tools/call", {"name": name, "arguments": args})
     assert result.get("isError", False) == error, (name, args, result)
     if error:

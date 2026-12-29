@@ -203,12 +203,14 @@ namespace CppProject
 
 		// Adds a save from the given root directory, returns whether successful.
 		static BoolType AddSave(QString dir);
+		static BoolType ReadSave(QString dir, SaveInfo& info, BoolType readPlayer = true);
 
 		// Apply the selected block filter settings, returns whether the world needs reloading.
 		static BoolType ApplyFilter();
 
 		// Export the blocks and block entities inside the selected box.
 		static void ExportSchematic(const WorldBox& box, const QString& filename);
+		static void ExportLocalSchematic(const QString& root, const QString& dimension, const WorldBox& box, const QString& filename);
 
 		static QDir currentRegionsDir;
 		static Preview* preview;

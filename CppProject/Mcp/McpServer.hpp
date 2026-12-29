@@ -83,6 +83,7 @@ namespace CppProject
 
 		QTcpServer* server = nullptr;
 		quint16 listenPort = DefaultPort;
+		QByteArray authToken;
 		struct Connection
 		{
 			QByteArray buffer;

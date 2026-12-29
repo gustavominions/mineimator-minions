@@ -35,6 +35,12 @@ namespace CppProject
 		constexpr int MaxBatchSize = 32;
 		constexpr int RequestTimeout = 10000;
 		constexpr int BridgeTimeout = 300000;
+		constexpr const char* TokenEnv = "MINEIMATOR_MCP_TOKEN";
+
+		bool ValidConfiguredToken(const QByteArray& token)
+		{
+			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
+		}
 
 		struct RpcError
 		{
@@ -106,6 +112,18 @@ namespace CppProject
 			o["type"] = type;
 			o["description"] = desc;
 			return o;
+		}
+
+		QJsonObject MakeArrayProp(const QString& itemType, const QString& desc, int count = 0)
+		{
+			QJsonObject prop = MakeProp("array", desc);
+			prop["items"] = QJsonObject{{"type", itemType}};
+			if (count > 0)
+			{
+				prop["minItems"] = count;
+				prop["maxItems"] = count;
+			}
+			return prop;
 		}
 
 		QJsonObject MakeToolDef(const QString& name, const QString& desc, const QJsonObject& props, const QStringList& required = {})
@@ -517,6 +535,12 @@ namespace CppProject
 	bool McpServer::Start(quint16 port)
 	{
 		Stop();
+		authToken = qgetenv(TokenEnv);
+		if (!ValidConfiguredToken(authToken))
+		{
+			Diagnostics::LogInfo("MINEIMATOR_MCP_TOKEN is not a valid bearer token");
+			return false;
+		}
 		listenPort = port;
 		server = new QTcpServer();
 		QObject::connect(server, &QTcpServer::newConnection, [this]() { OnNewConnection(); });
@@ -591,7 +615,8 @@ namespace CppProject
 			connection.buffer.append(socket->readAll());
 			status = McpHttp::ParseRequest(
 				std::string_view(connection.buffer.constData(), size_t(connection.buffer.size())),
-				listenPort, connection.request);
+				listenPort, connection.request,
+				std::string_view(authToken.constData(), size_t(authToken.size())));
 		}
 		if (!status)
 			return;
@@ -604,6 +629,7 @@ namespace CppProject
 			const char* message = "Bad Request";
 			switch (status)
 			{
+			case 401: message = "Unauthorized"; break;
 			case 403: message = "Forbidden"; break;
 			case 411: message = "Length Required"; break;
 			case 413: message = "Payload Too Large"; break;
@@ -633,6 +659,8 @@ namespace CppProject
 			resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
 		if (statusCode == 405)
 			resp += "Allow: POST\r\n";
+		if (statusCode == 401)
+			resp += "WWW-Authenticate: Bearer realm=\"mineimator\"\r\n";
 		resp += "Connection: close\r\n\r\n";
 		auto it = buffers.find(socket.data());
 		if (it != buffers.end())
@@ -759,6 +787,9 @@ namespace CppProject
 		QJsonObject result;
 		try
 		{
+			if ((method == "tools/list" || method == "resources/list" || method == "resources/templates/list") &&
+				params.contains("cursor"))
+				throw RpcError{-32602, "Invalid cursor"};
 			if (method == "initialize")
 				result = HandleInitialize(params);
 			else if (method == "ping")
@@ -769,6 +800,8 @@ namespace CppProject
 				result = HandleToolsCall(params);
 			else if (method == "resources/list")
 				result = HandleResourcesList();
+			else if (method == "resources/templates/list")
+				result = QJsonObject{{"resourceTemplates", QJsonArray()}};
 			else if (method == "resources/read")
 				result = HandleResourcesRead(params);
 			else
@@ -797,6 +830,9 @@ namespace CppProject
 	{
 		if (params.contains("protocolVersion") && !params["protocolVersion"].isString())
 			throw RpcError{-32602, "Protocol version must be a string"};
+		if ((params.contains("capabilities") && !params["capabilities"].isObject()) ||
+			(params.contains("clientInfo") && !params["clientInfo"].isObject()))
+			throw RpcError{-32602, "Client capabilities and info must be objects"};
 		QJsonObject caps;
 		caps["tools"] = QJsonObject();
 		caps["resources"] = QJsonObject();
@@ -833,7 +869,7 @@ namespace CppProject
 			p["text"] = MakeProp("string", "Initial text for text objects");
 			p["skin_path"] = MakeProp("string", "Optional skin file path");
 			p["texture_path"] = MakeProp("string", "Optional shape texture file path");
-			p["look_at"] = MakeProp("array", "Optional target position [x,y,z] for a root object");
+			p["look_at"] = MakeArrayProp("number", "Optional target position [x,y,z] for a root object", 3);
 			tools.append(MakeToolDef("create_object", "Create a new object/timeline in the scene.", p, {"type"}));
 		}
 		{
@@ -845,7 +881,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["save_ids"] = MakeProp("array", "List of save_ids to select (empty deselects all)");
+			p["save_ids"] = MakeArrayProp("string", "List of save_ids to select (empty deselects all)");
 			tools.append(MakeToolDef("select_timelines", "Select timelines by save_id or deselect all.", p));
 		}
 		{
@@ -876,9 +912,9 @@ namespace CppProject
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Optional frame number to create/update a keyframe; defaults to current marker");
 			p["values"] = MakeProp("object", "Map of e_value names (e.g. POS_X, ROT_Y, SCA_Z, ALPHA, RGB_MUL '#RRGGBB', CAM_FOV, LIGHT_STRENGTH, TEXT, TRANSITION) to values");
-			p["look_at"] = MakeProp("array", "Optional target [x,y,z] for a root object");
-			p["ease_in"] = MakeProp("array", "Optional Bezier input control point [x,y]");
-			p["ease_out"] = MakeProp("array", "Optional Bezier output control point [x,y]");
+			p["look_at"] = MakeArrayProp("number", "Optional target [x,y,z] for a root object", 3);
+			p["ease_in"] = MakeArrayProp("number", "Optional Bezier input control point [x,y]", 2);
+			p["ease_out"] = MakeArrayProp("number", "Optional Bezier output control point [x,y]", 2);
 			tools.append(MakeToolDef("set_timeline_values", "Set one or more keyframeable properties on a timeline at any frame.", p, {"values"}));
 		}
 		{
@@ -887,9 +923,9 @@ namespace CppProject
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Nonnegative frame position");
 			p["values"] = MakeProp("object", "Optional map of e_value names to values");
-			p["look_at"] = MakeProp("array", "Optional target [x,y,z] for a root object");
-			p["ease_in"] = MakeProp("array", "Optional Bezier input control point [x,y]");
-			p["ease_out"] = MakeProp("array", "Optional Bezier output control point [x,y]");
+			p["look_at"] = MakeArrayProp("number", "Optional target [x,y,z] for a root object", 3);
+			p["ease_in"] = MakeArrayProp("number", "Optional Bezier input control point [x,y]", 2);
+			p["ease_out"] = MakeArrayProp("number", "Optional Bezier output control point [x,y]", 2);
 			tools.append(MakeToolDef("add_keyframe", "Add or update a keyframe on a timeline at the given frame.", p, {"frame"}));
 		}
 		{
@@ -1029,10 +1065,10 @@ namespace CppProject
 			p["save_id"] = MakeProp("string", "Camera timeline save_id");
 			p["camera_save_id"] = MakeProp("string", "Camera timeline save_id");
 			p["camera_name"] = MakeProp("string", "Camera timeline display name");
-			p["pos"] = MakeProp("array", "Optional camera position [x, y, z] to set before aiming");
-			p["target"] = MakeProp("array", "Target world position [x, y, z] to look at");
+			p["pos"] = MakeArrayProp("number", "Optional camera position [x, y, z] to set before aiming", 3);
+			p["target"] = MakeArrayProp("number", "Target world position [x, y, z] to look at", 3);
 			p["target_save_id"] = MakeProp("string", "Optional timeline save_id to aim at (uses its world_pos)");
-			p["target_offset"] = MakeProp("array", "Optional [dx, dy, dz] offset added to target_save_id world_pos (e.g. [0, 0, 18] for character head)");
+			p["target_offset"] = MakeArrayProp("number", "Optional [dx, dy, dz] offset added to target_save_id world_pos (e.g. [0, 0, 18] for character head)", 3);
 			p["frame"] = MakeProp("integer", "Optional frame to keyframe the camera position and rotation");
 			p["transition"] = MakeProp("string", "Optional easing transition (e.g. easeinoutcubic)");
 			tools.append(MakeToolDef("camera_look_at", "Aim an unparented camera at a world coordinate [x,y,z] or another timeline's world_pos.", p));
@@ -1127,16 +1163,33 @@ namespace CppProject
 		if (!params["name"].isString() || params["name"].toString().isEmpty() ||
 			(params.contains("arguments") && !params["arguments"].isObject()))
 			throw RpcError{-32602, "Tool name and arguments must be a string and an object"};
-		if (!global::_app)
-			return MakeTextResult("Mine-imator app is still starting up.", true);
-
 		QString name = params["name"].toString();
 		QJsonObject args = params["arguments"].toObject();
 
+		if (!global::_app || (!IsAssetsReady() && name != "get_app_state" && name != "list_enums"))
+		{
+			const QJsonArray tools = HandleToolsList()["tools"].toArray();
+			for (const QJsonValue& tool : tools)
+				if (tool.toObject()["name"].toString() == name)
+					return MakeTextResult(!global::_app ? "Mine-imator app is still starting up." :
+						"Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
+			throw RpcError{-32602, "Unknown tool: " + name};
+		}
 		if (name == "get_app_state") return ToolGetAppState();
 		if (name == "list_enums") return ToolListEnums();
-		if (!IsAssetsReady())
-			return MakeTextResult("Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
+		{
+			if (name != "get_environment" && name != "list_timelines" && name != "get_timeline" &&
+				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
+				name != "capture_viewport" &&
+				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
+			{
+				const QJsonArray tools = HandleToolsList()["tools"].toArray();
+				for (const QJsonValue& tool : tools)
+					if (tool.toObject()["name"].toString() == name)
+						return MakeTextResult("Cannot modify the scene or start another render while an export is in progress.", true);
+			}
+		}
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();
@@ -1198,9 +1251,12 @@ namespace CppProject
 	{
 		if (!params["uri"].isString() || params["uri"].toString().isEmpty())
 			throw RpcError{-32602, "Resource uri must be a string"};
+		QString uri = params["uri"].toString();
+		if (uri != "mineimator://state" && uri != "mineimator://enums" &&
+			uri != "mineimator://environment" && uri != "mineimator://scene")
+			throw RpcError{-32002, "Unknown resource URI: " + uri};
 		if (!global::_app)
 			throw RpcError{-32000, "Mine-imator app is still starting up"};
-		QString uri = params["uri"].toString();
 		if (uri != "mineimator://state" && uri != "mineimator://enums" && !IsAssetsReady())
 			throw RpcError{-32000, "Mine-imator is still loading Minecraft assets"};
 		QJsonObject toolRes;
@@ -1210,12 +1266,15 @@ namespace CppProject
 			toolRes = ToolGetEnvironment();
 		else if (uri == "mineimator://scene")
 			toolRes = ToolListTimelines();
-		else if (uri == "mineimator://enums")
-			toolRes = ToolListEnums();
 		else
-			throw RpcError{-32002, "Unknown resource URI: " + uri};
+			toolRes = ToolListEnums();
 
-		QString text = toolRes["content"].toArray()[0].toObject()["text"].toString();
+		QJsonArray content = toolRes["content"].toArray();
+		if (content.isEmpty() || !content[0].toObject()["text"].isString())
+			throw RpcError{-32603, "Invalid resource result"};
+		QString text = content[0].toObject()["text"].toString();
+		if (toolRes["isError"].toBool())
+			throw RpcError{-32000, text};
 		QJsonObject item;
 		item["uri"] = uri;
 		item["mimeType"] = "application/json";
@@ -1635,6 +1694,14 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSelectTimelines(const QJsonObject& args)
 	{
+		if (args.contains("save_ids"))
+		{
+			if (!args["save_ids"].isArray())
+				return MakeTextResult("save_ids must be an array of strings.", true);
+			for (const QJsonValue& id : args["save_ids"].toArray())
+				if (!id.isString())
+					return MakeTextResult("save_ids must be an array of strings.", true);
+		}
 		tl_deselect_all();
 		int selectedCount = 0;
 		if (args.contains("save_ids") && args["save_ids"].isArray())
@@ -1646,8 +1713,11 @@ namespace CppProject
 				{
 					if (obj_timeline* tl = ObjTypeOpt(obj_timeline, found.ToInt()))
 					{
-						tl_select(ScopeAny(tl->id));
-						selectedCount++;
+						if (!tl->selected)
+						{
+							tl_select(ScopeAny(tl->id));
+							selectedCount++;
+						}
 					}
 				}
 			}
@@ -2937,6 +3007,12 @@ namespace CppProject
 
 	int McpServer::RunStdioBridge(quint16 port)
 	{
+		const QByteArray authToken = qgetenv(TokenEnv);
+		if (!ValidConfiguredToken(authToken))
+		{
+			std::cerr << "MINEIMATOR_MCP_TOKEN is not a valid bearer token\n";
+			return 1;
+		}
 		auto notification = [](const QJsonValue& value) {
 			QJsonObject req = value.toObject();
 			return ValidEnvelope(req) && !req.contains("id");
@@ -3006,6 +3082,8 @@ namespace CppProject
 			httpReq += "Host: 127.0.0.1:" + QByteArray::number(port) + "\r\n";
 			httpReq += "Content-Type: application/json\r\n";
 			httpReq += "Accept: application/json, text/event-stream\r\n";
+			if (!authToken.isEmpty())
+				httpReq += "Authorization: Bearer " + authToken + "\r\n";
 			httpReq += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
 			httpReq += "Connection: close\r\n\r\n";
 
@@ -3056,7 +3134,8 @@ namespace CppProject
 			}
 			if (response.status != 200)
 			{
-				bridgeError(QString("MCP server returned HTTP %1").arg(response.status));
+				bridgeError(response.status == 401 ? QString("MCP authentication failed; check MINEIMATOR_MCP_TOKEN") :
+					QString("MCP server returned HTTP %1").arg(response.status));
 				continue;
 			}
 			QJsonDocument reply = QJsonDocument::fromJson(rawResp.mid(int(response.bodyOffset), int(response.bodyLength)));

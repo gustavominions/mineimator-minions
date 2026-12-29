@@ -82,7 +82,13 @@ namespace CppProject
 		{
 			IntType btn = show_message_ext(/*"Mine-imator"*/ STR(63), text_get({ /*"question/confirm_new"*/ STR(126), sVar(project_name) }), text_get({ /*"question/save"*/ STR(65) }), text_get({ /*"question/dont_save"*/ STR(66) }), text_get({ /*"question/cancel"*/ STR(67) }));
 			if (btn == IntType(0))
-				project_save(self);
+			{
+				if (!project_save(self))
+				{
+					error(/*"error/save_project"*/ STR(131));
+					return IntType(0);
+				}
+			}
 			else
 				if (btn != IntType(1))
 					return IntType(0);
@@ -104,7 +110,13 @@ namespace CppProject
 		{
 			IntType btn = show_message_ext(/*"Mine-imator"*/ STR(63), text_get({ /*"question/confirm_open"*/ STR(64), sVar(project_name) }), text_get({ /*"question/save"*/ STR(65) }), text_get({ /*"question/dont_save"*/ STR(66) }), text_get({ /*"question/cancel"*/ STR(67) }));
 			if (btn == IntType(0))
-				project_save(self);
+			{
+				if (!project_save(self))
+				{
+					error(/*"error/save_project"*/ STR(131));
+					return false;
+				}
+			}
 			else
 				if (btn != IntType(1))
 					return false;
@@ -168,11 +180,8 @@ namespace CppProject
 	
 	void action_toolbar_save(ScopeAny self)
 	{
-		if (directory_exists_lib(sStr(project_folder)))
-		{
-			project_save(self);
+		if (directory_exists_lib(sStr(project_folder)) && project_save(self))
 			toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/project_saved"*/ STR(130) }));
-		}
 		else
 			error(/*"error/save_project"*/ STR(131));
 		
@@ -532,7 +541,13 @@ namespace CppProject
 			{
 				IntType btn = show_message_ext(/*"Mine-imator"*/ STR(63), text_get({ /*"question/confirm_exit"*/ STR(135), sVar(project_name) }), text_get({ /*"question/save"*/ STR(65) }), text_get({ /*"question/dont_save"*/ STR(66) }), text_get({ /*"question/cancel"*/ STR(67) }));
 				if (btn == IntType(0))
-					project_save(self);
+				{
+					if (!project_save(self))
+					{
+						error(/*"error/save_project"*/ STR(131));
+						return false;
+					}
+				}
 				else
 					if (btn != IntType(1))
 						return false;

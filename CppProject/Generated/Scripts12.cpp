@@ -749,7 +749,13 @@ namespace CppProject
 		{
 			IntType btn = show_message_ext(/*"Mine-imator"*/ STR(63), text_get({ /*"question/confirm_open"*/ STR(64), sVar(project_name) }), text_get({ /*"question/save"*/ STR(65) }), text_get({ /*"question/dont_save"*/ STR(66) }), text_get({ /*"question/cancel"*/ STR(67) }));
 			if (btn == IntType(0))
-				project_save(self);
+			{
+				if (!project_save(self))
+				{
+					error(/*"error/save_project"*/ STR(131));
+					return IntType(0);
+				}
+			}
 			else
 				if (btn != IntType(1))
 					return IntType(0);

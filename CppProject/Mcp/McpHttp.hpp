@@ -104,7 +104,37 @@ namespace CppProject::McpHttp
 		return true;
 	}
 
-	inline int ParseRequest(std::string_view data, uint16_t port, Request& request)
+	inline bool ValidToken(std::string_view token)
+	{
+		if (token.empty())
+			return false;
+		bool padding = false;
+		for (char c : token)
+		{
+			if (c == '=')
+				padding = true;
+			else if (padding || !((c >= '0' && c <= '9') || (Lower(c) >= 'a' && Lower(c) <= 'z') ||
+				std::string_view("-._~+/").find(c) != std::string_view::npos))
+				return false;
+		}
+		return token.front() != '=';
+	}
+
+	inline bool BearerMatches(std::string_view value, std::string_view token)
+	{
+		size_t space = value.find(' ');
+		if (space == std::string_view::npos || !EqualCI(value.substr(0, space), "Bearer"))
+			return false;
+		value = Trim(value.substr(space + 1));
+		if (value.size() != token.size())
+			return false;
+		unsigned char diff = 0;
+		for (size_t i = 0; i < value.size(); ++i)
+			diff |= static_cast<unsigned char>(value[i] ^ token[i]);
+		return diff == 0;
+	}
+
+	inline int ParseRequest(std::string_view data, uint16_t port, Request& request, std::string_view token = {})
 	{
 		if (!request.bodyOffset)
 		{
@@ -136,7 +166,8 @@ namespace CppProject::McpHttp
 			request.method = line.substr(0, first);
 			request.path = path;
 
-			bool host = false, origin = false, length = false, type = false;
+			bool host = false, origin = false, length = false, type = false, authorization = false;
+			bool authorized = token.empty();
 			for (pos += 2; pos < end; )
 			{
 				size_t next = data.find("\r\n", pos);
@@ -155,6 +186,13 @@ namespace CppProject::McpHttp
 					if (origin || !IsLoopbackOrigin(value, port))
 						return 403;
 					origin = true;
+				}
+				else if (EqualCI(name, "authorization"))
+				{
+					if (authorization)
+						return 400;
+					authorization = true;
+					authorized = token.empty() || BearerMatches(value, token);
 				}
 				else if (EqualCI(name, "content-length"))
 				{
@@ -178,6 +216,8 @@ namespace CppProject::McpHttp
 			}
 			if (!host)
 				return 400;
+			if (!authorized)
+				return 401;
 			if (request.method == "POST")
 			{
 				if (!length)

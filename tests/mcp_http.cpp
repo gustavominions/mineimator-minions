@@ -16,10 +16,10 @@ void check(bool ok, const char* message)
 	}
 }
 
-int request(std::string_view data)
+int request(std::string_view data, std::string_view token = {})
 {
 	Request frame;
-	return ParseRequest(data, 47321, frame);
+	return ParseRequest(data, 47321, frame, token);
 }
 
 int response(std::string_view data)
@@ -67,6 +67,20 @@ int main()
 	check(request(prefix + "Content-Length: 0\r\n\r\n" + full) == 400, "pipelined input");
 	check(request(std::string(MaxHeaderBytes, 'a')) == 431, "unbounded incomplete header");
 	check(request("GET /health HTTP/1.1\r\nHost: localhost:47321\r\nX: " + std::string(MaxHeaderBytes, 'a') + "\r\n\r\n") == 431, "unbounded complete header");
+
+	const std::string token = "test-token_ABC-123.456";
+	check(ValidToken(token), "valid bearer token");
+	check(ValidToken("abcd+/=="), "valid bearer padding");
+	for (std::string_view invalid : {"", "=", "a=b", "bad token", "bad\r\nheader"})
+		check(!ValidToken(invalid), "invalid bearer token");
+	check(request(full, token) == 401, "missing authorization");
+	check(request(prefix + "Authorization: Bearer incorrect\r\nContent-Length: 0\r\n\r\n", token) == 401, "bad authorization");
+	check(request(prefix + "Authorization: Basic " + token + "\r\nContent-Length: 0\r\n\r\n", token) == 401, "wrong authorization scheme");
+	check(request(prefix + "Authorization: Bearer " + token + "\r\nContent-Length: 0\r\n\r\n", token) == 200, "valid authorization");
+	check(request(prefix + "Authorization: bearer " + token + "\r\nContent-Length: 0\r\n\r\n", token) == 200, "case insensitive scheme");
+	check(request(prefix + "Authorization: Bearer " + token + "\r\nAuthorization: Bearer " + token + "\r\nContent-Length: 0\r\n\r\n", token) == 400, "duplicate authorization");
+	check(request(prefix + "Authorization: Bearer " + token + "\r\nOrigin: https://example.net\r\nContent-Length: 0\r\n\r\n", token) == 403, "origin remains protected with token");
+	check(request("GET /health HTTP/1.1\r\nHost: localhost:47321\r\n\r\n", token) == 401, "health requires authorization");
 
 	const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
 	Response resp;

@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
                    renderer="quick", fps=30, start_frame=0, end_frame=before["project_tempo"] * 60,
                    camera_save_id=cancel_camera, include_audio=False)
     cancel_job = started["job_id"]
+    assert call("get_export_status", job_id=cancel_job)["state"] in ("starting", "running")
+    snapshot = call("get_timelines", save_ids=[camera, other_camera], include_keyframes=False)
+    assert snapshot["count"] == 2 and [item["save_id"] for item in snapshot["timelines"]] == [camera, other_camera]
     call("cancel_export", job_id="0", error=True)
     requested = call("cancel_export", job_id=cancel_job)
     assert requested["cancel_requested"] and requested["state"] in ("starting", "running"), requested

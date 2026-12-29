@@ -1301,7 +1301,7 @@ namespace CppProject
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
-			if (name != "get_environment" && name != "list_timelines" && name != "get_timeline" &&
+			if (name != "get_environment" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
 				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))

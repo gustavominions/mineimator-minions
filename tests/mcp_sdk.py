@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import uuid
 
 import anyio
 import httpx
@@ -19,7 +20,33 @@ async def expect_error(call, code):
         raise AssertionError(f"expected rpc error {code}")
 
 
-async def check_session(read, write):
+async def check_scene(session):
+    async def call(name, /, **arguments):
+        result = await session.call_tool(name, arguments=arguments)
+        assert not result.isError, result
+        return json.loads(result.content[0].text)
+
+    created = []
+    prefix = "sdk-test-" + uuid.uuid4().hex[:10]
+    try:
+        folder = (await call("create_object", type="folder", name=prefix))["save_id"]
+        created.append(folder)
+        cube = (await call("create_object", type="cube", name=prefix + "-cube", parent_save_id=folder))["save_id"]
+        created.append(cube)
+        snapshot = await call("get_timelines", save_ids=[cube, folder], include_children=True)
+        assert snapshot == {"count": 2, "timelines": [
+            await call("get_timeline", save_id=sid) for sid in (cube, folder)
+        ]}, snapshot
+        assert snapshot["timelines"][0]["parent_save_id"] == folder
+        scene = (await session.read_resource("mineimator://scene")).contents
+        ids = {item["save_id"] for item in json.loads(scene[0].text)["timelines"]}
+        assert set(created) <= ids
+    finally:
+        for sid in reversed(created):
+            await call("delete_timeline", save_id=sid)
+
+
+async def check_session(read, write, disposable_editor=False):
     async with ClientSession(read, write) as session:
         info = await session.initialize()
         assert info.protocolVersion == "2025-03-26", info
@@ -44,6 +71,8 @@ async def check_session(read, write):
         await expect_error(session.list_resource_templates(cursor="invalid-cursor"), -32602)
         await expect_error(session.call_tool("unknown-tool"), -32602)
         await expect_error(session.read_resource("mineimator://unknown"), -32002)
+        if disposable_editor:
+            await check_scene(session)
 
 
 async def main(args):
@@ -53,7 +82,7 @@ async def main(args):
     async with httpx.AsyncClient(trust_env=False, headers=headers) as client:
         assert (await client.get(url + "/health")).status_code == 200
         async with streamable_http_client(url + "/mcp", http_client=client) as (read, write, _):
-            await check_session(read, write)
+            await check_session(read, write, args.disposable_editor)
     if token:
         async with httpx.AsyncClient(trust_env=False) as client:
             reply = await client.get(url + "/health")
@@ -62,15 +91,16 @@ async def main(args):
             assert (await client.get(url + "/health")).status_code == 401
     if args.executable:
         env = {"MINEIMATOR_MCP_TOKEN": token} if token else None
-        args = StdioServerParameters(
+        server = StdioServerParameters(
             command=args.executable, args=["--mcp-stdio", "--mcp-port", str(args.port)], env=env
         )
-        async with stdio_client(args) as (read, write):
-            await check_session(read, write)
+        async with stdio_client(server) as (read, write):
+            await check_session(read, write, args.disposable_editor)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=47321)
     parser.add_argument("--executable")
+    parser.add_argument("--disposable-editor", action="store_true", help="create and clean test objects in the disposable project")
     anyio.run(main, parser.parse_args())

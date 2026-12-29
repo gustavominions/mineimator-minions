@@ -857,6 +857,11 @@ namespace CppProject
 				sVar(window_busy) == STR(0))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
+				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && (RealType)a->position == 10.0)
+				{
+					std::fprintf(stderr, "CURVE_CARD_HOVER frame=10\n");
+					std::fflush(stderr);
+				}
 				if (sBool(mouse_left_pressed) && (tl->keyframe_select != from || global::_app->timeline_marker != a->position))
 					chosen = from;
 			}

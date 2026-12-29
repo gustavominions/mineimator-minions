@@ -9,6 +9,7 @@ export HOME="$out/home" XDG_CONFIG_HOME="$out/config" XDG_CACHE_HOME="$out/cache
 export XDG_DATA_HOME="$out/data" XDG_RUNTIME_DIR="$out/runtime" TMPDIR="$out/tmp"
 export QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
 export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null MINEIMATOR_CURVE_CARDS_QA=1
+export MINEIMATOR_CURVE_CAPTURE_DIR="$out"
 unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
 "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
 pid=$!

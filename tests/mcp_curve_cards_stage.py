@@ -36,23 +36,66 @@ def call(name, /, *, error=False, **args):
     return result
 
 
-def wait_for(predicate, timeout=30):
+def wait_for(predicate, timeout=30, label="visible curve workspace"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         answer = predicate()
         if answer:
             return answer
         time.sleep(.1)
-    raise AssertionError("timed out waiting for visible curve workspace")
+    raise AssertionError(f"timed out waiting for {label}")
 
 
-def event(pattern, offset=0):
+def event(pattern, offset=0, *, stable=False):
     def read():
         with opts.trace.open("rb") as stream:
             stream.seek(offset)
-            found = re.findall(pattern, stream.read().decode(errors="replace"))
+            found = re.findall(pattern, stream.read().decode(errors="replace"), re.DOTALL)
+        if stable:
+            return found[-1] if len(found) >= 2 and found[-1] == found[-2] else None
         return found[-1] if found else None
-    return wait_for(read)
+    return wait_for(read, label=pattern)
+
+
+def capture(path, handle):
+    request = path.with_suffix(".request")
+    request.touch(exist_ok=False)
+    wait_for(lambda: path.exists() and path.stat().st_size > 0 and not request.exists(), label="native GL widget presentation screenshot")
+    assert not request.exists(), request
+    size = subprocess.check_output(["identify", "-format", "%w %h %k", str(path)], timeout=10, text=True).split()
+    assert len(size) == 3 and int(size[0]) >= 640 and int(size[1]) >= 480 and int(size[2]) > 10, size
+    _, x, y, _, _, red, green, blue = handle
+    xx, yy = round(float(x)), round(float(y))
+    assert 7 <= xx < int(size[0])-7 and 7 <= yy < int(size[1])-7, (xx, yy, size)
+    raw = subprocess.check_output(["convert", str(path), "-crop", f"13x13+{xx-6}+{yy-6}",
+        "+repage", "-depth", "8", "rgb:-"], timeout=10)
+    rgb = tuple(map(int, (red, green, blue)))
+    matches = sum(all(abs(a-b) <= 8 for a,b in zip(raw[i:i+3], rgb))
+                  for i in range(0, len(raw), 3))
+    assert len(raw) == 13*13*3 and matches >= 4, ("native handle not visible in current frame", rgb, matches, path)
+
+
+HANDLE = r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+)"
+
+def settled_drag(offset):
+    def read():
+        with opts.trace.open("rb") as stream:
+            stream.seek(offset)
+            lines = stream.read().decode(errors="replace").splitlines()
+        update = None
+        settled = None
+        for line in lines:
+            match = re.fullmatch(r"CURVE_UPDATE frame=10 x=([0-9.]+) y=([0-9.]+)", line)
+            if match:
+                update = match.groups()
+                settled = None
+            elif line == "CURVE_STILL frame=10" and update:
+                settled = update
+        if settled and 42 <= float(settled[0]) <= 48 and 27 <= float(settled[1]) <= 33:
+            return settled
+        return None
+    return wait_for(read, label="native moved and stationary handle")
+
 
 
 def mouse(window, x, y, action=None):
@@ -80,43 +123,56 @@ with tempfile.TemporaryDirectory(prefix="minions-curve-workspace-") as tmp:
 
     before = curves(tl)
     offset = opts.trace.stat().st_size
-    window, x, y = event(r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+)", offset)
+    window, x, y = event(r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+)", offset, stable=True)
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
+    offset = opts.trace.stat().st_size
     mouse(window, x, y)
-    time.sleep(.35)
+    event(r"(CURVE_CARD_HOVER frame=10)", offset)
     offset = opts.trace.stat().st_size
     subprocess.run(["xdotool", "mousedown", "1"], check=True, timeout=5)
     try:
-        time.sleep(.35)
+        event(r"(CURVE_PICK frame=10)", offset)
     finally:
         subprocess.run(["xdotool", "mouseup", "1"], check=True, timeout=5)
-    event(r"(CURVE_PICK frame=10)", offset)
-    wait_for(lambda: call("get_app_state")["timeline_marker"] == 10)
+    wait_for(lambda: call("get_app_state")["timeline_marker"] == 10, label="native frame selection")
     actual = call("get_timeline", save_id=tl)
     assert [k["frame"] for k in actual["keyframes"] if k["selected"]] == [10], actual
     assert curves(tl) == before
 
-    handle_window, x, y, w, h = event(r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+)", offset)
+    offset = opts.trace.stat().st_size
+    handle = event(HANDLE, offset, stable=True)
+    handle_window, x, y, w, h, *_ = handle
     assert handle_window == window
     opts.screenshot.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["import", "-window", window, str(opts.screenshot)], check=True, timeout=10)
-    size = subprocess.check_output(["identify", "-format", "%w %h %k", str(opts.screenshot)], timeout=10, text=True).split()
-    assert len(size) == 3 and int(size[0]) >= 640 and int(size[1]) >= 480 and int(size[2]) > 10, size
+    capture(opts.screenshot, handle)
+    offset = opts.trace.stat().st_size
     mouse(window, x, y)
-    time.sleep(.35)
+    event(r"(CURVE_HOVER frame=10)", offset)
+    offset = opts.trace.stat().st_size
     subprocess.run(["xdotool", "mousedown", "1"], check=True, timeout=5)
     try:
-        time.sleep(.4)
+        event(r"(CURVE_BEGIN frame=10)", offset)
+        offset = opts.trace.stat().st_size
         mouse(window, float(x) + float(w) * .2, float(y) - float(h) * .3)
-        time.sleep(.8)
+        vx, vy = settled_drag(offset)
+        assert 42 <= float(vx) <= 48 and 27 <= float(vy) <= 33, (vx, vy)
     finally:
+        offset = opts.trace.stat().st_size
         subprocess.run(["xdotool", "mouseup", "1"], check=True, timeout=5)
-    after = wait_for(lambda: c if (c := curves(tl)) != before else None)
-    assert after[10]["transition"] == "bezier" and after[10]["ease_in"] != before[10]["ease_in"]
+    event(r"(CURVE_END frame=10)", offset)
+    after = wait_for(lambda: c if (c := curves(tl)) != before else None, label="native handle mutation")
+    assert after[10]["transition"] == "bezier"
+    assert after[10]["ease_in"] == [float(vx)/100, float(vy)/100], after
+    assert after[10]["ease_out"] == before[10]["ease_out"], after
     assert set(after) == set(before)
     assert all(after[k] == before[k] for k in before if k != 10)
 
-    subprocess.run(["import", "-window", window, str(opts.screenshot.with_stem(opts.screenshot.stem + "-edited"))], check=True, timeout=10)
+    offset = opts.trace.stat().st_size
+    moved_handle = event(HANDLE, offset, stable=True)
+    assert moved_handle[0] == window and moved_handle[1:3] != handle[1:3], moved_handle
+    edited = opts.screenshot.with_stem(opts.screenshot.stem + "-edited")
+    capture(edited, moved_handle)
+    assert edited.read_bytes() != opts.screenshot.read_bytes()
     call("history_action", action="undo")
     assert curves(tl) == before
     call("history_action", action="redo")

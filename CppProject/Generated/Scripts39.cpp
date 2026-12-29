@@ -83,15 +83,22 @@ namespace CppProject
 			if (now - loggedAt >= 500)
 			{
 				loggedAt = now;
-				std::fprintf(stderr, "CURVE_HANDLE frame=10 wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f\n",
+				std::fprintf(stderr, "CURVE_HANDLE frame=10 wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld\n",
 					(unsigned long long)AppWin->winId(), (double)((RealType)easeinxpos * App->scale),
-					(double)(easeinypos * App->scale), (double)(boxw * App->scale), (double)(boxh * App->scale));
+					(double)(easeinypos * App->scale), (double)(boxw * App->scale), (double)(boxh * App->scale),
+					(long long)color_get_red((IntType)colorin), (long long)color_get_green((IntType)colorin),
+					(long long)color_get_blue((IntType)colorin));
 				std::fflush(stderr);
 			}
 		}
 		if (app_mouse_box(self, easeinxpos - IntType(5), easeinypos - IntType(5), IntType(10), IntType(10)))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
+			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && global::_app->timeline_marker == IntType(10))
+			{
+				std::fprintf(stderr, "CURVE_%s frame=10\n", sBool(mouse_left) ? "BEGIN" : "HOVER");
+				std::fflush(stderr);
+			}
 			if (sBool(mouse_left))
 			{
 				sVar(window_busy) = /*"bezier/ease_in"*/ STR(1735);
@@ -128,9 +135,27 @@ namespace CppProject
 					points[IntType(3)] = IntType(100) - points.ValueRef(IntType(1));
 				}
 				update = true;
+				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && global::_app->timeline_marker == IntType(10))
+				{
+					std::fprintf(stderr, "CURVE_UPDATE frame=10 x=%.1f y=%.1f\n",
+						(double)points.Value(IntType(0)).ToReal(), (double)points.Value(IntType(1)).ToReal());
+					std::fflush(stderr);
+				}
+			}
+			else if (sBool(mouse_left) && qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && global::_app->timeline_marker == IntType(10))
+			{
+				std::fprintf(stderr, "CURVE_STILL frame=10\n");
+				std::fflush(stderr);
 			}
 			if (!sBool(mouse_left))
+			{
+				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && global::_app->timeline_marker == IntType(10))
+				{
+					std::fprintf(stderr, "CURVE_END frame=10\n");
+					std::fflush(stderr);
+				}
 				sVar(window_busy) = /*""*/ STR(0);
+			}
 		}
 		if (sVar(window_busy) == /*"bezier/ease_out"*/ STR(1736))
 		{

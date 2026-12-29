@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
 
 namespace CppProject
 {
@@ -371,8 +372,15 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
-						for (IntType v = IntType(0); v < e_value_amount; v++)
-							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+						if (defaults.Size() == e_value_amount)
+							self->value = defaults;
+						else
+						{
+							self->value.Arr().vec.Alloc(e_value_amount);
+							for (IntType v = IntType(0); v < e_value_amount; v++)
+								self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						}
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
 						project_load_values_update(self, DsMap(kfmap).Value(key));
 						if (global::load_format < e_project_FORMAT_210 && static_cast<obj_timeline*>(Obj(self.otherId))->type == e_tl_type_CAMERA)
@@ -664,12 +672,24 @@ namespace CppProject
 		project_update_counts();
 	}
 	
+	static IntType project_load_value_name_index(const VarType& name)
+	{
+		if (is_string(name))
+		{
+			IntType candidate = name.Str().GetId() - STR(455).GetId();
+			if (candidate >= 0 && candidate < ds_list_size(global::value_name_list) &&
+				DsList(global::value_name_list).Value(candidate) == name)
+				return candidate;
+		}
+		return ds_list_find_index(global::value_name_list, name);
+	}
+
 	void project_load_values(VarType map, VarType arr)
 	{
 		VarType key = ds_map_find_first((IntType)(map));
 		while (!is_undefined(key))
 		{
-			IntType index = ds_list_find_index(global::value_name_list, project_load_values_update_name(key));
+			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
 				if (tl_value_is_bool(index))
@@ -875,11 +895,13 @@ namespace CppProject
 	
 	void project_reset(ScopeAny self)
 	{
+		CloseAnimationLayerDialog();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);
 		project_reset_backup(self);
 		history_clear(self);
+		global::_app->animation_clip_catalog.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;
@@ -932,15 +954,18 @@ namespace CppProject
 			}
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
-		withAll (obj_template, self->id)
-			instance_destroy(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			if (!self->delete_ready)
-				tl_remove_clean(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			instance_destroy(ScopeAny(self));
+		{
+			ProjectResetKeyframeScope discardKeyframes;
+			withAll (obj_template, self->id)
+				instance_destroy(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				if (!self->delete_ready)
+					tl_remove_clean(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				instance_destroy(ScopeAny(self));
+		}
 		
 		VarType key = ds_map_find_first(global::render_item_vbuffer_map);
 		while (!is_undefined(key))

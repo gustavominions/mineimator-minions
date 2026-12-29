@@ -39,6 +39,63 @@ namespace CppProject
 
 		double Milliseconds(Stage stage) const { return elapsed[stage] / 1000000.0; }
 
+		static void PointShadowPass(bool multiview)
+		{
+			if (active)
+			{
+				active->pointShadowPasses++;
+				if (multiview)
+					active->pointMultiviewPasses++;
+			}
+		}
+		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
+		struct StorageStats
+		{
+			std::uint64_t updates = 0, requestedBytes = 0;
+			std::int64_t nanoseconds = 0;
+
+			void Add(const StorageStats& other)
+			{
+				updates += other.updates;
+				requestedBytes += other.requestedBytes;
+				nanoseconds += other.nanoseconds;
+			}
+		};
+
+		const StorageStats& Storage(std::size_t stage) const { return storage[stage]; }
+
+		class StorageClock
+		{
+		public:
+			StorageClock() : profile(active)
+			{
+				if (profile)
+					start = std::chrono::steady_clock::now();
+			}
+			~StorageClock()
+			{
+				if (profile && requested)
+				{
+					auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+						std::chrono::steady_clock::now() - start).count();
+					StorageStats event{1, bytes, elapsed};
+					(profile->depth ? profile->pendingStorage : profile->storage[Count]).Add(event);
+				}
+			}
+			StorageClock(const StorageClock&) = delete;
+			StorageClock& operator=(const StorageClock&) = delete;
+
+			bool Enabled() const { return profile != nullptr; }
+			void Request(std::uint64_t size) { bytes = size; requested = true; }
+
+		private:
+			RenderPassProfile* profile;
+			bool requested = false;
+			std::uint64_t bytes = 0;
+			std::chrono::steady_clock::time_point start;
+		};
+
 		class Clock
 		{
 		public:
@@ -52,8 +109,8 @@ namespace CppProject
 			}
 			~Clock()
 			{
-				if (profile)
-					--profile->depth;
+				if (profile && --profile->depth == 0)
+					profile->FinishStorage(Count);
 			}
 			Clock(const Clock&) = delete;
 			Clock& operator=(const Clock&) = delete;
@@ -64,6 +121,7 @@ namespace CppProject
 					return;
 				auto now = std::chrono::steady_clock::now();
 				profile->elapsed[stage] += std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+				profile->FinishStorage(stage);
 				last = now;
 			}
 
@@ -74,10 +132,18 @@ namespace CppProject
 		};
 
 	private:
+		void FinishStorage(std::size_t stage)
+		{
+			storage[stage].Add(pendingStorage);
+			pendingStorage = {};
+		}
+
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;
 		std::array<std::int64_t, Count> elapsed{};
+		std::array<StorageStats, Count + 1> storage{};
+		StorageStats pendingStorage;
 		unsigned depth = 0;
 	};
 }

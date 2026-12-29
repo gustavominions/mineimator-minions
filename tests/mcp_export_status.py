@@ -31,6 +31,35 @@ def call(name, /, *, error=False, **args):
     assert result.get("isError", False) == error, (name, args, result)
     return result if error else json.loads(result["content"][0]["text"])
 
+def terminal_snapshot(job, cube):
+    global rid
+    calls = [("get_export_status", {"job_id": job}), ("get_app_state", {}),
+             ("get_timeline", {"save_id": cube})]
+    requests = []
+    for name, arguments in calls:
+        rid += 1
+        requests.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                         "params": {"name": name, "arguments": arguments}})
+    req = urllib.request.Request(url, json.dumps(requests).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as response:
+        replies = json.load(response)
+    by_id = {reply["id"]: reply for reply in replies}
+    assert len(by_id) == len(replies) == len(requests), replies
+    result = []
+    for request in requests:
+        reply = by_id[request["id"]]
+        assert "error" not in reply and not reply["result"].get("isError", False), reply
+        result.append(json.loads(reply["result"]["content"][0]["text"]))
+    return result
+
+
+def check_restored(app, timeline):
+    assert app["timeline_marker"] == 4, app
+    assert len(timeline["world_pos"]) == 3
+    assert all(abs(a-b) < 1e-6 for a,b in zip(timeline["world_pos"], (8,0,0))), timeline
+    assert abs(timeline["values"]["POS_X"] - 8) < 1e-6, timeline
+
 
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
@@ -38,8 +67,11 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
     call("project_action", action="new", name="export-test", folder=tmp)
     camera = call("create_object", type="camera", name="export camera")["save_id"]
     other_camera = call("create_object", type="camera", name="cancel camera")["save_id"]
-    call("create_object", type="cube", name="export cube")
+    cube = call("create_object", type="cube", name="export cube")["save_id"]
+    call("add_keyframe", save_id=cube, frame=0, values={"POS_X": 0, "TRANSITION": "linear"})
+    call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 20})
     call("set_playback", marker=4)
+    check_restored(call("get_app_state"), call("get_timeline", save_id=cube))
     before = call("get_app_state")
     previous_camera = before["active_camera_save_id"]
     cancel_camera = other_camera if previous_camera == camera else camera
@@ -48,12 +80,15 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
                    renderer="quick", fps=30, start_frame=0, end_frame=before["project_tempo"] * 60,
                    camera_save_id=cancel_camera, include_audio=False)
     cancel_job = started["job_id"]
+    assert call("get_export_status", job_id=cancel_job)["state"] in ("starting", "running")
+    snapshot = call("get_timelines", save_ids=[camera, other_camera], include_keyframes=False)
+    assert snapshot["count"] == 2 and [item["save_id"] for item in snapshot["timelines"]] == [camera, other_camera]
     call("cancel_export", job_id="0", error=True)
     requested = call("cancel_export", job_id=cancel_job)
     assert requested["cancel_requested"] and requested["state"] in ("starting", "running"), requested
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        cancelled = call("get_export_status", job_id=cancel_job)
+        cancelled, after_cancel, cancel_pose = terminal_snapshot(cancel_job, cube)
         if cancelled["state"] not in ("starting", "running"):
             break
         time.sleep(0.1)
@@ -62,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
     assert cancelled["state"] == "cancelled" and not cancelled["success"], cancelled
     assert cancelled["cancel_requested"] and cancelled["frames_done"] < cancelled["total_frames"], cancelled
     assert call("cancel_export", job_id=cancel_job) == cancelled
-    after_cancel = call("get_app_state")
+    check_restored(after_cancel, cancel_pose)
     assert after_cancel["export"] == cancelled and after_cancel["window_state"] != "export_movie"
     assert after_cancel["active_camera_save_id"] == previous_camera
     assert after_cancel["timeline_marker"] == before["timeline_marker"]
@@ -74,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
     expected = max(1, math.ceil(end / before["project_tempo"] * fps))
     start = call("export_video", output_path=str(output), width=96, height=64,
                  renderer="quick", fps=fps, start_frame=0, end_frame=end,
-                 camera_save_id=camera, include_audio=False)
+                 include_audio=False)
     assert start["total_frames"] == expected
     job = start["job_id"]
     assert job != cancel_job
@@ -82,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
     previous = 0
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        status = call("get_export_status", job_id=job)
+        status, after, pose = terminal_snapshot(job, cube)
         assert previous <= status["frames_done"] <= expected, status
         previous = status["frames_done"]
         if status["state"] not in ("starting", "running"):
@@ -96,9 +131,10 @@ with tempfile.TemporaryDirectory(prefix="minions-export-") as tmp:
     assert output.is_file() and output.stat().st_size > 16
     with output.open("rb") as file:
         assert file.read(16)[4:8] == b"ftyp"
-    after = call("get_app_state")
+    check_restored(after, pose)
     assert after["export"] == status
     assert after["window_state"] != "export_movie"
+    assert after["active_camera_save_id"] == previous_camera
     assert after["project_video_width"] == before["project_video_width"]
     assert after["project_video_height"] == before["project_video_height"]
     if ffprobe := shutil.which("ffprobe"):

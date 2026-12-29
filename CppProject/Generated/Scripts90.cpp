@@ -7,6 +7,12 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
@@ -671,6 +677,18 @@ namespace CppProject
 		buttonsx += IntType(24) + IntType(6);
 		if (draw_button_icon(self, /*"timeline/runcycle"*/ STR(5457), buttonsx, buttonsy, IntType(24), IntType(24), false, icons_RUN_CYCLE, null_, !file_exists_lib(sStr(timeline_settings_run_fn)), /*"tooltip/tl/run"*/ STR(5458)))
 			action_tl_load_loop(self, sStr(timeline_settings_run_fn));
+		buttonsx += IntType(24) + IntType(4);
+		tip_set(self, StringType("Animation layers and clips"), buttonsx, buttonsy, IntType(24), IntType(24));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && App && AppWin)
+		{
+			std::fprintf(stderr, "ANIM_LAYER_BUTTON wid=%llu x=%.0f y=%.0f\n",
+				static_cast<unsigned long long>(AppWin->winId()), (buttonsx.ToReal()+12)*App->scale, (buttonsy.ToReal()+12)*App->scale);
+			std::fflush(stderr);
+		}
+#endif
+		if (draw_button_icon(self, StringType("timeline/animation_layers"), buttonsx, buttonsy, IntType(24), IntType(24), false, icons_LIBRARY))
+			QueueAnimationLayerDialog();
 		buttonsx += IntType(24) + IntType(4);
 		draw_divide_vertical(buttonsx, buttonsy + IntType(2), IntType(20));
 		buttonsx += IntType(6);

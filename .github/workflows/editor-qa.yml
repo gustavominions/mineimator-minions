@@ -370,7 +370,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-curve-workspace-retry
+          name: native-curve-workspace-scrolled
           path: |
             ${{ runner.temp }}/curve-workspace/*.png
             ${{ runner.temp }}/curve-workspace/*.log

@@ -46,14 +46,14 @@ def wait_for(predicate, timeout=30, label="visible curve workspace"):
     raise AssertionError(f"timed out waiting for {label}")
 
 
-def event(pattern, offset=0, *, stable=False):
+def event(pattern, offset=0, *, stable=False, accept=lambda _: True):
     def read():
         with opts.trace.open("rb") as stream:
             stream.seek(offset)
             found = re.findall(pattern, stream.read().decode(errors="replace"), re.DOTALL)
         if stable:
-            return found[-1] if len(found) >= 2 and found[-1] == found[-2] else None
-        return found[-1] if found else None
+            return found[-1] if len(found) >= 2 and found[-1] == found[-2] and accept(found[-1]) else None
+        return found[-1] if found and accept(found[-1]) else None
     return wait_for(read, label=pattern)
 
 
@@ -64,7 +64,8 @@ def capture(path, handle):
     assert not request.exists(), request
     size = subprocess.check_output(["identify", "-format", "%w %h %k", str(path)], timeout=10, text=True).split()
     assert len(size) == 3 and int(size[0]) >= 640 and int(size[1]) >= 480 and int(size[2]) > 10, size
-    _, x, y, _, _, red, green, blue = handle
+    _, x, y, _, _, red, green, blue, top, bottom = handle
+    assert float(top)+12 <= float(y) <= float(bottom)-12, handle
     xx, yy = round(float(x)), round(float(y))
     assert 7 <= xx < int(size[0])-7 and 7 <= yy < int(size[1])-7, (xx, yy, size)
     raw = subprocess.check_output(["convert", str(path), "-crop", f"13x13+{xx-6}+{yy-6}",
@@ -75,7 +76,7 @@ def capture(path, handle):
     assert len(raw) == 13*13*3 and matches >= 4, ("native handle not visible in current frame", rgb, matches, path)
 
 
-HANDLE = r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+)"
+HANDLE = r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+) top=([0-9.]+) bottom=([0-9.]+)"
 
 def settled_drag(offset):
     def read():
@@ -141,6 +142,17 @@ with tempfile.TemporaryDirectory(prefix="minions-curve-workspace-") as tmp:
 
     offset = opts.trace.stat().st_size
     handle = event(HANDLE, offset, stable=True)
+    for _ in range(6):
+        handle_y, top, bottom = map(float, (handle[2], handle[-2], handle[-1]))
+        if top + 20 <= handle_y <= bottom - 20:
+            break
+        # The keyframe inspector scrolls independently of the timeline.
+        mouse(handle[0], handle[1], (top + bottom) / 2)
+        offset = opts.trace.stat().st_size
+        direction = "5" if handle_y > bottom - 20 else "4"
+        subprocess.run(["xdotool", "click", "--repeat", "3", "--delay", "100", direction], check=True, timeout=5)
+        handle = event(HANDLE, offset, stable=True, accept=lambda h: abs(float(h[2])-handle_y) > 2)
+    assert float(handle[-2])+20 <= float(handle[2]) <= float(handle[-1])-20, ("handle remains clipped", handle)
     handle_window, x, y, w, h, *_ = handle
     assert handle_window == window
     opts.screenshot.parent.mkdir(parents=True, exist_ok=True)

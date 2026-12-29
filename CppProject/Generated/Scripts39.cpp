@@ -83,11 +83,13 @@ namespace CppProject
 			if (now - loggedAt >= 500)
 			{
 				loggedAt = now;
-				std::fprintf(stderr, "CURVE_HANDLE frame=10 wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld\n",
+				std::fprintf(stderr, "CURVE_HANDLE frame=10 wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
 					(unsigned long long)AppWin->winId(), (double)((RealType)easeinxpos * App->scale),
 					(double)(easeinypos * App->scale), (double)(boxw * App->scale), (double)(boxh * App->scale),
 					(long long)color_get_red((IntType)colorin), (long long)color_get_green((IntType)colorin),
-					(long long)color_get_blue((IntType)colorin));
+					(long long)color_get_blue((IntType)colorin),
+					(double)((RealType)sVar(content_y) * App->scale),
+					(double)(((RealType)sVar(content_y) + (RealType)sVar(content_height)) * App->scale));
 				std::fflush(stderr);
 			}
 		}

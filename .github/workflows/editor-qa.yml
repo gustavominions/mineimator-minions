@@ -158,7 +158,8 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
             test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
             export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
@@ -216,6 +217,13 @@ jobs:
           if [ "$ready" != 1 ]; then
             tail -120 "$smoke/editor.log"
             exit 1
+          fi
+          if [ "$ASSET_TESTS" = true ]; then
+            for ((i=0; i<30; ++i)); do
+              if grep -q '^WORLD_ATLAS_CACHE ' "$smoke/editor.log"; then break; fi
+              sleep 1
+            done
+            grep '^WORLD_ATLAS_CACHE 0 ' "$smoke/editor.log"
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" - "$port" <<'PY'
           import sys
@@ -294,6 +302,22 @@ jobs:
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          rows = []
+          for filename in sys.argv[1:]:
+              lines = [line for line in Path(filename).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
+              assert len(lines) == 1, (filename, lines)
+              match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
+              assert match and 0 < int(match[2]) <= 4096, (filename, lines)
+              rows.append(match.groups())
+          assert [row[0] for row in rows] == ["0", "1"], rows
+          print("world preview atlas raw and semantic parity", rows[0], rows[1], flush=True)
+          assert rows[0][3] == rows[1][3], ("semantic atlas mismatch", rows)
+          assert rows[0][1:3] == rows[1][1:3], ("raw atlas mismatch", rows)
+          PY
             python3 - "$fixture/selection.schem" <<'PY'
           import gzip
           import sys

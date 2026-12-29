@@ -227,6 +227,25 @@ namespace CppProject
 	{
 #if RELEASE_MODE
 #if OS_WINDOWS
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+		if (qEnvironmentVariableIntValue("MINEIMATOR_WORLD_ATLAS_TEST") == 1)
+		{
+			const QFileInfo info(qEnvironmentVariable("MINEIMATOR_TEST_DATA_ROOT"));
+			const QFileInfo fixture(qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE"));
+			const QFileInfo runner(qEnvironmentVariable("RUNNER_TEMP"));
+			const QString rootPath = QDir::fromNativeSeparators(info.canonicalFilePath());
+			const QString fixturePath = QDir::fromNativeSeparators(fixture.canonicalFilePath());
+			const QString runnerPath = QDir::fromNativeSeparators(runner.canonicalFilePath());
+			if (!info.isAbsolute() || !info.isDir() || info.isSymLink() ||
+				!fixture.isAbsolute() || !fixture.isDir() || fixture.isSymLink() ||
+				!runner.isAbsolute() || !runner.isDir() ||
+				rootPath.isEmpty() || runnerPath.isEmpty() || fixturePath.isEmpty() ||
+				!rootPath.startsWith(runnerPath + "/", Qt::CaseInsensitive) ||
+				!fixturePath.startsWith(rootPath + "/", Qt::CaseInsensitive))
+				qFatal("invalid disposable atlas test data root");
+			return rootPath + "/";
+		}
+#endif
 		return QStandardPaths::standardLocations(QStandardPaths::AppDataLocation)[0] + "_tmp/";
 #else
 		return QDir::tempPath() + "/" + StringType(PROJECT_NAME) + "_tmp/";

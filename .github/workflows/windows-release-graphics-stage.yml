@@ -232,3 +232,8 @@ jobs:
             Get-Content $stdout -Tail 60 -ErrorAction SilentlyContinue
             Get-Content $stderr -Tail 60 -ErrorAction SilentlyContinue
           }
+
+      - name: verify native atlas cold and cache hit
+        timeout-minutes: 10
+        shell: pwsh
+        run: .\tests\windows_atlas_stage.ps1

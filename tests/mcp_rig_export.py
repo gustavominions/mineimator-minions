@@ -59,36 +59,48 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     new = {sid: t for sid, t in timelines().items() if sid not in before}
     parts = [sid for sid in new if sid != character]
     assert parts, new
-    limb = parts[0]
+    capabilities = {sid: call("configure_ik", save_id=sid) for sid in parts}
+    ik_limb = next(sid for sid, cap in capabilities.items() if cap["ik_supported"])
+    bend_limb = next(sid for sid, cap in capabilities.items() if cap["bend_ik_supported"])
     internal = call("create_object", type="cube", name="ik-target", parent_save_id=rig)["save_id"]
     outside = call("create_object", type="cube", name="outside")["save_id"]
     call("set_playback", playing=False, marker=0)
-    call("configure_ik", save_id=limb, frame=0, ik_target_save_id=internal,
-         bend_ik_target_save_id=internal)
+    ik_modifier = call("configure_ik", save_id=ik_limb, frame=0, ik_target_save_id=internal,
+                       ik_blend=1)["ik_modifier_save_id"]
+    bend_modifier = call("configure_ik", save_id=bend_limb, frame=0, bend_ik_target_save_id=internal,
+                         bend_ik_influence=1)["bend_ik_modifier_save_id"]
+    assert ik_modifier and bend_modifier and ik_modifier != bend_modifier
+    assert call("configure_ik", save_id=ik_limb)["ik_modifier_save_id"] == ik_modifier
+    assert call("configure_ik", save_id=bend_limb)["bend_ik_modifier_save_id"] == bend_modifier
+    assert call("configure_ik", save_id=ik_limb, frame=0,
+                ik_target_save_id=internal)["ik_modifier_save_id"] == ik_modifier
+    call("set_playback", marker=0)
+    assert call("get_timeline", save_id=ik_limb)["values"]["IK_TARGET"] == internal
+    assert call("get_timeline", save_id=bend_limb)["values"]["BEND_IK_TARGET"] == internal
     saved = call("project_action", action="save")
     scene = Path(saved["path"])
     doc = json.loads(scene.read_text(encoding="utf-8"))
-    assert values(doc, limb, 0)["IK_TARGET"] == internal
-    assert values(doc, limb, 0)["BEND_IK_TARGET"] == internal
+    assert values(doc, ik_modifier, 0)["IK_TARGET"] == internal
+    assert values(doc, bend_modifier, 0)["BEND_IK_TARGET"] == internal
     selected = {sid for sid, t in timelines().items() if t["selected"]}
     outfile = directory / "rig.miobject"
     result = call("export_rig", save_id=rig, output_path=str(outfile))
-    assert result["saved"] and result["timeline_count"] == len(parts) + 3, result
+    assert result["saved"] and result["timeline_count"] == len(parts) + 5, result
     native = outfile.read_bytes()
     asset = json.loads(native)
     assert not asset["resources"]
-    assert values(asset, limb, 0)["IK_TARGET"] == internal
-    assert values(asset, limb, 0)["BEND_IK_TARGET"] == internal
+    assert values(asset, ik_modifier, 0)["IK_TARGET"] == internal
+    assert values(asset, bend_modifier, 0)["BEND_IK_TARGET"] == internal
     assert {sid for sid, t in timelines().items() if t["selected"]} == selected
     assert not call("get_app_state")["project_changed"]
     call("export_rig", save_id=rig, output_path=str(outfile), error=True)
     assert outfile.read_bytes() == native
 
     rejected = directory / "rejected.miobject"
-    call("configure_ik", save_id=limb, frame=0, ik_target_save_id=outside)
+    call("configure_ik", save_id=ik_limb, frame=0, ik_target_save_id=outside)
     call("export_rig", save_id=rig, output_path=str(rejected), error=True)
     assert not rejected.exists()
-    call("configure_ik", save_id=limb, frame=0, ik_target_save_id=internal)
+    call("configure_ik", save_id=ik_limb, frame=0, ik_target_save_id=internal)
     external = directory / "texture.png"
     external.write_bytes(texture())
     resource = call("import_asset", path=str(external), type="texture")["save_id"]
@@ -103,12 +115,21 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     assert target != internal
     saved = call("project_action", action="save")
     doc = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
-    imported_limbs = [t for t in doc["timelines"] if t["id"] in created
-                      and t["keyframes"].get("0", {}).get("BEND_IK_TARGET") == target]
-    assert len(imported_limbs) == 1, imported_limbs
-    assert imported_limbs[0]["keyframes"]["0"]["IK_TARGET"] == target
+    imported_modifiers = {}
+    for key in ("IK_TARGET", "BEND_IK_TARGET"):
+        matches = [t for t in doc["timelines"] if t["id"] in created
+                   and t["keyframes"].get("0", {}).get(key) == target]
+        assert len(matches) == 1, (key, matches)
+        assert matches[0]["parent"] in created
+        imported_modifiers[key] = matches[0]
+    assert imported_modifiers["IK_TARGET"]["id"] != imported_modifiers["BEND_IK_TARGET"]["id"]
     assert call("project_action", action="open", path=saved["path"])["loaded"]
     call("set_playback", marker=0)
-    values_after = call("get_timeline", save_id=imported_limbs[0]["id"])["values"]
-    assert values_after["IK_TARGET"] == target and values_after["BEND_IK_TARGET"] == target, values_after
+    for key, modifier in imported_modifiers.items():
+        details = call("get_timeline", save_id=modifier["id"])
+        frame = next(k for k in details["keyframes"] if k["frame"] == 0)
+        assert frame["values"][key] == target, frame
+        assert details["values"][key] == target, details
+        parent = call("get_timeline", save_id=modifier["parent"])
+        assert parent["values"][key] == target, parent
     print("rig native export, import remap, dependency rejection and save/reopen passed")

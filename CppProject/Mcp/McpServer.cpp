@@ -1542,7 +1542,7 @@ namespace CppProject
 			p["bend_ik_target_save_id"] = MakeProp("string", "Optional Bend-IK target timeline save_id (or 'none')");
 			p["bend_ik_influence"] = MakeProp("number", "Bend-IK influence (0..1)");
 			p["frame"] = MakeProp("number", "Optional frame to keyframe IK settings");
-			tools.append(MakeToolDef("configure_ik", "Configure Inverse Kinematics (IK) and Bend-IK targets, blend, and pole angles on a bodypart timeline.", p, {"save_id"}));
+			tools.append(MakeToolDef("configure_ik", "Query IK support or configure native IK and Bend-IK modifiers on a model part. Existing modifiers are reused.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -2999,19 +2999,86 @@ namespace CppProject
 		if (!tl || tl->type != e_tl_type_MODEL_PART)
 			return MakeTextResult("Bodypart timeline not found.", true);
 
-		QJsonObject values;
-		if (args.contains("ik_target_save_id")) values["ik_target"] = args["ik_target_save_id"];
-		if (args.contains("ik_blend")) values["ik_blend"] = args["ik_blend"];
-		if (args.contains("ik_target_angle_save_id")) values["ik_target_angle"] = args["ik_target_angle_save_id"];
-		if (args.contains("ik_angle_offset")) values["ik_angle_offset"] = args["ik_angle_offset"];
-		if (args.contains("bend_ik_target_save_id")) values["bend_ik_target"] = args["bend_ik_target_save_id"];
-		if (args.contains("bend_ik_influence")) values["bend_ik_influence"] = args["bend_ik_influence"];
-		QJsonObject edit;
-		edit["save_id"] = tl->save_id.ToStr().QStr();
-		edit["values"] = values;
-		if (args.contains("frame"))
-			edit["frame"] = args["frame"];
-		return ToolSetTimelineValues(edit);
+		struct ModifierEdit
+		{
+			IntType type;
+			const char* idKey;
+			const char* supportedKey;
+			QList<QPair<IntType, VarType>> values;
+		};
+		ModifierEdit ik{e_modifier_IK, "ik_modifier_save_id", "ik_supported", {}};
+		ModifierEdit bend{e_modifier_BEND_IK, "bend_ik_modifier_save_id", "bend_ik_supported", {}};
+		QJsonObject out{{"save_id", tl->save_id.ToStr().QStr()}};
+		QJsonArray applied;
+		const auto read = [&](ModifierEdit& edit, const char* key, IntType vid, bool target, bool blend) {
+			if (!args.contains(key))
+				return true;
+			const QJsonValue input = args[key];
+			if (!target && (!input.isDouble() || !std::isfinite(input.toDouble()) ||
+				(blend && (input.toDouble() < 0 || input.toDouble() > 1))))
+				return false;
+			VarType value;
+			if (!JsonToGmlVar(vid, input, value) || (target && value == tl->id))
+				return false;
+			edit.values.append(qMakePair(vid, value));
+			applied.append(DsList(global::value_name_list).Value(vid).ToStr().QStr().toLower());
+			return true;
+		};
+		if (!read(ik, "ik_target_save_id", e_value_IK_TARGET, true, false) ||
+			!read(ik, "ik_blend", e_value_IK_BLEND, false, true) ||
+			!read(ik, "ik_target_angle_save_id", e_value_IK_TARGET_ANGLE, true, false) ||
+			!read(ik, "ik_angle_offset", e_value_IK_ANGLE_OFFSET, false, false) ||
+			!read(bend, "bend_ik_target_save_id", e_value_BEND_IK_TARGET, true, false) ||
+			!read(bend, "bend_ik_influence", e_value_BEND_IK_INFLUENCE, false, true))
+			return MakeTextResult("Invalid IK target, angle or blend.", true);
+
+		for (ModifierEdit* edit : {&ik, &bend})
+		{
+			const bool supported = tl_modifier_supported(tl->id, edit->type) != 0;
+			out[edit->supportedKey] = supported;
+			const VarType id = tl_modifier_find(tl->id, edit->type);
+			out[edit->idKey] = id == null_ ? QJsonValue(QJsonValue::Null) : QJsonValue(save_id_get(id).ToStr().QStr());
+			if (!edit->values.isEmpty() && !supported)
+				return MakeTextResult(QString(edit->supportedKey) + " is false for this bodypart.", true);
+		}
+		if (applied.isEmpty())
+			return MakeJsonResult(out);
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		RealType frame;
+		if (!ReadFrame(args, frame))
+			return MakeTextResult("frame must be a nonnegative integer.", true);
+
+		QJsonArray completed;
+		for (ModifierEdit* edit : {&ik, &bend})
+		{
+			if (edit->values.isEmpty())
+				continue;
+			VarType id = tl_modifier_find(tl->id, edit->type);
+			if (id == null_)
+			{
+				tl_deselect_all();
+				tl_select(ScopeAny(tl->id));
+				app_update_tl_edit(ScopeAny(global::_app->id));
+				if (action_tl_modifier_add(ScopeAny(global::_app->id), edit->type))
+					id = tl_modifier_find(tl->id, edit->type);
+			}
+			obj_timeline* modifier = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+			if (!modifier || !ApplyTimelineEdits(modifier, frame, args.contains("frame") || modifier->animated, edit->values))
+			{
+				out["completed_modifiers"] = completed;
+				out["error"] = "Failed to create or edit IK modifier.";
+				return MakeJsonResult(out, true);
+			}
+			out[edit->idKey] = modifier->save_id.ToStr().QStr();
+			completed.append(out[edit->idKey]);
+		}
+		tl_modifier_apply(tl->id);
+		tl_update_matrix(ScopeAny(tl->id));
+		out["frame"] = frame;
+		out["applied"] = applied;
+		out["completed_modifiers"] = completed;
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolConfigureParticles(const QJsonObject& args)

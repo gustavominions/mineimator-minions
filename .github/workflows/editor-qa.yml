@@ -221,7 +221,6 @@ jobs:
           anyio.run(ping)
           PY
           if [ "$ASSET_TESTS" = true ]; then
-            "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -245,6 +244,7 @@ jobs:
           state = json.loads(result["content"][0]["text"])
           assert state["project_name"] == "editor-qa" and Path(state["project_folder"]).resolve() == folder, state
           PY
+            "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"

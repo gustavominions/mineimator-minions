@@ -8,8 +8,7 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
-#include <QCryptographicHash>
-#include <cstdio>
+#include "AppHandler.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 
@@ -379,67 +378,27 @@ namespace CppProject
 			log({ /*"Minecraft map error"*/ STR(2833), /*"Colors not found"*/ STR(2836) });
 			return IntType(0);
 		}
-		IntType surf = surface_create({ IntType(128), IntType(128) });
-		surface_set_target(surf);
-	{
-		draw_clear_alpha(c_black, 0.0);
-		IntType col;
-		for (IntType xx = IntType(0); xx < IntType(128); xx++)
+		QImage image(128, 128, QImage::Format_RGBA8888);
+		image.fill(Qt::transparent);
+		const int yOffset = IS_OPENGL ? 1 : 0;
+		for (int y = yOffset; y < 128; y++)
 		{
-			for (IntType yy = IntType(0); yy < IntType(128); yy++)
+			uchar* row = image.scanLine(y);
+			for (int x = 0; x < 128; x++)
 			{
-				col = buffer_peek(global::buffer_current, (IntType)(colors + (xx + yy * IntType(128))), buffer_u8);
-				if (col > IntType(3))
-					draw_point_color(xx + (IntType(1) * (IntType)is_cpp()), yy + (IntType(1) * (IntType)is_cpp()), (IntType)(global::minecraft_map_color_array.ValueRef(col)));
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - yOffset) * 128)), buffer_u8);
+				if (col > 3)
+				{
+					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
+					uchar* pixel = row + x * 4;
+					pixel[0] = rgb.red();
+					pixel[1] = rgb.green();
+					pixel[2] = rgb.blue();
+					pixel[3] = 255;
+				}
 			}
 		}
-	}
-		surface_reset_target();
-		map = texture_surface(surf);
-		if (Sprite* sprite = FindSprite(map))
-		{
-			QImage expected(128, 128, QImage::Format_RGBA8888);
-			QImage actual(128, 128, QImage::Format_RGBA8888);
-			expected.fill(Qt::transparent);
-			for (int y = 0; y < 128; y++)
-				for (int x = 0; x < 128; x++)
-				{
-					IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + y * 128)), buffer_u8);
-					if (col > 3)
-						expected.setPixelColor(x, y, GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col)));
-					actual.setPixelColor(x, y, sprite->GetPixel(0, QPoint(x, y)));
-				}
-			auto digest = [](const QImage& image) {
-				return QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(image.constBits()), 128 * 128 * 4), QCryptographicHash::Sha256).toHex();
-			};
-			int actualOpaque = 0, expectedOpaque = 0;
-			for (int y = 0; y < 128; y++)
-				for (int x = 0; x < 128; x++)
-				{
-					actualOpaque += actual.pixelColor(x, y).alpha() == 255;
-					expectedOpaque += expected.pixelColor(x, y).alpha() == 255;
-				}
-			const QByteArray filename = fn.QStr().toUtf8();
-			const QByteArray actualSha = digest(actual), expectedSha = digest(expected);
-			std::fprintf(stderr, "minecraft map full pixel oracle %s actual %s %d expected %s %d\n",
-				filename.constData(), actualSha.constData(), actualOpaque, expectedSha.constData(), expectedOpaque);
-			for (int flip = 0; flip <= 1; flip++)
-				for (int dy = -1; dy <= 1; dy++)
-					for (int dx = -1; dx <= 1; dx++)
-					{
-						int mismatches = 0;
-						for (int y = 0; y < 128; y++)
-							for (int x = 0; x < 128; x++)
-							{
-								int sx = x + dx, sy = (flip ? 127 - y : y) + dy;
-								QRgb rgba = expected.rect().contains(sx, sy) ? expected.pixel(sx, sy) : qRgba(0, 0, 0, 0);
-								mismatches += actual.pixel(x, y) != rgba;
-							}
-						std::fprintf(stderr, "minecraft map pixel offset %d %d %d %d\n", flip, dx, dy, mismatches);
-					}
-			std::fflush(stderr);
-		}
-		surface_free(surf);
+		map = texture_page_add_res((new Sprite(image, QPoint()))->id, true);
 		ds_map_destroy(rootmap);
 		return map;
 	}

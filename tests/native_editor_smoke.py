@@ -100,12 +100,47 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    print("native editor check: mcp_render_preset.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_render_preset.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_timeline_duplicate_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_timeline_duplicate_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_noninteractive_block_create.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_noninteractive_block_create.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_shape_binding_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_shape_binding_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    for test in ("mcp_keyframe_curve.py", "mcp_pose.py"):
+                        print("native editor check:", test, flush=True)
+                        subprocess.run(
+                            [sys.executable, str(tests / test), "--disposable-editor", str(port)],
+                            env=env, check=True, timeout=240,
+                        )
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
-                        ("mcp_world_export.py", ("--compression", "zlib")),
+                        ("mcp_playback_tempo.py", ()),
+                        ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_delete_keyframes_bulk.py", ()),
+                        ("mcp_particle_region.py", ()),
+                        ("mcp_world_export.py", ()),
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
@@ -131,7 +166,7 @@ def main():
                         print(path, flush=True)
                         with path.open("rb") as report:
                             for line in report:
-                                if b"minecraft map full pixel oracle" in line or b"minecraft map pixel offset" in line:
+                                if b"minecraft map cpu sprite sha256" in line:
                                     print(line.decode("utf-8", errors="replace").rstrip(), flush=True)
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)

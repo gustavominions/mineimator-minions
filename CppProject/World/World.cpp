@@ -432,7 +432,7 @@ namespace CppProject
 				QFileInfoList playerFiles = playerDir.entryInfoList(
 					{ "*.dat" },
 					QDir::Files | QDir::NoSymLinks | QDir::Readable,
-					QDir::Time | QDir::Reversed // Newest first
+					QDir::Time // Newest first
 				);
 
 				if (!playerFiles.isEmpty())

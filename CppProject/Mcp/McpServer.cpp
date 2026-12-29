@@ -2705,7 +2705,15 @@ namespace CppProject
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))
-			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
+		{
+			const RealType tempo = std::max(1.0, args["tempo"].toDouble());
+			if (global::_app->project_tempo.ToReal() != tempo)
+			{
+				QScopedValueRollback<BoolType> separate(global::history_separate, true);
+				action_project_tempo(ScopeAny(global::_app->id), tempo, false);
+				global::_app->project_changed = true;
+			}
+		}
 		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();
@@ -2714,8 +2722,23 @@ namespace CppProject
 		}
 		if (args.contains("repeat"))
 		{
-			global::_app->timeline_repeat = repeat == "repeat";
-			global::_app->timeline_seamless_repeat = repeat == "seamless";
+			const bool normal = repeat == "repeat";
+			const bool seamless = repeat == "seamless";
+			if (bool(global::_app->timeline_repeat) != normal ||
+				bool(global::_app->timeline_seamless_repeat) != seamless)
+			{
+				global::_app->timeline_repeat = normal;
+				global::_app->timeline_seamless_repeat = seamless;
+				global::_app->project_changed = true;
+				if (global::_app->timeline_playing && global::_app->timeline_length > IntType(0))
+				{
+					global::_app->timeline_playing_start_time = current_time();
+					if (global::_app->timeline_marker > global::_app->timeline_length)
+						global::_app->timeline_playing_start_marker = IntType(0);
+					else
+						global::_app->timeline_playing_start_marker = global::_app->timeline_marker;
+				}
+			}
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));

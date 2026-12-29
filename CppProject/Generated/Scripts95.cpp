@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
@@ -931,6 +932,19 @@ namespace CppProject
 	
 	void tl_copy(ScopeAny self, IntType to)
 	{
+		std::shared_ptr<const StoredAnimationTrack> animationTrack;
+		if (self->subAssetId == ID_obj_timeline)
+			animationTrack = AnimationTrackOf(static_cast<obj_timeline*>(Obj(self->id)));
+		else if (self->subAssetId == ID_obj_history_save)
+			animationTrack = static_cast<obj_history_save*>(Obj(self->id))->animation_layer_instances;
+		if (Obj(to)->subAssetId == ID_obj_history_save)
+			static_cast<obj_history_save*>(Obj(to))->animation_layer_instances = animationTrack;
+		else if (Obj(to)->subAssetId == ID_obj_timeline)
+		{
+			auto* target = static_cast<obj_timeline*>(Obj(to));
+			if (animationTrack || target->animation_layer_track)
+				SetAnimationTrack(target, animationTrack);
+		}
 		MaterialGraph::Copy(Obj(self->id), Obj(to));
 		idBool(to, keyframe_value_cache_valid) = false;
 		idVar(to, type) = sVar(type);

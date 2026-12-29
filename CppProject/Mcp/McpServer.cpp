@@ -9,12 +9,14 @@
 #include <QBuffer>
 #include <QColor>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QImage>
 #include <QJsonDocument>
 #include <QPixmap>
+#include <QScopedValueRollback>
 #include <QUuid>
 
 #include <cmath>
@@ -25,6 +27,55 @@ namespace CppProject
 {
 	namespace
 	{
+		constexpr int MaxConnections = 16;
+		constexpr int MaxBatchSize = 32;
+		constexpr int RequestTimeout = 10000;
+		constexpr int BridgeTimeout = 300000;
+
+		struct RpcError
+		{
+			int code;
+			QString message;
+		};
+
+		bool ValidId(const QJsonValue& id)
+		{
+			return id.isString() || (id.isDouble() && std::isfinite(id.toDouble()) &&
+				std::floor(id.toDouble()) == id.toDouble());
+		}
+
+		bool ValidEnvelope(const QJsonObject& req)
+		{
+			QJsonValue id = req.value("id");
+			return req["jsonrpc"].toString() == "2.0" && req["method"].isString() &&
+				(id.isUndefined() || ValidId(id)) && !req.contains("result") && !req.contains("error");
+		}
+
+		bool BatchDuplicateIds(const QJsonArray& batch)
+		{
+			QJsonArray ids;
+			for (const QJsonValue& value : batch)
+			{
+				QJsonObject obj = value.toObject();
+				QJsonValue id = obj.value("id");
+				if (!ValidEnvelope(obj) || !ValidId(id))
+					continue;
+				for (const QJsonValue& existing : ids)
+					if (existing == id)
+						return true;
+				ids.append(id);
+			}
+			return false;
+		}
+
+		QJsonObject MakeRpcError(const QJsonValue& id, int code, const QString& message)
+		{
+			return QJsonObject{
+				{"jsonrpc", "2.0"}, {"id", ValidId(id) ? id : QJsonValue(QJsonValue::Null)},
+				{"error", QJsonObject{{"code", code}, {"message", message}}}
+			};
+		}
+
 		QJsonObject MakeTextResult(const QString& text, bool isError = false)
 		{
 			QJsonObject item;
@@ -291,24 +342,25 @@ namespace CppProject
 			server = nullptr;
 			return false;
 		}
+		listenPort = server->serverPort();
 		Diagnostics::LogInfo(QString("MCP server listening on http://127.0.0.1:%1/mcp").arg(listenPort));
 		return true;
 	}
 
 	void McpServer::Stop()
 	{
-		for (auto it = buffers.begin(); it != buffers.end(); ++it)
-		{
-			if (QTcpSocket* s = it.key())
-				s->disconnectFromHost();
-		}
+		if (!server)
+			return;
+		server->close();
+		const auto sockets = buffers.keys();
 		buffers.clear();
-		if (server)
+		for (QTcpSocket* socket : sockets)
 		{
-			server->close();
-			delete server;
-			server = nullptr;
+			QObject::disconnect(socket, nullptr, nullptr, nullptr);
+			socket->abort();
 		}
+		delete server;
+		server = nullptr;
 	}
 
 	void McpServer::OnNewConnection()
@@ -318,73 +370,95 @@ namespace CppProject
 			QTcpSocket* socket = server->nextPendingConnection();
 			if (!socket)
 				continue;
-			buffers.insert(socket, QByteArray());
-			QObject::connect(socket, &QTcpSocket::readyRead, [this, socket]() { OnSocketReadyRead(socket); });
-			QObject::connect(socket, &QTcpSocket::disconnected, [this, socket]() {
+			if (buffers.size() >= MaxConnections)
+			{
+				socket->abort();
+				socket->deleteLater();
+				continue;
+			}
+			socket->setReadBufferSize(McpHttp::MaxHeaderBytes + McpHttp::MaxBodyBytes + 1);
+			Connection connection;
+			connection.timeout = new QTimer(socket);
+			connection.timeout->setSingleShot(true);
+			QObject::connect(connection.timeout, &QTimer::timeout, socket, &QTcpSocket::abort);
+			connection.timeout->start(RequestTimeout);
+			buffers.insert(socket, connection);
+			QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket]() { OnSocketReadyRead(socket); });
+			QObject::connect(socket, &QTcpSocket::disconnected, socket, [this, socket]() {
 				buffers.remove(socket);
 				socket->deleteLater();
 			});
+			if (socket->bytesAvailable())
+				OnSocketReadyRead(socket);
 		}
 	}
 
 	void McpServer::OnSocketReadyRead(QTcpSocket* socket)
 	{
-		if (!buffers.contains(socket))
+		auto it = buffers.find(socket);
+		if (it == buffers.end() || it->handled)
 			return;
-		QByteArray& buf = buffers[socket];
-		buf.append(socket->readAll());
-
-		int headerEnd = buf.indexOf("\r\n\r\n");
-		if (headerEnd < 0)
-			return;
-
-		QByteArray headerBlock = buf.left(headerEnd);
-		QList<QByteArray> lines = headerBlock.split('\n');
-		if (lines.isEmpty())
-			return;
-
-		QList<QByteArray> reqLine = lines[0].trimmed().split(' ');
-		if (reqLine.size() < 2)
-			return;
-		QByteArray method = reqLine[0].toUpper();
-		QByteArray path = reqLine[1];
-
-		int contentLength = 0;
-		for (int i = 1; i < lines.size(); i++)
+		Connection& connection = it.value();
+		int status = 413;
+		constexpr size_t maxSize = McpHttp::MaxHeaderBytes + McpHttp::MaxBodyBytes;
+		if (socket->bytesAvailable() <= qint64(maxSize - size_t(connection.buffer.size())))
 		{
-			QByteArray line = lines[i].trimmed();
-			int colon = line.indexOf(':');
-			if (colon > 0 && line.left(colon).trimmed().toLower() == "content-length")
-				contentLength = line.mid(colon + 1).trimmed().toInt();
+			connection.buffer.append(socket->readAll());
+			status = McpHttp::ParseRequest(
+				std::string_view(connection.buffer.constData(), size_t(connection.buffer.size())),
+				listenPort, connection.request);
+		}
+		if (!status)
+			return;
+
+		connection.handled = true;
+		connection.timeout->stop();
+		if (status != 200)
+		{
+			connection.buffer.clear();
+			const char* message = "Bad Request";
+			switch (status)
+			{
+			case 403: message = "Forbidden"; break;
+			case 411: message = "Length Required"; break;
+			case 413: message = "Payload Too Large"; break;
+			case 415: message = "Unsupported Media Type"; break;
+			case 417: message = "Expectation Failed"; break;
+			case 431: message = "Request Header Fields Too Large"; break;
+			}
+			SendHttpResponse(socket, status, message, "text/plain", message);
+			return;
 		}
 
-		int bodyStart = headerEnd + 4;
-		if (buf.size() < bodyStart + contentLength)
-			return;
-
-		QByteArray body = buf.mid(bodyStart, contentLength);
-		buf.remove(0, bodyStart + contentLength);
-
+		QByteArray method = QByteArray::fromStdString(connection.request.method);
+		QByteArray path = QByteArray::fromStdString(connection.request.path);
+		QByteArray body = connection.buffer.mid(int(connection.request.bodyOffset), int(connection.request.bodyLength));
+		connection.buffer.clear();
 		HandleHttpRequest(socket, method, path, body);
 	}
 
-	void McpServer::SendHttpResponse(QTcpSocket* socket, int statusCode, const QByteArray& statusText, const QByteArray& contentType, const QByteArray& body)
+	void McpServer::SendHttpResponse(QPointer<QTcpSocket> socket, int statusCode, const QByteArray& statusText, const QByteArray& contentType, const QByteArray& body)
 	{
+		if (!socket || socket->state() != QAbstractSocket::ConnectedState)
+			return;
 		QByteArray resp;
 		resp += "HTTP/1.1 " + QByteArray::number(statusCode) + " " + statusText + "\r\n";
 		resp += "Content-Type: " + contentType + "\r\n";
-		resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
-		resp += "Access-Control-Allow-Origin: *\r\n";
-		resp += "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id\r\n";
-		resp += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+		if (statusCode != 204)
+			resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+		if (statusCode == 405)
+			resp += "Allow: POST\r\n";
 		resp += "Connection: close\r\n\r\n";
-		resp += body;
-		socket->write(resp);
-		socket->flush();
-		socket->disconnectFromHost();
+		auto it = buffers.find(socket.data());
+		if (it != buffers.end())
+			it->timeout->start(RequestTimeout);
+		if (socket->write(resp) < 0 || socket->write(body) < 0)
+			socket->abort();
+		else
+			socket->disconnectFromHost();
 	}
 
-	void McpServer::HandleHttpRequest(QTcpSocket* socket, const QByteArray& method, const QByteArray& path, const QByteArray& body)
+	void McpServer::HandleHttpRequest(QPointer<QTcpSocket> socket, const QByteArray& method, const QByteArray& path, const QByteArray& body)
 	{
 		if (method == "OPTIONS")
 		{
@@ -403,103 +477,141 @@ namespace CppProject
 			SendHttpResponse(socket, 200, "OK", "application/json", QJsonDocument(health).toJson(QJsonDocument::Compact));
 			return;
 		}
-		if (method != "POST" || (path != "/mcp" && path != "/"))
+		if (path != "/mcp" && path != "/")
 		{
-			SendHttpResponse(socket, 404, "Not Found", "application/json", "{\"error\":\"not found\"}");
+			SendHttpResponse(socket, 404, "Not Found", "text/plain", "not found");
+			return;
+		}
+		if (method != "POST")
+		{
+			SendHttpResponse(socket, 405, "Method Not Allowed", "text/plain", "method not allowed");
+			return;
+		}
+		if (dispatching)
+		{
+			SendHttpResponse(socket, 503, "Service Unavailable", "text/plain", "another MCP request is running");
 			return;
 		}
 
 		QJsonParseError err;
 		QJsonDocument doc = QJsonDocument::fromJson(body, &err);
-		if (err.error != QJsonParseError::NoError || !doc.isObject())
+		if (err.error != QJsonParseError::NoError)
 		{
-			QJsonObject rpcErr;
-			rpcErr["jsonrpc"] = "2.0";
-			rpcErr["id"] = QJsonValue::Null;
-			QJsonObject e;
-			e["code"] = -32700;
-			e["message"] = "Parse error: " + err.errorString();
-			rpcErr["error"] = e;
-			SendHttpResponse(socket, 200, "OK", "application/json", QJsonDocument(rpcErr).toJson(QJsonDocument::Compact));
+			QJsonDocument scalar = QJsonDocument::fromJson(QByteArray("[") + body + "]");
+			bool validScalar = scalar.isArray() && scalar.array().size() == 1;
+			QJsonObject reply = MakeRpcError(QJsonValue(), validScalar ? -32600 : -32700,
+				validScalar ? QString("Invalid request") : "Parse error: " + err.errorString());
+			SendHttpResponse(socket, 200, "OK", "application/json", QJsonDocument(reply).toJson(QJsonDocument::Compact));
 			return;
 		}
 
-		bool isNotification = false;
-		QJsonObject reply = DispatchJsonRpc(doc.object(), isNotification);
-		if (isNotification)
+		QScopedValueRollback<bool> guard(dispatching, true);
+		QByteArray response;
+		if (doc.isObject())
 		{
-			SendHttpResponse(socket, 202, "Accepted", "application/json", QByteArray());
-			return;
+			bool notification = false;
+			QJsonObject reply = DispatchJsonRpc(doc.object(), notification);
+			if (!notification)
+			{
+				response = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+				if (size_t(response.size()) > McpHttp::MaxReplyBytes)
+					response = QJsonDocument(MakeRpcError(reply["id"], -32000, "Response too large")).toJson(QJsonDocument::Compact);
+			}
 		}
-		SendHttpResponse(socket, 200, "OK", "application/json", QJsonDocument(reply).toJson(QJsonDocument::Compact));
+		else
+		{
+			QJsonArray batch = doc.array();
+			if (batch.isEmpty() || batch.size() > MaxBatchSize || BatchDuplicateIds(batch))
+			{
+				response = QJsonDocument(MakeRpcError(QJsonValue(), -32600, "Invalid request batch")).toJson(QJsonDocument::Compact);
+			}
+			else
+			{
+				for (const QJsonValue& entry : batch)
+				{
+					bool notification = false;
+					QJsonObject reply;
+					if (!entry.isObject())
+						reply = MakeRpcError(QJsonValue(), -32600, "Invalid request");
+					else if (ValidEnvelope(entry.toObject()) && entry.toObject()["method"].toString() == "initialize" && entry.toObject().contains("id"))
+						reply = MakeRpcError(entry.toObject()["id"], -32600, "Initialize cannot be batched");
+					else
+						reply = DispatchJsonRpc(entry.toObject(), notification);
+					if (notification)
+						continue;
+					QByteArray encoded = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+					if (size_t(response.size()) + size_t(encoded.size()) + McpHttp::MaxBodyBytes + McpHttp::MaxHeaderBytes > McpHttp::MaxReplyBytes)
+						encoded = QJsonDocument(MakeRpcError(reply["id"], -32000, "Batch response too large")).toJson(QJsonDocument::Compact);
+					response += response.isEmpty() ? '[' : ',';
+					response += encoded;
+				}
+				if (!response.isEmpty())
+					response += ']';
+			}
+		}
+		if (response.isEmpty())
+			SendHttpResponse(socket, 202, "Accepted", "application/json", QByteArray());
+		else
+			SendHttpResponse(socket, 200, "OK", "application/json", response);
 	}
 
 	QJsonObject McpServer::DispatchJsonRpc(const QJsonObject& req, bool& isNotification)
 	{
-		QString method = req["method"].toString();
-		QJsonValue id = req.contains("id") ? req["id"] : QJsonValue::Undefined;
-		QJsonObject params = req["params"].toObject();
-		isNotification = id.isUndefined();
+		QJsonValue id = req.value("id");
+		isNotification = false;
+		if (!ValidEnvelope(req))
+			return MakeRpcError(QJsonValue(), -32600, "Invalid request");
 
-		if (method == "notifications/initialized" || method == "notifications/cancelled")
+		QString method = req["method"].toString();
+		if (id.isUndefined())
 		{
 			isNotification = true;
 			return QJsonObject();
 		}
-
-		QJsonObject resp;
-		resp["jsonrpc"] = "2.0";
-		resp["id"] = id.isUndefined() ? QJsonValue::Null : id;
-
+		if (req.contains("params") && !req["params"].isObject())
+			return MakeRpcError(id, -32602, "Params must be an object");
+		QJsonObject params = req["params"].toObject();
+		QJsonObject result;
 		try
 		{
 			if (method == "initialize")
-				resp["result"] = HandleInitialize(params);
+				result = HandleInitialize(params);
 			else if (method == "ping")
-				resp["result"] = QJsonObject();
+				result = QJsonObject();
 			else if (method == "tools/list")
-				resp["result"] = HandleToolsList();
+				result = HandleToolsList();
 			else if (method == "tools/call")
-				resp["result"] = HandleToolsCall(params);
+				result = HandleToolsCall(params);
 			else if (method == "resources/list")
-				resp["result"] = HandleResourcesList();
+				result = HandleResourcesList();
 			else if (method == "resources/read")
-				resp["result"] = HandleResourcesRead(params);
+				result = HandleResourcesRead(params);
 			else
-			{
-				QJsonObject e;
-				e["code"] = -32601;
-				e["message"] = "Method not found: " + method;
-				resp["error"] = e;
-			}
+				return MakeRpcError(id, -32601, "Method not found: " + method);
+		}
+		catch (const RpcError& ex)
+		{
+			return MakeRpcError(id, ex.code, ex.message);
 		}
 		catch (const QString& ex)
 		{
-			QJsonObject e;
-			e["code"] = -32000;
-			e["message"] = ex;
-			resp["error"] = e;
+			return MakeRpcError(id, -32000, ex);
 		}
 		catch (const std::exception& ex)
 		{
-			QJsonObject e;
-			e["code"] = -32000;
-			e["message"] = QString::fromUtf8(ex.what());
-			resp["error"] = e;
+			return MakeRpcError(id, -32000, QString::fromUtf8(ex.what()));
 		}
 		catch (...)
 		{
-			QJsonObject e;
-			e["code"] = -32000;
-			e["message"] = "Unknown C++ exception during MCP call";
-			resp["error"] = e;
+			return MakeRpcError(id, -32000, "Unknown C++ exception during MCP call");
 		}
-		return resp;
+		return QJsonObject{{"jsonrpc", "2.0"}, {"id", id}, {"result", result}};
 	}
 
 	QJsonObject McpServer::HandleInitialize(const QJsonObject& params)
 	{
-		QString clientProto = params["protocolVersion"].toString("2025-03-26");
+		if (params.contains("protocolVersion") && !params["protocolVersion"].isString())
+			throw RpcError{-32602, "Protocol version must be a string"};
 		QJsonObject caps;
 		caps["tools"] = QJsonObject();
 		caps["resources"] = QJsonObject();
@@ -507,7 +619,7 @@ namespace CppProject
 		info["name"] = "mineimator";
 		info["version"] = "1.3.9";
 		QJsonObject res;
-		res["protocolVersion"] = clientProto.isEmpty() ? "2025-03-26" : clientProto;
+		res["protocolVersion"] = "2025-03-26";
 		res["capabilities"] = caps;
 		res["serverInfo"] = info;
 		return res;
@@ -802,6 +914,9 @@ namespace CppProject
 
 	QJsonObject McpServer::HandleToolsCall(const QJsonObject& params)
 	{
+		if (!params["name"].isString() || params["name"].toString().isEmpty() ||
+			(params.contains("arguments") && !params["arguments"].isObject()))
+			throw RpcError{-32602, "Tool name and arguments must be a string and an object"};
 		if (!global::_app)
 			return MakeTextResult("Mine-imator app is still starting up.", true);
 
@@ -846,9 +961,7 @@ namespace CppProject
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
 		if (name == "render_camera_frame") return ToolRenderCameraFrame(args);
 		if (name == "export_video") return ToolExportVideo(args);
-		if (name == "list_enums") return ToolListEnums();
-
-		return MakeTextResult("Unknown tool: " + name, true);
+		throw RpcError{-32602, "Unknown tool: " + name};
 	}
 
 	QJsonObject McpServer::HandleResourcesList()
@@ -873,7 +986,13 @@ namespace CppProject
 
 	QJsonObject McpServer::HandleResourcesRead(const QJsonObject& params)
 	{
+		if (!params["uri"].isString() || params["uri"].toString().isEmpty())
+			throw RpcError{-32602, "Resource uri must be a string"};
+		if (!global::_app)
+			throw RpcError{-32000, "Mine-imator app is still starting up"};
 		QString uri = params["uri"].toString();
+		if (uri != "mineimator://state" && uri != "mineimator://enums" && !IsAssetsReady())
+			throw RpcError{-32000, "Mine-imator is still loading Minecraft assets"};
 		QJsonObject toolRes;
 		if (uri == "mineimator://state")
 			toolRes = ToolGetAppState();
@@ -884,7 +1003,7 @@ namespace CppProject
 		else if (uri == "mineimator://enums")
 			toolRes = ToolListEnums();
 		else
-			throw QString("Unknown resource URI: " + uri);
+			throw RpcError{-32002, "Unknown resource URI: " + uri};
 
 		QString text = toolRes["content"].toArray()[0].toObject()["text"].toString();
 		QJsonObject item;
@@ -907,8 +1026,8 @@ namespace CppProject
 		o["world_axes"] = "+X right, +Y forward, +Z up";
 		o["project_name"] = global::_app->project_name.ToStr().QStr();
 		o["project_folder"] = global::_app->project_folder.QStr();
-		o["project_video_width"] = global::_app->project_video_width.ToInt();
-		o["project_video_height"] = global::_app->project_video_height.ToInt();
+		o["project_video_width"] = qint64(global::_app->project_video_width.ToInt());
+		o["project_video_height"] = qint64(global::_app->project_video_height.ToInt());
 		o["timeline_marker"] = global::_app->timeline_marker.ToReal();
 		o["timeline_length"] = global::_app->timeline_length.ToReal();
 		o["project_tempo"] = global::_app->project_tempo.ToReal();
@@ -2477,58 +2596,183 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
-	// ---- Native --mcp-stdio Bridge ----
-
 	int McpServer::RunStdioBridge(quint16 port)
 	{
+		auto notification = [](const QJsonValue& value) {
+			QJsonObject req = value.toObject();
+			return ValidEnvelope(req) && !req.contains("id");
+		};
+		auto validReply = [](const QJsonValue& value) {
+			QJsonObject obj = value.toObject();
+			QJsonValue id = obj.value("id");
+			if (obj["jsonrpc"].toString() != "2.0" || (!ValidId(id) && !id.isNull()) ||
+				obj.contains("result") == obj.contains("error"))
+				return false;
+			if (obj.contains("result"))
+				return ValidId(id) && obj["result"].isObject();
+			QJsonObject err = obj["error"].toObject();
+			return err["code"].isDouble() && std::floor(err["code"].toDouble()) == err["code"].toDouble() &&
+				err["message"].isString();
+		};
+		auto write = [](const QByteArray& bytes) {
+			std::cout << bytes.toStdString() << '\n' << std::flush;
+		};
+
 		std::string line;
 		while (std::getline(std::cin, line))
 		{
 			if (line.empty())
 				continue;
+			if (line.size() > McpHttp::MaxBodyBytes)
+			{
+				write(QJsonDocument(MakeRpcError(QJsonValue(), -32001, "MCP request too large")).toJson(QJsonDocument::Compact));
+				continue;
+			}
+			QByteArray body = QByteArray::fromStdString(line);
+			QJsonDocument req = QJsonDocument::fromJson(body);
+			bool onlyNotifications = notification(req.object());
+			if (req.isArray() && !req.array().isEmpty())
+			{
+				onlyNotifications = true;
+				for (const QJsonValue& value : req.array())
+					onlyNotifications = onlyNotifications && notification(value);
+			}
+			auto bridgeError = [&](const QString& message) {
+				if (req.isArray())
+				{
+					QJsonArray errors;
+					for (const QJsonValue& value : req.array())
+						if (!notification(value))
+							errors.append(MakeRpcError(value.toObject()["id"], -32001, message));
+					if (!errors.isEmpty())
+						write(QJsonDocument(errors).toJson(QJsonDocument::Compact));
+					else if (req.array().isEmpty())
+						write(QJsonDocument(MakeRpcError(QJsonValue(), -32001, message)).toJson(QJsonDocument::Compact));
+				}
+				else if (!notification(req.object()))
+					write(QJsonDocument(MakeRpcError(req.object()["id"], -32001, message)).toJson(QJsonDocument::Compact));
+			};
 
 			QTcpSocket sock;
+			sock.setReadBufferSize(McpHttp::MaxReplyBytes + McpHttp::MaxHeaderBytes + 1);
 			sock.connectToHost(QHostAddress::LocalHost, port);
 			if (!sock.waitForConnected(3000))
 			{
-				QJsonParseError perr;
-				QJsonDocument reqDoc = QJsonDocument::fromJson(QByteArray::fromStdString(line), &perr);
-				QJsonValue id = (perr.error == QJsonParseError::NoError && reqDoc.isObject() && reqDoc.object().contains("id"))
-					? QJsonValue(reqDoc.object()["id"]) : QJsonValue(QJsonValue::Null);
-				QJsonObject errObj;
-				errObj["code"] = -32001;
-				errObj["message"] = QString("Mine-imator MCP server is not running on 127.0.0.1:%1. Start Mine-imator first.").arg(port);
-				QJsonObject resp;
-				resp["jsonrpc"] = "2.0";
-				resp["id"] = id;
-				resp["error"] = errObj;
-				std::cout << QJsonDocument(resp).toJson(QJsonDocument::Compact).toStdString() << "\n" << std::flush;
+				bridgeError(QString("Mine-imator MCP server is not running on 127.0.0.1:%1. Start Mine-imator first.").arg(port));
 				continue;
 			}
 
-			QByteArray body = QByteArray::fromStdString(line);
 			QByteArray httpReq;
 			httpReq += "POST /mcp HTTP/1.1\r\n";
 			httpReq += "Host: 127.0.0.1:" + QByteArray::number(port) + "\r\n";
 			httpReq += "Content-Type: application/json\r\n";
+			httpReq += "Accept: application/json, text/event-stream\r\n";
 			httpReq += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
 			httpReq += "Connection: close\r\n\r\n";
-			httpReq += body;
 
-			sock.write(httpReq);
-			sock.flush();
-
-			QByteArray rawResp;
-			while (sock.waitForReadyRead(30000))
-				rawResp.append(sock.readAll());
-
-			int headerEnd = rawResp.indexOf("\r\n\r\n");
-			if (headerEnd >= 0)
+			QElapsedTimer timer;
+			timer.start();
+			if (sock.write(httpReq) != httpReq.size() || sock.write(body) != body.size())
 			{
-				QByteArray respBody = rawResp.mid(headerEnd + 4).trimmed();
-				if (!respBody.isEmpty())
-					std::cout << respBody.toStdString() << "\n" << std::flush;
+				bridgeError("Failed to write MCP request");
+				continue;
 			}
+			while (sock.bytesToWrite() > 0)
+			{
+				qint64 remaining = RequestTimeout - timer.elapsed();
+				if (remaining <= 0 || !sock.waitForBytesWritten(int(remaining)))
+					break;
+			}
+			if (sock.bytesToWrite() > 0)
+			{
+				bridgeError("Failed to send MCP request");
+				continue;
+			}
+
+			timer.restart();
+			QByteArray rawResp;
+			McpHttp::Response response;
+			int parsed = 0;
+			while (timer.elapsed() < BridgeTimeout)
+			{
+				rawResp.append(sock.readAll());
+				parsed = McpHttp::ParseResponse(
+					std::string_view(rawResp.constData(), size_t(rawResp.size())), response);
+				if (parsed || sock.state() == QAbstractSocket::UnconnectedState)
+					break;
+				qint64 remaining = BridgeTimeout - timer.elapsed();
+				if (remaining <= 0 || (!sock.waitForReadyRead(int(remaining)) && !sock.bytesAvailable()))
+					break;
+			}
+
+			if (parsed != 200)
+			{
+				bridgeError("Incomplete or invalid HTTP response from MCP server");
+				continue;
+			}
+			if (response.status == 202 && !response.bodyLength)
+			{
+				bridgeError("MCP server did not return a response to the request");
+				continue;
+			}
+			if (response.status != 200)
+			{
+				bridgeError(QString("MCP server returned HTTP %1").arg(response.status));
+				continue;
+			}
+			QJsonDocument reply = QJsonDocument::fromJson(rawResp.mid(int(response.bodyOffset), int(response.bodyLength)));
+			if (onlyNotifications)
+				continue;
+
+			QJsonArray expectedIds;
+			bool expectBatch = req.isArray() && !req.array().isEmpty() &&
+				req.array().size() <= MaxBatchSize && !BatchDuplicateIds(req.array());
+			auto appendExpectedId = [&](const QJsonValue& value) {
+				if (!notification(value))
+				{
+					QJsonObject obj = value.toObject();
+					expectedIds.append(ValidEnvelope(obj) ? obj.value("id") : QJsonValue(QJsonValue::Null));
+				}
+			};
+			if (expectBatch)
+			{
+				for (const QJsonValue& value : req.array())
+					appendExpectedId(value);
+			}
+			else if (req.isObject())
+				appendExpectedId(req.object());
+			else
+				expectedIds.append(QJsonValue(QJsonValue::Null));
+
+			auto takeReply = [&](const QJsonValue& value) {
+				if (!validReply(value))
+					return false;
+				QJsonValue id = value.toObject().value("id");
+				for (int i = 0; i < expectedIds.size(); ++i)
+				{
+					if (expectedIds.at(i) == id)
+					{
+						expectedIds.removeAt(i);
+						return true;
+					}
+				}
+				return false;
+			};
+			bool valid = false;
+			if (!expectBatch && reply.isObject())
+				valid = takeReply(reply.object());
+			else if (expectBatch && reply.isArray() && !reply.array().isEmpty())
+			{
+				valid = true;
+				for (const QJsonValue& value : reply.array())
+					valid = valid && takeReply(value);
+			}
+			if (!valid || !expectedIds.isEmpty())
+			{
+				bridgeError("Invalid JSON-RPC response from MCP server");
+				continue;
+			}
+			write(reply.toJson(QJsonDocument::Compact));
 		}
 		return 0;
 	}

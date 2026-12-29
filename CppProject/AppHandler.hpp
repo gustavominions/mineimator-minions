@@ -24,6 +24,7 @@ namespace CppProject
 	struct Font;
 	struct Object;
 	class McpServer;
+	struct McpOptions;
 	struct PrimitiveRenderer;
 	struct Raycast;
 	struct Shader;
@@ -34,7 +35,7 @@ namespace CppProject
 	// Application handler
 	struct AppHandler : QObject
 	{
-		AppHandler(int& argc, char* argv[]);
+		AppHandler(int& argc, char* argv[], const McpOptions& mcp);
 		~AppHandler();
 
 		// Run QApplication instance.
@@ -77,7 +78,7 @@ namespace CppProject
 		Raycast* worldRaycast = nullptr;
 		McpServer* mcpServer = nullptr;
 		bool mcpEnabled = true;
-		quint16 mcpPort = 47321;
+		quint16 mcpPort;
 		
 		QVector<QString> args;
 		AppWindow* mainWindow = nullptr;

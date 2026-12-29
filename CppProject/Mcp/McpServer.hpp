@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.hpp"
+#include "McpHttp.hpp"
 
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -8,6 +9,8 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QPointer>
+#include <QTimer>
 
 namespace CppProject
 {
@@ -30,8 +33,8 @@ namespace CppProject
 	private:
 		void OnNewConnection();
 		void OnSocketReadyRead(QTcpSocket* socket);
-		void HandleHttpRequest(QTcpSocket* socket, const QByteArray& method, const QByteArray& path, const QByteArray& body);
-		void SendHttpResponse(QTcpSocket* socket, int statusCode, const QByteArray& statusText, const QByteArray& contentType, const QByteArray& body);
+		void HandleHttpRequest(QPointer<QTcpSocket> socket, const QByteArray& method, const QByteArray& path, const QByteArray& body);
+		void SendHttpResponse(QPointer<QTcpSocket> socket, int statusCode, const QByteArray& statusText, const QByteArray& contentType, const QByteArray& body);
 
 		QJsonObject DispatchJsonRpc(const QJsonObject& req, bool& isNotification);
 		QJsonObject HandleInitialize(const QJsonObject& params);
@@ -80,6 +83,14 @@ namespace CppProject
 
 		QTcpServer* server = nullptr;
 		quint16 listenPort = DefaultPort;
-		QHash<QTcpSocket*, QByteArray> buffers;
+		struct Connection
+		{
+			QByteArray buffer;
+			McpHttp::Request request;
+			QTimer* timeout = nullptr;
+			bool handled = false;
+		};
+		QHash<QTcpSocket*, Connection> buffers;
+		bool dispatching = false;
 	};
 }

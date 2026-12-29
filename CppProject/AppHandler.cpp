@@ -1,5 +1,6 @@
 #include "AppHandler.hpp"
 #include "Mcp/McpServer.hpp"
+#include "Mcp/McpOptions.hpp"
 #include "AppWindow.hpp"
 
 #include "Asset/Font.hpp"
@@ -28,6 +29,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -151,22 +153,26 @@ namespace
 
 int main(int argc, char* argv[])
 {
-	quint16 mcpPort = CppProject::McpServer::DefaultPort;
-	bool mcpStdio = false;
 	for (int index = 1; index < argc; index++)
 	{
-		QString arg = QString::fromLocal8Bit(argv[index]);
+		std::string_view arg = argv[index];
 		if (arg == "--ignore-gamingoverlay")
 			return 0;
-		if (arg == "--mcp-stdio")
-			mcpStdio = true;
 		if (arg == "--mcp-port" && index + 1 < argc)
-			mcpPort = quint16(QString::fromLocal8Bit(argv[++index]).toUShort());
+			++index;
 	}
-	if (mcpStdio)
+
+	const auto mcp = CppProject::ParseMcpOptions(argc, argv, CppProject::McpServer::DefaultPort);
+	if (mcp.error)
+	{
+		std::fprintf(stderr, "%s\n", mcp.error);
+		return 2;
+	}
+
+	if (mcp.stdio)
 	{
 		QCoreApplication coreApp(argc, argv);
-		return CppProject::McpServer::RunStdioBridge(mcpPort);
+		return CppProject::McpServer::RunStdioBridge(mcp.port);
 	}
 
 	QString executablePath = argc > 0 ? QString::fromLocal8Bit(argv[0]) : QString();
@@ -228,7 +234,7 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		std::unique_ptr<CppProject::AppHandler> app(new CppProject::AppHandler(argc, argv));
+		std::unique_ptr<CppProject::AppHandler> app(new CppProject::AppHandler(argc, argv, mcp));
 		return app->Run();
 	}
 	catch (const QString& exception)
@@ -277,7 +283,8 @@ namespace CppProject
 		return reportPath;
 	}
 
-	AppHandler::AppHandler(int& argc, char* argv[])
+	AppHandler::AppHandler(int& argc, char* argv[], const McpOptions& mcp)
+		: mcpEnabled(mcp.enabled), mcpPort(mcp.port)
 	{
 		handler = this;
 
@@ -328,17 +335,10 @@ namespace CppProject
 				else if (arg == "--verbose-logs")
 					continue;
 				else if (arg == "--no-mcp")
-				{
-					mcpEnabled = false;
 					continue;
-				}
 				else if (arg == "--mcp-port")
 				{
-					if (!nextArg.isEmpty())
-					{
-						mcpPort = quint16(nextArg.toUShort());
-						a++;
-					}
+					a++;
 					continue;
 				}
 				else if (arg == "--test" && !RELEASE_MODE)

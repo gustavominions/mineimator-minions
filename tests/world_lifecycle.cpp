@@ -394,9 +394,208 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativeKeyframePaste(ScopeAny appScope)
+	{
+		struct Key
+		{
+			IntType id, position;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		obj_timeline* ta = ObjTypeOpt(obj_timeline, a);
+		obj_timeline* tb = ObjTypeOpt(obj_timeline, b);
+		obj_timeline* tc = ObjTypeOpt(obj_timeline, c);
+		if (!ta || !tb || !tc || ds_list_size(ta->keyframe_list) ||
+			ds_list_size(tb->keyframe_list) || ds_list_size(tc->keyframe_list))
+			throw QString("native paste fixture creation failed");
+
+		auto snapshot = [&](obj_keyframe* key)
+		{
+			Key result{key->id, key->position.ToInt(), {}};
+			result.values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; v++)
+				result.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+			return result;
+		};
+		QVector<IntType> originals;
+		auto create = [&](IntType timeline, const QVector<IntType>& positions, IntType offset)
+		{
+			QVector<Key> keys;
+			for (IntType i = 0; i < positions.size(); i++)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(timeline), positions[i]);
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != positions[i])
+					throw QString("native paste fixture insertion failed");
+				key->value[e_value_POS_X] = offset + i * 10;
+				key->value[e_value_POS_Z] = offset - i * 7;
+				keys.append(snapshot(key));
+				originals.append(id);
+			}
+			return keys;
+		};
+		const QVector<Key> af = create(a, {0, 4, 8, 12}, 20);
+		const QVector<Key> bf = create(b, {0, 6, 12}, 100);
+		const QVector<Key> cf = create(c, {0, 2, 5}, 200);
+		Key firstPaste = af[1], secondPaste = af[2];
+		firstPaste.id = secondPaste.id = null_;
+		firstPaste.position = 7;
+		secondPaste.position = 10;
+		const QVector<Key> pasted{bf[0], bf[1], firstPaste, secondPaste, bf[2]};
+
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_values(ScopeAny(c));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+
+		auto check = [&](IntType timeline, const QVector<Key>& expected, const char* phase, const char* name)
+		{
+			obj_timeline* target = ObjTypeOpt(obj_timeline, timeline);
+			List* list = target ? FindList(target->keyframe_list) : nullptr;
+			if (!list || list->vec.size() != expected.size())
+				throw QString("%1: %2 expected %3 keyframes, got %4").arg(phase)
+					.arg(name).arg(expected.size()).arg(list ? list->vec.size() : -1);
+			QVector<IntType> newIds;
+			for (int i = 0; i < expected.size(); i++)
+			{
+				IntType id = list->vec[i].value.ToInt();
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				const Key& wanted = expected[i];
+				if (!key || key->position.ToReal() != wanted.position ||
+					(wanted.id != null_ && wanted.id != id) ||
+					(wanted.id == null_ && (originals.contains(id) || newIds.contains(id))))
+					throw QString("%1: %2 keyframe %3 identity/position mismatch").arg(phase).arg(name).arg(i);
+				for (IntType v = 0; v < e_value_amount; v++)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != wanted.values[v])
+						throw QString("%1: %2 keyframe %3 value %4 mismatch").arg(phase).arg(name).arg(i).arg(qint64(v));
+				if (wanted.id == null_)
+					newIds.append(id);
+			}
+			return newIds;
+		};
+		auto verify = [&](const QVector<Key>& expectedB, const char* phase)
+		{
+			check(a, af, phase, "source");
+			check(c, cf, phase, "unrelated");
+			return check(b, expectedB, phase, "destination");
+		};
+		auto select = [&](IntType timeline, IntType keyframe = null_)
+		{
+			tl_deselect_all();
+			if (keyframe != null_)
+				tl_keyframe_select(keyframe);
+			else if (timeline != null_)
+				tl_select(ScopeAny(timeline));
+			app_update_tl_edit(appScope);
+		};
+		auto restoredSelection = [&]()
+		{
+			if (ta->selected || !tb->selected || tc->selected)
+				throw QString("native paste undo did not restore original destination selection");
+			for (IntType id : originals)
+				if (ObjTypeOpt(obj_keyframe, id)->selected)
+					throw QString("native paste undo changed original keyframe selection");
+		};
+		auto deleted = [&](const QVector<IntType>& ids)
+		{
+			for (IntType id : ids)
+				if (instance_exists(id))
+					throw QString("native paste undo left pasted keyframe object alive");
+		};
+
+		verify(bf, "initial");
+		tl_deselect_all();
+		tl_keyframe_select(af[1].id);
+		tl_keyframe_select(af[2].id);
+		app_update_tl_edit(appScope);
+		tl_keyframes_copy(appScope);
+		if (global::_app->copy_kf_amount != 2)
+			throw QString("native paste fixture copy count mismatch");
+
+		select(b);
+		action_tl_keyframes_paste(appScope, IntType(6));
+		const QVector<IntType> firstIds = verify(pasted, "paste collision");
+		if (firstIds.size() != 2)
+			throw QString("native paste fixture expected two new keyframes");
+
+		select(c);
+		action_toolbar_undo(appScope);
+		verify(bf, "undo after selecting unrelated timeline");
+		deleted(firstIds);
+		restoredSelection();
+
+		select(null_);
+		action_toolbar_redo(appScope);
+		const QVector<IntType> redoIds = verify(pasted, "redo after deselection");
+		if (redoIds.size() != 2)
+			throw QString("native paste redo expected two new keyframes");
+
+		select(c, cf[1].id);
+		action_toolbar_undo(appScope);
+		verify(bf, "undo after selecting unrelated keyframe");
+		deleted(redoIds);
+		restoredSelection();
+		std::fprintf(stderr, "native keyframe paste history and collision checks passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeKeyframePasteTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native keyframe paste startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeKeyframePaste(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native keyframe paste failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native keyframe paste failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeKeyframeMoveTest())
+		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

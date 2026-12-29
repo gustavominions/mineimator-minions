@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
@@ -631,6 +632,7 @@ namespace CppProject
 	void project_save_render(ScopeAny self)
 	{
 		json_save_object_start(/*"render"*/ STR(3031));
+		json_save_var(StringType("grade_warmth"), sReal(project_grade_warmth));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -955,6 +957,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -964,6 +968,7 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
+		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));
@@ -1165,7 +1170,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

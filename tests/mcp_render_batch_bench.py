@@ -3,7 +3,6 @@ import base64
 import hashlib
 import json
 import platform
-from pathlib import Path
 import statistics
 import struct
 import tempfile
@@ -22,10 +21,9 @@ def digest(item, width=None, height=None):
     return hashlib.sha256(png).hexdigest()
 
 
-def measure(request, camera, renderer, frames, width, height, samples, batch, diagnostic=False):
+def measure(request, camera, renderer, frames, width, height, samples, batch):
     calls = [("render_camera_frame", dict(camera_save_id=camera, renderer=renderer,
-              width=width, height=height, samples=samples, frame=frame, profile=True,
-              **({"profile_scene": True} if diagnostic else {})))
+              width=width, height=height, samples=samples, frame=frame, profile=True))
              for frame in frames]
     start = time.perf_counter()
     client = []
@@ -36,16 +34,11 @@ def measure(request, camera, renderer, frames, width, height, samples, batch, di
     shadows = 0
     shadow_passes = []
     sky = []
-    profiles = []
-    images = []
     for frame, result in zip(frames, results):
         meta = json.loads(result["content"][0]["text"])
         assert meta["frame"] == frame
         hashes.append(digest(result["content"][1], width, height))
         sky.append(png_corner(base64.b64decode(result["content"][1]["data"])))
-        if diagnostic:
-            profiles.append(meta)
-            images.append(result["content"][1]["data"])
         for name, value in meta["timing_ms"].items():
             stages[name] = stages.get(name, 0) + value
         shadows += meta.get("render_pass_ms", {}).get("shadows", 0)
@@ -60,7 +53,7 @@ def measure(request, camera, renderer, frames, width, height, samples, batch, di
             "response_bytes": http["response_bytes"], "http_requests": len(client),
             "render_ms": stages["render"], "restore_ms": stages["restore"],
             "shadows_ms": shadows, "server_stages_ms": stages, "point_shadow_passes": shadow_passes,
-            "png_sha256": hashes, "sky_rgba": sky, "profiles": profiles, "images": images}
+            "png_sha256": hashes, "sky_rgba": sky}
 
 
 def main():
@@ -71,8 +64,7 @@ def main():
     parser.add_argument("--objects", type=int, choices=(8, 32, 128), default=32)
     parser.add_argument("--groups", type=int, default=5)
     parser.add_argument("--lights", type=int, choices=(0, 1, 4), default=0)
-    parser.add_argument("--diagnostics-dir", type=Path)
-    parser.add_argument("--expect-sky", action="store_true", help="assert opaque daytime sky corner")
+    parser.add_argument("--expect-sky", action="store_true", help="use daytime sky and assert opaque sky corner")
     parser.add_argument("--renderers", nargs="+", choices=("quick", "standard", "realistic"),
                         default=("quick", "standard", "realistic"))
     parser.add_argument("--width", type=int, default=320)
@@ -83,6 +75,9 @@ def main():
             and 64 <= opts.width <= 3840 and 64 <= opts.height <= 2160
             and 1 <= opts.samples <= 256):
         parser.error("invalid arguments")
+
+    if opts.expect_sky and not opts.lights:
+        parser.error("--expect-sky requires --lights")
 
     url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -150,7 +145,8 @@ def main():
         lights = []
         if opts.lights:
             call("set_environment", sunlight_strength=0, sunlight_color="#000000",
-                 ambient_color="#404040", sky_time=90, sky_clouds_show=False, ground_show=False)
+                 ambient_color="#404040", sky_time=45 if opts.expect_sky else 90,
+                 twilight=not opts.expect_sky, sky_clouds_show=False, ground_show=False)
             for i in range(opts.lights):
                 x, y = ((0, 20), (40, 60), (-40, 60), (0, -45))[i]
                 lights.append(call("create_object", type="point_light", name=f"light {i}", values={
@@ -178,7 +174,7 @@ def main():
                 pair = {}
                 for mode in modes:
                     pair[mode] = measure(request, camera, renderer, frames, opts.width,
-                                         opts.height, opts.samples, mode == "batch", opts.diagnostics_dir is not None)
+                                         opts.height, opts.samples, mode == "batch")
                     assert call("get_app_state") == before
                     for after, original in zip(timeline_states(), timelines_before):
                         assert after["world_pos"] == original["world_pos"]
@@ -187,20 +183,6 @@ def main():
                         expected = opts.lights * (opts.samples if renderer == "realistic" else 1)
                         assert all((passes, multi) in ((expected * 6, 0), (expected, expected))
                                    for passes, multi in pair[mode]["point_shadow_passes"]), pair[mode]
-                if opts.diagnostics_dir is not None:
-                    failed = pair["single"]["png_sha256"] != pair["batch"]["png_sha256"]
-                    failed |= opts.expect_sky and any(pixel != (129, 172, 255, 255)
-                        for group in pair.values() for pixel in group["sky_rgba"])
-                    if failed:
-                        opts.diagnostics_dir.mkdir(parents=True, exist_ok=True)
-                        for mode, group in pair.items():
-                            for j, image in enumerate(group["images"]):
-                                (opts.diagnostics_dir / f"{renderer}-{i}-{mode}-{j}.png").write_bytes(base64.b64decode(image))
-                            (opts.diagnostics_dir / f"{renderer}-{i}-{mode}.json").write_text(json.dumps(
-                                {k: v for k, v in group.items() if k != "images"}, indent=2))
-                    for group in pair.values():
-                        group.pop("images")
-                        group.pop("profiles")
                 if opts.expect_sky:
                     assert all(pixel == (129, 172, 255, 255)
                                for group in pair.values() for pixel in group["sky_rgba"]), pair
@@ -214,8 +196,11 @@ def main():
                 if i:
                     for mode in modes:
                         runs[mode].append(pair[mode])
+            ratios = [a["wall_ms"] / b["wall_ms"] for a, b in zip(runs["single"], runs["batch"])]
             results.append({
                 "renderer": renderer, "frames": frames,
+                "paired_speedups": ratios, "median_paired_speedup": statistics.median(ratios),
+                "batch_faster_groups": sum(r > 1 for r in ratios),
                 "viewport_before_sha256": viewport_before, "viewport_after_sha256": capture(),
                 "median_ms": {mode: {k: statistics.median(x[k] for x in samples)
                     for k in ("wall_ms", "preview_ms", "outside_preview_ms", "headers_ms",

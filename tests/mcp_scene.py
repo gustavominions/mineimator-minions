@@ -59,6 +59,45 @@ try:
     call("select_timelines", save_ids=[folder, sibling])
     selected = [call("get_timeline", save_id=sid)["selected"] for sid in targets]
 
+    missing = prefix + "-not-present"
+    calls = [
+        ("get_app_state", {}), ("list_timelines", {}),
+        ("select_timelines", {"save_ids": [sibling, missing]}),
+        ("select_timelines", {"save_ids": [missing]}),
+        ("select_timelines", {"save_ids": [sibling, 7]}),
+        ("get_app_state", {}), ("list_timelines", {}),
+    ]
+    payload = []
+    for name, arguments in calls:
+        rid += 1
+        payload.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}})
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        replies = json.load(response)
+    replies = {reply["id"]: reply for reply in replies}
+    assert len(replies) == len(payload), replies
+    results = [replies[entry["id"]]["result"] for entry in payload]
+    assert all(results[i].get("isError", False) for i in (2, 3, 4)), results
+    assert missing in results[2]["content"][0]["text"] and missing in results[3]["content"][0]["text"]
+    def decoded(index):
+        result = results[index]
+        assert not result.get("isError", False), result
+        return json.loads(result["content"][0]["text"])
+    assert decoded(0) == decoded(5), (decoded(0), decoded(5))
+    assert decoded(1) == decoded(6), (decoded(1), decoded(6))
+    assert call("select_timelines", save_ids=[sibling, sibling])["selected_count"] == 1
+    assert [item["save_id"] for item in call("list_timelines")["timelines"] if item["selected"]] == [sibling]
+    assert call("select_timelines", save_ids=[])["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    assert call("select_timelines", save_ids=[sibling])["selected_count"] == 1
+    assert call("select_timelines")["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    call("select_timelines", save_ids=[folder, sibling])
+    assert [call("get_timeline", save_id=sid)["selected"] for sid in targets] == selected
+    print("selection requests validated atomically")
+
     def assert_names(expected):
         names = [call("get_timeline", save_id=sid)["name"] for sid in targets]
         assert names == expected, names

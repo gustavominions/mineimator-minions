@@ -222,7 +222,7 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
     check_light(call("get_timeline", save_id=light), 0)
     print("animated light explicit frame regression passed")
 
-with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
+with tempfile.TemporaryDirectory(prefix="minions-map-surface-") as tmp:
     import gzip
     import hashlib
     import time
@@ -308,16 +308,17 @@ with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
         project = root / f"map-project-{index}"
         call("project_action", action="new", name="map-test", folder=str(project))
         external = root / f"map_{index}.dat"
-        colors = bytes(palette[(x // 32 + y // 32) % 2] for y in range(128) for x in range(128))
+        colors = bytes(0 if x < 32 and y < 32 else palette[(x // 32 + y // 32) % 2]
+                       for y in range(128) for x in range(128))
         nbt = (b"\x0a\x00\x00\x0a\x00\x04data\x07\x00\x06colors"
                + struct.pack(">I", len(colors)) + colors + b"\x00\x00")
         external.write_bytes(gzip.compress(nbt, mtime=0))
         original = external.read_bytes()
 
         cam = call("create_object", type="camera", name="map camera")["save_id"]
-        cube = call("create_object", type="cube", name="map cube", texture_path=str(external),
+        surface = call("create_object", type="surface", name="map surface", texture_path=str(external),
                     values={"SCA_X": 6, "SCA_Y": 6, "SCA_Z": 6})["save_id"]
-        call("camera_look_at", save_id=cam, pos=[0, -180, 50], target=[0, 0, 20])
+        call("camera_look_at", save_id=cam, pos=[0, -180, 0], target=[0, 0, 0])
         call("set_environment", sky_clouds_show=False, ground_show=False)
         call("set_playback", marker=0, playing=False)
         resources = [r for r in call("list_resources")["resources"] if r["filename"] == external.name]
@@ -334,8 +335,19 @@ with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
             print(stage, "app", json.dumps(call("get_app_state"), sort_keys=True), flush=True)
             print(stage, "environment", json.dumps(call("get_environment"), sort_keys=True), flush=True)
             print(stage, "camera", json.dumps(call("get_timeline", save_id=cam), sort_keys=True), flush=True)
-            print(stage, "cube", json.dumps(call("get_timeline", save_id=cube), sort_keys=True), flush=True)
+            print(stage, "surface", json.dumps(call("get_timeline", save_id=surface), sort_keys=True), flush=True)
             print(stage, "resource", json.dumps([x for x in call("list_resources")["resources"] if x["save_id"] == sid], sort_keys=True), flush=True)
+
+        def coverage(p):
+            opaque = [i for i in range(96 * 64) if p[i*4+3] == 255]
+            visible = [i for i in range(96 * 64) if p[i*4+3] > 0]
+            palette = {tuple(p[i*4:i*4+3]) for i in opaque}
+            bounds = None if not visible else (
+                min(i % 96 for i in visible), min(i // 96 for i in visible),
+                max(i % 96 for i in visible), max(i // 96 for i in visible))
+            return {"transparent": 96 * 64 - len(visible), "opaque": len(opaque),
+                    "partial": len(visible) - len(opaque), "bounds": bounds,
+                    "opaque_rgb_colors": len(palette)}
 
         def report_images(stage, a, b):
             pa, pb = png_rgba(a), png_rgba(b)
@@ -346,7 +358,8 @@ with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
             print(stage, "png", hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest(),
                   "rgba", hashlib.sha256(pa).hexdigest(), hashlib.sha256(pb).hexdigest(),
                   "changed_pixels", pixels, "alpha_changes", alpha, "max_channel_delta", max(diff),
-                  "mean_channel_delta", sum(diff) / len(diff), flush=True)
+                  "mean_channel_delta", sum(diff) / len(diff),
+                  "coverage_before", coverage(pa), "coverage_after", coverage(pb), flush=True)
 
         report_state("before map preview")
         baseline = map_image(root / f"map-before-{index}.png")
@@ -378,12 +391,14 @@ with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
         report_state("ready after reopen")
         entries = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
         assert len(entries) == 1 and entries[0]["ready"] and entries[0]["filename"] == external.name, entries
-        assert call("get_timeline", save_id=cube)["name"] == "map cube"
+        assert call("get_timeline", save_id=surface)["name"] == "map surface"
         reopened = map_image(root / f"map-after-{index}.png")
         report_images("reopened ready", baseline, reopened)
         reopened_repeat = map_image(root / f"map-after-repeat-{index}.png")
         report_images("reopened repeat", reopened, reopened_repeat)
-        assert reopened == baseline, "map preview changed across save and reopen"
+        assert reopened == baseline, "surface map preview changed across save and reopen"
+        stats = coverage(png_rgba(baseline))
+        assert 0 < stats["opaque"] < 96 * 64 and stats["opaque_rgb_colors"] >= 2, stats
         assert copied.read_bytes() == original and external.read_bytes() == original
         renders.append(reopened)
         print(f"map {index} preview sha256: {hashlib.sha256(reopened).hexdigest()}")

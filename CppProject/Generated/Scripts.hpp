@@ -11186,6 +11186,15 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
+	class ProjectResetKeyframeScope
+	{
+		bool previous;
+	public:
+		explicit ProjectResetKeyframeScope(bool enabled = true);
+		~ProjectResetKeyframeScope();
+		ProjectResetKeyframeScope(const ProjectResetKeyframeScope&) = delete;
+		ProjectResetKeyframeScope& operator=(const ProjectResetKeyframeScope&) = delete;
+	};
 	void tl_remove_clean(ScopeAny self);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);

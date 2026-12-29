@@ -125,7 +125,7 @@ jobs:
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/keyframe-redo-baseline' }}"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -145,7 +145,7 @@ jobs:
       - name: smoke test with xvfb
         timeout-minutes: 15
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/keyframe-redo-baseline' }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
@@ -274,6 +274,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \

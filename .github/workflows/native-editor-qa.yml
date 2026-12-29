@@ -2,6 +2,11 @@ name: native editor qa
 
 on:
   workflow_dispatch:
+    inputs:
+      graphics_tests:
+        description: run native graphical scene and preview checks
+        type: boolean
+        default: false
   push:
     paths:
       - '.github/workflows/native-editor-qa.yml'
@@ -107,6 +112,15 @@ jobs:
           python tests/mcp_stdio.py $app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: native graphical checks
+        if: inputs.graphics_tests
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
+          python tests/native_editor_smoke.py --disposable-editor "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe" --gfx d3d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   macos:
     runs-on: macos-15-intel
     timeout-minutes: 90
@@ -179,3 +193,10 @@ jobs:
           fi
           "$app" --ignore-gamingoverlay
           python3 tests/mcp_stdio.py "$app"
+
+      - name: native graphical checks
+        if: inputs.graphics_tests
+        timeout-minutes: 15
+        run: |
+          system_profiler SPDisplaysDataType
+          python3 tests/native_editor_smoke.py --disposable-editor "$RUNNER_TEMP/editor-install/Mine-imator" --gfx gl

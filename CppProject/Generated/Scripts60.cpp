@@ -7,12 +7,34 @@
 */
 
 #include "Scripts.hpp"
+#include <QDebug>
+#include <QElapsedTimer>
+#include <ctime>
 #include <QHash>
 
 namespace CppProject
 {
 	BoolType project_load(ScopeAny self, VarType fn)
 	{
+		const bool profile = qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1";
+		QElapsedTimer phaseTimer;
+		std::clock_t phaseCpu = 0;
+		if (profile)
+		{
+			phaseTimer.start();
+			phaseCpu = std::clock();
+		}
+		auto markPhase = [&](const char* stage) {
+			if (!profile)
+				return;
+			const qint64 wallNs = phaseTimer.nsecsElapsed();
+			const std::clock_t cpuEnd = std::clock();
+			const qint64 cpuNs = phaseCpu == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
+				? -1 : qint64(double(cpuEnd - phaseCpu) * 1000000000.0 / CLOCKS_PER_SEC);
+			qInfo() << "project load phase" << "main" << stage << "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
+			phaseTimer.restart();
+			phaseCpu = std::clock();
+		};
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))
@@ -53,6 +75,7 @@ namespace CppProject
 			legacy = true;
 		}
 		
+		markPhase("parse");
 		project_reset(self);
 		project_reset_loaded(self);
 		sVar(project_file) = filename_new_ext(fn, /*".miproject"*/ STR(1106));
@@ -62,6 +85,7 @@ namespace CppProject
 		global::load_folder = filename_dir(fn);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
+		markPhase("reset");
 		if (!legacy)
 		{
 			VarType envmap = DsMap(rootmap).Value(/*"environment"*/ STR(336));
@@ -70,8 +94,11 @@ namespace CppProject
 			project_load_project(self, DsMap(rootmap).Value(/*"project"*/ STR(19)));
 			project_load_render(self, DsMap(rootmap).Value(/*"render"*/ STR(3031)));
 			project_load_environment(self, envmap);
+			markPhase("metadata");
 			project_load_objects(rootmap);
+			markPhase("objects");
 			project_load_markers(DsMap(rootmap).Value(/*"markers"*/ STR(3032)));
+			markPhase("markers");
 		}
 		else
 		{
@@ -87,10 +114,13 @@ namespace CppProject
 				project_load_legacy_beta(self, true);
 			
 			buffer_delete(global::buffer_current);
+			markPhase("legacy-objects");
 		}
 		
 		project_load_find_save_ids(self, true);
+		markPhase("resolve");
 		project_load_update(self);
+		markPhase("update");
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });
 		sVar(timeline_marker_previous) = -IntType(1);
@@ -107,6 +137,7 @@ namespace CppProject
 			}
 		}
 		sBool(recent_add_wait) = true;
+		markPhase("finalize");
 		return true;
 	}
 	

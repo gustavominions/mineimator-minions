@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <QDebug>
+#include <QElapsedTimer>
+#include <ctime>
 
 namespace CppProject
 {
@@ -526,6 +529,25 @@ namespace CppProject
 	
 	void project_load_update(ScopeAny self)
 	{
+		const bool profile = qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1";
+		QElapsedTimer phaseTimer;
+		std::clock_t phaseCpu = 0;
+		if (profile)
+		{
+			phaseTimer.start();
+			phaseCpu = std::clock();
+		}
+		auto markPhase = [&](const char* stage) {
+			if (!profile)
+				return;
+			const qint64 wallNs = phaseTimer.nsecsElapsed();
+			const std::clock_t cpuEnd = std::clock();
+			const qint64 cpuNs = phaseCpu == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
+				? -1 : qint64(double(cpuEnd - phaseCpu) * 1000000000.0 / CLOCKS_PER_SEC);
+			qInfo() << "project load phase" << "update" << stage << "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
+			phaseTimer.restart();
+			phaseCpu = std::clock();
+		};
 		withAll (obj_resource, self->id)
 			if (self->loaded)
 				res_load(ScopeAny(self));
@@ -539,6 +561,7 @@ namespace CppProject
 			if (sInt(popup_current) != null_)
 				popup_close(self);
 		
+		markPhase("resources");
 		if (global::load_format < e_project_FORMAT_210)
 			withAll (obj_timeline, self->id)
 				if (self->loaded && self->type == e_tl_type_CAMERA && is_array(self->legacy_camera_effect_available))
@@ -555,6 +578,7 @@ namespace CppProject
 			if (self->loaded && (self->part_of != null_ || (!(self->has_temp > 0) && (self->type == e_tl_type_BLOCK || self->type == e_tl_type_SPECIAL_BLOCK))))
 				tl_update_scenery_part(ScopeAny(self));
 		
+		markPhase("environment-and-parts");
 		withAll (obj_template, self->id)
 		{
 			if (!self->loaded)
@@ -573,6 +597,7 @@ namespace CppProject
 			temp_update_armor(self->id);
 		}
 		
+		markPhase("templates");
 		tl_update_list(self);
 		if (global::load_format < e_project_FORMAT_SU_1101)
 		{
@@ -583,6 +608,7 @@ namespace CppProject
 			
 			tl_update_list(self);
 		}
+		markPhase("timeline-list");
 		withAll (obj_timeline, self->id)
 		{
 			if (!self->loaded)
@@ -648,6 +674,7 @@ namespace CppProject
 				global::pattern_update.Arr().Append(self->id);
 		}
 		
+		markPhase("timeline-update");
 		withAll (obj_timeline, self->id)
 		{
 			if (self->type == e_tl_type_PATH)
@@ -658,10 +685,14 @@ namespace CppProject
 			if (self->loaded)
 				ptype_update_sprite_vbuffers(ScopeAny(self));
 		
+		markPhase("paths-and-particles");
 		global::_app->update_matrix = true;
 		tl_update_length();
+		markPhase("timeline-length");
 		tl_update_matrix(self);
+		markPhase("timeline-matrix");
 		project_update_counts();
+		markPhase("counts");
 	}
 	
 	static IntType project_load_value_name_index(const VarType& name)

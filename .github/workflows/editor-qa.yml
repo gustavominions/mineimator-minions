@@ -158,6 +158,7 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export MINEIMATOR_PROJECT_LOAD_PROFILE=1
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
@@ -495,4 +496,11 @@ jobs:
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
+          done
+
+      - name: report native project phases
+        if: always()
+        run: |
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+            if [ -f "$log" ]; then grep -F 'project load phase' "$log" || true; fi
           done

@@ -675,6 +675,11 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
                 values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
     call("add_keyframe", save_id=cube, frame=0, values={"POS_X": -10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
     call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id})
+    for frame in range(20, 120, 10):
+        call("add_keyframe", save_id=cube, frame=frame, values={
+            "POS_X": -10 if frame % 20 == 0 else 10, "POS_Z": frame // 10,
+            "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
+
     collision_parent = call("create_object", type="folder", name="collision parent")["save_id"]
     collision_child = call("create_object", type="folder", name="collision child",
                            parent_save_id=collision_parent)["save_id"]
@@ -688,6 +693,7 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     document = json.loads(original)
     seed_tl = {t["id"]: t for t in document["timelines"]}
     assert seed_tl[cube]["parent"] == group and seed_tl[collision_child]["parent"] == collision_parent
+    assert len(seed_tl[cube]["keyframes"]) == 12, seed_tl[cube]["keyframes"]
     assert all(sid in json.dumps(seed_tl[cube]["keyframes"]) for sid in (anchor, texture_id)), seed_tl[cube]["keyframes"]
 
     def replace_ids(value, mapping):
@@ -725,11 +731,16 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     large = project / "large.miproject"
     large.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
     expected_count = len(document["timelines"])
+    keyframe_count = sum(len(t.get("keyframes", {})) for t in document["timelines"])
+    serialized_fields = sum(len(values) for t in document["timelines"] for values in t.get("keyframes", {}).values())
+    print(f"project value open benchmark scene {expected_count} timelines {keyframe_count} keyframes "
+          f"{serialized_fields} serialized keyframe fields", flush=True)
 
     def open_large(path):
         started = time.perf_counter()
         assert call("project_action", action="open", path=str(path))["loaded"]
-        print(f"project open wall_ms {1000 * (time.perf_counter() - started):.3f}", flush=True)
+        response_ms = 1000 * (time.perf_counter() - started)
+        print(f"project open wall_ms {response_ms:.3f}", flush=True)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             state = call("get_app_state")
@@ -739,6 +750,8 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
         else:
             raise AssertionError("editor did not become ready")
         assert any(r["save_id"] == texture_id and r["ready"] for r in call("list_resources")["resources"])
+        ready_ms = 1000 * (time.perf_counter() - started)
+        print(f"project profile ready_ms {ready_ms:.3f}", flush=True)
         assert texture_copy.read_bytes() == texture_bytes and texture_source.read_bytes() == texture_bytes
         return state
 

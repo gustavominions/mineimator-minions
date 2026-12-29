@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "../Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -142,24 +141,17 @@ namespace CppProject
 	
 	RealType render_world_sky_clouds(ScopeAny self)
 	{
-		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Clouds);
 		if (!(sVar(env_sky_clouds_show) > 0) || !global::render_background)
 			return IntType(0);
 		if (global::render_mode == e_render_mode_SCENE_TEST || global::render_mode == e_render_mode_COLOR)
 			render_set_uniform_color(e_uniform_REPLACE_COLOR, c_black, IntType(1));
 		world_raycast_set_tl(noone);
-		{
-			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPreFlush);
-			submit_batch();
-		}
+		submit_batch();
 		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(global::mc_res, block_colors_fast)) : ArrType(idArr(global::mc_res, block_colors)));
 		if (global::render_fast_pass)
 		{
 			RealType result = render_world_sky_clouds_fast(self);
-			{
-				RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPostFlush);
-				submit_batch();
-			}
+			submit_batch();
 			return result;
 		}
 		if (global::render_mode == e_render_mode_G_BUFFERS || (global::render_mode == e_render_mode_COLOR && global::render_color_combined))
@@ -192,7 +184,7 @@ namespace CppProject
 			gpu_set_blendenable(false);
 			gpu_set_colorwriteenable(false, false, false, false);
 			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(sArr(env_sky_clouds_vbuffer_pos))); i++)
-				(RenderPassProfile::EnvironmentClock::CloudDraw(), vbuffer_render(sVar(env_sky_clouds_vbuffer), sArr(env_sky_clouds_vbuffer_pos).Value(i), point3D(IntType(0), IntType(0), IntType(90))));
+				vbuffer_render(sVar(env_sky_clouds_vbuffer), sArr(env_sky_clouds_vbuffer_pos).Value(i), point3D(IntType(0), IntType(0), IntType(90)));
 			gpu_set_colorwriteenable(true, true, true, true);
 			gpu_set_blendenable(true);
 			gpu_set_zwriteenable(false);
@@ -206,7 +198,7 @@ namespace CppProject
 				gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_zero, bm_inv_src_alpha);
 		
 		for (IntType i = IntType(0); i < array_length(VarType::CreateRef(sArr(env_sky_clouds_vbuffer_pos))); i++)
-			(RenderPassProfile::EnvironmentClock::CloudDraw(), vbuffer_render(sVar(env_sky_clouds_vbuffer), sArr(env_sky_clouds_vbuffer_pos).Value(i), point3D(IntType(0), IntType(0), IntType(90))));
+			vbuffer_render(sVar(env_sky_clouds_vbuffer), sArr(env_sky_clouds_vbuffer_pos).Value(i), point3D(IntType(0), IntType(0), IntType(90)));
 		if (maskclouds)
 			render_set_mask_blend(true, global::render_surface_mask, global::render_surface_fog);
 		else
@@ -218,10 +210,7 @@ namespace CppProject
 			gpu_set_zfunc(cmpfunc_lessequal);
 			gpu_set_zwriteenable(true);
 		}
-		{
-			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPostFlush);
-			submit_batch();
-		}
+		submit_batch();
 		render_set_uniform_int(e_uniform_IS_SKY, IntType(0));
 		render_set_uniform(e_uniform_LIGHT_SPECULAR, global::render_light_specular_strength);
 		if (!(sVar(env_fog_show) > 0) || !(sVar(env_fog_sky) > 0))
@@ -809,7 +798,6 @@ namespace CppProject
 					
 					if (sVar(type) == e_tl_type_SURFACE && sInt(video_texture) != null_)
 						tex = sInt(video_texture);
-					RenderPassProfile::WorldClock::Shape();
 					render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
 					break;
 				}
@@ -965,7 +953,6 @@ namespace CppProject
 					
 					if (sVar(type) == e_tl_type_SURFACE && sInt(video_texture) != null_)
 						tex = sInt(video_texture);
-					RenderPassProfile::WorldClock::Shape();
 					render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, null_, null_ }));
 					break;
 				}
@@ -988,7 +975,6 @@ namespace CppProject
 	
 	RealType render_world_tl_reset()
 	{
-		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Reset);
 		matrix_world_reset();
 		render_set_culling(true);
 		global::shader_texture_filter_linear = false;

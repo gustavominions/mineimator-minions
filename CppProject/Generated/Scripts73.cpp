@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "../Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -32,11 +31,8 @@ namespace CppProject
 	
 	RealType render_world_environment(ScopeAny self)
 	{
-		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Environment);
 		if (global::render_mode == e_render_mode_CLICK || global::render_mode == e_render_mode_SELECT || global::render_mode == e_render_mode_PLACE_SELECT || (global::render_depth_pass && global::render_mode != e_render_mode_DEPTH))
 			return IntType(0);
-		if (RenderPassProfile::WorldClock::Current())
-			RenderPassProfile::WorldClock::EnvironmentBuffers((IntType)(sVar(env_ground_vbuffer)), (IntType)(sVar(env_sky_clouds_vbuffer)));
 		render_world_tl_reset();
 		render_world_ground(self);
 		render_world_sky_clouds(self);
@@ -148,7 +144,6 @@ namespace CppProject
 	
 	RealType render_world_ground(ScopeAny self)
 	{
-		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Ground);
 		if (!(sVar(env_ground_show) > 0))
 			return IntType(0);
 		if (global::render_mode == e_render_mode_SCENE_TEST)
@@ -211,7 +206,6 @@ namespace CppProject
 		groundsquare = block_size_ * groundscale;
 		xo = ((IntType)(global::cam_from.RealValue(X_) / groundsquare)) * groundsquare;
 		yo = ((IntType)(global::cam_from.RealValue(Y_) / groundsquare)) * groundsquare;
-		RenderPassProfile::EnvironmentClock::GroundDraw();
 		vbuffer_render(sVar(env_ground_vbuffer), point3D(xo, yo, IntType(0)), point3D(IntType(0), IntType(0), IntType(90)), point3D(block_size_ / IntType(16) * groundscale, block_size_ / IntType(16) * groundscale, IntType(1)));
 		world_raycast_set_tl(noone);
 		render_set_uniform_int(e_uniform_IS_GROUND, IntType(0));
@@ -323,21 +317,16 @@ namespace CppProject
 	
 	RealType render_world_list(VarType list)
 	{
-		RenderPassProfile::WorldListClock listClock;
 		if (ds_list_size((IntType)(list)) == IntType(0))
 			return IntType(0);
 		BoolType transpblocks = false;
 		for (IntType i = IntType(0); i < ds_list_size((IntType)(list)); i++)
 		{
-			listClock.Scan();
 			withOne (Object, DsList(list).Value(i), noone)
 			{
 				if (!(sVar(render_visible) > 0))
 					continue;
-				{
-					RenderPassProfile::WorldListClock::TimelineClock timelineClock(listClock.stats, false);
-					render_world_tl(self);
-				}
+				render_world_tl(self);
 				if (global::render_world_blocks_transparent == null_ || !sBool(render_blocks_transparent))
 					continue;
 				if (sVar(type) == e_tl_type_PARTICLE_SPAWNER && !(global::render_particles > 0))
@@ -359,10 +348,7 @@ namespace CppProject
 		global::render_world_blocks_transparent = true;
 		for (IntType i = IntType(0); i < ds_list_size(global::render_block_transparent_list); i++)
 			withOne (Object, DsList(global::render_block_transparent_list).Value(i), noone)
-			{
-				RenderPassProfile::WorldListClock::TimelineClock timelineClock(listClock.stats, true);
 				render_world_tl(self);
-			}
 		
 		global::render_world_blocks_transparent = false;
 		gpu_set_tex_mip_bias(filterprev);

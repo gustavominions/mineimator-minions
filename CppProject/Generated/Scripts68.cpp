@@ -13,26 +13,25 @@ namespace CppProject
 {
 	void render_high_clear_gbuffers()
 	{
-		(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_specular, c_black));
-		(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_material, c_black, IntType(0)));
-		(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_depth, c_red));
-		(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_normal, c_black, IntType(0)));
-		(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_fog, c_black, IntType(0)));
+		surface_clear(global::render_surface_specular, c_black);
+		surface_clear(global::render_surface_material, c_black, IntType(0));
+		surface_clear(global::render_surface_depth, c_red);
+		surface_clear(global::render_surface_normal, c_black, IntType(0));
+		surface_clear(global::render_surface_fog, c_black, IntType(0));
 		if (global::render_auxiliary)
 		{
 			if (global::render_auxiliary_material || global::render_pass == e_render_pass_ALL || global::render_pass == e_render_pass_SUBSURFACE || global::render_pass == e_render_pass_SUBSURFACE_RANGE)
 			{
-				(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_sss, c_black));
-				(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_sss_range, c_black));
+				surface_clear(global::render_surface_sss, c_black);
+				surface_clear(global::render_surface_sss_range, c_black);
 			}
 			if (global::render_glow || global::render_pass == e_render_pass_ALL || global::render_pass == e_render_pass_GLOW)
-				(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_glow, c_black));
+				surface_clear(global::render_surface_glow, c_black);
 		}
 	}
 	
 	void render_high_create_gbuffers(ScopeAny self)
 	{
-		RenderPassProfile::GbufferClock gbufferClock;
 		BoolType needglow, needsss, maskdepth, fogdepth;
 		needglow = (global::render_glow || global::render_pass == e_render_pass_ALL || global::render_pass == e_render_pass_GLOW);
 		needsss = (global::render_auxiliary_material || global::render_pass == e_render_pass_ALL || global::render_pass == e_render_pass_SUBSURFACE || global::render_pass == e_render_pass_SUBSURFACE_RANGE);
@@ -90,18 +89,16 @@ namespace CppProject
 			if (needglow)
 				global::render_surface_glow = surface_require(global::render_surface_glow, global::render_width, global::render_height, false);
 		}
-		gbufferClock.Mark(RenderPassProfile::GbufferRequire);
 		if (!global::render_gbuffers_cache_ready)
 		{
 			render_high_clear_gbuffers();
 			BoolType combinedmask = false;
 			if (global::render_color_combined)
 				global::render_surface_shadows = surface_require(global::render_surface_shadows, global::render_width, global::render_height, false, surface_rgba16float);
-			gbufferClock.Mark(RenderPassProfile::GbufferClear);
 			surface_set_target((IntType)(global::render_surface_diffuse));
 		{
 			gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
-			(RenderPassProfile::GbufferClock::NoteClear(), draw_clear_alpha(c_black, 0.0));
+			draw_clear_alpha(c_black, 0.0);
 			render_world_background();
 			render_world_start();
 			render_world_sky();
@@ -115,7 +112,6 @@ namespace CppProject
 			}
 			if (global::render_color_combined)
 				global::render_color_combined = render_high_set_color_gbuffers(global::render_surface_depth, global::render_surface_normal, global::render_surface_material, global::render_surface_shadows, global::render_surface_specular);
-			gbufferClock.Draw(RenderPassProfile::ColorDraw);
 			render_world(self, e_render_mode_COLOR);
 			if (global::render_color_combined)
 				render_high_set_sun_blend(IntType(6), false);
@@ -144,22 +140,19 @@ namespace CppProject
 				surface_free((IntType)(global::render_surface_fog));
 				global::render_surface_fog = surface_require(null_, global::render_width, global::render_height, true, surface_rgba16float);
 			}
-			gbufferClock.Mark(RenderPassProfile::GbufferColor);
 			if (!combinedmask)
 			{
 				surface_set_target((IntType)(global::render_surface_mask));
 			{
-				(RenderPassProfile::GbufferClock::NoteClear(), draw_clear_alpha(c_black, 0.0));
+				draw_clear_alpha(c_black, 0.0);
 				gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
 				render_world_start();
-				gbufferClock.Draw(RenderPassProfile::MaskDraw);
 				render_world(self, e_render_mode_SCENE_TEST);
 				render_world_done();
 				gpu_set_blendmode(bm_normal);
 			}
 				surface_reset_target();
 			}
-			gbufferClock.Mark(RenderPassProfile::GbufferMask);
 			if (!global::render_color_combined)
 			{
 				if (global::render_sun_combined)
@@ -168,13 +161,13 @@ namespace CppProject
 					{
 						global::render_surface_hdr[IntType(0)] = surface_require(global::render_surface_hdr.Value(IntType(0)), global::render_width, global::render_height, true, surface_rgba16float);
 						global::render_surface_hdr[IntType(1)] = surface_require(global::render_surface_hdr.Value(IntType(1)), global::render_width, global::render_height, false, surface_rgba16float);
-						(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_hdr.Value(IntType(0)), c_black));
-						(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_hdr.Value(IntType(1)), c_black));
+						surface_clear(global::render_surface_hdr.Value(IntType(0)), c_black);
+						surface_clear(global::render_surface_hdr.Value(IntType(1)), c_black);
 					}
 					else
 					{
 						global::render_surface_shadows = surface_require(global::render_surface_shadows, global::render_width, global::render_height, false, surface_rgba16float);
-						(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_shadows, c_black));
+						surface_clear(global::render_surface_shadows, c_black);
 					}
 					
 				}
@@ -193,7 +186,6 @@ namespace CppProject
 					render_high_set_sun_blend(sunindex, true);
 				}
 				render_world_start(global::depth_far);
-				gbufferClock.Draw(RenderPassProfile::GeometryDraw);
 				render_world(self, e_render_mode_G_BUFFERS);
 				render_world_done();
 				if (global::render_sun_combined)
@@ -202,10 +194,9 @@ namespace CppProject
 			}
 				surface_reset_target();
 			}
-			gbufferClock.Mark(RenderPassProfile::GbufferGeometry);
 			if (global::render_auxiliary && !global::render_fog_combined)
 			{
-				(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_fog, c_black, IntType(0)));
+				surface_clear(global::render_surface_fog, c_black, IntType(0));
 				surface_set_target_ext(IntType(0), (IntType)(global::render_surface_fog));
 				if (!global::render_auxiliary_material)
 				{
@@ -223,7 +214,6 @@ namespace CppProject
 			{
 				gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
 				render_world_start();
-				gbufferClock.Draw(RenderPassProfile::AuxiliaryDraw);
 				render_world(self, e_render_mode_AUXILIARY);
 				render_world_done();
 				gpu_set_blendmode(bm_normal);
@@ -248,7 +238,6 @@ namespace CppProject
 					render_world_done();
 				}
 			
-			gbufferClock.Mark(RenderPassProfile::GbufferAuxiliary);
 			if (global::render_gbuffers_cache_enabled)
 			{
 				if (global::render_glint)
@@ -264,11 +253,9 @@ namespace CppProject
 				}
 				global::render_gbuffers_cache_ready = true;
 			}
-			gbufferClock.Mark(RenderPassProfile::GbufferCacheStore);
 		}
 		else
 		{
-			gbufferClock.CacheHit();
 			if (global::render_auxiliary)
 				render_world_start();
 			else
@@ -286,8 +273,7 @@ namespace CppProject
 				surface_reset_target();
 			}
 			else
-				(RenderPassProfile::GbufferClock::NoteClear(), surface_clear(global::render_surface_specular, c_black));
-			gbufferClock.Mark(RenderPassProfile::GbufferCacheRestore);
+				surface_clear(global::render_surface_specular, c_black);
 			
 		}
 		

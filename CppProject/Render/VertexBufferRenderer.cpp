@@ -4,7 +4,6 @@
 #include "Asset/Shader.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include "GraphicsApiHandler.hpp"
-#include "RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -28,9 +27,6 @@ namespace CppProject
 		// Empty
 		if (!buffer->valid || !buffer->completed || !buffer->numIndices)
 			return;
-
-		auto* environmentStats = RenderPassProfile::WorldClock::EnvironmentBuffer(buffer->id);
-		if (environmentStats) ++environmentStats->requests;
 
 		BoolType bendActive = (buffer->bend.enabled && (!buffer->bend.zeroPose || buffer->bend.wind.x != 0));
 		auto submitBend = [&]()
@@ -64,12 +60,6 @@ namespace CppProject
 			renderCalls += calls;
 			if (calls)
 				trianglesSubmitted += buffer->numIndices / 3;
-			if (environmentStats)
-			{
-				environmentStats->drawCalls += calls;
-				environmentStats->triangles += calls ? buffer->numIndices / 3 : 0;
-				environmentStats->rejected += calls ? 0 : 1;
-			}
 
 			return;
 		}
@@ -93,10 +83,7 @@ namespace CppProject
 		worldBounds.AddBounds(buffer->bounds, GFX->matrixM);
 
 		if (instanced && !GFX->IsVisible(worldBounds))
-		{
-			if (environmentStats) ++environmentStats->rejected;
 			return;
-		}
 
 		submitBend();
 
@@ -125,29 +112,6 @@ namespace CppProject
 			return;
 
 		submitBatch = nullptr;
-		auto recordEnvironmentBatch = [&](IntType calls)
-		{
-			auto* world = RenderPassProfile::WorldClock::Current();
-			if (!world || (!world->ground.buffer && !world->cloud.buffer))
-				return;
-			bool groundDrawn = false, cloudDrawn = false;
-			for (IntType i = 0; i < currentBatch->numObjects; ++i)
-			{
-				IntType id = currentBatch->objects[i];
-				auto* stats = RenderPassProfile::WorldClock::EnvironmentBuffer(id);
-				if (!stats)
-					continue;
-				if (calls)
-				{
-					stats->triangles += FindVertexBuffer(id)->numIndices / 3;
-					(stats == &world->ground ? groundDrawn : cloudDrawn) = true;
-				}
-				else
-					++stats->rejected;
-			}
-			if (groundDrawn) world->ground.drawCalls += calls;
-			if (cloudDrawn) world->cloud.drawCalls += calls;
-		};
 
 		// Bind the only submitted vertex buffer if batching is disabled or max triangles was exceeded
 		if (currentBatch->numObjects == 1)
@@ -159,7 +123,6 @@ namespace CppProject
 
 			if (calls)
 				trianglesSubmitted += buffer->numIndices / 3;
-			recordEnvironmentBatch(calls);
 		}
 		else if (currentBatch->isInstanced)
 		{
@@ -174,7 +137,6 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += buffer->numIndices / 3 * currentBatch->numObjects;
-			recordEnvironmentBatch(1);
 		}
 		else if (GFX->IsVisible(currentBatch->bounds))
 		{
@@ -211,13 +173,9 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += submitBatch->mesh.numIndices / 3;
-			recordEnvironmentBatch(1);
 		}
 		else
-		{
 			GFX->shader->ResetObjects();
-			recordEnvironmentBatch(0);
-		}
 
 		// Mark as active
 		if (submitBatch)

@@ -830,12 +830,10 @@ namespace CppProject
 	
 	IntType font_add_lib(StringType fn, RealType size, BoolType bold, BoolType italic, BoolType aa)
 	{
-		StringType tmpfile = file_directory_get() + /*"tmp.ttf"*/ STR(1936);
-		file_copy_lib(fn, tmpfile);
-		if (file_exists_lib(tmpfile))
+		if (file_exists_lib(fn))
 		{
 			font_add_enable_aa(aa);
-			IntType fnt = font_add(tmpfile, size, bold, italic, IntType(32), IntType(1024));
+			IntType fnt = font_add(fn, size, bold, italic, IntType(32), IntType(1024));
 			font_add_enable_aa(true);
 			if (font_exists(fnt))
 				return fnt;

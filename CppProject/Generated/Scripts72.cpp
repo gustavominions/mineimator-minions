@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "../Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -577,7 +576,6 @@ namespace CppProject
 	
 	void render_world(ScopeAny self, IntType mode)
 	{
-		RenderPassProfile::WorldClock worldClock;
 		global::render_mode = mode;
 		global::render_depth_pass = (mode == e_render_mode_DEPTH || mode == e_render_mode_HIGH_LIGHT_SUN_DEPTH || mode == e_render_mode_HIGH_LIGHT_SPOT_DEPTH || mode == e_render_mode_HIGH_LIGHT_POINT_DEPTH);
 		global::render_fast_pass = (global::render_depth_pass || mode == e_render_mode_CLICK || mode == e_render_mode_SELECT || mode == e_render_mode_PLACE_SELECT || mode == e_render_mode_PLACE_PARENT);

@@ -251,7 +251,9 @@ jobs:
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
               --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
-              --objects 32 --repeats 7 --warmup 2 --profile
+              --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"

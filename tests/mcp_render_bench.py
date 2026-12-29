@@ -81,22 +81,20 @@ def main():
     parser.add_argument("--height", type=int, default=180)
     parser.add_argument("--samples", type=int, default=2)
     parser.add_argument("--profile", action="store_true", help="collect editor stage wall times")
+    parser.add_argument("--diagnose-scheduling", action="store_true", help="compare immediate ping and two-render batches")
     opts = parser.parse_args()
     if not (1 <= opts.repeats <= 1000 and 0 <= opts.warmup <= 100
             and 64 <= opts.width <= 3840 and 64 <= opts.height <= 2160
             and 1 <= opts.samples <= 256 and 1 <= opts.disposable_editor <= 65535):
         parser.error("invalid benchmark dimensions, repeat count, samples or port")
+    if opts.diagnose_scheduling and not opts.profile:
+        parser.error("--diagnose-scheduling requires --profile")
     url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
     rid = 0
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def call(name, /, *, raw=False, client_timing=None, rpc_method="tools/call", **args):
-        nonlocal rid
-        rid += 1
-        data = json.dumps({
-            "jsonrpc": "2.0", "id": rid, "method": rpc_method,
-            "params": {"name": name, "arguments": args} if rpc_method == "tools/call" else {},
-        }).encode()
+    def exchange(request, client_timing=None):
+        data = json.dumps(request).encode()
         req = urllib.request.Request(url, data, headers={
             "Content-Type": "application/json", "Accept": "application/json",
         })
@@ -111,6 +109,15 @@ def main():
             client_timing.update(headers=(headers - start) * 1000,
                                  body=(read - headers) * 1000,
                                  json=(parsed - read) * 1000)
+        return result
+
+    def call(name, /, *, raw=False, client_timing=None, rpc_method="tools/call", **args):
+        nonlocal rid
+        rid += 1
+        result = exchange({
+            "jsonrpc": "2.0", "id": rid, "method": rpc_method,
+            "params": {"name": name, "arguments": args} if rpc_method == "tools/call" else {},
+        }, client_timing)
         assert "error" not in result, result
         result = result["result"]
         assert not result.get("isError", False), (name, args, result)
@@ -127,6 +134,75 @@ def main():
                 samples.append(timing)
         return {"median_ms": {k: statistics.median(s[k] for s in samples) for k in samples[0]},
                 "samples_ms": samples}
+
+    def diagnose_scheduling(camera, renderer, baseline):
+        nonlocal rid
+        args = {
+            "camera_save_id": camera, "renderer": renderer,
+            "width": opts.width, "height": opts.height,
+            "samples": opts.samples, "frame": 0, "profile": True,
+        }
+        expected = set(baseline["png_sha256"])
+        assert len(expected) == 1, baseline
+
+        def inspect(result):
+            assert not result.get("isError", False), result
+            png = base64.b64decode(result["content"][1]["data"], validate=True)
+            assert png[:8] == bytes.fromhex("89504e470d0a1a0a")
+            assert struct.unpack(">II", png[16:24]) == (opts.width, opts.height)
+            digest = hashlib.sha256(png).hexdigest()
+            assert digest in expected, digest
+            handler = json.loads(result["content"][0]["text"])["timing_ms"]["total"]
+            assert math.isfinite(handler) and handler >= 0
+            return {"png_sha256": digest, "handler_ms": handler}
+
+        pairs = []
+        batches = []
+        for i in range(opts.warmup + opts.repeats):
+            render_timing = {}
+            ping_timing = {}
+            start = time.perf_counter()
+            render = call("render_camera_frame", raw=True, client_timing=render_timing, **args)
+            midpoint = time.perf_counter()
+            assert call("ping", raw=True, client_timing=ping_timing, rpc_method="ping") == {}
+            end = time.perf_counter()
+            sample = inspect(render)
+            sample["render_total_ms"] = (midpoint - start) * 1000
+            sample["ping_total_ms"] = (end - midpoint) * 1000
+            sample["pair_total_ms"] = (end - start) * 1000
+            sample["render_client_ms"] = render_timing
+            sample["ping_client_ms"] = ping_timing
+            if i >= opts.warmup:
+                pairs.append(sample)
+
+        for i in range(opts.warmup + opts.repeats):
+            requests = []
+            for _ in range(2):
+                rid += 1
+                requests.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                                 "params": {"name": "render_camera_frame", "arguments": args}})
+            client = {}
+            start = time.perf_counter()
+            reply = exchange(requests, client)
+            elapsed = (time.perf_counter() - start) * 1000
+            assert isinstance(reply, list) and len(reply) == len(requests), reply
+            by_id = {item["id"]: item for item in reply}
+            assert set(by_id) == {req["id"] for req in requests}
+            items = []
+            for req in requests:
+                item = by_id[req["id"]]
+                assert "error" not in item, item
+                items.append(inspect(item["result"]))
+            if i >= opts.warmup:
+                batches.append({"total_ms": elapsed, "client_ms": client, "renders": items})
+        return {
+            "render_ping_pairs": pairs,
+            "batch_two_renders": batches,
+            "pair_render_median_ms": statistics.median(p["render_total_ms"] for p in pairs),
+            "post_render_ping_median_ms": statistics.median(p["ping_total_ms"] for p in pairs),
+            "pair_median_ms": statistics.median(p["pair_total_ms"] for p in pairs),
+            "batch_median_ms": statistics.median(b["total_ms"] for b in batches),
+        }
 
     assert call("get_app_state")["assets_ready"]
     with tempfile.TemporaryDirectory(prefix="minions-render-bench-") as tmp:
@@ -151,6 +227,8 @@ def main():
                              opts.samples, opts.repeats, opts.warmup, opts.profile)
             if ping is not None:
                 result['ping'] = ping
+            if opts.diagnose_scheduling:
+                result['scheduling'] = diagnose_scheduling(camera, renderer, result)
             results.append(result)
     print(json.dumps({
         "schema": 1,
@@ -160,6 +238,7 @@ def main():
         "graphics": opts.graphics,
         "objects": opts.objects,
         "profile": opts.profile,
+        "diagnose_scheduling": opts.diagnose_scheduling,
         "warmup": opts.warmup,
         "repeats": opts.repeats,
         "results": results,

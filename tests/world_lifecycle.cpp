@@ -72,6 +72,22 @@ namespace CppProject
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
 	}
 
+	static void CheckPlayerOrder(const QString& root)
+	{
+		SaveInfo info;
+		if (!World::ReadSave(QDir(root).filePath("player-order"), info) || !info.hasPlayer ||
+			info.playerDim != "overworld" || info.playerPos.x != 25 || info.playerPos.y != 71.5 ||
+			info.playerPos.z != 5 || info.playerRot.x != 10 || info.playerRot.y != 150)
+			throw QString("multiplayer preview did not choose newest player");
+		if (!World::ReadSave(QDir(root).filePath("player-order"), info, false) || info.hasPlayer)
+			throw QString("player metadata loaded without request");
+		if (!World::ReadSave(QDir(root).filePath("player-embedded"), info) || !info.hasPlayer ||
+			info.playerDim != "the_nether" || info.playerPos.x != 3 || info.playerPos.y != 65.5 ||
+			info.playerPos.z != 5 || info.playerRot.x != -5 || info.playerRot.y != 90)
+			throw QString("embedded local player did not retain precedence");
+		std::fprintf(stderr, "newest multiplayer record and embedded player precedence verified\n");
+	}
+
 	void RunWorldLifecycleTest()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");
@@ -142,6 +158,7 @@ namespace CppProject
 					if (global::_app->window_state != "")
 						return;
 					CheckPreviewVertexReuse();
+					CheckPlayerOrder(root);
 					popup_close(scope);
 					project_reset(scope);
 					const QString folder = QDir(root).filePath("project");

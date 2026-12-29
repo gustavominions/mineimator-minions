@@ -15,6 +15,10 @@ on:
         description: compare point shadow paths on software OpenGL
         type: boolean
         default: false
+      native_atlas_optin:
+        description: validate clean native point atlas opt in
+        type: boolean
+        default: false
       render_tests:
         description: run preview and video checks on software OpenGL
         type: boolean
@@ -144,6 +148,7 @@ jobs:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -153,7 +158,13 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          unset MINEIMATOR_MCP_TOKEN
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
+            test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
+            export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
+            mkdir -p "$HOME/Mine-imator"
+            printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
+          fi
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B

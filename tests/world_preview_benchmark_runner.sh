@@ -6,7 +6,7 @@ stage="$GITHUB_WORKSPACE"
 baseline="$stage/baseline-source"
 candidate="$stage/candidate-source"
 test "$(git -C "$baseline" rev-parse HEAD)" = 2637420d30c8bc5c809e583231a0f3ffeddba776
-test "$(git -C "$candidate" rev-parse HEAD)" = 315842850a0f74819ae638de4f098257fcd8d96d
+test "$(git -C "$candidate" rev-parse HEAD)" = 8c9a950e2e44abf5fcfdbd555ba9c8dd372aaf9f
 for which in baseline candidate; do
   src="$stage/$which-source"
   git -C "$src" ls-tree -r HEAD -- Setup.sh Assets CppProject/External > "$root/$which-assets.txt"
@@ -18,6 +18,17 @@ export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE QT_HASH_SEED=0
 for which in baseline candidate; do
   src="$stage/$which-source"
   cp "$stage/tests/world_preview_benchmark_hook.cpp" "$src/tests/world_lifecycle.cpp"
+  if [ "$which" = candidate ]; then
+    python3 - "$src/tests/world_lifecycle.cpp" <<'PY'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+s=p.read_text()
+old="            chunks.append(QJsonObject"
+assert s.count(old)==1
+p.write_text(s.replace(old,"            sections += chunk->emptyPreviewSection != nullptr;\n"+old))
+PY
+  fi
   python3 - "$src/CppProject/World/Region.cpp" <<'PY'
 import sys
 from pathlib import Path

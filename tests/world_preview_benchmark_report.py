@@ -38,7 +38,7 @@ for width in (4,8):
         assert len(d["chunks"])==width*width
         allocated_sections[r]=sum(c["allocated_sections"] for c in d["chunks"])
         section_sizes.add(d["section_size_bytes"])
-        expected=fixture["chunks"]*25 if r.startswith("baseline") else fixture["sections"]
+        expected=fixture["chunks"]*25 if r.startswith("baseline") else fixture["sections"]+fixture["chunks"]
         assert allocated_sections[r]==expected, (r, allocated_sections[r], expected)
         out={"width":width,"round":r,"plains":d["plains"],"atlas_colors":d["atlas_colors"],"styles":d["styles"],"allocated_sections":allocated_sections[r]}
         for layer in ("opaque","transparent"):
@@ -58,7 +58,7 @@ for width in (4,8):
                  for k in keys} for name in ("baseline","candidate")}
     ratios={k:paths["baseline"][k]/paths["candidate"][k] for k in keys if paths["candidate"][k]>0}
     assert len(section_sizes)==1 and next(iter(section_sizes))>0
-    summary[str(width)]={"allocated_sections":allocated_sections,"section_size_bytes":next(iter(section_sizes)),"section_allocations_eliminated":fixture["chunks"]*25-fixture["sections"],"pack_cache":"warmed separately for both builds","common_vertex_key_bits":32,"fixture":fixture,"mesh_opaque":reference[0],"mesh_transparent":reference[1],
+    summary[str(width)]={"allocated_sections":allocated_sections,"section_size_bytes":next(iter(section_sizes)),"section_allocations_eliminated":fixture["chunks"]*24-fixture["sections"],"pack_cache":"warmed separately for both builds","common_vertex_key_bits":32,"fixture":fixture,"mesh_opaque":reference[0],"mesh_transparent":reference[1],
                          "omp_max_threads":all_rows[0]["omp_max_threads"],
                          "median_ms":paths,"process_medians_ms":process_medians,"speedup":ratios,
                          "chunks_per_second":{k:1000*fixture["chunks"]/v["cpu_pipeline_ms"] for k,v in paths.items()}}

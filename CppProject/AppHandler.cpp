@@ -795,6 +795,8 @@ namespace CppProject
 				
 				if (drawFrame)
 				{
+					if (mcpServer && win == mainWindow)
+						mcpServer->PumpRenderQueue();
 					app_event_step(global::_app->id);
 					app_event_draw(global::_app->id);
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)

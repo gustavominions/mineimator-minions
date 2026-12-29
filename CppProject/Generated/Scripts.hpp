@@ -8462,7 +8462,7 @@ namespace CppProject
 	RealType action_bench_block_tex_normal(ScopeAny self, IntType res);
 	void action_bench_camera_effect(ScopeAny self, VarType fxtype);
 	void action_bench_camera_effect_camera(ScopeAny self, VarType cam = null_);
-	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE);
+	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE, BoolType allowPlacement = true);
 	void action_bench_item_3d(ScopeAny self, VarType enabled);
 	void action_bench_item_bounce(ScopeAny self, VarType enabled);
 	void action_bench_item_face_camera(ScopeAny self, VarType enabled);
@@ -10482,6 +10482,7 @@ namespace CppProject
 	BoolType project_save(ScopeAny self, VarType fn = /*""*/ STR(0));
 	RealType project_save_as(ScopeAny self);
 	QVector<IntType> project_save_resource_ids(ScopeAny self);
+	StringType project_save_pack_source(StringType localPath, StringType filename);
 	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict);
 	BoolType project_save_done();
 	void project_save_environment(ScopeAny self);
@@ -11185,6 +11186,15 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
+	class ProjectResetKeyframeScope
+	{
+		bool previous;
+	public:
+		explicit ProjectResetKeyframeScope(bool enabled = true);
+		~ProjectResetKeyframeScope();
+		ProjectResetKeyframeScope(const ProjectResetKeyframeScope&) = delete;
+		ProjectResetKeyframeScope& operator=(const ProjectResetKeyframeScope&) = delete;
+	};
 	void tl_remove_clean(ScopeAny self);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);

@@ -766,7 +766,7 @@ namespace CppProject
 			return IntType(0);
 		if (script == ID_res_load_start)
 			object = ds_priority_find_max(global::load_queue);
-		if (sInt(popup_current) != sInt(popup_loading))
+		if (sInt(popup_current) != sInt(popup_loading) || sStr(popup_ani_type) == /*"hide"*/ STR(14))
 		{
 			sInt(popup_current) = sInt(popup_loading);
 			sVar(popup_ani) = IntType(0);

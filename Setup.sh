@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Usage: ./Setup.sh [Qt|FFmpeg|Libzip|OpenAL|Zstd|Xcode|CppGen|Release] [x86_64|arm64]
+# Usage: ./Setup.sh [Qt|Sources|FFmpeg|Libzip|OpenAL|Zstd|Xcode|CppGen|Release] [x86_64|arm64]
 #   Qt|FFmpeg|Libzip|OpenAL|Zstd:
 #       Unzips or downloads external libraries into DEV_DIR, then builds them
 #   Xcode:
@@ -13,7 +13,14 @@
 
 set -eu
 
-jobs=8  # Parallel threads when building
+jobs=${JOBS:-8}
+case "$jobs" in
+    ''|*[!0-9]*|0) echo "JOBS must be a positive integer." >&2; exit 1 ;;
+esac
+if ! [ "$jobs" -gt 0 ] 2>/dev/null; then
+    echo "JOBS must be a positive integer." >&2
+    exit 1
+fi
 
 if [ -z "${DEV_DIR:-}" ]; then
     echo "DEV_DIR is not set. Example: export DEV_DIR=\"$HOME/Dev\"" >&2
@@ -21,16 +28,16 @@ if [ -z "${DEV_DIR:-}" ]; then
 fi
 
 if [ "$#" -gt 2 ]; then
-    echo "Usage: $0 [Qt|FFmpeg|Libzip|OpenAL|Zstd|Xcode|CppGen|Release] [x86_64|arm64]" >&2
+    echo "Usage: $0 [Qt|Sources|FFmpeg|Libzip|OpenAL|Zstd|Xcode|CppGen|Release] [x86_64|arm64]" >&2
     exit 1
 fi
 
 action="${1:-Qt}" # Qt is the default action
 action_key=$(printf '%s' "$action" | tr '[:upper:]' '[:lower:]')
 case "$action_key" in
-    qt|ffmpeg|libzip|openal|zstd|xcode|cppgen|release) ;;
+    qt|sources|ffmpeg|libzip|openal|zstd|xcode|cppgen|release) ;;
     *)
-        echo "Unknown action '$action'. Use Qt, FFmpeg, Libzip, OpenAL, Zstd, Xcode, CppGen or Release." >&2
+        echo "Unknown action '$action'. Use Qt, Sources, FFmpeg, Libzip, OpenAL, Zstd, Xcode, CppGen or Release." >&2
         exit 1
         ;;
 esac
@@ -54,7 +61,12 @@ case "$(uname -s)" in
         macos_arch="${requested_architecture:-$(uname -m)}"
         case "$macos_arch" in
             x86_64) macos_deployment_target=10.15 ;;
-            arm64) macos_deployment_target=11.0 ;;
+            arm64)
+                macos_deployment_target=11.0
+                external_lib_directory="$external_directory/Mac-arm64"
+                build_xcode_directory="$script_root/build-xcode-arm64"
+                build_release_directory="$script_root/build-release-arm64"
+                ;;
             *)
                 echo "Architecture must be x86_64 or arm64 (got: $macos_arch)." >&2
                 exit 1
@@ -87,6 +99,9 @@ zstd_version="1.5.7"
 mkdir -p "$DEV_DIR"
 dev_directory=$(cd "$DEV_DIR" && pwd -P)
 qt_directory="$dev_directory/Qt/$qt_version"
+if [ "$platform" = "macos" ] && [ "$macos_arch" = "arm64" ]; then
+    qt_directory="$qt_directory-arm64"
+fi
 qt_source_directory="$qt_directory/qt5"
 qt_build_directory="$qt_directory/build"
 qt_install_directory="$qt_directory/install"
@@ -526,6 +541,9 @@ case "$action_key" in
         ensure_generated_sources
         ensure_source_archive FFmpeg OpenAL Libzip Zstd
         build_qt
+        ;;
+    sources)
+        ensure_source_archive FFmpeg OpenAL Libzip Zstd
         ;;
     ffmpeg)
         ensure_source_archive FFmpeg

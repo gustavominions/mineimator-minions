@@ -1,4 +1,4 @@
-# Usage: .\Setup.ps1 [Qt|OpenSSL|FFmpeg|Libzip|OpenAL|Zstd|VisualStudio|CppGen|Release] [x64|x86]
+# Usage: .\Setup.ps1 [Qt|Sources|OpenSSL|FFmpeg|Libzip|OpenAL|Zstd|VisualStudio|CppGen|Release] [x64|x86]
 #   Qt|OpenSSL|FFmpeg|Libzip|OpenAL|Zstd:
 #       Unzips or downloads external libraries into DEV_DIR, then builds them
 #   VisualStudio:
@@ -22,16 +22,19 @@ if (-not $Architecture) {
     $Architecture = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
 }
 
-$jobs = 8 # Parallel threads when building
+$jobs = 8
+if ($env:JOBS -and (-not [int]::TryParse($env:JOBS, [ref]$jobs) -or $jobs -lt 1)) {
+    throw "JOBS must be a positive integer."
+}
 
 if (-not $env:DEV_DIR) {
     throw "DEV_DIR is not set. Example: setx DEV_DIR C:\Dev"
 }
 
 $actionKey = $Action.ToLowerInvariant()
-$validActions = @("qt", "openssl", "ffmpeg", "libzip", "openal", "zstd", "visualstudio", "cppgen", "release")
+$validActions = @("qt", "sources", "openssl", "ffmpeg", "libzip", "openal", "zstd", "visualstudio", "cppgen", "release")
 if ($actionKey -notin $validActions) {
-    throw "Unknown action '$Action'. Use Qt, OpenSSL, FFmpeg, Libzip, OpenAL, Zstd, VisualStudio, CppGen or Release."
+    throw "Unknown action '$Action'. Use Qt, Sources, OpenSSL, FFmpeg, Libzip, OpenAL, Zstd, VisualStudio, CppGen or Release."
 }
 
 $architectureKey = $Architecture.ToLowerInvariant()
@@ -707,6 +710,9 @@ switch ($actionKey) {
         Ensure-GeneratedSources
         Ensure-SourceArchive "OpenSSL" "FFmpeg" "OpenAL" "Libzip" "Zstd"
         Build-Qt
+    }
+    "sources" {
+        Ensure-SourceArchive "OpenSSL" "FFmpeg" "Libzip" "OpenAL" "Zstd"
     }
     "openssl" {
         Ensure-SourceArchive "OpenSSL"

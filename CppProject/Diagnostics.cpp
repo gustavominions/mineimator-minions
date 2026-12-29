@@ -496,7 +496,7 @@ namespace CppProject
 		{
 			char digits[16];
 			int count = 0;
-			unsigned int number = value < 0 ? unsigned int(-value) : unsigned int(value);
+			unsigned int number = value < 0 ? 0u - static_cast<unsigned int>(value) : static_cast<unsigned int>(value);
 			do
 			{
 				digits[count++] = char('0' + number % 10);

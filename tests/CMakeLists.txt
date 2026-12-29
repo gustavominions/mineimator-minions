@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.18)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+	project(MineimatorTests LANGUAGES CXX)
+	enable_testing()
+endif()
+
+foreach(TEST mcp_options_test mcp_http region_file packed_palette)
+	add_executable(${TEST} ${TEST}.cpp)
+	target_compile_features(${TEST} PRIVATE cxx_std_17)
+	target_include_directories(${TEST} PRIVATE "../CppProject")
+	if(MSVC)
+		target_compile_options(${TEST} PRIVATE /UNDEBUG)
+	else()
+		target_compile_options(${TEST} PRIVATE -UNDEBUG)
+	endif()
+	add_test(NAME ${TEST} COMMAND ${TEST})
+endforeach()

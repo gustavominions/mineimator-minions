@@ -7,3 +7,5 @@ thumbnail.png
 *.backup*
 /install*/
 .idea/
+/CppProject/External/Mac-arm64/
+/tests/__pycache__/

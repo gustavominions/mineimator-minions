@@ -999,6 +999,10 @@ namespace CppProject
 			self->tbx_texture_filtering_level = new_textbox_integer();
 			self->tbx_exposure = new_textbox_decimals();
 			self->tbx_gamma = new_textbox_decimals();
+			self->tbx_grade_warmth = new_textbox_ndecimals();
+			self->tbx_grade_lift = new_textbox_ndecimals();
+			self->tbx_grade_gamma = new_textbox_decimals();
+			self->tbx_grade_gain = new_textbox_decimals();
 			self->tbx_glint_speed = new_textbox_decimals();
 			static_cast<obj_textbox*>(Obj(self->tbx_glint_speed))->suffix = /*"%"*/ STR(320);
 			self->tbx_glint_strength = new_textbox_decimals();

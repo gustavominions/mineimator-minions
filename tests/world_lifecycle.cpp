@@ -749,6 +749,8 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeShaderGraphUiTest();
+
 
 	static bool RunNativeRenderQueueDialogTest()
 	{
@@ -939,6 +941,8 @@ namespace CppProject
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeShaderGraphUiTest())
+			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();

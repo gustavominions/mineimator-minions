@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -1023,6 +1025,17 @@ namespace CppProject
 			tab_control_meter(self);
 			draw_meter(self, /*"frame_editor/metallic"*/ STR(4788), sVar(dx), sVar(dy), sVar(dw), round(idVar(global::tl_edit, value).Value(e_value_METALLIC) * IntType(100)), IntType(0), IntType(100), IntType(0), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), material)))->tbx_metallic, ID_action_tl_frame_metallic);
 			tab_next(self);
+		}
+		if (global::tl_edit_amount == IntType(1))
+		{
+			auto* target = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+			if (MaterialGraph::Supports(target))
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, "frame_editor/shader_nodes", sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					MaterialGraph::RequestEditor(target);
+				tab_next(self);
+			}
 		}
 	}
 	

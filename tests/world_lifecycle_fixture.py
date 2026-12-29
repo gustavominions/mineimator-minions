@@ -18,6 +18,9 @@ def tag(t, name, value):
 def integer(name, value):
     return tag(3, name, pack(">i", value))
 
+def long(name, value):
+    return tag(4, name, pack(">q", value))
+
 def text(name, value):
     return tag(8, name, string(value))
 
@@ -35,8 +38,16 @@ def make_region(folder, block):
                + tag(7, "SkyLight", pack(">i", 2048) + bytes([255]) * 2048)
                + b"\0")
     chunk = compound("", integer("DataVersion", 2975), integer("xPos", 0),
-                     integer("zPos", 0), text("Status", "full"),
-                     sequence("sections", 10, [section]))
+                     integer("yPos", -4), integer("zPos", 0), text("Status", "full"),
+                     long("LastUpdate", 0), long("InhabitedTime", 0),
+                     tag(1, "isLightOn", b"\x01"),
+                     sequence("sections", 10, [section]),
+                     sequence("block_entities", 10, []),
+                     sequence("block_ticks", 10, []),
+                     sequence("fluid_ticks", 10, []),
+                     sequence("PostProcessing", 9, [bytes([2]) + pack(">i", 0)] * 24),
+                     compound("Heightmaps"),
+                     compound("structures", compound("starts"), compound("References")))
     data = bytes([2]) + zlib.compress(chunk)
     record = pack(">I", len(data)) + data
     sectors = (len(record) + 4095) // 4096

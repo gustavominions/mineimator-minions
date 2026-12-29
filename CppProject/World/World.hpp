@@ -177,7 +177,7 @@ namespace CppProject
 	{
 		QString name;
 		IntType version, dataVersion = 0;
-		BoolType hasPlayer;
+		BoolType hasPlayer = false;
 		VecType spawnPos, playerPos, playerRot;
 		QString playerDim;
 		QHash<QString, QDir> dimDir;

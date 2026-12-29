@@ -1,23 +1,48 @@
 #include "World/World.hpp"
 #include "Asset/Object.hpp"
+#include "Compress.hpp"
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <cstdio>
+#include <exception>
 
 namespace CppProject
 {
 	void RunWorldLifecycleTest()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");
-		if (root.isEmpty() || !global::_app || !Region::loader || load_active())
-			return;
-
 		static QElapsedTimer deadline;
 		static int phase = 0;
 		static IntType resourceCount = 0;
+		if (root.isEmpty() || phase < 0 || phase >= 7)
+			return;
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "world lifecycle phase %d failed: %s\n", phase, qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		auto advance = [&](const char* message)
+		{
+			std::fprintf(stderr, "world lifecycle phase %d: %s\n", phase, message);
+			std::fflush(stderr);
+			phase++;
+		};
 		if (!deadline.isValid())
 			deadline.start();
 		if (deadline.elapsed() > 90000)
-			throw QString("World lifecycle test timeout in phase ") + QString::number(phase);
+		{
+			if (global::_app && Region::loader)
+				std::fprintf(stderr, "state=%s active=%d pending=%d regions=%d path=%s\n",
+					qPrintable(global::_app->window_state.QStr()), int(Region::loader->IsActive()),
+					int(Region::loader->HasPause()), int(World::regions.size()),
+					qPrintable(World::currentRegionsDir.absolutePath()));
+			fail("timeout");
+			return;
+		}
+		if (!global::_app || !Region::loader || load_active())
+			return;
 
 		const QString output = QDir(root).filePath("selection.schem");
 		ScopeAny scope(global::_app->id);
@@ -44,83 +69,118 @@ namespace CppProject
 				World::regions.isEmpty() && global::_app->window_state == "";
 		};
 
-		switch (phase)
+		try
 		{
-			case 0:
+			switch (phase)
 			{
-				if (global::_app->window_state != "")
-					return;
-				popup_close(scope);
-				project_reset(scope);
-				const QString folder = QDir(root).filePath("project");
-				QDir().mkpath(folder);
-				global::_app->project_name = StringType("world-lifecycle");
-				global::_app->project_folder = StringType(folder);
-				global::_app->project_file = StringType(QDir(folder).filePath("world-lifecycle.miproject"));
-				begin("overworld");
-				phase++;
-				break;
-			}
-
-			case 1:
-				if (ready("region"))
+				case 0:
 				{
-					select();
-					World::preview->exportFilename = output;
-					World::preview->exportBox = World::preview->selection;
-					Region::loader->Pause(RegionLoader::PauseAction::Export);
-					phase++;
-				}
-				break;
-
-			case 2:
-				if (ready("region") && World::preview->exportFilename.isEmpty())
-				{
-					if (!QFileInfo(output).isFile() || QFileInfo(output).size() == 0)
-						throw QString("World lifecycle test: selection not exported");
-					world_import_select_world(scope, StringType(root), StringType("the_nether"), false);
-					world_import_select_world(scope, StringType(root), StringType("overworld"), false);
-					world_import_cancel();
-					phase++;
-				}
-				break;
-
-			case 3:
-				if (closed())
-				{
-					begin("the_nether");
-					phase++;
-				}
-				break;
-
-			case 4:
-				if (ready("DIM-1/region"))
-				{
-					select();
-					resourceCount = Object::GetAll(ID_obj_resource).size();
-					world_import_confirm();
-					phase++;
-				}
-				break;
-
-			case 5:
-				if (closed())
-				{
-					if (Object::GetAll(ID_obj_resource).size() <= resourceCount)
-						throw QString("World lifecycle test: import resource not created");
+					if (global::_app->window_state != "")
+						return;
+					popup_close(scope);
+					project_reset(scope);
+					const QString folder = QDir(root).filePath("project");
+					QDir().mkpath(folder);
+					global::_app->project_name = StringType("world-lifecycle");
+					global::_app->project_folder = StringType(folder);
+					global::_app->project_file = StringType(QDir(folder).filePath("world-lifecycle.miproject"));
 					begin("overworld");
-					phase++;
+					advance("requested overworld");
+					break;
 				}
-				break;
 
-			case 6:
-				if (Region::loader->IsActive() && World::currentRegionsDir.absolutePath() == QDir(root).filePath("region"))
-				{
-					DEBUG("world lifecycle checks passed");
-					phase++;
-					qApp->exit(0);
-				}
-				break;
+				case 1:
+					if (ready("region"))
+					{
+						select();
+						World::preview->exportFilename = output;
+						World::preview->exportBox = World::preview->selection;
+						Region::loader->Pause(RegionLoader::PauseAction::Export);
+						advance("overworld preview ready; export requested");
+					}
+					break;
+
+				case 2:
+					if (ready("region") && World::preview->exportFilename.isEmpty())
+					{
+						if (!QFileInfo(output).isFile() || QFileInfo(output).size() == 0)
+							{ fail("selection not exported"); return; }
+						world_import_select_world(scope, StringType(root), StringType("the_nether"), false);
+						world_import_select_world(scope, StringType(root), StringType("overworld"), false);
+						world_import_cancel();
+						advance("export verified; superseded dimension selection and cancel requested");
+					}
+					break;
+
+				case 3:
+					if (closed())
+					{
+						begin("the_nether");
+						advance("cancel completed; requested nether");
+					}
+					break;
+
+				case 4:
+					if (ready("DIM-1/region"))
+					{
+						select();
+						resourceCount = Object::GetAll(ID_obj_resource).size();
+						world_import_confirm();
+						advance("nether preview ready; confirm requested");
+					}
+					break;
+
+				case 5:
+					if (closed())
+					{
+						if (Object::GetAll(ID_obj_resource).size() <= resourceCount)
+							{ fail("import resource not created"); return; }
+						obj_resource* imported = nullptr;
+						for (IntType id : Object::GetAll(ID_obj_resource))
+						{
+							obj_resource* resource = ObjTypeOpt(obj_resource, id);
+							if (resource && resource->type.ToInt() == e_res_type_FROM_WORLD &&
+								resource->world_regions_dir.QStr() == QDir(root).filePath("DIM-1/region"))
+							{
+								imported = resource;
+								break;
+							}
+						}
+						if (!imported)
+							{ fail("nether world resource not found"); return; }
+						if (!imported->ready || !imported->loaded)
+							return;
+						const QString snapshot = QDir(QDir(root).filePath("project")).filePath(imported->filename.ToStr().QStr());
+						if (!QFileInfo(snapshot).isFile() || QFileInfo(snapshot).size() == 0)
+							return;
+						QByteArray snapshotData;
+						if (!Gzip::Decompress(snapshot, snapshotData))
+							return;
+						if (!snapshotData.contains("minecraft:netherrack"))
+							{ fail("nether world snapshot missing selected block"); return; }
+						begin("overworld");
+						advance("import confirmed; reopened overworld");
+					}
+					break;
+
+				case 6:
+					if (Region::loader->IsActive() && World::currentRegionsDir.absolutePath() == QDir(root).filePath("region"))
+					{
+						std::fprintf(stderr, "world lifecycle checks passed\n");
+						std::fflush(stderr);
+						advance("exit with active world loader");
+						qApp->exit(0);
+					}
+					break;
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
 		}
 	}
 }

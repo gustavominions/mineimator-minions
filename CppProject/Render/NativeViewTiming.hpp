@@ -29,6 +29,9 @@ namespace CppProject::NativeViewTiming
 		std::uint64_t pointPasses = 0, multiviewPasses = 0;
 		std::array<double, Profile::Count> stages{};
 		std::array<Profile::StorageStats, Profile::Count + 1> storage{};
+		std::array<Profile::StorageEntry, Profile::storageEntryLimit> storageEntries{};
+		std::size_t storageEntryCount = 0;
+		std::uint64_t storageEntriesLost = 0;
 	};
 
 	struct Ring
@@ -61,7 +64,7 @@ namespace CppProject::NativeViewTiming
 		event.renderer = renderer;
 		event.width = width;
 		event.height = height;
-		Profile profile(true);
+		Profile profile(true, true);
 		event.begin = Now();
 		draw();
 		event.end = Now();
@@ -72,6 +75,10 @@ namespace CppProject::NativeViewTiming
 			event.stages[i] = profile.Milliseconds(Profile::Stage(i));
 		for (std::size_t i = 0; i <= Profile::Count; ++i)
 			event.storage[i] = profile.Storage(i);
+		event.storageEntryCount = profile.storageEntryCount;
+		event.storageEntriesLost = profile.storageEntriesLost;
+		for (std::size_t i = 0; i < event.storageEntryCount; ++i)
+			event.storageEntries[i] = profile.storageEntries[i];
 		Push(event);
 	}
 
@@ -118,6 +125,16 @@ namespace CppProject::NativeViewTiming
 				item["storage_cpu_ms"] = total.nanoseconds / 1000000.0;
 				item["point_passes"] = qint64(event.pointPasses);
 				item["multiview_passes"] = qint64(event.multiviewPasses);
+				item["storage_entries_lost"] = qint64(event.storageEntriesLost);
+				QJsonArray entries;
+				for (std::size_t j = 0; j < event.storageEntryCount; ++j)
+				{
+					const auto& entry = event.storageEntries[j];
+					entries.append(QJsonArray{entry.stage < Profile::Count ? Profile::names[entry.stage] : "outside",
+						entry.width, entry.height, entry.format, entry.depthBuffer, entry.depthOnly,
+						qint64(entry.stats.updates), qint64(entry.stats.requestedBytes), qint64(entry.stats.nanoseconds)});
+				}
+				item["storage_entries"] = entries;
 			}
 			batch.append(item);
 			if (batch.size() == 128 || i + 1 == ring.count)

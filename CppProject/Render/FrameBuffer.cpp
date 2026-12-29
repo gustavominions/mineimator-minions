@@ -188,7 +188,8 @@ namespace CppProject
 			texDesc.MiscFlags = 0;
 			if (allocation.Enabled())
 				allocation.Request(std::uint64_t(texDesc.Width) * texDesc.Height *
-					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)));
+					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)),
+					int(texDesc.Width), int(texDesc.Height), int(format), depthBuffer, depthOnly);
 
 			if (depthOnly)
 			{
@@ -302,7 +303,8 @@ namespace CppProject
 
 			if (allocation.Enabled() && size.width() > 0 && size.height() > 0)
 				allocation.Request(std::uint64_t(size.width()) * size.height() *
-					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)));
+					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)),
+					size.width(), size.height(), int(format), depthBuffer, depthOnly);
 
 			// Resize color and depth/stencil texture
 			GFX->ResetTextureBindings();

@@ -19,6 +19,24 @@ for line in args.log.read_text(errors="replace").splitlines():
 assert events and lost == 0, (len(events), lost)
 assert all(e["end_ns"] >= e["begin_ns"] for e in events)
 assert report["lights"] == 4 and report["groups"] == 7
+for e in events:
+    if not e["kind"]:
+        continue
+    assert e["storage_entries_lost"] == 0, e
+    entries = e["storage_entries"]
+    assert sum(v[6] for v in entries) == e["storage_updates"], e
+    assert sum(v[7] for v in entries) == e["storage_bytes"], e
+    assert abs(sum(v[8] for v in entries) / 1e6 - e["storage_cpu_ms"]) < 1e-6, e
+
+def storage_histogram(selected):
+    bins = {}
+    for e in selected:
+        for v in e["storage_entries"]:
+            key = tuple(v[:6])
+            entry = bins.setdefault(key, [0, 0, 0])
+            for i in range(3):
+                entry[i] += v[i + 6]
+    return [list(k) + v for k, v in sorted(bins.items(), key=lambda item: item[1][1], reverse=True)]
 
 def window(begin, end):
     found = [e for e in events if e["begin_ns"] < end and e["end_ns"] > begin]
@@ -32,6 +50,7 @@ def window(begin, end):
                                 storage_bytes=sum(e["storage_bytes"] for e in selected),
                                 storage_cpu_ms=sum(e["storage_cpu_ms"] for e in selected),
                                 point_passes=sum(e["point_passes"] for e in selected),
+                                storage_histogram=storage_histogram(selected),
                                 passes_ms={k: sum(e["passes_ms"][k] for e in selected)
                                     for k in next(iter(selected), {"passes_ms": {}})["passes_ms"]},
                                 roles=sorted({e["role"] for e in selected}),

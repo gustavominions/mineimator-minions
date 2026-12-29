@@ -123,6 +123,8 @@ namespace CppProject
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
 			status["success"] = lastExport.phase == ExportPhase::Succeeded;
+			if (lastExport.cancelRequested)
+				status["cancel_requested"] = true;
 			if (!lastExport.cameraSaveId.empty())
 				status["camera_save_id"] = QString::fromStdString(lastExport.cameraSaveId);
 			if (!lastExport.error.empty())
@@ -1248,6 +1250,11 @@ namespace CppProject
 			p["job_id"] = MakeProp("string", "Optional job_id returned by export_video; only the latest export is retained");
 			tools.append(MakeToolDef("get_export_status", "Get the latest asynchronous export state and frame progress.", p));
 		}
+		{
+			QJsonObject p;
+			p["job_id"] = MakeProp("string", "Current job_id returned by export_video");
+			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
+		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, and e_modifier names.", QJsonObject()));
 
 		QJsonObject res;
@@ -1268,6 +1275,17 @@ namespace CppProject
 			if (args.contains("job_id") && (!args["job_id"].isString() || !lastExport.id ||
 				args["job_id"].toString() != QString::number(qulonglong(lastExport.id))))
 				return MakeTextResult("Export job not found. Only the latest job is retained.", true);
+			return MakeJsonResult(SerializeExportStatus());
+		}
+		if (name == "cancel_export")
+		{
+			if (!args["job_id"].isString() || !lastExport.id || !lastExport.mcpStarted ||
+				args["job_id"].toString() != QString::number(qulonglong(lastExport.id)))
+				return MakeTextResult("MCP export job not found. Only the latest job is retained.", true);
+			if (lastExport.phase == ExportPhase::Cancelled)
+				return MakeJsonResult(SerializeExportStatus());
+			if (!global::_app || global::_app->window_state.QStr() != "export_movie" || !lastExport.RequestCancel())
+				return MakeTextResult("Export job is not running.", true);
 			return MakeJsonResult(SerializeExportStatus());
 		}
 		if (!global::_app || (!IsAssetsReady() && name != "get_app_state" && name != "list_enums"))
@@ -2792,7 +2810,7 @@ namespace CppProject
 		global::_app->exportmovie_width = RealType(width);
 		global::_app->exportmovie_height = RealType(height);
 
-		lastExport.Begin("video", outPath.toStdString(), totalFrames);
+		lastExport.Begin("video", outPath.toStdString(), totalFrames, true);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
 		VarType err = movie_start(StringType(outPath), StringType(fmt));

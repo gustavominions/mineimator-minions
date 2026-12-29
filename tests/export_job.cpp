@@ -16,6 +16,7 @@ int main()
 	job.Begin("video", "scene.mp4", 3);
 	assert(job.Active() && job.id == 1 && job.total == 3);
 	assert(std::string(job.State()) == "starting");
+	assert(!job.RequestCancel());
 	job.PinCamera(123, 321, "camera-b");
 	assert(!job.ForcedCamera());
 	job.Start();
@@ -31,19 +32,23 @@ int main()
 	assert(!job.ForcedCamera() && job.ReleaseCamera() == 321);
 	assert(!job.ReleaseCamera() && job.cameraSaveId == "camera-b");
 
-	job.Begin("video", "next.mov", 4);
+	job.Begin("video", "next.mov", 4, true);
 	assert(job.id == 2 && job.frames == 0);
 	assert(job.cameraSaveId.empty() && !job.ForcedCamera());
 	job.PinCamera(11, -4, "camera-c");
 	job.Start();
 	assert(job.ForcedCamera() == 11);
 	job.Frame();
+	assert(job.RequestCancel() && job.cancelRequested && job.Active());
+	assert(job.RequestCancel());
 	job.Cancel();
 	job.Complete();
 	assert(job.phase == ExportPhase::Cancelled && job.frames == 1 && job.total == 4);
 	assert(!job.ForcedCamera() && job.ReleaseCamera() == -4);
+	assert(!job.RequestCancel());
 
 	job.Begin("image", "frame.png", 1);
+	assert(!job.mcpStarted && !job.cancelRequested && !job.RequestCancel());
 	job.Start();
 	assert(!job.ForcedCamera() && job.cameraSaveId.empty());
 	job.Frame();

@@ -8,71 +8,11 @@
 
 #include "Scripts.hpp"
 #include <QHash>
-#include <QDebug>
-#include <QElapsedTimer>
-#include <QFile>
-#include <ctime>
 
 namespace CppProject
 {
-	static thread_local const bool* projectLoadReserveBenchmarkAdaptive = nullptr;
-
-	bool project_load_use_keyframe_reserve()
-	{
-		return !projectLoadReserveBenchmarkAdaptive || *projectLoadReserveBenchmarkAdaptive;
-	}
-
-	namespace
-	{
-		class ProjectLoadReserveBenchmark
-		{
-			bool enabled = false;
-			bool adaptive = true;
-			QByteArray phase;
-			const bool* previous = nullptr;
-			QElapsedTimer timer;
-			std::clock_t cpuStart = 0;
-
-		public:
-			ProjectLoadReserveBenchmark()
-			{
-				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL");
-				if (path.isEmpty())
-					return;
-				QFile file(QString::fromUtf8(path));
-				if (!file.open(QIODevice::ReadOnly))
-					qFatal("project load benchmark control missing");
-				const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
-				const QByteArray mode = fields.value(0);
-				phase = fields.value(1, "setup");
-				if (fields.size() > 2 || (mode != "legacy" && mode != "adaptive"))
-					qFatal("project load benchmark control invalid");
-				adaptive = mode == "adaptive";
-				previous = projectLoadReserveBenchmarkAdaptive;
-				projectLoadReserveBenchmarkAdaptive = &adaptive;
-				enabled = true;
-				timer.start();
-				cpuStart = std::clock();
-			}
-
-			~ProjectLoadReserveBenchmark()
-			{
-				if (!enabled)
-					return;
-				const qint64 wallNs = timer.nsecsElapsed();
-				const std::clock_t cpuEnd = std::clock();
-				const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-					? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
-				projectLoadReserveBenchmarkAdaptive = previous;
-				qInfo() << "native project keyframe reserve open benchmark" << (adaptive ? "adaptive" : "legacy") << phase
-					<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			}
-		};
-	}
-
 	BoolType project_load(ScopeAny self, VarType fn)
 	{
-		ProjectLoadReserveBenchmark benchmark;
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))

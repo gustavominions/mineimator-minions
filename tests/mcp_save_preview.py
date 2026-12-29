@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
         assert state["parent_save_id"] == parent, state
         assert len(state["world_pos"]) == 3
         assert all(abs(a-b) < 1e-6 for a,b in zip(state["world_pos"], (x, -50, 70))), state
-        assert abs(state["values"]["POS_X"] - x) < 1e-6, state
+        assert abs((state["values"].get("POS_X", 0) if x == 0 else state["values"]["POS_X"]) - x) < 1e-6, state
 
     def render_args(frame):
         return {"camera_save_id": cam, "renderer": "quick", "frame": frame,

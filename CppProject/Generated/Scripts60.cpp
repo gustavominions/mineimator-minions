@@ -7,11 +7,12 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include <QHash>
 
 namespace CppProject
 {
-	BoolType project_load(ScopeAny self, VarType fn)
+	BoolType project_load(ScopeAny self, VarType fn, BoolType quiet)
 	{
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
@@ -35,13 +36,29 @@ namespace CppProject
 		StringType ext;
 		IntType rootmap, buf;
 		BoolType legacy;
+		AnimationLayerDocument animationLayers;
+		bool hasLayers = false;
 		ext = filename_ext(fn);
 		if (ext == /*".miproject"*/ STR(1106) || string_contains(ext, /*".backup"*/ STR(54)))
 		{
 			log({ /*"Opening project"*/ STR(3029), fn });
-			rootmap = project_load_start(fn);
+			const VarType previousFormat = global::load_format;
+			rootmap = project_load_start(fn, true, quiet);
 			if (rootmap == null_)
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat);
+			if (hasLayers && !LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers))
+			{
+				ds_map_destroy(rootmap);
+				global::load_format = previousFormat;
+				log({ StringType("Invalid animation layer project"), fn });
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
 			legacy = false;
 		}
 		else
@@ -90,6 +107,13 @@ namespace CppProject
 		}
 		
 		project_load_find_save_ids(self, true);
+		if (hasLayers && !InstallLoadedAnimationLayers(animationLayers))
+		{
+			log({ StringType("Could not resolve animation layer targets"), fn });
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
+			return false;
+		}
 		project_load_update(self);
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });

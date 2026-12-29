@@ -5,9 +5,10 @@
 
 namespace CppProject
 {
-	inline bool DecodePaletteIndices(const int64_t* data, size_t words, uint16_t* indices, size_t count, size_t paletteSize, unsigned minBits, bool padded)
+	template<typename Emit>
+	inline bool ForEachPaletteIndex(const int64_t* data, size_t words, size_t count, size_t paletteSize, unsigned minBits, bool padded, Emit writeIndex)
 	{
-		if (!data || !indices || !count || !paletteSize || paletteSize > 65536 ||
+		if (!data || !count || !paletteSize || paletteSize > 65536 ||
 			minBits > 16 || count > (std::numeric_limits<size_t>::max() - 63) / 16)
 			return false;
 
@@ -38,7 +39,7 @@ namespace CppProject
 					if (index >= paletteSize)
 						return false;
 
-					indices[i] = uint16_t(index);
+					writeIndex(i, uint16_t(index));
 				}
 			}
 		}
@@ -57,7 +58,7 @@ namespace CppProject
 					if (index >= paletteSize)
 						return false;
 
-					indices[i++] = uint16_t(index);
+					writeIndex(i++, uint16_t(index));
 					value >>= bits - remaining;
 					left -= bits - remaining;
 				}
@@ -68,7 +69,7 @@ namespace CppProject
 					if (index >= paletteSize)
 						return false;
 
-					indices[i++] = uint16_t(index);
+					writeIndex(i++, uint16_t(index));
 					value >>= bits;
 					left -= bits;
 				}
@@ -78,6 +79,12 @@ namespace CppProject
 			}
 		}
 		return true;
+	}
+
+	inline bool DecodePaletteIndices(const int64_t* data, size_t words, uint16_t* indices, size_t count, size_t paletteSize, unsigned minBits, bool padded)
+	{
+		return indices && ForEachPaletteIndex(data, words, count, paletteSize, minBits, padded,
+			[&](size_t index, uint16_t value) { indices[index] = value; });
 	}
 
 	inline unsigned SectionBiomeIndex(unsigned x, unsigned y, unsigned z)

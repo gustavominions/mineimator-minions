@@ -804,7 +804,7 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
         assert control.is_file(), control
         measured_source = large.read_bytes()
         warmup = ("legacy", "adaptive", "adaptive", "legacy")
-        trials = warmup * 3
+        trials = (warmup + ("adaptive", "legacy", "legacy", "adaptive")) * 3
 
         def save_trial(mode, phase):
             control.write_text(f"{mode} {phase}", encoding="ascii")

@@ -166,6 +166,8 @@ namespace CppProject
 			std::clock_t cpuStart = 0;
 
 		public:
+			const QByteArray& Phase() const { return phase; }
+
 			ProjectSaveScalarBenchmark()
 			{
 				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_BENCHMARK_CONTROL");
@@ -233,7 +235,7 @@ namespace CppProject
 			const qint64 cpu = objectsCpu == std::clock_t(-1) || end == std::clock_t(-1)
 				? -1 : qint64(double(end - objectsCpu) * 1000000000.0 / CLOCKS_PER_SEC);
 			qInfo() << "project save phase objects" << (project_save_use_scalar_comparison() ? "adaptive" : "legacy")
-				<< "wall_ns" << wall << "process_cpu_ns" << cpu;
+				<< benchmark.Phase() << "wall_ns" << wall << "process_cpu_ns" << cpu;
 		}
 		project_save_markers(self);
 		BoolType saved = project_save_done();

@@ -296,6 +296,44 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
+            python3 - "$smoke/editor.log" <<'PY'
+          import re
+          import statistics
+          import sys
+
+          labels = {
+              "native": "native project save scalar comparison benchmark",
+              "objects": "project save phase objects",
+          }
+          schedule = ("legacy", "adaptive", "adaptive", "legacy", "adaptive", "legacy", "legacy", "adaptive") * 3
+          records = {label: {} for label in labels}
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  for label, prefix in labels.items():
+                      if prefix not in line or "timed-" not in line:
+                          continue
+                      match = re.search(r'(legacy|adaptive).*?timed-(\d+).*?wall_ns\s+(\d+)\s+process_cpu_ns\s+(-?\d+)', line)
+                      assert match, line
+                      mode, index, wall, cpu = match.groups()
+                      index, wall, cpu = int(index), int(wall), int(cpu)
+                      assert 0 <= index < len(schedule) and index not in records[label], line
+                      assert mode == schedule[index] and wall > 0 and cpu > 0, line
+                      records[label][index] = (mode, wall, cpu)
+                      print(line.rstrip())
+          for label, values in records.items():
+              assert set(values) == set(range(len(schedule))), (label, sorted(values))
+              for metric, column in (("wall", 1), ("cpu", 2)):
+                  legacy = statistics.median(v[column] for v in values.values() if v[0] == "legacy")
+                  adaptive = statistics.median(v[column] for v in values.values() if v[0] == "adaptive")
+                  blocks = []
+                  for start in range(0, len(schedule), 4):
+                      block = [values[i] for i in range(start, start + 4)]
+                      old = statistics.median(v[column] for v in block if v[0] == "legacy")
+                      new = statistics.median(v[column] for v in block if v[0] == "adaptive")
+                      blocks.append(100 * (old - new) / old)
+                  print(f"scalar save {label} {metric} legacy_ms {legacy/1e6:.3f} adaptive_ms {adaptive/1e6:.3f} "
+                        f"paired_block_pct {blocks} median_pct {statistics.median(blocks):.3f}")
+          PY
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then

@@ -277,6 +277,58 @@ def exercise(world, generated, port, project):
         assert before.get(key)==after.get(key),(key,before.get(key),after.get(key))
     print("legacy attachment anchors localized in modern schematic")
 
+    def copy_region(target):
+        target.mkdir(parents=True)
+        for name in ("r.0.0.mca", "c.1.0.mcc"):
+            (target / name).write_bytes((world / "region" / name).read_bytes())
+
+    def check_dimensions(label, save, dimensions):
+        original_files={p:p.read_bytes() for p in save.rglob("*") if p.is_file()}
+        before=call("get_app_state")
+        for dimension, exists in dimensions.items():
+            dest=generated.with_name(label+"-"+dimension+".schem")
+            result=call("export_world_schematic", world_path=str(save), dimension=dimension,
+                        start=[0,64,0], end=[32,80,16], output_path=str(dest),
+                        expect_error=not exists)
+            if exists:
+                assert result["saved"], result
+                validate_schematic(dest)
+            else:
+                assert not dest.exists()
+        assert all(p.read_bytes()==data for p,data in original_files.items())
+        after=call("get_app_state")
+        for key in ("project_name","project_folder","project_file","project_changed","timeline_count","selected_save_ids","timeline_marker","window_state","active_camera_save_id"):
+            assert before.get(key)==after.get(key),(key,before.get(key),after.get(key))
+
+    for path in ("dimensions/minecraft/custom/region", "DIM-1/region", "DIM1/region"):
+        copy_region(world / path)
+    pack=world / "datapacks/custom"
+    dimension_json=pack / "data/minecraft/dimension/custom.json"
+    dimension_json.parent.mkdir(parents=True)
+    (pack / "pack.mcmeta").write_text(json.dumps({"pack":{"pack_format":26,"description":"world layout fixture"}}))
+    dimension_json.write_text(json.dumps({"type":"minecraft:overworld","generator":{"type":"minecraft:noise",
+                              "biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:overworld"},
+                              "settings":"minecraft:overworld"}}))
+    all_dimensions={"overworld":True, "the_nether":True, "the_end":True}
+    check_dimensions("datapack", world, all_dimensions)
+
+    # source layouts can coexist in an archived or partially migrated save
+    (world / "DIM-1").rename(world / "dimensions/minecraft/the_nether")
+    check_dimensions("mixed", world, all_dimensions)
+    (world / "dimensions/minecraft/the_end/region").mkdir(parents=True)
+    check_dimensions("empty-new", world, {**all_dimensions, "the_end":False})
+
+    modern=world.with_name("minions-modern-layout")
+    for dimension in all_dimensions:
+        copy_region(modern / "dimensions/minecraft" / dimension / "region")
+    level=root(container("Data", number("version",19133), number("DataVersion",5009),
+                         text("LevelName","Minions modern layout"),
+                         container("spawn", text("dimension","minecraft:overworld"),
+                                   tag(11,"pos",be("iiii",3,15,81,8)))))
+    (modern / "level.dat").write_bytes(gzip.compress(level,mtime=0))
+    check_dimensions("modern", modern, all_dimensions)
+    print("old, mixed, and modern vanilla dimension paths verified")
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path)

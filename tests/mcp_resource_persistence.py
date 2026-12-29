@@ -208,3 +208,55 @@ with tempfile.TemporaryDirectory(prefix="minions-repeat-") as tmp:
     assert call("get_app_state")["timeline_repeat_mode"] == "seamless"
     assert call("set_playback", repeat="off")["timeline_repeat_mode"] == "off"
     print("native timeline repeat flags and persistence verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-model-copy-") as tmp:
+    root = Path(tmp)
+    project = root / "source"
+    call("project_action", action="new", name="models", folder=str(project))
+    call("project_action", action="save")
+    model = project / "custom.json"
+    model.write_text(json.dumps({
+        "textures": {"all": "block/local_custom"},
+        "elements": [{"from": [0, 0, 0], "to": [16, 16, 16],
+                      "faces": {face: {"texture": "#all"} for face in
+                                ("down", "up", "north", "south", "west", "east")}}],
+    }), encoding="utf-8")
+    sidecar = project / "custom/block/local_custom.png"
+    sidecar.parent.mkdir(parents=True)
+    png = texture(201)
+    sidecar.write_bytes(png)
+    resource = call("import_asset", path=str(model), type="model")
+    assert resource["filename"] == model.name and resource["ready"], resource
+    saved = call("project_action", action="save")
+    source_project = Path(saved["path"])
+    original = source_project.read_bytes()
+    model_bytes = model.read_bytes()
+    state = call("get_app_state")
+    clone = root / "clone"
+    clone.mkdir()
+    clone_model = clone / model.name
+    clone_model.write_bytes(model_bytes)
+    clone_project = clone / "copy.miproject"
+    failure = call("project_action", action="save", path=str(clone_project), error=True)
+    assert "custom/block/local_custom.png" in failure["content"][0]["text"], failure
+    assert not clone_project.exists()
+    clone_texture = clone / "custom/block/local_custom.png"
+    clone_texture.parent.mkdir(parents=True)
+    wrong = texture(13)
+    clone_texture.write_bytes(wrong)
+    failure = call("project_action", action="save", path=str(clone_project), error=True)
+    assert "custom/block/local_custom.png" in failure["content"][0]["text"], failure
+    assert not clone_project.exists() and clone_texture.read_bytes() == wrong
+    assert call("get_app_state") == state
+    assert model.read_bytes() == model_bytes and sidecar.read_bytes() == png and source_project.read_bytes() == original
+    clone_texture.write_bytes(png)
+    saved = call("project_action", action="save", path=str(clone_project))
+    assert saved["saved"] and clone_project.is_file()
+    assert call("get_app_state") == state
+    assert clone_model.read_bytes() == model_bytes and clone_texture.read_bytes() == png
+    assert source_project.read_bytes() == original and model.read_bytes() == model_bytes and sidecar.read_bytes() == png
+    assert call("project_action", action="open", path=str(clone_project))["loaded"]
+    entries = [r for r in call("list_resources")["resources"] if r["filename"] == model.name]
+    assert len(entries) == 1 and entries[0]["ready"], entries
+    assert clone_texture.read_bytes() == png and sidecar.read_bytes() == png
+    print("external project copy requires matching block-model textures")

@@ -174,16 +174,20 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
     calls = [("render_camera_frame", render_args(frame)) for frame in (0, 10, 0)]
     previews = call_batch(*calls, raw=True)
     images = []
+    point_rows = []
     for frame, x, response in zip((0, 10, 0), (-60, 60, -60), previews):
         meta = json.loads(response["content"][0]["text"])
         assert meta["frame"] == frame
         rows = meta["light_input"]
         assert len(rows) == 2 and len(rows[1]) == 8, rows
-        assert all(abs(a-b) < 1e-6 for a,b in zip(rows[1][:3], [x, -50, 70])), meta
+        point_rows.append(rows[1][:3])
         images.append(base64.b64decode(response["content"][1]["data"], validate=True))
     assert call("get_app_state")["timeline_marker"] == 5
     restored = call("get_timeline", save_id=light)
     assert restored["world_pos"] == baseline["world_pos"] and restored["values"] == baseline["values"], restored
+    print("animated light input positions:", point_rows, flush=True)
+    assert all(all(abs(a-b) < 1e-6 for a,b in zip(row, target))
+               for row, target in zip(point_rows, ((-60,-50,70), (60,-50,70), (-60,-50,70)))), point_rows
     assert images[0] == images[2], "repeated frame differs"
     assert images[0] != images[1], "animated light is not visible in quick preview"
     for frame, expected in zip((0, 10), images[:2]):

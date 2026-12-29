@@ -367,10 +367,19 @@ namespace CppProject
 	
 	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha)
 	{
+		if (!surface_exists(surf.ToInt()))
+			return false;
 		if (straightalpha)
 		{
 			global::render_surface[IntType(1)] = surface_require(global::render_surface.Value(IntType(1)), surface_get_width((IntType)(surf)), surface_get_height((IntType)(surf)));
-			surface_set_target((IntType)(global::render_surface.Value(IntType(1))));
+			IntType target = global::render_surface.Value(IntType(1)).ToInt();
+			if (!surface_exists(target))
+				return false;
+			if (surface_set_target(target) < 0)
+			{
+				surface_reset_target();
+				return false;
+			}
 		{
 			draw_clear_alpha(c_black, 0.0);
 			gpu_set_blendmode_ext(bm_one, bm_zero);
@@ -383,14 +392,9 @@ namespace CppProject
 			surf = global::render_surface.Value(IntType(1));
 		}
 		if (!global::file_copy_temp || string_contains(fn, file_directory_get()))
-		{
-			surface_save((IntType)(surf), fn);
-			return IntType(0);
-		}
+			return surface_save((IntType)(surf), fn);
 		file_delete_lib(temp_image);
-		surface_save((IntType)(surf), temp_image);
-		file_copy_lib(temp_image, fn);
-		return 0.0;
+		return surface_save((IntType)(surf), temp_image) && file_copy_lib(temp_image, fn) > 0;
 	}
 	
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show)

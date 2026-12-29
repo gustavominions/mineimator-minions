@@ -5,6 +5,7 @@
 #include "Diagnostics.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
+#include "ExportJob.hpp"
 
 #include <QBuffer>
 #include <QColor>
@@ -23,6 +24,7 @@
 #include <QUuid>
 
 #include <cmath>
+#include <limits>
 #include <iostream>
 #include <string>
 #include <tuple>
@@ -104,6 +106,26 @@ namespace CppProject
 		{
 			QJsonDocument doc = val.isArray() ? QJsonDocument(val.toArray()) : QJsonDocument(val.toObject());
 			return MakeTextResult(QString::fromUtf8(doc.toJson(QJsonDocument::Compact)), isError);
+		}
+
+		QJsonObject SerializeExportStatus()
+		{
+			QJsonObject status;
+			status["state"] = lastExport.State();
+			if (!lastExport.id)
+				return status;
+			status["job_id"] = QString::number(qulonglong(lastExport.id));
+			status["type"] = QString::fromStdString(lastExport.type);
+			status["output_path"] = QString::fromStdString(lastExport.path);
+			status["frames_done"] = qint64(lastExport.frames);
+			status["total_frames"] = qint64(lastExport.total);
+			status["success"] = lastExport.phase == ExportPhase::Succeeded;
+			if (!lastExport.error.empty())
+			{
+				status["error"] = QString::fromStdString(lastExport.error);
+				status["error_code"] = qint64(lastExport.errorCode);
+			}
+			return status;
 		}
 
 		QJsonObject MakeProp(const QString& type, const QString& desc)
@@ -1141,7 +1163,7 @@ namespace CppProject
 			p["output_path"] = MakeProp("string", "Destination video file path (e.g. 'C:/path/to/video.mp4')");
 			p["width"] = MakeProp("integer", "Video width in pixels (default 1280)");
 			p["height"] = MakeProp("integer", "Video height in pixels (default 720)");
-			p["fps"] = MakeProp("number", "Framerate (default 30)");
+			p["fps"] = MakeProp("integer", "Framerate in frames per second (default 30)");
 			p["renderer"] = MakeProp("string", "Renderer mode: realistic, standard, or quick (default realistic)");
 			p["bitrate"] = MakeProp("integer", "Video bitrate in bps (default 4000000)");
 			p["start_frame"] = MakeProp("number", "Optional start frame (default 0)");
@@ -1149,7 +1171,12 @@ namespace CppProject
 			p["watermark"] = MakeProp("boolean", "Include watermark (default false)");
 			p["include_audio"] = MakeProp("boolean", "Include audio tracks (default false)");
 			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to render from");
-			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_app_state until window_state is empty.", p, {"output_path"}));
+			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_export_status with the returned job_id.", p, {"output_path"}));
+		}
+		{
+			QJsonObject p;
+			p["job_id"] = MakeProp("string", "Optional job_id returned by export_video; only the latest export is retained");
+			tools.append(MakeToolDef("get_export_status", "Get the latest asynchronous export state and frame progress.", p));
 		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, and e_modifier names.", QJsonObject()));
 
@@ -1166,6 +1193,13 @@ namespace CppProject
 		QString name = params["name"].toString();
 		QJsonObject args = params["arguments"].toObject();
 
+		if (name == "get_export_status")
+		{
+			if (args.contains("job_id") && (!args["job_id"].isString() || !lastExport.id ||
+				args["job_id"].toString() != QString::number(qulonglong(lastExport.id))))
+				return MakeTextResult("Export job not found. Only the latest job is retained.", true);
+			return MakeJsonResult(SerializeExportStatus());
+		}
 		if (!global::_app || (!IsAssetsReady() && name != "get_app_state" && name != "list_enums"))
 		{
 			const QJsonArray tools = HandleToolsList()["tools"].toArray();
@@ -1308,6 +1342,7 @@ namespace CppProject
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
 		o["project_render_smoke_simulation"] = bool(global::_app->project_render_smoke_simulation);
 		o["window_state"] = global::_app->window_state.QStr();
+		o["export"] = SerializeExportStatus();
 		if (global::_app->timeline_camera != null_)
 		{
 			if (obj_timeline* cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt()))
@@ -1317,8 +1352,7 @@ namespace CppProject
 		{
 			o["export_filename"] = global::_app->export_filename.QStr();
 			o["export_frame"] = global::_app->exportmovie_frame;
-			double durSec = (global::_app->exportmovie_marker_end.ToReal() - global::_app->exportmovie_marker_start.ToReal()) / std::max(1.0, global::_app->project_tempo.ToReal());
-			o["export_total_frames"] = std::ceil(durSec * global::_app->exportmovie_framespersecond.ToReal());
+			o["export_total_frames"] = qint64(lastExport.total);
 		}
 		QJsonArray selIds;
 		if (List* tls = FindList(global::_app->project_timeline_list))
@@ -2485,7 +2519,8 @@ namespace CppProject
 		height = IntType(std::ceil(double(height) / 2.0) * 2.0);
 
 		RealType fps = args.contains("fps") ? args["fps"].toDouble() : 30.0;
-		if (fps <= 0) fps = 30.0;
+		if (!std::isfinite(fps) || fps < 1 || fps != std::floor(fps) || fps > std::numeric_limits<int>::max())
+			return MakeTextResult("fps must be a positive integer.", true);
 		IntType bitrate = args.contains("bitrate") ? IntType(args["bitrate"].toInt()) : 4000000;
 		BoolType includeAudio = args.contains("include_audio") ? BoolType(args["include_audio"].toBool()) : false;
 		BoolType watermark = args.contains("watermark") ? BoolType(args["watermark"].toBool()) : false;
@@ -2512,10 +2547,11 @@ namespace CppProject
 		if (endFrame <= startFrame)
 			endFrame = startFrame + global::_app->project_tempo.ToReal() * 3.0;
 
-		popup_close(ScopeAny(global::_app->id));
+		uint64_t totalFrames = ExportJob::FrameCount(startFrame, endFrame, global::_app->project_tempo.ToReal(), fps);
+		if (!totalFrames)
+			return MakeTextResult("Invalid frame range or framerate.", true);
 
-		global::_app->project_video_width = width;
-		global::_app->project_video_height = height;
+		popup_close(ScopeAny(global::_app->id));
 		global::_app->export_filename = StringType(outPath);
 		global::_app->exportmovie_marker_previous = global::_app->timeline_marker;
 		global::_app->exportmovie_format = StringType(ext);
@@ -2528,11 +2564,15 @@ namespace CppProject
 		global::_app->exportmovie_width = RealType(width);
 		global::_app->exportmovie_height = RealType(height);
 
+		lastExport.Begin("video", outPath.toStdString(), totalFrames);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
 		VarType err = movie_start(StringType(outPath), StringType(fmt));
 		if (err.ToInt() < 0)
+		{
+			lastExport.Fail("movie_start failed", err.ToInt());
 			return MakeTextResult(QString("movie_start failed with error code %1").arg(err.ToInt()), true);
+		}
 
 		if (includeAudio)
 		{
@@ -2544,6 +2584,7 @@ namespace CppProject
 					self->sound_file_id = movie_audio_file_add(temp_file);
 					if (self->sound_file_id < IntType(0))
 					{
+						lastExport.Fail("movie_audio_file_add failed", self->sound_file_id.ToInt());
 						movie_done();
 						return MakeTextResult(QString("movie_audio_file_add failed with error code %1").arg(self->sound_file_id.ToInt()), true);
 					}
@@ -2585,6 +2626,7 @@ namespace CppProject
 								self->value.Value(e_value_SOUND_END));
 							if (ret < IntType(0))
 							{
+								lastExport.Fail("movie_audio_sound_add failed", ret.ToInt());
 								movie_done();
 								return MakeTextResult(QString("movie_audio_sound_add failed with error code %1").arg(ret.ToInt()), true);
 							}
@@ -2605,16 +2647,16 @@ namespace CppProject
 		action_tl_play_start(ScopeAny(global::_app->id));
 		app_update_animate(ScopeAny(global::_app->id));
 
-		double durSec = (endFrame - startFrame) / std::max(1.0, global::_app->project_tempo.ToReal());
 		QJsonObject out;
 		out["started"] = true;
+		out["job_id"] = QString::number(qulonglong(lastExport.id));
 		out["output_path"] = outPath;
 		out["width"] = qint64(width);
 		out["height"] = qint64(height);
 		out["fps"] = fps;
 		out["start_frame"] = startFrame;
 		out["end_frame"] = endFrame;
-		out["total_frames"] = std::ceil(durSec * fps);
+		out["total_frames"] = qint64(lastExport.total);
 		return MakeJsonResult(out);
 	}
 

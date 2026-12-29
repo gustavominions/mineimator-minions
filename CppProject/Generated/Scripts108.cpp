@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -537,7 +538,7 @@ namespace CppProject
 		if (sStr(window_state) == /*"export_movie"*/ STR(101))
 		{
 			usesamples = (sVar(exportmovie_renderer) == e_renderer_REALISTIC);
-			totalframes = ceil(((sVar(exportmovie_marker_end) - sVar(exportmovie_marker_start)) / sVar(project_tempo)) * static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->framespersecond);
+			totalframes = RealType(lastExport.total);
 			if (usesamples)
 				totalsamples = totalframes * sVar(project_render_samples);
 			else

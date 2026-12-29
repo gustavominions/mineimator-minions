@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <limits>
+#include <QSaveFile>
 
 namespace CppProject
 {
@@ -552,13 +553,17 @@ namespace CppProject
 			surf->Resize({ (int)width, (int)height });
 	}
 
-	void surface_save(IntType id, StringType filename)
+	BoolType surface_save(IntType id, StringType filename)
 	{
 		if (Surface* surf = FindSurface(id))
 		{
 			GFX->SubmitBatch();
-			surf->ToImage().save(filename);
+			QSaveFile output(filename.QStr());
+			QByteArray format = QFileInfo(filename.QStr()).suffix().toLatin1();
+			return output.open(QIODevice::WriteOnly) &&
+				surf->ToImage().save(&output, format.constData()) && output.commit();
 		}
+		return false;
 	}
 
 	IntType surface_set_target_ext(IntType index, IntType id)

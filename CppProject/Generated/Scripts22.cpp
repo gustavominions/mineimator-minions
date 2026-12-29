@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -916,6 +917,15 @@ namespace CppProject
 			sVar(exportmovie_marker_end) = sVar(timeline_length);
 		}
 		
+		lastExport.Begin(sVar(exportmovie_format) == /*"png"*/ STR(112) ? "image_sequence" : "video",
+			fn.ToStdString(), ExportJob::FrameCount(sVar(exportmovie_marker_start).ToReal(),
+				sVar(exportmovie_marker_end).ToReal(), sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal()));
+		if (!lastExport.total)
+		{
+			lastExport.Fail("invalid frame range");
+			error(/*"error/export_movie"*/ STR(119));
+			return IntType(0);
+		}
 		if (sVar(exportmovie_format) != /*"png"*/ STR(112))
 		{
 			sReal(exportmovie_width) = ceil((RealType)sVar(project_video_width) / 2.0) * IntType(2);
@@ -933,6 +943,7 @@ namespace CppProject
 			VarType err = movie_start(fn, fmt);
 			if (err < IntType(0))
 			{
+				lastExport.Fail("movie_start failed", err.ToInt());
 				log({ /*"Error when exporting, error code"*/ STR(118), err });
 				error(/*"error/export_movie"*/ STR(119));
 				global::render_hidden = false;
@@ -956,6 +967,7 @@ namespace CppProject
 						self->sound_file_id = movie_audio_file_add(temp_file);
 						if (self->sound_file_id < IntType(0))
 						{
+							lastExport.Fail("movie_audio_file_add failed", self->sound_file_id.ToInt());
 							movie_done();
 							log({ /*"Error adding audio file, error code"*/ STR(120), self->sound_file_id });
 							error(/*"error/export_movie"*/ STR(119));
@@ -991,6 +1003,7 @@ namespace CppProject
 								VarType ret = movie_audio_sound_add(idVar(self->value.Value(e_value_SOUND_OBJ), sound_file_id), max({ IntType(0), self->position - global::_app->exportmovie_marker_start }) / global::_app->project_tempo, self->value.Value(e_value_SOUND_VOLUME), self->value.Value(e_value_SOUND_PITCH), self->value.Value(e_value_SOUND_START) + max({ IntType(0), global::_app->exportmovie_marker_start - self->position }) / global::_app->project_tempo, self->value.Value(e_value_SOUND_END));
 								if (ret < IntType(0))
 								{
+									lastExport.Fail("movie_audio_sound_add failed", ret.ToInt());
 									movie_done();
 									log({ /*"Error adding sound, error code"*/ STR(121), ret });
 									error(/*"error/export_movie"*/ STR(119));

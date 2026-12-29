@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -59,11 +60,14 @@ namespace CppProject
 		surface_free((IntType)(sVar(export_surface)));
 		sVar(export_surface) = null_;
 		sStr(window_state) = /*""*/ STR(0);
+		global::render_active = null_;
+		global::render_samples = -IntType(1);
 		window_taskbar_progress_state_set();
 		global::render_watermark = false;
 		global::render_background = true;
 		global::render_hidden = false;
-		if (global::benchmark_mode)
+		lastExport.Complete();
+		if (global::benchmark_mode || lastExport.phase != ExportPhase::Succeeded)
 			return IntType(0);
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/export_image"*/ STR(1841) }));
 		toast_add_action(self, /*"alert/export_image_view"*/ STR(1842), ID_open_url, sStr(export_filename));
@@ -74,16 +78,23 @@ namespace CppProject
 	void export_done_movie(ScopeAny self)
 	{
 		render_free(self);
+		VarType result = IntType(0);
 		if (sVar(exportmovie_format) != /*"png"*/ STR(112))
 		{
-			movie_done();
+			result = movie_done();
 			buffer_delete(sInt(exportmovie_buffer));
 		}
+		BoolType finalizeFailed = lastExport.Active() && result < IntType(0);
+		if (finalizeFailed)
+			lastExport.Fail("movie_done failed", result.ToInt());
+		lastExport.Complete();
 		surface_free((IntType)(sVar(export_surface)));
 		surface_free((IntType)(sVar(exportmovie_preview_surface)));
 		sVar(export_surface) = null_;
 		sVar(exportmovie_preview_surface) = null_;
 		sStr(window_state) = /*""*/ STR(0);
+		global::render_active = null_;
+		global::render_samples = -IntType(1);
 		window_taskbar_progress_state_set(e_window_taskbar_state_NOPROGRESS);
 		global::render_watermark = false;
 		global::render_background = true;
@@ -109,6 +120,10 @@ namespace CppProject
 			sStr(exportmovie_benchmark_csv) = /*""*/ STR(0);
 			global::benchmark_mode = false;
 		}
+		if (finalizeFailed)
+			error(/*"error/export_movie"*/ STR(119));
+		if (lastExport.phase != ExportPhase::Succeeded)
+			return;
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/export_movie"*/ STR(1846) }));
 		toast_add_action(self, /*"alert/export_movie_view"*/ STR(1847), ID_open_url, fn);
 		idReal(sVar(toast_last), dismiss_time) = IntType(10);
@@ -116,6 +131,13 @@ namespace CppProject
 	
 	void export_start(ScopeAny self, StringType state)
 	{
+		if (state == /*"export_image"*/ STR(108))
+			lastExport.Begin("image", sStr(export_filename).ToStdString(), 1);
+		else if (lastExport.phase != ExportPhase::Starting)
+			lastExport.Begin(sVar(exportmovie_format) == /*"png"*/ STR(112) ? "image_sequence" : "video",
+				sStr(export_filename).ToStdString(), ExportJob::FrameCount(sVar(exportmovie_marker_start).ToReal(),
+					sVar(exportmovie_marker_end).ToReal(), sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal()));
+		lastExport.Start();
 		sStr(window_state) = state;
 		sVar(export_surface) = null_;
 		sVar(exportmovie_preview_surface) = null_;
@@ -144,6 +166,7 @@ namespace CppProject
 			window_taskbar_progress_state_set(e_window_taskbar_state_PAUSED);
 			if (question(text_get({ /*"question/stop_render"*/ STR(1848) })))
 			{
+				lastExport.Cancel();
 				if (sStr(window_state) == /*"export_movie"*/ STR(101))
 					export_done_movie(self);
 				else
@@ -216,11 +239,17 @@ namespace CppProject
 					RealType totalframes;
 					IntType totallen;
 					StringType numstr;
-					totalframes = ceil(((sVar(exportmovie_marker_end) - sVar(exportmovie_marker_start)) / sVar(project_tempo)) * static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->framespersecond);
+					totalframes = RealType(lastExport.total);
 					totallen = string_length(string(totalframes));
 					numstr = string(sReal(exportmovie_frame) + IntType(1));
 					numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
-					surface_save_lib(sVar(export_surface), filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15), !global::render_background);
+					if (!surface_save_lib(sVar(export_surface), filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15), !global::render_background))
+					{
+						lastExport.Fail("frame image save failed");
+						export_done_movie(self);
+						error(/*"error/export_movie"*/ STR(119));
+						return false;
+					}
 				}
 				else
 				{
@@ -248,6 +277,7 @@ namespace CppProject
 					}
 					if (err < IntType(0))
 					{
+						lastExport.Fail("movie_frame failed", err.ToInt());
 						export_done_movie(self);
 						window_flash();
 						window_beep();
@@ -264,10 +294,11 @@ namespace CppProject
 					sVar(export_surface) = prevsurf;
 				}
 				sReal(exportmovie_frame)++;
+				lastExport.Frame();
 				sVar(exportmovie_frame_last_time) = get_timer();
-				global::current_step += round(60.0 / static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->framespersecond);
-				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->framespersecond) * sVar(project_tempo);
-				if (sVar(timeline_marker) >= sVar(exportmovie_marker_end))
+				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
+				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+				if (lastExport.frames >= lastExport.total)
 				{
 					export_done_movie(self);
 					window_flash();
@@ -280,10 +311,15 @@ namespace CppProject
 				if (sStr(window_state) == /*"export_image"*/ STR(108))
 				{
 					IntType exportstart = get_timer();
-					surface_save_lib(sVar(export_surface), sStr(export_filename), !global::render_background);
+					if (surface_save_lib(sVar(export_surface), sStr(export_filename), !global::render_background))
+						lastExport.Frame();
+					else
+						lastExport.Fail("image save failed");
 					if (global::benchmark_mode)
 						global::benchmark_export_total_time += get_timer() - exportstart;
 					export_done_image(self);
+					if (lastExport.phase == ExportPhase::Failed)
+						error(/*"error/export_movie"*/ STR(119));
 					window_flash();
 					window_beep();
 					return false;

@@ -564,7 +564,7 @@ namespace CppProject
 	IntType surface_getpixel_ext(IntType, IntType, IntType);
 	void surface_reset_target();
 	void surface_resize(IntType, IntType, IntType);
-	void surface_save(IntType, StringType);
+	BoolType surface_save(IntType, StringType);
 	IntType surface_set_target_ext(IntType, IntType);
 	IntType surface_set_target(IntType);
 	RealType tan(RealType);

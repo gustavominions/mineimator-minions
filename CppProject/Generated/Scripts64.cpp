@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
@@ -152,13 +153,18 @@ namespace CppProject
 		global::load_folder = sStr(project_folder);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
+		AnimationLayerDocument animationLayers;
+		if (!CollectAnimationLayerDocument(animationLayers))
+			return false;
 		debug_timer_start();
-		project_save_start(fn, true);
+		project_save_start(fn, true, animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
 		project_save_objects(self);
 		project_save_markers(self);
+		if (!animationLayers.clips.isEmpty())
+			SaveAnimationLayerDocument(animationLayers);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -771,11 +777,11 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
-	void project_save_start(VarType fn, BoolType saveall)
+	void project_save_start(VarType fn, BoolType saveall, IntType format)
 	{
 		json_save_start(fn);
 		json_save_object_start();
-		json_save_var(/*"format"*/ STR(143), project_format);
+		json_save_var(/*"format"*/ STR(143), format);
 		json_save_var(/*"created_in"*/ STR(3542), version_get());
 		withAll (obj_template, noone)
 			self->save = saveall;
@@ -955,6 +961,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -1165,7 +1173,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

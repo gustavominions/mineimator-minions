@@ -38,4 +38,14 @@ int main()
 	many.append(QJsonObject{{"frame", MaxKeyframeBatch}});
 	assert(!ReadKeyframeBatch(many, frames).isEmpty());
 	assert(frames.size() == MaxKeyframeBatch);
+
+	QVector<double> deletions;
+	assert(ReadKeyframeDeleteBatch(QJsonArray{12, 0, 4}, deletions).isEmpty());
+	assert(deletions == QVector<double>({12, 0, 4}));
+	assert(!ReadKeyframeDeleteBatch(QJsonArray{12, 12}, deletions).isEmpty());
+	assert(!ReadKeyframeDeleteBatch(QJsonArray{4, 1.5}, deletions).isEmpty());
+	assert(!ReadKeyframeDeleteBatch(QJsonObject{}, deletions).isEmpty());
+	assert(deletions == QVector<double>({12, 0, 4}));
+	assert(ReadKeyframeDeleteBatch(QJsonArray{}, deletions).isEmpty());
+	assert(deletions.isEmpty());
 }

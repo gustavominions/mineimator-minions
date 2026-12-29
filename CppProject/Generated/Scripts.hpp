@@ -8,6 +8,7 @@
 
 #pragma once
 #include "GmlFunc.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
 
 namespace CppProject
 {
@@ -2961,6 +2962,7 @@ namespace CppProject
 	
 	struct app: Object
 	{
+		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -5133,6 +5135,7 @@ namespace CppProject
 	
 	struct obj_history: Object
 	{
+		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -5587,6 +5590,7 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
 		VarType save_id;
@@ -7857,6 +7861,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
 		ArrType value_inherit;
@@ -8462,7 +8467,7 @@ namespace CppProject
 	RealType action_bench_block_tex_normal(ScopeAny self, IntType res);
 	void action_bench_camera_effect(ScopeAny self, VarType fxtype);
 	void action_bench_camera_effect_camera(ScopeAny self, VarType cam = null_);
-	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE);
+	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE, BoolType allowPlacement = true);
 	void action_bench_item_3d(ScopeAny self, VarType enabled);
 	void action_bench_item_bounce(ScopeAny self, VarType enabled);
 	void action_bench_item_face_camera(ScopeAny self, VarType enabled);
@@ -10437,7 +10442,7 @@ namespace CppProject
 	BoolType project_backup(ScopeAny self);
 	RealType project_create(ScopeAny self);
 	BoolType project_file_save_atomic(StringType, StringType);
-	BoolType project_load(ScopeAny self, VarType fn = /*""*/ STR(0));
+	BoolType project_load(ScopeAny self, VarType fn = /*""*/ STR(0), BoolType quiet = false);
 	RealType project_load_environment(ScopeAny self, VarType map);
 	void project_load_find_save_ids(ScopeAny self, BoolType isproject = false);
 	void project_load_legacy_beta(ScopeAny self, BoolType loadbackground);
@@ -10466,7 +10471,7 @@ namespace CppProject
 	RealType project_load_render(ScopeAny self, VarType map);
 	RealType project_load_resource(VarType map);
 	void project_load_set_part_root(ScopeAny self, VarType part_root);
-	IntType project_load_start(VarType fn);
+	IntType project_load_start(VarType fn, BoolType allowlayers = false, BoolType quiet = false);
 	RealType project_load_template(VarType map);
 	RealType project_load_template_update_model(Scope<obj_template> self);
 	RealType project_load_timeline(VarType map);
@@ -10495,7 +10500,7 @@ namespace CppProject
 	void project_save_render_materials(ScopeAny self);
 	void project_save_render_specialeffects(ScopeAny self);
 	void project_save_resource(ScopeAny self);
-	void project_save_start(VarType fn, BoolType saveall);
+	void project_save_start(VarType fn, BoolType saveall, IntType format = project_format);
 	void project_save_template(ScopeAny self);
 	void project_save_timeline(ScopeAny self);
 	void project_save_values(StringType name, VarType arr, ArrType defarr);
@@ -11186,6 +11191,15 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
+	class ProjectResetKeyframeScope
+	{
+		bool previous;
+	public:
+		explicit ProjectResetKeyframeScope(bool enabled = true);
+		~ProjectResetKeyframeScope();
+		ProjectResetKeyframeScope(const ProjectResetKeyframeScope&) = delete;
+		ProjectResetKeyframeScope& operator=(const ProjectResetKeyframeScope&) = delete;
+	};
 	void tl_remove_clean(ScopeAny self);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);

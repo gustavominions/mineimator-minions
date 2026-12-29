@@ -72,6 +72,28 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert len(entries) == 1 and entries[0]["filename"] == resource["filename"], entries
     assert copied.read_bytes() == png
     original = scene.read_bytes()
+    call("create_object", type="cube", name="copy-state")
+    assert call("get_app_state")["project_changed"]
+    prepared = root / "prepared"
+    prepared.mkdir()
+    prepared_project = prepared / "prepared.miproject"
+    failure = call("project_action", action="save", path=str(prepared_project), error=True)
+    assert resource["filename"] in failure["content"][0]["text"] and "save_as" in failure["content"][0]["text"], failure
+    assert not prepared_project.exists()
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
+
+    (prepared / resource["filename"]).write_bytes(png)
+    result = call("project_action", action="save", path=str(prepared_project))
+    assert result["saved"] and prepared_project.is_file(), result
+    prepared_data = json.loads(prepared_project.read_text(encoding="utf-8"))
+    prepared_entries = [x for x in prepared_data["resources"] if x["id"] == sid]
+    assert len(prepared_entries) == 1 and prepared_entries[0]["filename"] == resource["filename"], prepared_entries
+    assert (prepared / resource["filename"]).read_bytes() == png
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
     clone = root / "copy"
     result = call("project_action", action="save_as", name="resource-copy", folder=str(clone))
     assert result["saved"]
@@ -92,4 +114,17 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert len(entries) == 1 and entries[0]["filename"] == resource["filename"], entries
     assert (clone / resource["filename"]).read_bytes() == png
     assert scene.read_bytes() == original and copied.read_bytes() == png
-    print("asset import, project dirty state, resource round-trip, and Save As verified")
+    blank = root / "blank"
+    call("project_action", action="new", name="blank", folder=str(blank))
+    saved = call("project_action", action="save")
+    blank_scene = Path(saved["path"])
+    blank_data = blank_scene.read_bytes()
+    blank_folder = root / "blank-copy"
+    blank_folder.mkdir()
+    blank_copy = blank_folder / "blank-copy.miproject"
+    result = call("project_action", action="save", path=str(blank_copy))
+    assert result["saved"] and blank_copy.is_file(), result
+    assert not json.loads(blank_copy.read_text(encoding="utf-8")).get("resources", [])
+    assert blank_scene.read_bytes() == blank_data
+    assert Path(call("get_app_state")["project_file"]) == blank_scene
+    print("asset import, project dirty state, prepared and blank copies, and Save As verified")

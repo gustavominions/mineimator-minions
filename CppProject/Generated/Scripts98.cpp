@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include <QDebug>
+#include <QElapsedTimer>
 
 namespace CppProject
 {
@@ -36,8 +38,43 @@ namespace CppProject
 		sVar(settings_menu_w) = (text_max_width({ /*"timeline/record_keyframes/frames"*/ STR(5645) }) + IntType(16) + dragger_width) + IntType(24);
 	}
 	
-	void tl_remove_clean(ScopeAny self, BoolType full_reset)
+	namespace
 	{
+		struct ResetScanProfile
+		{
+			bool enabled = false;
+			qint64 calls = 0, templates = 0, timelines = 0, keyframes = 0, benches = 0;
+			qint64 timelineScanNs = 0, keyframeScanNs = 0;
+		};
+		thread_local ResetScanProfile resetScan;
+	}
+
+	void project_reset_scan_profile_start(bool enabled)
+	{
+		resetScan = ResetScanProfile{};
+		resetScan.enabled = enabled;
+	}
+
+	void project_reset_scan_profile_mark(const char* phase)
+	{
+		if (!resetScan.enabled)
+			return;
+		qInfo() << "project reset scan" << phase << "clean_calls" << resetScan.calls
+			<< "templates" << resetScan.templates << "timelines" << resetScan.timelines
+			<< "keyframes" << resetScan.keyframes << "benches" << resetScan.benches
+			<< "timeline_scan_ns" << resetScan.timelineScanNs << "keyframe_scan_ns" << resetScan.keyframeScanNs;
+		project_reset_scan_profile_start(true);
+	}
+
+	void project_reset_scan_profile_stop()
+	{
+		project_reset_scan_profile_start(false);
+	}
+
+	void tl_remove_clean(ScopeAny self)
+	{
+		if (resetScan.enabled)
+			++resetScan.calls;
 		tl_deselect(self);
 		ds_list_delete_value(global::render_place_parent_list, self->id);
 		if (is_array(sVar(render_depth_list)))
@@ -53,7 +90,7 @@ namespace CppProject
 			ds_list_delete_value(idInt(sVar(part_of), part_list), self->id);
 		while (ds_list_size(sInt(tree_list)) > IntType(0))
 			withOne (Object, DsList(sInt(tree_list)).Value(IntType(0)), self->id)
-				tl_remove_clean(self, full_reset);
+				tl_remove_clean(self);
 		
 		
 		ds_list_destroy(sInt(tree_list));
@@ -63,6 +100,8 @@ namespace CppProject
 			idBool(sVar(parent), path_update) = true;
 		withAll (obj_template, self->id)
 		{
+			if (resetScan.enabled)
+				++resetScan.templates;
 			if (self->shape_tex == self.otherId)
 				self->shape_tex = null_;
 			if (self->shape_tex_material == self.otherId)
@@ -75,6 +114,8 @@ namespace CppProject
 		
 		withAll (obj_bench_settings, self->id)
 		{
+			if (resetScan.enabled)
+				++resetScan.benches;
 			if (self->shape_tex == self.otherId)
 				self->shape_tex = null_;
 			if (self->shape_tex_material == self.otherId)
@@ -83,8 +124,13 @@ namespace CppProject
 				self->shape_tex_normal = null_;
 		}
 		
+		QElapsedTimer scanTimer;
+		if (resetScan.enabled)
+			scanTimer.start();
 		withAll (obj_timeline, self->id)
 		{
+			if (resetScan.enabled)
+				++resetScan.timelines;
 			if (self->value.Value(e_value_TEXTURE_OBJ) == self.otherId)
 				self->value[e_value_TEXTURE_OBJ] = null_;
 			if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == self.otherId)
@@ -132,44 +178,49 @@ namespace CppProject
 				self->update_matrix = true;
 		}
 		
-		if (!full_reset)
+		if (resetScan.enabled)
 		{
-			withAll (obj_keyframe, self->id)
-			{
-				if (self->value.Value(e_value_PATH_OBJ) == self.otherId)
-					self->value[e_value_PATH_OBJ] = null_;
-				if (self->value.Value(e_value_FOG_DENSITY_PATH) == self.otherId)
-					self->value[e_value_FOG_DENSITY_PATH] = null_;
-				if (self->value.Value(e_value_IK_TARGET) == self.otherId)
-					self->value[e_value_IK_TARGET] = null_;
-				if (self->value.Value(e_value_IK_TARGET_ANGLE) == self.otherId)
-					self->value[e_value_IK_TARGET_ANGLE] = null_;
-				if (self->value.Value(e_value_LOOK_AT_TARGET) == self.otherId)
-					self->value[e_value_LOOK_AT_TARGET] = null_;
-				if (self->value.Value(e_value_POS_TARGET) == self.otherId)
-					self->value[e_value_POS_TARGET] = null_;
-				if (self->value.Value(e_value_ROT_TARGET) == self.otherId)
-					self->value[e_value_ROT_TARGET] = null_;
-				if (self->value.Value(e_value_SCALE_TARGET) == self.otherId)
-					self->value[e_value_SCALE_TARGET] = null_;
-				if (self->value.Value(e_value_COPY_BEND_TARGET) == self.otherId)
-					self->value[e_value_COPY_BEND_TARGET] = null_;
-				if (self->value.Value(e_value_BEND_IK_TARGET) == self.otherId)
-					self->value[e_value_BEND_IK_TARGET] = null_;
-				if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
-					self->value[e_value_ATTRACTOR] = null_;
-				if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
-					self->value[e_value_ATTRACTOR] = null_;
-				if (self->value.Value(e_value_TEXTURE_OBJ) == self.otherId)
-					self->value[e_value_TEXTURE_OBJ] = null_;
-				if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == self.otherId)
-					self->value[e_value_TEXTURE_MATERIAL_OBJ] = null_;
-				if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == self.otherId)
-					self->value[e_value_TEXTURE_NORMAL_OBJ] = null_;
-			}
-			
+			resetScan.timelineScanNs += scanTimer.nsecsElapsed();
+			scanTimer.restart();
+		}
+		withAll (obj_keyframe, self->id)
+		{
+			if (resetScan.enabled)
+				++resetScan.keyframes;
+			if (self->value.Value(e_value_PATH_OBJ) == self.otherId)
+				self->value[e_value_PATH_OBJ] = null_;
+			if (self->value.Value(e_value_FOG_DENSITY_PATH) == self.otherId)
+				self->value[e_value_FOG_DENSITY_PATH] = null_;
+			if (self->value.Value(e_value_IK_TARGET) == self.otherId)
+				self->value[e_value_IK_TARGET] = null_;
+			if (self->value.Value(e_value_IK_TARGET_ANGLE) == self.otherId)
+				self->value[e_value_IK_TARGET_ANGLE] = null_;
+			if (self->value.Value(e_value_LOOK_AT_TARGET) == self.otherId)
+				self->value[e_value_LOOK_AT_TARGET] = null_;
+			if (self->value.Value(e_value_POS_TARGET) == self.otherId)
+				self->value[e_value_POS_TARGET] = null_;
+			if (self->value.Value(e_value_ROT_TARGET) == self.otherId)
+				self->value[e_value_ROT_TARGET] = null_;
+			if (self->value.Value(e_value_SCALE_TARGET) == self.otherId)
+				self->value[e_value_SCALE_TARGET] = null_;
+			if (self->value.Value(e_value_COPY_BEND_TARGET) == self.otherId)
+				self->value[e_value_COPY_BEND_TARGET] = null_;
+			if (self->value.Value(e_value_BEND_IK_TARGET) == self.otherId)
+				self->value[e_value_BEND_IK_TARGET] = null_;
+			if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
+				self->value[e_value_ATTRACTOR] = null_;
+			if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
+				self->value[e_value_ATTRACTOR] = null_;
+			if (self->value.Value(e_value_TEXTURE_OBJ) == self.otherId)
+				self->value[e_value_TEXTURE_OBJ] = null_;
+			if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == self.otherId)
+				self->value[e_value_TEXTURE_MATERIAL_OBJ] = null_;
+			if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == self.otherId)
+				self->value[e_value_TEXTURE_NORMAL_OBJ] = null_;
 		}
 		
+		if (resetScan.enabled)
+			resetScan.keyframeScanNs += scanTimer.nsecsElapsed();
 		if (global::_app->timeline_camera == self->id)
 			global::_app->timeline_camera = null_;
 		tl_camera_effects_reset();

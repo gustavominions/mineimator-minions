@@ -161,7 +161,7 @@ namespace CppProject
 
 	bool TexturePage::Allocate(QSize imageSize, QRect& rect, QRect& allocatedRect)
 	{
-		int best = -1;
+		bool found = false;
 		int bestShortSide = size;
 		int bestLongSide = size;
 		QRect bestRect, bestAllocatedRect;
@@ -174,10 +174,8 @@ namespace CppProject
 			alignment = 16;
 
 		// Choose the tightest fitting free rectangle
-		QVector<QRect> freeRects = freeRegion.rects();
-		for (int i = 0; i < freeRects.size(); i++)
+		for (const QRect& freeRect : freeRegion)
 		{
-			const QRect& freeRect = freeRects[i];
 			int x = ((freeRect.x() + PAGE_GUTTER + alignment - 1) / alignment) * alignment;
 			int y = ((freeRect.y() + PAGE_GUTTER + alignment - 1) / alignment) * alignment;
 			QRect candidate(freeRect.x(), freeRect.y(),
@@ -190,7 +188,7 @@ namespace CppProject
 			int longSide = std::max(freeRect.width() - candidate.width(), freeRect.height() - candidate.height());
 			if (shortSide < bestShortSide || (shortSide == bestShortSide && longSide < bestLongSide))
 			{
-				best = i;
+				found = true;
 				bestShortSide = shortSide;
 				bestLongSide = longSide;
 				bestRect = { x, y, imageSize.width(), imageSize.height() };
@@ -198,7 +196,7 @@ namespace CppProject
 			}
 		}
 
-		if (best < 0)
+		if (!found)
 			return false;
 
 		allocatedRect = bestAllocatedRect;

@@ -64,7 +64,8 @@ namespace CppProject
 				for (IntType i = 0; i < array_length(VarType::CreateRef(arr)); ++i)
 					surfaceCount += count(arr.Value(i).ToInt());
 			};
-			countArray(idArr(pool->id, surface));
+			for (IntType i = 0; i < array_length(VarType::CreateRef(pool->surface)); ++i)
+				surfaceCount += count(pool->surface.Value(i).ToInt());
 			countArray(idArr(pool->id, surface_hdr));
 			countArray(idArr(pool->id, surface_hdr_post));
 			countArray(idArr(pool->id, surface_blur));

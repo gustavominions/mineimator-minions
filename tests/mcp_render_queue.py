@@ -182,7 +182,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert jobs[retry_id]["state"] == "succeeded" and jobs[retry_id]["attempts"] == 2, final
     assert jobs[later_id]["state"] == "succeeded" and jobs[later_id]["attempts"] == 1
     if retained:
-        assert str(retained) in jobs[retry_id]["retained_temporary_paths"]
+        assert retained.resolve() in {Path(path).resolve() for path in jobs[retry_id]["retained_temporary_paths"]}
         if retained_bytes is not None:
             assert retained.read_bytes() == retained_bytes
     check_video(long_output, jobs[retry_id]["total_frames"], 24)
@@ -220,5 +220,5 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert call("get_app_state")["project_changed"]
     control("clear")
     assert not status()["jobs"] and existing.read_bytes() == untouched
-    assert set(root.glob(".mineimator-render-*")) <= ({retained} if retained else set())
+    assert {path.resolve() for path in root.glob(".mineimator-render-*")} <= ({retained.resolve()} if retained else set())
     print("render queue refuses changed scene without saving or replacing user data")

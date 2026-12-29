@@ -11,6 +11,8 @@ on:
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_render_queue.py'
+      - 'tests/mcp_render_queue_restart.py'
       - 'tests/mcp_save_preview.py'
       - 'CppProject/Generated/Scripts44.cpp'
       - 'tests/mcp_scene.py'

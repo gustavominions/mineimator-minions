@@ -1626,7 +1626,8 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Root timeline save_id containing the complete rig");
 			p["output_path"] = MakeProp("string", "Absolute path to a new .miobject file");
-			tools.append(MakeToolDef("export_rig", "Save a complete root hierarchy using native .miobject format. Supports resource-free rigs with internal references only; does not overwrite files or change scene selection.", p, {"save_id", "output_path"}));
+			p["include_resources"] = MakeProp("boolean", "Package local textures and skins in a new dedicated directory (default false)");
+			tools.append(MakeToolDef("export_rig", "Save a closed root hierarchy in native .miobject format. Optionally package local textures and skins; output directory must then be new. No overwrite or scene selection changes.", p, {"save_id", "output_path"}));
 		}
 		{
 			QJsonObject p;
@@ -5084,7 +5085,14 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"path", path}, {"dimension", dimension}, {"saved", true}});
 	}
 
-	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids)
+	static bool RigImageResource(obj_resource* resource)
+	{
+		return resource && (resource->type == e_res_type_TEXTURE || resource->type == e_res_type_SKIN ||
+			resource->type == e_res_type_DOWNLOADED_SKIN);
+	}
+
+	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids, bool includeResources,
+		QSet<IntType>& resources)
 	{
 		if (values.Arr().Size() < e_value_amount)
 			return false;
@@ -5098,8 +5106,13 @@ namespace CppProject
 			if ((tl_value_is_texture(vid) || vid == e_value_TEXT_FONT) &&
 				(value == IntType(0) || value == project_pack_res || value == global::mc_res))
 				continue;
-			if ((!value.IsInt() && !value.IsReal()) || !ids.contains(value.ToInt()))
+			if (!value.IsInt() && !value.IsReal())
 				return false;
+			if (ids.contains(value.ToInt()))
+				continue;
+			if (!includeResources || !tl_value_is_texture(vid) || !RigImageResource(ObjTypeOpt(obj_resource, value.ToInt())))
+				return false;
+			resources.insert(value.ToInt());
 		}
 		return true;
 	}
@@ -5111,11 +5124,19 @@ namespace CppProject
 		obj_timeline* root = FindTimelineByArg(args);
 		if (!root || root->parent != global::_app->id || root->part_of != null_)
 			return MakeTextResult("Select the top-level root of a complete rig.", true);
+		if (args.contains("include_resources") && !args["include_resources"].isBool())
+			return MakeTextResult("include_resources must be a boolean.", true);
+		const bool includeResources = args["include_resources"].toBool();
 		const QFileInfo destination(args["output_path"].toString());
 		if (!args["output_path"].isString() || !destination.isAbsolute() ||
 			destination.suffix().compare("miobject", Qt::CaseInsensitive) != 0 ||
-			destination.exists() || destination.isSymLink() || !destination.absoluteDir().exists())
-			return MakeTextResult("Specify a new absolute .miobject file in an existing directory.", true);
+			destination.exists() || destination.isSymLink())
+			return MakeTextResult("Specify a new absolute .miobject file.", true);
+		const QFileInfo package(destination.absolutePath());
+		if (includeResources ? (package.exists() || package.isSymLink() || !package.absoluteDir().exists()) :
+			!destination.absoluteDir().exists())
+			return MakeTextResult(includeResources ? "Specify a new dedicated package directory in an existing parent directory." :
+				"Specify an existing output directory.", true);
 
 		QVector<obj_timeline*> nodes{root};
 		QSet<IntType> ids{root->id};
@@ -5148,13 +5169,14 @@ namespace CppProject
 				}
 		}
 
+		QSet<IntType> resources;
 		int keyframes = 0;
 		for (obj_timeline* tl : nodes)
 		{
 			if ((tl->part_of != null_ && !ids.contains(tl->part_of.ToInt())) ||
 				(tl->part_root != null_ && !ids.contains(tl->part_root.ToInt())) ||
-				!RigValueReferencesClosed(VarType(tl->value_default), ids) ||
-				(!tl->animated && !RigValueReferencesClosed(tl->value, ids)))
+				!RigValueReferencesClosed(VarType(tl->value_default), ids, includeResources, resources) ||
+				(!tl->animated && !RigValueReferencesClosed(tl->value, ids, includeResources, resources)))
 				return MakeTextResult("Rig contains references outside its hierarchy: " + tl->display_name.ToStr().QStr(), true);
 			if (List* parts = FindList(tl->part_list))
 				for (IntType j = 0; j < parts->vec.size(); ++j)
@@ -5168,16 +5190,18 @@ namespace CppProject
 				for (IntType j = 0; j < frames->vec.size(); ++j)
 				{
 					obj_keyframe* frame = ObjTypeOpt(obj_keyframe, frames->vec[j].value.ToInt());
-					if (!frame || !RigValueReferencesClosed(frame->value, ids))
+					if (!frame || !RigValueReferencesClosed(frame->value, ids, includeResources, resources))
 						return MakeTextResult("Rig contains keyframe references outside its hierarchy.", true);
 				}
 			}
 		}
 
-		QTemporaryDir stage(destination.absoluteDir().filePath(".minions-rig-XXXXXX"));
+		QDir stageParent = includeResources ? package.absoluteDir() : destination.absoluteDir();
+		QTemporaryDir stage(stageParent.filePath(".minions-rig-XXXXXX"));
 		if (!stage.isValid())
 			return MakeTextResult("Could not create rig export staging directory.", true);
-		const QString staged = stage.filePath("rig.miobject");
+		const QString staged = stage.filePath(includeResources ? destination.fileName() : QString("rig.miobject"));
+		QHash<QString, QString> packageResources;
 		{
 			QList<QPair<BoolType*, BoolType>> flags;
 			withAll (obj_template, noone)
@@ -5199,12 +5223,24 @@ namespace CppProject
 			QScopedValueRollback<IntType> buffer(global::buffer_current);
 			project_save_start(StringType(staged), false);
 			tl_save(ScopeAny(root->id));
+			for (IntType id : resources)
+				ObjTypeOpt(obj_resource, id)->save = true;
 			project_save_objects(ScopeAny(global::_app->id));
 			if (!project_save_done())
 				return MakeTextResult("Could not serialize rig.", true);
 			withAll (obj_resource, noone)
 				if (self->save && self->id != global::mc_res)
-					return MakeTextResult("External resources cannot be exported by this tool.", true);
+				{
+					if (!includeResources || !RigImageResource(ObjTypeOpt(obj_resource, self->id)) || packageResources.size() >= 64)
+						return MakeTextResult("Rig requires an unsupported external resource.", true);
+					const QString key = self->save_id.ToStr().QStr();
+					const QString name = self->filename.ToStr().QStr();
+					if (key.isEmpty() || packageResources.contains(key) || name.isEmpty() ||
+						name != QFileInfo(name).fileName() || name.contains('/') || name.contains('\\') ||
+						name.contains(':') || name == "." || name == "..")
+						return MakeTextResult("Rig contains an invalid resource filename.", true);
+					packageResources.insert(key, name);
+				}
 			withAll (obj_timeline, noone)
 				if (self->save && !ids.contains(self->id))
 					return MakeTextResult("Rig references a timeline outside its hierarchy.", true);
@@ -5217,7 +5253,7 @@ namespace CppProject
 		file.close();
 		const QJsonObject data = document.object();
 		if (!document.isObject() || !data["timelines"].isArray() || !data["resources"].isArray() ||
-			!data["resources"].toArray().isEmpty() || data["timelines"].toArray().size() != nodes.size())
+			data["resources"].toArray().size() != packageResources.size() || data["timelines"].toArray().size() != nodes.size())
 			return MakeTextResult("Rig export contains unexpected dependencies.", true);
 		for (const QJsonValue& value : data["timelines"].toArray())
 		{
@@ -5225,10 +5261,51 @@ namespace CppProject
 			if (!saveIds.remove(id))
 				return MakeTextResult("Serialized rig does not match the requested hierarchy.", true);
 		}
-		if (!saveIds.isEmpty() || !QFile::rename(staged, destination.absoluteFilePath()))
+		if (!saveIds.isEmpty())
+			return MakeTextResult("Serialized rig does not match the requested hierarchy.", true);
+		QSet<QString> filenames{destination.fileName().toCaseFolded()};
+		qint64 totalBytes = 0;
+		const QDir project(global::_app->project_folder.QStr());
+		const int resourceCount = packageResources.size();
+		for (const QJsonValue& value : data["resources"].toArray())
+		{
+			const QJsonObject resource = value.toObject();
+			const QString id = resource["id"].toString();
+			const QString name = packageResources.take(id);
+			if (name.isEmpty() || name != resource["filename"].toString() || filenames.contains(name.toCaseFolded()))
+				return MakeTextResult("Rig resource metadata or filenames conflict.", true);
+			filenames.insert(name.toCaseFolded());
+			const QFileInfo source(project.filePath(name));
+			if (!source.isFile() || source.isSymLink() || source.size() <= 0 || source.size() > 16 * 1024 * 1024 ||
+				source.size() > 64 * 1024 * 1024 - totalBytes)
+				return MakeTextResult("Rig resource is missing or exceeds export limits: " + name, true);
+			QFile input(source.absoluteFilePath());
+			if (!input.open(QIODevice::ReadOnly))
+				return MakeTextResult("Could not read rig resource: " + name, true);
+			const QByteArray bytes = input.read(source.size() + 1);
+			if (bytes.size() != source.size() || !input.atEnd())
+				return MakeTextResult("Rig resource changed while reading: " + name, true);
+			QFile output(stage.filePath(name));
+			if (output.exists() || !output.open(QIODevice::WriteOnly) ||
+				output.write(bytes) != bytes.size() || !output.flush())
+				return MakeTextResult("Could not write rig resource: " + name, true);
+			output.close();
+			if (!output.open(QIODevice::ReadOnly) || output.readAll() != bytes)
+				return MakeTextResult("Rig resource copy verification failed: " + name, true);
+			totalBytes += bytes.size();
+		}
+		if (!packageResources.isEmpty())
+			return MakeTextResult("Rig resource metadata is incomplete.", true);
+		if (includeResources)
+		{
+			if (QFileInfo::exists(package.absoluteFilePath()) || !stageParent.rename(stage.path(), package.absoluteFilePath()))
+				return MakeTextResult("Could not publish rig package without overwriting an existing directory.", true);
+			stage.setAutoRemove(false);
+		}
+		else if (!QFile::rename(staged, destination.absoluteFilePath()))
 			return MakeTextResult("Could not publish rig without overwriting an existing file.", true);
 		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", destination.absoluteFilePath()},
-			{"timeline_count", nodes.size()}, {"keyframe_count", keyframes}});
+			{"timeline_count", nodes.size()}, {"keyframe_count", keyframes}, {"resource_count", resourceCount}});
 	}
 
 	QJsonObject McpServer::ToolImportAssetToScene(const QJsonObject& args)

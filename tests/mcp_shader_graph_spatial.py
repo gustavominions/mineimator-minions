@@ -165,8 +165,11 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
             call("set_timeline_values", save_id=a, values={"METALLIC": .7, "ROUGHNESS": .3})
             call("create_object", type="point_light", name="point",
                  values={"POS_X": -30, "POS_Y": -35, "POS_Z": 50, "LIGHT_STRENGTH": 3, "LIGHT_RANGE": 180})
-            call("create_object", type="spot_light", name="spot", look_at=[0, 0, 8],
-                 values={"POS_X": -45, "POS_Y": 25, "POS_Z": 40, "LIGHT_STRENGTH": 2, "LIGHT_RANGE": 180})
+            spot = call("create_object", type="spot_light", name="spot",
+                        values={"POS_X": -45, "POS_Y": 25, "POS_Z": 40, "ROT_X": 32, "ROT_Z": 119,
+                                "LIGHT_STRENGTH": 2, "LIGHT_RANGE": 180})["save_id"]
+            spot_values = call("get_timeline", save_id=spot)["values"]
+            assert spot_values["ROT_X"] == 32 and spot_values["ROT_Z"] == 119, spot_values
         call("set_shader_graph", save_id=a, graph=None)
         call("bind_resource", save_id=a, slot="texture", resource_save_id=resources[cutout, True])
         baked = {mode: render(camera, mode) for mode in modes}
@@ -195,37 +198,14 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
         assert {mode: render(camera, mode) for mode in modes} == spatial
         references[cutout] = spatial
 
-    def image_diff(label, actual, expected):
-        for mode in modes:
-            changes = [(i % 192, i // 192, x, y) for i, (x, y) in enumerate(zip(actual[mode], expected[mode])) if x != y]
-            alpha = sum(x[3] != y[3] for x, y in zip(actual[mode], expected[mode]))
-            print(label, mode, "changed", len(changes), "alpha", alpha,
-                  "samples", changes[::max(1, len(changes) // 12)][:12], flush=True)
-
-    def snapshot():
-        ids = [entry["save_id"] for entry in call("list_timelines")["timelines"]]
-        return {"timelines": {sid: call("get_timeline", save_id=sid) for sid in ids},
-                "resources": {entry["save_id"]: entry for entry in call("list_resources")["resources"]},
-                "environment": call("get_environment"), "app": call("get_app_state")}
-
-    def state_diff(before, after):
-        for section in before:
-            old, new = before[section], after[section]
-            for key in sorted(set(old) | set(new)):
-                if old.get(key) != new.get(key):
-                    print("reopen diff", section, key, "before", old.get(key), "after", new.get(key), flush=True)
-
     saved = call("project_action", action="save")
     assert saved["saved"]
     native = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     records = {entry["id"]: entry for entry in native["timelines"]}
     assert json.loads(records[a]["material_graph"]) == graph and "material_graph" not in records[b]
     templates = {entry["id"]: entry for entry in native["templates"]}
-    assert templates[records[a]["temp"]]["shape"]["tex"] == resources[True, False], templates[records[a]["temp"]]["shape"]
-    after_save = {mode: render(camera, mode) for mode in modes}
-    image_diff("after save", after_save, references[True])
-    assert after_save == references[True], "save changed rendered pixels"
-    before = snapshot()
+    assert templates[records[a]["temp"]]["shape"]["tex"] == resources[True, False]
+    assert {mode: render(camera, mode) for mode in modes} == references[True]
     invalid = checker()
     invalid["outputs"]["roughness"] = 3
     call("set_shader_graph", save_id=a, graph=invalid, error=True)
@@ -233,21 +213,13 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
     assert call("get_shader_graph", save_id=a)["graph"] == graph
     call("project_action", action="open", path=saved["path"])
     assert call("get_shader_graph", save_id=a)["graph"] == graph
-    after = snapshot()
-    state_diff(before, after)
+    assert call("get_timeline", save_id=spot)["values"] == spot_values
     reopened = {mode: render(camera, mode) for mode in modes}
-    image_diff("reopened graph", reopened, references[True])
-    if reopened != references[True]:
-        call("set_shader_graph", save_id=a, graph=None)
-        reopened_original = {mode: render(camera, mode) for mode in modes}
-        image_diff("reopened legacy", reopened_original, original)
-        call("history_action", action="undo")
-        assert call("get_shader_graph", save_id=a)["graph"] == graph
-        call("set_playback", marker=0, playing=False)
-        reapplied = {mode: render(camera, mode) for mode in modes}
-        image_diff("reopened graph after native marker and history", reapplied, references[True])
-        print("reopen legacy exact", reopened_original == original, "reapplied graph exact", reapplied == references[True], flush=True)
-    assert reopened == references[True], "project reopen changed rendered pixels"
+    for mode in modes:
+        changed = [(i % 192, i // 192, actual, expected)
+                   for i, (actual, expected) in enumerate(zip(reopened[mode], references[True][mode])) if actual != expected]
+        print(mode, "reopen changed pixels", len(changed), "samples", changed[:8], flush=True)
+        assert not changed, (mode, changed[:8])
     copy_id = call("duplicate_timeline", save_id=a)["save_id"]
     assert call("get_shader_graph", save_id=copy_id)["graph"] == graph
     call("set_shader_graph", save_id=copy_id, graph=None)

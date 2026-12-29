@@ -296,7 +296,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             if ! python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"; then
-              grep -F "checker " "$smoke/editor.log" | tail -80 || true
+              grep -F "checker " "$smoke/editor.log" | tail -60 || true
               exit 1
             fi
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"

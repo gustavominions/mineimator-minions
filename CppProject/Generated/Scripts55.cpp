@@ -8,6 +8,11 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <ctime>
+#include "Asset/Sprite.hpp"
+#include "Render/GraphicsApiHandler.hpp"
 
 namespace CppProject
 {
@@ -345,6 +350,9 @@ namespace CppProject
 	{
 		IntType rootmap, map;
 		VarType data, colors;
+		QElapsedTimer parseTimer;
+		parseTimer.start();
+		const std::clock_t parseCpuStart = std::clock();
 		rootmap = null_;
 		file_delete_lib(temp_file);
 		gzunzip(fn, temp_file);
@@ -375,24 +383,127 @@ namespace CppProject
 			log({ /*"Minecraft map error"*/ STR(2833), /*"Colors not found"*/ STR(2836) });
 			return IntType(0);
 		}
-		IntType surf = surface_create({ IntType(128), IntType(128) });
-		surface_set_target(surf);
-	{
-		draw_clear_alpha(c_black, 0.0);
-		IntType col;
-		for (IntType xx = IntType(0); xx < IntType(128); xx++)
+		auto cpuElapsedNs = [](std::clock_t start) {
+			const std::clock_t end = std::clock();
+			return (start == std::clock_t(-1) || end == std::clock_t(-1)) ? qint64(-1)
+				: qint64(double(end - start) * 1000000000.0 / CLOCKS_PER_SEC);
+		};
+		const qint64 parseNs = parseTimer.nsecsElapsed();
+		const qint64 parseCpuNs = cpuElapsedNs(parseCpuStart);
+		auto makeGpu = [&]() -> IntType {
+			IntType surf = surface_create({ IntType(128), IntType(128) });
+			surface_set_target(surf);
 		{
-			for (IntType yy = IntType(0); yy < IntType(128); yy++)
+			draw_clear_alpha(c_black, 0.0);
+			IntType col;
+			for (IntType xx = IntType(0); xx < IntType(128); xx++)
 			{
-				col = buffer_peek(global::buffer_current, (IntType)(colors + (xx + yy * IntType(128))), buffer_u8);
-				if (col > IntType(3))
-					draw_point_color(xx + (IntType(1) * (IntType)is_cpp()), yy + (IntType(1) * (IntType)is_cpp()), (IntType)(global::minecraft_map_color_array.ValueRef(col)));
+				for (IntType yy = IntType(0); yy < IntType(128); yy++)
+				{
+					col = buffer_peek(global::buffer_current, (IntType)(colors + (xx + yy * IntType(128))), buffer_u8);
+					if (col > IntType(3))
+						draw_point_color(xx + (IntType(1) * (IntType)is_cpp()), yy + (IntType(1) * (IntType)is_cpp()), (IntType)(global::minecraft_map_color_array.ValueRef(col)));
+				}
 			}
 		}
-	}
-		surface_reset_target();
-		map = texture_surface(surf);
-		surface_free(surf);
+			surface_reset_target();
+			IntType gpuMap = texture_surface(surf);
+			surface_free(surf);
+			return gpuMap;
+		};
+		auto makeCpu = [&]() -> IntType {
+			QImage image(128, 128, QImage::Format_RGBA8888);
+			image.fill(Qt::transparent);
+			for (int y = 1; y < 128; y++)
+			{
+				uchar* row = image.scanLine(y);
+				for (int x = 0; x < 128; x++)
+				{
+					IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - 1) * 128)), buffer_u8);
+					if (col > 3)
+					{
+						QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
+						uchar* pixel = row + x * 4;
+						pixel[0] = rgb.red();
+						pixel[1] = rgb.green();
+						pixel[2] = rgb.blue();
+						pixel[3] = 255;
+					}
+				}
+			}
+			return texture_page_add_res((new Sprite(image, QPoint()))->id, true);
+		};
+		auto samePixels = [](IntType a, IntType b) {
+			Sprite* left = FindSprite(a);
+			Sprite* right = FindSprite(b);
+			if (!left || !right || left->size != QSize(128, 128) || right->size != QSize(128, 128) ||
+				left->frames.size() != 1 || right->frames.size() != 1 ||
+				left->useTexturePage != right->useTexturePage ||
+				left->frames[0]->texturePageIndex != right->frames[0]->texturePageIndex ||
+				bool(left->frames[0]->pageLoc) != bool(right->frames[0]->pageLoc) ||
+				ds_map_exists(global::texture_res_map, a) != ds_map_exists(global::texture_res_map, b))
+				return false;
+			for (int y = 0; y < 128; y++)
+				for (int x = 0; x < 128; x++)
+					if (left->GetPixel(0, QPoint(x, y)).rgba() != right->GetPixel(0, QPoint(x, y)).rgba())
+						return false;
+			return true;
+		};
+		QElapsedTimer timer;
+		timer.start();
+		const std::clock_t gpuCpuStart = std::clock();
+		map = makeGpu();
+		const qint64 originalGpuNs = timer.nsecsElapsed();
+		const qint64 originalGpuCpuNs = cpuElapsedNs(gpuCpuStart);
+		IntType probe = makeCpu();
+		const bool comparable = samePixels(map, probe);
+		texture_free(probe);
+		qInfo() << "minecraft map benchmark legacy" << fn.QStr() << "comparable" << comparable
+			<< "parse_ns" << parseNs << "parse_cpu_ns" << parseCpuNs
+			<< "gpu_ns" << originalGpuNs << "gpu_cpu_ns" << originalGpuCpuNs;
+		if (comparable)
+		{
+			for (int trial = 0; trial < 8; trial++)
+			{
+				IntType first, second, candidate;
+				qint64 gpuOneNs, gpuTwoNs, cpuNs, gpuOneCpuNs, gpuTwoCpuNs, cpuOneCpuNs;
+				auto measureGpu = [&]() {
+					timer.restart();
+					const std::clock_t start = std::clock();
+					first = makeGpu();
+					gpuOneNs = timer.nsecsElapsed();
+					gpuOneCpuNs = cpuElapsedNs(start);
+					second = makeGpu();
+					gpuTwoNs = timer.nsecsElapsed();
+					gpuTwoCpuNs = cpuElapsedNs(start);
+				};
+				auto measureCpu = [&]() {
+					timer.restart();
+					const std::clock_t start = std::clock();
+					candidate = makeCpu();
+					cpuNs = timer.nsecsElapsed();
+					cpuOneCpuNs = cpuElapsedNs(start);
+				};
+				if (trial % 2)
+				{
+					measureCpu();
+					measureGpu();
+				}
+				else
+				{
+					measureGpu();
+					measureCpu();
+				}
+				const bool exact = samePixels(map, first) && samePixels(map, second) && samePixels(map, candidate);
+				qInfo() << "minecraft map benchmark pair" << fn.QStr() << trial << "exact" << exact
+					<< "gpu_one_ns" << gpuOneNs << "gpu_two_ns" << gpuTwoNs << "cpu_one_ns" << cpuNs
+					<< "gpu_one_cpu_ns" << gpuOneCpuNs << "gpu_two_cpu_ns" << gpuTwoCpuNs
+					<< "cpu_one_cpu_ns" << cpuOneCpuNs;
+				texture_free(first);
+				texture_free(second);
+				texture_free(candidate);
+			}
+		}
 		ds_map_destroy(rootmap);
 		return map;
 	}

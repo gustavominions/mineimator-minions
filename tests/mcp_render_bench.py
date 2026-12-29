@@ -15,9 +15,11 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
     times = []
     digests = []
     stages = []
+    clients = []
     for i in range(warmup + repeats):
         start = time.perf_counter()
-        result = call("render_camera_frame", raw=True, camera_save_id=camera,
+        client = {} if profile else None
+        result = call("render_camera_frame", raw=True, client_timing=client, camera_save_id=camera,
                       renderer=renderer, width=width, height=height,
                       samples=samples, frame=0, **({"profile": True} if profile else {}))
         elapsed = (time.perf_counter() - start) * 1000
@@ -33,6 +35,7 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
                 assert all(math.isfinite(v) and v >= 0 for v in timing.values())
                 assert math.isclose(sum(v for k, v in timing.items() if k != "total"), timing["total"], abs_tol=1e-6)
                 stages.append(timing)
+                clients.append(client)
     ordered = sorted(times)
     report = {
         "renderer": renderer,
@@ -47,6 +50,8 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
     if stages:
         report["stage_median_ms"] = {k: statistics.median(s[k] for s in stages) for k in stages[0]}
         report["stage_times_ms"] = stages
+        report["client_median_ms"] = {k: statistics.median(s[k] for s in clients) for k in clients[0]}
+        report["client_times_ms"] = clients
     return report
 
 
@@ -71,22 +76,43 @@ def main():
     rid = 0
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def call(name, /, *, raw=False, **args):
+    def call(name, /, *, raw=False, client_timing=None, rpc_method="tools/call", **args):
         nonlocal rid
         rid += 1
         data = json.dumps({
-            "jsonrpc": "2.0", "id": rid, "method": "tools/call",
-            "params": {"name": name, "arguments": args},
+            "jsonrpc": "2.0", "id": rid, "method": rpc_method,
+            "params": {"name": name, "arguments": args} if rpc_method == "tools/call" else {},
         }).encode()
         req = urllib.request.Request(url, data, headers={
             "Content-Type": "application/json", "Accept": "application/json",
         })
+        start = time.perf_counter()
         with opener.open(req, timeout=180) as response:
-            result = json.load(response)
+            headers = time.perf_counter()
+            body = response.read()
+        read = time.perf_counter()
+        result = json.loads(body)
+        parsed = time.perf_counter()
+        if client_timing is not None:
+            client_timing.update(headers=(headers - start) * 1000,
+                                 body=(read - headers) * 1000,
+                                 json=(parsed - read) * 1000)
         assert "error" not in result, result
         result = result["result"]
         assert not result.get("isError", False), (name, args, result)
         return result if raw else json.loads(result["content"][0]["text"])
+
+    def measure_ping():
+        samples = []
+        for i in range(opts.warmup + opts.repeats):
+            timing = {}
+            start = time.perf_counter()
+            assert call("ping", raw=True, client_timing=timing, rpc_method="ping") == {}
+            timing["total"] = (time.perf_counter() - start) * 1000
+            if i >= opts.warmup:
+                samples.append(timing)
+        return {"median_ms": {k: statistics.median(s[k] for s in samples) for k in samples[0]},
+                "samples_ms": samples}
 
     assert call("get_app_state")["assets_ready"]
     with tempfile.TemporaryDirectory(prefix="minions-render-bench-") as tmp:
@@ -104,11 +130,14 @@ def main():
              target=[0, depth / 2, 10])
         call("set_playback", marker=0)
         call("project_action", action="save")
-        results = [
-            measure(call, camera, renderer, opts.width, opts.height,
-                    opts.samples, opts.repeats, opts.warmup, opts.profile)
-            for renderer in ("quick", "standard", "realistic")
-        ]
+        results = []
+        for renderer in ('quick', 'standard', 'realistic'):
+            ping = measure_ping() if opts.profile else None
+            result = measure(call, camera, renderer, opts.width, opts.height,
+                             opts.samples, opts.repeats, opts.warmup, opts.profile)
+            if ping is not None:
+                result['ping'] = ping
+            results.append(result)
     print(json.dumps({
         "schema": 1,
         "timing": "render_camera_frame end-to-end latency; includes png and http",

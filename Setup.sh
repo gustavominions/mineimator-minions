@@ -316,13 +316,17 @@ build_ffmpeg() {
         macos_target="$macos_arch-apple-macos$macos_deployment_target"
         (
             cd "$x264_build_directory"
-            ../configure \
+            set -- \
                 --prefix="$x264_install_directory" \
                 --enable-static \
                 --disable-cli \
                 --host="$x264_host" \
                 --extra-cflags="-target $macos_target" \
                 --extra-ldflags="-target $macos_target"
+            if [ "$macos_arch" = arm64 ]; then
+                set -- "$@" --extra-asflags="-target $macos_target"
+            fi
+            ../configure "$@"
             make -j"$jobs"
             make -j1 install
         )

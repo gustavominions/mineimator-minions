@@ -10118,7 +10118,7 @@ namespace CppProject
 	void json_save_array_done();
 	void json_save_array_start(VarType name = null_);
 	void json_save_array_value(VarType value);
-	void json_save_done();
+	BoolType json_save_done();
 	void json_save_indent();
 	void json_save_object_done();
 	void json_save_object_start(VarType name = null_);
@@ -10479,9 +10479,9 @@ namespace CppProject
 	void project_reset_backup(ScopeAny self);
 	void project_reset_environment(ScopeAny self);
 	void project_reset_loaded(ScopeAny self);
-	void project_save(ScopeAny self, VarType fn = /*""*/ STR(0));
+	BoolType project_save(ScopeAny self, VarType fn = /*""*/ STR(0));
 	RealType project_save_as(ScopeAny self);
-	void project_save_done();
+	BoolType project_save_done();
 	void project_save_environment(ScopeAny self);
 	RealType project_save_markers(ScopeAny self);
 	void project_save_objects(ScopeAny self);

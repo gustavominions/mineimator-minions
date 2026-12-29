@@ -212,13 +212,17 @@ namespace CppProject
 		capacity = size;
 	}
 
-	void Buffer::Save(StringType filename)
+	BoolType Buffer::Save(StringType filename)
 	{
 		QSaveFile file(filename.QStr());
 		if (!file.open(QFile::WriteOnly) ||
 			file.write((const char*)data.Data(), data.Size()) != data.Size() ||
 			!file.commit())
+		{
 			WARNING("Could not save buffer to " + filename.QStr() + ": " + file.errorString());
+			return false;
+		}
+		return true;
 	}
 
 	IntType Buffer::GetDataSize(int type)

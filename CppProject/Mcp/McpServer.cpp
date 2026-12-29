@@ -16,12 +16,16 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QPixmap>
+#include <QSaveFile>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QScopedValueRollback>
 #include <QUuid>
 
 #include <cmath>
 #include <iostream>
 #include <string>
+#include <tuple>
 
 namespace CppProject
 {
@@ -1232,6 +1236,8 @@ namespace CppProject
 		o["world_axes"] = "+X right, +Y forward, +Z up";
 		o["project_name"] = global::_app->project_name.ToStr().QStr();
 		o["project_folder"] = global::_app->project_folder.QStr();
+		o["project_file"] = global::_app->project_file.ToStr().QStr();
+		o["project_changed"] = global::_app->project_changed != 0;
 		o["project_video_width"] = qint64(global::_app->project_video_width.ToInt());
 		o["project_video_height"] = qint64(global::_app->project_video_height.ToInt());
 		o["timeline_marker"] = global::_app->timeline_marker.ToReal();
@@ -2312,11 +2318,15 @@ namespace CppProject
 		if (act == "save")
 		{
 			QString path = args["path"].toString();
-			project_save(ScopeAny(global::_app->id), StringType(path));
+			if (path.isEmpty())
+				path = global::_app->project_file.ToStr().QStr();
+			if (path.isEmpty())
+				return MakeTextResult("No project file path. Provide path to save.", true);
+			BoolType saved = project_save(ScopeAny(global::_app->id), StringType(path));
 			QJsonObject out;
-			out["saved"] = true;
-			out["path"] = path.isEmpty() ? global::_app->project_folder.QStr() : path;
-			return MakeJsonResult(out);
+			out["saved"] = bool(saved);
+			out["path"] = path;
+			return MakeJsonResult(out, !saved);
 		}
 		if (act == "open")
 		{
@@ -2721,29 +2731,122 @@ namespace CppProject
 		height = std::clamp<IntType>(height, 64, 2160);
 
 		IntType renderer = e_renderer_REALISTIC;
-		if (args.contains("renderer") && args["renderer"].isString())
+		if (args.contains("renderer"))
 		{
 			QString r = args["renderer"].toString().toLower();
 			if (r == "standard") renderer = e_renderer_STANDARD;
 			else if (r == "quick" || r == "low") renderer = e_renderer_QUICK;
-			else renderer = e_renderer_REALISTIC;
+			else if (r != "realistic")
+				return MakeTextResult("Unknown renderer: " + r, true);
 		}
 
-		VarType prevMarker = global::_app->timeline_marker;
-		VarType prevSamples = global::_app->project_render_samples;
-		VarType prevCam = global::_app->timeline_camera;
+		auto* app = global::_app;
+		double frame = app->timeline_marker.ToReal();
+		if (args.contains("frame"))
+		{
+			if (!args["frame"].isDouble() || !std::isfinite(args["frame"].toDouble()) || args["frame"].toDouble() < 0)
+				return MakeTextResult("frame must be a nonnegative number.", true);
+			frame = args["frame"].toDouble();
+		}
+		IntType sampleOverride = 0;
+		if (args.contains("samples"))
+		{
+			double count = args["samples"].toDouble();
+			if (count < 1 || count > 256 || count != std::floor(count))
+				return MakeTextResult("samples must be an integer from 1 to 256.", true);
+			sampleOverride = IntType(count);
+		}
 
-		if (args.contains("frame") && args["frame"].isDouble())
-			global::_app->timeline_marker = RealType(args["frame"].toDouble());
-		if (args.contains("samples") && args["samples"].isDouble())
-			global::_app->project_render_samples = std::max(1.0, args["samples"].toDouble());
+		QTemporaryDir temp;
+		if (!temp.isValid())
+			return MakeTextResult("Could not create temporary render directory.", true);
+		QString tempPath = temp.filePath("frame.png");
+		QString savePath = args["save_path"].toString().trimmed();
 
-		global::_app->timeline_camera = cam->id;
-		app_update_animate(ScopeAny(global::_app->id));
+		auto settings = std::tie(
+			app->project_render_ssao,
+			app->project_render_ssao_blur_passes,
+			app->project_render_shadows,
+			app->project_render_shadows_blur_quality,
+			app->project_render_shadows_jittered,
+			app->project_render_shadows_sun_cascades,
+			app->project_render_shadows_sun_buffer_size,
+			app->project_render_shadows_spot_buffer_size,
+			app->project_render_shadows_point_buffer_size,
+			app->project_render_glow,
+			app->project_render_aa,
+			app->project_render_aa_mode,
+			app->project_render_aa_power,
+			app->project_render_dof_quality,
+			app->project_render_dof_realistic_blur,
+			app->project_render_motion_blur_quality,
+			app->project_render_samples,
+			app->project_render_shadows_transparent,
+			app->project_render_subsurface_samples,
+			app->project_render_indirect,
+			app->project_render_indirect_precision,
+			app->project_render_indirect_resolution,
+			app->project_render_indirect_bounces,
+			app->project_render_reflections,
+			app->project_render_reflections_precision,
+			app->project_render_reflections_resolution,
+			app->project_render_reflections_bounces,
+			global::renderer_current, global::render_lights, global::render_effects,
+			global::render_background, global::render_hidden, global::render_watermark,
+			global::render_active, global::render_use_samples);
+		auto previous = std::apply([](const auto&... value) { return std::make_tuple(value...); }, settings);
+		VarType prevMarker = app->timeline_marker;
+		VarType prevMarkerPrevious = app->timeline_marker_previous;
+		VarType prevCam = app->timeline_camera;
+		VarType savedEnv = null_;
+		VarType surf = null_;
+		bool renderStarted = false;
+		obj_render_preset_renderer* renderPreset = nullptr;
+		VarType prevPresetSamples;
+		if (renderer == e_renderer_REALISTIC)
+		{
+			obj_render_preset* preset = ObjTypeOpt(obj_render_preset,
+				DsMap(global::render_preset_map).Value(app->project_render_preset.Value(renderer)).ToInt());
+			if (preset && preset->has_realistic)
+				renderPreset = ObjTypeOpt(obj_render_preset_renderer, preset->renderer.Value(renderer).ToInt());
+		}
+
+		auto restore = qScopeGuard([&]() {
+			if (renderStarted)
+			{
+				render_free(ScopeAny(app->id));
+				if (surf != null_ && surface_exists(surf.ToInt()))
+					surface_free(surf.ToInt());
+				global::render_target = null_;
+			}
+			if (renderPreset && sampleOverride)
+				renderPreset->samples = prevPresetSamples;
+			settings = previous;
+			app->timeline_marker = prevMarker;
+			app_update_animate(ScopeAny(app->id), true, savedEnv);
+			app->timeline_marker_previous = prevMarkerPrevious;
+			app->timeline_camera = prevCam;
+			global::render_samples = -IntType(1);
+			global::render_samples_done = false;
+			render_world_changed();
+			view_changed();
+		});
+
+		if (renderPreset && sampleOverride)
+		{
+			prevPresetSamples = renderPreset->samples;
+			renderPreset->samples = sampleOverride;
+		}
+		if (sampleOverride)
+			app->project_render_samples = sampleOverride;
+
+		app->timeline_marker = frame;
+		savedEnv = app_update_animate(ScopeAny(app->id), true);
+		app->timeline_camera = cam->id;
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
 		global::renderer_current = renderer;
-		global::render_lights = (renderer != e_renderer_QUICK || global::_app->setting_quick_mode_shading > 0);
+		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
 		global::render_effects = true;
 		global::render_background = !removeBg;
 		global::render_hidden = false;
@@ -2752,50 +2855,40 @@ namespace CppProject
 		global::render_samples = -IntType(1);
 		global::render_samples_done = false;
 
-		VarType surf = null_;
-		IntType maxSteps = (renderer == e_renderer_REALISTIC) ? std::max<IntType>(1, global::_app->project_render_samples.ToInt()) : 1;
+		IntType maxSteps = 1;
+		renderStarted = true;
 		for (IntType s = 0; s < maxSteps; s++)
 		{
-			render_start(ScopeAny(global::_app->id), surf, cam->id, global::render_active, RealType(width), RealType(height));
+			render_start(ScopeAny(app->id), surf, cam->id, global::render_active, RealType(width), RealType(height));
+			if (renderer == e_renderer_REALISTIC)
+				maxSteps = std::clamp<IntType>(app->project_render_samples.ToInt(), 1, 256);
 			if (renderer == e_renderer_REALISTIC || renderer == e_renderer_STANDARD)
-				render_high(ScopeAny(global::_app->id));
+				render_high(ScopeAny(app->id));
 			else
-			{
-				render_low(ScopeAny(global::_app->id));
-				global::render_samples_done = true;
-			}
+				render_low(ScopeAny(app->id));
 			surf = render_done();
-			if (renderer == e_renderer_STANDARD || global::render_samples_done || global::render_samples >= maxSteps)
+			if (renderer != e_renderer_REALISTIC || global::render_samples_done)
 				break;
 		}
+		if (surf == null_ || !surface_exists(surf.ToInt()))
+			return MakeTextResult("Failed to render camera frame.", true);
+		surface_save_lib(surf, StringType(tempPath), removeBg);
 
-		global::render_active = null_;
-		global::render_samples = -IntType(1);
-
-		QString savePath = args["save_path"].toString().trimmed();
-		bool tempFile = savePath.isEmpty();
-		if (tempFile)
-			savePath = QDir::temp().filePath("mi_mcp_frame_" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png");
-		else
-			QDir().mkpath(QFileInfo(savePath).absolutePath());
-
-		surface_save_lib(surf, StringType(savePath), removeBg);
-		global::render_background = true;
-		render_free(ScopeAny(global::_app->id));
-		if (surf != null_)
-			surface_free(surf.ToInt());
-
-		global::_app->timeline_marker = prevMarker;
-		global::_app->project_render_samples = prevSamples;
-		global::_app->timeline_camera = prevCam;
-
-		QFile f(savePath);
+		QFile f(tempPath);
 		if (!f.open(QIODevice::ReadOnly))
-			return MakeTextResult("Failed to read rendered frame PNG: " + savePath, true);
+			return MakeTextResult("Failed to encode rendered frame PNG.", true);
 		QByteArray pngBytes = f.readAll();
-		f.close();
-		if (tempFile)
-			QFile::remove(savePath);
+		if (!pngBytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")) ||
+			!pngBytes.endsWith(QByteArray::fromHex("0000000049454e44ae426082")))
+			return MakeTextResult("Failed to encode rendered frame PNG.", true);
+		if (!savePath.isEmpty())
+		{
+			if (!QDir().mkpath(QFileInfo(savePath).absolutePath()))
+				return MakeTextResult("Failed to create render output directory.", true);
+			QSaveFile output(savePath);
+			if (!output.open(QIODevice::WriteOnly) || output.write(pngBytes) != pngBytes.size() || !output.commit())
+				return MakeTextResult("Failed to save rendered frame: " + savePath, true);
+		}
 
 		QJsonObject imgItem;
 		imgItem["type"] = "image";
@@ -2804,11 +2897,12 @@ namespace CppProject
 
 		QJsonObject meta;
 		meta["camera_save_id"] = cam->save_id.ToStr().QStr();
-		meta["frame"] = args.contains("frame") ? args["frame"].toDouble() : prevMarker.ToReal();
+		meta["frame"] = frame;
 		meta["width"] = qint64(width);
 		meta["height"] = qint64(height);
 		meta["bytes"] = pngBytes.size();
-		if (!tempFile)
+		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
+		if (!savePath.isEmpty())
 			meta["saved_path"] = savePath;
 
 		QJsonObject txtItem;

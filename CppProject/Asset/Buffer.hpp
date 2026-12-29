@@ -21,7 +21,7 @@ namespace CppProject
 		VarType ReadVar(int type, IntType& pos);
 
 		// Saves the buffer contents to a filename.
-		void Save(StringType filename);
+		BoolType Save(StringType filename);
 		void Resize(IntType size, BoolType clear = true);
 		BoolType EnsureWritable(IntType end);
 

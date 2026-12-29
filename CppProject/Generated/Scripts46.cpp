@@ -974,11 +974,12 @@ namespace CppProject
 		global::json_add_comma = true;
 	}
 	
-	void json_save_done()
+	BoolType json_save_done()
 	{
 		buffer_resize(global::buffer_current, buffer_tell(global::buffer_current));
-		buffer_save_lib(global::buffer_current, global::json_filename);
+		BoolType saved = buffer_save_lib(global::buffer_current, global::json_filename) > 0;
 		buffer_delete(global::buffer_current);
+		return saved;
 	}
 	
 	void json_save_indent()

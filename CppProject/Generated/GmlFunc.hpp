@@ -247,7 +247,7 @@ namespace CppProject
 	void buffer_poke(IntType, IntType, IntType, VarType);
 	VarType buffer_read(IntType, IntType);
 	void buffer_resize(IntType, IntType);
-	void buffer_save(IntType, StringType);
+	BoolType buffer_save(IntType, StringType);
 	void buffer_seek(IntType, IntType, IntType);
 	IntType buffer_tell(IntType);
 	IntType buffer_write(IntType, IntType, VarType);

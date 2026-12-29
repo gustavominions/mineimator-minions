@@ -142,7 +142,7 @@ namespace CppProject
 		sBool(loaded) = false;
 	}
 	
-	void project_save(ScopeAny self, VarType fn)
+	BoolType project_save(ScopeAny self, VarType fn)
 	{
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
@@ -158,14 +158,17 @@ namespace CppProject
 		project_save_environment(self);
 		project_save_objects(self);
 		project_save_markers(self);
-		project_save_done();
+		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
+		if (!saved)
+			return false;
 		log({ /*"Project saved"*/ STR(3515) });
 		if (!string_contains(filename_ext(fn), /*"backup"*/ STR(3516)))
 		{
 			sInt(project_changed) = false;
 			sBool(recent_add_wait) = true;
 		}
+		return true;
 	}
 	
 	RealType project_save_as(ScopeAny self)
@@ -197,10 +200,10 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	void project_save_done()
+	BoolType project_save_done()
 	{
 		json_save_object_done();
-		json_save_done();
+		return json_save_done();
 	}
 	
 	void project_save_environment(ScopeAny self)

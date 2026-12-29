@@ -145,10 +145,11 @@ namespace CppProject
 		}
 	}
 
-	void buffer_save(IntType id, StringType file)
+	BoolType buffer_save(IntType id, StringType file)
 	{
 		if (Buffer* buf = FindBuffer(id))
-			buf->Save(file);
+			return buf->Save(file);
+		return false;
 	}
 
 	void buffer_seek(IntType id, IntType base, IntType offset)

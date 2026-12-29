@@ -635,14 +635,9 @@ namespace CppProject
 	RealType buffer_save_lib(IntType buffer, VarType fn)
 	{
 		if (!global::file_copy_temp || string_contains(fn, file_directory_get()))
-		{
-			buffer_save(buffer, fn);
-			return IntType(0);
-		}
+			return buffer_save(buffer, fn);
 		file_delete_lib(temp_file);
-		buffer_save(buffer, temp_file);
-		file_copy_lib(temp_file, fn);
-		return 0.0;
+		return buffer_save(buffer, temp_file) && (file_copy_lib(temp_file, fn) > 0);
 	}
 	
 	void buffer_skip(RealType bytes)

@@ -148,14 +148,27 @@ namespace CppProject
 						}
 						if (!imported)
 							{ fail("nether world resource not found"); return; }
-						if (!imported->ready || !imported->loaded)
-							return;
-						const QString snapshot = QDir(QDir(root).filePath("project")).filePath(imported->filename.ToStr().QStr());
-						if (!QFileInfo(snapshot).isFile() || QFileInfo(snapshot).size() == 0)
+						const QString folder = StringType(global::_app->project_folder).QStr();
+						const QString snapshot = QDir(folder).filePath(imported->filename.ToStr().QStr());
+						const QFileInfo info(snapshot);
+						static QString previousStatus;
+						const QString status = QString("ready=%1 history_loaded=%2 file=%3 bytes=%4 stage=%5")
+							.arg(int(imported->ready)).arg(int(imported->loaded))
+							.arg(info.absoluteFilePath()).arg(info.size())
+							.arg(imported->load_stage.QStr());
+						if (status != previousStatus)
+						{
+							std::fprintf(stderr, "world lifecycle import: %s\n", qPrintable(status));
+							std::fflush(stderr);
+							previousStatus = status;
+						}
+						if (!info.absoluteFilePath().startsWith(QDir(root).absolutePath() + "/"))
+							{ fail("snapshot path is outside the disposable fixture"); return; }
+						if (!imported->ready || !info.isFile() || info.size() == 0)
 							return;
 						QByteArray snapshotData;
 						if (!Gzip::Decompress(snapshot, snapshotData))
-							return;
+							{ fail("could not decode committed world snapshot"); return; }
 						if (!snapshotData.contains("minecraft:netherrack"))
 							{ fail("nether world snapshot missing selected block"); return; }
 						begin("overworld");

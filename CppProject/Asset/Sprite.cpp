@@ -110,9 +110,9 @@ namespace CppProject
 		allSprites.append(this);
 		useTexturePage = (TexturePage::currentPageIndex > 1);
 		this->origin = origin;
-		size = surface->size;
-
-		frames.append(new Frame(surface->ToImage().copy(rect), false));
+		QImage image = surface->ToImage().copy(rect);
+		size = image.size();
+		frames.append(new Frame(image, false));
 	}
 
 	Sprite::~Sprite()
@@ -142,13 +142,15 @@ namespace CppProject
 		Frame* frame = frames[index];
 		if (frame->pageLoc) // Pixel from texture page
 		{
-			if (frame->pageLoc->page)
-				return frame->pageLoc->page->image.pixelColor(frame->pageLoc->rect.topLeft() + point);
+			const QRect& rect = frame->pageLoc->rect;
+			if (frame->pageLoc->page && QRect(QPoint(), rect.size()).contains(point))
+				return frame->pageLoc->page->image.pixelColor(rect.topLeft() + point);
 			else
 				return Qt::transparent;
 		}
-		else // Pixel from image
+		else if (frame->image.rect().contains(point))
 			return frame->image.pixelColor(point);
+		return Qt::transparent;
 	}
 
 	Sprite::Frame::Frame(QImage image, bool toPage) : image(image)

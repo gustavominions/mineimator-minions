@@ -851,7 +851,7 @@ namespace CppProject
 				std::fprintf(stderr, "queue ui prep: project=%s exists=%d canonical=%s dirty=%d window=%s popup=%lld place=%d status=%s start=%d add=%d\n",
 					qPrintable(global::_app->project_file.ToStr().QStr()), int(QFileInfo::exists(global::_app->project_file.ToStr().QStr())),
 					qPrintable(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()), int(bool(global::_app->project_changed)),
-					qPrintable(global::_app->window_state.QStr()), static_cast<long long>(global::_app->popup_current.ToInt()),
+					qPrintable(global::_app->window_state.QStr()), static_cast<long long>(global::_app->popup_current),
 					int(bool(global::_app->window_place)), qPrintable(status->text()), int(run->isEnabled()), int(add->isEnabled()));
 				for (const QString& path : {first, second})
 				{

@@ -191,7 +191,7 @@ jobs:
           }
           "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
 
-      - name: verify native durable queue UI diagnostic
+      - name: verify native durable queue UI diagnostics
         timeout-minutes: 20
         shell: pwsh
         run: |

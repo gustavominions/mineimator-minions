@@ -3363,6 +3363,8 @@ namespace CppProject
 			}
 			storage["total"] = storageJson(totalStorage);
 			meta["framebuffer_storage"] = storage;
+			meta["point_shadow_passes"] = qint64(passProfile.pointShadowPasses);
+			meta["point_multiview_passes"] = qint64(passProfile.pointMultiviewPasses);
 			if (renderer != e_renderer_QUICK)
 			{
 				QJsonObject passes;

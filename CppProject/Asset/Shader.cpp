@@ -70,6 +70,7 @@ namespace CppProject
 	QString Shader::glslVersion = "150 core"; // 3.2
 	BoolType Shader::gl40Supported = false;
 	BoolType Shader::gl43Supported = false;
+	BoolType Shader::glPointMultiviewSupported = false;
 	QOpenGLFunctions_4_3_Core* Shader::gl43Core = nullptr;
 
 	Shader::Shader(QString name, IntType subAssetId) : Asset(ID_Shader, subAssetId, name)
@@ -120,6 +121,25 @@ namespace CppProject
 						FATAL("Could not initialize OpenGL 4.3");
 
 					glslVersion = "430";
+				}
+			}
+
+			const QByteArray pointMode = qgetenv("MINEIMATOR_POINT_SHADOW_MULTIVIEW");
+			glPointMultiviewSupported = pointMode != "0" && gl43Supported;
+			if (ENABLE_OPENGL_43 && pointMode == "1" && !glPointMultiviewSupported)
+			{
+				QOpenGLShader pointProbe(QOpenGLShader::Geometry);
+				QString pointCode = "#version 430\nlayout(points) in; layout(points, max_vertices = 1) out;\n"
+					"void main() { gl_Position = gl_in[0].gl_Position; gl_ViewportIndex = 0; EmitVertex(); EndPrimitive(); }";
+				if (pointProbe.compileSourceCode(pointCode))
+				{
+					if (!gl43Core)
+					{
+						gl43Core = new QOpenGLFunctions_4_3_Core;
+						if (!gl43Core->initializeOpenGLFunctions())
+							deleteAndReset(gl43Core);
+					}
+					glPointMultiviewSupported = gl43Core != nullptr;
 				}
 			}
 

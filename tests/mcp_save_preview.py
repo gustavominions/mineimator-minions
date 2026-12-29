@@ -830,24 +830,33 @@ with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
     source = scene.read_bytes()
     document = json.loads(source)
     reference = next(t for t in document["timelines"] if t["id"] == environment)
-    assert sum("ENV_SKY_TIME" in values for values in reference["keyframes"].values()) == 2, reference
+    assert set(reference["keyframes"]) == {"0", "10"}, reference["keyframes"]
+    assert reference["keyframes"]["10"]["ENV_SKY_TIME"] == 120, reference["keyframes"]
+    def sky_samples():
+        samples = []
+        for frame in (0, 5, 10):
+            call("set_playback", marker=frame, playing=False)
+            samples.append(call("get_environment")["sky_time"])
+        call("set_playback", marker=5, playing=False)
+        return samples
+
+    before_samples = sky_samples()
+    assert before_samples[0] == 45 and before_samples[2] == 120, before_samples
     before = root / "before.png"
     preview(before, camera, renderer="quick", frame=5, remove_background=True)
     image = before.read_bytes()
-    before_sky = call("get_environment")["sky_time"]
 
     altered = copy.deepcopy(document)
     changed = next(t for t in altered["timelines"] if t["id"] == environment)
     for values in changed["keyframes"].values():
         if "ENV_SKY_TIME" in values:
             values["BG_SKY_TIME"] = values.pop("ENV_SKY_TIME")
-            values["FUTURE_VALUE_TEST"] = 17
-            values["123"] = 23
+        values["FUTURE_VALUE_TEST"] = 17
+        values["123"] = 23
     alias = project / "alias.miproject"
     alias.write_text(json.dumps(altered, ensure_ascii=False), encoding="utf-8")
     assert call("project_action", action="open", path=str(alias))["loaded"]
-    call("set_playback", marker=5, playing=False)
-    assert call("get_environment")["sky_time"] == before_sky
+    assert sky_samples() == before_samples
     after = root / "after.png"
     preview(after, camera, renderer="quick", frame=5, remove_background=True)
     assert after.read_bytes() == image, "legacy value alias changed the scene preview"
@@ -855,5 +864,6 @@ with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
     assert saved["saved"] and Path(saved["path"]) == alias
     canonical = next(t for t in json.loads(alias.read_bytes())["timelines"] if t["id"] == environment)
     assert canonical["keyframes"] == reference["keyframes"], (reference["keyframes"], canonical["keyframes"])
+    assert canonical.get("default_values", {}) == reference.get("default_values", {})
     assert scene.read_bytes() == source
     print("legacy value alias and unknown/numeric-string value names roundtrip verified")

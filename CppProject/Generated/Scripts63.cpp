@@ -899,6 +899,7 @@ namespace CppProject
 			app_place_stop(self);
 		project_reset_backup(self);
 		history_clear(self);
+		global::_app->animation_clip_catalog.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;

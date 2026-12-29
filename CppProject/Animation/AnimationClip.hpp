@@ -116,12 +116,5 @@ namespace CppProject
 		output = pose;
 		return true;
 	}
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-	struct AnimationLayerTrack
-	{
-		std::shared_ptr<const std::vector<AnimationClipInstance>> instances;
-		LayerPose composed{};
-		bool active = false;
-	};
-#endif
+
 }

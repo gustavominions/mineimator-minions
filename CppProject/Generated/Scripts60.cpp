@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -35,13 +36,22 @@ namespace CppProject
 		StringType ext;
 		IntType rootmap, buf;
 		BoolType legacy;
+		AnimationLayerDocument animationLayers;
+		bool hasLayers = false;
 		ext = filename_ext(fn);
 		if (ext == /*".miproject"*/ STR(1106) || string_contains(ext, /*".backup"*/ STR(54)))
 		{
 			log({ /*"Opening project"*/ STR(3029), fn });
-			rootmap = project_load_start(fn);
+			rootmap = project_load_start(fn, true);
 			if (rootmap == null_)
 				return false;
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat);
+			if (hasLayers && !LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers))
+			{
+				ds_map_destroy(rootmap);
+				error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
 			legacy = false;
 		}
 		else
@@ -90,6 +100,11 @@ namespace CppProject
 		}
 		
 		project_load_find_save_ids(self, true);
+		if (hasLayers && !InstallLoadedAnimationLayers(animationLayers))
+		{
+			error(/*"error/file_corrupted"*/ STR(3158));
+			return false;
+		}
 		project_load_update(self);
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });

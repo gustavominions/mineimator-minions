@@ -8,9 +8,7 @@
 
 #pragma once
 #include "GmlFunc.hpp"
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include "Animation/AnimationClip.hpp"
-#endif
+#include "Animation/AnimationLayerDocument.hpp"
 
 namespace CppProject
 {
@@ -2964,6 +2962,7 @@ namespace CppProject
 	
 	struct app: Object
 	{
+		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -5136,6 +5135,7 @@ namespace CppProject
 	
 	struct obj_history: Object
 	{
+		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -5590,6 +5590,7 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
 		VarType save_id;
@@ -7860,9 +7861,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
-#endif
 		VarType save_id;
 		VarType value;
 		ArrType value_inherit;
@@ -10472,7 +10471,7 @@ namespace CppProject
 	RealType project_load_render(ScopeAny self, VarType map);
 	RealType project_load_resource(VarType map);
 	void project_load_set_part_root(ScopeAny self, VarType part_root);
-	IntType project_load_start(VarType fn);
+	IntType project_load_start(VarType fn, BoolType allowlayers = false);
 	RealType project_load_template(VarType map);
 	RealType project_load_template_update_model(Scope<obj_template> self);
 	RealType project_load_timeline(VarType map);
@@ -10501,7 +10500,7 @@ namespace CppProject
 	void project_save_render_materials(ScopeAny self);
 	void project_save_render_specialeffects(ScopeAny self);
 	void project_save_resource(ScopeAny self);
-	void project_save_start(VarType fn, BoolType saveall);
+	void project_save_start(VarType fn, BoolType saveall, IntType format = project_format);
 	void project_save_template(ScopeAny self);
 	void project_save_timeline(ScopeAny self);
 	void project_save_values(StringType name, VarType arr, ArrType defarr);

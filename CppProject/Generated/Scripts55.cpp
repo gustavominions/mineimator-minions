@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include <QFileInfo>
 #include "AppHandler.hpp"
 #include "Asset/Sprite.hpp"
@@ -774,6 +775,11 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasLiveAnimationTracks())
+		{
+			error(StringType("Object export is unavailable while the project contains animation layers. Save the project instead."));
+			return IntType(0);
+		}
 		VarType fn = file_dialog_save_object(filename_get_valid(global::list_item_value != null_ ? VarType(idVar(global::list_item_value, display_name)) : VarType(idVar(global::tl_edit, display_name))));
 		if (fn == /*""*/ STR(0))
 			return IntType(0);

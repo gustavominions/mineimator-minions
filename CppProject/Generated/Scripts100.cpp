@@ -793,7 +793,6 @@ namespace CppProject
 		transformpos = point3D(sVar(value).Value(e_value_POS_X), sVar(value).Value(e_value_POS_Y), sVar(value).Value(e_value_POS_Z));
 		transformrot = vec3(sVar(value).Value(e_value_ROT_X), sVar(value).Value(e_value_ROT_Y), sVar(value).Value(e_value_ROT_Z));
 		transformsca = vec3(sVar(value).Value(e_value_SCA_X), sVar(value).Value(e_value_SCA_Y), sVar(value).Value(e_value_SCA_Z));
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 		if (const auto* layer_track = static_cast<obj_timeline*>(Obj(self->id))->animation_layer_track.get();
 			layer_track && layer_track->active)
 		{
@@ -802,7 +801,6 @@ namespace CppProject
 			transformrot = vec3(p[3], p[4], p[5]);
 			transformsca = vec3(p[6], p[7], p[8]);
 		}
-#endif
 		if (sBool(modifier_values_applied))
 		{
 			VarType scaletarget = sVar(value).Value(e_value_SCALE_TARGET);

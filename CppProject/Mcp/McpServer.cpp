@@ -6,6 +6,7 @@
 #include "Diagnostics.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -1347,6 +1348,43 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["include_keys"] = MakeProp("boolean", "Include clip keyframe poses");
+			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live root cube layers.", p));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Source cube save_id");
+			p["name"] = MakeProp("string", "Reusable clip name");
+			p["start_frame"] = MakeProp("integer", "First base keyframe to capture");
+			p["end_frame"] = MakeProp("integer", "Last base keyframe to capture");
+			tools.append(MakeToolDef("create_animation_layer_clip", "Capture linear base TRS keyframes as an immutable reusable clip in the project.", p, {"save_id", "name", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Unconstrained root cube save_id");
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["layer_id"] = MakeProp("string", "Existing layer id to update; omit to add");
+			p["start_frame"] = MakeProp("number", "Start frame in project time");
+			p["speed"] = MakeProp("number", "Positive playback speed");
+			p["weight"] = MakeProp("number", "Override blend weight from 0 to 1");
+			p["mask"] = MakeProp("integer", "TRS bitmask: position 7, rotation 56, scale 448, all 511");
+			p["enabled"] = MakeProp("boolean", "Enable layer");
+			p["order"] = MakeProp("integer", "Zero-based layer order; omit to preserve or append");
+			tools.append(MakeToolDef("set_animation_layer", "Add or update an ordered live linear TRS override layer without changing base keyframes.", p, {"save_id", "clip_id", "start_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Cube save_id");
+			p["layer_id"] = MakeProp("string", "Layer id");
+			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
+		}
+		{
+			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
+			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1646,34 +1684,7 @@ namespace CppProject
 						return MakeTextResult("Cannot modify the scene or start another render while an export is in progress.", true);
 			}
 		}
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (name == "test_animation_layer")
-		{
-			obj_timeline* tl = FindTimelineByArg(args);
-			if (!tl || tl->type != e_tl_type_CUBE || tl->parent != global::_app->id)
-				return MakeTextResult("test requires a root cube", true);
-			if (args["clear"].toBool())
-				tl->animation_layer_track.reset();
-			else
-			{
-				const auto clip = std::make_shared<const AnimationClip>(AnimationClip{30, {
-					{0, {11, 0, 0, 0, 0, 0, 1, 1, 1}},
-					{10, {21, 0, 0, 0, 0, 0, 1, 1, 1}}
-				}});
-				auto instances = std::make_shared<const std::vector<AnimationClipInstance>>(
-					std::vector<AnimationClipInstance>{{clip, 4, 1, 0.5, LayerPosition, true}});
-				tl->animation_layer_track = std::make_unique<AnimationLayerTrack>();
-				tl->animation_layer_track->instances = std::move(instances);
-			}
-			tl->update_matrix = true;
-			tl_update_length();
-			app_update_animate(ScopeAny(global::_app->id), false, null_, true);
-			QJsonObject result;
-			result["x"] = tl->world_pos.Value(X_).ToReal();
-			result["base_x"] = tl->value.Value(e_value_POS_X).ToReal();
-			return MakeJsonResult(result);
-		}
-#endif
+
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();
@@ -1692,6 +1703,8 @@ namespace CppProject
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
+		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -2790,6 +2803,199 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	QJsonObject McpServer::ToolAnimationLayers(const QString& name, const QJsonObject& args)
+	{
+		AnimationLayerDocument document;
+		if (!CollectAnimationLayerDocument(document))
+			return MakeTextResult("Animation layer project state is invalid.", true);
+		if (name == "list_animation_layers")
+		{
+			if (args.contains("include_keys") && !args["include_keys"].isBool())
+				return MakeTextResult("include_keys must be boolean.", true);
+			QJsonObject result = AnimationLayerJson::Encode(document);
+			if (!args["include_keys"].toBool())
+			{
+				QJsonArray clips;
+				for (const QJsonValue& value : result["clips"].toArray())
+				{
+					QJsonObject clip = value.toObject();
+					const QJsonArray keys = clip.take("keys").toArray();
+					clip["keyframes"] = keys.size();
+					clip["length"] = keys.last().toObject()["frame"];
+					clips.append(clip);
+				}
+				result["clips"] = clips;
+			}
+			QJsonArray tracks;
+			const auto blocked = AnimationLayerBlockedTargets();
+			for (const QJsonValue& value : result["tracks"].toArray())
+			{
+				QJsonObject track = value.toObject();
+				const auto* tl = FindAnimationLayerTarget(track["target"].toString());
+				track["supported"] = AnimationLayerTimelineSupported(tl) && !blocked.contains(tl->id);
+				tracks.append(track);
+			}
+			result["tracks"] = tracks;
+			return MakeJsonResult(result);
+		}
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing ||
+			global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the current editor operation first.", true);
+
+		auto validate = [&]()
+		{
+			if (document.clips.isEmpty())
+				return document.tracks.isEmpty();
+			QSet<QString> targets;
+			for (auto it = document.tracks.constBegin(); it != document.tracks.constEnd(); ++it)
+				targets.insert(it.key());
+			AnimationLayerDocument validated;
+			return AnimationLayerJson::Decode(AnimationLayerJson::Encode(document), targets,
+				global::_app->project_tempo.ToReal(), validated);
+		};
+		auto catalog = [&]() -> std::shared_ptr<const AnimationClipCatalog>
+		{
+			return document.clips.isEmpty() ? nullptr :
+				std::make_shared<const AnimationClipCatalog>(document.clips);
+		};
+
+		if (name == "create_animation_layer_clip")
+		{
+			obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+			const QString clipName = args["name"].toString().trimmed();
+			const double start = args["start_frame"].toDouble(-1), end = args["end_frame"].toDouble(-1);
+			if (!tl || tl->type != e_tl_type_CUBE || clipName.isEmpty() || clipName.size() > 256 ||
+				!args["start_frame"].isDouble() || !args["end_frame"].isDouble() ||
+				!ValidKeyframeFrame(start) || !ValidKeyframeFrame(end) || start > end)
+				return MakeTextResult("Choose a cube, clip name and valid keyframe range.", true);
+			AnimationClip clip;
+			clip.tempo = global::_app->project_tempo.ToReal();
+			const std::array<IntType, 9> channels{
+				e_value_POS_X, e_value_POS_Y, e_value_POS_Z, e_value_ROT_X, e_value_ROT_Y, e_value_ROT_Z,
+				e_value_SCA_X, e_value_SCA_Y, e_value_SCA_Z
+			};
+			if (List* list = FindList(tl->keyframe_list))
+				for (const auto& entry : list->vec)
+				{
+					const auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+					if (!key)
+						continue;
+					const double frame = key->position.ToReal();
+					if (frame < start || frame > end)
+						continue;
+					if (!ValidKeyframeFrame(frame) || clip.keys.size() >= 256 ||
+						key->value.Value(e_value_TRANSITION).ToStr().QStr() != "linear")
+						return MakeTextResult("Only up to 256 linear keyframes are supported.", true);
+					AnimationClipKey stored;
+					stored.frame = frame;
+					for (size_t i = 0; i < channels.size(); ++i)
+						stored.pose[i] = key->value.Value(channels[i]).ToReal();
+					clip.keys.push_back(stored);
+				}
+			if (clip.keys.empty())
+				return MakeTextResult("No keyframes in clip range.", true);
+			std::sort(clip.keys.begin(), clip.keys.end(),
+				[](const AnimationClipKey& a, const AnimationClipKey& b) { return a.frame < b.frame; });
+			const double first = clip.keys.front().frame;
+			for (auto& key : clip.keys)
+				key.frame -= first;
+			if (!ValidateAnimationClip(clip))
+				return MakeTextResult("Invalid clip poses or duration.", true);
+			const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			const int count = int(clip.keys.size());
+			const double length = clip.keys.back().frame;
+			document.clips.insert(id, {clipName, std::make_shared<const AnimationClip>(std::move(clip))});
+			if (!validate())
+				return MakeTextResult("Animation clip library limit reached.", true);
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return MakeJsonResult(QJsonObject{{"clip_id", id}, {"keyframes", count}, {"length", length}});
+		}
+
+		if (name == "delete_animation_layer_clip")
+		{
+			const QString id = args["clip_id"].toString();
+			if (!document.clips.contains(id))
+				return MakeTextResult("Animation clip not found.", true);
+			for (const auto& track : document.tracks)
+				for (const auto& layer : *track)
+					if (layer.clipId == id)
+						return MakeTextResult("Remove all layers using this clip first.", true);
+			document.clips.remove(id);
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return MakeJsonResult(QJsonObject{{"clip_id", id}, {"removed", true}});
+		}
+
+		obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+		if (!tl || tl->type != e_tl_type_CUBE || tl->lock)
+			return MakeTextResult("Choose an unlocked cube.", true);
+		const QString target = tl->save_id.ToStr().QStr();
+		const auto previous = document.tracks.value(target);
+		StoredAnimationTrack track = previous ? *previous : StoredAnimationTrack();
+		const QString suppliedId = args["layer_id"].toString();
+		int index = -1;
+		for (int i = 0; i < track.size(); ++i)
+			if (track[i].id == suppliedId)
+			{
+				index = i;
+				break;
+			}
+		if (args.contains("layer_id") && (!args["layer_id"].isString() || index < 0))
+			return MakeTextResult("Animation layer not found.", true);
+		if (name == "remove_animation_layer")
+		{
+			if (index < 0)
+				return MakeTextResult("Specify an existing layer_id.", true);
+			track.removeAt(index);
+			const auto next = track.isEmpty() ? nullptr : std::make_shared<const StoredAnimationTrack>(std::move(track));
+			CommitAnimationLayerHistory(target, catalog(), next);
+			return MakeJsonResult(QJsonObject{{"layer_id", suppliedId}, {"removed", true}});
+		}
+		if (name != "set_animation_layer")
+			return MakeTextResult("Unknown animation layer action.", true);
+		if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets().contains(tl->id))
+			return MakeTextResult("Live layers require an unconstrained root cube.", true);
+		const QString clipId = args["clip_id"].toString();
+		const auto clip = document.clips.constFind(clipId);
+		if (clip == document.clips.constEnd())
+			return MakeTextResult("Animation clip not found.", true);
+		StoredAnimationLayer layer;
+		if (index >= 0)
+			layer = track[index];
+		else
+			layer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		layer.clipId = clipId;
+		layer.sample.clip = clip.value().clip;
+		const auto readNumber = [&](const char* key, double& out)
+		{
+			return !args.contains(key) || AnimationLayerJson::Number(args[key], out);
+		};
+		double mask = layer.sample.mask, order = index < 0 ? track.size() : index;
+		if (!args["start_frame"].isDouble() || !readNumber("start_frame", layer.sample.start) ||
+			!readNumber("speed", layer.sample.speed) || !readNumber("weight", layer.sample.weight) ||
+			!readNumber("mask", mask) || mask < 0 || mask > LayerAll || std::floor(mask) != mask ||
+			!readNumber("order", order) || order < 0 || std::floor(order) != order ||
+			(args.contains("enabled") && !args["enabled"].isBool()))
+			return MakeTextResult("Invalid animation layer parameters.", true);
+		layer.sample.mask = uint16_t(mask);
+		if (args.contains("enabled"))
+			layer.sample.enabled = args["enabled"].toBool();
+		if (!ValidateAnimationClipInstance(layer.sample))
+			return MakeTextResult("Invalid animation layer values.", true);
+		if (index >= 0)
+			track.removeAt(index);
+		if (order > track.size())
+			return MakeTextResult("Invalid animation layer order.", true);
+		track.insert(int(order), layer);
+		const auto next = std::make_shared<const StoredAnimationTrack>(std::move(track));
+		document.tracks.insert(target, next);
+		if (!validate())
+			return MakeTextResult("Animation layer limit or duration exceeded.", true);
+		CommitAnimationLayerHistory(target, catalog(), next);
+		return MakeJsonResult(QJsonObject{{"layer_id", layer.id}, {"clip_id", clipId},
+			{"target", target}, {"order", int(order)}});
+	}
+
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
 		for (const QString& key : {QString("marker"), QString("tempo")})
@@ -2802,6 +3008,8 @@ namespace CppProject
 			(repeat != "off" && repeat != "repeat" && repeat != "seamless")))
 			return MakeTextResult("repeat must be off, repeat or seamless.", true);
 
+		if (args.contains("tempo") && !AnimationLayersFitTempo(std::max(1.0, args["tempo"].toDouble())))
+			return MakeTextResult("Project tempo would exceed the supported animation layer duration.", true);
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))

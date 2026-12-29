@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 
 namespace CppProject
 {
@@ -769,7 +770,7 @@ namespace CppProject
 		}
 	}
 	
-	IntType project_load_start(VarType fn)
+	IntType project_load_start(VarType fn, BoolType allowlayers)
 	{
 		IntType map = json_load({ fn });
 		if (!ds_map_valid(map))
@@ -786,7 +787,7 @@ namespace CppProject
 			return null_;
 		}
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
-		if (global::load_format > project_format)
+		if (global::load_format > project_format && !(allowlayers && global::load_format == IntType(AnimationLayerProjectFormat)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
 			error(/*"error/open_project_newer"*/ STR(3360));
@@ -802,6 +803,12 @@ namespace CppProject
 				return null_;
 			}
 		
+		if (global::load_format != IntType(AnimationLayerProjectFormat) && ds_map_exists(map, StringType("animation_layers")))
+		{
+			error(/*"error/file_corrupted"*/ STR(3158));
+			ds_map_destroy(map);
+			return null_;
+		}
 		log({ /*"load_format"*/ STR(1976), global::load_format });
 		return map;
 	}

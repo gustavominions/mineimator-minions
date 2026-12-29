@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
 {
@@ -201,11 +202,25 @@ namespace CppProject
 		sStr(project_folder) = dirname;
 		sVar(project_file) = sStr(project_folder) + /*"/"*/ STR(17) + filename_get_valid(sVar(project_name)) + /*".miproject"*/ STR(1106);
 		global::save_folder = sStr(project_folder);
+		BoolType resourcesSaved = true;
 		withAll (obj_resource, self->id)
-			if (self->id != global::mc_res)
+		{
+			if (!resourcesSaved || self->id == global::mc_res)
+				continue;
+			if (self->type == e_res_type_SCHEMATIC || self->type == e_res_type_FROM_WORLD)
+			{
+				StringType src = global::load_folder + /*"/"*/ STR(17) + self->filename;
+				StringType dst = global::save_folder + /*"/"*/ STR(17) + self->filename;
+				StringType srcCache = src + /*".meshcache"*/ STR(20);
+				StringType dstCache = dst + /*".meshcache"*/ STR(20);
+				resourcesSaved = CopySceneryFiles(src, dst, srcCache, dstCache,
+					[](const StringType& path) { return file_exists_lib(path) > 0; },
+					[](const StringType& from, const StringType& to) { return file_copy_lib(from, to) > 0; });
+			}
+			else
 				res_save(ScopeAny(self));
-		
-		if (!project_save(self))
+		}
+		if (!resourcesSaved || !project_save(self))
 		{
 			sVar(project_name) = oldName;
 			sVar(project_author) = oldAuthor;

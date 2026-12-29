@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 	enable_testing()
 endif()
 
-foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette preview_light preview_face_scan export_job region_mesh project_resource_copy render_pass_profile region_pause_state material_graph material_graph_checker)
+foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette preview_light preview_face_scan export_job region_mesh project_resource_copy render_pass_profile region_pause_state material_graph material_graph_checker animation_layer_mixer animation_clip)
 	add_executable(${TEST} ${TEST}.cpp)
 	target_compile_features(${TEST} PRIVATE cxx_std_17)
 	target_include_directories(${TEST} PRIVATE "../CppProject")
@@ -18,7 +18,7 @@ foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette 
 endforeach()
 
 if(TARGET Qt5::Core)
-	foreach(TEST keyframe_batch project_backup legacy_vertex_inputs material_graph_json)
+	foreach(TEST keyframe_batch project_backup legacy_vertex_inputs material_graph_json animation_layer_document)
 		add_executable(${TEST} ${TEST}.cpp)
 		target_compile_features(${TEST} PRIVATE cxx_std_17)
 		target_include_directories(${TEST} PRIVATE "../CppProject")

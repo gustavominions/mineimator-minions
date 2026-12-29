@@ -47,6 +47,37 @@ namespace CppProject::MaterialGraph
 		return true;
 	}
 
+	inline bool CompileDocumentGraph(Graph graph, NodeId mask, NodeId cells, Compiled& output, QString& error)
+	{
+		auto fail = [&](const QString& reason) {
+			error = reason;
+			return false;
+		};
+		Compiled candidate;
+		if (mask)
+		{
+			auto checker = CompileChecker({std::move(graph), mask, cells});
+			if (!checker)
+			{
+				if (checker.error == CheckerError::SpatialScalar)
+					return fail(QString("spatial %1 is not supported").arg(SocketNames[static_cast<std::size_t>(*checker.errorSocket)]));
+				if (checker.error == CheckerError::BranchError)
+					return fail(QString("node %1: %2").arg(checker.errorNode).arg(ErrorName(checker.graphError)));
+				return fail("invalid UV checker");
+			}
+			candidate.graph = std::move(checker.source.graph);
+			candidate.outputs = checker.outputs;
+			candidate.checker = CheckerTintBinding{mask, cells, checker.tint, checker.spatialTint};
+		}
+		else
+			candidate = Compile(std::move(graph));
+		if (!candidate)
+			return fail(QString("node %1: %2").arg(candidate.errorNode).arg(ErrorName(candidate.error)));
+		output = std::move(candidate);
+		error.clear();
+		return true;
+	}
+
 	inline bool ReadGraph(const QJsonValue& input, Compiled& output, QString& error)
 	{
 		auto fail = [&](const QString& reason) {
@@ -135,31 +166,9 @@ namespace CppProject::MaterialGraph
 				return fail("expected positive output node id");
 		}
 
-		Compiled candidate;
-		if (version == 2)
-		{
-			if (!mask)
-				return fail("version 2 requires one UV checker node");
-			auto checker = CompileChecker({std::move(graph), mask, cells});
-			if (!checker)
-			{
-				if (checker.error == CheckerError::SpatialScalar)
-					return fail(QString("spatial %1 is not supported").arg(SocketNames[static_cast<std::size_t>(*checker.errorSocket)]));
-				if (checker.error == CheckerError::BranchError)
-					return fail(QString("node %1: %2").arg(checker.errorNode).arg(ErrorName(checker.graphError)));
-				return fail("invalid UV checker");
-			}
-			candidate.graph = std::move(checker.source.graph);
-			candidate.outputs = checker.outputs;
-			candidate.checker = CheckerTintBinding{mask, cells, checker.tint, checker.spatialTint};
-		}
-		else
-			candidate = Compile(std::move(graph));
-		if (!candidate)
-			return fail(QString("node %1: %2").arg(candidate.errorNode).arg(ErrorName(candidate.error)));
-		output = std::move(candidate);
-		error.clear();
-		return true;
+		if (version == 2 && !mask)
+			return fail("version 2 requires one UV checker node");
+		return CompileDocumentGraph(std::move(graph), mask, cells, output, error);
 	}
 
 	inline QJsonObject GraphJson(const Compiled& compiled)

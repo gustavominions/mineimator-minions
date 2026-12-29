@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QTimer>
+#include <QVector>
 
 namespace CppProject
 {
@@ -26,6 +27,7 @@ namespace CppProject
 		void Stop();
 		bool IsRunning() const { return server != nullptr && server->isListening(); }
 		quint16 Port() const { return listenPort; }
+		void PumpRenderQueue();
 
 		// Standalone stdio <-> HTTP JSON-RPC bridge for CLI MCP clients (--mcp-stdio)
 		static int RunStdioBridge(quint16 port = DefaultPort);
@@ -63,8 +65,11 @@ namespace CppProject
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
+		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);
+		QJsonObject ToolApplyAnimationClip(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframes(const QJsonObject& args);
+		QJsonObject ToolAnimationLayers(const QString& name, const QJsonObject& args);
 		QJsonObject ToolSetPlayback(const QJsonObject& args);
 		QJsonObject ToolAddCameraEffect(const QJsonObject& args);
 		QJsonObject ToolListCameraEffects(const QJsonObject& args);
@@ -84,6 +89,7 @@ namespace CppProject
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);
+		QJsonObject ToolExportRig(const QJsonObject& args);
 		QJsonObject ToolExportWorldSchematic(const QJsonObject& args);
 		QJsonObject ToolBindResource(const QJsonObject& args);
 		QJsonObject ToolListResources();
@@ -91,6 +97,24 @@ namespace CppProject
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);
 		QJsonObject ToolRenderCameraFrame(const QJsonObject& args);
 		QJsonObject ToolExportVideo(const QJsonObject& args);
+		QJsonObject ToolRenderQueueAdd(const QJsonObject& args);
+		QJsonObject ToolRenderQueueControl(const QJsonObject& args);
+		QJsonObject RenderQueueStatus() const;
+		struct RenderQueueEntry
+		{
+			QString id, projectPath, outputPath, temporaryPath, error;
+			QByteArray projectDigest;
+			QJsonObject options;
+			enum class Phase { Pending, Running, Succeeded, Failed, Cancelled };
+			Phase phase = Phase::Pending;
+			qulonglong nativeId = 0, frames = 0, total = 0;
+			int attempts = 0;
+		};
+		QVector<RenderQueueEntry> renderQueue;
+		qulonglong renderQueueNextId = 0;
+		int renderQueueActive = -1;
+		bool renderQueueRunning = false;
+		QString renderQueuePauseReason;
 		QJsonObject ToolListEnums();
 
 		QTcpServer* server = nullptr;

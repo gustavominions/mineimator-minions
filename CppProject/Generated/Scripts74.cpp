@@ -9,9 +9,6 @@
 #include "Scripts.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/MaterialGraphScene.hpp"
-#include "Asset/Shader.hpp"
-#include "AppHandler.hpp"
-#include <cstdio>
 
 namespace CppProject
 {
@@ -807,34 +804,6 @@ namespace CppProject
 					const MaterialGraph::CheckerTintBinding* checker = graph && graph->compiled &&
 						graph->compiled->checker && graph->compiled->checker->spatial ? &*graph->compiled->checker : nullptr;
 					const auto uniform = checker ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
-					auto graphTrace = [&](const char* phase) {
-						if (!checker || !GFX->shader)
-							return;
-						Shader* shader = GFX->shader;
-						const IntType direct = shader->GetUniformIndex(StringType("uGraphCheckerCells"));
-						const IntType lowIndex = shader->GetUniformIndex(StringType("uGraphTintLow"));
-						const IntType highIndex = shader->GetUniformIndex(StringType("uGraphTintHigh"));
-						int location = -1, glCells = -999;
-						float low[3] = {}, high[3] = {};
-						if (IS_OPENGL && shader->program && direct >= 0)
-						{
-							location = int(shader->uniforms[direct].glLocation);
-							if (location >= 0)
-								GFX->glGetUniformiv(shader->program->programId(), location, &glCells);
-							if (lowIndex >= 0 && shader->uniforms[lowIndex].glLocation >= 0)
-								GFX->glGetUniformfv(shader->program->programId(), shader->uniforms[lowIndex].glLocation, low);
-							if (highIndex >= 0 && shader->uniforms[highIndex].glLocation >= 0)
-								GFX->glGetUniformfv(shader->program->programId(), shader->uniforms[highIndex].glLocation, high);
-						}
-						std::fprintf(stderr, "checker %s shader=%s mode=%lld registered=%lld direct=%lld low=%lld high=%lld loc=%d actual=%d expected=%u rgb=[%g %g %g]/[%g %g %g]\n",
-							phase, qPrintable(shader->name), static_cast<long long>(global::render_mode),
-							static_cast<long long>(is_undefined(uniform) ? IntType(-999) : uniform.ToInt()),
-							static_cast<long long>(direct), static_cast<long long>(lowIndex), static_cast<long long>(highIndex),
-							location, glCells, unsigned(checker->cells), double(low[0]), double(low[1]), double(low[2]),
-							double(high[0]), double(high[1]), double(high[2]));
-						std::fflush(stderr);
-					};
-					graphTrace("before");
 					if (checker && !is_undefined(uniform) && uniform > -IntType(1))
 					{
 						GFX->SubmitBatch();
@@ -844,10 +813,8 @@ namespace CppProject
 						const auto& high = checker->tint[1];
 						render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, low[0] / 255.0, low[1] / 255.0, low[2] / 255.0);
 						render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, high[0] / 255.0, high[1] / 255.0, high[2] / 255.0);
-						graphTrace("bound");
 						render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
 						GFX->SubmitBatch();
-						graphTrace("drawn");
 						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, IntType(0));
 						render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
 					}

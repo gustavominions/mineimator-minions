@@ -2808,14 +2808,31 @@ namespace CppProject
 	QJsonObject McpServer::ToolSetPlanarMirror(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
-		if (!tl)
-			return MakeTextResult("Timeline not found.", true);
-		if (args.contains("enabled")) tl->planar_mirror = BoolType(args["enabled"].toBool());
-		if (args.contains("mix")) tl->planar_mirror_mix = std::clamp(args["mix"].toDouble(), 0.0, 1.0);
-		if (args.contains("roughness")) tl->planar_mirror_roughness = std::clamp(args["roughness"].toDouble(), 0.0, 1.0);
-		if (args.contains("tint")) tl->planar_mirror_tint = ParseColorValue(args["tint"], tl->planar_mirror_tint.ToInt());
-		global::_app->project_changed = true;
-		render_world_changed();
+		if (!tl || tl->type != e_tl_type_SURFACE)
+			return MakeTextResult("Surface timeline not found.", true);
+		if (args.contains("enabled") && !args["enabled"].isBool())
+			return MakeTextResult("enabled must be a boolean.", true);
+
+		bool changed = false;
+		if (args.contains("enabled"))
+		{
+			BoolType enabled = args["enabled"].toBool();
+			if (BoolType(tl->planar_mirror) != enabled)
+			{
+				VarType hobj = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_planar_mirror, false);
+				history_save_var(ScopeAny(hobj.ToInt()), tl->id, tl->planar_mirror, enabled);
+				tl->planar_mirror = enabled;
+				changed = true;
+			}
+		}
+		if (args.contains("mix")) { tl->planar_mirror_mix = std::clamp(args["mix"].toDouble(), 0.0, 1.0); changed = true; }
+		if (args.contains("roughness")) { tl->planar_mirror_roughness = std::clamp(args["roughness"].toDouble(), 0.0, 1.0); changed = true; }
+		if (args.contains("tint")) { tl->planar_mirror_tint = ParseColorValue(args["tint"], tl->planar_mirror_tint.ToInt()); changed = true; }
+		if (changed)
+		{
+			global::_app->project_changed = true;
+			render_world_changed();
+		}
 		return ToolGetTimeline(args);
 	}
 
@@ -2951,6 +2968,7 @@ namespace CppProject
 						switch (resource->type.ToInt())
 						{
 							case e_res_type_SCHEMATIC:
+							case e_res_type_FROM_WORLD:
 								sourceExists = QFileInfo(src).isFile() || QFileInfo(src + ".meshcache").isFile();
 								destinationExists = QFileInfo(dst).isFile() || QFileInfo(dst + ".meshcache").isFile();
 								break;

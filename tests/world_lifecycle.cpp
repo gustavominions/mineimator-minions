@@ -104,6 +104,22 @@ namespace CppProject
 							airFirst.IsBlock() || airSecond.IsBlock() || airFirst.GetLight() != 3 || airSecond.GetLight() != 4)
 							{ fail("uniform material preview lookup lost local or neighboring light"); return; }
 						std::fprintf(stderr, "uniform stone and neighboring air light verified\n");
+						const IntType base = (64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ;
+						for (IntType slot : {2, 4})
+						{
+							Section* lava = region->loadedSections[base + slot];
+							Section* mixed = region->loadedSections[base + slot + 1];
+							if (!lava || !mixed || lava->preview.blockStyleIndices.Size() || mixed->preview.blockStyleIndices.Size() != SECTION_SIZE3)
+								{ fail("lava fixture preview sections missing or wrong palette"); return; }
+							const PreviewState lavaState = lava->GetPreviewState({0, 0, 0}, Region::FIRST);
+							const PreviewState mixedState = mixed->GetPreviewState({0, 0, 0}, Region::FIRST);
+							const PreviewState mixedStone = mixed->GetPreviewState({15, 15, 15}, Region::FIRST);
+							if (!lavaState.IsBlock() || lavaState.GetLight() != 15 || mixedState.value != lavaState.value ||
+								!mixedStone.IsBlock() || mixedStone.GetLight() != 0)
+								{ fail("lava preview emission differs between uniform and packed palettes"); return; }
+						}
+						std::fprintf(stderr, "uniform and packed lava preview emission verified\n");
+
 						select();
 						World::preview->exportFilename = output;
 						World::preview->exportBox = World::preview->selection;

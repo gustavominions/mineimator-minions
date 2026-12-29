@@ -39,17 +39,31 @@ def make_region(folder, block, varying=False):
         blocklight.append((1 + x // 4) | ((1 + (x + 1) // 4) << 4))
     locations = bytearray(4096)
     body = bytearray()
-    for x, material in enumerate([block, "minecraft:air"] if varying else [block]):
+    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 if varying else [block]
+    for x, material in enumerate(materials):
+        lava = x >= 2
+        unlit = 2 <= x <= 3
+        palette = [text("Name", material) + (compound("Properties", text("level", "0")) if lava else b"") + b"\0"]
+        packed = b""
+        if x in (3, 5):
+            palette.append(text("Name", "minecraft:stone") + b"\0")
+            words = [0] * 255 + [1 << 60]
+            packed = tag(12, "data", pack(">i", len(words)) + b"".join(pack(">q", word) for word in words))
+        light = b""
+        if lava and not unlit:
+            stored = bytes([255]) * 2048 if x == 4 else bytes([255]) * 2047 + bytes([15])
+            light = tag(7, "BlockLight", pack(">i", 2048) + stored)
+        elif not unlit:
+            light = (tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048))
+                     + tag(7, "BlockLight", pack(">i", 2048) + (bytes(blocklight) if varying else bytes(2048))))
         section = (tag(1, "Y", bytes([4]))
-                   + compound("block_states", sequence("palette", 10, [text("Name", material) + b"\0"]))
+                   + compound("block_states", sequence("palette", 10, palette), packed)
                    + compound("biomes", sequence("palette", 8, [string("minecraft:plains")]))
-                   + tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048))
-                   + tag(7, "BlockLight", pack(">i", 2048) + (bytes(blocklight) if varying else bytes(2048)))
-                   + b"\0")
+                   + light + b"\0")
         chunk = compound("", integer("DataVersion", 2975), integer("xPos", x),
                          integer("yPos", -4), integer("zPos", 0), text("Status", "full"),
                          long("LastUpdate", 0), long("InhabitedTime", 0),
-                         tag(1, "isLightOn", b"\x01"),
+                         tag(1, "isLightOn", b"\0" if unlit else b"\x01"),
                          sequence("sections", 10, [section]),
                          sequence("block_entities", 10, []),
                          sequence("block_ticks", 10, []),

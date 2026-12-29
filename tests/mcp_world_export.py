@@ -251,8 +251,90 @@ def exercise(world, generated, port, project):
         time.sleep(.25)
     else:
         raise AssertionError(("schematic did not become ready",resources))
-    assert call("project_action",action="save")["saved"]
+    saved_project = call("project_action",action="save")
+    assert saved_project["saved"], saved_project
     print("schematic fixture imported, instantiated and saved")
+
+    scene = Path(saved_project["path"])
+    document = json.loads(scene.read_text(encoding="utf-8"))
+    entries = [resource for resource in document["resources"]
+               if Path(resource["filename"]).name == schem.name]
+    assert len(entries) == 1, entries
+    entry = entries[0]
+    assert entry["type"] == "schematic", entry
+    snapshot = project / entry["filename"]
+    assert snapshot.is_file()
+    validate_schematic(snapshot)
+    snapshot_bytes = snapshot.read_bytes()
+    entry.update(type="from_world", world_name="Minions archive",
+                 world_regions_dir=str(world / "region"),
+                 world_box_start=[0,64,0], world_box_end=[32,80,16])
+    archived_scene = project / "archived-world.miproject"
+    archived_scene.write_text(json.dumps(document), encoding="utf-8")
+    assert call("project_action",action="open",path=str(archived_scene))["loaded"]
+
+    def wait_archived(expected_path):
+        deadline = time.monotonic()+60
+        while time.monotonic()<deadline:
+            state = call("get_app_state")
+            if state["assets_ready"] and not state["window_state"] and Path(state["project_file"]).resolve() == expected_path.resolve():
+                resources = call("list_resources")["resources"]
+                found = [resource for resource in resources if resource["filename"] == entry["filename"]]
+                if len(found) == 1 and found[0]["ready"]:
+                    return found[0]
+            time.sleep(.25)
+        raise AssertionError(("world snapshot did not become ready", expected_path))
+
+    original_resource = wait_archived(archived_scene)
+    assert snapshot.read_bytes() == snapshot_bytes
+    assert call("project_action",action="save")["saved"]
+    source_project_bytes = archived_scene.read_bytes()
+    archived_document = json.loads(source_project_bytes)
+    [archived_entry] = [resource for resource in archived_document["resources"]
+                        if resource["filename"] == entry["filename"]]
+    assert archived_entry["type"] == "from_world", archived_entry
+    assert snapshot.read_bytes() == snapshot_bytes
+    source_files = {p:p.read_bytes() for p in project.rglob("*") if p.is_file()}
+    # The local snapshot is usable even while the original world is unavailable.
+    region_dir = world / "region"
+    offline_dir = world / "offline-region"
+    region_dir.rename(offline_dir)
+    try:
+        destination = project.parent / "archived-copy"
+        destination.mkdir()
+        clone_project = destination / "copy.miproject"
+        # Prepare any unrelated resource files so only the archived snapshot is missing.
+        for resource in archived_document["resources"]:
+            if resource["filename"] == entry["filename"]:
+                continue
+            local = project / resource["filename"]
+            if local.is_file():
+                target = destination / resource["filename"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(local.read_bytes())
+        before_copy = call("get_app_state")
+        failure = call("project_action",action="save",path=str(clone_project),expect_error=True)
+        assert entry["filename"] in failure["content"][0]["text"], failure
+        assert not clone_project.exists()
+        assert call("get_app_state") == before_copy
+        assert all(path.read_bytes() == data for path,data in source_files.items())
+        clone_snapshot = destination / entry["filename"]
+        clone_snapshot.parent.mkdir(parents=True, exist_ok=True)
+        clone_snapshot.write_bytes(snapshot_bytes)
+        cache = Path(str(snapshot) + ".meshcache")
+        if cache.is_file():
+            Path(str(clone_snapshot) + ".meshcache").write_bytes(cache.read_bytes())
+        assert call("project_action",action="save",path=str(clone_project))["saved"]
+        assert clone_project.is_file() and clone_snapshot.read_bytes() == snapshot_bytes
+        assert call("get_app_state") == before_copy
+        assert all(path.read_bytes() == data for path,data in source_files.items())
+        assert call("project_action",action="open",path=str(clone_project))["loaded"]
+        assert wait_archived(clone_project)["type_id"] == original_resource["type_id"]
+        assert clone_snapshot.read_bytes() == snapshot_bytes
+        assert snapshot.read_bytes() == snapshot_bytes and archived_scene.read_bytes() == source_project_bytes
+    finally:
+        offline_dir.rename(region_dir)
+    print("world snapshot copy requires local data and reopens with original world offline")
 
     add_old_attachment_fixture(world)
     before=call("get_app_state")

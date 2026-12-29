@@ -4,20 +4,32 @@
 #include "Asset/Buffer.hpp"
 #include "Asset/Surface.hpp"
 
+#include <cstring>
+#include <limits>
+
 namespace CppProject
 {
 	void buffer_copy(IntType src, IntType srcOffset, IntType size, IntType dst, IntType dstOffset)
 	{
 		Buffer* srcBuf = FindBuffer(src);
 		Buffer* dstBuf = FindBuffer(dst);
-		if (!srcBuf || !dstBuf)
+		if (!srcBuf || !dstBuf || size <= 0 || srcOffset < 0 || dstOffset < 0 ||
+			srcOffset > srcBuf->data.Size() - size ||
+			dstOffset > std::numeric_limits<IntType>::max() - size)
 			return;
 
-		dstBuf->data.Copy(srcBuf->data, size, srcOffset, dstOffset);
+		IntType end = dstOffset + size;
+		if (!dstBuf->EnsureWritable(end))
+			return;
+
+		memmove(dstBuf->data.data + dstOffset, srcBuf->data.data + srcOffset, size);
 	}
 
 	IntType buffer_create(IntType size, IntType type, IntType align)
 	{
+		if (size < 0 || align <= 0)
+			return -1;
+
 		return (new Buffer(size, type == buffer_grow, align))->id;
 	}
 
@@ -37,9 +49,19 @@ namespace CppProject
 	{
 		if (Buffer* buf = FindBuffer(id))
 		{
+			IntType dataSize = buf->GetDataSize(type);
+			if (!dataSize || offset < 0 || size < dataSize ||
+				offset > std::numeric_limits<IntType>::max() - size)
+				return;
+
+			IntType end = offset + size;
 			IntType pos = offset;
-			while (pos < offset + size && buf->WriteVar(type, value, pos))
-				continue;
+			while (pos <= end - dataSize)
+			{
+				IntType padding = pos % buf->align ? buf->align - pos % buf->align : 0;
+				if (padding > end - pos - dataSize || !buf->WriteVar(type, value, pos))
+					break;
+			}
 		}
 	}
 
@@ -57,7 +79,20 @@ namespace CppProject
 		{
 			if (Surface* surf = FindSurface(surface))
 			{
-				buf->data.Alloc(surf->size.width() * surf->size.height() * 4, false);
+				if (!surf->frameBuffer || surf->size.isEmpty())
+				{
+					buf->Resize(0);
+					buf->pos = 0;
+					return;
+				}
+
+				IntType pixels = IntType(surf->size.width()) * surf->size.height();
+				if (pixels > std::numeric_limits<int>::max() / 4 || !GFX)
+					return;
+
+				GFX->SubmitBatch();
+				buf->Resize(pixels * 4, false);
+				buf->pos = std::min(buf->pos, buf->data.Size());
 				surf->frameBuffer->CopyColorData(buf->data.data);
 			}
 		}
@@ -85,7 +120,7 @@ namespace CppProject
 		return VarType();
 	}
 
-	void buffer_poke(IntType id, IntType offset, VarType type, IntType value)
+	void buffer_poke(IntType id, IntType offset, IntType type, VarType value)
 	{
 		if (Buffer* buf = FindBuffer(id))
 			buf->WriteVar(type, value, offset);
@@ -102,7 +137,12 @@ namespace CppProject
 	void buffer_resize(IntType id, IntType newSize)
 	{
 		if (Buffer* buf = FindBuffer(id))
-			buf->data.Alloc(newSize);
+		{
+			if (newSize < 0)
+				return;
+			buf->Resize(newSize);
+			buf->pos = std::min(buf->pos, newSize);
+		}
 	}
 
 	void buffer_save(IntType id, StringType file)
@@ -115,12 +155,19 @@ namespace CppProject
 	{
 		if (Buffer* buf = FindBuffer(id))
 		{
+			IntType start;
 			if (base == buffer_seek_start)
-				buf->pos = offset;
+				start = 0;
 			else if (base == buffer_seek_relative)
-				buf->pos += offset;
+				start = buf->pos;
 			else if (base == buffer_seek_end)
-				buf->pos = buf->data.Size() + offset;
+				start = buf->data.Size();
+			else
+				return;
+
+			if (offset < -start || offset > std::numeric_limits<IntType>::max() - start)
+				return;
+			buf->pos = start + offset;
 		}
 	}
 

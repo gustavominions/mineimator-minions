@@ -1,6 +1,8 @@
 #pragma once
 #include "Common.hpp"
 #include <QByteArray>
+#include <limits>
+#include <new>
 
 namespace CppProject
 {
@@ -12,6 +14,11 @@ namespace CppProject
 			if (initialSize)
 				Alloc(initialSize);
 		};
+
+		Heap(const Heap<T>& other)
+		{
+			Copy(other, other.size);
+		}
 
 		~Heap()
 		{
@@ -69,7 +76,8 @@ namespace CppProject
 			if (newSize > this->size)
 				Alloc(newSize);
 			
-			memcpy(data + dstOffset, heap.Data() + srcOffset, size * sizeof(T));
+			if (size > 0)
+				memmove(data + dstOffset, heap.Data() + srcOffset, size * sizeof(T));
 			
 			this->size = newSize;
 		}
@@ -80,20 +88,31 @@ namespace CppProject
 			if (newSize > this->size)
 				Alloc(newSize);
 			
-			memcpy(data + dstOffset, byteArray.constData() + srcOffset, size * sizeof(T));
+			if (size > 0)
+				memcpy(data + dstOffset, byteArray.constData() + srcOffset, size * sizeof(T));
 			
 			this->size = newSize;
 		}
 
 		inline void Alloc(IntType size, BoolType clear = true)
 		{
-			IntType sizeBytes = this->size * sizeof(T);
-			IntType newSizeBytes = size * sizeof(T);
-			
-			if (data)
-				data = (T*)realloc(data, newSizeBytes);
-			else
-				data = (T*)malloc(newSizeBytes);
+			if (size < 0 || size > std::numeric_limits<IntType>::max() / IntType(sizeof(T)) ||
+				uint64_t(size) > std::numeric_limits<size_t>::max() / sizeof(T))
+				throw std::bad_array_new_length();
+
+			if (!size)
+			{
+				FreeData();
+				return;
+			}
+
+			size_t sizeBytes = this->size * sizeof(T);
+			size_t newSizeBytes = size * sizeof(T);
+
+			T* allocated = (T*)realloc(data, newSizeBytes);
+			if (!allocated)
+				throw std::bad_alloc();
+			data = allocated;
 
 			if (size > this->size && clear)
 				memset(data + this->size, 0, newSizeBytes - sizeBytes);

@@ -2,11 +2,14 @@
 #include "Compress.hpp"
 
 #include <QDesktopServices>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QUrl>
 
 #define ZIP_STATIC
 #include <zip.h>
+#include <memory>
 
 namespace CppProject
 {
@@ -23,151 +26,235 @@ namespace CppProject
 		return 0.0;
 	}
 
+	static QString ZipEntryPath(const QDir& root, QString name)
+	{
+		name.replace('\\', '/');
+		if (name.isEmpty() || QDir::isAbsolutePath(name) || name.contains(':'))
+			return QString();
+
+		if (name.endsWith('/'))
+			name.chop(1);
+
+		QString path = root.absolutePath();
+		for (const QString& part : name.split('/'))
+		{
+			if (part.isEmpty() || part == "." || part == ".." || part.endsWith('.') || part.endsWith(' '))
+				return QString();
+
+			path = QDir(path).filePath(part);
+			if (QFileInfo(path).isSymLink())
+				return QString();
+		}
+
+		return path;
+	}
+
 	RealType lib_unzip(StringType src, StringType dst)
 	{
 		int err;
 		std::string srcStd = src.ToStdString();
-		struct zip* za = zip_open(srcStd.c_str(), 0, &err);
+		std::unique_ptr<zip_t, decltype(&zip_discard)> za(zip_open(srcStd.c_str(), ZIP_RDONLY, &err), zip_discard);
 		if (!za)
 		{
-			WARNING("Could not unzip " + src);
-			return -1;
+			WARNING("Could not open archive " + src);
+			return false;
 		}
 
-		IntType numEntries = zip_get_num_entries(za, 0);
-		IntType files = 0, numFiles = numEntries;
-		for (int i = 0; i < numEntries; i++)
+		if (dst.IsEmpty() || !QDir().mkpath(dst.QStr()))
+			return false;
+
+		QString rootPath = QFileInfo(dst.QStr()).canonicalFilePath();
+		if (rootPath.isEmpty())
+			return false;
+
+		QDir root(rootPath);
+		zip_int64_t numEntries = zip_get_num_entries(za.get(), 0);
+		if (numEntries < 0)
+			return false;
+
+		for (zip_int64_t i = 0; i < numEntries; i++)
 		{
 			struct zip_stat sb;
-			if (zip_stat_index(za, i, 0, &sb))
+			if (zip_stat_index(za.get(), i, 0, &sb) ||
+				!(sb.valid & ZIP_STAT_NAME) || !(sb.valid & ZIP_STAT_SIZE) ||
+				ZipEntryPath(root, QString::fromUtf8(sb.name)).isEmpty())
 			{
-				WARNING("Could not extract file " + StringType(sb.name));
-				continue;
+				WARNING("Invalid archive entry " + NumStr(i));
+				return false;
 			}
-
-			QString fileName = dst + sb.name;
-			QFileInfo info(fileName);
-			if (fileName.endsWith("/")) // Skip directories
-			{
-				numFiles--;
-				continue;
-			}
-
-			// Create path of directories to file if needed
-			if (!QDir(info.path()).exists())
-				if (!QDir().mkpath(info.path()))
-					WARNING("Could not create path " + info.path());
-
-			// Open destination file for writing
-			struct zip_file* zf = zip_fopen_index(za, i, 0);
-			QFile file(fileName);
-
-			AddPerms(file);
-			if (!zf || !file.open(QFile::WriteOnly))
-			{
-				WARNING("Could not extract file " + QString(sb.name) + ": " + file.errorString());
-				continue;
-			}
-
-			int sum = 0;
-			bool readErr = false;
-			while (sum != sb.size)
-			{
-				char buf[1024];
-				int readNum = zip_fread(zf, buf, sizeof(buf));
-				if (readNum < 0)
-				{
-					WARNING("Could not extract file " + StringType(sb.name));
-					readErr = true;
-					break;
-				}
-
-				if (file.write(buf, readNum) < 0)
-				{
-					WARNING("Could not extract file " + StringType(sb.name));
-					readErr = true;
-					break;
-				}
-
-				sum += readNum;
-			}
-
-			zip_fclose(zf);
-
-			if (!readErr)
-				files++;
 		}
 
-		if (zip_close(za) < 0)
-			return -1;
-		
-		DEBUG("Extracted " + NumStr(files) + "/" + NumStr(numFiles) + " files");
+		IntType files = 0;
+		for (zip_int64_t i = 0; i < numEntries; i++)
+		{
+			struct zip_stat sb;
+			if (zip_stat_index(za.get(), i, 0, &sb))
+				return false;
 
-		return files == numFiles;
+			QString name = QString::fromUtf8(sb.name);
+			QString fileName = ZipEntryPath(root, name);
+			if (fileName.isEmpty())
+				return false;
+
+			if (name.endsWith('/') || name.endsWith('\\'))
+			{
+				if (!QDir().mkpath(fileName))
+					return false;
+				continue;
+			}
+
+			if (!QDir().mkpath(QFileInfo(fileName).path()))
+				return false;
+
+			QSaveFile file(fileName);
+			if (!file.open(QIODevice::WriteOnly))
+			{
+				WARNING("Could not extract " + fileName + ": " + file.errorString());
+				return false;
+			}
+
+			zip_file_t* zf = zip_fopen_index(za.get(), i, 0);
+			if (!zf)
+				return false;
+
+			char buf[65536];
+			zip_uint64_t remaining = sb.size;
+			bool ok = true;
+			while (true)
+			{
+				zip_int64_t n = zip_fread(zf, buf, sizeof(buf));
+				if (n < 0 || zip_uint64_t(n) > remaining)
+				{
+					ok = false;
+					break;
+				}
+
+				if (!n)
+					break;
+
+				if (file.write(buf, n) != n)
+				{
+					ok = false;
+					break;
+				}
+
+				remaining -= n;
+			}
+
+			if (zip_fclose(zf))
+				ok = false;
+
+			if (!ok || remaining || !file.commit())
+			{
+				WARNING("Could not extract " + fileName);
+				return false;
+			}
+
+			files++;
+		}
+
+		DEBUG("Extracted " + NumStr(files) + " files");
+		return true;
 	}
 
 	RealType lib_gzunzip(StringType src, StringType dst)
 	{
-		Gzip::Decompress(src, dst);
-		return 0;
+		return Gzip::Decompress(src, dst);
+	}
+
+	static bool TransferFile(const QString& src, const QString& dst)
+	{
+		QFile input(src);
+		if (QFileInfo(dst).isSymLink() || !input.open(QIODevice::ReadOnly))
+			return false;
+
+		QSaveFile output(dst);
+		if (!output.open(QIODevice::WriteOnly))
+			return false;
+
+		char buffer[65536];
+		qint64 n;
+		while ((n = input.read(buffer, sizeof(buffer))) > 0)
+			if (output.write(buffer, n) != n)
+				return false;
+
+		return n == 0 && output.commit();
+	}
+
+	static bool SamePath(const QFileInfo& src, const QFileInfo& dst)
+	{
+		const QString source = src.canonicalFilePath();
+		const QString target = dst.canonicalFilePath();
+	#if OS_WINDOWS
+		return !source.isEmpty() && source.compare(target, Qt::CaseInsensitive) == 0;
+	#else
+		return !source.isEmpty() && source == target;
+	#endif
 	}
 
 	RealType lib_file_rename(StringType src, StringType dst)
 	{
-		QDir srcDir(src);
-		if (srcDir.exists()) // Directory rename
-		{
-			QDir dstDir(dst);
-			if (dstDir.exists() && !dstDir.removeRecursively())
-				WARNING("Could not remove directory " + dst);
-
-			BoolType ok = srcDir.rename(src, dst);
-			if (!ok)
-				WARNING("Could not rename directory " + src);
-
-			return ok;
-		}
-
-		// File rename
-		QFile srcFile(src);
-		if (!srcFile.exists())
+		QFileInfo source(src.QStr()), target(dst.QStr());
+		if (!source.exists() || target.isSymLink() || SamePath(source, target))
 			return false;
 
-		QFile dstFile(dst);
-		if (dstFile.exists())
+		if (source.isDir())
 		{
-			AddPerms(dstFile);
-			if (!dstFile.remove())
-				WARNING("Could not delete file " + dst.QStr() + ": " + dstFile.errorString());
+			if (!target.exists())
+				return QDir().rename(source.absoluteFilePath(), target.absoluteFilePath());
+
+			QString srcPath = source.canonicalFilePath();
+			QString dstPath = target.canonicalFilePath();
+		#if OS_WINDOWS
+			srcPath = srcPath.toLower();
+			dstPath = dstPath.toLower();
+		#endif
+			if (!target.isDir() || srcPath.startsWith(dstPath + "/") || dstPath.startsWith(srcPath + "/"))
+				return false;
+
+			QTemporaryDir backup(target.absolutePath() + "/.rename-XXXXXX");
+			QString oldPath = backup.filePath("original");
+			if (!backup.isValid() || !QDir().rename(target.absoluteFilePath(), oldPath))
+				return false;
+
+			if (QDir().rename(source.absoluteFilePath(), target.absoluteFilePath()))
+				return true;
+
+			if (!QDir().rename(oldPath, target.absoluteFilePath()))
+			{
+				backup.setAutoRemove(false);
+				WARNING("Could not restore " + target.absoluteFilePath() + " from " + oldPath);
+			}
+
+			return false;
 		}
 
-		AddPerms(srcFile);
-		BoolType ok = srcFile.rename(dst);
-		if (!ok)
-			WARNING("Could not rename file " + src.QStr() + ": " + srcFile.errorString());
-		
-		return ok;
+		QFile srcFile(src.QStr());
+		if (!target.exists())
+			return srcFile.rename(dst.QStr());
+
+		if (target.isDir() || !TransferFile(src.QStr(), dst.QStr()))
+			return false;
+
+		if (!srcFile.remove())
+		{
+			WARNING("Could not remove file " + src.QStr() + ": " + srcFile.errorString());
+			return false;
+		}
+
+		return true;
 	}
 
 	RealType lib_file_copy(StringType src, StringType dst)
 	{
-		QFile srcFile(src);
-		if (!srcFile.exists())
+		QFileInfo source(src.QStr()), target(dst.QStr());
+		if (SamePath(source, target) || !source.isFile())
 			return false;
 
-		QFile dstFile(dst);
-		if (dstFile.exists())
-		{
-			AddPerms(dstFile);
-			if (!dstFile.remove(dst))
-				WARNING("Could not delete file " + dst.QStr() + ": " + srcFile.errorString());
-		}
-
-		AddPerms(srcFile);
-		BoolType ok = srcFile.copy(dst);
+		BoolType ok = TransferFile(src.QStr(), dst.QStr());
 		if (!ok)
-			WARNING("Could not copy file " + src.QStr() + ": " + srcFile.errorString());
-		
+			WARNING("Could not copy file " + src.QStr() + " to " + dst.QStr());
+
 		return ok;
 	}
 
@@ -201,7 +288,16 @@ namespace CppProject
 
 	RealType lib_directory_delete(StringType dir)
 	{
-		BoolType ok = QDir(dir).removeRecursively();
+		if (dir.IsEmpty())
+			return false;
+
+		QDir target(dir.QStr());
+		QString canonical = target.canonicalPath();
+		if (target.isRoot() || QFileInfo(target.absolutePath()).isSymLink() ||
+			(!canonical.isEmpty() && (QDir(canonical).isRoot() || canonical == QDir::current().canonicalPath())))
+			return false;
+
+		BoolType ok = target.removeRecursively();
 		if (!ok)
 			WARNING("Could not delete directory " + dir);
 		

@@ -103,12 +103,15 @@ namespace CppProject
 	{
 		if (dir == /*""*/ STR(0))
 			dir = unzip_directory;
-		VarType ret = directory_delete_lib(dir);
-		directory_create_lib(dir);
+		if (directory_exists_lib(dir) && !directory_delete_lib(dir))
+			return false;
+		if (!directory_create_lib(dir))
+			return false;
 		log({ /*"Unzipping"*/ STR(5661), fn, dir });
-		VarType num = lib_unzip(fn, dir);
-		log({ string(num) + /*" files were extracted"*/ STR(5662) });
-		return num;
+		BoolType ok = lib_unzip(fn, dir);
+		if (!ok)
+			directory_delete_lib(dir);
+		return ok;
 	}
 	
 	StringType unzip_asset(VarType fn)

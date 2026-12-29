@@ -109,7 +109,6 @@ namespace CppProject
 		inline void Clear()
 		{
 			heap.FreeData();
-			heap = Heap<T>();
 			size = 0;
 		}
 

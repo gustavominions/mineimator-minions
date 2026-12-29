@@ -187,8 +187,8 @@ namespace CppProject
 
 		// Allocate VarType reference to x/y/z/w reals
 		// This is slow and Real() is preferred where possible
-		ref = new VarType[size];
-		for (IntType j = 0; j < size; j++)
+		ref = new VarType[4];
+		for (IntType j = 0; j < 4; j++)
 			ref[j].SetVar(VarType::CreateRef(*(&x + j)), false);
 
 		refThread = GetCurrentThreadData();

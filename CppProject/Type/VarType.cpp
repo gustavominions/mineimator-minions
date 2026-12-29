@@ -30,6 +30,9 @@ namespace CppProject
 
 	VarType& VarType::operator[](IntType index) // .. = var[i], var[i] = ..
 	{
+		if (index < 0)
+			FATAL("Variant []: Invalid index " + NumStr(index));
+
 		if (!IsContainer()) // Convert to array if needed
 			SetArr(ArrType());
 
@@ -37,7 +40,7 @@ namespace CppProject
 		{
 			case VECTOR_t:
 			{
-				if (index > 4) // Convert to array
+				if (index >= Vec().size) // Convert to array
 					return Arr()[index];
 				else
 					return Vec()[index];

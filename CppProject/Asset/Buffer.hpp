@@ -22,6 +22,8 @@ namespace CppProject
 
 		// Saves the buffer contents to a filename.
 		void Save(StringType filename);
+		void Resize(IntType size, BoolType clear = true);
+		BoolType EnsureWritable(IntType end);
 
 		// Returns the size of a data type stored in the buffer.
 		IntType GetDataSize(int type);
@@ -30,5 +32,6 @@ namespace CppProject
 		BoolType grow = false;
 		IntType align = 1;
 		Heap<uchar> data;
+		IntType capacity = 0;
 	};
 }

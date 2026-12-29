@@ -164,7 +164,7 @@ namespace CppProject
 
 		self->sch_blockdata_ints = outputStride == 4;
 		self->sch_blockdata_array = sourceSize;
-		buffer->data.Alloc(sourceSize + blockAmount * outputStride, false);
+		buffer->Resize(sourceSize + blockAmount * outputStride, false);
 
 		uchar* data = buffer->data.data;
 		IntType endPos = readPos + length * sourceStride;

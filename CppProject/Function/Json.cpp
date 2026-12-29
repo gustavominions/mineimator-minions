@@ -141,8 +141,8 @@ namespace CppProject
 		{
 			if (c == '\n' || c == '\t' || c == '"' || c == '\\')
 				newLen += 2;
-			else if (c.unicode() > 127)
-				newLen += 5;
+			else if (c.unicode() < 32 || c.unicode() > 127)
+				newLen += 6;
 			else
 				newLen++;
 		}
@@ -162,7 +162,7 @@ namespace CppProject
 				nstr += "\\\"";
 			else if (c == '\\')
 				nstr += "\\\\";
-			else if (c.unicode() > 127)
+			else if (c.unicode() < 32 || c.unicode() > 127)
 				nstr += "\\u" + QString("%1").arg(c.unicode(), 4, 16, QLatin1Char('0')).toLower();
 			else
 				nstr += c;

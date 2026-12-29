@@ -2,6 +2,8 @@
 
 #include "Asset/Buffer.hpp"
 
+#include <limits>
+
 namespace CppProject
 {
 	void buffer_write_string(StringType arg)
@@ -10,11 +12,23 @@ namespace CppProject
 		{
 			QString str = arg.QStr();
 			IntType len = str.length();
-			if (buf->pos + len > buf->data.Size()) // Allocate data
-				buf->data.Alloc(buf->data.Size() + len);
+			if (!len || buf->pos < 0 || buf->pos > std::numeric_limits<IntType>::max() - len)
+				return;
 
-			for (QChar c : str)
-				buf->data[buf->pos++] = (uchar)c.unicode();
+			IntType end = buf->pos + len;
+			if (end > buf->data.Size())
+			{
+				IntType size = buf->data.Size();
+				IntType required = size <= std::numeric_limits<IntType>::max() - len ?
+					std::max(end, size + len) : end;
+				if (!buf->EnsureWritable(required))
+					return;
+			}
+
+			uchar* dst = buf->data.data + buf->pos;
+			for (IntType i = 0; i < len; i++)
+				dst[i] = (uchar)str.at(i).unicode();
+			buf->pos = end;
 		}
 	}
 }

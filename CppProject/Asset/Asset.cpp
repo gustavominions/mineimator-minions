@@ -23,5 +23,7 @@ namespace CppProject
 	Asset::~Asset()
 	{
 		assets.Remove(id - ID_OFFSET);
+		if (subAssetId > 0 && subAssetIdAssetMap.value(subAssetId, nullptr) == this)
+			subAssetIdAssetMap.remove(subAssetId);
 	}
 }

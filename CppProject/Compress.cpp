@@ -277,14 +277,6 @@ namespace CppProject
 
 	BoolType Gzip::Decompress(const QString& src, const QString& dst)
 	{
-		QFile file(dst);
-		AddPerms(file);
-		if (!file.open(QFile::WriteOnly))
-		{
-			WARNING("Could not decompress file " + src + ": " + file.errorString());
-			return false;
-		}
-
 	#if OS_WINDOWS
 		gzFile gzIn = gzopen_w(src.toStdWString().c_str(), "rb8");
 	#else
@@ -293,6 +285,14 @@ namespace CppProject
 		if (!gzIn)
 		{
 			WARNING("gzopen failed");
+			return false;
+		}
+
+		QSaveFile file(dst);
+		if (!file.open(QFile::WriteOnly))
+		{
+			gzclose(gzIn);
+			WARNING("Could not decompress file " + src + ": " + file.errorString());
 			return false;
 		}
 
@@ -310,7 +310,7 @@ namespace CppProject
 				break;
 		}
 
-		return gzclose(gzIn) == Z_OK;
+		return gzclose(gzIn) == Z_OK && file.commit();
 	}
 
 	BoolType Gzip::Decompress(const char* src, IntType size, QByteArray& dst, BoolType gzip, IntType maxOutputSize)

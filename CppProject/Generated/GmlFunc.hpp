@@ -244,7 +244,7 @@ namespace CppProject
 	void buffer_get_surface(IntType, IntType, IntType);
 	IntType buffer_load(StringType);
 	VarType buffer_peek(IntType, IntType, IntType);
-	void buffer_poke(IntType, IntType, VarType, IntType);
+	void buffer_poke(IntType, IntType, IntType, VarType);
 	VarType buffer_read(IntType, IntType);
 	void buffer_resize(IntType, IntType);
 	void buffer_save(IntType, StringType);

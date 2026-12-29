@@ -1,5 +1,7 @@
 #include "ArrType.hpp"
 
+#include <limits>
+
 namespace CppProject
 {
 	ArrType::~ArrType()
@@ -16,29 +18,27 @@ namespace CppProject
 		if (!vec.Size() && !other.Size())
 			return *this;
 
-		for (IntType i = 0; i < vec.Size(); i++)
-			vec[i].FreeData();
-
-		vec.Clear();
-		vec.Alloc(other.Size());
-
+		ArrType copy;
+		copy.vec.Alloc(other.Size());
 		for (IntType i = 0; i < other.vec.Size(); i++)
-			vec.Append(other.vec.Value(i));
+			copy.vec.Append(other.vec.Value(i));
+
+		std::swap(vec.heap.data, copy.vec.heap.data);
+		std::swap(vec.heap.size, copy.vec.heap.size);
+		std::swap(vec.size, copy.vec.size);
 
 		return *this;
 	}
 
 	VarType& ArrType::operator[](IntType index) // .. = arr[i], arr[i] = ..
 	{
-	#if DEBUG_MODE
-		if (index < 0) // Invalid index
+		if (index < 0 || index == std::numeric_limits<IntType>::max())
 			FATAL("ArrType []: Invalid index " + NumStr(index));
-	#endif
 
 		IntType sz = Size();
 		if (index >= sz) // Resize vector and add reals
 		{
-			vec.Alloc(index);
+			vec.Alloc(index + 1);
 
 			for (IntType i = sz; i <= index; i++)
 				vec.Append(0.0);
@@ -119,9 +119,14 @@ namespace CppProject
 
 	void ArrType::Append(const ArrType& arr, IntType startIndex)
 	{
-		vec.Alloc(vec.Size() + arr.Size());
+		IntType count = arr.Size();
+		startIndex = std::max(IntType(0), startIndex);
+		if (startIndex >= count)
+			return;
 
-		for (IntType i = startIndex; i < arr.Size(); i++)
+		vec.Alloc(vec.Size() + count - startIndex);
+
+		for (IntType i = startIndex; i < count; i++)
 			vec.Append(arr.Value(i));
 	}
 

@@ -28,7 +28,7 @@ def call_raw(name, args=None, error=False):
     assert bool(result.get("isError")) == error, result
     return result
 
-def call(name, **args):
+def call(name, /, **args):
     return json.loads(call_raw(name, args)["content"][0]["text"])
 
 def grade():
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix="minions-project-grading-") as tmp:
     assert call("get_app_state") == clean
 
     for invalid in ({"exposure": 0.5, "tonemapper": "nonexistent"}, {"exposure": -1},
-                    {"gamma": 0}, {"gamma": "2"}, {"tonemapper": 1}, {"saturation": 1}):
+                    {"gamma": -1}, {"gamma": "2"}, {"tonemapper": 1}, {"saturation": 1}):
         call_raw("set_color_grading", invalid, error=True)
         assert grade() == baseline
         assert call("get_app_state") == clean

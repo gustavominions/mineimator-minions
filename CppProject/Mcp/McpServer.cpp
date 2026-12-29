@@ -1413,7 +1413,7 @@ namespace CppProject
 			QJsonObject p;
 			p["tonemapper"] = MakeProp("string", "Tone mapper name from get_color_grading");
 			p["exposure"] = MakeProp("number", "Scene exposure multiplier (nonnegative)");
-			p["gamma"] = MakeProp("number", "Positive gamma");
+			p["gamma"] = MakeProp("number", "Gamma (nonnegative; renderer floors effective gamma at 0.01)");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -3256,8 +3256,7 @@ namespace CppProject
 			else if (it.key() == "exposure" || it.key() == "gamma")
 			{
 				const double value = it.value().toDouble();
-				if (!it.value().isDouble() || !std::isfinite(value) || value < 0 || value > no_limit ||
-					(it.key() == "gamma" && value == 0))
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0 || value > no_limit)
 					return MakeTextResult("Invalid " + it.key() + ".", true);
 				if (it.key() == "exposure")
 					exposure = value;

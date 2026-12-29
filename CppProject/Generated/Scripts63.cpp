@@ -7,9 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
-#include <ctime>
 
 namespace CppProject
 {
@@ -374,6 +371,7 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
+						self->value.Arr().vec.Alloc(e_value_amount);
 						for (IntType v = IntType(0); v < e_value_amount; v++)
 							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
@@ -888,40 +886,15 @@ namespace CppProject
 		return name;
 	}
 	
-	void project_reset_scan_profile_start(bool enabled);
-	void project_reset_scan_profile_mark(const char* phase);
-	void project_reset_scan_profile_stop();
+	bool project_load_use_reset_skip_keyframes();
 
 	void project_reset(ScopeAny self)
 	{
-		const bool profile = qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1";
-		QElapsedTimer phaseTimer;
-		std::clock_t phaseCpu = 0;
-		if (profile)
-		{
-			phaseTimer.start();
-			phaseCpu = std::clock();
-		}
-		project_reset_scan_profile_start(profile);
-		auto markResetPhase = [&](const char* stage) {
-			if (!profile)
-				return;
-			const qint64 wallNs = phaseTimer.nsecsElapsed();
-			const std::clock_t cpuEnd = std::clock();
-			const qint64 cpuNs = phaseCpu == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-				? -1 : qint64(double(cpuEnd - phaseCpu) * 1000000000.0 / CLOCKS_PER_SEC);
-			qInfo() << "project reset phase" << stage << "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			project_reset_scan_profile_mark(stage);
-			phaseTimer.restart();
-			phaseCpu = std::clock();
-		};
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);
 		project_reset_backup(self);
-		markResetPhase("backup");
 		history_clear(self);
-		markResetPhase("history");
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;
@@ -932,7 +905,6 @@ namespace CppProject
 		global::render_samples = -IntType(1);
 		global::render_list_default_update = true;
 		render_world_changed();
-		markResetPhase("render");
 		static_cast<obj_preview*>(Obj(sInt(lib_preview)))->update = true;
 		static_cast<obj_preview*>(Obj(sInt(res_preview)))->update = true;
 		sVar(project_file) = /*""*/ STR(0);
@@ -975,19 +947,18 @@ namespace CppProject
 			}
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
-		markResetPhase("pre-destroy");
-		withAll (obj_template, self->id)
-			instance_destroy(ScopeAny(self));
-		markResetPhase("templates");
-		
-		withAll (obj_timeline, self->id)
-			if (!self->delete_ready)
-				tl_remove_clean(ScopeAny(self));
-		markResetPhase("timeline-clean");
-		
-		withAll (obj_timeline, self->id)
-			instance_destroy(ScopeAny(self));
-		markResetPhase("timeline-destroy");
+		{
+			ProjectResetKeyframeScope discardKeyframes(project_load_use_reset_skip_keyframes());
+			withAll (obj_template, self->id)
+				instance_destroy(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				if (!self->delete_ready)
+					tl_remove_clean(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				instance_destroy(ScopeAny(self));
+		}
 		
 		VarType key = ds_map_find_first(global::render_item_vbuffer_map);
 		while (!is_undefined(key))
@@ -997,7 +968,6 @@ namespace CppProject
 		}
 		
 		ds_map_clear(global::render_item_vbuffer_map);
-		markResetPhase("vbuffer-map");
 		auto* loading = ObjTypeOpt(obj_popup, sInt(popup_loading));
 		withAll (obj_resource, self->id)
 		{
@@ -1013,14 +983,11 @@ namespace CppProject
 			instance_destroy(ScopeAny(self));
 		}
 		
-		markResetPhase("resources");
 		withAll (obj_keyframe, self->id)
 			instance_destroy(ScopeAny(self));
-		markResetPhase("remaining-keyframes");
 		
 		withAll (obj_marker, self->id)
 			instance_destroy(ScopeAny(self));
-		markResetPhase("markers");
 		
 		withOne (Object, global::mc_res, self->id)
 		{
@@ -1029,7 +996,6 @@ namespace CppProject
 		}
 		
 		texture_page_reset();
-		markResetPhase("resource-pack-textures");
 		render_apply_settings(self, global::render_default_settings, e_renderer_STANDARD);
 		render_apply_settings(self, global::render_default_settings, e_renderer_REALISTIC);
 		render_apply_settings(self, global::render_default_settings, e_renderer_COMMON);
@@ -1037,7 +1003,6 @@ namespace CppProject
 		sArr(project_render_preset)[e_renderer_STANDARD] = render_preset_default;
 		sArr(project_render_preset)[e_renderer_REALISTIC] = render_preset_default;
 		project_reset_environment(self);
-		markResetPhase("environment");
 		project_update_counts();
 		static_cast<obj_scrollbar*>(Obj(idInt(sVar(timeline), hor_scroll)))->value = IntType(0);
 		static_cast<obj_scrollbar*>(Obj(idInt(sVar(timeline), ver_scroll)))->value = IntType(0);
@@ -1068,8 +1033,6 @@ namespace CppProject
 		for (IntType v = IntType(0); v < e_value_amount; v++)
 			sArr(value_default)[v] = tl_value_default(v);
 		log({ /*"Project resetted"*/ STR(3512) });
-		markResetPhase("finalize");
-		project_reset_scan_profile_stop();
 	}
 	
 }

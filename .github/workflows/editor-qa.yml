@@ -153,12 +153,14 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          export MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL="$smoke/project-load-mode.txt"
+          export MINEIMATOR_PROJECT_LOAD_PROFILE=1
+          printf '%s\n' 'adaptive setup' > "$MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export MINEIMATOR_PROJECT_LOAD_PROFILE=1
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
@@ -327,6 +329,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
+            grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -499,9 +504,9 @@ jobs:
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 
-      - name: report reset phase profile
+      - name: report project reset context benchmark
         if: always()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
-            if [ -f "$log" ]; then grep -E 'project reset phase|project reset scan' "$log" || true; fi
+            if [ -f "$log" ]; then grep -E 'native project reset open benchmark|project reset phase' "$log" || true; fi
           done

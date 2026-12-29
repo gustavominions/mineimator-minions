@@ -169,8 +169,17 @@ jobs:
           python3 tests/mcp_stdio.py "$app"
 
       - name: native graphical checks
+        id: native_graphical
         timeout-minutes: 15
         run: |
           set -euo pipefail
           system_profiler SPDisplaysDataType
           MINEIMATOR_TRACE_STARTUP=1 python3 tests/native_editor_smoke.py --disposable-editor "$RUNNER_TEMP/editor-install/Mine-imator" --gfx gl --health-timeout 10
+
+      - name: diagnose process-cold versus warm thumbnails
+        if: ${{ failure() && steps.native_graphical.outcome == 'failure' }}
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          cmake --install build-editor --prefix "$RUNNER_TEMP/thumbnail-diagnostic-install"
+          python3 tests/native_thumbnail_diagnostic.py --disposable-editor "$RUNNER_TEMP/thumbnail-diagnostic-install/Mine-imator"

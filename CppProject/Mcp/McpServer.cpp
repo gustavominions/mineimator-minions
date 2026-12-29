@@ -155,6 +155,18 @@ namespace CppProject
 			return prop;
 		}
 
+		void AddKeyframePageProps(QJsonObject& props)
+		{
+			QJsonObject offset = MakeProp("integer", "Skip keyframes in native timeline order (enables pagination)");
+			offset["minimum"] = 0;
+			offset["maximum"] = std::numeric_limits<int>::max();
+			props["keyframe_offset"] = offset;
+			QJsonObject limit = MakeProp("integer", "Maximum keyframes to return; pagination defaults to 128 when only offset is specified");
+			limit["minimum"] = 1;
+			limit["maximum"] = 256;
+			props["keyframe_limit"] = limit;
+		}
+
 		QJsonObject MakeToolDef(const QString& name, const QString& desc, const QJsonObject& props, const QStringList& required = {})
 		{
 			QJsonObject schema;
@@ -911,6 +923,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id (preferred)");
 			p["name"] = MakeProp("string", "Timeline display name");
+			AddKeyframePageProps(p);
 			tools.append(MakeToolDef("get_timeline", "Inspect a timeline's properties, transforms, and keyframes.", p));
 		}
 		{
@@ -922,7 +935,8 @@ namespace CppProject
 			p["save_ids"] = ids;
 			p["include_keyframes"] = MakeProp("boolean", "Include keyframes (default true)");
 			p["include_children"] = MakeProp("boolean", "Include descendant summaries (default false)");
-			tools.append(MakeToolDef("get_timelines", "Inspect up to 32 timelines in one read-only scene snapshot.", p, {"save_ids"}));
+			AddKeyframePageProps(p);
+			tools.append(MakeToolDef("get_timelines", "Inspect up to 32 timelines in one read-only scene snapshot; pagination applies independently per timeline.", p, {"save_ids"}));
 		}
 		{
 			QJsonObject p;
@@ -1566,7 +1580,31 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
-	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren)
+	struct KeyframePage
+	{
+		bool enabled = false;
+		int offset = 0;
+		int limit = 128;
+	};
+
+	static bool ReadKeyframePage(const QJsonObject& args, KeyframePage& page)
+	{
+		page.enabled = args.contains("keyframe_offset") || args.contains("keyframe_limit");
+		auto read = [&](const char* key, int minimum, int maximum, int& target) {
+			if (!args.contains(key))
+				return true;
+			const double value = args[key].toDouble(-1);
+			if (!args[key].isDouble() || !std::isfinite(value) || value != std::floor(value) ||
+				value < minimum || value > maximum)
+				return false;
+			target = int(value);
+			return true;
+		};
+		return read("keyframe_offset", 0, std::numeric_limits<int>::max(), page.offset) &&
+			read("keyframe_limit", 1, 256, page.limit);
+	}
+
+	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
 		o["animated"] = bool(tl->animated);
@@ -1575,12 +1613,15 @@ namespace CppProject
 		if (includeKeyframes)
 		{
 			QJsonArray kfsArr;
+			qint64 count = 0;
 			if (List* kfs = FindList(tl->keyframe_list))
 			{
 				for (IntType i = 0; i < kfs->vec.size(); i++)
 				{
 					if (obj_keyframe* kf = ObjTypeOpt(obj_keyframe, kfs->vec[i].value.ToInt()))
 					{
+						if (page.enabled && (count++ < page.offset || kfsArr.size() >= page.limit))
+							continue;
 						QJsonObject ko;
 						ko["id"] = qint64(kf->id);
 						ko["frame"] = kf->position.ToReal();
@@ -1591,6 +1632,13 @@ namespace CppProject
 				}
 			}
 			o["keyframes"] = kfsArr;
+			if (page.enabled)
+			{
+				const qint64 next = qint64(page.offset) + kfsArr.size();
+				QJsonObject info{{"offset", page.offset}, {"limit", page.limit}, {"total", count}};
+				info["next_offset"] = next < count ? QJsonValue(next) : QJsonValue(QJsonValue::Null);
+				o["keyframe_page"] = info;
+			}
 		}
 
 		if (tl->planar_mirror)
@@ -1632,7 +1680,10 @@ namespace CppProject
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
-		return MakeJsonResult(SerializeTimelineDetails(tl, true, true));
+		KeyframePage page;
+		if (!ReadKeyframePage(args, page))
+			return MakeTextResult("Invalid keyframe pagination: offset must be a nonnegative integer, limit must be 1 to 256.", true);
+		return MakeJsonResult(SerializeTimelineDetails(tl, true, true, page));
 	}
 
 	QJsonObject McpServer::ToolGetTimelines(const QJsonObject& args)
@@ -1646,6 +1697,11 @@ namespace CppProject
 
 		const bool includeKeyframes = args["include_keyframes"].toBool(true);
 		const bool includeChildren = args["include_children"].toBool(false);
+		KeyframePage page;
+		if (!ReadKeyframePage(args, page))
+			return MakeTextResult("Invalid keyframe pagination: offset must be a nonnegative integer, limit must be 1 to 256.", true);
+		if (page.enabled && !includeKeyframes)
+			return MakeTextResult("Keyframe pagination requires include_keyframes=true.", true);
 		QStringList seen;
 		QJsonArray timelines;
 		for (const QJsonValue& id : ids)
@@ -1657,7 +1713,7 @@ namespace CppProject
 			obj_timeline* tl = FindTimelineByArg(QJsonObject{{"save_id", sid}});
 			if (!tl)
 				return MakeTextResult("Timeline not found: " + sid, true);
-			timelines.append(SerializeTimelineDetails(tl, includeKeyframes, includeChildren));
+			timelines.append(SerializeTimelineDetails(tl, includeKeyframes, includeChildren, page));
 		}
 		return MakeJsonResult(QJsonObject{{"count", timelines.size()}, {"timelines", timelines}});
 	}

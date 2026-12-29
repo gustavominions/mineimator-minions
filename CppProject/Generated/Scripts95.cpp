@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -944,6 +945,7 @@ namespace CppProject
 			if (animationTrack || target->animation_layer_track)
 				SetAnimationTrack(target, animationTrack);
 		}
+		MaterialGraph::Copy(Obj(self->id), Obj(to));
 		idBool(to, keyframe_value_cache_valid) = false;
 		idVar(to, type) = sVar(type);
 		idInt(to, modifier_type) = sInt(modifier_type);

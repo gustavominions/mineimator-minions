@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -1115,6 +1116,9 @@ namespace CppProject
 				
 				if (appearanceupdate)
 				{
+					auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
+					if (timeline->materialGraph)
+						MaterialGraph::Apply(timeline);
 					if (lastalpha != sArr(value_inherit).ValueRef(e_value_ALPHA))
 						global::render_list_default_update = true;
 					sBool(colors_ext) = (sArr(value_inherit).ValueRef(e_value_ALPHA) < IntType(1) || sArr(value_inherit).ValueRef(e_value_RGB_ADD) - sArr(value_inherit).ValueRef(e_value_RGB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_ADD) - sArr(value_inherit).ValueRef(e_value_HSB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_MUL) < c_white || sArr(value_inherit).ValueRef(e_value_MIX_PERCENT) > IntType(0) || sBool(part_mixing_shapes));

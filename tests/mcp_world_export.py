@@ -52,24 +52,34 @@ def chunk(x, block, z=0):
                 nlist("sections", 10, [section]), nlist("block_entities", 10))
 
 def lz4_stream(data):
-    lz = C.CDLL("liblz4.so.1")
-    hashlib = C.CDLL("libxxhash.so.0")
-    lz.LZ4_compressBound.argtypes = [C.c_int]
-    lz.LZ4_compressBound.restype = C.c_int
-    lz.LZ4_compress_default.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
-    lz.LZ4_compress_default.restype = C.c_int
-    lz.LZ4_decompress_safe.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
-    lz.LZ4_decompress_safe.restype = C.c_int
-    hashlib.XXH32.argtypes = [C.c_void_p,C.c_size_t,C.c_uint32]
-    hashlib.XXH32.restype = C.c_uint32
-    dest = C.create_string_buffer(lz.LZ4_compressBound(len(data)))
-    count = lz.LZ4_compress_default(data, dest, len(data), len(dest))
-    assert 0 < count < len(data) <= 65536
-    payload = dest.raw[:count]
-    check = C.create_string_buffer(len(data))
-    assert lz.LZ4_decompress_safe(payload, check, count, len(data)) == len(data)
-    assert check.raw == data
-    checksum = hashlib.XXH32(data, len(data), 0x9747b28c) & 0xffffffF
+    try:
+        lz = C.CDLL("liblz4.so.1")
+        hashlib = C.CDLL("libxxhash.so.0")
+    except OSError:
+        import lz4.block
+        import xxhash
+        payload = lz4.block.compress(data, store_size=False)
+        count = len(payload)
+        assert 0 < count < len(data) <= 65536
+        assert lz4.block.decompress(payload, uncompressed_size=len(data)) == data
+        checksum = xxhash.xxh32(data, seed=0x9747b28c).intdigest() & 0xfffffff
+    else:
+        lz.LZ4_compressBound.argtypes = [C.c_int]
+        lz.LZ4_compressBound.restype = C.c_int
+        lz.LZ4_compress_default.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+        lz.LZ4_compress_default.restype = C.c_int
+        lz.LZ4_decompress_safe.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+        lz.LZ4_decompress_safe.restype = C.c_int
+        hashlib.XXH32.argtypes = [C.c_void_p,C.c_size_t,C.c_uint32]
+        hashlib.XXH32.restype = C.c_uint32
+        dest = C.create_string_buffer(lz.LZ4_compressBound(len(data)))
+        count = lz.LZ4_compress_default(data, dest, len(data), len(dest))
+        assert 0 < count < len(data) <= 65536
+        payload = dest.raw[:count]
+        check = C.create_string_buffer(len(data))
+        assert lz.LZ4_decompress_safe(payload, check, count, len(data)) == len(data)
+        assert check.raw == data
+        checksum = hashlib.XXH32(data, len(data), 0x9747b28c) & 0xfffffff
     header = lambda method, c, o, h: b"LZ4Block" + struct.pack("<BIII", method, c, o, h)
     return header(0x26, count,len(data), checksum) + payload + header(0x16,0,0,0)
 

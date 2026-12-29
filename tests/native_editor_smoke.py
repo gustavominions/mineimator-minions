@@ -70,6 +70,12 @@ def wait_ready(proc, opener, url, port, timeout=240, health_timeout=2):
 def sample_macos_editor(proc, root):
     if sys.platform != "darwin" or proc.poll() is not None:
         return
+    try:
+        stats = subprocess.run(["/bin/ps", "-p", str(proc.pid), "-o", "pid,state,%cpu,time"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5, text=True)
+        print(stats.stdout, flush=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"native editor process stats unavailable: {exc}", flush=True)
     path = root / "editor-sample.txt"
     try:
         subprocess.run(
@@ -105,6 +111,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        if sys.platform == "darwin":
+            env["MINEIMATOR_NATIVE_TRACE"] = "1"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -125,18 +133,21 @@ def main():
                 cwd=app.parent, env=env, stdout=output, stderr=subprocess.STDOUT,
             )
             try:
-                try:
-                    wait_ready(proc, opener, url, port, opts.startup_timeout, opts.health_timeout)
-                except TimeoutError:
-                    sample_macos_editor(proc, root)
-                    raise
+                wait_ready(proc, opener, url, port, opts.startup_timeout, opts.health_timeout)
+                print("native editor create project", flush=True)
                 create_project(opener, url, root / "scene")
                 for filename in ("mcp_scene.py", "mcp_save_preview.py"):
+                    start = time.monotonic()
+                    print(f"native editor {filename} begin", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
                         env=env, check=True, timeout=240,
                     )
+                    print(f"native editor {filename} passed in {time.monotonic() - start:.3f}s", flush=True)
                 assert proc.poll() is None, proc.returncode
+            except Exception:
+                sample_macos_editor(proc, root)
+                raise
             finally:
                 if proc.poll() is None:
                     proc.terminate()

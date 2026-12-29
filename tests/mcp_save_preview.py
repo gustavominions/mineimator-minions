@@ -1,6 +1,8 @@
 import argparse
 import base64
 import json
+import os
+import time
 from pathlib import Path
 import struct
 import tempfile
@@ -22,8 +24,15 @@ def call(name, /, *, error=False, raw=False, **args):
         "params": {"name": name, "arguments": args},
     }).encode()
     req = urllib.request.Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as response:
-        result = json.load(response)
+    start = time.monotonic()
+    if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+        print(f"rpc {rid} {name} begin", flush=True)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            result = json.load(response)
+    finally:
+        if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+            print(f"rpc {rid} {name} {time.monotonic() - start:.3f}s", flush=True)
     assert "error" not in result, result
     result = result["result"]
     assert result.get("isError", False) == error, (name, args, result)
@@ -41,8 +50,16 @@ def call_batch(*calls, raw=False):
                          "params": {"name": name, "arguments": args}})
     req = urllib.request.Request(url, json.dumps(requests).encode(),
                                  headers={"Content-Type": "application/json", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as response:
-        replies = json.load(response)
+    label = ",".join(name for name, _ in calls)
+    start = time.monotonic()
+    if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+        print(f"rpc batch {rid} {label} begin", flush=True)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            replies = json.load(response)
+    finally:
+        if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+            print(f"rpc batch {rid} {label} {time.monotonic() - start:.3f}s", flush=True)
     assert isinstance(replies, list) and len(replies) == len(requests), replies
     by_id = {reply["id"]: reply for reply in replies}
     results = []

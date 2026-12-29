@@ -7,34 +7,72 @@
 */
 
 #include "Scripts.hpp"
+#include <QHash>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QFile>
 #include <ctime>
-#include <QHash>
 
 namespace CppProject
 {
+	static thread_local const bool* projectLoadReserveBenchmarkAdaptive = nullptr;
+
+	bool project_load_use_keyframe_reserve()
+	{
+		return !projectLoadReserveBenchmarkAdaptive || *projectLoadReserveBenchmarkAdaptive;
+	}
+
+	namespace
+	{
+		class ProjectLoadReserveBenchmark
+		{
+			bool enabled = false;
+			bool adaptive = true;
+			QByteArray phase;
+			const bool* previous = nullptr;
+			QElapsedTimer timer;
+			std::clock_t cpuStart = 0;
+
+		public:
+			ProjectLoadReserveBenchmark()
+			{
+				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL");
+				if (path.isEmpty())
+					return;
+				QFile file(QString::fromUtf8(path));
+				if (!file.open(QIODevice::ReadOnly))
+					qFatal("project load benchmark control missing");
+				const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
+				const QByteArray mode = fields.value(0);
+				phase = fields.value(1, "setup");
+				if (fields.size() > 2 || (mode != "legacy" && mode != "adaptive"))
+					qFatal("project load benchmark control invalid");
+				adaptive = mode == "adaptive";
+				previous = projectLoadReserveBenchmarkAdaptive;
+				projectLoadReserveBenchmarkAdaptive = &adaptive;
+				enabled = true;
+				timer.start();
+				cpuStart = std::clock();
+			}
+
+			~ProjectLoadReserveBenchmark()
+			{
+				if (!enabled)
+					return;
+				const qint64 wallNs = timer.nsecsElapsed();
+				const std::clock_t cpuEnd = std::clock();
+				const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
+					? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
+				projectLoadReserveBenchmarkAdaptive = previous;
+				qInfo() << "native project keyframe reserve open benchmark" << (adaptive ? "adaptive" : "legacy") << phase
+					<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
+			}
+		};
+	}
+
 	BoolType project_load(ScopeAny self, VarType fn)
 	{
-		const bool profile = qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1";
-		QElapsedTimer phaseTimer;
-		std::clock_t phaseCpu = 0;
-		if (profile)
-		{
-			phaseTimer.start();
-			phaseCpu = std::clock();
-		}
-		auto markPhase = [&](const char* stage) {
-			if (!profile)
-				return;
-			const qint64 wallNs = phaseTimer.nsecsElapsed();
-			const std::clock_t cpuEnd = std::clock();
-			const qint64 cpuNs = phaseCpu == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-				? -1 : qint64(double(cpuEnd - phaseCpu) * 1000000000.0 / CLOCKS_PER_SEC);
-			qInfo() << "project load phase" << "main" << stage << "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			phaseTimer.restart();
-			phaseCpu = std::clock();
-		};
+		ProjectLoadReserveBenchmark benchmark;
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))
@@ -75,7 +113,6 @@ namespace CppProject
 			legacy = true;
 		}
 		
-		markPhase("parse");
 		project_reset(self);
 		project_reset_loaded(self);
 		sVar(project_file) = filename_new_ext(fn, /*".miproject"*/ STR(1106));
@@ -85,7 +122,6 @@ namespace CppProject
 		global::load_folder = filename_dir(fn);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
-		markPhase("reset");
 		if (!legacy)
 		{
 			VarType envmap = DsMap(rootmap).Value(/*"environment"*/ STR(336));
@@ -94,11 +130,8 @@ namespace CppProject
 			project_load_project(self, DsMap(rootmap).Value(/*"project"*/ STR(19)));
 			project_load_render(self, DsMap(rootmap).Value(/*"render"*/ STR(3031)));
 			project_load_environment(self, envmap);
-			markPhase("metadata");
 			project_load_objects(rootmap);
-			markPhase("objects");
 			project_load_markers(DsMap(rootmap).Value(/*"markers"*/ STR(3032)));
-			markPhase("markers");
 		}
 		else
 		{
@@ -114,13 +147,10 @@ namespace CppProject
 				project_load_legacy_beta(self, true);
 			
 			buffer_delete(global::buffer_current);
-			markPhase("legacy-objects");
 		}
 		
 		project_load_find_save_ids(self, true);
-		markPhase("resolve");
 		project_load_update(self);
-		markPhase("update");
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });
 		sVar(timeline_marker_previous) = -IntType(1);
@@ -137,7 +167,6 @@ namespace CppProject
 			}
 		}
 		sBool(recent_add_wait) = true;
-		markPhase("finalize");
 		return true;
 	}
 	

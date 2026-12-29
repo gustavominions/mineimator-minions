@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/d3d-release-integration'
     env:
-      MODE: ${{ inputs.mode || 'regenerate' }}
+      MODE: ${{ inputs.mode || 'release' }}
     steps:
       - uses: actions/checkout@v4
 

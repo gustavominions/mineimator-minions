@@ -13,6 +13,9 @@
 #include <QTimer>
 #include <QVector>
 
+class QDialog;
+class QWidget;
+
 namespace CppProject
 {
 	class McpServer
@@ -28,6 +31,7 @@ namespace CppProject
 		bool IsRunning() const { return server != nullptr && server->isListening(); }
 		quint16 Port() const { return listenPort; }
 		void PumpRenderQueue();
+		void ShowRenderQueue(QWidget* parent);
 
 		// Standalone stdio <-> HTTP JSON-RPC bridge for CLI MCP clients (--mcp-stdio)
 		static int RunStdioBridge(quint16 port = DefaultPort);
@@ -103,6 +107,7 @@ namespace CppProject
 		int renderQueueActive = -1;
 		bool renderQueueRunning = false;
 		QString renderQueuePauseReason;
+		QPointer<QDialog> renderQueueDialog;
 		QJsonObject ToolListEnums();
 
 		QTcpServer* server = nullptr;

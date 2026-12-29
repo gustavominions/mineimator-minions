@@ -30,6 +30,20 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QDialog>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QCheckBox>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QFileDialog>
 #include <QCryptographicHash>
 #include <QScopedValueRollback>
 #include <QUuid>
@@ -889,6 +903,8 @@ namespace CppProject
 
 	McpServer::~McpServer()
 	{
+		if (renderQueueDialog)
+			delete renderQueueDialog.data();
 		Stop();
 	}
 
@@ -3814,7 +3830,7 @@ namespace CppProject
 
 	void McpServer::PumpRenderQueue()
 	{
-		if (!IsRunning() || dispatching || !global::_app)
+		if ((!renderQueueRunning && renderQueueActive < 0) || dispatching || !global::_app)
 			return;
 		QScopedValueRollback<bool> guard(dispatching, true);
 		if (renderQueueActive >= 0)
@@ -3935,6 +3951,248 @@ namespace CppProject
 		entry.phase = RenderQueueEntry::Phase::Running;
 		lastExport.queueStarted = true;
 		renderQueueActive = index;
+	}
+
+
+	void action_show_render_queue(ScopeAny self)
+	{
+		if (App && App->mcpServer && App->mainWindow)
+		{
+			popup_close(ScopeAny(global::_app->id));
+			App->mcpServer->ShowRenderQueue(App->mainWindow);
+		}
+	}
+
+	void McpServer::ShowRenderQueue(QWidget* parent)
+	{
+		if (renderQueueDialog)
+		{
+			renderQueueDialog->raise();
+			renderQueueDialog->activateWindow();
+			return;
+		}
+		auto* dialog = new QDialog(parent);
+		renderQueueDialog = dialog;
+		dialog->setObjectName("renderQueueDialog");
+		dialog->setWindowTitle("Render queue");
+		dialog->setAttribute(Qt::WA_DeleteOnClose);
+		dialog->setWindowModality(Qt::NonModal);
+		dialog->resize(820, 520);
+		auto* layout = new QVBoxLayout(dialog);
+		auto* description = new QLabel("Session queue for the saved project. Closing this window does not stop rendering. Pause finishes the current job; retry starts it again.", dialog);
+		description->setWordWrap(true);
+		layout->addWidget(description);
+		auto* form = new QFormLayout;
+		layout->addLayout(form);
+		auto* cameras = new QComboBox(dialog);
+		cameras->setObjectName("queueCamera");
+		form->addRow("Camera", cameras);
+		auto* output = new QLineEdit(dialog);
+		output->setObjectName("queueOutput");
+		auto* browse = new QPushButton("Browse...", dialog);
+		auto* outputRow = new QHBoxLayout;
+		outputRow->addWidget(output);
+		outputRow->addWidget(browse);
+		form->addRow("New video file", outputRow);
+		auto* width = new QSpinBox(dialog);
+		auto* height = new QSpinBox(dialog);
+		auto* fps = new QSpinBox(dialog);
+		auto* bitrate = new QSpinBox(dialog);
+		width->setObjectName("queueWidth");
+		height->setObjectName("queueHeight");
+		fps->setObjectName("queueFps");
+		width->setRange(64, 3840);
+		height->setRange(64, 2160);
+		fps->setRange(1, 240);
+		bitrate->setRange(1, 100000000);
+		width->setValue(global::_app ? int(std::clamp(global::_app->project_video_width.ToInt(), IntType(64), IntType(3840))) : 1280);
+		height->setValue(global::_app ? int(std::clamp(global::_app->project_video_height.ToInt(), IntType(64), IntType(2160))) : 720);
+		fps->setValue(30);
+		bitrate->setValue(4000000);
+		auto* sizeRow = new QHBoxLayout;
+		sizeRow->addWidget(width);
+		sizeRow->addWidget(new QLabel("×", dialog));
+		sizeRow->addWidget(height);
+		sizeRow->addWidget(new QLabel("FPS", dialog));
+		sizeRow->addWidget(fps);
+		sizeRow->addWidget(new QLabel("Bitrate", dialog));
+		sizeRow->addWidget(bitrate);
+		form->addRow("Video", sizeRow);
+		auto* start = new QDoubleSpinBox(dialog);
+		auto* end = new QDoubleSpinBox(dialog);
+		start->setObjectName("queueStartFrame");
+		end->setObjectName("queueEndFrame");
+		start->setRange(0, 10000000);
+		end->setRange(0.01, 10000000);
+		start->setDecimals(2);
+		end->setDecimals(2);
+		end->setValue(global::_app ? std::max(1.0, global::_app->timeline_length.ToReal()) : 72.0);
+		auto* rangeRow = new QHBoxLayout;
+		rangeRow->addWidget(start);
+		rangeRow->addWidget(new QLabel("to", dialog));
+		rangeRow->addWidget(end);
+		form->addRow("Frame range", rangeRow);
+		auto* renderer = new QComboBox(dialog);
+		renderer->setObjectName("queueRenderer");
+		renderer->addItem("Realistic", "realistic");
+		renderer->addItem("Standard", "standard");
+		renderer->addItem("Quick", "quick");
+		auto* audio = new QCheckBox("Include audio", dialog);
+		auto* watermark = new QCheckBox("Watermark", dialog);
+		auto* settingRow = new QHBoxLayout;
+		settingRow->addWidget(renderer);
+		settingRow->addWidget(audio);
+		settingRow->addWidget(watermark);
+		settingRow->addStretch();
+		form->addRow("Renderer", settingRow);
+		auto* add = new QPushButton("Add job", dialog);
+		add->setObjectName("queueAdd");
+		layout->addWidget(add);
+		auto* table = new QTableWidget(0, 6, dialog);
+		table->setObjectName("queueJobs");
+		table->setHorizontalHeaderLabels({"Job", "Camera", "Output", "State", "Progress", "Attempts / error"});
+		table->setSelectionBehavior(QAbstractItemView::SelectRows);
+		table->setSelectionMode(QAbstractItemView::SingleSelection);
+		table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+		table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+		table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+		layout->addWidget(table, 1);
+		auto* controls = new QHBoxLayout;
+		layout->addLayout(controls);
+		auto* run = new QPushButton("Start / resume", dialog);
+		auto* pause = new QPushButton("Pause", dialog);
+		auto* cancel = new QPushButton("Cancel selected", dialog);
+		auto* retry = new QPushButton("Retry selected", dialog);
+		auto* clear = new QPushButton("Clear list", dialog);
+		run->setObjectName("queueRun");
+		pause->setObjectName("queuePause");
+		cancel->setObjectName("queueCancel");
+		retry->setObjectName("queueRetry");
+		clear->setObjectName("queueClear");
+		for (auto* button : {run, pause, cancel, retry, clear})
+			controls->addWidget(button);
+		auto* status = new QLabel(dialog);
+		status->setObjectName("queueStatus");
+		auto* message = new QLabel(dialog);
+		message->setObjectName("queueMessage");
+		message->setWordWrap(true);
+		layout->addWidget(status);
+		layout->addWidget(message);
+
+		auto selectedId = [table]() -> QString
+		{
+			const int row = table->currentRow();
+			return row >= 0 && table->item(row, 0) ? table->item(row, 0)->text() : QString();
+		};
+		auto refresh = [this, cameras, table, status, add, run, pause, cancel, retry, clear, selectedId]()
+		{
+			QVector<QPair<QString, QString>> entries;
+			if (global::_app && IsAssetsReady())
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (auto* camera = ObjTypeOpt(obj_timeline, id); camera && camera->type == e_tl_type_CAMERA && !camera->delete_ready)
+					{
+						const QString sid = camera->save_id.ToStr().QStr();
+						entries.append({camera->display_name.ToStr().QStr(), sid});
+					}
+			bool changed = cameras->count() != entries.size();
+			for (int i = 0; !changed && i < entries.size(); ++i)
+				changed = cameras->itemText(i) != entries[i].first || cameras->itemData(i).toString() != entries[i].second;
+			if (changed)
+			{
+				const QString selected = cameras->currentData().toString();
+				cameras->clear();
+				for (const auto& item : entries)
+					cameras->addItem(item.first, item.second);
+				const int selectedIndex = cameras->findData(selected);
+				if (selectedIndex >= 0)
+					cameras->setCurrentIndex(selectedIndex);
+			}
+			const QJsonObject current = RenderQueueStatus();
+			const QString state = current["state"].toString();
+			const QJsonArray jobs = current["jobs"].toArray();
+			const QString selected = selectedId();
+			QString selectedState;
+			int selectedRow = -1;
+			bool pending = false;
+			table->setRowCount(jobs.size());
+			for (int row = 0; row < jobs.size(); ++row)
+			{
+				const QJsonObject job = jobs[row].toObject();
+				const QString id = job["job_id"].toString();
+				const QString phase = job["state"].toString();
+				const QString camera = job["camera_save_id"].toString();
+				const int cameraIndex = cameras->findData(camera);
+				pending |= phase == "pending";
+				QString detail = QString::number(job["attempts"].toInt());
+				if (job.contains("error"))
+					detail += ": " + job["error"].toString();
+				const QStringList values{id, cameraIndex < 0 ? camera : cameras->itemText(cameraIndex),
+					job["output_path"].toString(), phase,
+					QString("%1 / %2").arg(job["frames_done"].toVariant().toLongLong()).arg(job["total_frames"].toVariant().toLongLong()), detail};
+				for (int col = 0; col < values.size(); ++col)
+				{
+					auto* item = table->item(row, col);
+					if (!item)
+						table->setItem(row, col, new QTableWidgetItem(values[col]));
+					else if (item->text() != values[col])
+						item->setText(values[col]);
+				}
+				if (selected == id || (selected.isEmpty() && row == 0))
+				{
+					selectedRow = row;
+					selectedState = phase;
+				}
+			}
+			if (selectedRow >= 0 && table->currentRow() != selectedRow)
+				table->selectRow(selectedRow);
+			const bool stopped = state != "running" && state != "pausing";
+			add->setEnabled(stopped && cameras->count() && !lastExport.Active());
+			run->setEnabled(state != "running" && (pending || state == "pausing"));
+			pause->setEnabled(state == "running");
+			cancel->setEnabled(selectedState == "pending" || selectedState == "running");
+			retry->setEnabled(stopped && (selectedState == "failed" || selectedState == "cancelled"));
+			clear->setEnabled(stopped && !jobs.isEmpty());
+			status->setText(state + (current.contains("pause_reason") ? ": " + current["pause_reason"].toString() : QString()));
+		};
+		auto showResult = [message](const QJsonObject& result)
+		{
+			const QJsonArray content = result["content"].toArray();
+			message->setText(result["isError"].toBool() && !content.isEmpty() ? content[0].toObject()["text"].toString() : QString());
+		};
+		QObject::connect(browse, &QPushButton::clicked, dialog, [dialog, output]()
+		{
+			QString path = QFileDialog::getSaveFileName(dialog, "New video file", output->text(),
+				"Video (*.mp4 *.mov *.wmv)", nullptr, QFileDialog::DontConfirmOverwrite);
+			if (!path.isEmpty())
+				output->setText(QFileInfo(path).suffix().isEmpty() ? path + ".mp4" : path);
+		});
+		QObject::connect(add, &QPushButton::clicked, dialog, [=]()
+		{
+			const QJsonObject job{{"output_path", output->text()}, {"camera_save_id", cameras->currentData().toString()},
+				{"width", width->value()}, {"height", height->value()}, {"fps", fps->value()}, {"bitrate", bitrate->value()},
+				{"start_frame", start->value()}, {"end_frame", end->value()}, {"renderer", renderer->currentData().toString()},
+				{"include_audio", audio->isChecked()}, {"watermark", watermark->isChecked()}};
+			const QJsonObject result = ToolRenderQueueAdd(QJsonObject{{"jobs", QJsonArray{job}}});
+			showResult(result);
+			if (!result["isError"].toBool())
+				output->clear();
+			refresh();
+		});
+		auto command = [this, selectedId, showResult, refresh](const QString& action)
+		{
+			showResult(ToolRenderQueueControl(QJsonObject{{"action", action}, {"job_id", selectedId()}}));
+			refresh();
+		};
+		QObject::connect(run, &QPushButton::clicked, dialog, [command]() { command("resume"); });
+		QObject::connect(pause, &QPushButton::clicked, dialog, [command]() { command("pause"); });
+		QObject::connect(cancel, &QPushButton::clicked, dialog, [command]() { command("cancel"); });
+		QObject::connect(retry, &QPushButton::clicked, dialog, [command]() { command("retry"); });
+		QObject::connect(clear, &QPushButton::clicked, dialog, [command]() { command("clear"); });
+		auto* timer = new QTimer(dialog);
+		QObject::connect(timer, &QTimer::timeout, dialog, refresh);
+		timer->start(200);
+		refresh();
+		dialog->show();
 	}
 
 	QJsonObject McpServer::ToolExportVideo(const QJsonObject& args)

@@ -591,10 +591,11 @@ namespace CppProject
 		if (!qApp)
 			return 0;
 
-		if (mcpEnabled)
+		if (mcpEnabled || !headless)
 		{
 			mcpServer = new McpServer();
-			mcpServer->Start(mcpPort);
+			if (mcpEnabled)
+				mcpServer->Start(mcpPort);
 		}
 
 		int result = qApp->exec();

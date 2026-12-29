@@ -159,7 +159,7 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1; fi
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 MINEIMATOR_WORLD_ATLAS_DETAILS=1; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
             test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
             export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
@@ -310,12 +310,23 @@ jobs:
           for filename in sys.argv[1:]:
               lines = [line for line in Path(filename).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
               assert len(lines) == 1, (filename, lines)
-              match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64})", lines[0])
+              match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
               assert match and 0 < int(match[2]) <= 4096, (filename, lines)
               rows.append(match.groups())
           assert [row[0] for row in rows] == ["0", "1"], rows
-          assert rows[0][1:] == rows[1][1:], rows
-          print("world preview atlas cache parity", rows[0][1], rows[0][2])
+          print("world preview atlas raw and semantic parity", rows[0], rows[1], flush=True)
+          if rows[0][3] != rows[1][3]:
+              for label, key_count in (("WORLD_ATLAS_BLOCK", 1), ("WORLD_ATLAS_BIOME", 1), ("WORLD_ATLAS_TINT", 2)):
+                  maps = []
+                  for filename in sys.argv[1:]:
+                      fields = [line.split() for line in Path(filename).read_text().splitlines() if line.startswith(label + " ")]
+                      entries = {tuple(parts[1:1+key_count]): tuple(parts[1+key_count:]) for parts in fields}
+                      assert len(entries) == len(fields), (label, "duplicate keys")
+                      maps.append(entries)
+                  diff = [key for key in sorted(set(maps[0]) | set(maps[1])) if maps[0].get(key) != maps[1].get(key)]
+                  print(label, "different entries", len(diff), [(key, maps[0].get(key), maps[1].get(key)) for key in diff[:20]], flush=True)
+          assert rows[0][3] == rows[1][3], ("semantic atlas mismatch", rows)
+          assert rows[0][1:3] == rows[1][1:3], ("raw atlas mismatch", rows)
           PY
             python3 - "$fixture/selection.schem" <<'PY'
           import gzip

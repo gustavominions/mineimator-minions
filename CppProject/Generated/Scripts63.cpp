@@ -55,8 +55,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	bool project_load_use_keyframe_copy();
-
 	RealType project_load_timeline(VarType map)
 	{
 		if (!ds_map_valid(map))
@@ -373,10 +371,9 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
-						const ArrType* defaults = project_load_use_keyframe_copy()
-							? &static_cast<obj_timeline*>(Obj(self.otherId))->value_default : nullptr;
-						if (defaults && defaults->Size() == e_value_amount)
-							self->value = *defaults;
+						const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+						if (defaults.Size() == e_value_amount)
+							self->value = defaults;
 						else
 						{
 							self->value.Arr().vec.Alloc(e_value_amount);

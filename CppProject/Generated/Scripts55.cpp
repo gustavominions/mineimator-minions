@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
+#include <QDebug>
 
 namespace CppProject
 {
@@ -379,6 +380,7 @@ namespace CppProject
 		surface_set_target(surf);
 	{
 		draw_clear_alpha(c_black, 0.0);
+		qInfo() << "minecraft map draw alpha" << fn.QStr() << draw_get_alpha();
 		IntType col;
 		for (IntType xx = IntType(0); xx < IntType(128); xx++)
 		{

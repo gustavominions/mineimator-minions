@@ -922,9 +922,28 @@ namespace CppProject
 			if (it != buffers.end()) it->trace.enqueued = McpTiming::Now();
 		}
 		if (failed)
-			socket->abort();
-		else
-			socket->disconnectFromHost();
+		{
+			if (socket) socket->abort();
+		}
+		else if (socket)
+		{
+			static const bool immediateFlush = qEnvironmentVariableIntValue("MINEIMATOR_MCP_FLUSH") == 1;
+			constexpr qint64 immediateLimit = 4 * 1024 * 1024;
+			const qint64 queued = socket->bytesToWrite();
+			const bool flush = immediateFlush && queued > 0 && queued <= immediateLimit;
+			if (McpTiming::Enabled())
+			{
+				it = buffers.find(socket.data());
+				if (it != buffers.end())
+				{
+					it->trace.queuedBytes = queued;
+					it->trace.immediateFlush = flush;
+				}
+			}
+			if (flush)
+				socket->flush();
+			if (socket) socket->disconnectFromHost();
+		}
 	}
 
 	void McpServer::HandleHttpRequest(QPointer<QTcpSocket> socket, const QByteArray& method, const QByteArray& path, const QByteArray& body)

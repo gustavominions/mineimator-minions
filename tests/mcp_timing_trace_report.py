@@ -77,6 +77,8 @@ def main():
             "post_enqueue_ms": (headers - t["enqueued_ns"]) / 1e6,
             "qt_first_write_ms": (t["first_written_ns"] - t["enqueued_ns"]) / 1e6 if t["first_written_ns"] else None,
             "qt_close_ms": (t["closed_ns"] - t["enqueued_ns"]) / 1e6,
+            "immediate_flush_count": t.get("immediate_flush", 0),
+            "queued_bytes": t.get("queued_bytes", 0),
             "ui_pre_accept_ms": overlap(ui, start, t["accepted_ns"]),
             "ui_pre_dispatch_ms": overlap(ui, start, t["dispatch_begin_ns"]),
             "ui_post_dispatch_ms": overlap(ui, t["dispatch_end_ns"], headers),

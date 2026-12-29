@@ -61,6 +61,7 @@ namespace CppProject::McpTiming
 		std::int64_t sendBegin = 0, enqueued = 0, firstWritten = 0, lastWritten = 0, closed = 0;
 		std::int64_t firstId = -1, lastId = -1, rpcCount = 0;
 		std::int64_t requestBytes = 0, responseBytes = 0, writtenBytes = 0, status = 0;
+		std::int64_t queuedBytes = 0, immediateFlush = 0;
 	};
 
 	inline void Emit(const Connection& trace)
@@ -87,6 +88,8 @@ namespace CppProject::McpTiming
 		number("response_bytes", trace.responseBytes);
 		number("written_bytes", trace.writtenBytes);
 		number("status", trace.status);
+		number("queued_bytes", trace.queuedBytes);
+		number("immediate_flush", trace.immediateFlush);
 
 		const auto oldest = nextEvent > uiEvents.size() ? nextEvent - uiEvents.size() : 0;
 		number("lost_ui_events", oldest > drainedEvent ? oldest - drainedEvent : 0);

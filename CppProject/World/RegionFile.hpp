@@ -3,6 +3,7 @@
 #include <cstdint>
 
 class QByteArray;
+class QString;
 
 namespace CppProject
 {
@@ -13,6 +14,7 @@ namespace CppProject
 		const char* data = nullptr;
 		int size = 0, slot = 0;
 		uint8_t compression = 0;
+		bool external = false;
 	};
 
 	inline RegionRecord::Status ReadRegionRecord(const char* data, size_t size, int slot, RegionRecord& record)
@@ -31,18 +33,22 @@ namespace CppProject
 
 		const uint8_t* chunk = reinterpret_cast<const uint8_t*>(data + size_t(offset));
 		uint32_t length = (uint32_t(chunk[0]) << 24) | (uint32_t(chunk[1]) << 16) | (uint32_t(chunk[2]) << 8) | chunk[3];
-		if (length <= 1 || length > size - offset - 4 || length > uint32_t(header[3]) * 4096 - 4)
+		if (!length || length > size - offset - 4 || length > uint32_t(header[3]) * 4096 - 4)
 			return RegionRecord::INVALID;
 
-		if (chunk[4] < 1 || chunk[4] > 3)
+		uint8_t compression = chunk[4] & 127;
+		bool external = (chunk[4] & 128) != 0;
+		if (compression < 1 || compression > 3 || external != (length == 1))
 			return RegionRecord::INVALID;
 
-		record.data = reinterpret_cast<const char*>(chunk + 5);
+		record.data = external ? nullptr : reinterpret_cast<const char*>(chunk + 5);
 		record.size = int(length - 1);
 		record.slot = slot;
-		record.compression = chunk[4];
+		record.compression = compression;
+		record.external = external;
 		return RegionRecord::VALID;
 	}
 
 	bool ReadRegionChunk(const RegionRecord& record, QByteArray& data);
+	bool ReadRegionChunk(const RegionRecord& record, QByteArray& data, const QString& regionFile, int64_t regionX, int64_t regionZ);
 }

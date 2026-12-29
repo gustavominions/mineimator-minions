@@ -204,8 +204,16 @@ namespace CppProject
 				continue;
 
 			QByteArray data;
-			if (!ReadRegionChunk(record, data))
+			if (!ReadRegionChunk(record, data, filename, regionPos.x / REGION_SIZE, regionPos.z / REGION_SIZE))
+			{
+				if (record.external)
+				{
+					error = "Could not read external entity chunk in " + filename;
+					return;
+				}
+
 				continue;
+			}
 
 			try
 			{

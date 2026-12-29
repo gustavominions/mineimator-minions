@@ -151,7 +151,7 @@ namespace CppProject
 		{
 			const RegionRecord& record = records.at(i);
 			QByteArray chunkData;
-			if (!ReadRegionChunk(record, chunkData))
+			if (!ReadRegionChunk(record, chunkData, filename, x, z))
 			{
 				WARNING("Error decompressing chunk");
 				chunkStatus[record.slot] = ChunkStatus::CHUNK_MESH_COPIED;

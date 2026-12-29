@@ -55,7 +55,7 @@ else()
 	endif()
 endif()
 
-project(Mine-imator LANGUAGES CXX)
+project(Mine-imator LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -374,7 +374,12 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 	"RELEASE_MODE=$<IF:$<CONFIG:Release>,1,0>"
 	"OPTIMIZED=$<IF:$<OR:$<CONFIG:RelWithDebInfo>,$<CONFIG:Release>>,1,0>"
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE OpenMP::OpenMP_CXX)
+add_library(minions_lz4 STATIC External/Sources/Lz4/lz4.c)
+target_include_directories(minions_lz4 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/External/Sources/Lz4")
+if(MSVC)
+	set_property(TARGET minions_lz4 PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endif()
+target_link_libraries(${PROJECT_NAME} PRIVATE OpenMP::OpenMP_CXX minions_lz4)
 
 if(WIN32)
 	message(STATUS "Windows platform (${WINDOWS_ARCH})")
@@ -536,6 +541,7 @@ install(DIRECTORY
 )
 install(DIRECTORY DESTINATION "Skins")
 install(DIRECTORY DESTINATION "Packs")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/External/Sources/Lz4/LICENSE" DESTINATION "Data/Libraries" RENAME "LICENSE.lz4")
 
 if(WIN32)
 	set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "Mine-imator Minions")

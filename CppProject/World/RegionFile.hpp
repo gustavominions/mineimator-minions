@@ -38,7 +38,7 @@ namespace CppProject
 
 		uint8_t compression = chunk[4] & 127;
 		bool external = (chunk[4] & 128) != 0;
-		if (compression < 1 || compression > 3 || external != (length == 1))
+		if (compression < 1 || compression > 4 || external != (length == 1))
 			return RegionRecord::INVALID;
 
 		record.data = external ? nullptr : reinterpret_cast<const char*>(chunk + 5);

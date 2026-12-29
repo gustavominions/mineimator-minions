@@ -27,26 +27,26 @@ int main()
 
 	Put32(data, 0, 0x201);
 	Put32(data, 8192, 5);
-	for (int compression = 1; compression <= 3; compression++)
+	for (int compression = 1; compression <= 4; compression++)
 	{
 		data[8196] = char(compression);
 		assert(read() == RegionRecord::VALID);
 		assert(record.data == data.data() + 8197 && record.size == 4 && record.slot == 0 && record.compression == compression && !record.external);
 	}
 
-	data[8196] = 4;
+	data[8196] = 5;
 	assert(read() == RegionRecord::INVALID);
 	data[8196] = char(0x82);
 	assert(read() == RegionRecord::INVALID);
 
 	Put32(data, 8192, 1);
-	for (int compression = 1; compression <= 3; compression++)
+	for (int compression = 1; compression <= 4; compression++)
 	{
 		data[8196] = char(128 | compression);
 		assert(read() == RegionRecord::VALID);
 		assert(record.external && !record.data && !record.size && record.slot == 0 && record.compression == compression);
 	}
-	data[8196] = char(0x84);
+	data[8196] = char(0x85);
 	assert(read() == RegionRecord::INVALID);
 	data[8196] = 2;
 

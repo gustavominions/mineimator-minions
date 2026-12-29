@@ -1,5 +1,6 @@
 #include "RegionFile.hpp"
 #include "Compress.hpp"
+#include "Lz4Block.hpp"
 
 namespace CppProject
 {
@@ -16,6 +17,9 @@ namespace CppProject
 			return true;
 		}
 
+		if (record.compression == 4)
+			return ReadLz4BlockStream(record.data, record.size, data, maxChunkBytes);
+
 		if (record.compression != 1 && record.compression != 2)
 			return false;
 
@@ -27,7 +31,7 @@ namespace CppProject
 		if (!record.external)
 			return ReadRegionChunk(record, data);
 
-		if (regionFile.isEmpty() || record.slot < 0 || record.slot >= 1024 || record.compression < 1 || record.compression > 3 ||
+		if (regionFile.isEmpty() || record.slot < 0 || record.slot >= 1024 || record.compression < 1 || record.compression > 4 ||
 			regionX < std::numeric_limits<int32_t>::min() || regionX > std::numeric_limits<int32_t>::max() ||
 			regionZ < std::numeric_limits<int32_t>::min() || regionZ > std::numeric_limits<int32_t>::max())
 			return false;
@@ -60,6 +64,9 @@ namespace CppProject
 			data = std::move(payload);
 			return true;
 		}
+
+		if (record.compression == 4)
+			return ReadLz4BlockStream(payload.constData(), payload.size(), data, maxChunkBytes);
 
 		return Gzip::Decompress(payload.constData(), payload.size(), data, record.compression == 1, maxChunkBytes);
 	}

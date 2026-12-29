@@ -54,6 +54,32 @@ try:
     call("set_timeline_parent", save_id=cube, parent_save_id="invalid-parent", error=True)
     assert call("get_timeline", save_id=cube)["parent_save_id"] == folder
 
+    targets = [folder, sibling, cube]
+    call("select_timelines", save_ids=[folder, sibling])
+    selected = [call("get_timeline", save_id=sid)["selected"] for sid in targets]
+
+    def assert_names(expected):
+        names = [call("get_timeline", save_id=sid)["name"] for sid in targets]
+        assert names == expected, names
+
+    original = [prefix, prefix + "-sibling", prefix + "-cube"]
+    cube_name = prefix + "-cube-renamed"
+    sibling_name = prefix + "-sibling-renamed"
+    call("rename_timeline", save_id=cube, new_name=cube_name)
+    assert_names([prefix, original[1], cube_name])
+    call("rename_timeline", save_id=sibling, new_name=sibling_name)
+    assert_names([prefix, sibling_name, cube_name])
+    assert [call("get_timeline", save_id=sid)["selected"] for sid in targets] == selected
+    call("rename_timeline", save_id=sibling, new_name=sibling_name)
+    call("history_action", action="undo")
+    assert_names([prefix, original[1], cube_name])
+    call("history_action", action="undo")
+    assert_names(original)
+    call("history_action", action="redo")
+    assert_names([prefix, original[1], cube_name])
+    call("history_action", action="redo")
+    assert_names([prefix, sibling_name, cube_name])
+
     a = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 3})
     b = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 5})
     assert a["keyframe_id"] == b["keyframe_id"]

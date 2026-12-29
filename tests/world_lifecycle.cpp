@@ -593,9 +593,153 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativeResetTemplate(ScopeAny appScope)
+	{
+		auto createCube = [&]() -> IntType
+		{
+			const auto before = Object::GetAll(ID_obj_timeline);
+			obj_bench_settings* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			if (!bench)
+				throw QString("native template fixture missing bench");
+			const VarType oldTab = global::_app->bench_tab;
+			const VarType oldPlace = global::_app->setting_place_new;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(appScope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+				{
+					obj_timeline* timeline = ObjTypeOpt(obj_timeline, id);
+					if (timeline && ObjTypeOpt(obj_template, timeline->temp.ToInt()))
+						return id;
+				}
+			throw QString("native template fixture did not create a cube");
+		};
+		auto linkCamera = [&](IntType target) -> IntType
+		{
+			const IntType camera = new_tl(e_tl_type_CAMERA);
+			const IntType id = tl_keyframe_add(ScopeAny(camera), 10);
+			obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+			if (!key || key->position.ToInt() != 10)
+				throw QString("native template fixture missing keyframe");
+			key->value[e_value_POS_X] = IntType(37);
+			key->value[e_value_LOOK_AT_TARGET] = target;
+			return id;
+		};
+
+		const IntType doomedCube = createCube();
+		const IntType doomedKey = linkCamera(doomedCube);
+		project_reset(appScope);
+		if (ObjTypeOpt(obj_timeline, doomedCube) || ObjTypeOpt(obj_keyframe, doomedKey))
+			throw QString("native reset left doomed timelines or keyframes alive");
+
+		const IntType cube = createCube();
+		obj_timeline* target = ObjTypeOpt(obj_timeline, cube);
+		if (!target)
+			throw QString("native ordinary template fixture missing target");
+		const IntType temp = target->temp.ToInt();
+		obj_template* library = ObjTypeOpt(obj_template, temp);
+		if (!library)
+			throw QString("native ordinary template fixture missing library object");
+		const VarType cubeSave = target->save_id;
+		const VarType tempSave = library->save_id;
+		const IntType keyId = linkCamera(cube);
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, keyId);
+		const IntType camera = key->timeline.ToInt();
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(camera));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+		history_clear(appScope);
+
+		auto checkSurvivor = [&](const VarType& expected)
+		{
+			obj_keyframe* live = ObjTypeOpt(obj_keyframe, keyId);
+			if (!live || live->timeline != camera || live->position != IntType(10) ||
+				live->value.Value(e_value_POS_X) != IntType(37) ||
+				live->value.Value(e_value_LOOK_AT_TARGET) != expected)
+				throw QString("native ordinary template removal changed survivor or left stale keyframe reference");
+		};
+		checkSurvivor(cube);
+		global::temp_edit = temp;
+		action_lib_remove(appScope);
+		if (save_id_find(cubeSave) != null_ || save_id_find(tempSave) != null_)
+			throw QString("native ordinary template removal left target alive");
+		checkSurvivor(null_);
+		action_toolbar_undo(appScope);
+		const VarType restoredCube = save_id_find(cubeSave);
+		const VarType restoredTemp = save_id_find(tempSave);
+		if (restoredCube == null_ || restoredTemp == null_)
+			throw QString("native ordinary template undo did not restore target");
+		obj_keyframe* survivor = ObjTypeOpt(obj_keyframe, keyId);
+		if (!survivor)
+			throw QString("native ordinary template undo lost survivor");
+		survivor->value[e_value_LOOK_AT_TARGET] = restoredCube;
+		checkSurvivor(restoredCube);
+		action_toolbar_redo(appScope);
+		if (save_id_find(cubeSave) != null_ || save_id_find(tempSave) != null_)
+			throw QString("native ordinary template redo left target alive");
+		checkSurvivor(null_);
+		std::fprintf(stderr, "native reset scope and ordinary template removal/undo/redo passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeResetTemplateTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native reset template startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeResetTemplate(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native reset template failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native reset template failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest())
+		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

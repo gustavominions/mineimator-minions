@@ -867,3 +867,37 @@ with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
     assert canonical.get("default_values", {}) == reference.get("default_values", {})
     assert scene.read_bytes() == source
     print("legacy value alias and unknown/numeric-string value names roundtrip verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-reset-delete-") as tmp:
+    root = Path(tmp)
+    call("project_action", action="new", name="reset-delete", folder=str(root / "project"))
+    target = call("create_object", type="folder", name="look target")["save_id"]
+    parent = call("create_object", type="folder", name="parent")["save_id"]
+    other = call("create_object", type="folder", name="other parent")["save_id"]
+    cube = call("create_object", type="cube", name="animated", parent_save_id=parent)["save_id"]
+    call("add_keyframe", save_id=cube, frame=0, values={"POS_X": 2, "LOOK_AT_TARGET": target})
+    call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 5, "LOOK_AT_TARGET": target})
+    def timeline_data():
+        path = Path(call("project_action", action="save")["path"])
+        return path, {t["id"]: t for t in json.loads(path.read_text(encoding="utf-8"))["timelines"]}
+    scene, before = timeline_data()
+    assert target in json.dumps(before[cube]["keyframes"])
+    assert before[cube]["parent"] == parent
+    call("set_timeline_parent", save_id=cube, parent_save_id=other)
+    _, moved = timeline_data()
+    assert moved[cube]["parent"] == other and moved[cube]["keyframes"] == before[cube]["keyframes"]
+    assert call("delete_timeline", save_id=target)["deleted_save_id"] == target
+    _, deleted = timeline_data()
+    assert target not in deleted and target not in json.dumps(deleted[cube]["keyframes"])
+    assert deleted[cube]["parent"] == other
+    assert call("history_action", action="undo")["ok"]
+    _, undone = timeline_data()
+    assert target in undone and undone[cube]["parent"] == other
+    assert call("history_action", action="redo")["ok"]
+    _, redone = timeline_data()
+    assert target not in redone and target not in json.dumps(redone[cube]["keyframes"])
+    assert redone[cube]["keyframes"] == deleted[cube]["keyframes"] and redone[cube]["parent"] == other
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    _, reopened = timeline_data()
+    assert reopened[cube]["parent"] == other and reopened[cube]["keyframes"] == redone[cube]["keyframes"]
+    print("ordinary reparent/delete/undo/redo keyframe references verified", flush=True)

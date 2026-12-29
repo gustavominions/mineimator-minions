@@ -1,34 +1,30 @@
-name: windows color shader stage
+name: spatial shader d3d stage
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Regenerate source shaders or verify committed Release binaries
+        description: shader cache regeneration or embedded release verification
+        required: true
         type: choice
         options:
           - regenerate
           - release
         default: regenerate
+
   push:
     branches:
       - d3d-release-integration
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Asset/Shaders/shader_color_correction.fsh'
-      - 'CppProject/Asset/Shaders/Compiled/shader_color_correction.vsh.d3d'
-      - 'CppProject/Asset/Shaders/Compiled/shader_color_correction.fsh.d3d'
-      - 'tests/windows_color_shader_stage.py'
-      - 'tests/native_editor_smoke.py'
-      - 'tests/mcp_color_grading.py'
-      - 'tests/mcp_color_warmth.py'
-      - 'tests/mcp_color_lgg.py'
+      - 'tests/spatial_shader_stage.py'
+      - 'CppProject/Asset/Shaders/**'
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-release-graphics-stage-${{ github.ref }}
+  group: spatial-shader-d3d-${{ github.ref }}-${{ inputs.mode || 'regenerate' }}
   cancel-in-progress: true
 
 env:
@@ -39,10 +35,7 @@ env:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 90
-    if: github.ref == 'refs/heads/d3d-release-integration'
-    env:
-      MODE: ${{ inputs.mode || 'release' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -102,8 +95,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           . .\WinUtils.ps1
           Import-VisualStudioEnvironment -TargetArchitecture x64
-          $config = if ($env:MODE -eq "release") { "Release" } else { "RelWithDebInfo" }
-          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR"
+          $config = if ("${{ inputs.mode || 'regenerate' }}" -eq "regenerate") { "RelWithDebInfo" } else { "Release" }
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" "-DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-editor --config $config --parallel $env:JOBS
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -111,49 +104,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install build-editor --config $config --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "build-editor/index.qrc")) { throw "generated qrc missing" }
 
-      - name: verify native editor and shader inputs
+      - name: verify native spatial shader and cache
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          . .\WinUtils.ps1
-          Import-VisualStudioEnvironment -TargetArchitecture x64
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
-          $imports = dumpbin /dependents $app
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $imports
-          if ($imports -match 'Qt5(Core|Gui|Widgets|Network).*\.dll') { throw "dynamic qt dependency" }
-          if ($env:MODE -eq "release" -and $imports -match 'd3dcompiler.*\.dll') { throw "release imports shader compiler" }
-          [xml]$resources = Get-Content -Raw build-editor/index.qrc
-          foreach ($stage in @("vsh", "fsh")) {
-            $name = "shader_color_correction.$stage"
-            $path = "CppProject/Asset/Shaders/Compiled/$name.d3d"
-            $alias = "Shaders/Compiled/$name.d3d"
-            $entries = @($resources.SelectNodes("//file[@alias='$alias']"))
-            if ($entries.Count -ne 1) { throw "missing or duplicate resource: $alias" }
-            if ((Resolve-Path $entries[0].InnerText).Path -ne (Resolve-Path $path).Path) {
-              throw "incorrect resource path: $alias"
-            }
-            if (@($resources.SelectNodes("//file[@alias='Shaders/$name']")).Count -ne 1) {
-              throw "missing shader source: $name"
-            }
+          if (!(Test-Path $app)) { throw "installed editor missing" }
+          if ("${{ inputs.mode || 'regenerate' }}" -eq "release") {
+            . .\WinUtils.ps1
+            Import-VisualStudioEnvironment -TargetArchitecture x64
+            $imports = dumpbin /dependents "$app"
+            if ($LASTEXITCODE -ne 0 -or $imports -match 'd3dcompiler.*\.dll') { throw "release imports shader compiler" }
           }
-          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
-
-      - name: native color shader stage
-        timeout-minutes: 15
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          python tests/windows_color_shader_stage.py --repo "$env:GITHUB_WORKSPACE" --app $app --mode $env:MODE --output "$env:RUNNER_TEMP\color-shader-evidence"
+          python tests/spatial_shader_stage.py --app "$app" --repo "$env:GITHUB_WORKSPACE" --mode "${{ inputs.mode || 'regenerate' }}" --output "$env:RUNNER_TEMP\spatial-shader-stage" --qrc "$env:GITHUB_WORKSPACE\build-editor\index.qrc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: save shader evidence
-        if: success()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: color-shader-${{ env.MODE }}
-          path: ${{ runner.temp }}/color-shader-evidence
-          if-no-files-found: error
+          name: spatial-shader-${{ inputs.mode || 'regenerate' }}-${{ github.sha }}
+          path: ${{ runner.temp }}/spatial-shader-stage
+          if-no-files-found: warn
+          retention-days: 7

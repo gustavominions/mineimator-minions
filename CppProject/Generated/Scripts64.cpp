@@ -182,6 +182,11 @@ namespace CppProject
 		return ids;
 	}
 
+	StringType project_save_pack_source(StringType localPath, StringType filename)
+	{
+		return file_exists_lib(localPath) ? localPath : packs_directory_get() + filename;
+	}
+
 	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict)
 	{
 		log({ /*"Saving project as new"*/ STR(3517), dirname });
@@ -212,6 +217,8 @@ namespace CppProject
 					[](const StringType& path) { return file_exists_lib(path) > 0; },
 					[](const StringType& from, const StringType& to) { return file_copy_lib(from, to) > 0; });
 			}
+			if (strict && resource->type == e_res_type_PACK)
+				src = project_save_pack_source(src, resource->filename.ToStr());
 			if (strict)
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));

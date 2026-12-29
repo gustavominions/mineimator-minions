@@ -950,9 +950,20 @@ namespace CppProject
 		}
 		
 		ds_map_clear(global::render_item_vbuffer_map);
+		auto* loading = ObjTypeOpt(obj_popup, sInt(popup_loading));
 		withAll (obj_resource, self->id)
-			if (self->id != global::mc_res && self->id != musicres)
-				instance_destroy(ScopeAny(self));
+		{
+			if (self->id == global::mc_res || self->id == musicres)
+				continue;
+			ds_priority_delete_value(global::load_queue, self->id);
+			if (loading && loading->load_object == self->id)
+			{
+				loading->load_object = null_;
+				loading->load_script = null_;
+				loading->load_wait = false;
+			}
+			instance_destroy(ScopeAny(self));
+		}
 		
 		withAll (obj_keyframe, self->id)
 			instance_destroy(ScopeAny(self));

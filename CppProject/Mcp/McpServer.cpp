@@ -9,6 +9,7 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/MaterialGraphScene.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -1396,6 +1397,20 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
+			tools.append(MakeToolDef("get_shader_graph", "Get a timeline material node graph and its connected outputs.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
+			p["graph"] = QJsonObject{
+				{"description", "Version 1 typed graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Outputs: tint, roughness, metallic, emissive. Existing texture map precedence is unchanged."},
+				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
+			};
+			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
+		}
+		{
+			QJsonObject p;
 			p["samples"] = MakeProp("number", "Render samples");
 			p["shadows"] = MakeProp("boolean", "Enable shadows");
 			p["planar_mirrors"] = MakeProp("boolean", "Enable planar mirrors globally");
@@ -1635,7 +1650,7 @@ namespace CppProject
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
-			if (name != "get_environment" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
+			if (name != "get_shader_graph" && name != "get_environment" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
 				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
@@ -1674,6 +1689,8 @@ namespace CppProject
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
+		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
+		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -3247,6 +3264,38 @@ namespace CppProject
 			view_changed();
 		}
 		return ToolGetAppState();
+	}
+
+	QJsonObject McpServer::ToolGetShaderGraph(const QJsonObject& args)
+	{
+		obj_timeline* timeline = FindTimelineByArg(args);
+		if (!timeline)
+			return MakeTextResult("Timeline not found.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetShaderGraph(const QJsonObject& args)
+	{
+		obj_timeline* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		if (!args.contains("graph"))
+			return MakeTextResult("graph is required; use null to clear.", true);
+		std::shared_ptr<const MaterialGraph::Document> document;
+		const QJsonValue graph = args["graph"];
+		if (!graph.isNull())
+		{
+			MaterialGraph::Compiled compiled;
+			QString error;
+			if (!MaterialGraph::ReadGraph(graph, compiled, error))
+				return MakeTextResult(error, true);
+			document = MaterialGraph::MakeDocument(std::move(compiled));
+		}
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not set shader graph.", true);
+		return ToolGetShaderGraph(args);
 	}
 
 	QJsonObject McpServer::ToolProjectAction(const QJsonObject& args)

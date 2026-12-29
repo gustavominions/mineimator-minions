@@ -566,6 +566,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
 	add_subdirectory("${REPO_DIR}/tests" "${CMAKE_CURRENT_BINARY_DIR}/unit-tests")
+	add_test(NAME cli_headless_exit COMMAND "$<TARGET_FILE:${PROJECT_NAME}>" --ignore-gamingoverlay)
 	find_package(Python3 COMPONENTS Interpreter)
 	if(Python3_Interpreter_FOUND)
 		add_test(NAME mcp_stdio

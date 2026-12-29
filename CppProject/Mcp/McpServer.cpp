@@ -3451,6 +3451,15 @@ namespace CppProject
 		global::render_samples = -IntType(1);
 		global::render_samples_done = false;
 
+		QJsonArray lightInput;
+		if (profile)
+			for (IntType n = 0; n < app->env_light_amount; n++)
+			{
+				QJsonArray row;
+				for (IntType k = 0; k < 8; k++)
+					row.append(double(app->env_light_data.RealValue(n * 8 + k)));
+				lightInput.append(row);
+			}
 		mark("animate");
 		IntType maxSteps = 1;
 		RenderPassProfile passProfile(profile);
@@ -3516,6 +3525,7 @@ namespace CppProject
 			mark("restore");
 			timings["total"] = lastTime / 1000000.0;
 			meta["timing_ms"] = timings;
+			meta["light_input"] = lightInput;
 			auto storageJson = [](const RenderPassProfile::StorageStats& stats) {
 				QJsonObject data;
 				data["updates"] = qint64(stats.updates);

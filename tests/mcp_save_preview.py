@@ -32,7 +32,7 @@ def call(name, /, *, error=False, raw=False, **args):
     return json.loads(result["content"][0]["text"])
 
 
-def call_batch(*calls):
+def call_batch(*calls, raw=False):
     global rid
     requests = []
     for name, args in calls:
@@ -51,7 +51,7 @@ def call_batch(*calls):
         assert "error" not in reply, reply
         result = reply["result"]
         assert not result.get("isError", False), (request, result)
-        results.append(json.loads(result["content"][0]["text"]))
+        results.append(result if raw else json.loads(result["content"][0]["text"]))
     return results
 
 
@@ -149,3 +149,45 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
          width=96, height=64, save_path=str(root), error=True)
     assert_restored()
     print("save and preview regression checks passed")
+
+with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
+    call("project_action", action="new", name="animated light", folder=tmp)
+    cam = call("create_object", type="camera", name="light camera")["save_id"]
+    call("create_object", type="cube", name="lit cube")
+    call("camera_look_at", save_id=cam, pos=[0, -220, 130], target=[0, 0, 0])
+    call("set_environment", sunlight_strength=0, sunlight_color="#000000",
+         ambient_color="#202020", sky_time=90, sky_clouds_show=False, ground_show=False)
+    light = call("create_object", type="point_light", name="moving light", values={
+        "POS_X": -60, "POS_Y": -50, "POS_Z": 70,
+        "LIGHT_RANGE": 180, "LIGHT_STRENGTH": 2, "LIGHT_COLOR": "#FFFFFF",
+    })["save_id"]
+    call_batch(
+        ("add_keyframe", {"save_id": light, "frame": 0, "values": {"POS_X": -60, "TRANSITION": "linear"}}),
+        ("add_keyframe", {"save_id": light, "frame": 10, "values": {"POS_X": 60}}),
+        ("set_playback", {"marker": 5, "playing": False}),
+    )
+    baseline = call("get_timeline", save_id=light)
+    assert all(abs(a-b) < 1e-6 for a,b in zip(baseline["world_pos"], [0, -50, 70])), baseline
+    def render_args(frame):
+        return {"camera_save_id": cam, "renderer": "quick", "frame": frame,
+                "width": 160, "height": 96, "profile": True}
+    calls = [("render_camera_frame", render_args(frame)) for frame in (0, 10, 0)]
+    previews = call_batch(*calls, raw=True)
+    images = []
+    for frame, x, response in zip((0, 10, 0), (-60, 60, -60), previews):
+        meta = json.loads(response["content"][0]["text"])
+        assert meta["frame"] == frame
+        rows = meta["light_input"]
+        assert len(rows) == 2 and len(rows[1]) == 8, rows
+        assert all(abs(a-b) < 1e-6 for a,b in zip(rows[1][:3], [x, -50, 70])), meta
+        images.append(base64.b64decode(response["content"][1]["data"], validate=True))
+    assert call("get_app_state")["timeline_marker"] == 5
+    restored = call("get_timeline", save_id=light)
+    assert restored["world_pos"] == baseline["world_pos"] and restored["values"] == baseline["values"], restored
+    assert images[0] == images[2], "repeated frame differs"
+    assert images[0] != images[1], "animated light is not visible in quick preview"
+    for frame, expected in zip((0, 10), images[:2]):
+        call("set_playback", marker=frame)
+        result = call("render_camera_frame", raw=True, **render_args(frame))
+        assert base64.b64decode(result["content"][1]["data"], validate=True) == expected
+    print("animated light explicit frame regression passed")

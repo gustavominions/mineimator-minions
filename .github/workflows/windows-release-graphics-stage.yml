@@ -179,6 +179,26 @@ jobs:
             }
           }
 
+      - name: native release curve workspace
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\curve_cards_windows_stage.ps1
+
+      - name: save native curve workspace evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-curve-workspace
+          path: |
+            ${{ runner.temp }}/curve-workspace/*.png
+            ${{ runner.temp }}/curve-workspace/*.log
+            ${{ runner.temp }}/curve-workspace/health.json
+            ${{ runner.temp }}/curve-workspace/install/logs/latest.log
+          if-no-files-found: warn
+
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -207,26 +227,6 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: native release curve workspace
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          python -m pip install Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\tests\curve_cards_windows_stage.ps1
-
-      - name: save native curve workspace evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-d3d-curve-workspace
-          path: |
-            ${{ runner.temp }}/curve-workspace/*.png
-            ${{ runner.temp }}/curve-workspace/*.log
-            ${{ runner.temp }}/curve-workspace/health.json
-            ${{ runner.temp }}/curve-workspace/install/logs/latest.log
-          if-no-files-found: warn
 
       - name: verify native world lifecycle
         timeout-minutes: 5

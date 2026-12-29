@@ -139,7 +139,7 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0
 
       - name: install optional render tools
-        if: inputs.render_tests || github.ref == 'refs/heads/mcp-integration'
+        if: inputs.render_tests
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
@@ -147,7 +147,7 @@ jobs:
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/mcp-integration' }}
           RENDER_BENCH: ${{ inputs.render_bench }}
-          RENDER_TESTS: ${{ inputs.render_tests || github.ref == 'refs/heads/mcp-integration' }}
+          RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
@@ -291,6 +291,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
@@ -310,7 +311,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"

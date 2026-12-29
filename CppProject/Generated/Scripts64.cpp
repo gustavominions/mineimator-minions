@@ -955,6 +955,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -1165,7 +1167,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

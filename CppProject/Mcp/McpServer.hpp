@@ -73,6 +73,8 @@ namespace CppProject
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
+		QJsonObject ToolGetColorGrading();
+		QJsonObject ToolSetColorGrading(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);

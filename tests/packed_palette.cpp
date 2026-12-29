@@ -1,4 +1,5 @@
 #include "../CppProject/World/PackedPalette.hpp"
+#include "../CppProject/World/LegacyChunk.hpp"
 #include <cassert>
 #include <random>
 #include <vector>
@@ -65,4 +66,47 @@ int main()
 	for (unsigned z = 0; z < 16; z++)
 	for (unsigned x = 0; x < 16; x++)
 		assert(SectionBiomeIndex(x, y, z) == (y / 4) * 16 + (z / 4) * 4 + x / 4);
+	assert(LegacyBiomeCount(256, false) == 256);
+	assert(LegacyBiomeCount(256, true) == 256);
+	assert(LegacyBiomeCount(1024, true) == 1024);
+	assert(LegacyBiomeCount(1024, false) == 256);
+	for (size_t length : { size_t(0), size_t(255), size_t(257), size_t(1023), size_t(1025) })
+		assert(!LegacyBiomeCount(length, true));
+
+	std::vector<uint16_t> columns(256), cells(1024);
+	for (size_t i = 0; i < columns.size(); i++)
+		columns[i] = uint16_t(i + 17);
+	for (size_t i = 0; i < cells.size(); i++)
+		cells[i] = uint16_t(i + 31);
+
+	for (int sectionY = 0; sectionY < 16; sectionY++)
+	{
+		auto columnRange = LegacySectionBiomes(columns.size(), sectionY);
+		auto cellRange = LegacySectionBiomes(cells.size(), sectionY);
+		assert(columnRange.offset == 0 && columnRange.count == 256);
+		assert(cellRange.offset == size_t(sectionY) * 64 && cellRange.count == 64);
+
+		for (unsigned y = 0; y < 16; y++)
+		for (unsigned z = 0; z < 16; z++)
+		for (unsigned x = 0; x < 16; x++)
+		{
+			assert(columns[columnRange.offset + BiomeSampleIndex(columnRange.count, x, y, z)] ==
+				columns[z * 16 + x]);
+			unsigned height = unsigned(sectionY) * 16 + y;
+			assert(cells[cellRange.offset + BiomeSampleIndex(cellRange.count, x, y, z)] ==
+				cells[(height / 4) * 16 + (z / 4) * 4 + x / 4]);
+		}
+	}
+
+	assert(!LegacySectionBiomes(1024, -1).count);
+	assert(!LegacySectionBiomes(1024, 16).count);
+	assert(!LegacySectionBiomes(255, 0).count);
+
+	for (unsigned low = 0; low < 256; low++)
+	for (unsigned high = 0; high < 256; high++)
+	{
+		assert(LegacyBlockId(low, high, false) == low + (high % 16) * 256);
+		assert(LegacyBlockId(low, high, true) == low + (high / 16) * 256);
+	}
+
 }

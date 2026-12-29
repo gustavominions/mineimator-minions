@@ -1,5 +1,6 @@
 #include "World.hpp"
 #include "NBT.hpp"
+#include "LegacyChunk.hpp"
 
 namespace CppProject
 {
@@ -47,6 +48,7 @@ namespace CppProject
 					{ TAG_COMPOUND, { "Level", "properties", "Properties", "block_states", "biomes" }},
 					{ TAG_LIST, { "sections", "Sections", "palette", "Palette" }},
 					{ TAG_LONG_ARRAY, { "data", "BlockStates"}},
+					{ TAG_INT_ARRAY, { "Biomes" }},
 					{ TAG_STRING, { "Name", "id", "Status", "", "waterlogged" }},
 					{ TAG_INT, { "DataVersion", "xPos", "zPos" }},
 				};
@@ -118,21 +120,38 @@ namespace CppProject
 			if (box.active && !box.Intersects({ worldPos, worldPos + WorldVec(SECTION_SIZE, CHUNK_HEIGHT_SIZE, SECTION_SIZE) }))
 				return;
 
-			// Parse legacy 16x16 biomes
-			if (chunkRoot->HasKey("Biomes"))
+			if (stream.previewOnly && chunkRoot->HasKey("Biomes"))
 			{
-				const Heap<int8_t>& biomesArray = chunkRoot->ByteArray("Biomes");
-				if (biomesArray.Size() < SECTION_SIZE2)
-					throw QString("Truncated legacy chunk biomes");
-				const Map& legacyIdsMap = DsMap(global::legacy_biomes_ids_map);
+				NbtType type = chunkRoot->GetType("Biomes");
+				if (type == TAG_BYTE_ARRAY)
+				{
+					const Heap<int8_t>& biomes = chunkRoot->ByteArray("Biomes");
+					size_t count = LegacyBiomeCount(biomes.Size(), false);
+					if (!count)
+						throw QString("Truncated legacy chunk biomes");
 
-				legacyBiomes.Alloc(SECTION_SIZE * SECTION_SIZE);
+					const Map& ids = DsMap(global::legacy_biomes_ids_map);
+					legacyBiomes.Alloc(count, false);
+					for (IntType i = 0; i < legacyBiomes.Size(); i++)
+						legacyBiomes[i] = Preview::mcBiomeIdIndexMap.value(ids.Value(IntType(uint8_t(biomes.Value(i)))));
+				}
+				else if (type == TAG_INT_ARRAY)
+				{
+					const Heap<int32_t>& biomes = chunkRoot->IntArray("Biomes");
+					size_t count = LegacyBiomeCount(biomes.Size(), true);
+					if (!count)
+						throw QString("Invalid chunk biome array size");
 
-				for (IntType x = 0; x < SECTION_SIZE; x++)
-				for (IntType z = 0; z < SECTION_SIZE; z++)
-					legacyBiomes[z * SECTION_SIZE + x] = Preview::mcBiomeIdIndexMap[legacyIdsMap.Value(uint8_t(biomesArray.Value(z * SECTION_SIZE + x)))];
+					const Map& ids = DsMap(global::biomes_ids_map);
+					uint16_t fallback = Preview::mcBiomeIdIndexMap.value("plains");
+					legacyBiomes.Alloc(count, false);
+					for (IntType i = 0; i < legacyBiomes.Size(); i++)
+						legacyBiomes[i] = Preview::mcBiomeIdIndexMap.value(ids.Value(IntType(biomes.Value(i))), fallback);
+				}
+				else
+					throw QString("Invalid chunk biome array type");
 			}
-			
+
 			// Parse existing sections
 			if (format >= JAVA_1_2)
 			{
@@ -873,10 +892,9 @@ namespace CppProject
 						local = ((x - pos.x) * SECTION_SIZE + z - pos.z) * height + y - pos.y;
 
 					IntType shift = (local % 2) * 4;
-					uint16_t id = uint8_t(sourceBlocks.Value(local));
+					uint16_t id = LegacyBlockId(uint8_t(sourceBlocks.Value(local)),
+						sourceAdd ? uint8_t(sourceAdd->Value(local / 2)) : 0, local & 1);
 					uint8_t metadata = (uint8_t(sourceData.Value(local / 2)) >> shift) & 15;
-					if (sourceAdd)
-						id |= ((uint8_t(sourceAdd->Value(local / 2)) >> shift) & 15) << 8;
 
 					if (filterEnabled)
 					{

@@ -1,11 +1,23 @@
 #include "World.hpp"
 #include "NBT.hpp"
 #include "PackedPalette.hpp"
+#include "LegacyChunk.hpp"
 
 #include <bitset>
 
 namespace CppProject
 {
+	static void CopyLegacyBiomes(Section& section)
+	{
+		const Heap<uint16_t>& biomes = section.chunk->legacyBiomes;
+		LegacyBiomeRange range = LegacySectionBiomes(biomes.Size(), section.chunkIndex + CHUNK_SECTION_MIN);
+		if (!range.count)
+			return;
+
+		section.preview.biomeIndices.Alloc(range.count, false);
+		memcpy(section.preview.biomeIndices.data, biomes.Data() + range.offset, range.count * sizeof(uint16_t));
+	}
+
 	uint8_t Section::blockFaceBaseLight[Chunk::FaceDirectionAmount] = {
 		15, // Right
 		18, // Left
@@ -160,6 +172,13 @@ namespace CppProject
 
 				const Heap<int8_t>* skyLightArray = nullptr;
 				const Heap<int8_t>* blockLightArray = nullptr;
+				const Heap<int8_t>* addArray = nullptr;
+				if (nbt->HasKey("Add"))
+				{
+					addArray = &nbt->ByteArray("Add");
+					if (addArray->Size() < arraySize / 2)
+						throw QString("Truncated legacy block ID array");
+				}
 
 				// Pre Java 1.2 uses a single array for the chunk, so we add the section's y as offset
 				IntType offset = 0;
@@ -177,10 +196,9 @@ namespace CppProject
 					preview.blockStyleIndices.Alloc(SECTION_SIZE3);
 					preview.hasLight = true;
 
-					if (chunk->legacyBiomes.Size())
-						preview.biomeIndices.Alloc(SECTION_SIZE3);
-					else
-						preview.singleBiomeIndex = Preview::mcBiomeIdIndexMap["plains"];
+					CopyLegacyBiomes(*this);
+					if (!preview.biomeIndices.Size())
+						preview.singleBiomeIndex = Preview::mcBiomeIdIndexMap.value("plains");
 				}
 
 				for (uint8_t x = blockStart.x; x < blockEnd.x; x++)
@@ -195,7 +213,8 @@ namespace CppProject
 						arrayIndex = blockIndex; // YZX order
 
 					IntType arrayIndexHalf = arrayIndex >> 1;
-					uint8_t legacyId = blocksArray.Value(arrayIndex);
+					uint16_t legacyId = LegacyBlockId(uint8_t(blocksArray.Value(arrayIndex)),
+						addArray ? uint8_t(addArray->Value(arrayIndexHalf)) : 0, arrayIndex & 1);
 					uint8_t legacyData = dataArray.Value(arrayIndexHalf);
 
 					// Parse data
@@ -207,7 +226,7 @@ namespace CppProject
 					if (dataType == BUILDER) // Legacy id+data to block and state id
 					{
 						IntType builderIndex = (y - blockStart.y) * builder.sizeXY + (z - blockStart.z) * builder.size.x + (x - blockStart.x); // YZX order
-						if (legacyId > 0 && global::legacy_block_set[legacyId]) // Non-air
+						if (legacyId > 0 && legacyId < 256 && global::legacy_block_set[legacyId]) // Non-air
 						{
 							StringType mcId = global::legacy_block_mc_id[legacyId][legacyData];
 							if (obj_block* block = Builder::mcBlockIdObjMap.value(mcId, nullptr))
@@ -241,12 +260,8 @@ namespace CppProject
 							blockLight &= 15;
 						}
 
-						// Set biome
-						if (chunk->legacyBiomes.Size())
-							preview.biomeIndices[blockIndex] = chunk->legacyBiomes[z * SECTION_SIZE + x];
-
 						// Parse block
-						if (uint16_t blockStyleIndex = Preview::filteredMcLegacyBlockIdStyleIndex[legacyId][legacyData]) // Non-air
+						if (uint16_t blockStyleIndex = legacyId < 256 ? Preview::filteredMcLegacyBlockIdStyleIndex[legacyId][legacyData] : 0) // Non-air
 						{
 							preview.blockStyleIndices[blockIndex] = blockStyleIndex;
 							
@@ -461,18 +476,8 @@ namespace CppProject
 			else if (biomePalette.Size() > 1)
 				throw QString("Missing section biome indices");
 		}
-		else if (chunk->legacyBiomes.Size()) // Legacy biomes
-		{
-			preview.biomeIndices.Alloc(SECTION_SIZE3);
-
-			for (uint8_t x = blockStart.x; x < blockEnd.x; x++)
-			for (uint8_t y = blockStart.y; y < blockEnd.y; y++)
-			for (uint8_t z = blockStart.z; z < blockEnd.z; z++)
-			{
-				uint16_t blockIndex = y * SECTION_SIZE2 + z * SECTION_SIZE + x; // YZX order
-				preview.biomeIndices[blockIndex] = chunk->legacyBiomes[z * SECTION_SIZE + x];
-			}
-		}
+		else
+			CopyLegacyBiomes(*this);
 	}
 
 	void Section::ParseBlockPaletteBuilder(NbtCompound* nbt, StringType paletteName, StringType dataName, Chunk::Format format)
@@ -727,7 +732,7 @@ namespace CppProject
 				if (style->tint)
 				{
 					if (preview.biomeIndices.Size())
-						biomeIndex = preview.biomeIndices.Value(preview.biomeIndices.Size() == 64 ? SectionBiomeIndex(x, y, z) : blockIndex);
+						biomeIndex = preview.biomeIndices.Value(BiomeSampleIndex(preview.biomeIndices.Size(), x, y, z));
 					else
 						biomeIndex = preview.singleBiomeIndex;
 				}

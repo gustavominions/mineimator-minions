@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/NativeViewTiming.hpp"
 #include "Asset/Surface.hpp"
 #include "Diagnostics.hpp"
 #include <QCryptographicHash>
@@ -1021,10 +1022,24 @@ namespace CppProject
 		const bool checkPixels = qEnvironmentVariableIsSet("MINEIMATOR_PREVIEW_VIEW_HASH") &&
 			!sBool(place_build) && (view == sInt(view_main) || view == sInt(view_second)) &&
 			(static_cast<obj_view*>(Obj(view))->update || static_cast<obj_view*>(Obj(view))->update_gizmos);
-		if (static_cast<obj_view*>(Obj(view))->update && !sBool(place_build))
-			view_update_surface(self, view, cam);
-		if (static_cast<obj_view*>(Obj(view))->update_gizmos && !sBool(place_build))
-			view_update_gizmos(self, view, cam);
+		if (NativeViewTiming::Enabled() && !sBool(place_build))
+		{
+			auto* observed = static_cast<obj_view*>(Obj(view));
+			const int role = view == sInt(view_main) ? 1 : (view == sInt(view_second) ? 2 : 0);
+			if (observed->update)
+				NativeViewTiming::View(1, role, int(observed->renderer.ToInt()), int(sVar(content_width).ToInt()),
+					int(sVar(content_height).ToInt()), [&]() { view_update_surface(self, view, cam); });
+			if (observed->update_gizmos && !sBool(place_build))
+				NativeViewTiming::View(2, role, int(observed->renderer.ToInt()), int(sVar(content_width).ToInt()),
+					int(sVar(content_height).ToInt()), [&]() { view_update_gizmos(self, view, cam); });
+		}
+		else
+		{
+			if (static_cast<obj_view*>(Obj(view))->update && !sBool(place_build))
+				view_update_surface(self, view, cam);
+			if (static_cast<obj_view*>(Obj(view))->update_gizmos && !sBool(place_build))
+				view_update_gizmos(self, view, cam);
+		}
 		if (checkPixels)
 		{
 			auto hashSurface = [](IntType id) {

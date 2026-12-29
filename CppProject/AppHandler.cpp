@@ -13,6 +13,7 @@
 #include "Render/GLWidget.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/GpuProfiler.hpp"
+#include "Render/NativeViewTiming.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/Raycast.hpp"
 #include "Render/TexturePage.hpp"
@@ -796,7 +797,7 @@ namespace CppProject
 				if (drawFrame)
 				{
 					app_event_step(global::_app->id);
-					app_event_draw(global::_app->id);
+					NativeViewTiming::GuiDraw([&]() { app_event_draw(global::_app->id); });
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
 					if (win == mainWindow)
 						RunWorldLifecycleTest();

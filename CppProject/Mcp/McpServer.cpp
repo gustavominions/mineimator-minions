@@ -9,6 +9,7 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/NativeViewTiming.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -53,47 +54,149 @@ namespace CppProject
 			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
 		}
 
-		void FreePreviewRenderPools(ScopeAny self)
+		int PoolSurfaceReferences(obj_render_surface_pool* pool, IntType match)
 		{
-			render_surface_pool_save();
-			for (IntType i = ds_list_size(global::render_surface_pool_list) - IntType(1); i >= IntType(0); i--)
+			int surfaceCount = 0;
+			auto count = [&](IntType handle) {
+				return surface_exists(handle) && (match == null_ || handle == match) ? 1 : 0;
+			};
+			auto countArray = [&](ArrType& arr) {
+				for (IntType i = 0; i < array_length(VarType::CreateRef(arr)); ++i)
+					surfaceCount += count(arr.Value(i).ToInt());
+			};
+			countArray(idArr(pool->id, surface));
+			countArray(idArr(pool->id, surface_hdr));
+			countArray(idArr(pool->id, surface_hdr_post));
+			countArray(idArr(pool->id, surface_blur));
+			countArray(idArr(pool->id, surface_blur_temp));
+			countArray(idArr(pool->id, surface_post));
+			countArray(idArr(pool->id, surface_sun_buffer));
+			for (const IntType handle : {
+				pool->surface_specular_base.ToInt(), pool->surface_depth.ToInt(),
+				pool->surface_depth_low.ToInt(), pool->surface_volume_front.ToInt(),
+				pool->surface_volume_back.ToInt(), pool->surface_normal.ToInt(),
+				pool->surface_material.ToInt(), pool->surface_diffuse.ToInt(), pool->surface_mask.ToInt(),
+				pool->surface_shadows.ToInt(), pool->surface_specular.ToInt(), pool->surface_fog.ToInt(),
+				pool->surface_sss.ToInt(), pool->surface_sss_range.ToInt(), pool->surface_glow.ToInt(),
+				pool->surface_indirect_raydata.ToInt(), pool->surface_reflections_raydata.ToInt(),
+				pool->surface_lens.ToInt(), pool->surface_samples.ToInt(), pool->surface_grain_noise.ToInt(),
+				pool->surface_spot_buffer.ToInt(), pool->surface_point_buffer.ToInt(), pool->surface_point_atlas_buffer.ToInt()})
+				surfaceCount += count(handle);
+
+			return surfaceCount;
+		}
+
+		Surface* NativePreviewAtlas(obj_render_surface_pool* pool, IntType side)
+		{
+			auto* view = pool &&
+				(pool->owner == global::_app->view_main || pool->owner == global::_app->view_second) ?
+				ObjTypeOpt(obj_view, pool->owner.ToInt()) : nullptr;
+			if (!view || view->show <= 0 || view->renderer != e_renderer_STANDARD ||
+				pool->width != view->surface_width || pool->height != view->surface_height ||
+				pool->shadow_cache == null_ || pool->shadow_cache_ready == null_ ||
+				ds_map_size(pool->shadow_cache) || ds_map_size(pool->shadow_cache_ready))
+				return nullptr;
+			auto* atlas = FindSurface(pool->surface_point_atlas_buffer.ToInt());
+			if (!atlas || !atlas->frameBuffer || side <= 0 ||
+				atlas->size.width() != side * 3 || atlas->size.height() != side * 2 ||
+				atlas->frameBuffer->format != surface_r32float || !atlas->frameBuffer->depthBuffer ||
+				atlas->frameBuffer->depthOnly || atlas->frameBuffer->size != atlas->size ||
+				!GFX || atlas->frameBuffer->fboContext != GFX->glContext ||
+				!atlas->frameBuffer->glFboId || !atlas->frameBuffer->glColorTexId ||
+				!atlas->frameBuffer->glDepthStencilRboId)
+				return nullptr;
+			return atlas;
+		}
+
+		QJsonArray FreePreviewRenderPools(ScopeAny self, IntType nativePointSide)
+		{
+			if (!GFX || QOpenGLContext::currentContext() != GFX->glContext)
 			{
-				VarType pool = DsList(global::render_surface_pool_list).Value(i);
-				auto* entry = ObjTypeOpt(obj_render_surface_pool, pool.ToInt());
-				auto* view = entry &&
-					(entry->owner == global::_app->view_main || entry->owner == global::_app->view_second) ?
-					ObjTypeOpt(obj_view, entry->owner.ToInt()) : nullptr;
-				if (view && view->show > 0 && entry->width == view->surface_width && entry->height == view->surface_height)
-				{
-					entry->gbuffers_cache_ready = false;
-					if (entry->shadow_cache_ready != null_)
-						ds_map_clear(entry->shadow_cache_ready);
-					surface_free(entry->surface_samples.ToInt());
-					entry->surface_samples = null_;
+				render_free(self);
+				return {};
+			}
+			struct Saved
+			{
+				VarType owner, width, height;
+				IntType atlas = null_;
+			};
+			std::array<Saved, 2> saved;
+			std::size_t count = 0;
+			render_surface_pool_save();
+			for (IntType i = 0; i < ds_list_size(global::render_surface_pool_list); ++i)
+			{
+				auto* pool = ObjTypeOpt(obj_render_surface_pool,
+					DsList(global::render_surface_pool_list).Value(i).ToInt());
+				auto* atlas = NativePreviewAtlas(pool, nativePointSide);
+				if (!atlas || atlas == GFX->surface || count == saved.size() ||
+					pool->id == global::render_surface_pool_current ||
+					pool->surface_point_atlas_buffer == global::render_surface_point_atlas_buffer)
 					continue;
+				auto handle = pool->surface_point_atlas_buffer.ToInt();
+				bool unique = PoolSurfaceReferences(pool, handle) == 1 && global::render_pass_surf != handle;
+				for (IntType k = 0; k < array_length(VarType::CreateRef(global::render_pass_surfs)); ++k)
+					if (global::render_pass_surfs.ValueRef(k) == handle)
+						unique = false;
+				withAll (obj_view, global::_app->id)
+					if (self->surface == handle || self->surface_gizmos == handle || self->surface_gizmos_temp == handle)
+						unique = false;
+				for (IntType j = 0; j < ds_list_size(global::render_surface_pool_list); ++j)
+				{
+					if (i == j)
+						continue;
+					auto* other = ObjTypeOpt(obj_render_surface_pool,
+						DsList(global::render_surface_pool_list).Value(j).ToInt());
+					if (!other)
+						continue;
+					if (PoolSurfaceReferences(other, handle) || other->owner == pool->owner)
+						unique = false;
+					if (other->shadow_cache != null_)
+					{
+						auto key = ds_map_find_first(other->shadow_cache);
+						while (!is_undefined(key))
+						{
+							if (DsMap(other->shadow_cache).Value(key) == handle)
+								unique = false;
+							key = ds_map_find_next(other->shadow_cache, key);
+						}
+					}
 				}
-				render_surface_pool_free(self, pool);
-				ds_list_delete(global::render_surface_pool_list, i);
+				if (!unique)
+					continue;
+				saved[count++] = {pool->owner, pool->width, pool->height, handle};
+			}
+			for (IntType i = 0; i < ds_list_size(global::render_surface_pool_list); ++i)
+			{
+				auto* pool = ObjTypeOpt(obj_render_surface_pool,
+					DsList(global::render_surface_pool_list).Value(i).ToInt());
+				if (!pool)
+					continue;
+				for (std::size_t j = 0; j < count; ++j)
+					if (pool->surface_point_atlas_buffer == saved[j].atlas)
+						pool->surface_point_atlas_buffer = null_;
+			}
+			auto release = qScopeGuard([&]() {
+				for (auto& item : saved)
+					if (item.atlas != null_ && surface_exists(item.atlas))
+						surface_free(item.atlas);
+			});
+			render_free(self);
+			QJsonArray transferred;
+			for (std::size_t j = 0; j < count; ++j)
+			{
+				auto& item = saved[j];
+				render_surface_pool_set(item.owner, item.width, item.height);
+				global::render_surface_point_atlas_buffer = item.atlas;
+				render_surface_pool_save();
+				const auto transferredId = item.atlas;
+				item.atlas = null_;
+				transferred.append(qint64(transferredId));
 			}
 			global::render_surface_pool_current = null_;
 			render_surface_pool_clear();
-			surface_free(global::render_pass_surf);
-			global::render_pass_surf = null_;
-			for (IntType pass = IntType(0); pass < array_length(VarType::CreateRef(global::render_pass_surfs)); pass++)
-				surface_free((IntType)(global::render_pass_surfs.ValueRef(pass)));
-			global::render_pass_surfs = array_create({ e_render_pass_amount, null_ });
-			withAll (obj_view, global::_app->id)
-			{
-				if ((self->id == global::_app->view_main || self->id == global::_app->view_second) && self->show > 0)
-					continue;
-				surface_free(self->surface_gizmos.ToInt());
-				surface_free(self->surface_gizmos_temp.ToInt());
-				self->surface_gizmos = null_;
-				self->surface_gizmos_temp = null_;
-			}
 			if (GFX)
 				GFX->ResetTextureBindings();
-			view_changed();
+			return transferred;
 		}
 
 		QJsonObject PreviewRenderOwnership()
@@ -115,9 +218,14 @@ namespace CppProject
 					ObjTypeOpt(obj_view, pool->owner.ToInt()) : nullptr;
 				const bool retainable = view && view->show > 0 && pool->width == view->surface_width && pool->height == view->surface_height;
 				const auto sample = pool->surface_samples.ToInt();
+				const auto atlas = pool->surface_point_atlas_buffer.ToInt();
+				const auto surfaceCount = PoolSurfaceReferences(pool, null_);
 				pools.append(QJsonObject{{"id", qint64(pool->id)}, {"owner", pool->owner.ToStr().QStr()},
 					{"image", image}, {"width", double(pool->width.ToReal())}, {"height", double(pool->height.ToReal())},
-					{"retainable", retainable}, {"gbuffers_ready", bool(pool->gbuffers_cache_ready)},
+					{"retainable", retainable}, {"atlas_eligible", NativePreviewAtlas(pool, global::_app->project_render_shadows_point_buffer_size.ToInt()) != nullptr},
+					{"atlas", surface_exists(atlas) ? qint64(atlas) : qint64(-1)}, {"surface_count", surfaceCount},
+					{"shadow_cache", pool->shadow_cache != null_ ? qint64(ds_map_size(pool->shadow_cache)) : qint64(0)},
+					{"gbuffers_ready", bool(pool->gbuffers_cache_ready)},
 					{"shadow_ready", pool->shadow_cache_ready != null_ ? qint64(ds_map_size(pool->shadow_cache_ready)) : qint64(0)},
 					{"sample", surface_exists(sample) ? qint64(sample) : qint64(-1)}});
 			}
@@ -1554,7 +1662,11 @@ namespace CppProject
 						"Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
-		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "get_app_state")
+		{
+			NativeViewTiming::Drain();
+			return ToolGetAppState();
+		}
 		if (name == "list_enums") return ToolListEnums();
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
@@ -3680,6 +3792,8 @@ namespace CppProject
 		VarType savedEnv = null_;
 		VarType surf = null_;
 		bool renderStarted = false;
+		bool renderSucceeded = false;
+		QJsonArray transferredAtlases;
 		obj_render_preset_renderer* renderPreset = nullptr;
 		VarType prevPresetSamples;
 		if (renderer == e_renderer_REALISTIC)
@@ -3691,16 +3805,25 @@ namespace CppProject
 		}
 
 		const QByteArray previewPoolStage = qgetenv("MINEIMATOR_PREVIEW_POOL_STAGE");
+		const IntType nativePointSide = app->project_render_shadows_point_buffer_size.ToInt();
 		const bool retainPreviewPools = IS_OPENGL && (previewPoolStage == "retain" || previewPoolStage == "retain-check");
 		const bool stageDiagnostic = previewPoolStage == "retain-check" || previewPoolStage == "baseline-check";
+		if (stageDiagnostic)
+			render_surface_pool_save();
 		const QJsonObject ownershipBefore = stageDiagnostic ? PreviewRenderOwnership() : QJsonObject();
+		static QJsonArray lastTransferred;
+		QJsonArray priorAlive;
+		if (stageDiagnostic)
+			for (const auto& value : lastTransferred)
+				if (surface_exists(IntType(value.toDouble())))
+					priorAlive.append(value);
 		QJsonObject ownershipStage;
 		auto restoreState = [&]() {
 			if (renderStarted)
 			{
 				graphics.RestoreRenderTarget();
-				if (retainPreviewPools)
-					FreePreviewRenderPools(ScopeAny(app->id));
+				if (retainPreviewPools && renderSucceeded)
+					transferredAtlases = FreePreviewRenderPools(ScopeAny(app->id), nativePointSide);
 				else
 					render_free(ScopeAny(app->id));
 				if (surf != null_ && surface_exists(surf.ToInt()))
@@ -3722,7 +3845,10 @@ namespace CppProject
 			if (stageDiagnostic)
 			{
 				ownershipStage = QJsonObject{{"mode", QString::fromLatin1(previewPoolStage)}, {"retained", retainPreviewPools},
+					{"success", renderSucceeded}, {"transferred", transferredAtlases}, {"prior_alive", priorAlive},
+					{"project", app->project_name.ToStr().QStr()},
 					{"before", ownershipBefore}, {"after", PreviewRenderOwnership()}};
+				lastTransferred = transferredAtlases;
 				Diagnostics::LogInfo("Preview pool stage: " + QString::fromUtf8(QJsonDocument(ownershipStage).toJson(QJsonDocument::Compact)));
 			}
 		};
@@ -3810,6 +3936,7 @@ namespace CppProject
 			meta["saved_path"] = savePath;
 
 		mark("response");
+		renderSucceeded = true;
 		if (profile)
 		{
 			restore.dismiss();

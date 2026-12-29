@@ -430,7 +430,7 @@ jobs:
           if-no-files-found: warn
 
 
-      - name: compare retained native viewport pools
+      - name: compare retained native point atlas storage
         if: inputs.render_bench
         timeout-minutes: 24
         run: |
@@ -451,13 +451,14 @@ jobs:
             export XDG_CACHE_HOME="$out/cache" XDG_DATA_HOME="$out/data"
             export XDG_RUNTIME_DIR="$out/runtime" QT_QPA_PLATFORM=xcb
             export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-            unset MINEIMATOR_MCP_TOKEN MINEIMATOR_PREVIEW_POOL_STAGE MINEIMATOR_PREVIEW_VIEW_HASH
+            unset MINEIMATOR_MCP_TOKEN MINEIMATOR_PREVIEW_POOL_STAGE MINEIMATOR_PREVIEW_VIEW_HASH MINEIMATOR_NATIVE_VIEW_TIMING
             printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
             if [ "$kind" = "check" ]; then
               export MINEIMATOR_PREVIEW_POOL_STAGE="$mode-check" MINEIMATOR_PREVIEW_VIEW_HASH=1
             elif [ "$mode" = retain ]; then
               export MINEIMATOR_PREVIEW_POOL_STAGE=retain
             fi
+            if [ "$kind" = "hist" ]; then export MINEIMATOR_NATIVE_VIEW_TIMING=1; fi
             echo "$(date -u +%FT%TZ) $round ($mode/$kind): starting isolated editor"
             touch "$out/session-start"
             active_log="$PWD/logs/latest.log"
@@ -510,6 +511,18 @@ jobs:
               timeout -k 5s 360s python3 "$GITHUB_WORKSPACE/tests/mcp_preview_pool_stage.py" --disposable-editor "$port" \
                 --mode "$mode-check" --expect-views 2 --reference "$root/reference.json" --log "$active_log" \
                 | tee "$out/check.log"
+            elif [ "$kind" = "hist" ]; then
+              curl --noproxy '*' -fs --max-time 30 "http://127.0.0.1:$port/mcp" \
+                -H 'Content-Type: application/json' -H 'Accept: application/json' \
+                -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_app_state","arguments":{}}}' \
+                > "$out/drain.json"
+              python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert "error" not in r and not r["result"].get("isError",False)' "$out/drain.json"
+              offset=$(stat -c %s "$active_log")
+              timeout -k 5s 360s python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+                --native-view-timing --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+                --groups 7 --objects 32 --lights 4 --renderers standard realistic > "$out/batch.json"
+              tail -c "+$((offset+1))" "$active_log" > "$out/measured.log"
+              python3 "$GITHUB_WORKSPACE/tests/mcp_native_view_timing_report.py" "$out/measured.log" "$out/batch.json" > "$out/histogram.json"
             else
               timeout -k 5s 240s python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
                 --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
@@ -522,6 +535,8 @@ jobs:
           run_mode retain-1 retain timing
           run_mode retain-2 retain timing
           run_mode baseline-2 baseline timing
+          run_mode baseline-hist baseline hist
+          run_mode retain-hist retain hist
           python3 - "$root" <<'PY'
           import json, statistics, sys
           from pathlib import Path
@@ -539,7 +554,25 @@ jobs:
                       samples=[run for i in ids for run in reports[i]["runs"][transport]]
                       stats[transport][mode]={k:statistics.median(v[k] for v in samples) for k in
                           ("wall_ms","preview_ms","outside_preview_headers_ms","render_ms","restore_ms","shadows_ms")}
-              print(json.dumps({"renderer":renderer,"stats":stats,"png_exact":True},indent=2))
+              hist={}
+              for mode in ("baseline","retain"):
+                  data=json.loads((root/f"{mode}-hist"/"histogram.json").read_text())
+                  assert data["lost"]==0
+                  raw=json.loads((root/f"{mode}-hist"/"batch.json").read_text())
+                  rep=next(r for r in raw["results"] if r["renderer"]==renderer)
+                  assert all(tuple(run["png_sha256"])==digests[0] for group in rep["runs"].values() for run in group)
+                  hist[mode]={}
+                  for transport in ("single","batch"):
+                      windows=data["renderers"][renderer][transport]["windows"]
+                      assert len(windows)==7
+                      totals=[]
+                      for window in windows:
+                          entries=window["view_surface"]["storage_histogram"]
+                          atlas=[e for e in entries if e[:6]==["shadows",3072,2048,7,True,False]]
+                          totals.append([sum(e[i] for e in atlas) for i in (6,7,8)])
+                      hist[mode][transport]=dict(zip(("count","logical_bytes","cpu_ns"),map(statistics.median,zip(*totals))))
+              assert hist["baseline"]["single"]["logical_bytes"] > hist["retain"]["single"]["logical_bytes"], hist
+              print(json.dumps({"renderer":renderer,"stats":stats,"atlas_histogram":hist,"png_exact":True},indent=2))
           PY
 
       - name: save preview pool results

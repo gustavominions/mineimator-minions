@@ -34,30 +34,42 @@ def call(name, /, *, raw=False, error=False, **args):
 
 max_live_pools = 0
 max_gizmos = 0
+max_transferred = 0
+max_eligible = 0
 def check_ownership(stage):
-    global max_live_pools, max_gizmos
+    global max_live_pools, max_gizmos, max_transferred, max_eligible
     assert stage["mode"] == opts.mode
     retain = opts.mode == "retain-check"
     assert stage["retained"] == retain, stage
     before, after = stage["before"], stage["after"]
     live_pools = {p["id"]: p for p in before["pools"] if p["retainable"]}
+    eligible = {p["atlas"]: p for p in live_pools.values() if p["atlas_eligible"]}
     max_live_pools = max(max_live_pools, len(live_pools))
     max_gizmos = max(max_gizmos, before["gizmo_count"])
+    max_eligible = max(max_eligible, len(eligible))
     assert after["image_count"] == 0, stage
     pools = {p["id"]: p for p in after["pools"]}
-    assert set(pools) == (set(live_pools) if retain else set()), stage
-    for sid,p in pools.items():
-        old = live_pools[sid]
+    transferred = set(stage["transferred"])
+    assert len(transferred) == len(stage["transferred"]) <= 2, stage
+    max_transferred = max(max_transferred, len(transferred))
+    assert transferred <= set(eligible), stage
+    if not retain or not stage["success"]:
+        assert not transferred and not pools, stage
+    assert {p["atlas"] for p in pools.values()} == transferred, stage
+    assert len(pools) == len(transferred), stage
+    assert not (set(pools) & {p["id"] for p in before["pools"]}), stage
+    for p in pools.values():
+        old = eligible[p["atlas"]]
         assert (p["owner"],p["width"],p["height"]) == (old["owner"],old["width"],old["height"]), stage
-        assert not p["gbuffers_ready"] and p["shadow_ready"] == 0 and p["sample"] == -1, stage
+        assert not p["gbuffers_ready"] and p["shadow_ready"] == 0 and p["shadow_cache"] == 0 and p["sample"] == -1, stage
+        assert p["surface_count"] == 1, stage
     old_views = {v["id"]:v for v in before["views"]}
     views = {v["id"]:v for v in after["views"]}
     assert set(views) == set(old_views), stage
     for sid,v in views.items():
         old = old_views[sid]
         assert v["surface"] == old["surface"] and v["dirty"] and v["gizmo_dirty"], stage
-        expected = (old["gizmo"],old["gizmo_temp"]) if retain and v["live"] else (-1,-1)
-        assert (v["gizmo"],v["gizmo_temp"]) == expected, stage
+        assert (v["gizmo"],v["gizmo_temp"]) == (-1,-1), stage
 
 assert call("get_app_state")["assets_ready"]
 start_log = opts.log.stat().st_size
@@ -114,8 +126,18 @@ with tempfile.TemporaryDirectory(prefix="minions-preview-pool-") as tmp:
         assert call("get_app_state") == baseline
         assert call("get_timeline",save_id=cube) == cube_state
         call("capture_viewport",raw=True)
+        response = call("render_camera_frame", raw=True, camera_save_id=cam,
+            renderer="standard",width=320,height=180,frame=0,samples=2,profile=True)
+        count += 1
+        check_ownership(json.loads(response["content"][0]["text"])["pool_stage"])
+        assert call("get_app_state") == baseline
     # The final project reset exercises native cleanup after retained pools.
     call("project_action", action="new",folder=str(root/"final"),name="final")
+    final_cam = call("create_object", type="camera", name="camera")["save_id"]
+    response = call("render_camera_frame", raw=True, camera_save_id=final_cam,
+        renderer="quick",width=64,height=64,frame=0,samples=1,profile=True)
+    count += 1
+    check_ownership(json.loads(response["content"][0]["text"])["pool_stage"])
 
 with opts.log.open("rb") as log:
     log.seek(start_log)
@@ -137,12 +159,18 @@ with opts.log.open("rb") as log:
         for role in (("main","second") if opts.expect_views == 2 else ("main",)):
             assert any(key.startswith(f"{scene}:{role}:") for key in view_hashes), (scene,role,view_hashes)
 assert len(stages) == count, (len(stages),count)
+last_project = None
 for stage in stages:
     check_ownership(stage)
+    if stage["project"] != last_project:
+        assert not stage["prior_alive"], stage
+        last_project = stage["project"]
 assert max_live_pools >= opts.expect_views, (max_live_pools,opts.expect_views)
 assert max_gizmos > 0, "no live native gizmo surface observed"
+assert max_eligible >= opts.expect_views, (max_eligible, opts.expect_views)
+assert max_transferred == (opts.expect_views if opts.mode == "retain-check" else 0), max_transferred
 if opts.mode == "baseline-check":
     opts.reference.write_text(json.dumps({"previews":hashes,"native_views":view_hashes},sort_keys=True),encoding="utf-8")
 else:
     assert json.loads(opts.reference.read_text(encoding="utf-8")) == {"previews":hashes,"native_views":view_hashes}
-print(f"preview pool stage {opts.mode}: {count} cleanups, {max_live_pools} live native pools, {max_gizmos} gizmos")
+print(f"preview pool stage {opts.mode}: {count} cleanups, {max_live_pools} live native pools, {max_gizmos} gizmos, {max_transferred} transferred atlases")

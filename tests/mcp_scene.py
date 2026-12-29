@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import urllib.request
 import uuid
 
@@ -157,6 +158,33 @@ try:
     assert call("get_timeline", save_id=label)["text"] == "#abcdef"
     call("set_timeline_values", save_id=label, values={"TEXT": cube})
     assert call("get_timeline", save_id=label)["text"] == cube
+
+    root_cube = create("cube", prefix + "-aim-root")
+    call("add_keyframe", save_id=root_cube, frame=0, values={"POS_Y": 0, "TRANSITION": "linear"})
+    call("add_keyframe", save_id=root_cube, frame=20, values={"POS_Y": 20})
+    call("set_playback", marker=4, playing=False)
+    before_look = call("get_app_state")
+    root_before = call("get_timeline", save_id=root_cube)
+    call("set_timeline_values", save_id=root_cube, frame=900, look_at=[10, 30, 10],
+         values={"NOT_A_REAL_PROPERTY": 1}, error=True)
+    call("add_keyframe", save_id=root_cube, frame=901, look_at=[10, 30, 10],
+         values={"POS_X": "invalid"}, error=True)
+    call("set_timeline_values", save_id=root_cube, frame=902, look_at=[10, 30, 10],
+         values=[], error=True)
+    call("add_keyframe", save_id=root_cube, frame=903, values=[], error=True)
+    call("set_timeline_values", save_id=root_cube, frame=904, look_at=[10, 30, 10], text=123, error=True)
+    assert call("get_app_state") == before_look
+    assert call("get_timeline", save_id=root_cube) == root_before
+
+    looked = call("set_timeline_values", save_id=root_cube, frame=10, look_at=[14, 30, 10],
+                  values={"POS_X": 4})
+    assert looked["frame"] == 10
+    pose = next(k["values"] for k in call("get_timeline", save_id=root_cube)["keyframes"] if k["frame"] == 10)
+    assert abs(pose["POS_X"] - 4) < 1e-6 and abs(pose["POS_Y"] - 10) < 1e-6, pose
+    angles = {"ROT_X": -math.degrees(math.atan2(10, math.hypot(10, 20))),
+              "ROT_Z": math.degrees(math.atan2(10, 20))}
+    for name, angle in angles.items():
+        assert abs((pose[name] - angle + 180) % 360 - 180) < 1e-5, pose
 
     cam = create("camera", prefix + "-camera")
     call("camera_look_at", save_id=cam, target=[0, 50, 20])

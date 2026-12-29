@@ -2196,6 +2196,10 @@ namespace CppProject
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
 
+		if (args.contains("values") && !args["values"].isObject())
+			return MakeTextResult("values must be an object.", true);
+		if (args.contains("text") && !args["text"].isString())
+			return MakeTextResult("text must be a string.", true);
 		QJsonObject valuesObj = args["values"].toObject();
 		QJsonArray applied;
 		QJsonArray unknown;
@@ -2226,29 +2230,11 @@ namespace CppProject
 			valuesObj["ease_out_y"] = eo[1].toDouble();
 		}
 
-		// Optional look_at: [x, y, z] auto-computes rot_x & rot_z
-		if (args.contains("look_at") && args["look_at"].isArray() && args["look_at"].toArray().size() >= 3)
+		const bool lookAt = args.contains("look_at");
+		if (lookAt)
 		{
-			QJsonArray tgt = args["look_at"].toArray();
-			if (args.contains("frame"))
-			{
-				action_tl_play_break(ScopeAny(global::_app->id));
-				global::_app->timeline_marker = frame;
-				tl_update_values(ScopeAny(tl->id));
-			}
-			double cx = tl->value.Value(e_value_POS_X).ToReal();
-			double cy = tl->value.Value(e_value_POS_Y).ToReal();
-			double cz = tl->value.Value(e_value_POS_Z).ToReal();
-			for (auto it = valuesObj.begin(); it != valuesObj.end(); ++it)
-			{
-				if (it.key().compare("pos_x", Qt::CaseInsensitive) == 0) cx = it.value().toDouble(cx);
-				if (it.key().compare("pos_y", Qt::CaseInsensitive) == 0) cy = it.value().toDouble(cy);
-				if (it.key().compare("pos_z", Qt::CaseInsensitive) == 0) cz = it.value().toDouble(cz);
-			}
-			double rx = 0.0, rz = 0.0;
-			ComputeLookAtAngles(cx, cy, cz, tgt[0].toDouble(), tgt[1].toDouble(), tgt[2].toDouble(), rx, rz);
-			valuesObj["rot_x"] = rx;
-			valuesObj["rot_z"] = rz;
+			valuesObj["rot_x"] = 0.0;
+			valuesObj["rot_z"] = 0.0;
 		}
 
 		QList<QPair<IntType, VarType>> edits;
@@ -2274,6 +2260,36 @@ namespace CppProject
 		}
 		if (edits.isEmpty())
 			return MakeTextResult("No values provided.", true);
+
+		// Optional look_at: [x, y, z] auto-computes rot_x & rot_z
+		if (lookAt)
+		{
+			QJsonArray tgt = args["look_at"].toArray();
+			if (args.contains("frame"))
+			{
+				action_tl_play_break(ScopeAny(global::_app->id));
+				global::_app->timeline_marker = frame;
+				tl_update_values(ScopeAny(tl->id));
+			}
+			double cx = tl->value.Value(e_value_POS_X).ToReal();
+			double cy = tl->value.Value(e_value_POS_Y).ToReal();
+			double cz = tl->value.Value(e_value_POS_Z).ToReal();
+			for (auto it = valuesObj.begin(); it != valuesObj.end(); ++it)
+			{
+				if (it.key().compare("pos_x", Qt::CaseInsensitive) == 0) cx = it.value().toDouble(cx);
+				if (it.key().compare("pos_y", Qt::CaseInsensitive) == 0) cy = it.value().toDouble(cy);
+				if (it.key().compare("pos_z", Qt::CaseInsensitive) == 0) cz = it.value().toDouble(cz);
+			}
+			double rx = 0.0, rz = 0.0;
+			ComputeLookAtAngles(cx, cy, cz, tgt[0].toDouble(), tgt[1].toDouble(), tgt[2].toDouble(), rx, rz);
+			for (int i = 0; i < edits.size(); i++)
+			{
+				if (applied[i].toString() == "rot_x")
+					edits[i].second = RealType(rx);
+				else if (applied[i].toString() == "rot_z")
+					edits[i].second = RealType(rz);
+			}
+		}
 
 		if (!ApplyTimelineEdits(tl, frame, args.contains("frame") || tl->animated, edits))
 			return MakeTextResult("Failed to create keyframe.", true);
@@ -2416,6 +2432,9 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame, true))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
+
+		if (args.contains("values") && !args["values"].isObject())
+			return MakeTextResult("values must be an object.", true);
 
 		QJsonObject valueResult;
 		if (!args["values"].toObject().isEmpty() || args.contains("look_at") || args.contains("text") || args.contains("ease_in") || args.contains("ease_out"))

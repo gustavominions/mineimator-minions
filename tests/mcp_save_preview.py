@@ -222,10 +222,85 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
     check_light(call("get_timeline", save_id=light), 0)
     print("animated light explicit frame regression passed")
 
-
 with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
     import gzip
     import hashlib
+    import time
+    import zlib
+
+    def png_rgba(data):
+        assert data[:8] == b"\x89PNG\r\n\x1a\n"
+        pos = 8
+        header = None
+        compressed = bytearray()
+        palette = b""
+        transparency = b""
+        while pos < len(data):
+            length = struct.unpack_from(">I", data, pos)[0]
+            kind = data[pos + 4:pos + 8]
+            body = data[pos + 8:pos + 8 + length]
+            assert len(body) == length and zlib.crc32(kind + body) & 0xffffffff == struct.unpack_from(">I", data, pos + 8 + length)[0]
+            pos += length + 12
+            if kind == b"IHDR":
+                header = struct.unpack(">IIBBBBB", body)
+            elif kind == b"IDAT":
+                compressed.extend(body)
+            elif kind == b"PLTE":
+                palette = body
+            elif kind == b"tRNS":
+                transparency = body
+            elif kind == b"IEND":
+                break
+        assert header is not None and pos == len(data)
+        width, height, depth, color, compression, filtering, interlace = header
+        assert (width, height) == (96, 64) and depth == 8 and (compression, filtering, interlace) == (0, 0, 0), header
+        channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+        stride = width * channels
+        raw = zlib.decompress(compressed)
+        assert len(raw) == height * (stride + 1)
+        previous = bytearray(stride)
+        rgba = bytearray()
+        for y in range(height):
+            start = y * (stride + 1)
+            mode = raw[start]
+            assert 0 <= mode <= 4, mode
+            row = bytearray(raw[start + 1:start + 1 + stride])
+            for x in range(stride):
+                a = row[x - channels] if x >= channels else 0
+                b = previous[x]
+                c = previous[x - channels] if x >= channels else 0
+                if mode == 1:
+                    row[x] = (row[x] + a) & 255
+                elif mode == 2:
+                    row[x] = (row[x] + b) & 255
+                elif mode == 3:
+                    row[x] = (row[x] + ((a + b) // 2)) & 255
+                elif mode == 4:
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    row[x] = (row[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+            for x in range(0, stride, channels):
+                value = row[x:x + channels]
+                if color == 6:
+                    rgba.extend(value)
+                elif color == 2:
+                    alpha = 0 if transparency and tuple(value) == struct.unpack(">HHH", transparency) else 255
+                    rgba.extend(value + bytes((alpha,)))
+                elif color == 3:
+                    index = value[0]
+                    assert index * 3 + 3 <= len(palette)
+                    rgba.extend(palette[index * 3:index * 3 + 3])
+                    rgba.append(transparency[index] if index < len(transparency) else 255)
+                elif color == 4:
+                    gray, alpha = value
+                    rgba.extend((gray, gray, gray, alpha))
+                else:
+                    gray = value[0]
+                    alpha = 0 if transparency and gray == struct.unpack(">H", transparency)[0] else 255
+                    rgba.extend((gray, gray, gray, alpha))
+            previous = row
+        return bytes(rgba)
+
 
     root = Path(tmp)
     renders = []
@@ -255,18 +330,59 @@ with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
             preview(path, cam, renderer="quick", frame=0, remove_background=True)
             return path.read_bytes()
 
+        def report_state(stage):
+            print(stage, "app", json.dumps(call("get_app_state"), sort_keys=True), flush=True)
+            print(stage, "environment", json.dumps(call("get_environment"), sort_keys=True), flush=True)
+            print(stage, "camera", json.dumps(call("get_timeline", save_id=cam), sort_keys=True), flush=True)
+            print(stage, "cube", json.dumps(call("get_timeline", save_id=cube), sort_keys=True), flush=True)
+            print(stage, "resource", json.dumps([x for x in call("list_resources")["resources"] if x["save_id"] == sid], sort_keys=True), flush=True)
+
+        def report_images(stage, a, b):
+            pa, pb = png_rgba(a), png_rgba(b)
+            assert len(pa) == len(pb) == 96 * 64 * 4
+            diff = [abs(x-y) for x, y in zip(pa, pb)]
+            pixels = sum(pa[i:i+4] != pb[i:i+4] for i in range(0, len(pa), 4))
+            alpha = sum(pa[i] != pb[i] for i in range(3, len(pa), 4))
+            print(stage, "png", hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest(),
+                  "rgba", hashlib.sha256(pa).hexdigest(), hashlib.sha256(pb).hexdigest(),
+                  "changed_pixels", pixels, "alpha_changes", alpha, "max_channel_delta", max(diff),
+                  "mean_channel_delta", sum(diff) / len(diff), flush=True)
+
+        report_state("before map preview")
         baseline = map_image(root / f"map-before-{index}.png")
+        repeat = map_image(root / f"map-before-repeat-{index}.png")
+        report_images("before repeat", baseline, repeat)
         saved = call("project_action", action="save")
         scene = Path(saved["path"])
         assert saved["saved"] and scene.is_file()
         document = json.loads(scene.read_text(encoding="utf-8"))
         entries = [r for r in document["resources"] if r["id"] == sid]
         assert len(entries) == 1 and entries[0]["filename"] == external.name, entries
+        print("saved map document keys", sorted(document), flush=True)
+        for key in ("resources", "templates", "timelines", "project"):
+            if key in document:
+                print("saved", key, json.dumps(document[key], sort_keys=True), flush=True)
+        report_state("after ordinary save")
+        saved_preview = map_image(root / f"map-saved-{index}.png")
+        report_images("after ordinary save", baseline, saved_preview)
         assert call("project_action", action="open", path=str(scene))["loaded"]
+        report_state("immediately after reopen")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = [x for x in call("list_resources")["resources"] if x["save_id"] == sid]
+            if call("get_app_state")["assets_ready"] and len(current) == 1 and current[0]["ready"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("reopened map or editor did not become ready")
+        report_state("ready after reopen")
         entries = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
         assert len(entries) == 1 and entries[0]["ready"] and entries[0]["filename"] == external.name, entries
         assert call("get_timeline", save_id=cube)["name"] == "map cube"
         reopened = map_image(root / f"map-after-{index}.png")
+        report_images("reopened ready", baseline, reopened)
+        reopened_repeat = map_image(root / f"map-after-repeat-{index}.png")
+        report_images("reopened repeat", reopened, reopened_repeat)
         assert reopened == baseline, "map preview changed across save and reopen"
         assert copied.read_bytes() == original and external.read_bytes() == original
         renders.append(reopened)

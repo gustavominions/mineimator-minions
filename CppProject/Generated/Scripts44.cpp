@@ -100,13 +100,13 @@ namespace CppProject
 		global::render_background = true;
 		global::render_hidden = false;
 		sVar(timeline_marker) = sVar(exportmovie_marker_previous);
+		app_update_animate(self, true, null_, true);
 		if (auto previous = lastExport.ReleaseCamera())
 		{
-			app_update_animate(self, true);
 			obj_timeline* camera = ObjTypeOpt(obj_timeline, IntType(*previous));
 			sVar(timeline_camera) = camera && camera->type == e_tl_type_CAMERA ? camera->id : null_;
-			view_changed();
 		}
+		view_changed();
 		VarType fn;
 		if (sVar(exportmovie_format) == /*"png"*/ STR(112))
 			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);

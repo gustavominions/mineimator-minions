@@ -164,6 +164,25 @@ try:
     call("camera_look_at", save_id="invalid-camera", target=[0, 50, 20], error=True)
     call("list_camera_effects", camera_save_id="invalid-camera", error=True)
     call("configure_particles", save_id=cube, spawn_amount=10, error=True)
+    playback = call("get_app_state")
+    original_repeat = playback["timeline_repeat_mode"]
+    try:
+        for mode in ("off", "repeat", "SEAMLESS"):
+            actual = call("set_playback", repeat=mode)
+            assert actual["timeline_repeat_mode"] == mode.lower()
+            assert call("get_app_state")["timeline_repeat_mode"] == mode.lower()
+            resource = rpc("resources/read", {"uri": "mineimator://state"})["contents"]
+            assert json.loads(resource[0]["text"])["timeline_repeat_mode"] == mode.lower()
+
+        before = call("get_app_state")
+        call("set_playback", marker=999, repeat="unknown", error=True)
+        call("set_playback", tempo=120, playing="yes", error=True)
+        call("set_playback", marker="10", repeat="off", error=True)
+        call("set_playback", tempo=False, repeat="off", error=True)
+        assert call("get_app_state") == before
+    finally:
+        assert call("set_playback", repeat=original_repeat)["timeline_repeat_mode"] == original_repeat
+    print("playback state round-trip passed")
     print("scene regression checks passed")
 finally:
     for sid in reversed(created):

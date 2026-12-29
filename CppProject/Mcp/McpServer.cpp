@@ -1443,6 +1443,8 @@ namespace CppProject
 		o["timeline_length"] = global::_app->timeline_length.ToReal();
 		o["project_tempo"] = global::_app->project_tempo.ToReal();
 		o["timeline_playing"] = bool(global::_app->timeline_playing);
+		o["timeline_repeat_mode"] = !bool(global::_app->timeline_repeat) ? "off" :
+			(bool(global::_app->timeline_seamless_repeat) ? "seamless" : "repeat");
 		o["project_render_samples"] = global::_app->project_render_samples.ToReal();
 		o["project_render_shadows"] = bool(global::_app->project_render_shadows);
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
@@ -2364,22 +2366,30 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
-		if (args.contains("marker") && args["marker"].isDouble())
+		for (const QString& key : {QString("marker"), QString("tempo")})
+			if (args.contains(key) && (!args[key].isDouble() || !std::isfinite(args[key].toDouble())))
+				return MakeTextResult(key + " must be a number.", true);
+		if (args.contains("playing") && !args["playing"].isBool())
+			return MakeTextResult("playing must be a boolean.", true);
+		const QString repeat = args["repeat"].toString().toLower();
+		if (args.contains("repeat") && (!args["repeat"].isString() ||
+			(repeat != "off" && repeat != "repeat" && repeat != "seamless")))
+			return MakeTextResult("repeat must be off, repeat or seamless.", true);
+
+		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
-		if (args.contains("tempo") && args["tempo"].isDouble())
+		if (args.contains("tempo"))
 			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
-		if (args.contains("playing") && args["playing"].isBool())
+		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();
 			if (wantPlay != bool(global::_app->timeline_playing))
 				action_tl_play(ScopeAny(global::_app->id), false);
 		}
-		if (args.contains("repeat") && args["repeat"].isString())
+		if (args.contains("repeat"))
 		{
-			QString r = args["repeat"].toString().toLower();
-			if (r == "off") { global::_app->timeline_repeat = false; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "repeat") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "seamless") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = true; }
+			global::_app->timeline_repeat = repeat != "off";
+			global::_app->timeline_seamless_repeat = repeat == "seamless";
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));

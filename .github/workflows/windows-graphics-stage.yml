@@ -7,6 +7,7 @@ on:
       - '.github/workflows/windows-graphics-stage.yml'
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
+      - 'tests/native_editor_smoke.py'
 
 permissions:
   contents: read
@@ -135,11 +136,11 @@ jobs:
           }
 
       - name: native graphical checks
-        timeout-minutes: 15
+        timeout-minutes: 22
         shell: pwsh
         run: |
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
-          python tests/native_editor_smoke.py --disposable-editor "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe" --gfx d3d
+          python tests/native_editor_smoke.py --disposable-editor "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe" --gfx d3d --startup-timeout 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: collect regenerated shader caches

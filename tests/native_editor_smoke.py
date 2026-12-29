@@ -37,8 +37,8 @@ def create_project(opener, url, folder):
     assert Path(state["project_folder"]).resolve() == folder.resolve(), state
 
 
-def wait_ready(proc, opener, url, port):
-    deadline = time.monotonic() + 240
+def wait_ready(proc, opener, url, port, timeout=240):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"editor exited with code {proc.returncode}")
@@ -52,14 +52,17 @@ def wait_ready(proc, opener, url, port):
         if state["assets_ready"] is True and state["window_state"] == "":
             return
         time.sleep(1)
-    raise TimeoutError("native editor did not reach assets_ready")
+    raise TimeoutError(f"native editor did not reach assets_ready within {timeout} seconds")
 
 
 def main():
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
+    parser.add_argument("--startup-timeout", type=int, default=240)
     opts = parser.parse_args()
+    if opts.startup_timeout <= 0:
+        parser.error("--startup-timeout must be positive")
     app = opts.disposable_editor.resolve(strict=True)
     assert app.is_file()
     tests = Path(__file__).resolve().parent
@@ -86,7 +89,7 @@ def main():
                 cwd=app.parent, env=env, stdout=output, stderr=subprocess.STDOUT,
             )
             try:
-                wait_ready(proc, opener, url, port)
+                wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 for filename in ("mcp_scene.py", "mcp_save_preview.py"):
                     subprocess.run(

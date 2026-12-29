@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -828,6 +829,7 @@ namespace CppProject
 							
 							render_world_start_light(self->world_pos, point3D_add(self->world_pos, look), sampleoffset, self->id);
 							multiview = (pointdirect && render_high_shadows_viewports(true, atlassize, global::render_proj_from, global::render_light_far));
+							RenderPassProfile::PointShadowPass(multiview);
 							render_world(ScopeAny(self), e_render_mode_HIGH_LIGHT_POINT_DEPTH);
 							render_world_done();
 							if (multiview)

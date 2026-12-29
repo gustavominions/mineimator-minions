@@ -260,6 +260,7 @@ namespace CppProject
 		static QString glslVersion;
 		static BoolType gl40Supported;
 		static BoolType gl43Supported; // Required for SSBO
+		static BoolType glPointMultiviewSupported;
 		static QOpenGLFunctions_4_3_Core* gl43Core;
 	};
 }

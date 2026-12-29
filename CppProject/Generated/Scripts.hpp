@@ -8,9 +8,11 @@
 
 #pragma once
 #include "GmlFunc.hpp"
+#include <memory>
 
 namespace CppProject
 {
+	namespace MaterialGraph { struct Document; }
 	#define mineimator_version /*"1.3.9"*/ STR(2461)
 	#define mineimator_version_sub /*"Minions"*/ STR(2462)
 	#define mineimator_version_extra /*""*/ STR(0)
@@ -1840,6 +1842,9 @@ namespace CppProject
 		e_uniform_USE_PACKED_HDR,
 		e_uniform_VOLUME_BUFFER_SIZE,
 		e_uniform_BLUR_STRENGTH,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
 		e_uniform_amount
 	};
 	
@@ -5974,6 +5979,7 @@ namespace CppProject
 		VarType rot_point_custom;
 		VarType rot_point;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_history_save();
 		void InitMembers() override;
 	};
@@ -8261,6 +8267,7 @@ namespace CppProject
 		BoolType history_resource_update;
 		IntType project_changed;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_timeline();
 		~obj_timeline();
 		void InitMembers() override;
@@ -9316,6 +9323,7 @@ namespace CppProject
 	void action_tl_frame_rot(ScopeAny self, RealType value, BoolType add);
 	void action_tl_frame_rot_xyz(ScopeAny self, VarType rotation);
 	void action_tl_frame_roughness(ScopeAny self, RealType value, VarType add);
+	void action_tl_material_graph(ScopeAny self, VarType text);
 	void action_tl_frame_scale(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_all_axis(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_xyz(ScopeAny self, VarType value);
@@ -14804,6 +14812,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
 	#define M_aa_mode IntType(1)

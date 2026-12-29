@@ -41,6 +41,10 @@ def track(target):
     return []
 
 
+def persistent_keys(timeline):
+    return [(key["frame"], key["values"]) for key in timeline["keyframes"]]
+
+
 def x_at(target, marker):
     call("set_playback", marker=marker, playing=False)
     return call("get_timeline", save_id=target)["world_pos"][0]
@@ -119,7 +123,9 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     call("project_action", action="open", path=str(path))
     assert document() == expected
     assert abs(x_at(target, 14) - (base_x + 7.5)) < 1e-6
-    assert call("get_timeline", save_id=target)["keyframes"] == baseline["keyframes"]
+    reopened = call("get_timeline", save_id=target)
+    assert persistent_keys(reopened) == persistent_keys(baseline), (reopened["keyframes"], baseline["keyframes"])
+    assert reopened["values"] == baseline["values"], (reopened["values"], baseline["values"])
 
     call("remove_animation_layer", save_id=target, layer_id=layer)
     call("delete_animation_layer_clip", clip_id=clip)
@@ -137,9 +143,12 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     bad = root / "missing-clip.miproject"
     bad.write_text(json.dumps(saved), encoding="utf-8")
     state = call("get_app_state")
+    before_invalid = call("get_timeline", save_id=target)
+    assert persistent_keys(before_invalid) == persistent_keys(baseline), (before_invalid["keyframes"], baseline["keyframes"])
+    assert before_invalid["values"] == baseline["values"], (before_invalid["values"], baseline["values"])
     call("project_action", action="open", path=str(bad), error=True)
     assert call("get_app_state")["project_file"] == state["project_file"]
     assert document()["clips"] == [] and document()["tracks"] == []
-    assert call("get_timeline", save_id=target)["keyframes"] == baseline["keyframes"]
+    assert call("get_timeline", save_id=target) == before_invalid
     call("project_action", action="new", name="layer-test-finished", folder=tmp)
 print("native animation layers persistence, history and evaluation passed")

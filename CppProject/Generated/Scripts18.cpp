@@ -977,6 +977,7 @@ namespace CppProject
 	
 	void action_tl_keyframes_move_done(ScopeAny self)
 	{
+		QVector<IntType> replayFrames;
 		if (global::history_undo)
 		{
 			withOne (Object, global::history_data, self->id)
@@ -990,6 +991,7 @@ namespace CppProject
 						if (self->position == self->new_position)
 							continue;
 						IntType index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+						replayFrames.append(self->id);
 						ds_list_delete_value(idInt(self->timeline, keyframe_list), self->id);
 						for (IntType a = IntType(0); a < idInt(self.otherId, kf_move_amount); a++)
 							if (save_id_find(idArr(self.otherId, kf_move_tl_save_id).Value(a)) == self->timeline && newindex.IntValue(a) > index)
@@ -1014,6 +1016,7 @@ namespace CppProject
 							if (self->position == self->new_position)
 								continue;
 							IntType index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+							replayFrames.append(self->id);
 							ds_list_delete_value(idInt(self->timeline, keyframe_list), self->id);
 							for (IntType a = IntType(0); a < idInt(self.otherId, kf_move_amount); a++)
 								if (save_id_find(idArr(self.otherId, kf_move_tl_save_id).Value(a)) == self->timeline && oldindex.IntValue(a) > index)
@@ -1050,18 +1053,15 @@ namespace CppProject
 		
 		if (global::history_undo || global::history_redo)
 		{
-			withAll (obj_keyframe, self->id)
-			{
-				if (!(self->selected > 0) || self->position == self->new_position)
-					continue;
-				withOne (Object, self->timeline, self->id)
+			for (IntType keyframe : replayFrames)
+				withOne (obj_keyframe, keyframe, self->id)
 				{
-					tl_keyframe_add(self, static_cast<obj_keyframe*>(Obj(self.otherId))->new_position, self.otherId);
-					sBool(update_matrix) = true;
+					withOne (Object, self->timeline, self->id)
+					{
+						tl_keyframe_add(self, static_cast<obj_keyframe*>(Obj(self.otherId))->new_position, self.otherId);
+						sBool(update_matrix) = true;
+					}
 				}
-				
-			}
-			
 		}
 		tl_update_length();
 	}

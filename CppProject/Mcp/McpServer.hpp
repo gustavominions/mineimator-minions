@@ -61,13 +61,18 @@ namespace CppProject
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
+		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
+		QJsonObject ToolDeleteKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetPlayback(const QJsonObject& args);
 		QJsonObject ToolAddCameraEffect(const QJsonObject& args);
 		QJsonObject ToolListCameraEffects(const QJsonObject& args);
 		QJsonObject ToolAddModifier(const QJsonObject& args);
 		QJsonObject ToolListModifiers(const QJsonObject& args);
 		QJsonObject ToolConfigureIK(const QJsonObject& args);
+		QJsonObject ToolCapturePose(const QJsonObject& args);
+		QJsonObject ToolApplyPose(const QJsonObject& args);
 		QJsonObject ToolConfigureParticles(const QJsonObject& args);
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);
@@ -75,6 +80,7 @@ namespace CppProject
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);
+		QJsonObject ToolExportRig(const QJsonObject& args);
 		QJsonObject ToolExportWorldSchematic(const QJsonObject& args);
 		QJsonObject ToolBindResource(const QJsonObject& args);
 		QJsonObject ToolListResources();

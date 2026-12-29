@@ -1898,9 +1898,13 @@ namespace CppProject
 		if (!args["new_name"].isString())
 			return MakeTextResult("new_name is required.", true);
 		QString newName = args["new_name"].toString();
-		global::_app->project_changed = true;
-		tl->name = StringType(newName);
-		tl_update_display_name(ScopeAny(tl->id));
+		if (tl->name.ToStr().QStr() != newName)
+		{
+			QScopedValueRollback<VarType> target(global::_app->timeline_rename, VarType(tl->id));
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			action_tl_name_single(ScopeAny(global::_app->id), StringType(newName));
+			global::_app->project_changed = true;
+		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
 	}
 

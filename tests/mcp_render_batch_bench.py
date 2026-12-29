@@ -10,6 +10,8 @@ import tempfile
 import time
 import urllib.request
 
+from png_corner import png_corner
+
 
 def digest(item, width=None, height=None):
     assert item["mimeType"] == "image/png"
@@ -33,12 +35,14 @@ def measure(request, camera, renderer, frames, width, height, samples, batch, di
     stages = {}
     shadows = 0
     shadow_passes = []
+    sky = []
     profiles = []
     images = []
     for frame, result in zip(frames, results):
         meta = json.loads(result["content"][0]["text"])
         assert meta["frame"] == frame
         hashes.append(digest(result["content"][1], width, height))
+        sky.append(png_corner(base64.b64decode(result["content"][1]["data"])))
         if diagnostic:
             profiles.append(meta)
             images.append(result["content"][1]["data"])
@@ -56,7 +60,7 @@ def measure(request, camera, renderer, frames, width, height, samples, batch, di
             "response_bytes": http["response_bytes"], "http_requests": len(client),
             "render_ms": stages["render"], "restore_ms": stages["restore"],
             "shadows_ms": shadows, "server_stages_ms": stages, "point_shadow_passes": shadow_passes,
-            "png_sha256": hashes, "profiles": profiles, "images": images}
+            "png_sha256": hashes, "sky_rgba": sky, "profiles": profiles, "images": images}
 
 
 def main():
@@ -68,6 +72,7 @@ def main():
     parser.add_argument("--groups", type=int, default=5)
     parser.add_argument("--lights", type=int, choices=(0, 1, 4), default=0)
     parser.add_argument("--diagnostics-dir", type=Path)
+    parser.add_argument("--expect-sky", action="store_true", help="assert opaque daytime sky corner")
     parser.add_argument("--renderers", nargs="+", choices=("quick", "standard", "realistic"),
                         default=("quick", "standard", "realistic"))
     parser.add_argument("--width", type=int, default=320)
@@ -184,6 +189,8 @@ def main():
                                    for passes, multi in pair[mode]["point_shadow_passes"]), pair[mode]
                 if opts.diagnostics_dir is not None:
                     failed = pair["single"]["png_sha256"] != pair["batch"]["png_sha256"]
+                    failed |= opts.expect_sky and any(pixel != (129, 172, 255, 255)
+                        for group in pair.values() for pixel in group["sky_rgba"])
                     if failed:
                         opts.diagnostics_dir.mkdir(parents=True, exist_ok=True)
                         for mode, group in pair.items():
@@ -194,6 +201,9 @@ def main():
                     for group in pair.values():
                         group.pop("images")
                         group.pop("profiles")
+                if opts.expect_sky:
+                    assert all(pixel == (129, 172, 255, 255)
+                               for group in pair.values() for pixel in group["sky_rgba"]), pair
                 assert pair["single"]["png_sha256"] == pair["batch"]["png_sha256"], pair
                 a, b, c, d = pair["single"]["png_sha256"]
                 assert a == d and b == c and a != b, pair

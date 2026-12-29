@@ -1,4 +1,5 @@
 #include "McpServer.hpp"
+#include "KeyframeBatch.hpp"
 
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
@@ -478,7 +479,7 @@ namespace CppProject
 					return false;
 				frame = args["frame"].toDouble();
 			}
-			return std::isfinite(frame) && frame >= 0 && frame < 9007199254740992.0 && frame == std::floor(frame);
+			return ValidKeyframeFrame(frame);
 		}
 
 		bool IsNumericPoint(const QJsonValue& value, int size)
@@ -515,6 +516,32 @@ namespace CppProject
 			}
 			action_tl_keyframes_create(ScopeAny(global::_app->id));
 			return FindKeyframe(tl, frame);
+		}
+
+		bool ApplyTimelineEdits(obj_timeline* tl, RealType frame, bool keyframe, const QList<QPair<IntType, VarType>>& edits)
+		{
+			PrepareTimelineEdit(tl, frame);
+			if (keyframe)
+			{
+				obj_keyframe* kf = EnsureKeyframe(tl, frame);
+				if (!kf)
+					return false;
+				tl->keyframe_current = kf->id;
+			}
+			if (edits.isEmpty())
+				return true;
+
+			tl_value_set_start(ScopeAny(global::_app->id), null_, false);
+			for (const auto& edit : edits)
+				tl_value_set(ScopeAny(global::_app->id), edit.first, edit.second, false);
+			VarType record = global::_app->timeline_record_keyframes;
+			global::_app->timeline_record_keyframes = false;
+			tl_value_set_done();
+			global::_app->timeline_record_keyframes = record;
+			tl_update_values(ScopeAny(tl->id));
+			tl_update_matrix(ScopeAny(tl->id));
+			tl_update_length();
+			return true;
 		}
 
 		QJsonObject SerializeValues(const VarType& values, const ArrType& defaults)
@@ -956,6 +983,24 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
+			QJsonObject frame = MakeProp("integer", "Nonnegative frame position");
+			frame["minimum"] = 0;
+			QJsonObject item;
+			item["type"] = "object";
+			item["properties"] = QJsonObject{{"frame", frame}, {"values", MakeProp("object", "Optional e_value name to value map")}};
+			item["required"] = QJsonArray{"frame"};
+			item["additionalProperties"] = false;
+			QJsonObject keyframes = MakeProp("array", "Keyframes in application order; frame positions must be unique");
+			keyframes["items"] = item;
+			keyframes["minItems"] = 1;
+			keyframes["maxItems"] = MaxKeyframeBatch;
+			p["keyframes"] = keyframes;
+			tools.append(MakeToolDef("set_keyframes", "Validate and apply multiple keyframes to one timeline in order. Existing unspecified values are retained; new frames capture the current pose. Undo uses separate native history actions.", p, {"keyframes"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id");
+			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Nonnegative frame position of keyframe to delete");
 			tools.append(MakeToolDef("delete_keyframe", "Delete a keyframe on a timeline at the given frame.", p, {"frame"}));
 		}
@@ -1240,6 +1285,7 @@ namespace CppProject
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
+		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
@@ -1815,6 +1861,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetTimelineValues(const QJsonObject& args)
 	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
@@ -1902,24 +1950,8 @@ namespace CppProject
 		if (edits.isEmpty())
 			return MakeTextResult("No values provided.", true);
 
-		PrepareTimelineEdit(tl, frame);
-		if (args.contains("frame") || tl->animated)
-		{
-			obj_keyframe* kf = EnsureKeyframe(tl, frame);
-			if (!kf)
-				return MakeTextResult("Failed to create keyframe.", true);
-			tl_keyframe_select(kf->id);
-		}
-		tl_value_set_start(ScopeAny(global::_app->id), null_, false);
-		for (const auto& edit : edits)
-			tl_value_set(ScopeAny(global::_app->id), edit.first, edit.second, false);
-		VarType record = global::_app->timeline_record_keyframes;
-		global::_app->timeline_record_keyframes = false;
-		tl_value_set_done();
-		global::_app->timeline_record_keyframes = record;
-		tl_update_values(ScopeAny(tl->id));
-		tl_update_matrix(ScopeAny(tl->id));
-		tl_update_length();
+		if (!ApplyTimelineEdits(tl, frame, args.contains("frame") || tl->animated, edits))
+			return MakeTextResult("Failed to create keyframe.", true);
 
 		QJsonObject out;
 		out["save_id"] = tl->save_id.ToStr().QStr();
@@ -2041,6 +2073,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolAddKeyframe(const QJsonObject& args)
 	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
@@ -2056,11 +2090,8 @@ namespace CppProject
 				return result;
 			valueResult = QJsonDocument::fromJson(result["content"].toArray()[0].toObject()["text"].toString().toUtf8()).object();
 		}
-		else
-		{
-			PrepareTimelineEdit(tl, frame);
-			EnsureKeyframe(tl, frame);
-		}
+		else if (!ApplyTimelineEdits(tl, frame, true, {}))
+			return MakeTextResult("Failed to create keyframe.", true);
 		obj_keyframe* kf = FindKeyframe(tl, frame);
 		if (!kf)
 			return MakeTextResult("Failed to create keyframe.", true);
@@ -2068,6 +2099,61 @@ namespace CppProject
 		valueResult["frame"] = frame;
 		valueResult["save_id"] = tl->save_id.ToStr().QStr();
 		return MakeJsonResult(valueResult);
+	}
+
+	QJsonObject McpServer::ToolSetKeyframes(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+
+		QVector<KeyframeInput> frames;
+		QString error = ReadKeyframeBatch(args["keyframes"], frames);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+
+		QVector<QList<QPair<IntType, VarType>>> edits;
+		edits.reserve(frames.size());
+		for (int i = 0; i < frames.size(); i++)
+		{
+			QList<QPair<IntType, VarType>> frameEdits;
+			const QJsonObject& values = frames[i].values;
+			for (auto it = values.begin(); it != values.end(); ++it)
+			{
+				IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				if (vid < 0)
+					return MakeTextResult(QString("keyframes[%1]: unknown value: %2").arg(i).arg(it.key()), true);
+				VarType value;
+				if (!JsonToGmlVar(vid, it.value(), value))
+					return MakeTextResult(QString("keyframes[%1]: invalid value for %2").arg(i).arg(it.key()), true);
+				frameEdits.append(qMakePair(vid, value));
+			}
+			edits.append(frameEdits);
+		}
+
+		QJsonObject out;
+		out["save_id"] = tl->save_id.ToStr().QStr();
+		out["undo_grouped"] = false;
+		QJsonArray results;
+		for (int i = 0; i < frames.size(); i++)
+		{
+			obj_keyframe* kf = ApplyTimelineEdits(tl, frames[i].frame, true, edits[i]) ?
+				FindKeyframe(tl, frames[i].frame) : nullptr;
+			if (!kf)
+			{
+				out["completed"] = results.size();
+				out["keyframes"] = results;
+				out["failed_frame"] = frames[i].frame;
+				out["error"] = "Failed to create or edit keyframe.";
+				return MakeJsonResult(out, true);
+			}
+			results.append(QJsonObject{{"frame", frames[i].frame}, {"keyframe_id", qint64(kf->id)}});
+		}
+		out["completed"] = results.size();
+		out["keyframes"] = results;
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolDeleteKeyframe(const QJsonObject& args)

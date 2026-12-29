@@ -59,6 +59,7 @@ namespace CppProject
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
+		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetPlayback(const QJsonObject& args);
 		QJsonObject ToolAddCameraEffect(const QJsonObject& args);

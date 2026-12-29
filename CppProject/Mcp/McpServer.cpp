@@ -2619,6 +2619,7 @@ namespace CppProject
 					case e_res_type_TEXTURE:
 					case e_res_type_FONT:
 					case e_res_type_SOUND:
+					case e_res_type_PACK:
 						break;
 					default:
 						return MakeTextResult("Save As does not support resource type " + QString::number(qint64(resource->type.ToInt())) + ": " + resource->filename.ToStr().QStr(), true);
@@ -2628,6 +2629,8 @@ namespace CppProject
 					return MakeTextResult("Save As requires a local resource filename: " + filename, true);
 
 				QString path = source.filePath(filename);
+				if (resource->type == e_res_type_PACK)
+					path = project_save_pack_source(StringType(path), resource->filename.ToStr()).QStr();
 				QFileInfo sourceFile(path), cacheFile(path + ".meshcache");
 				bool scenery = resource->type == e_res_type_SCHEMATIC || resource->type == e_res_type_FROM_WORLD;
 				if ((!sourceFile.isFile() && !(scenery && cacheFile.isFile())) ||

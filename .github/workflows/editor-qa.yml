@@ -15,6 +15,10 @@ on:
         description: compare point shadow paths on software OpenGL
         type: boolean
         default: false
+      transport_trace:
+        description: trace preview scheduling and transport on software OpenGL
+        type: boolean
+        default: false
       render_tests:
         description: run preview and video checks on software OpenGL
         type: boolean
@@ -118,10 +122,10 @@ jobs:
       - name: build and test editor
         run: |
           build_type=Debug
-          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          if [ "${{ inputs.render_bench || inputs.point_shadow_bench || inputs.transport_trace }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.transport_trace }}"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -141,9 +145,10 @@ jobs:
       - name: smoke test with xvfb
         timeout-minutes: 15
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.transport_trace }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
+          TRANSPORT_TRACE: ${{ inputs.transport_trace }}
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -153,7 +158,10 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export MINEIMATOR_MCP_TIMING_TRACE=1
+          if [ "$TRANSPORT_TRACE" = true ]; then
+            if [ "$RENDER_BENCH" = true ]; then echo "run transport trace separately from render benchmarks"; exit 1; fi
+            export MINEIMATOR_MCP_TIMING_TRACE=1
+          fi
           unset MINEIMATOR_MCP_TOKEN
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
@@ -257,17 +265,32 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
               --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
-              --groups 3 --objects 32 --lights 4 --renderers standard realistic --trace-timing > "$smoke/batch-timing.json"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_timing_trace_report.py" "$smoke/editor.log" "$smoke/batch-timing.json" > "$smoke/timing-report.json"
-            cat "$smoke/timing-report.json"
+              --groups 7 --objects 32 --lights 4 --renderers standard realistic
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+          fi
+
+          if [ "$TRANSPORT_TRACE" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --groups 3 --objects 32 --lights 4 --renderers standard realistic --trace-timing > "$smoke/trace-benchmark.json"
+            last_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["clock_calibration"][-1]["last_id"])' "$smoke/trace-benchmark.json")"
+            for ((i=0; i<30; ++i)); do
+              if grep -Fq "\"last_id\":$last_id," "$smoke/editor.log"; then break; fi
+              sleep 0.2
+            done
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timing_trace_report.py" "$smoke/editor.log" "$smoke/trace-benchmark.json" | tee "$smoke/trace-report.json"
           fi
 
           if [ "$ASSET_TESTS" = true ]; then
@@ -286,14 +309,15 @@ jobs:
           PY
           fi
 
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.render_bench }}
+      - name: save transport trace
+        if: always() && inputs.transport_trace
+        uses: actions/upload-artifact@v4
         with:
-          name: mcp-transport-timing
+          name: mcp-transport-trace
           path: |
-            ${{ runner.temp }}/editor-smoke/batch-timing.json
-            ${{ runner.temp }}/editor-smoke/timing-report.json
             ${{ runner.temp }}/editor-smoke/editor.log
+            ${{ runner.temp }}/editor-smoke/trace-benchmark.json
+            ${{ runner.temp }}/editor-smoke/trace-report.json
           if-no-files-found: warn
 
       - name: compare point shadow render paths

@@ -2,6 +2,7 @@
 #include "Common.hpp"
 
 #include <QDataStream>
+#include <limits>
 
 namespace CppProject
 {
@@ -25,8 +26,8 @@ namespace CppProject
 		// Decompress a gzip file into another file.
 		static BoolType Decompress(const QString& src, const QString& dst);
 
-		// Inflate zlib-compressed bytes into a byte array.
-		static BoolType Decompress(const char* src, IntType size, QByteArray& dst);
+		// Inflate zlib or gzip-compressed bytes into a byte array.
+		static BoolType Decompress(const char* src, IntType size, QByteArray& dst, BoolType gzip = false, IntType maxOutputSize = std::numeric_limits<int>::max());
 
 		// Compress a byte array into a gzip file.
 		static BoolType Compress(const QByteArray& src, const QString& dst);

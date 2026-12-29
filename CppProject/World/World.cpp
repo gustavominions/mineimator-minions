@@ -309,7 +309,8 @@ namespace CppProject
 			return false;
 
 		QByteArray bytesRaw;
-		Gzip::Decompress(levelsDat, bytesRaw);
+		if (!Gzip::Decompress(levelsDat, bytesRaw))
+			return false;
 
 		// Get save info
 		SaveInfo info;
@@ -354,6 +355,8 @@ namespace CppProject
 			{
 				NbtCompound* spawn = data->Compound("spawn");
 				Heap<int32_t>& spawnPos = spawn->IntArray("pos");
+				if (spawnPos.Size() != 3)
+					throw QString("Invalid world spawn position");
 				info.spawnPos = { (RealType)spawnPos[0], (RealType)spawnPos[1], (RealType)spawnPos[2] };
 			}
 			else if ((data->GetType("SpawnX") == TAG_INT))
@@ -367,6 +370,16 @@ namespace CppProject
 			{
 				QVector<NbtDouble*> playerPos = player->List<NbtType::TAG_DOUBLE, NbtDouble>("Pos");
 				QVector<NbtFloat*> playerRot = player->List<NbtType::TAG_FLOAT, NbtFloat>("Rotation");
+				if (playerPos.size() != 3 || playerRot.size() != 2)
+					throw QString("Invalid player position or rotation");
+
+				for (NbtDouble* coordinate : playerPos)
+					if (!std::isfinite(coordinate->value))
+						throw QString("Invalid player position");
+
+				for (NbtFloat* angle : playerRot)
+					if (!std::isfinite(angle->value))
+						throw QString("Invalid player rotation");
 				info.playerPos = { (RealType)playerPos[0]->value, (RealType)playerPos[1]->value, (RealType)playerPos[2]->value };
 				info.playerRot = { -(RealType)playerRot[1]->value, mod_fix(180 - (RealType)playerRot[0]->value, 360), 0.0 };
 
@@ -408,7 +421,8 @@ namespace CppProject
 				if (!playerFiles.isEmpty())
 				{
 					QByteArray playerBytesRaw;
-					Gzip::Decompress(playerFiles.first().absoluteFilePath(), playerBytesRaw);
+					if (!Gzip::Decompress(playerFiles.first().absoluteFilePath(), playerBytesRaw))
+						throw QString("Could not decompress player data");
 
 					NbtStream playerStream(playerBytesRaw, QHash<NbtType, QVector<StringType>>({
 						{ TAG_INT, { "Dimension" }},

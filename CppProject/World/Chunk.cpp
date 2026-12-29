@@ -29,7 +29,7 @@ namespace CppProject
 		{ { 1, 0, 0 }, { 0, 1, 0 } } // Back
 	};
 
-	Chunk::Chunk(Region* region, QByteArray& data, const WorldBox& box, SchematicExport* schematic) : region(region)
+	Chunk::Chunk(Region* region, QByteArray& data, const WorldBox& box, IntType slot, SchematicExport* schematic) : region(region)
 	{
 		memset(sections, 0, sizeof(sections));
 
@@ -87,9 +87,12 @@ namespace CppProject
 			NbtCompound* chunkRoot = chunkCompound.HasKey("Level") ? chunkCompound.Compound("Level") : &chunkCompound;
 
 			// Get region offset
-			x = ((IntType)chunkRoot->Int("xPos") & 31); // x % 32
-			z = ((IntType)chunkRoot->Int("zPos") & 31); // z % 32
-			regionIndex = z * REGION_SIZE_CHUNKS + x;
+			x = slot & 31;
+			z = slot >> 5;
+			regionIndex = slot;
+			if (chunkRoot->Int("xPos") != region->x * REGION_SIZE_CHUNKS + x ||
+				chunkRoot->Int("zPos") != region->z * REGION_SIZE_CHUNKS + z)
+				throw QString("Chunk coordinates do not match region slot");
 
 			// Keep raw source data for export, applying block filters later
 			if (schematic)
@@ -119,13 +122,15 @@ namespace CppProject
 			if (chunkRoot->HasKey("Biomes"))
 			{
 				const Heap<int8_t>& biomesArray = chunkRoot->ByteArray("Biomes");
+				if (biomesArray.Size() < SECTION_SIZE2)
+					throw QString("Truncated legacy chunk biomes");
 				const Map& legacyIdsMap = DsMap(global::legacy_biomes_ids_map);
 
 				legacyBiomes.Alloc(SECTION_SIZE * SECTION_SIZE);
 
 				for (IntType x = 0; x < SECTION_SIZE; x++)
 				for (IntType z = 0; z < SECTION_SIZE; z++)
-					legacyBiomes[z * SECTION_SIZE + x] = Preview::mcBiomeIdIndexMap[legacyIdsMap.Value(biomesArray.Value(z * SECTION_SIZE + x))];
+					legacyBiomes[z * SECTION_SIZE + x] = Preview::mcBiomeIdIndexMap[legacyIdsMap.Value(uint8_t(biomesArray.Value(z * SECTION_SIZE + x)))];
 			}
 			
 			// Parse existing sections
@@ -201,6 +206,8 @@ namespace CppProject
 					{
 						id = blockEntity->String("Id");
 						QVector<NbtInt*> posList = blockEntity->List<TAG_INT, NbtInt>("Pos");
+						if (posList.size() != 3)
+							throw QString("Invalid block entity position");
 						worldPos = { posList[0]->value, posList[1]->value, posList[2]->value };
 					}
 

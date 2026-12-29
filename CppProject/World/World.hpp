@@ -474,7 +474,7 @@ namespace CppProject
 	// A collection of sections.
 	struct Chunk
 	{
-		Chunk(Region* region, QByteArray& data, const WorldBox& box, SchematicExport* schematic = nullptr);
+		Chunk(Region* region, QByteArray& data, const WorldBox& box, IntType slot, SchematicExport* schematic = nullptr);
 		~Chunk();
 
 		// Generate triangles to add to the region mesh.

@@ -6,6 +6,29 @@
 
 namespace CppProject
 {
+	struct NbtDepth
+	{
+		NbtDepth(NbtStream& stream, bool container = true) : stream(stream), container(container)
+		{
+			if (container)
+			{
+				if (stream.depth >= 512)
+					throw QString("NBT nesting limit exceeded");
+
+				stream.depth++;
+			}
+		}
+
+		~NbtDepth()
+		{
+			if (container)
+				stream.depth--;
+		}
+
+		NbtStream& stream;
+		bool container;
+	};
+
 	QHash<NbtType, IntType> NbtStream::nbtTypeSize = {
 		{ TAG_BYTE, 1 },
 		{ TAG_SHORT, 2 },
@@ -153,6 +176,7 @@ namespace CppProject
 
 	void NbtStream::SkipTag(NbtType type)
 	{
+		NbtDepth depth(*this, type == TAG_LIST || type == TAG_COMPOUND);
 		switch (type)
 		{
 			case TAG_BYTE:		SkipBytes(1); break;
@@ -176,7 +200,7 @@ namespace CppProject
 			{
 				int8_t listType = 0;
 				ds >> listType;
-				int32_t size = ReadLength(1);
+				int32_t size = ReadLength(nbtTypeSize.value((NbtType)listType, 1));
 				if (listType < TAG_END || listType >= TAG_AMOUNT || (size && listType == TAG_END))
 					throw QString("Invalid NBT list type");
 				
@@ -308,6 +332,8 @@ namespace CppProject
 	NbtByte::NbtByte(NbtStream& stream) : NbtTag(TAG_BYTE)
 	{
 		stream.ds >> value;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT value");
 
 		if (stream.debug)
 			DEBUG(NumStr(value));
@@ -316,6 +342,8 @@ namespace CppProject
 	NbtShort::NbtShort(NbtStream& stream) : NbtTag(TAG_SHORT)
 	{
 		stream.ds >> value;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT value");
 
 		if (stream.debug)
 			DEBUG(NumStr(value));
@@ -324,6 +352,8 @@ namespace CppProject
 	NbtInt::NbtInt(NbtStream& stream) : NbtTag(TAG_INT)
 	{
 		stream.ds >> value;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT value");
 
 		if (stream.debug)
 			DEBUG(NumStr(value));
@@ -331,8 +361,10 @@ namespace CppProject
 
 	NbtLong::NbtLong(NbtStream& stream) : NbtTag(TAG_LONG)
 	{
-		qint64 val;
+		qint64 val = 0;
 		stream.ds >> val;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT long");
 		value = val;
 
 		if (stream.debug)
@@ -341,10 +373,12 @@ namespace CppProject
 
 	NbtFloat::NbtFloat(NbtStream& stream) : NbtTag(TAG_FLOAT)
 	{
-		qint32 floatBytes;
+		qint32 floatBytes = 0;
 		stream.ds >> floatBytes;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT float");
 
-		value = CAST_BITS(float, floatBytes);
+		memcpy(&value, &floatBytes, sizeof(value));
 
 		if (stream.debug)
 			DEBUG(NumStr(value));
@@ -352,10 +386,12 @@ namespace CppProject
 
 	NbtDouble::NbtDouble(NbtStream& stream) : NbtTag(TAG_DOUBLE)
 	{
-		qint64 dbBytes;
+		qint64 dbBytes = 0;
 		stream.ds >> dbBytes;
+		if (stream.ds.status() != QDataStream::Ok)
+			throw QString("Truncated NBT double");
 
-		value = CAST_BITS(double, dbBytes);
+		memcpy(&value, &dbBytes, sizeof(value));
 
 		if (stream.debug)
 			DEBUG(NumStr(value));
@@ -381,11 +417,12 @@ namespace CppProject
 			DEBUG(value);
 	}
 
-	NbtList::NbtList(NbtStream& stream, NbtStream::Context context) : NbtTag(TAG_LIST)
+	NbtList::NbtList(NbtStream& stream, NbtStream::Context context) : NbtList(TAG_END)
 	{
+		NbtDepth depth(stream);
 		int8_t listType = 0;
 		stream.ds >> listType;
-		int32_t size = stream.ReadLength(1);
+		int32_t size = stream.ReadLength(NbtStream::nbtTypeSize.value((NbtType)listType, 1));
 		if (listType < TAG_END || listType >= TAG_AMOUNT || (size && listType == TAG_END) ||
 			(context == NbtStream::SECTION && size && listType != TAG_COMPOUND))
 			throw QString("Invalid NBT list type");
@@ -415,8 +452,9 @@ namespace CppProject
 		value.FreeData();
 	}
 
-	NbtCompound::NbtCompound(NbtStream& stream, NbtStream::Context context) : NbtTag(TAG_COMPOUND)
+	NbtCompound::NbtCompound(NbtStream& stream, NbtStream::Context context) : NbtCompound()
 	{
+		NbtDepth depth(stream);
 		while (true)
 		{
 			int8_t type;
@@ -469,7 +507,10 @@ namespace CppProject
 				Printer::indent++;
 			}
 
-			value[name] = stream.ReadTag((NbtType)type, child);
+			std::unique_ptr<NbtTag> childTag(stream.ReadTag((NbtType)type, child));
+			NbtTag*& entry = value[name];
+			delete entry;
+			entry = childTag.release();
 
 			// Remove "minecraft:" from "Name" string values
 			if (stream.stripNamespace && name == "Name" && type == TAG_STRING)

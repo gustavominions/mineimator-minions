@@ -84,6 +84,7 @@ namespace CppProject
 		BoolType previewOnly = false;
 		BoolType includeEntities = false;
 		IntType sectionMin = 0, sectionMax = 0;
+		int depth = 0;
 
 		static QHash<NbtType, IntType> nbtTypeSize;
 	};

@@ -1,5 +1,6 @@
 #include "Schematic.hpp"
 #include "Compress.hpp"
+#include "RegionFile.hpp"
 
 #include "Asset/DataStructure.hpp"
 #include "Asset/Buffer.hpp"
@@ -189,7 +190,6 @@ namespace CppProject
 		if (region.size() < 8192)
 			return;
 
-		const char* bytes = region.constData();
 		for (IntType i = 0; i < 1024; i++)
 		{
 			if (!includedChunks[i])
@@ -199,27 +199,12 @@ namespace CppProject
 			if (!box.Intersects({ chunkPos, chunkPos + WorldVec(16, box.end.y - box.start.y, 16) }))
 				continue;
 
-			IntType offset =
-				(uint8_t(bytes[i * 4]) << 16) |
-				(uint8_t(bytes[i * 4 + 1]) << 8) |
-				uint8_t(bytes[i * 4 + 2]);
-
-			offset *= 4096;
-
-			if (offset == 0 || offset > region.size() - 5)
-				continue;
-
-			IntType length =
-				(uint32_t(uint8_t(bytes[offset])) << 24) |
-				(uint32_t(uint8_t(bytes[offset + 1])) << 16) |
-				(uint32_t(uint8_t(bytes[offset + 2])) << 8) |
-				uint8_t(bytes[offset + 3]);
-
-			if (length <= 1 || length > region.size() - offset - 4)
+			RegionRecord record;
+			if (ReadRegionRecord(region.constData(), region.size(), i, record) != RegionRecord::VALID)
 				continue;
 
 			QByteArray data;
-			if (!Gzip::Decompress(bytes + offset + 5, length - 1, data))
+			if (!ReadRegionChunk(record, data))
 				continue;
 
 			try

@@ -313,55 +313,58 @@ namespace CppProject
 		return gzclose(gzIn) == Z_OK;
 	}
 
-	BoolType Gzip::Decompress(const char* src, IntType size, QByteArray& dst)
+	BoolType Gzip::Decompress(const char* src, IntType size, QByteArray& dst, BoolType gzip, IntType maxOutputSize)
 	{
-		if (size <= 0 || size > std::numeric_limits<int>::max())
+		IntType limit = std::min(maxOutputSize, IntType(std::numeric_limits<int>::max()));
+		if (!src || size <= 0 || size > std::numeric_limits<int>::max() || limit <= 0)
 			return false;
 
-		dst.resize(int(size));
+		QByteArray output;
+		output.resize(int(std::min(size, limit)));
 
 		z_stream strm = {};
 		strm.next_in = (Bytef*)src;
 		strm.avail_in = size;
-		strm.total_out = 0;
-		strm.zalloc = Z_NULL;
-		strm.zfree = Z_NULL;
 
-		if (inflateInit(&strm) != Z_OK)
+		if (inflateInit2(&strm, gzip ? MAX_WBITS + 16 : MAX_WBITS) != Z_OK)
 			return false;
 
+		char overflow;
 		while (true)
 		{
-			if (strm.total_out >= (IntType)dst.size())
+			if (strm.total_out >= (IntType)output.size() && output.size() < limit)
 			{
-				IntType nextSize = std::min(IntType(std::numeric_limits<int>::max()), IntType(dst.size()) + std::max(IntType(1), IntType(dst.size()) / 2));
-				if (nextSize <= dst.size())
-				{
-					inflateEnd(&strm);
-					return false;
-				}
-
-				dst.resize(int(nextSize));
+				IntType nextSize = std::min(limit, IntType(output.size()) + std::max(IntType(1), IntType(output.size()) / 2));
+				output.resize(int(nextSize));
 			}
 
-			strm.next_out = (Bytef*)(dst.data() + strm.total_out);
-			strm.avail_out = dst.size() - strm.total_out;
+			if (strm.total_out == limit)
+			{
+				strm.next_out = (Bytef*)&overflow;
+				strm.avail_out = 1;
+			}
+			else
+			{
+				strm.next_out = (Bytef*)(output.data() + strm.total_out);
+				strm.avail_out = output.size() - strm.total_out;
+			}
 
 			int err = inflate(&strm, Z_SYNC_FLUSH);
-			if (err == Z_STREAM_END)
-				break;
-			else if (err != Z_OK)
+			if (strm.total_out > limit || (err != Z_OK && err != Z_STREAM_END))
 			{
 				inflateEnd(&strm);
 				return false;
 			}
+
+			if (err == Z_STREAM_END)
+				break;
 		}
 
 		if (inflateEnd(&strm) != Z_OK)
 			return false;
 
-		dst.resize(strm.total_out);
-
+		output.resize(strm.total_out);
+		dst.swap(output);
 		return true;
 	}
 

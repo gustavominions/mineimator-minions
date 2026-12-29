@@ -1,5 +1,6 @@
 #include "World.hpp"
 #include "Schematic.hpp"
+#include "RegionFile.hpp"
 
 #include "Compress.hpp"
 #include "NBT.hpp"
@@ -12,7 +13,7 @@ namespace CppProject
 	Region::Region(QString filename) : filename(filename)
 	{
 		// Retrieve position of region from filename
-		QRegularExpressionMatch match = QRegularExpression("r.(-?\\d+)\\.(-?\\d+)\\..*").match(filename);
+		QRegularExpressionMatch match = QRegularExpression("^r\\.(-?\\d+)\\.(-?\\d+)\\.(mca|mcr)$").match(QFileInfo(filename).fileName());
 		x = (IntType)match.captured(1).toInt();
 		z = (IntType)match.captured(2).toInt();
 		name = "Region(" + NumStr(x) + ", " + NumStr(z) + ")";
@@ -107,14 +108,15 @@ namespace CppProject
 		}
 
 		QByteArray data = file.readAll();
-		if (schematic && data.size() < 8192)
+		if (data.size() < 8192 || data.size() != file.size())
 		{
 			loadStatus = LOAD_ERROR;
 			return;
 		}
 
 		// Read chunk offsets
-		QVector<IntType> offsets;
+		QVector<RegionRecord> records;
+		int loadErrors = 0;
 		uint16_t maxChunks = 32 * 32;
 		for (uint16_t i = 0; i < maxChunks; i++)
 		{
@@ -125,52 +127,34 @@ namespace CppProject
 					continue;
 			}
 
-			uint8_t b1, b2, b3;
-			b1 = data.at(i * 4 + 0);
-			b2 = data.at(i * 4 + 1);
-			b3 = data.at(i * 4 + 2);
-			IntType offset = IntType((b1 << 16) | (b2 << 8) | b3) * 4096;
-			if (offset > 0)
-				offsets.append(offset);
+			RegionRecord record;
+			switch (ReadRegionRecord(data.constData(), data.size(), i, record))
+			{
+				case RegionRecord::VALID: records.append(record); break;
+				case RegionRecord::INVALID: loadErrors++; break;
+				case RegionRecord::EMPTY: break;
+			}
 		}
 
-		numChunks = offsets.size();
+		numChunks = records.size();
 		QVector<QByteArray> exportChunks;
 		if (schematic)
 			exportChunks.resize(numChunks);
 
 		// Load chunks
 		IntType numTimelines = 0;
-		int loadErrors = 0;
 		Timer tmr;
 		thread_task_begin();
 
 		#pragma OPENMP_FOR(1) reduction(+:numTimelines,loadErrors)
 		for (IntType i = 0; i < numChunks; i++)
 		{
-			IntType offset = offsets[i];
-			if (schematic && (offset > data.size() - 5))
-			{
-				loadErrors++;
-				continue;
-			}
-
-			uint8_t b1, b2, b3, b4;
-			b1 = data.at(offset + 0);
-			b2 = data.at(offset + 1);
-			b3 = data.at(offset + 2);
-			b4 = data.at(offset + 3);
-			IntType length = (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
-			if (schematic && (length <= 1 || length > data.size() - offset - 4))
-			{
-				loadErrors++;
-				continue;
-			}
-
+			const RegionRecord& record = records.at(i);
 			QByteArray chunkData;
-			if (!Gzip::Decompress(data.constData() + offset + 5, length - 1, chunkData))
+			if (!ReadRegionChunk(record, chunkData))
 			{
 				WARNING("Error decompressing chunk");
+				chunkStatus[record.slot] = ChunkStatus::CHUNK_MESH_COPIED;
 				loadErrors++;
 				continue;
 			}
@@ -181,9 +165,9 @@ namespace CppProject
 				continue;
 			}
 
-			Chunk* chunk = new Chunk(this, chunkData, box);
-			chunks[chunk->regionIndex] = chunk;
-			chunkStatus[chunk->regionIndex] = ChunkStatus::CHUNK_LOADED;
+			Chunk* chunk = new Chunk(this, chunkData, box, record.slot);
+			chunks[record.slot] = chunk;
+			chunkStatus[record.slot] = ChunkStatus::CHUNK_LOADED;
 
 			numTimelines += chunk->numTimelines;
 
@@ -210,12 +194,13 @@ namespace CppProject
 			{
 				try
 				{
-					for (QByteArray& chunkData : exportChunks)
+					for (IntType i = 0; i < exportChunks.size(); i++)
 					{
+						QByteArray& chunkData = exportChunks[i];
 						if (chunkData.isEmpty())
 							continue;
 
-						Chunk chunk(this, chunkData, box, schematic);
+						Chunk chunk(this, chunkData, box, records.at(i).slot, schematic);
 						if (chunk.error)
 							throw QString("Could not read chunk for schematic");
 
@@ -266,7 +251,7 @@ namespace CppProject
 				continue;
 
 			// Legacy (pre-flattening) region
-			if (chunk->format < Chunk::JAVA_1_13)
+			if (!chunk->error && chunk->format < Chunk::JAVA_1_13)
 				legacy = true;
 
 			for (BlockEntity& entity : chunk->blockEntities)
@@ -280,7 +265,7 @@ namespace CppProject
 
 		this->numTimelines = numTimelines;
 
-		tmr.Print(name + " read " + NumStr(offsets.size()) + " chunks");
+		tmr.Print(name + " read " + NumStr(records.size()) + " chunks");
 
 		// Create meshes for preview
 		if (!box.active)

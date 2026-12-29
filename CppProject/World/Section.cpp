@@ -1,5 +1,6 @@
 #include "World.hpp"
 #include "NBT.hpp"
+#include "PackedPalette.hpp"
 
 #include <bitset>
 
@@ -91,6 +92,8 @@ namespace CppProject
 					{
 						preview.hasLight = true;
 						const Heap<int8_t>& skyLightArray = nbt->ByteArray("SkyLight");
+						if (skyLightArray.Size() < SECTION_SIZE3 / 2)
+							throw QString("Truncated section sky light");
 
 						for (IntType i = 0; i < SECTION_SIZE3 / 2; i++)
 						{
@@ -105,6 +108,8 @@ namespace CppProject
 					{
 						preview.hasLight = true;
 						const Heap<int8_t>& blockLightArray = nbt->ByteArray("BlockLight");
+						if (blockLightArray.Size() < SECTION_SIZE3 / 2)
+							throw QString("Truncated section block light");
 
 						for (IntType i = 0; i < SECTION_SIZE3 / 2; i++)
 						{
@@ -149,6 +154,10 @@ namespace CppProject
 			{
 				const Heap<int8_t>& blocksArray = nbt->ByteArray("Blocks");
 				const Heap<int8_t>& dataArray = nbt->ByteArray("Data");
+				IntType arraySize = format == Chunk::PRE_JAVA_1_2 ? SECTION_SIZE2 * 128 : SECTION_SIZE3;
+				if (blocksArray.Size() < arraySize || dataArray.Size() < arraySize / 2)
+					throw QString("Truncated legacy section blocks");
+
 				const Heap<int8_t>* skyLightArray = nullptr;
 				const Heap<int8_t>* blockLightArray = nullptr;
 
@@ -161,6 +170,8 @@ namespace CppProject
 				{
 					skyLightArray = &nbt->ByteArray("SkyLight");
 					blockLightArray = &nbt->ByteArray("BlockLight");
+					if (skyLightArray->Size() < arraySize / 2 || blockLightArray->Size() < arraySize / 2)
+						throw QString("Truncated legacy section light");
 
 					preview.states.Alloc(SECTION_SIZE3);
 					preview.blockStyleIndices.Alloc(SECTION_SIZE3);
@@ -334,15 +345,13 @@ namespace CppProject
 			NbtTag* paletteTag = nbt->value.value(paletteName);
 			if (paletteTag->type != TAG_LIST)
 			{
-				WARNING("Invalid section: Unexpected Palette tag type");
-				return;
+				throw QString("Invalid section palette tag");
 			}
 
 			NbtType paletteType = ((NbtList*)paletteTag)->listType;
 			if (paletteType != TAG_COMPOUND && paletteType != TAG_STRING)
 			{
-				WARNING("Invalid section: Unexpected Palette tag list type");
-				return;
+				throw QString("Invalid section palette list type");
 			}
 
 			blockStylePalette.Alloc(((NbtList*)paletteTag)->value.Size());
@@ -357,6 +366,8 @@ namespace CppProject
 						parsePaletteEntry(entry->String(idName), entry);
 					else if (emptyNames && entry->HasKey(""))
 						parsePaletteEntry(entry->String(""), entry);
+					else
+						throw QString("Missing section palette entry identifier");
 				}
 			}
 			// List of strings
@@ -385,7 +396,7 @@ namespace CppProject
 			entry.stateFlags = PreviewState(entry.styleIndex != 0, solid, entry.waterlogged, 0).value;
 		}
 
-		if (nbt->HasKey(dataName)) // Has array
+		if (nbt->HasKey(dataName) && nbt->LongArray(dataName).Size()) // Has array
 		{
 			preview.blockStyleIndices.Alloc(SECTION_SIZE3);
 			ParsePaletteIndices(nbt->LongArray(dataName), preview.blockStyleIndices, blockStylePalette.Size(), format, 4);
@@ -419,7 +430,7 @@ namespace CppProject
 			preview.states.FreeData();
 		}
 		else if (blockStylePalette.Size() > 1)
-			WARNING("Invalid section: No block array with multiple Palette entries");
+			throw QString("Missing section block indices");
 	}
 
 	void Section::ParseBiomePalettePreview(NbtCompound* nbt, Chunk::Format format)
@@ -436,17 +447,19 @@ namespace CppProject
 			for (NbtString* entry : paletteStrings)
 				biomePalette.Append(Preview::mcBiomeIdIndexMap.value(entry->value.Replaced("minecraft:", "")));
 
-			if (biomesRoot->HasKey("data")) // Has array
+			if (biomesRoot->HasKey("data") && biomesRoot->LongArray("data").Size()) // Has array
 			{
-				preview.biomeIndices.Alloc(SECTION_SIZE3);
+				preview.biomeIndices.Alloc(64);
 				ParsePaletteIndices(biomesRoot->LongArray("data"), preview.biomeIndices, biomePalette.Size(), format);
 				
-				for (IntType b = 0; b < SECTION_SIZE3; b++) // From palette index to biome id
+				for (IntType b = 0; b < preview.biomeIndices.Size(); b++) // From palette index to biome id
 					preview.biomeIndices[b] = biomePalette[preview.biomeIndices.Value(b)];
 
 			}
-			else if (biomePalette.Size()) // Single biome fills section
+			else if (biomePalette.Size() == 1) // Single biome fills section
 				preview.singleBiomeIndex = biomePalette[0];
+			else if (biomePalette.Size() > 1)
+				throw QString("Missing section biome indices");
 		}
 		else if (chunk->legacyBiomes.Size()) // Legacy biomes
 		{
@@ -541,15 +554,13 @@ namespace CppProject
 			NbtTag* paletteTag = nbt->value.value(paletteName);
 			if (paletteTag->type != TAG_LIST)
 			{
-				WARNING("Invalid section: Unexpected Palette tag type");
-				return;
+				throw QString("Invalid section palette tag");
 			}
 
 			NbtType paletteType = ((NbtList*)paletteTag)->listType;
 			if (paletteType != TAG_COMPOUND && paletteType != TAG_STRING)
 			{
-				WARNING("Invalid section: Unexpected Palette tag list type");
-				return;
+				throw QString("Invalid section palette list type");
 			}
 			
 			// List of compounds
@@ -564,6 +575,8 @@ namespace CppProject
 						parsePaletteEntry(entry->String(idName), entry);
 					else if (emptyNames && entry->HasKey(""))
 						parsePaletteEntry(entry->String(""), entry);
+					else
+						throw QString("Missing section palette entry identifier");
 				}
 			}
 
@@ -578,7 +591,7 @@ namespace CppProject
 			}
 		}
 
-		if (nbt->HasKey(dataName)) // Has array
+		if (nbt->HasKey(dataName) && nbt->LongArray(dataName).Size()) // Has array
 		{
 			if (builder.sizeTotal == SECTION_SIZE3) // Full section, read all indices
 			{
@@ -613,7 +626,7 @@ namespace CppProject
 			}
 		}
 		else if (builder.palette.Size() > 1)
-			WARNING("Invalid section: No block array with multiple Palette entries");
+			throw QString("Missing section block indices");
 	}
 
 	void Section::GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
@@ -714,7 +727,7 @@ namespace CppProject
 				if (style->tint)
 				{
 					if (preview.biomeIndices.Size())
-						biomeIndex = preview.biomeIndices.Value(blockIndex);
+						biomeIndex = preview.biomeIndices.Value(preview.biomeIndices.Size() == 64 ? SectionBiomeIndex(x, y, z) : blockIndex);
 					else
 						biomeIndex = preview.singleBiomeIndex;
 				}
@@ -742,55 +755,9 @@ namespace CppProject
 
 	void Section::ParsePaletteIndices(const Heap<int64_t>& dataArray, Heap<uint16_t>& paletteIndices, IntType paletteSize, Chunk::Format format, IntType minBits)
 	{
-		IntType bitsPerBlock;
-		if (format >= Chunk::Format::JAVA_1_13)
-			bitsPerBlock = std::max(minBits, (IntType)std::ceil(std::log2f(paletteSize)));
-		else
-			bitsPerBlock = dataArray.Size() >> 6;
-
-		IntType blockIndex = 0;
-		IntType bitMask = std::pow(2, bitsPerBlock) - 1;
-		IntType bitsRem = 0;
-		uint64_t prevLong;
-
-		for (IntType i = 0; i < dataArray.Size(); i++)
-		{
-			uint64_t curLong = dataArray.Value(i);
-			IntType bitsLeft = 64;
-
-			if (bitsRem) // Read remaining bits from last long
-			{
-				IntType paletteIndex = ((curLong << bitsRem) | prevLong) & bitMask;
-			#if DEBUG_MODE
-				if (paletteIndex >= paletteSize)
-					FATAL("paletteIndex out of bounds");
-			#endif
-				
-				if (blockIndex < SECTION_SIZE3)
-					paletteIndices[blockIndex++] = paletteIndex;
-				
-				curLong >>= bitsPerBlock - bitsRem;
-				bitsLeft -= bitsPerBlock - bitsRem;
-			}
-
-			while (bitsLeft >= bitsPerBlock) // Read current long
-			{
-				IntType paletteIndex = curLong & bitMask;
-			#if DEBUG_MODE
-				if (paletteIndex >= paletteSize)
-					FATAL("paletteIndex out of bounds");
-			#endif
-				
-				if (blockIndex < SECTION_SIZE3)
-					paletteIndices[blockIndex++] = paletteIndex;
-				
-				curLong >>= bitsPerBlock;
-				bitsLeft -= bitsPerBlock;
-			}
-			
-			prevLong = curLong;
-			bitsRem = (format >= Chunk::Format::JAVA_1_16) ? 0 : bitsLeft; // Discard remaining bits in 1.16+
-		}
+		if (!DecodePaletteIndices(dataArray.Data(), dataArray.Size(), paletteIndices.data, paletteIndices.Size(),
+			paletteSize, minBits, format >= Chunk::JAVA_1_16))
+			throw QString("Invalid section palette indices");
 	}
 
 	PreviewState Section::GetPreviewState(const WorldVec& pos, Region::GenerateMode mode)

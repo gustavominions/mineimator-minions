@@ -109,6 +109,21 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
     assert path.read_bytes() == saved_data
     assert call("get_app_state")["project_changed"]
 
+    alias = root / "copy.miproject"
+    copy = call("project_action", action="save", path=str(alias))
+    assert copy["saved"] and alias.is_file(), copy
+    assert alias.read_bytes() != saved_data
+    json.loads(alias.read_text(encoding="utf-8"))
+    assert path.read_bytes() == saved_data
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == path, app
+    call("project_action", action="save", path=str(root / "missing" / "copy.miproject"), error=True)
+    assert path.read_bytes() == saved_data and call("get_app_state")["project_changed"]
+    normalized = str(path.parent) + "/./" + path.name
+    saved = call("project_action", action="save", path=normalized)
+    assert saved["saved"] and not call("get_app_state")["project_changed"], saved
+    assert path.read_bytes() != saved_data and Path(call("get_app_state")["project_file"]) == path
+
     app = call("get_app_state")
     cube_state = call("get_timeline", save_id=cube)
     assert app["timeline_marker"] == 0

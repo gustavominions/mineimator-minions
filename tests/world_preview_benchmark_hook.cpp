@@ -156,8 +156,16 @@ namespace CppProject
 		if (!mcRes || !mcRes->ready)
 			return;
 		done = true;
+		if (qEnvironmentVariableIntValue("MINEIMATOR_WORLD_BENCHMARK_PREWARM") == 1)
+		{
+			std::fprintf(stderr, "WORLD_BENCH_WARMUP %d\n", int(mcRes->pack_cache_loaded));
+			qApp->exit(0);
+			return;
+		}
 		try
 		{
+			if (!mcRes->pack_cache_loaded)
+				throw QString("benchmark expected warmed pack cache");
 			if (Region::loader->IsActive() || Region::loader->HasPause() || !World::regions.isEmpty() ||
 			    global::_app->setting_world_filter_enabled || expected <= 0 || !QFileInfo(path).isFile())
 				throw QString("world benchmark requires an idle unfiltered editor and fixture");
@@ -217,7 +225,7 @@ namespace CppProject
 				{
 					if (referenceOpaque != opaque || referenceTransparent != transparent)
 						throw QString("world benchmark mesh digest changed");
-					const QJsonObject result{{"sample", sample}, {"chunks", expected}, {"fixture_sha256", fixtureHash},
+					const QJsonObject result{{"sample", sample}, {"pack_cache_loaded", true}, {"chunks", expected}, {"fixture_sha256", fixtureHash},
 						{"omp_max_threads", omp_get_max_threads()},
 						{"file_and_records_ms", elapsed(marks[0], marks[1])},
 						{"decode_parse_ms", elapsed(marks[1], marks[2])},

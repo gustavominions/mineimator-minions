@@ -34,32 +34,69 @@ for old,new in hunks:
     source=source.replace(old,new)
 p.write_text(source)
 PY
+  python3 - "$src/CppProject/World/World.hpp" "$src/CppProject/Generated/Scripts50.cpp" <<'PY'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+s=p.read_text()
+old='struct VertexData\n\t\t{\n\t\t\tuint16_t blockData;'
+assert s.count(old)==1
+p.write_text(s.replace(old,old.replace('uint16_t','uint32_t')))
+p=Path(sys.argv[2])
+s=p.read_text()
+old='sBool(pack_cache_loaded) = file_exists_lib(cachefile) && res_load_pack_cache(Scope<obj_resource>(self), cachefile);'
+assert s.count(old)==1
+s=s.replace('#include "Scripts.hpp"','#include "Scripts.hpp"\n#include <cstdio>\n#include <QFileInfo>',1)
+p.write_text(s.replace(old,old+'\n\t\t\t\t\t\tstd::fprintf(stderr, "WORLD_BENCH_CACHE_PATH %d %s\\n", int(sBool(pack_cache_loaded)), qPrintable(QFileInfo(cachefile.QStr()).absoluteFilePath()));'))
+PY
   (cd "$src" && sh Setup.sh Sources)
   cmake -S "$src/CppProject" -B "$src/build-editor" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDEV_DIR="$DEV_DIR" \
     -DCMAKE_CXX_COMPILER="$(command -v clang++)" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
   cmake --build "$src/build-editor" --parallel "$JOBS"
 done
+run_editor() {
+  local which="$1" out="$2" fixture="$3" expected="$4" warm="$5"
+  local src="$stage/$which-source" state="$root/startup-$which"
+  mkdir -p "$out" "$state"/{home,cache,config,data,runtime}
+  chmod 700 "$state/runtime"
+  (
+    export HOME="$state/home" XDG_CONFIG_HOME="$state/config"
+    export XDG_CACHE_HOME="$state/cache" XDG_DATA_HOME="$state/data" XDG_RUNTIME_DIR="$state/runtime"
+    export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+    export MINEIMATOR_WORLD_BENCHMARK_FIXTURE="$fixture"
+    export MINEIMATOR_WORLD_BENCHMARK_CHUNKS="$expected"
+    export MINEIMATOR_WORLD_BENCHMARK_PREWARM="$warm"
+    unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_LIFECYCLE_FIXTURE MINEIMATOR_POINT_SHADOW_MULTIVIEW
+    cd "$src/build-editor"
+    timeout -k 10s 240s xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+      ./Mine-imator --gfx gl > "$out/editor.log" 2>&1
+  ) || { tail -160 "$out/editor.log"; return 1; }
+  grep '^WORLD_BENCH_CACHE_PATH ' "$out/editor.log"
+}
 for width in 4 8; do
   fixture="$root/world-$width"
   python3 "$stage/tests/world_preview_benchmark_fixture.py" "$fixture" --width "$width" --compression zlib | tee "$root/fixture-$width.json"
+done
+for which in baseline candidate; do
+  out="$root/prewarm-$which"
+  run_editor "$which" "$out" "$root/world-4/region/r.0.0.mca" 16 1
+  grep '^WORLD_BENCH_WARMUP 0$' "$out/editor.log"
+  grep '^WORLD_BENCH_CACHE_PATH 0 ' "$out/editor.log" > "$out/cache-path.txt"
+  test "$(wc -l < "$out/cache-path.txt")" = 1
+  cache_path="$(cut -d' ' -f3- "$out/cache-path.txt")"
+  test -s "$cache_path"
+  sha256sum "$cache_path" | tee "$out/cache-sha.txt"
+done
+for width in 4 8; do
+  fixture="$root/world-$width"
   for round in baseline-1 candidate-1 candidate-2 baseline-2; do
     which="${round%-*}"
-    src="$stage/$which-source"
     out="$root/$width-$round"
-    mkdir -p "$out"/{home,cache,config,data,runtime}
-    chmod 700 "$out/runtime"
-    (
-      export HOME="$out/home" XDG_CONFIG_HOME="$out/config"
-      export XDG_CACHE_HOME="$out/cache" XDG_DATA_HOME="$out/data" XDG_RUNTIME_DIR="$out/runtime"
-      export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-      export MINEIMATOR_WORLD_BENCHMARK_FIXTURE="$fixture/region/r.0.0.mca"
-      export MINEIMATOR_WORLD_BENCHMARK_CHUNKS=$((width*width))
-      unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_LIFECYCLE_FIXTURE MINEIMATOR_POINT_SHADOW_MULTIVIEW
-      cd "$src/build-editor"
-      timeout -k 10s 240s xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
-        ./Mine-imator --gfx gl > "$out/editor.log" 2>&1
-    ) || { tail -160 "$out/editor.log"; exit 1; }
+    run_editor "$which" "$out" "$fixture/region/r.0.0.mca" "$((width*width))" 0
+    grep '^WORLD_BENCH_CACHE_PATH 1 ' "$out/editor.log" > "$out/cache-path.txt"
+    test "$(wc -l < "$out/cache-path.txt")" = 1
+    test "$(cut -d' ' -f3- "$out/cache-path.txt")" = "$(cut -d' ' -f3- "$root/prewarm-$which/cache-path.txt")"
     grep '^WORLD_BENCH ' "$out/editor.log" | tee "$out/samples.jsonl"
     test "$(wc -l < "$out/samples.jsonl")" = 3
   done

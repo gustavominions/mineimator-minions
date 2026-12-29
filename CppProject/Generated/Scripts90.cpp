@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "Animation/AnimationLayerService.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 #include <cstdio>
@@ -684,11 +685,30 @@ namespace CppProject
 		{
 			std::fprintf(stderr, "ANIM_LAYER_BUTTON wid=%llu x=%.0f y=%.0f\n",
 				static_cast<unsigned long long>(AppWin->winId()), (buttonsx.ToReal()+12)*App->scale, (buttonsy.ToReal()+12)*App->scale);
+			std::fprintf(stderr, "ANIM_LAYER_ACTION_READY idle=%d window=%d busy=%d inline=%d playing=%d history=%d\n",
+				AnimationLayerEditorIdle() ? 1 : 0, global::_app->window_state != "" ? 1 : 0,
+				global::_app->window_busy != "" ? 1 : 0, global::frame_inline_target != null_ ? 1 : 0,
+				global::_app->timeline_playing ? 1 : 0, (global::history_undo || global::history_redo) ? 1 : 0);
+			if (sBool(content_mouseon) && app_mouse_box(self, buttonsx, buttonsy, IntType(24), IntType(24)))
+			{
+				std::fprintf(stderr, "ANIM_LAYER_BUTTON_HOVER\n");
+				if (sBool(mouse_left))
+					std::fprintf(stderr, "ANIM_LAYER_BUTTON_DOWN\n");
+			}
 			std::fflush(stderr);
 		}
 #endif
 		if (draw_button_icon(self, StringType("timeline/animation_layers"), buttonsx, buttonsy, IntType(24), IntType(24), false, icons_LIBRARY))
+		{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA"))
+			{
+				std::fprintf(stderr, "ANIM_LAYER_BUTTON_OPEN\n");
+				std::fflush(stderr);
+			}
+#endif
 			QueueAnimationLayerDialog();
+		}
 		buttonsx += IntType(24) + IntType(4);
 		draw_divide_vertical(buttonsx, buttonsy + IntType(2), IntType(20));
 		buttonsx += IntType(6);

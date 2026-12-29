@@ -77,19 +77,42 @@ def bounds(window):
     return tuple(int(values[key]) for key in ("X", "Y", "WIDTH", "HEIGHT"))
 
 
-def click(window, x, y, *, client=False):
+def move(window, x, y, *, client=False):
     hwnd = owned(window)
     focus(hwnd)
     ox, oy, width, height = bounds(hwnd)
     x, y = int(x), int(y)
     if client:
-        x, y = x + ox, y + oy
-    assert ox <= x < ox + width and oy <= y < oy + height, (x, y, ox, oy, width, height)
-    command("mousemove", x, y)
+        assert 0 <= x < width and 0 <= y < height, (x, y, width, height)
+        command("mousemove", "--window", hwnd, x, y)
+    else:
+        assert ox <= x < ox + width and oy <= y < oy + height, (x, y, ox, oy, width, height)
+        command("mousemove", x, y)
     time.sleep(0.15)
     assert int(command("getwindowfocus")) == hwnd
-    command("click", 1)
+
+
+def click(window, x, y, *, client=False):
+    move(window, x, y, client=client)
+    command("mousedown", 1)
+    try:
+        time.sleep(0.12)
+    finally:
+        command("mouseup", 1)
     time.sleep(0.15)
+
+
+def click_toolbar(window, x, y):
+    offset = opts.trace.stat().st_size
+    move(window, x, y, client=True)
+    trace(r"(ANIM_LAYER_BUTTON_HOVER)", offset)
+    offset = opts.trace.stat().st_size
+    command("mousedown", 1)
+    try:
+        trace(r"(ANIM_LAYER_BUTTON_DOWN)", offset)
+    finally:
+        command("mouseup", 1)
+    trace(r"(ANIM_LAYER_BUTTON_OPEN)", offset)
 
 
 def control(window, name, enabled=1):
@@ -126,6 +149,11 @@ def visible(window):
     return result.returncode == 0 and "Map State: IsViewable" in result.stdout
 
 
+def wait_editor_idle():
+    offset = opts.trace.stat().st_size
+    trace(r"(ANIM_LAYER_ACTION_READY idle=1)", offset)
+
+
 def tracks(target):
     for item in call("list_animation_layers")["tracks"]:
         if item["target"] == target:
@@ -136,28 +164,34 @@ def tracks(target):
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp:
     call("project_action", action="new", name="layer-panel-test", folder=tmp)
+    wait_editor_idle()
     call("set_playback", tempo=30, playing=False)
     source = call("create_object", type="cube", name="clip-source")["save_id"]
     target = call("create_object", type="cube", name="layer-target")["save_id"]
+    wait_editor_idle()
     for frame, x in ((0, 11), (10, 21)):
         call("set_timeline_values", save_id=source, frame=frame, values={"POS_X": x, "TRANSITION": "linear"})
+    wait_editor_idle()
     clip = call("create_animation_layer_clip", save_id=source, name="walk", start_frame=0, end_frame=10)["clip_id"]
     call("set_timeline_values", save_id=target, values={"POS_X": 1})
     call("select_timelines", save_ids=[target])
     call("set_playback", tempo=60, marker=4, playing=False)
+    wait_editor_idle()
     base = call("get_timeline", save_id=target)["world_pos"][0]
     offset = opts.trace.stat().st_size
     main, x, y = trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)", offset)
     focus(main)
-    click(main, x, y, client=True)
+    click_toolbar(main, x, y)
     dialog, _, _, _ = trace(r"ANIM_LAYER_UI add wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)", offset)
     assert dialog != main
     focus(dialog)
+    call("select_timelines", save_ids=[source])
     set_text(dialog, "start", "6")
     set_text(dialog, "speed", "2")
     set_text(dialog, "weight", "0.5")
     click_control(dialog, "add")
     layer = wait_for(lambda: tracks(target) or None, "real Add layer widget")[0]
+    assert not tracks(source), "dialog silently retargeted after native selection changed"
     assert layer["clip"] == clip and layer["start"] == 6 and layer["speed"] == 2 and layer["weight"] == 0.5 and layer["enabled"], layer
     call("set_playback", marker=11, playing=False)
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
@@ -179,6 +213,7 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     control(dialog, "remove")
     path = call("project_action", action="save")["path"]
     call("project_action", action="open", path=path)
+    wait_editor_idle()
     wait_for(lambda: not visible(dialog), "panel closed on project reset")
     assert tracks(target) == [layer]
     call("set_playback", marker=11, playing=False)

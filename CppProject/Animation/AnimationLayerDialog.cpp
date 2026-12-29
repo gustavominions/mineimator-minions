@@ -358,6 +358,13 @@ namespace CppProject
 			{
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
+				{
+					std::fprintf(stderr, "ANIM_LAYER_PANEL_READY idle=%d clips=%d layers=%d target=%s\n",
+						AnimationLayerEditorIdle() ? 1 : 0, clips->count(), layers->count(),
+						targetLabel->text().toUtf8().constData());
+					std::fflush(stderr);
+				}
+				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
 					{
 						const QPoint center = widget->mapToGlobal(widget->rect().center());

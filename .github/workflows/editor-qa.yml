@@ -116,7 +116,8 @@ jobs:
           build_type=Debug
           if [ "${{ inputs.render_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
-            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)"
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -257,6 +258,22 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+          fi
+
+          if [ "$ASSET_TESTS" = true ]; then
+            cleanup
+            trap - EXIT
+            fixture="$smoke/world-lifecycle"
+            python3 "$GITHUB_WORKSPACE/tests/world_lifecycle_fixture.py" "$fixture"
+            MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
+            grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            python3 - "$fixture/selection.schem" <<'PY'
+          import gzip
+          import sys
+          with gzip.open(sys.argv[1], "rb") as f:
+              assert b"minecraft:stone" in f.read()
+          PY
           fi
 
       - name: report diagnostics

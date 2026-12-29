@@ -334,6 +334,12 @@ qt5_wrap_cpp(WORLD_MOC_SOURCES
 	TARGET ${PROJECT_NAME}
 )
 target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
+
+option(MINEIMATOR_WORLD_LIFECYCLE_TEST "Build the editor world lifecycle test driver" OFF)
+if(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp")
+	target_compile_definitions(${PROJECT_NAME} PRIVATE MINEIMATOR_WORLD_LIFECYCLE_TEST=1)
+endif()
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})
 
 # Precompiled header for Common.hpp (also force-included across all TUs)

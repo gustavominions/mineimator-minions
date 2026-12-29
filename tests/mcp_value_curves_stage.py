@@ -181,5 +181,11 @@ with tempfile.TemporaryDirectory(prefix="minions-value-curves-") as tmp:
     assert call("get_app_state")["project_changed"] == changed
     saved = call("project_action", action="save")
     call("project_action", action="open", path=saved["path"])
-    assert call("get_timeline", save_id=tl)["keyframes"] == original
+    reopened = call("get_timeline", save_id=tl)["keyframes"]
+    def authored(keys):
+        for key in keys:
+            assert set(key) == {"id", "frame", "selected", "values", "curve"}, key
+        return [{name: key[name] for name in ("frame", "values", "curve")} for key in keys]
+    assert authored(reopened) == authored(original), (authored(original), authored(reopened))
+    assert not call("get_app_state")["project_changed"]
 print("native position, rotation and scale visualization matches playback and leaves authored keyframes unchanged")

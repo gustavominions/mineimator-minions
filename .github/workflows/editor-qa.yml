@@ -391,7 +391,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-value-curves
+          name: native-value-curves-persisted
           path: |
             ${{ runner.temp }}/value-curves/*.png
             ${{ runner.temp }}/value-curves/*.log

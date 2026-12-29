@@ -8,6 +8,7 @@ on:
       - 'tests/native_editor_smoke.py'
       - 'CppProject/Generated/Scripts23.cpp'
       - 'CppProject/Generated/Scripts65.cpp'
+      - 'CppProject/Generated/Scripts69.cpp'
 
 permissions:
   contents: read

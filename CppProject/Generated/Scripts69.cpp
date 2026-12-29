@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 namespace CppProject
 {
@@ -483,23 +486,53 @@ namespace CppProject
 	
 	RealType render_low(ScopeAny self)
 	{
+		static const bool traceEnabled = std::getenv("MINEIMATOR_TRACE_STARTUP") != nullptr;
+		static int traceCount = 0;
+		const bool traceThis = traceEnabled && global::_app && global::_app->window_state == STR(0) && traceCount < 8;
+		if (traceThis) ++traceCount;
+		const auto traceStart = std::chrono::steady_clock::now();
+		auto trace = [&](const char* phase) {
+			if (traceThis) {
+				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - traceStart).count();
+				std::fprintf(stderr, "startup render_low %d %d x %d %.2f ms %s\n", traceCount,
+					static_cast<int>((IntType)global::render_width), static_cast<int>((IntType)global::render_height), ms, phase);
+				std::fflush(stderr);
+			}
+		};
+		trace("begin");
 		VarType surf, finalsurf, cacheddepth;
 		BoolType needdepth, volumetricfog;
+		trace("surface_require begin");
 		global::render_surface[IntType(0)] = surface_require(global::render_surface.Value(IntType(0)), global::render_width, global::render_height);
+		trace("surface_require end");
 		surf = global::render_surface.Value(IntType(0));
 		global::render_alpha_hash = false;
 		global::render_alpha_hash_force = true;
+		trace("target begin");
 		surface_set_target((IntType)(surf));
+		trace("target end");
 	{
+		trace("clear begin");
 		draw_clear_alpha(c_black, 0.0);
+		trace("clear end");
 		gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
+		trace("background begin");
 		render_world_background();
+		trace("background end");
+		trace("world_start begin");
 		render_world_start();
+		trace("world_start end");
+		trace("sky begin");
 		render_world_sky();
+		trace("sky end");
+		trace("world_color begin");
 		render_world(self, global::render_lights ? IntType(e_render_mode_COLOR_FOG_LIGHTS) : IntType(e_render_mode_COLOR_FOG));
+		trace("world_color end");
 		if (global::_app->place_build)
 			render_world_build_box();
+		trace("world_done begin");
 		render_world_done();
+		trace("world_done end");
 		if (global::render_background)
 		{
 			render_set_projection_ortho(IntType(0), IntType(0), global::render_width, global::render_height, IntType(0));
@@ -510,45 +543,81 @@ namespace CppProject
 		}
 		gpu_set_blendmode(bm_normal);
 	}
+		trace("reset_target begin");
 		surface_reset_target();
+		trace("reset_target end");
 		if (global::render_fx_done)
+		{
+			trace("effects already done");
 			return IntType(0);
+		}
+		trace("fog_active begin");
 		volumetricfog = render_volumetric_fog_active();
+		trace("fog_active end");
 		needdepth = global::render_camera_dof > 0 || volumetricfog;
 		if (needdepth)
 		{
 			cacheddepth = global::render_surface_depth;
 			global::render_surface_depth = global::render_surface_depth_low;
+			trace("depth_require begin");
 			global::render_surface_depth = surface_require(global::render_surface_depth, global::render_width, global::render_height, true, surface_r32float);
+			trace("depth_require end");
 			global::render_surface_depth_low = global::render_surface_depth;
 			surface_set_target((IntType)(global::render_surface_depth));
 		{
 			draw_clear(c_white);
 			gpu_set_blendmode_ext(bm_one, bm_zero);
+			trace("depth_start begin");
 			render_world_start(global::depth_far);
+			trace("depth_start end");
+			trace("depth_world begin");
 			render_world(self, e_render_mode_DEPTH);
+			trace("depth_world end");
+			trace("world_done begin");
 			render_world_done();
+			trace("world_done end");
 			gpu_set_blendmode(bm_normal);
 		}
+			trace("reset_target begin");
 			surface_reset_target();
+			trace("reset_target end");
 		}
 		if (volumetricfog)
+		{
+			trace("volumetric_fog begin");
 			render_volumetric_fog(self, surf, global::render_surface_depth);
+			trace("volumetric_fog end");
+		}
+		trace("effects begin");
 		finalsurf = render_fx(surf);
+		trace("effects end");
 		if (needdepth)
 			global::render_surface_depth = cacheddepth;
 		if (sVar(setting_quick_mode_aa) > 0)
+		{
+			trace("aa begin");
 			finalsurf = render_fx_aa(finalsurf);
+			trace("aa end");
+		}
+		trace("output_require begin");
 		global::render_target = surface_require(global::render_target, global::render_width, global::render_height);
+		trace("output_require end");
 		surface_set_target((IntType)(global::render_target));
 	{
+		trace("clear begin");
 		draw_clear_alpha(c_black, 0.0);
+		trace("clear end");
 		gpu_set_blendmode_ext(bm_one, bm_zero);
+		trace("output_blit begin");
 		draw_surface_exists(finalsurf, IntType(0), IntType(0));
+		trace("output_blit end");
 		gpu_set_blendmode(bm_normal);
 	}
+		trace("reset_target begin");
 		surface_reset_target();
+		trace("reset_target end");
 		global::render_alpha_hash_force = false;
+		trace("end");
 		return 0.0;
 	}
 	

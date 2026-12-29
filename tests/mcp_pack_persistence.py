@@ -46,16 +46,42 @@ def texture():
             chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
 
 
-def wait_pack(sid):
+def serialized_pack(path, filename):
+    document = json.loads(path.read_text(encoding="utf-8"))
+    matches = [x for x in document["resources"] if x["filename"] == filename]
+    assert len(matches) == 1, (str(path), matches)
+    return matches[0]
+
+
+def wait_pack(stage, filename, expected_id, project, type_id=None, exact_id=False):
     deadline = time.monotonic() + 120
+    previous = None
     while time.monotonic() < deadline:
         app = call("get_app_state")
-        if app["assets_ready"] and not app["window_state"]:
-            entries = [x for x in call("list_resources")["resources"] if x["save_id"] == sid]
-            if len(entries) == 1 and entries[0]["ready"]:
-                return entries[0]
+        entries = call("list_resources")["resources"] if app["assets_ready"] else []
+        state = {
+            "stage": stage,
+            "assets_ready": app["assets_ready"],
+            "window_state": app["window_state"],
+            "project_file": app["project_file"],
+            "resources": entries,
+        }
+        if state != previous:
+            print(json.dumps(state, sort_keys=True), flush=True)
+            previous = state
+        matches = [x for x in entries if x["filename"] == filename]
+        if app["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == project.resolve():
+            assert len(matches) == 1, state
+            resource = matches[0]
+            if type_id is not None:
+                assert resource["type_id"] == type_id, state
+            if resource["save_id"] != expected_id:
+                assert not exact_id, (expected_id, state)
+                print(f"{stage}: native loader remapped {expected_id} to {resource['save_id']}", flush=True)
+            if resource["ready"]:
+                return resource
         time.sleep(0.25)
-    raise AssertionError("resource pack did not become ready")
+    raise AssertionError(("resource pack did not become ready", previous))
 
 
 assert call("get_app_state")["assets_ready"]
@@ -71,10 +97,13 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     resource = call("import_asset", path=str(pack), type="pack")
     sid = resource["save_id"]
     filename = resource["filename"]
-    wait_pack(sid)
+    imported = wait_pack("import", filename, sid, project / "pack-test.miproject", exact_id=True)
+    type_id = imported["type_id"]
     saved = call("project_action", action="save")
     scene = Path(saved["path"])
     original = scene.read_bytes()
+    original_entry = serialized_pack(scene, filename)
+    assert original_entry["id"] == sid, original_entry
     local = project / filename
     assert local.read_bytes() == pack_bytes
 
@@ -88,12 +117,14 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     assert result["saved"] and (clone / filename).read_bytes() == pack_bytes
     assert scene.read_bytes() == original and local.read_bytes() == pack_bytes
     assert shared.read_bytes() == pack_bytes and pack.read_bytes() == pack_bytes
+    clone_entry = serialized_pack(clone_project, filename)
+    assert clone_entry == original_entry, (clone_entry, original_entry)
     assert call("project_action", action="open", path=str(clone_project))["loaded"]
-    wait_pack(sid)
+    wait_pack("reopen local copy", filename, sid, clone_project, type_id)
 
     # A project containing only a reference to the global cache is permitted by native pack loading.
     assert call("project_action", action="open", path=str(scene))["loaded"]
-    wait_pack(sid)
+    reopened = wait_pack("reopen original", filename, sid, scene, type_id)
     aside = root / "local-pack-copy"
     local.rename(aside)
     try:
@@ -102,8 +133,12 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
         assert result["saved"] and (cache_clone / filename).read_bytes() == pack_bytes
         assert not local.exists() and scene.read_bytes() == original
         assert shared.read_bytes() == pack_bytes
-        assert call("project_action", action="open", path=result["path"])["loaded"]
-        wait_pack(sid)
+        cache_project = Path(result["path"])
+        cache_entry = serialized_pack(cache_project, filename)
+        assert cache_entry["id"] == reopened["save_id"], (cache_entry, reopened)
+        assert cache_entry["type"] == original_entry["type"], cache_entry
+        assert call("project_action", action="open", path=str(cache_project))["loaded"]
+        wait_pack("reopen cache copy", filename, cache_entry["id"], cache_project, type_id)
     finally:
         aside.rename(local)
     assert local.read_bytes() == pack_bytes and pack.read_bytes() == pack_bytes

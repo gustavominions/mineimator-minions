@@ -523,7 +523,6 @@ with tempfile.TemporaryDirectory(prefix="minions-custom-font-") as tmp:
     assert not any(r["save_id"] == previous_sid for r in call("list_resources")["resources"])
     print("custom font import, rendering and persistence verified")
 
-
 with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
     root = Path(tmp)
     project = root / "project"
@@ -582,13 +581,20 @@ with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
         assert 0 < visible < 96 * 64, "font text was not visible"
         return png, pixels
 
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    unbound = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+    entries = [t for t in unbound["timelines"] if t["id"] == text_obj]
+    assert len(entries) == 1 and isinstance(entries[0]["text_aa"], bool), entries
+    original_aa = entries[0]["text_aa"]
+
     def save_font(sid):
         result = call("project_action", action="save")
         assert result["saved"]
         scene = Path(result["path"])
         document = json.loads(scene.read_text(encoding="utf-8"))
         entries = [t for t in document["timelines"] if t["id"] == text_obj]
-        assert len(entries) == 1 and entries[0]["text_font"] == sid and entries[0]["text_aa"], entries
+        assert len(entries) == 1 and entries[0]["text_font"] == sid and entries[0]["text_aa"] == original_aa, (entries, sid, original_aa)
         return scene, document
 
     def open_font(scene, sid, reference, path):

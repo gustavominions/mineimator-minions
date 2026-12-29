@@ -7,11 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
-#include <ctime>
-#include "Asset/Font.hpp"
-#include "Render/TexturePage.hpp"
 #include "ExportJob.hpp"
 
 namespace CppProject
@@ -835,92 +830,15 @@ namespace CppProject
 	
 	IntType font_add_lib(StringType fn, RealType size, BoolType bold, BoolType italic, BoolType aa)
 	{
-		StringType tmpfile = file_directory_get() + /*"tmp.ttf"*/ STR(1936);
-		struct Sample
+		if (file_exists_lib(fn))
 		{
-			IntType id = null_;
-			qint64 copyNs = 0, copyCpuNs = 0, totalNs = 0, totalCpuNs = 0;
-		};
-		auto cpuElapsedNs = [](std::clock_t start) {
-			const std::clock_t end = std::clock();
-			return (start == std::clock_t(-1) || end == std::clock_t(-1)) ? qint64(-1)
-				: qint64(double(end - start) * 1000000000.0 / CLOCKS_PER_SEC);
-		};
-		auto loadFont = [&](bool copy) {
-			Sample result;
-			QElapsedTimer timer;
-			timer.start();
-			const std::clock_t start = std::clock();
-			if (copy)
-			{
-				file_copy_lib(fn, tmpfile);
-				result.copyNs = timer.nsecsElapsed();
-				result.copyCpuNs = cpuElapsedNs(start);
-			}
-			StringType path = copy ? tmpfile : fn;
-			if (file_exists_lib(path))
-			{
-				font_add_enable_aa(aa);
-				IntType fnt = font_add(path, size, bold, italic, IntType(32), IntType(1024));
-				font_add_enable_aa(true);
-				if (font_exists(fnt))
-					result.id = fnt;
-			}
-			result.totalNs = timer.nsecsElapsed();
-			result.totalCpuNs = cpuElapsedNs(start);
-			return result;
-		};
-		auto sameFont = [](IntType a, IntType b) {
-			Font* left = FindFont(a);
-			Font* right = FindFont(b);
-			if (!left || !right || left->height != right->height || left->descent != right->descent ||
-				left->glyphMap.isEmpty() || left->glyphMap.size() != right->glyphMap.size() ||
-				!left->pageLoc || !right->pageLoc || !left->pageLoc->page || !right->pageLoc->page)
-				return false;
-			for (auto i = left->glyphMap.constBegin(); i != left->glyphMap.constEnd(); ++i)
-			{
-				auto j = right->glyphMap.constFind(i.key());
-				if (j == right->glyphMap.constEnd() || i->u0 != j->u0 || i->v0 != j->v0 ||
-					i->u1 != j->u1 || i->v1 != j->v1 || i->offset != j->offset ||
-					i->size != j->size || i->advance != j->advance)
-					return false;
-			}
-			return left->pageLoc->page->image.copy(left->pageLoc->rect) ==
-				right->pageLoc->page->image.copy(right->pageLoc->rect);
-		};
-		Sample original = loadFont(true);
-		Sample probe = loadFont(false);
-		bool comparable = sameFont(original.id, probe.id);
-		if (font_exists(probe.id))
-			font_delete(probe.id);
-		qInfo() << "custom font benchmark original" << fn.QStr() << "size" << size << "aa" << bool(aa)
-			<< "font id" << qint64(original.id) << "comparable" << comparable << "copy_ns" << original.copyNs
-			<< "copy_cpu_ns" << original.copyCpuNs << "legacy_ns" << original.totalNs << "legacy_cpu_ns" << original.totalCpuNs;
-		if (comparable)
-			for (int trial = 0; trial < 4; trial++)
-			{
-				Sample legacy, direct;
-				if (trial % 2)
-				{
-					direct = loadFont(false);
-					legacy = loadFont(true);
-				}
-				else
-				{
-					legacy = loadFont(true);
-					direct = loadFont(false);
-				}
-				bool exact = sameFont(original.id, legacy.id) && sameFont(original.id, direct.id);
-				qInfo() << "custom font benchmark pair" << fn.QStr() << "size" << size << "aa" << bool(aa) << trial
-					<< "exact" << exact << "copy_ns" << legacy.copyNs << "copy_cpu_ns" << legacy.copyCpuNs
-					<< "legacy_ns" << legacy.totalNs << "legacy_cpu_ns" << legacy.totalCpuNs
-					<< "direct_ns" << direct.totalNs << "direct_cpu_ns" << direct.totalCpuNs;
-				if (font_exists(legacy.id))
-					font_delete(legacy.id);
-				if (font_exists(direct.id))
-					font_delete(direct.id);
-			}
-		return original.id;
+			font_add_enable_aa(aa);
+			IntType fnt = font_add(fn, size, bold, italic, IntType(32), IntType(1024));
+			font_add_enable_aa(true);
+			if (font_exists(fnt))
+				return fnt;
+		}
+		return null_;
 	}
 	
 	VarType gzunzip(StringType src, StringType dest)

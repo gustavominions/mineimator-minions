@@ -108,6 +108,29 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     call("export_rig", save_id=rig, output_path=str(rejected), error=True)
     assert not rejected.exists()
 
+    package_file = directory / "package" / "textured.miobject"
+    package_result = call("export_rig", save_id=rig, output_path=str(package_file), include_resources=True)
+    assert package_result["saved"] and package_result["resource_count"] == 1, package_result
+    package_asset = json.loads(package_file.read_bytes())
+    assert len(package_asset["resources"]) == 1
+    packaged_resource = package_asset["resources"][0]
+    assert packaged_resource["id"] == resource
+    image_file = package_file.parent / packaged_resource["filename"]
+    assert image_file.read_bytes() == external.read_bytes()
+    assert set(package_file.parent.iterdir()) == {package_file, image_file}
+    package_bytes = package_file.read_bytes()
+    call("export_rig", save_id=rig, output_path=str(package_file), include_resources=True, error=True)
+    assert package_file.read_bytes() == package_bytes and image_file.read_bytes() == external.read_bytes()
+    local_image = scene.parent / packaged_resource["filename"]
+    saved_image = directory / "held-image"
+    local_image.rename(saved_image)
+    try:
+        missing_package = directory / "missing-package" / "rig.miobject"
+        call("export_rig", save_id=rig, output_path=str(missing_package), include_resources=True, error=True)
+        assert not missing_package.parent.exists()
+    finally:
+        saved_image.rename(local_image)
+
     result = call("import_asset_to_scene", path=str(outfile))
     assert result["created_count"] == len(asset["timelines"]), result
     created = {t["save_id"]: t for t in result["created_timelines"]}
@@ -132,4 +155,22 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
         assert details["values"][key] == target, details
         parent = call("get_timeline", save_id=modifier["parent"])
         assert parent["values"][key] == target, parent
-    print("rig native export, import remap, dependency rejection and save/reopen passed")
+
+    call("project_action", action="new", name="package-import", folder=str(directory / "fresh-project"))
+    result = call("import_asset_to_scene", path=str(package_file))
+    assert result["created_count"] == len(package_asset["timelines"]), result
+    target = next(t["save_id"] for t in result["created_timelines"] if t["name"] == "ik-target")
+    saved = call("project_action", action="save")
+    scene = Path(saved["path"])
+    def check_package():
+        document = json.loads(scene.read_bytes())
+        timeline = next(t for t in document["timelines"] if t["id"] == target)
+        template = next(t for t in document["templates"] if t["id"] == timeline["temp"])
+        texture_id = template["shape"]["tex"]
+        texture_resource = next(r for r in document["resources"] if r["id"] == texture_id)
+        assert (scene.parent / texture_resource["filename"]).read_bytes() == external.read_bytes()
+    check_package()
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    assert call("project_action", action="save")["saved"]
+    check_package()
+    print("rig native export, import remap, dependency rejection, texture package and save/reopen passed")

@@ -1,0 +1,107 @@
+#include "Render/MaterialGraph.hpp"
+
+#include <cassert>
+#include <limits>
+
+using namespace CppProject::MaterialGraph;
+
+static std::size_t Slot(Socket socket)
+{
+	return static_cast<std::size_t>(socket);
+}
+
+static Graph Example()
+{
+	Graph graph;
+	graph.nodes = {
+		{40, Op::Mix, {10, 20, 30}, {}},
+		{70, Op::Clamp01, {60, 0, 0}, {}},
+		{20, Op::Color, {}, {0, 0, 1}},
+		{60, Op::Scalar, {}, {1.5, 0, 0}},
+		{10, Op::Color, {}, {1, 0, 0}},
+		{30, Op::Scalar, {}, {0.25, 0, 0}},
+		{50, Op::Add, {30, 30, 0}, {}},
+		{80, Op::Scalar, {}, {-3, 0, 0}},
+		{90, Op::ScaleColor, {40, 30, 0}, {}}
+	};
+	graph.outputs = {40, 50, 70, 80};
+	return graph;
+}
+
+static void Reject(Graph graph, Error error)
+{
+	const auto result = Compile(std::move(graph));
+	assert(!result && result.error == error);
+	for (const auto& slot : result.outputs)
+		assert(!slot);
+}
+
+int main()
+{
+	const auto empty = Compile({});
+	assert(empty && empty.graph.nodes.empty());
+	for (const auto& slot : empty.outputs)
+		assert(!slot);
+
+	auto graph = Example();
+	const auto result = Compile(graph);
+	assert(result);
+	assert((result.outputs[Slot(Socket::Tint)]->data == std::array<double, 3>{0.75, 0, 0.25}));
+	assert(result.outputs[Slot(Socket::Tint)]->type == Type::Color);
+	assert(result.outputs[Slot(Socket::Roughness)]->data[0] == 0.5);
+	assert(result.outputs[Slot(Socket::Metallic)]->data[0] == 1.0);
+	assert(result.outputs[Slot(Socket::Emissive)]->data[0] == 0.0);
+	for (std::size_t i = 1; i < result.graph.nodes.size(); ++i)
+		assert(result.graph.nodes[i - 1].id < result.graph.nodes[i].id);
+
+	std::reverse(graph.nodes.begin(), graph.nodes.end());
+	const auto reversed = Compile(graph);
+	assert(reversed);
+	for (std::size_t i = 0; i < SocketCount; ++i)
+		assert(reversed.outputs[i]->data == result.outputs[i]->data);
+	graph.outputs[Slot(Socket::Tint)] = 90;
+	const auto scaled = Compile(graph);
+	assert(scaled);
+	assert((scaled.outputs[Slot(Socket::Tint)]->data == std::array<double, 3>{0.1875, 0, 0.0625}));
+
+	graph = Example();
+	graph.outputs[Slot(Socket::Tint)] = 0;
+	const auto partial = Compile(graph);
+	assert(partial && !partial.outputs[Slot(Socket::Tint)]);
+	assert(partial.outputs[Slot(Socket::Roughness)]->data[0] == 0.5);
+
+	graph = Example(); graph.version = 2; Reject(graph, Error::VersionMismatch);
+	graph = Example(); graph.nodes[0].id = 0; Reject(graph, Error::InvalidId);
+	graph = Example(); graph.nodes.push_back(graph.nodes[0]); Reject(graph, Error::DuplicateId);
+	graph = Example(); graph.nodes[0].op = static_cast<Op>(999); Reject(graph, Error::InvalidOp);
+	graph = Example(); graph.nodes[0].inputs[2] = 0; Reject(graph, Error::InvalidArity);
+	graph = Example(); graph.nodes[0].inputs[0] = 1; Reject(graph, Error::MissingInput);
+	graph = Example(); graph.nodes[0].inputs[2] = 10; Reject(graph, Error::TypeMismatch);
+	graph = Example(); graph.outputs[Slot(Socket::Metallic)] = 10; Reject(graph, Error::TypeMismatch);
+	graph = Example(); graph.outputs[Slot(Socket::Tint)] = 30; Reject(graph, Error::TypeMismatch);
+	graph = Example(); graph.outputs[Slot(Socket::Tint)] = 999; Reject(graph, Error::InvalidOutput);
+	graph = Example(); graph.nodes[0].inputs[0] = 40; Reject(graph, Error::Cycle);
+	graph = Example(); graph.nodes.push_back({100, Op::Clamp01, {110, 0, 0}, {}});
+	graph.nodes.push_back({110, Op::Clamp01, {100, 0, 0}, {}}); Reject(graph, Error::Cycle);
+	graph = Example(); graph.nodes[0].constant[0] = 1.0; Reject(graph, Error::InvalidConstant);
+	graph = Example(); graph.nodes[3].constant[0] = std::numeric_limits<double>::infinity();
+	Reject(graph, Error::InvalidConstant);
+	graph = Example(); graph.nodes[3].constant[0] = std::numeric_limits<double>::quiet_NaN();
+	Reject(graph, Error::InvalidConstant);
+
+	graph.nodes = {{1, Op::Scalar, {}, {MaxMagnitude, 0, 0}},
+		{2, Op::Multiply, {1, 1, 0}, {}}};
+	graph.outputs = {};
+	Reject(graph, Error::NumericRange);
+
+	graph.nodes.clear();
+	graph.outputs = {};
+	for (NodeId id = 1; id <= MaxNodes; ++id)
+		graph.nodes.push_back(id == 1 ? Node{id, Op::Scalar, {}, {0.2, 0, 0}} :
+			Node{id, Op::Clamp01, {id - 1, 0, 0}, {}});
+	graph.outputs[Slot(Socket::Roughness)] = MaxNodes;
+	const auto max = Compile(graph);
+	assert(max && max.outputs[Slot(Socket::Roughness)]->data[0] == 0.2);
+	graph.nodes.push_back({NodeId(MaxNodes + 1), Op::Scalar, {}, {}});
+	Reject(graph, Error::TooManyNodes);
+}

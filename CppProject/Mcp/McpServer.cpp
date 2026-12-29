@@ -1569,6 +1569,9 @@ namespace CppProject
 			p["lift"] = MakeProp("number", "Creative shadow lift from -1 to 1; zero is neutral");
 			p["grade_gamma"] = MakeProp("number", "Creative midtone gamma from 0.1 to 4; one is neutral, distinct from technical gamma");
 			p["gain"] = MakeProp("number", "Creative highlight gain from 0 to 4; one is neutral");
+			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
+			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
+			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -1667,8 +1670,8 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Root timeline save_id containing the complete rig");
 			p["output_path"] = MakeProp("string", "Absolute path to a new .miobject file");
-			p["include_resources"] = MakeProp("boolean", "Package local textures and skins in a new dedicated directory (default false)");
-			tools.append(MakeToolDef("export_rig", "Save a closed root hierarchy in native .miobject format. Optionally package local textures and skins; output directory must then be new. No overwrite or scene selection changes.", p, {"save_id", "output_path"}));
+			p["include_resources"] = MakeProp("boolean", "Package local textures, skins and supported .mimodel assets in a new dedicated directory (default false)");
+			tools.append(MakeToolDef("export_rig", "Save a closed root hierarchy in native .miobject format. Optionally package local textures, skins and supported .mimodel assets; output directory must then be new. No overwrite or scene selection changes.", p, {"save_id", "output_path"}));
 		}
 		{
 			QJsonObject p;
@@ -4257,6 +4260,9 @@ namespace CppProject
 		out["lift"] = global::_app->project_grade_lift;
 		out["grade_gamma"] = global::_app->project_grade_gamma;
 		out["gain"] = global::_app->project_grade_gain;
+		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
+		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
+		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
 		return MakeJsonResult(out);
 	}
 
@@ -4274,6 +4280,9 @@ namespace CppProject
 		double lift = app->project_grade_lift;
 		double gradeGamma = app->project_grade_gamma;
 		double gain = app->project_grade_gain;
+		IntType liftColor = app->project_grade_lift_color;
+		IntType gammaColor = app->project_grade_gamma_color;
+		IntType gainColor = app->project_grade_gain_color;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4325,6 +4334,18 @@ namespace CppProject
 				else
 					gain = value;
 			}
+			else if (it.key() == "lift_color" || it.key() == "grade_gamma_color" || it.key() == "gain_color")
+			{
+				IntType color = c_white;
+				if (!it.value().isString() || !project_grade_parse_color(StringType(it.value().toString()), color))
+					return MakeTextResult(it.key() + " must be #RRGGBB.", true);
+				if (it.key() == "lift_color")
+					liftColor = color;
+				else if (it.key() == "grade_gamma_color")
+					gammaColor = color;
+				else
+					gainColor = color;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4336,7 +4357,11 @@ namespace CppProject
 		const bool changeLift = lift != app->project_grade_lift;
 		const bool changeGradeGamma = gradeGamma != app->project_grade_gamma;
 		const bool changeGain = gain != app->project_grade_gain;
-		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain)
+		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
+		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
+		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
+			changeLiftColor || changeGammaColor || changeGainColor)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4353,6 +4378,12 @@ namespace CppProject
 				action_project_grade_gamma(ScopeAny(app->id), RealType(gradeGamma), IntType(0));
 			if (changeGain)
 				action_project_grade_gain(ScopeAny(app->id), RealType(gain), IntType(0));
+			if (changeLiftColor)
+				action_project_grade_lift_color(ScopeAny(app->id), liftColor);
+			if (changeGammaColor)
+				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
+			if (changeGainColor)
+				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
 			app->project_changed = true;
 			view_changed();
 		}
@@ -5361,6 +5392,68 @@ namespace CppProject
 			resource->type == e_res_type_DOWNLOADED_SKIN);
 	}
 
+	static bool RigModelImage(const QString& name)
+	{
+		const QString suffix = QFileInfo(name).suffix().toLower();
+		return !name.isEmpty() && name == QFileInfo(name).fileName() &&
+			!name.contains('/') && !name.contains('\\') && !name.contains(':') &&
+			(suffix == "png" || suffix == "jpg" || suffix == "jpeg");
+	}
+
+	static bool RigModelDependencies(obj_resource* resource, QSet<QString>& files)
+	{
+		if (resource->model_format != e_model_format_MIMODEL ||
+			QFileInfo(resource->filename.ToStr().QStr()).suffix().compare("mimodel", Qt::CaseInsensitive) != 0)
+			return false;
+		for (IntType map : {resource->model_texture_map, resource->model_texture_material_map, resource->model_texture_normal_map})
+		{
+			if (map == null_)
+				continue;
+			if (!ds_map_valid(map))
+				return false;
+			for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
+			{
+				const QString name = key.ToStr().QStr();
+				if (!RigModelImage(name) || DsMap(map).Value(key) == null_ || files.size() >= 64)
+					return false;
+				files.insert(name);
+			}
+		}
+		return !files.isEmpty();
+	}
+
+	static bool RigModelDeclaredImages(const QJsonValue& value, QSet<QString>& files, int depth = 0)
+	{
+		if (depth > 64)
+			return false;
+		if (value.isObject())
+		{
+			const QJsonObject object = value.toObject();
+			for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+			{
+				if (it.key() == "texture" || it.key() == "texture_material" || it.key() == "texture_normal")
+				{
+					if (!it.value().isString())
+						return false;
+					const QString name = it.value().toString();
+					if (!name.isEmpty())
+					{
+						if (!RigModelImage(name) || files.size() >= 64)
+							return false;
+						files.insert(name);
+					}
+				}
+				else if (!RigModelDeclaredImages(it.value(), files, depth + 1))
+					return false;
+			}
+		}
+		else if (value.isArray())
+			for (const QJsonValue& item : value.toArray())
+				if (!RigModelDeclaredImages(item, files, depth + 1))
+					return false;
+		return true;
+	}
+
 	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids, bool includeResources,
 		QSet<IntType>& resources)
 	{
@@ -5474,6 +5567,7 @@ namespace CppProject
 			return MakeTextResult("Could not create rig export staging directory.", true);
 		const QString staged = stage.filePath(includeResources ? destination.fileName() : QString("rig.miobject"));
 		QHash<QString, QString> packageResources;
+		QHash<QString, QSet<QString>> modelDependencies;
 		{
 			QList<QPair<BoolType*, BoolType>> flags;
 			withAll (obj_template, noone)
@@ -5503,9 +5597,18 @@ namespace CppProject
 			withAll (obj_resource, noone)
 				if (self->save && self->id != global::mc_res)
 				{
-					if (!includeResources || !RigImageResource(ObjTypeOpt(obj_resource, self->id)) || packageResources.size() >= 64)
+					if (!includeResources || packageResources.size() >= 64)
 						return MakeTextResult("Rig requires an unsupported external resource.", true);
 					const QString key = self->save_id.ToStr().QStr();
+					if (self->type == e_res_type_MODEL)
+					{
+						QSet<QString> dependencies;
+						if (!RigModelDependencies(ObjTypeOpt(obj_resource, self->id), dependencies))
+							return MakeTextResult("Model requires unsupported or missing texture dependencies.", true);
+						modelDependencies.insert(key, dependencies);
+					}
+					else if (!RigImageResource(ObjTypeOpt(obj_resource, self->id)))
+						return MakeTextResult("Rig requires an unsupported external resource.", true);
 					const QString name = self->filename.ToStr().QStr();
 					if (key.isEmpty() || packageResources.contains(key) || name.isEmpty() ||
 						name != QFileInfo(name).fileName() || name.contains('/') || name.contains('\\') ||
@@ -5535,37 +5638,72 @@ namespace CppProject
 		}
 		if (!saveIds.isEmpty())
 			return MakeTextResult("Serialized rig does not match the requested hierarchy.", true);
-		QSet<QString> filenames{destination.fileName().toCaseFolded()};
+		QHash<QString, QString> filenames;
+		filenames.insert(destination.fileName().toCaseFolded(), QString());
 		qint64 totalBytes = 0;
 		const QDir project(global::_app->project_folder.QStr());
 		const int resourceCount = packageResources.size();
+		auto copyFile = [&](const QString& name, QByteArray* contents) -> QString {
+			const QString folded = name.toCaseFolded();
+			if (filenames.contains(folded))
+			{
+				if (filenames.value(folded) != name || contents)
+					return "Rig resource filenames conflict: " + name;
+				return QString();
+			}
+			if (filenames.size() > 128)
+				return "Rig package has too many files.";
+			const QFileInfo source(project.filePath(name));
+			if (!source.isFile() || source.isSymLink() || source.size() <= 0 || source.size() > 16 * 1024 * 1024 ||
+				source.size() > 64 * 1024 * 1024 - totalBytes)
+				return "Rig resource is missing or exceeds export limits: " + name;
+			QFile input(source.absoluteFilePath());
+			if (!input.open(QIODevice::ReadOnly))
+				return "Could not read rig resource: " + name;
+			const QByteArray bytes = input.read(source.size() + 1);
+			if (bytes.size() != source.size() || !input.atEnd())
+				return "Rig resource changed while reading: " + name;
+			QFile output(stage.filePath(name));
+			if (output.exists() || !output.open(QIODevice::WriteOnly) ||
+				output.write(bytes) != bytes.size() || !output.flush())
+				return "Could not write rig resource: " + name;
+			output.close();
+			if (!output.open(QIODevice::ReadOnly) || output.readAll() != bytes)
+				return "Rig resource copy verification failed: " + name;
+			filenames.insert(folded, name);
+			totalBytes += bytes.size();
+			if (contents)
+				*contents = bytes;
+			return QString();
+		};
 		for (const QJsonValue& value : data["resources"].toArray())
 		{
 			const QJsonObject resource = value.toObject();
 			const QString id = resource["id"].toString();
 			const QString name = packageResources.take(id);
-			if (name.isEmpty() || name != resource["filename"].toString() || filenames.contains(name.toCaseFolded()))
-				return MakeTextResult("Rig resource metadata or filenames conflict.", true);
-			filenames.insert(name.toCaseFolded());
-			const QFileInfo source(project.filePath(name));
-			if (!source.isFile() || source.isSymLink() || source.size() <= 0 || source.size() > 16 * 1024 * 1024 ||
-				source.size() > 64 * 1024 * 1024 - totalBytes)
-				return MakeTextResult("Rig resource is missing or exceeds export limits: " + name, true);
-			QFile input(source.absoluteFilePath());
-			if (!input.open(QIODevice::ReadOnly))
-				return MakeTextResult("Could not read rig resource: " + name, true);
-			const QByteArray bytes = input.read(source.size() + 1);
-			if (bytes.size() != source.size() || !input.atEnd())
-				return MakeTextResult("Rig resource changed while reading: " + name, true);
-			QFile output(stage.filePath(name));
-			if (output.exists() || !output.open(QIODevice::WriteOnly) ||
-				output.write(bytes) != bytes.size() || !output.flush())
-				return MakeTextResult("Could not write rig resource: " + name, true);
-			output.close();
-			if (!output.open(QIODevice::ReadOnly) || output.readAll() != bytes)
-				return MakeTextResult("Rig resource copy verification failed: " + name, true);
-			totalBytes += bytes.size();
+			if (name.isEmpty() || name != resource["filename"].toString())
+				return MakeTextResult("Rig resource metadata conflicts.", true);
+			QByteArray contents;
+			const bool model = modelDependencies.contains(id);
+			QString error = copyFile(name, model ? &contents : nullptr);
+			if (!error.isEmpty())
+				return MakeTextResult(error, true);
+			if (model)
+			{
+				const QJsonDocument source = QJsonDocument::fromJson(contents);
+				QSet<QString> declared;
+				if (!source.isObject() || !RigModelDeclaredImages(source.object(), declared) || declared != modelDependencies.take(id))
+					return MakeTextResult("Model texture declarations do not match loaded dependencies.", true);
+				for (const QString& dependency : declared)
+				{
+					error = copyFile(dependency, nullptr);
+					if (!error.isEmpty())
+						return MakeTextResult(error, true);
+				}
+			}
 		}
+		if (!modelDependencies.isEmpty())
+			return MakeTextResult("Rig model metadata is incomplete.", true);
 		if (!packageResources.isEmpty())
 			return MakeTextResult("Rig resource metadata is incomplete.", true);
 		if (includeResources)

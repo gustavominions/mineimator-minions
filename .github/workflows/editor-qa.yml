@@ -285,6 +285,8 @@ jobs:
           assert state["project_name"] == "editor-qa" and Path(state["project_folder"]).resolve() == folder, state
           PY
             "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb_neutral.py" --disposable-editor "$port" --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
@@ -300,7 +302,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg_neutral.py" --disposable-editor "$port" --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"

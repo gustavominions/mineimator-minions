@@ -62,6 +62,12 @@ with tempfile.TemporaryDirectory(prefix="minions-grade-neutral-") as tmp:
     call("set_playback", marker=0, playing=False)
     assert call("project_action", action="save")["saved"]
 
+    configurations = (
+        (0, 0, 1, 1),
+        (0.8, 0, 1, 1),
+        (0, 0.15, 1.4, 0.8),
+        (0.8, -0.15, 1.4, 1.2),
+    )
     for active in (False, True):
         if active:
             effect = call("add_camera_effect", camera_save_id=camera, effect="color_correction")
@@ -70,21 +76,25 @@ with tempfile.TemporaryDirectory(prefix="minions-grade-neutral-") as tmp:
                  values={"CAM_FX_CONTRAST": 0.2, "CAM_FX_BRIGHTNESS": 0.05,
                          "CAM_FX_SATURATION": 0.6, "CAM_FX_VIBRANCE": 0.15})
             assert call("project_action", action="save")["saved"]
-        for warmth in (0, 0.8):
-            grade = call("set_color_grading", warmth=warmth)
-            assert grade["warmth"] == warmth
-            assert grade.get("lift", 0) == 0 and grade.get("grade_gamma", 1) == 1 and grade.get("gain", 1) == 1
+        for warmth, lift, gamma, gain in configurations:
+            grade = call("set_color_grading", warmth=warmth, lift=lift, grade_gamma=gamma, gain=gain)
+            assert (grade["warmth"], grade["lift"], grade["grade_gamma"], grade["gain"]) == (warmth, lift, gamma, gain)
+            for name in ("lift_color", "grade_gamma_color", "gain_color"):
+                assert grade.get(name, "#FFFFFF") == "#FFFFFF"
             for renderer in ("standard", "realistic"):
                 for transparent in (False, True):
                     hashes = [render(camera, renderer, transparent) for _ in range(2)]
-                    assert hashes[0] == hashes[1], (active, warmth, renderer, transparent, hashes)
-                    report = {"camera_correction": active, "warmth": warmth, "renderer": renderer,
+                    assert hashes[0] == hashes[1], (active, warmth, lift, gamma, gain, renderer, transparent, hashes)
+                    report = {"camera_correction": active, "warmth": warmth, "lift": lift,
+                              "grade_gamma": gamma, "gain": gain, "renderer": renderer,
                               "transparent": transparent, "png_sha256": hashes[0]}
                     reports.append(report)
                     print("NEUTRAL_SHA " + json.dumps(report, sort_keys=True), flush=True)
-assert len(reports) == 16
-assert all(reports[i]["png_sha256"] != reports[i + 8]["png_sha256"] for i in range(8)), reports
-assert all(reports[i]["png_sha256"] != reports[i + 4]["png_sha256"] for i in (0, 1, 2, 3, 8, 9, 10, 11)), reports
+assert len(reports) == 32
+assert all(reports[i]["png_sha256"] != reports[i + 16]["png_sha256"] for i in range(16)), reports
+for start in (0, 16):
+    for offset in range(4):
+        assert len({reports[start + offset + 4 * config]["png_sha256"] for config in range(4)}) == 4, reports
 print("NEUTRAL_RESULT " + json.dumps({"revision": opts.revision, "graphics": opts.graphics,
                                                "results": reports}, sort_keys=True), flush=True)
-print("sixteen neutral/warm-only and camera-correction PNG cases repeated exactly")
+print("32 neutral/master-only and camera-correction PNG cases repeated exactly")

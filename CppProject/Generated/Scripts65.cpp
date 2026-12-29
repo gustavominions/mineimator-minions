@@ -10,7 +10,7 @@
 
 namespace CppProject
 {
-	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	static void project_save_values_impl(StringType name, const VarType& arr, const ArrType& defarr)
 	{
 		json_save_object_start(name);
 		for (IntType v = IntType(0); v < e_value_amount; v++)
@@ -35,6 +35,16 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
 	void project_startup(ScopeAny self)
 	{
 		global::load_queue = ds_priority_create();

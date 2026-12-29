@@ -595,7 +595,7 @@ namespace CppProject
 
 		// Find style in section
 		uint16_t blockIndex = (pos.y & SECTION_SIZEM1) * SECTION_SIZE2 + (pos.z & SECTION_SIZEM1) * SECTION_SIZE + (pos.x & SECTION_SIZEM1); // YZX order
-		if (section->preview.blockStyleIndices.Size())
+		if (section->preview.states.Size())
 			return section->preview.states.Value(blockIndex);
 		else
 			return section->preview.singleState;

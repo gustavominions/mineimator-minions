@@ -9,6 +9,9 @@
 #include "Scripts.hpp"
 #include <QFileInfo>
 #include <QDebug>
+#include "Asset/Sprite.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include "Render/PrimitiveRenderer.hpp"
 
 namespace CppProject
 {
@@ -380,7 +383,13 @@ namespace CppProject
 		surface_set_target(surf);
 	{
 		draw_clear_alpha(c_black, 0.0);
-		qInfo() << "minecraft map draw alpha" << fn.QStr() << draw_get_alpha();
+		qInfo() << "minecraft map draw state" << fn.QStr() << draw_get_alpha()
+			<< "primitive" << (GFX->shader == PrimitiveRenderer::GetShader())
+			<< "depth" << bool(GFX->depthTest) << bool(GFX->depthMask) << qint64(GFX->depthFunc)
+			<< "blend" << bool(GFX->blend) << qint64(GFX->blendSrcFactor) << qint64(GFX->blendDstFactor)
+			<< qint64(GFX->blendAlphaSrcFactor) << qint64(GFX->blendAlphaDstFactor)
+			<< "write" << qint64(GFX->colorWriteMask) << qint64(GFX->targetWriteDisableMask)
+			<< "clip" << bool(GFX->clipEnabled);
 		IntType col;
 		for (IntType xx = IntType(0); xx < IntType(128); xx++)
 		{
@@ -397,6 +406,11 @@ namespace CppProject
 			<< QString::number(qint64(surface_getpixel_ext(surf, IntType(10), IntType(10))), 16)
 			<< QString::number(qint64(surface_getpixel_ext(surf, IntType(48), IntType(10))), 16);
 		map = texture_surface(surf);
+		if (Sprite* sprite = FindSprite(map))
+			qInfo() << "minecraft map sprite samples" << fn.QStr() << qint64(map) << sprite->size
+				<< QString::number(sprite->GetPixel(0, QPoint(10, 10)).rgba(), 16)
+				<< QString::number(sprite->GetPixel(0, QPoint(48, 10)).rgba(), 16)
+				<< "page" << (sprite->frames.isEmpty() ? -1 : qint64(sprite->frames[0]->texturePageIndex));
 		surface_free(surf);
 		ds_map_destroy(rootmap);
 		return map;

@@ -7,6 +7,7 @@ import struct
 import tempfile
 import time
 import urllib.request
+import zlib
 
 def be(fmt, *values):
     return struct.pack(">" + fmt, *values)
@@ -182,6 +183,31 @@ def validate_schematic(path):
     expected=["minecraft:stone"]*16 + ["minecraft:gold_block"]*16
     assert [palette[i] for i in indices]==expected*16*16
 
+def add_old_attachment_fixture(world):
+    entries = []
+    for i, (entity, x, z) in enumerate((("minecraft:item_frame", 5, 5), ("minecraft:glow_item_frame", 9, 9))):
+        entries.append(compound(
+            text("id", entity),
+            tag(11, "UUID", be("iiiii", 4, 0, 0, 0, i + 1)),
+            nlist("Pos", 6, [be("d", x + 0.5), be("d", 80.03125), be("d", z + 0.5)]),
+            nlist("Motion", 6, [be("d", 0)] * 3),
+            nlist("Rotation", 5, [be("f", 0), be("f", -90)]),
+            number("TileX", x), number("TileY", 80), number("TileZ", z),
+            number("Facing", 1, 1), number("ItemRotation", 0, 1),
+            tag(5, "ItemDropChance", be("f", 1))))
+    chunk = root(number("DataVersion", 3700),
+                 tag(11, "Position", be("iii", 2, 0, 0)),
+                 nlist("Entities", 10, entries))
+    payload = bytes([2]) + zlib.compress(chunk)
+    record = be("I", len(payload)) + payload
+    sectors = (len(record) + 4095) // 4096
+    region = bytearray(8192)
+    region[:4] = be("I", (2 << 8) | sectors)
+    region.extend(record + bytes(sectors * 4096 - len(record)))
+    folder = world / "entities"
+    folder.mkdir()
+    (folder / "r.0.0.mca").write_bytes(region)
+
 def exercise(world, generated, port, project):
     rid = 0
     def call(tool, /, expect_error=False, **args):
@@ -227,6 +253,29 @@ def exercise(world, generated, port, project):
         raise AssertionError(("schematic did not become ready",resources))
     assert call("project_action",action="save")["saved"]
     print("schematic fixture imported, instantiated and saved")
+
+    add_old_attachment_fixture(world)
+    before=call("get_app_state")
+    original_files={p:p.read_bytes() for p in world.rglob("*") if p.is_file()}
+    attachment_path=generated.with_name("attached-entities.schem")
+    args={"world_path":str(world), "dimension":"overworld", "start":[2,64,3], "end":[16,81,16],
+          "output_path":str(attachment_path)}
+    assert call("export_world_schematic", **args)["saved"]
+    exported=read_nbt(gzip.decompress(attachment_path.read_bytes()))["Schematic"]
+    assert (exported["Width"],exported["Height"],exported["Length"])==(14,17,13)
+    by_id={entity["Id"]: entity for entity in exported["Entities"]}
+    assert len(by_id)==2,by_id
+    for entity_id,x,z in (("minecraft:item_frame",5,5),("minecraft:glow_item_frame",9,9)):
+        entity=by_id[entity_id]
+        assert entity["Pos"]==[x-2+0.5,16.03125,z-3+0.5],entity
+        payload=entity["Data"]
+        assert (payload["TileX"],payload["TileY"],payload["TileZ"])==(x-2,16,z-3),payload
+        assert payload["Facing"]==1 and payload["ItemDropChance"]==1,payload
+    assert all(p.read_bytes()==data for p,data in original_files.items())
+    after=call("get_app_state")
+    for key in ("project_name","project_folder","project_file","project_changed","timeline_count","selected_save_ids","timeline_marker","window_state","active_camera_save_id"):
+        assert before.get(key)==after.get(key),(key,before.get(key),after.get(key))
+    print("legacy attachment anchors localized in modern schematic")
 
 def main():
     parser=argparse.ArgumentParser()

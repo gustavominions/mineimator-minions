@@ -522,3 +522,126 @@ with tempfile.TemporaryDirectory(prefix="minions-custom-font-") as tmp:
     call("project_action", action="new", name="font-cleanup", folder=str(root / "cleanup"))
     assert not any(r["save_id"] == previous_sid for r in call("list_resources")["resources"])
     print("custom font import, rendering and persistence verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
+    root = Path(tmp)
+    project = root / "project"
+    bundled = Path(__file__).resolve().parents[1] / "Assets/Data/Fonts"
+    assert bundled.is_dir(), bundled
+    call("project_action", action="new", name="font-binding", folder=str(project))
+    sources = []
+    ids = []
+    for name in ("notomono_regular.ttf", "rubik_medium.ttf"):
+        external = root / name
+        original = (bundled / name).read_bytes()
+        external.write_bytes(original)
+        font = call("import_asset", path=str(external), type="font")
+        sid = font["save_id"]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
+            if len(current) == 1 and current[0]["ready"] and call("get_app_state")["assets_ready"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("imported font did not become ready")
+        copied = project / font["filename"]
+        assert copied.read_bytes() == original
+        sources.append((external, copied, original))
+        ids.append(sid)
+    assert ids[0] != ids[1]
+
+    def png_chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xffffffff)
+
+    texture = root / "texture.png"
+    pixels = b"".join(b"\x00" + bytes((64, 192, 32, 255)) * 16 for _ in range(16))
+    texture.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0))
+                        + png_chunk(b"IDAT", zlib.compress(pixels)) + png_chunk(b"IEND", b""))
+    tex = call("import_asset", path=str(texture), type="texture")
+    assert tex["ready"], tex
+
+    camera = call("create_object", type="camera", name="font camera")["save_id"]
+    text_obj = call("create_object", type="text", name="font text", text="Ab9 Ω ç",
+                    values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
+    call("camera_look_at", save_id=camera, pos=[0, -180, 0], target=[0, 0, 0])
+    call("set_environment", sky_clouds_show=False, ground_show=False)
+    call("set_playback", marker=0, playing=False)
+
+    def bind_font(sid):
+        result = call("bind_resource", save_id=text_obj, resource_save_id=sid, slot="font")
+        assert result["ok"] and result["save_id"] == text_obj and result["resource_save_id"] == sid, result
+        assert call("get_app_state")["project_changed"]
+
+    def font_image(path):
+        preview(path, camera, renderer="quick", frame=0, remove_background=True)
+        png = path.read_bytes()
+        pixels = png_rgba(png)
+        visible = sum(pixels[i] != 0 for i in range(3, len(pixels), 4))
+        assert 0 < visible < 96 * 64, "font text was not visible"
+        return png, pixels
+
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    unbound = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+    entries = [t for t in unbound["timelines"] if t["id"] == text_obj]
+    assert len(entries) == 1 and isinstance(entries[0]["text_aa"], bool), entries
+    original_aa = entries[0]["text_aa"]
+
+    def save_font(sid):
+        result = call("project_action", action="save")
+        assert result["saved"]
+        scene = Path(result["path"])
+        document = json.loads(scene.read_text(encoding="utf-8"))
+        entries = [t for t in document["timelines"] if t["id"] == text_obj]
+        assert len(entries) == 1 and entries[0]["text_font"] == sid and entries[0]["text_aa"] == original_aa, (entries, sid, original_aa)
+        return scene, document
+
+    def open_font(scene, sid, reference, path):
+        assert call("project_action", action="open", path=str(scene))["loaded"]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
+            if len(current) == 1 and current[0]["ready"] and call("get_app_state")["assets_ready"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("reopened font did not become ready")
+        assert call("get_timeline", save_id=text_obj)["name"] == "font text"
+        assert font_image(path) == reference
+
+    bind_font(ids[0])
+    first = font_image(root / "first.png")
+    scene, document = save_font(ids[0])
+    open_font(scene, ids[0], first, root / "first-reopened.png")
+    persisted = scene.read_bytes()
+    state = call("get_app_state")
+    timeline = call("get_timeline", save_id=text_obj)
+    assert not state["project_changed"]
+    for slot, resource_id, reason in (
+        ("font", tex["save_id"], "Font binding requires a font resource"),
+        ("font", "missing-font-id", "Resource not found"),
+        ("not-a-slot", ids[1], "Timeline has no template"),
+    ):
+        failure = call("bind_resource", save_id=text_obj, resource_save_id=resource_id, slot=slot, error=True)
+        assert reason in failure["content"][0]["text"], failure
+        assert call("get_app_state") == state and call("get_timeline", save_id=text_obj) == timeline
+        assert scene.read_bytes() == persisted
+        assert font_image(root / "unchanged.png") == first
+
+    bind_font(ids[1])
+    second = font_image(root / "second.png")
+    assert second[1] != first[1], "distinct fonts did not change text rendering"
+    scene, document = save_font(ids[1])
+    open_font(scene, ids[1], second, root / "second-reopened.png")
+    for external, copied, original in sources:
+        assert external.read_bytes() == original and copied.read_bytes() == original
+    print("standalone text font binding, invalid requests and roundtrip verified")
+
+    cube = call("create_object", type="cube", name="cube")["save_id"]
+    result = call("bind_resource", save_id=cube, resource_save_id=tex["save_id"], slot="texture")
+    assert result["ok"], result
+    saved = call("project_action", action="save")
+    persisted = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+    assert any(t.get("shape", {}).get("tex") == tex["save_id"] for t in persisted["templates"]), persisted["templates"]
+    print("existing templated texture binding verified")

@@ -94,11 +94,26 @@ namespace CppProject
 				qApp->processEvents();
 				const QPoint point = view->mapFromScene(target->scenePos());
 				check(view->itemAt(point) == target, QString("pin is not visible %1/%2/%3").arg(id).arg(role).arg(index));
-				QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-				QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-				qApp->sendEvent(view->viewport(), &press);
-				qApp->sendEvent(view->viewport(), &release);
+				auto* viewport = view->viewport();
+				const QPoint globalPoint = viewport->mapToGlobal(point);
+				const QPoint windowPoint = viewport->mapTo(dialog, point);
+				QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), QPointF(windowPoint), QPointF(globalPoint),
+					Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+				QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), QPointF(windowPoint), QPointF(globalPoint),
+					Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+				const QString before = status->text();
+				qApp->sendEvent(viewport, &press);
+				const QString afterPress = status->text();
+				qApp->sendEvent(viewport, &release);
+				const QString afterRelease = status->text();
 				qApp->processEvents();
+				std::fprintf(stderr, "shader pin %u/%s/%d before='%s' press='%s' release='%s' final='%s' grab=%p\n",
+					unsigned(id), qPrintable(role), index, qPrintable(before), qPrintable(afterPress), qPrintable(afterRelease),
+					qPrintable(status->text()), static_cast<void*>(view->scene()->mouseGrabberItem()));
+				std::fflush(stderr);
+				if (role == "output")
+					check(status->text() == QString("Connect output of node %1 to an input.").arg(id),
+						QString("output pin %1 not selected: %2").arg(id).arg(status->text()));
 			};
 			auto setValue = [&](int field, const QString& value) {
 				auto* input = dialog->findChild<QLineEdit*>(QString("shaderValue%1").arg(field));
@@ -117,13 +132,13 @@ namespace CppProject
 
 			pin(1, "output");
 			pin(0, "input", int(MaterialGraph::Socket::Tint));
-			check(status->text().contains("types do not match"), "typed socket mismatch not rejected by canvas");
+			check(status->text().contains("types do not match"), QString("typed socket mismatch not rejected by canvas: %1").arg(status->text()));
 			pin(0, "input", int(MaterialGraph::Socket::Roughness));
 
 			add(MaterialGraph::Op::Clamp01);
 			pin(3, "output");
 			pin(3, "input");
-			check(status->text().contains("cycle"), "cycle not rejected by canvas");
+			check(status->text().contains("cycle"), QString("cycle not rejected by canvas: %1").arg(status->text()));
 			pin(1, "output");
 			pin(3, "input");
 			pin(3, "output");

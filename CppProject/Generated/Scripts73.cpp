@@ -32,6 +32,7 @@ namespace CppProject
 	
 	RealType render_world_environment(ScopeAny self)
 	{
+		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Environment);
 		if (global::render_mode == e_render_mode_CLICK || global::render_mode == e_render_mode_SELECT || global::render_mode == e_render_mode_PLACE_SELECT || (global::render_depth_pass && global::render_mode != e_render_mode_DEPTH))
 			return IntType(0);
 		render_world_tl_reset();
@@ -145,6 +146,7 @@ namespace CppProject
 	
 	RealType render_world_ground(ScopeAny self)
 	{
+		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Ground);
 		if (!(sVar(env_ground_show) > 0))
 			return IntType(0);
 		if (global::render_mode == e_render_mode_SCENE_TEST)
@@ -207,6 +209,7 @@ namespace CppProject
 		groundsquare = block_size_ * groundscale;
 		xo = ((IntType)(global::cam_from.RealValue(X_) / groundsquare)) * groundsquare;
 		yo = ((IntType)(global::cam_from.RealValue(Y_) / groundsquare)) * groundsquare;
+		RenderPassProfile::EnvironmentClock::GroundDraw();
 		vbuffer_render(sVar(env_ground_vbuffer), point3D(xo, yo, IntType(0)), point3D(IntType(0), IntType(0), IntType(90)), point3D(block_size_ / IntType(16) * groundscale, block_size_ / IntType(16) * groundscale, IntType(1)));
 		world_raycast_set_tl(noone);
 		render_set_uniform_int(e_uniform_IS_GROUND, IntType(0));

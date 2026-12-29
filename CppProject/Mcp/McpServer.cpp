@@ -3970,6 +3970,14 @@ namespace CppProject
 					item["world_ms"] = stats.worldNs / 1000000.0;
 					item["list_ms"] = stats.listNs / 1000000.0;
 					item["timeline_ms"] = stats.timelineNs / 1000000.0;
+					item["ground_draw_requests"] = qint64(stats.groundDraws);
+					item["cloud_draw_requests"] = qint64(stats.cloudDraws);
+					for (std::size_t j = 0; j < RenderPassProfile::EnvironmentCount; ++j)
+					{
+						const QString name = QString::fromLatin1(RenderPassProfile::environmentNames[j]);
+						item[name + "_ms"] = stats.environmentNs[j] / 1000000.0;
+						item[name + "_calls"] = qint64(stats.environmentCalls[j]);
+					}
 					worldProfile[RenderPassProfile::gbufferDrawNames[i]] = item;
 				}
 				meta["gbuffer_world_profile"] = worldProfile;

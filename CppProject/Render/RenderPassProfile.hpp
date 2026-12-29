@@ -82,9 +82,14 @@ namespace CppProject
 		std::array<std::uint64_t, DrawCount> gbufferDraws{};
 		std::uint64_t gbufferCalls = 0, gbufferCacheHits = 0, gbufferExplicitClears = 0;
 
+		enum EnvironmentStage : std::size_t { Environment, Ground, Clouds, Reset, CloudFlush, EnvironmentCount };
+		static constexpr const char* environmentNames[EnvironmentCount] = {"environment", "ground", "clouds", "reset", "cloud_flush"};
+
 		struct WorldStats
 		{
-			std::uint64_t lists = 0, scanned = 0, eligible = 0, replayed = 0, shapes = 0;
+			std::uint64_t lists = 0, scanned = 0, eligible = 0, replayed = 0, shapes = 0, groundDraws = 0, cloudDraws = 0;
+			std::array<std::int64_t, EnvironmentCount> environmentNs{};
+			std::array<std::uint64_t, EnvironmentCount> environmentCalls{};
 			std::int64_t listNs = 0, timelineNs = 0, worldNs = 0;
 		};
 		std::array<WorldStats, DrawCount> worldStats{};
@@ -126,6 +131,28 @@ namespace CppProject
 			}
 		private:
 			RenderPassProfile* profile;
+			std::chrono::steady_clock::time_point start;
+		};
+
+		class EnvironmentClock
+		{
+		public:
+			explicit EnvironmentClock(EnvironmentStage stage) : stats(WorldClock::Current()), stage(stage)
+			{
+				if (stats)
+				{
+					++stats->environmentCalls[stage];
+					start = std::chrono::steady_clock::now();
+				}
+			}
+			~EnvironmentClock() { if (stats) stats->environmentNs[stage] += WorldClock::Elapsed(start); }
+			EnvironmentClock(const EnvironmentClock&) = delete;
+			EnvironmentClock& operator=(const EnvironmentClock&) = delete;
+			static void GroundDraw() { if (auto* stats = WorldClock::Current()) ++stats->groundDraws; }
+			static void CloudDraw() { if (auto* stats = WorldClock::Current()) ++stats->cloudDraws; }
+		private:
+			WorldStats* stats;
+			EnvironmentStage stage;
 			std::chrono::steady_clock::time_point start;
 		};
 

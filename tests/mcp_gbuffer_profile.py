@@ -83,6 +83,10 @@ def render(camera, renderer, width, height, profile, state):
         assert 0 <= item["replayed"] <= item["eligible"]
         assert 0 <= item["shape_texture_arrays"] <= item["eligible"] + item["replayed"]
         assert 0 <= item["timeline_ms"] <= item["list_ms"] <= item["world_ms"] <= split[mode] + 1e-6, meta
+        assert 0 <= item["ground_ms"] + item["clouds_ms"] <= item["environment_ms"] + 1e-6, meta
+        assert 0 <= item["cloud_flush_ms"] <= item["clouds_ms"] + 1e-6, meta
+        assert 0 <= item["environment_ms"] + item["list_ms"] <= item["world_ms"] + 1e-6, meta
+        assert 0 <= item["reset_ms"] <= item["world_ms"] + 1e-6, meta
         if draws[mode]:
             assert item["lists"] > 0 and item["scanned"] > 0 and item["shape_texture_arrays"] > 0, meta
         else:
@@ -92,6 +96,20 @@ def render(camera, renderer, width, height, profile, state):
             "gbuffer_world_passes": draws, "gbuffer_calls": count, "gbuffer_cache_hits": hits,
             "gbuffer_explicit_clears": clears,
             "gbuffer_storage": meta["framebuffer_storage"]["gbuffers"]}
+
+def measure(camera, renderer, width, height, state, objects, reports, condition):
+    expected = render(camera, renderer, width, height, False, state)
+    samples = [render(camera, renderer, width, height, True, state) for _ in range(9)]
+    assert all(r["png_sha256"] == expected for r in samples)
+    samples = samples[2:]
+    counters = ("gbuffer_calls", "gbuffer_cache_hits", "gbuffer_explicit_clears",
+                "render_ms", "gbuffer_ms")
+    median = {k: statistics.median(s[k] for s in samples) for k in counters}
+    for k in ("gbuffer_breakdown_ms", "gbuffer_world_passes", "gbuffer_storage"):
+        median[k] = {f: statistics.median(s[k][f] for s in samples) for f in samples[0][k]}
+    median["gbuffer_world_profile"] = {mode: {field: statistics.median(s["gbuffer_world_profile"][mode][field] for s in samples) for field in samples[0]["gbuffer_world_profile"][mode]} for mode in draw_keys}
+    reports.append({"environment_condition": condition, "objects": objects, "width": width, "height": height, "renderer": renderer,
+                    "png_sha256": expected, "median": median, "samples": samples})
 
 assert call("get_app_state")["assets_ready"]
 reports = []
@@ -112,19 +130,20 @@ with tempfile.TemporaryDirectory(prefix="minions-gbuffer-profile-") as tmp:
         state = call("get_app_state")
         for width, height in (((320,180), (960,540)) if objects == 32 else ((320,180),)):
             for renderer in ("standard", "realistic"):
-                expected = render(camera, renderer, width, height, False, state)
-                samples = [render(camera, renderer, width, height, True, state) for _ in range(9)]
-                assert all(r["png_sha256"] == expected for r in samples)
-                samples = samples[2:]
-                counters = ("gbuffer_calls", "gbuffer_cache_hits", "gbuffer_explicit_clears",
-                            "render_ms", "gbuffer_ms")
-                median = {k: statistics.median(s[k] for s in samples) for k in counters}
-                for k in ("gbuffer_breakdown_ms", "gbuffer_world_passes", "gbuffer_storage"):
-                    median[k] = {f: statistics.median(s[k][f] for s in samples) for f in samples[0][k]}
-                median["gbuffer_world_profile"] = {mode: {field: statistics.median(s["gbuffer_world_profile"][mode][field] for s in samples) for field in samples[0]["gbuffer_world_profile"][mode]} for mode in draw_keys}
-                reports.append({"objects": objects, "width": width, "height": height, "renderer": renderer,
-                                "png_sha256": expected, "median": median, "samples": samples})
-assert len(reports) == 6
+                measure(camera, renderer, width, height, state, objects, reports, "default")
+        if objects == 32:
+            for renderer, conditions in (("standard", (True, False)), ("realistic", (False, True))):
+                for enabled in conditions:
+                    call("set_environment", ground_show=enabled, sky_clouds_show=enabled)
+                    call("project_action", action="save")
+                    state = call("get_app_state")
+                    measure(camera, renderer, 960, 540, state, objects, reports, "on" if enabled else "off")
+                    latest = reports[-1]
+                    for sample in latest["samples"]:
+                        entries = sample["gbuffer_world_profile"].values()
+                        assert (sum(item["ground_draw_requests"] for item in entries) > 0) == enabled, latest
+                        assert (sum(item["cloud_draw_requests"] for item in entries) > 0) == enabled, latest
+assert len(reports) == 10
 print(json.dumps({"revision": opts.revision, "graphics": opts.graphics, "system": platform.platform(),
                   "timing": "CPU wall; software GL may defer work, not GPU time or FPS",
                   "samples_per_frame": 2, "warmup": 2, "repeats": 7, "results": reports}, indent=2))

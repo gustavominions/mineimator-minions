@@ -459,6 +459,8 @@ jobs:
               export MINEIMATOR_PREVIEW_POOL_STAGE=retain
             fi
             echo "$(date -u +%FT%TZ) $round ($mode/$kind): starting isolated editor"
+            touch "$out/session-start"
+            active_log="$PWD/logs/latest.log"
             setsid xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
               "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
             wrapper=$!
@@ -482,7 +484,7 @@ jobs:
               done
               if kill -0 "$wrapper" 2>/dev/null || owned_group; then return 1; fi
               wait "$wrapper" 2>/dev/null || true
-              cp "$PWD/logs/latest.log" "$out/native.log" || true
+              cp "$active_log" "$out/native.log" || true
             }
             trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
             ready=0
@@ -497,9 +499,16 @@ jobs:
               sleep 1
             done
             if [ "$ready" != 1 ]; then tail -120 "$out/editor.log"; exit 1; fi
+            fallback=$(sed -n 's/^Mine-imator: another instance owns latest\.log; writing to //p' "$out/editor.log" | tail -1)
+            if [ -n "$fallback" ]; then
+              case "$fallback" in "$PWD"/logs/session-*.log) active_log="$fallback";; *) exit 1;; esac
+            fi
+            test -f "$active_log" && test "$active_log" -nt "$out/session-start"
+            grep -q 'Session started' "$active_log"
+            echo "active diagnostic log: $active_log"
             if [ "$kind" = check ]; then
               timeout -k 5s 360s python3 "$GITHUB_WORKSPACE/tests/mcp_preview_pool_stage.py" --disposable-editor "$port" \
-                --mode "$mode-check" --expect-views 2 --reference "$root/reference.json" --log "$PWD/logs/latest.log" \
+                --mode "$mode-check" --expect-views 2 --reference "$root/reference.json" --log "$active_log" \
                 | tee "$out/check.log"
             else
               timeout -k 5s 240s python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \

@@ -70,13 +70,15 @@ with tempfile.TemporaryDirectory(prefix="minions-keyframes-") as tmp:
     before_parent = keys(parent)
     call("select_timelines", save_ids=[child])
 
-    result = call("set_keyframes", save_id=parent, keyframes=[
+    result = call("set_keyframes", save_id=parent, include_values=True, keyframes=[
         {"frame": 0, "values": {"POS_X": 7}},
         {"frame": 10, "values": {"POS_Z": 44}},
         {"frame": 20, "values": {"ROT_Z": 55}},
     ])
     assert result["completed"] == 3 and result["undo_grouped"] is False, result
     actual = keys(parent)
+    assert [item["created"] for item in result["keyframes"]] == [False, True, False]
+    assert {item["frame"]: item["values"] for item in result["keyframes"]} == actual
     assert sorted(actual) == [0, 10, 20], actual
     assert actual[0]["POS_X"] == 7
     assert actual[0]["POS_Y"] == before_parent[0]["POS_Y"] == 9
@@ -105,4 +107,21 @@ with tempfile.TemporaryDirectory(prefix="minions-keyframes-") as tmp:
         {"frame": 0, "values": {"POS_Y": 1}},
     ])
     assert keys(parent) == before
-    print("batch application, inherited selection isolation, prevalidation and individual undo verified")
+    call("set_keyframes", save_id=parent, error=True, keyframes=[
+        {"frame": 0, "values": {"POS_X": 99}},
+        {"frame": 30, "values": {"POS_X": 4, "pos_x": 5}},
+    ])
+    call("set_keyframes", save_id=parent, error=True, include_values="yes", keyframes=[
+        {"frame": 0, "values": {"POS_X": 99}},
+    ])
+    assert keys(parent) == before and keys(child) == before_child
+    assert call("get_app_state") == before_app
+
+    compact = call("set_keyframes", save_id=parent, keyframes=[
+        {"frame": 20, "values": {"ROT_Z": 29, "pos_x": 81}},
+    ])
+    assert compact["completed"] == 1
+    assert set(compact) == {"completed", "save_id", "undo_grouped", "keyframes"}
+    assert set(compact["keyframes"][0]) == {"frame", "keyframe_id"}
+    assert keys(parent)[20]["ROT_Z"] == 29 and keys(parent)[20]["POS_X"] == 81
+    print("batch results, inherited selection isolation, prevalidation and individual undo verified")

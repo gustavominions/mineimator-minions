@@ -2828,6 +2828,8 @@ namespace CppProject
 		if (!res)
 			return MakeTextResult("Failed to import resource: " + path, true);
 
+		global::_app->project_changed = true;
+		project_update_counts();
 		QJsonObject out;
 		out["id"] = qint64(res->id);
 		out["save_id"] = res->save_id.ToStr().QStr();

@@ -245,6 +245,7 @@ jobs:
           assert state["project_name"] == "editor-qa" and Path(state["project_folder"]).resolve() == folder, state
           PY
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then

@@ -664,12 +664,24 @@ namespace CppProject
 		project_update_counts();
 	}
 	
+	static IntType project_load_value_name_index(const VarType& name)
+	{
+		if (is_string(name))
+		{
+			IntType candidate = name.Str().GetId() - STR(455).GetId();
+			if (candidate >= 0 && candidate < ds_list_size(global::value_name_list) &&
+				DsList(global::value_name_list).Value(candidate) == name)
+				return candidate;
+		}
+		return ds_list_find_index(global::value_name_list, name);
+	}
+
 	void project_load_values(VarType map, VarType arr)
 	{
 		VarType key = ds_map_find_first((IntType)(map));
 		while (!is_undefined(key))
 		{
-			IntType index = ds_list_find_index(global::value_name_list, project_load_values_update_name(key));
+			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
 				if (tl_value_is_bool(index))

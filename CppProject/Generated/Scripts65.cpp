@@ -7,10 +7,13 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/Buffer.hpp"
+#include <QDebug>
+#include <cstring>
 
 namespace CppProject
 {
-	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	static void project_save_values_impl(StringType name, const VarType& arr, const ArrType& defarr)
 	{
 		json_save_object_start(name);
 		for (IntType v = IntType(0); v < e_value_amount; v++)
@@ -35,6 +38,158 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
+	namespace
+	{
+		struct SaveBorrowOracle
+		{
+			bool enabled = false, syntheticDone = false;
+			qint64 frames = 0, fields = 0, changed = 0, references = 0, arrays = 0, bytes = 0;
+		};
+		thread_local SaveBorrowOracle saveBorrowOracle;
+
+		void countSaveBorrowField(const VarType& field)
+		{
+			if (field.IsRealRef() || field.IsMatrixRef() || field.IsArrayRef() || field.IsVariantRef())
+				++saveBorrowOracle.references;
+			if (field.IsArray())
+			{
+				++saveBorrowOracle.arrays;
+				const ArrType& array = field.Arr();
+				for (IntType i = 0; i < array.Size(); ++i)
+					countSaveBorrowField(array.ValueRef(i));
+			}
+		}
+
+		void compareBorrowedSave(StringType name, const VarType& arr, const ArrType& defarr)
+		{
+			const VarType oldArr = arr;
+			const ArrType oldDefaults = defarr;
+			if (!arr.IsArray())
+				qFatal("keyframe save oracle expected native keyframe array");
+			for (IntType v = 0; v < e_value_amount; ++v)
+			{
+				const bool oldChanged = oldArr.Value(v) != oldDefaults.ValueRef(v);
+				const bool borrowedChanged = arr.Value(v) != defarr.ValueRef(v);
+				if (oldChanged != borrowedChanged)
+					qFatal("keyframe save borrowed field selection mismatch");
+				++saveBorrowOracle.fields;
+				if (oldChanged)
+					++saveBorrowOracle.changed;
+				countSaveBorrowField(arr.Arr().ValueRef(v));
+				countSaveBorrowField(defarr.ValueRef(v));
+			}
+			const IntType originalId = global::buffer_current;
+			Buffer* original = FindBuffer(originalId);
+			if (!original)
+				qFatal("keyframe save oracle original buffer missing");
+			const IntType start = original->pos;
+			const IntType indent = global::json_indent;
+			const BoolType empty = global::json_empty, comma = global::json_add_comma;
+			project_save_values(name, arr, defarr);
+			const IntType finish = original->pos;
+			const IntType afterIndent = global::json_indent;
+			const BoolType afterEmpty = global::json_empty, afterComma = global::json_add_comma;
+			const IntType probeId = buffer_create(IntType(8), buffer_grow, IntType(1));
+			global::buffer_current = probeId;
+			global::json_indent = indent;
+			global::json_empty = empty;
+			global::json_add_comma = comma;
+			project_save_keyframe_values(name, arr, defarr);
+			Buffer* probe = FindBuffer(probeId);
+			if (!probe || finish < start || probe->pos != finish - start ||
+				std::memcmp(original->data.data + start, probe->data.data, size_t(probe->pos)) != 0 ||
+				global::json_indent != afterIndent || global::json_empty != afterEmpty ||
+				global::json_add_comma != afterComma || original->pos != finish)
+				qFatal("keyframe save borrowed JSON mismatch");
+			++saveBorrowOracle.frames;
+			saveBorrowOracle.bytes += probe->pos;
+			global::buffer_current = originalId;
+			global::json_indent = afterIndent;
+			global::json_empty = afterEmpty;
+			global::json_add_comma = afterComma;
+			buffer_delete(probeId);
+		}
+
+		void verifySyntheticSaveBorrow(const VarType& arr, const ArrType& defarr)
+		{
+			const SaveBorrowOracle previous = saveBorrowOracle;
+			saveBorrowOracle = SaveBorrowOracle{};
+			VarType fixture = arr;
+			ArrType defaults = defarr;
+			RealType position = 17.0, defaultPosition = -0.0;
+			VarType textValue = StringType("borrowed text");
+			ArrType nested;
+			nested[0] = StringType("nested");
+			nested[1].Arr()[0].SetVar(VarType::CreateRef(position), false);
+			fixture[e_value_POS_X].SetUndefined();
+			fixture[e_value_POS_X].SetVar(VarType::CreateRef(position), false);
+			defaults[e_value_POS_X].SetUndefined();
+			defaults[e_value_POS_X].SetVar(VarType::CreateRef(defaultPosition), false);
+			fixture[e_value_TEXT].SetUndefined();
+			fixture[e_value_TEXT].SetVar(VarType::CreateRef(textValue), false);
+			fixture[e_value_POS_Y].SetUndefined();
+			fixture[e_value_POS_Y].SetVar(VarType::CreateRef(nested), false);
+			defaults[e_value_POS_Z].Arr()[0].SetVar(VarType::CreateRef(defaultPosition), false);
+			fixture[e_value_POS_Z].Arr()[0] = RealType(-0.0);
+			const IntType originalId = global::buffer_current;
+			const IntType indent = global::json_indent;
+			const BoolType empty = global::json_empty, comma = global::json_add_comma;
+			const IntType syntheticId = buffer_create(IntType(8), buffer_grow, IntType(1));
+			global::buffer_current = syntheticId;
+			compareBorrowedSave(StringType("synthetic"), fixture, defaults);
+			global::buffer_current = originalId;
+			global::json_indent = indent;
+			global::json_empty = empty;
+			global::json_add_comma = comma;
+			buffer_delete(syntheticId);
+			qInfo() << "keyframe save borrowed synthetic exact" << "fields" << saveBorrowOracle.fields
+				<< "changed" << saveBorrowOracle.changed << "references" << saveBorrowOracle.references
+				<< "arrays" << saveBorrowOracle.arrays << "bytes" << saveBorrowOracle.bytes;
+			saveBorrowOracle = previous;
+		}
+	}
+
+	void project_save_keyframe_borrow_oracle_begin()
+	{
+		saveBorrowOracle = SaveBorrowOracle{};
+		saveBorrowOracle.enabled = qgetenv("MINEIMATOR_KEYFRAME_SAVE_BORROW_ORACLE") == "1";
+	}
+
+	void project_save_keyframe_borrow_oracle_end()
+	{
+		if (saveBorrowOracle.enabled)
+			qInfo() << "keyframe save borrowed oracle" << "frames" << saveBorrowOracle.frames
+				<< "fields" << saveBorrowOracle.fields << "changed" << saveBorrowOracle.changed
+				<< "references" << saveBorrowOracle.references << "arrays" << saveBorrowOracle.arrays
+				<< "bytes" << saveBorrowOracle.bytes;
+		saveBorrowOracle.enabled = false;
+	}
+
+	void project_save_keyframe_values_oracle(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		if (!saveBorrowOracle.enabled)
+		{
+			project_save_values(name, arr, defarr);
+			return;
+		}
+		if (!saveBorrowOracle.syntheticDone)
+		{
+			verifySyntheticSaveBorrow(arr, defarr);
+			saveBorrowOracle.syntheticDone = true;
+		}
+		compareBorrowedSave(name, arr, defarr);
+	}
+
 	void project_startup(ScopeAny self)
 	{
 		global::load_queue = ds_priority_create();

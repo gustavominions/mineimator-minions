@@ -55,8 +55,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	bool project_load_use_combined_optimization();
-
 	RealType project_load_timeline(VarType map)
 	{
 		if (!ds_map_valid(map))
@@ -373,20 +371,12 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
-						if (project_load_use_combined_optimization())
-						{
-							const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
-							if (defaults.Size() == e_value_amount)
-								self->value = defaults;
-							else
-							{
-								self->value.Arr().vec.Alloc(e_value_amount);
-								for (IntType v = IntType(0); v < e_value_amount; v++)
-									self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
-							}
-						}
+						const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+						if (defaults.Size() == e_value_amount)
+							self->value = defaults;
 						else
 						{
+							self->value.Arr().vec.Alloc(e_value_amount);
 							for (IntType v = IntType(0); v < e_value_amount; v++)
 								self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
 						}
@@ -683,8 +673,6 @@ namespace CppProject
 	
 	static IntType project_load_value_name_index(const VarType& name)
 	{
-		if (!project_load_use_combined_optimization())
-			return ds_list_find_index(global::value_name_list, name);
 		if (is_string(name))
 		{
 			IntType candidate = name.Str().GetId() - STR(455).GetId();
@@ -964,7 +952,7 @@ namespace CppProject
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
 		{
-			ProjectResetKeyframeScope discardKeyframes(project_load_use_combined_optimization());
+			ProjectResetKeyframeScope discardKeyframes;
 			withAll (obj_template, self->id)
 				instance_destroy(ScopeAny(self));
 			

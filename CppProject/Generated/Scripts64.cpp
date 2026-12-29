@@ -143,6 +143,9 @@ namespace CppProject
 		sBool(loaded) = false;
 	}
 	
+	void project_save_keyframe_borrow_oracle_begin();
+	void project_save_keyframe_borrow_oracle_end();
+
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
 		if (fn == /*""*/ STR(0))
@@ -157,7 +160,9 @@ namespace CppProject
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
+		project_save_keyframe_borrow_oracle_begin();
 		project_save_objects(self);
+		project_save_keyframe_borrow_oracle_end();
 		project_save_markers(self);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
@@ -955,6 +960,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values_oracle(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -1165,7 +1172,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values_oracle(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

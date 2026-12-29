@@ -153,14 +153,12 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
-          export MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL="$smoke/project-load-mode.txt"
-          export MINEIMATOR_PROJECT_LOAD_PROFILE=1
-          printf '%s\n' 'adaptive setup' > "$MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export MINEIMATOR_KEYFRAME_SAVE_BORROW_ORACLE=1
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
@@ -261,6 +259,7 @@ jobs:
           PY
           if [ "$ASSET_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -504,9 +503,9 @@ jobs:
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 
-      - name: report combined project benchmark
+      - name: report keyframe save oracle
         if: always()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
-            if [ -f "$log" ]; then grep -E 'native project combined open benchmark|project reset phase|project load phase objects timelines' "$log" || true; fi
+            if [ -f "$log" ]; then grep -F 'keyframe save borrowed' "$log" || true; fi
           done

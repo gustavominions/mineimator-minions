@@ -7,9 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
-#include <ctime>
 
 namespace CppProject
 {
@@ -324,40 +321,18 @@ namespace CppProject
 	
 	void project_load_objects(IntType map)
 	{
-		const bool profile = qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1";
-		QElapsedTimer phaseTimer;
-		std::clock_t phaseCpu = 0;
-		if (profile)
-		{
-			phaseTimer.start();
-			phaseCpu = std::clock();
-		}
-		auto markPhase = [&](const char* stage) {
-			if (!profile)
-				return;
-			const qint64 wallNs = phaseTimer.nsecsElapsed();
-			const std::clock_t cpuEnd = std::clock();
-			const qint64 cpuNs = phaseCpu == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-				? -1 : qint64(double(cpuEnd - phaseCpu) * 1000000000.0 / CLOCKS_PER_SEC);
-			qInfo() << "project load phase" << "objects" << stage << "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			phaseTimer.restart();
-			phaseCpu = std::clock();
-		};
 		VarType templist = DsMap(map).Value(/*"templates"*/ STR(3111));
 		if (ds_list_valid(templist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(templist)); i++)
 				project_load_template(DsList(templist).Value(i));
-		markPhase("templates");
 		VarType tllist = DsMap(map).Value(/*"timelines"*/ STR(3112));
 		if (ds_list_valid(tllist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(tllist)); i++)
 				project_load_timeline(DsList(tllist).Value(i));
-		markPhase("timelines");
 		VarType reslist = DsMap(map).Value(/*"resources"*/ STR(339));
 		if (ds_list_valid(reslist))
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(reslist)); i++)
 				project_load_resource(DsList(reslist).Value(i));
-		markPhase("resources");
 	}
 	
 	RealType project_load_particles(ScopeAny self, VarType map)

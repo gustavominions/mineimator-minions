@@ -11,6 +11,9 @@
 #include "Render/RenderPassProfile.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
+#include "Render/VertexBufferRenderer.hpp"
+#include "Render/GLWidget.hpp"
+#include "Asset/Surface.hpp"
 #include <QOpenGLContext>
 
 #include <QBuffer>
@@ -49,6 +52,148 @@ namespace CppProject
 		{
 			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
 		}
+
+		struct PreviewGlScope
+		{
+			~PreviewGlScope() { Stop(); }
+
+			bool Start()
+			{
+				if (!IS_OPENGL)
+					return true;
+				if (!GFX || !GFX->glContext || !GFX->glOffScreenSurface || !App || !PR || !VB)
+					return false;
+				auto* primitive = PrimitiveRenderer::GetShader();
+				if (!primitive || !primitive->IsLoaded() || !WindowSurface(GFX->surface) ||
+					PR->vertices.Size() || (VB->currentBatch && VB->currentBatch->numObjects))
+					return false;
+
+				windowBefore = App->currentWindow;
+				surfaceBefore = GFX->surface;
+				shaderBefore = GFX->shader;
+				vaoBefore = GFX->glCurrentVboId;
+				contextBefore = QOpenGLContext::currentContext();
+				contextSurfaceBefore = contextBefore ? contextBefore->surface() : nullptr;
+				if (contextBefore && !contextSurfaceBefore)
+					return false;
+
+				if (App->headless)
+					target = App->headlessSurface;
+				else
+				{
+					auto* window = App->mainWindow;
+					if (!window || !window->glWidget || window->glWidget->context() != GFX->glContext)
+						return false;
+					target = window->GetSurface();
+				}
+				if (!target)
+					return false;
+
+				if (contextBefore == GFX->glContext)
+				{
+					GFX->glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+					GFX->glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+					GFX->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+					GFX->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+					GFX->glGetIntegerv(GL_VIEWPORT, viewport);
+					GFX->glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+				}
+
+				if (!App->headless)
+					App->currentWindow = App->mainWindow;
+				if (!GFX->StartOffScreenRender())
+				{
+					App->currentWindow = windowBefore;
+					RestoreContext();
+					return false;
+				}
+				acquired = true;
+
+				GFX->surface = target;
+				surfaceAttempted = true;
+				if (!target->BeginUse(App->headless ? QSize() : AppWin->size()))
+					return false;
+				GFX->shader = primitive;
+				shaderAttempted = true;
+				return primitive->BeginUse();
+			}
+
+			void RestoreRenderTarget()
+			{
+				if (acquired && surfaceAttempted && GFX->surface && GFX->surface != target)
+					surface_reset_target();
+			}
+
+			void Stop()
+			{
+				if (!acquired)
+					return;
+				RestoreRenderTarget();
+				if (shaderAttempted && GFX->shader)
+				{
+					GFX->SubmitBatch();
+					GFX->shader->EndUse();
+				}
+				if (surfaceAttempted)
+				{
+					GFX->ResetMRT();
+					target->EndUse();
+				}
+
+				GFX->surface = surfaceBefore;
+				GFX->shader = shaderBefore;
+				GFX->glCurrentVboId = vaoBefore;
+				App->currentWindow = windowBefore;
+				GFX->ResetTextureBindings();
+
+				RestoreContext();
+				if (contextBefore == GFX->glContext && QOpenGLContext::currentContext() == contextBefore &&
+					contextBefore->surface() == contextSurfaceBefore)
+				{
+					GFX->glUseProgram(program && GFX->glIsProgram(program) ? GLuint(program) : 0);
+					GFX->glBindVertexArray(vao && GFX->glIsVertexArray(vao) ? GLuint(vao) : 0);
+					GFX->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo && GFX->glIsFramebuffer(drawFbo) ? GLuint(drawFbo) : 0);
+					GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo && GFX->glIsFramebuffer(readFbo) ? GLuint(readFbo) : 0);
+					GFX->glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+					GFX->glActiveTexture(activeTexture);
+				}
+				acquired = false;
+			}
+
+		private:
+			static bool WindowSurface(Surface* surface)
+			{
+				if (!surface || surface == App->headlessSurface)
+					return true;
+				for (auto* window : App->windows)
+					if (window && window->glWidget &&
+						(surface == window->glWidget->swapchain[0] || surface == window->glWidget->swapchain[1]))
+						return true;
+				return false;
+			}
+
+			void RestoreContext()
+			{
+				if (contextBefore && contextSurfaceBefore)
+				{
+					if (QOpenGLContext::currentContext() != contextBefore || contextBefore->surface() != contextSurfaceBefore)
+						if (!contextBefore->makeCurrent(contextSurfaceBefore))
+							WARNING("Could not restore preview OpenGL context");
+				}
+				else if (QOpenGLContext::currentContext() == GFX->glContext)
+					GFX->glContext->doneCurrent();
+			}
+
+			AppWindow* windowBefore = nullptr;
+			Surface* surfaceBefore = nullptr;
+			Surface* target = nullptr;
+			Shader* shaderBefore = nullptr;
+			QOpenGLContext* contextBefore = nullptr;
+			QSurface* contextSurfaceBefore = nullptr;
+			GLuint vaoBefore = 0;
+			GLint program = 0, vao = 0, drawFbo = 0, readFbo = 0, viewport[4] = {}, activeTexture = GL_TEXTURE0;
+			bool acquired = false, surfaceAttempted = false, shaderAttempted = false;
+		};
 
 		struct RpcError
 		{
@@ -3387,6 +3532,10 @@ namespace CppProject
 			}
 		};
 
+		PreviewGlScope graphics;
+		if (!graphics.Start())
+			return MakeTextResult("Could not acquire preview OpenGL rendering state.", true);
+
 		QTemporaryDir temp;
 		if (!temp.isValid())
 			return MakeTextResult("Could not create temporary render directory.", true);
@@ -3444,6 +3593,7 @@ namespace CppProject
 		auto restoreState = [&]() {
 			if (renderStarted)
 			{
+				graphics.RestoreRenderTarget();
 				render_free(ScopeAny(app->id));
 				if (surf != null_ && surface_exists(surf.ToInt()))
 					surface_free(surf.ToInt());
@@ -3460,6 +3610,7 @@ namespace CppProject
 			global::render_samples_done = false;
 			render_world_changed();
 			view_changed();
+			graphics.Stop();
 		};
 		auto restore = qScopeGuard([&]() { restoreState(); });
 

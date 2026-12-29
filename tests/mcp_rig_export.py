@@ -68,8 +68,8 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     saved = call("project_action", action="save")
     scene = Path(saved["path"])
     doc = json.loads(scene.read_text(encoding="utf-8"))
-    assert values(doc, limb, 0)["ik_target"] == internal
-    assert values(doc, limb, 0)["bend_ik_target"] == internal
+    assert values(doc, limb, 0)["IK_TARGET"] == internal
+    assert values(doc, limb, 0)["BEND_IK_TARGET"] == internal
     selected = {sid for sid, t in timelines().items() if t["selected"]}
     outfile = directory / "rig.miobject"
     result = call("export_rig", save_id=rig, output_path=str(outfile))
@@ -77,8 +77,8 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     native = outfile.read_bytes()
     asset = json.loads(native)
     assert not asset["resources"]
-    assert values(asset, limb, 0)["ik_target"] == internal
-    assert values(asset, limb, 0)["bend_ik_target"] == internal
+    assert values(asset, limb, 0)["IK_TARGET"] == internal
+    assert values(asset, limb, 0)["BEND_IK_TARGET"] == internal
     assert {sid for sid, t in timelines().items() if t["selected"]} == selected
     assert not call("get_app_state")["project_changed"]
     call("export_rig", save_id=rig, output_path=str(outfile), error=True)
@@ -104,11 +104,11 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     saved = call("project_action", action="save")
     doc = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     imported_limbs = [t for t in doc["timelines"] if t["id"] in created
-                      and t["keyframes"].get("0", {}).get("bend_ik_target") == target]
+                      and t["keyframes"].get("0", {}).get("BEND_IK_TARGET") == target]
     assert len(imported_limbs) == 1, imported_limbs
-    assert imported_limbs[0]["keyframes"]["0"]["ik_target"] == target
+    assert imported_limbs[0]["keyframes"]["0"]["IK_TARGET"] == target
     assert call("project_action", action="open", path=saved["path"])["loaded"]
     call("set_playback", marker=0)
     values_after = call("get_timeline", save_id=imported_limbs[0]["id"])["values"]
-    assert values_after["ik_target"] == target and values_after["bend_ik_target"] == target, values_after
+    assert values_after["IK_TARGET"] == target and values_after["BEND_IK_TARGET"] == target, values_after
     print("rig native export, import remap, dependency rejection and save/reopen passed")

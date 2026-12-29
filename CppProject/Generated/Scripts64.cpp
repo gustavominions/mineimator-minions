@@ -631,6 +631,7 @@ namespace CppProject
 	void project_save_render(ScopeAny self)
 	{
 		json_save_object_start(/*"render"*/ STR(3031));
+		json_save_var(StringType("grade_warmth"), sReal(project_grade_warmth));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -955,6 +956,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -1165,7 +1168,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

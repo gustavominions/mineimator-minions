@@ -15,6 +15,10 @@ on:
         description: compare point shadow paths on software OpenGL
         type: boolean
         default: false
+      native_atlas_optin:
+        description: validate clean native point atlas opt in
+        type: boolean
+        default: false
       render_tests:
         description: run preview and video checks on software OpenGL
         type: boolean
@@ -121,7 +125,7 @@ jobs:
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/render-integration' }}"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -141,9 +145,10 @@ jobs:
       - name: smoke test with xvfb
         timeout-minutes: 15
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/render-integration' }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -153,7 +158,14 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          unset MINEIMATOR_MCP_TOKEN
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0; fi
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
+            test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
+            export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
+            mkdir -p "$HOME/Mine-imator"
+            printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
+          fi
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -174,37 +186,57 @@ jobs:
           }
           trap cleanup EXIT
           ready=0
+          seen_live=0
+          started=$SECONDS
           limit=120
           if [ "$ASSET_TESTS" = true ]; then limit=240; fi
-          for ((i=0; i<limit; ++i)); do
+          while ((SECONDS - started < limit)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:
               health = json.load(f)
-          valid = health.get("ok") is True and health.get("app") == "Mine-imator"
-          valid = valid and health.get("port") == int(sys.argv[3])
-          if sys.argv[2] == "true":
-              valid = valid and health.get("assets_ready") is True and health.get("window_state") == ""
-          if valid:
-              print(health)
-          sys.exit(0 if valid else 1)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
           PY
-              then
-                ready=1
-                break
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
               fi
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
             tail -120 "$smoke/editor.log"
             exit 1
+          fi
+          if [ "$ASSET_TESTS" = true ]; then
+            for ((i=0; i<30; ++i)); do
+              if grep -q '^WORLD_ATLAS_CACHE ' "$smoke/editor.log"; then break; fi
+              sleep 1
+            done
+            grep '^WORLD_ATLAS_CACHE 0 ' "$smoke/editor.log"
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" - "$port" <<'PY'
           import sys
@@ -225,6 +257,10 @@ jobs:
           anyio.run(ping)
           PY
           if [ "$ASSET_TESTS" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -249,11 +285,17 @@ jobs:
           assert state["project_name"] == "editor-qa" and Path(state["project_folder"]).resolve() == folder, state
           PY
             "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
@@ -261,11 +303,18 @@ jobs:
               --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
               --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --groups 7 --objects 32 --lights 4 --renderers standard realistic
           fi
           if [ "$RENDER_TESTS" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
           if [ "$ASSET_TESTS" = true ]; then
@@ -276,6 +325,31 @@ jobs:
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
+            grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
+            grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
+            python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          rows = []
+          for filename in sys.argv[1:]:
+              lines = [line for line in Path(filename).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
+              assert len(lines) == 1, (filename, lines)
+              match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
+              assert match and 0 < int(match[2]) <= 4096, (filename, lines)
+              rows.append(match.groups())
+          assert [row[0] for row in rows] == ["0", "1"], rows
+          print("world preview atlas raw and semantic parity", rows[0], rows[1], flush=True)
+          assert rows[0][3] == rows[1][3], ("semantic atlas mismatch", rows)
+          assert rows[0][1:3] == rows[1][1:3], ("raw atlas mismatch", rows)
+          PY
             python3 - "$fixture/selection.schem" <<'PY'
           import gzip
           import sys

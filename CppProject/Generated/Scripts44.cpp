@@ -171,6 +171,13 @@ namespace CppProject
 			error(/*"error/export_movie"*/ STR(119));
 			return false;
 		}
+		if (sStr(window_state) == /*"export_movie"*/ STR(101) && lastExport.Active() && lastExport.cancelRequested)
+		{
+			lastExport.Cancel();
+			sInt(export_escape_time) = IntType(0);
+			export_done_movie(self);
+			return false;
+		}
 		if (keyboard_check(vk_escape) && sInt(export_escape_time) == IntType(0))
 			sInt(export_escape_time) = current_time();
 		if (sInt(export_escape_time) > IntType(0) && current_time() - sInt(export_escape_time) > IntType(1000))

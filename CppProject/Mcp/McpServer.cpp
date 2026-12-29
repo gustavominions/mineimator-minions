@@ -911,6 +911,17 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject ids = MakeArrayProp("string", "Timeline save_ids in request order");
+			ids["minItems"] = 1;
+			ids["maxItems"] = 32;
+			ids["uniqueItems"] = true;
+			p["save_ids"] = ids;
+			p["include_keyframes"] = MakeProp("boolean", "Include keyframes (default true)");
+			p["include_children"] = MakeProp("boolean", "Include descendant summaries (default false)");
+			tools.append(MakeToolDef("get_timelines", "Inspect up to 32 timelines in one read-only scene snapshot.", p, {"save_ids"}));
+		}
+		{
+			QJsonObject p;
 			p["type"] = MakeProp("string", "Object type: character, camera, cube, sphere, cylinder, cone, surface, point_light, spot_light, text, item, block, particle_spawner, folder, audio_track, path");
 			p["name"] = MakeProp("string", "Optional custom display name");
 			p["parent_save_id"] = MakeProp("string", "Optional parent timeline save_id");
@@ -1275,6 +1286,7 @@ namespace CppProject
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();
 		if (name == "get_timeline") return ToolGetTimeline(args);
+		if (name == "get_timelines") return ToolGetTimelines(args);
 		if (name == "create_object") return ToolCreateObject(args);
 		if (name == "delete_timeline") return ToolDeleteTimeline(args);
 		if (name == "duplicate_timeline") return ToolDuplicateTimeline(args);
@@ -1522,33 +1534,32 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
-	QJsonObject McpServer::ToolGetTimeline(const QJsonObject& args)
+	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren)
 	{
-		obj_timeline* tl = FindTimelineByArg(args);
-		if (!tl)
-			return MakeTextResult("Timeline not found.", true);
-
 		QJsonObject o = SerializeTimelineSummary(tl);
 		o["animated"] = bool(tl->animated);
 		o["values"] = SerializeValues(tl->value, tl->value_default);
 
-		QJsonArray kfsArr;
-		if (List* kfs = FindList(tl->keyframe_list))
+		if (includeKeyframes)
 		{
-			for (IntType i = 0; i < kfs->vec.size(); i++)
+			QJsonArray kfsArr;
+			if (List* kfs = FindList(tl->keyframe_list))
 			{
-				if (obj_keyframe* kf = ObjTypeOpt(obj_keyframe, kfs->vec[i].value.ToInt()))
+				for (IntType i = 0; i < kfs->vec.size(); i++)
 				{
-					QJsonObject ko;
-					ko["id"] = qint64(kf->id);
-					ko["frame"] = kf->position.ToReal();
-					ko["selected"] = bool(kf->selected);
-					ko["values"] = SerializeValues(kf->value, tl->value_default);
-					kfsArr.append(ko);
+					if (obj_keyframe* kf = ObjTypeOpt(obj_keyframe, kfs->vec[i].value.ToInt()))
+					{
+						QJsonObject ko;
+						ko["id"] = qint64(kf->id);
+						ko["frame"] = kf->position.ToReal();
+						ko["selected"] = bool(kf->selected);
+						ko["values"] = SerializeValues(kf->value, tl->value_default);
+						kfsArr.append(ko);
+					}
 				}
 			}
+			o["keyframes"] = kfsArr;
 		}
-		o["keyframes"] = kfsArr;
 
 		if (tl->planar_mirror)
 		{
@@ -1573,12 +1584,50 @@ namespace CppProject
 		if (tl->type == e_tl_type_TEXT && e_value_TEXT < tl->value.Arr().Size())
 			o["text"] = tl->value.Value(e_value_TEXT).ToStr().QStr();
 
-		QJsonArray childrenArr;
-		CollectChildrenRecursive(tl, childrenArr);
-		if (!childrenArr.isEmpty())
-			o["children"] = childrenArr;
+		if (includeChildren)
+		{
+			QJsonArray childrenArr;
+			CollectChildrenRecursive(tl, childrenArr);
+			if (!childrenArr.isEmpty())
+				o["children"] = childrenArr;
+		}
 
-		return MakeJsonResult(o);
+		return o;
+	}
+
+	QJsonObject McpServer::ToolGetTimeline(const QJsonObject& args)
+	{
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+		return MakeJsonResult(SerializeTimelineDetails(tl, true, true));
+	}
+
+	QJsonObject McpServer::ToolGetTimelines(const QJsonObject& args)
+	{
+		QJsonArray ids = args["save_ids"].toArray();
+		if (ids.isEmpty() || ids.size() > 32)
+			return MakeTextResult("Expected 1 to 32 timeline save_ids.", true);
+		for (const QString& key : {QString("include_keyframes"), QString("include_children")})
+			if (args.contains(key) && !args[key].isBool())
+				return MakeTextResult(key + " must be a boolean.", true);
+
+		const bool includeKeyframes = args["include_keyframes"].toBool(true);
+		const bool includeChildren = args["include_children"].toBool(false);
+		QStringList seen;
+		QJsonArray timelines;
+		for (const QJsonValue& id : ids)
+		{
+			const QString sid = id.toString();
+			if (!id.isString() || sid.isEmpty() || seen.contains(sid))
+				return MakeTextResult("Expected unique nonempty timeline save_ids.", true);
+			seen.append(sid);
+			obj_timeline* tl = FindTimelineByArg(QJsonObject{{"save_id", sid}});
+			if (!tl)
+				return MakeTextResult("Timeline not found: " + sid, true);
+			timelines.append(SerializeTimelineDetails(tl, includeKeyframes, includeChildren));
+		}
+		return MakeJsonResult(QJsonObject{{"count", timelines.size()}, {"timelines", timelines}});
 	}
 
 	QJsonObject McpServer::ToolCreateObject(const QJsonObject& args)

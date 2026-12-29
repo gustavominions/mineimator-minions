@@ -71,6 +71,22 @@ try:
     call("history_action", action="undo")
     assert sorted(k["frame"] for k in call("get_timeline", save_id=cube)["keyframes"]) == [10, 20]
 
+    snapshot = call("get_timelines", save_ids=[sibling, folder, cube], include_children=True)
+    assert snapshot == {"count": 3, "timelines": [
+        call("get_timeline", save_id=sid) for sid in (sibling, folder, cube)
+    ]}, snapshot
+    compact = call("get_timelines", save_ids=[folder, cube], include_keyframes=False)
+    assert compact["count"] == 2
+    for item, sid in zip(compact["timelines"], (folder, cube)):
+        expected = call("get_timeline", save_id=sid)
+        expected.pop("keyframes")
+        expected.pop("children", None)
+        assert item == expected
+    call("get_timelines", save_ids=[], error=True)
+    call("get_timelines", save_ids=[folder, folder], error=True)
+    call("get_timelines", save_ids=["invalid-timeline"], error=True)
+    call("get_timelines", save_ids=[folder], include_keyframes="false", error=True)
+
     label = create("text", prefix + "-text", text="#abcdef")
     assert call("get_timeline", save_id=label)["text"] == "#abcdef"
     call("set_timeline_values", save_id=label, values={"TEXT": cube})

@@ -60,9 +60,12 @@ def main():
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
+    parser.add_argument("--missing-profile-parent", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
+    if opts.missing_profile_parent and os.name != "nt":
+        parser.error("--missing-profile-parent requires Windows Release")
     app = opts.disposable_editor.resolve(strict=True)
     assert app.is_file()
     tests = Path(__file__).resolve().parent
@@ -89,8 +92,11 @@ def main():
             user_dirs["LOCALAPPDATA"] = profile / "AppData" / "Local"
             env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(str(profile))
         for var, folder in user_dirs.items():
-            folder.mkdir(parents=True, exist_ok=True)
+            if not (opts.missing_profile_parent and var in ("APPDATA", "LOCALAPPDATA")):
+                folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
+        if opts.missing_profile_parent:
+            assert not user_dirs["APPDATA"].parent.exists(), user_dirs["APPDATA"].parent
         log = root / "editor.log"
         with log.open("wb") as output:
             proc = subprocess.Popen(
@@ -99,6 +105,10 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.missing_profile_parent:
+                    expected = user_dirs["APPDATA"] / "Mine-imator_tmp"
+                    assert expected.is_dir(), expected
+                    print("nested app data temporary directory created", flush=True)
                 create_project(opener, url, root / "scene")
                 for filename in ("mcp_scene.py", "mcp_save_preview.py"):
                     subprocess.run(

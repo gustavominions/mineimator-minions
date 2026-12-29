@@ -175,7 +175,7 @@ jobs:
           if (Test-Path $hidden) { throw "temporary shader path already exists" }
           Move-Item -LiteralPath $shaders -Destination $hidden
           try {
-            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d
+            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --missing-profile-parent
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
             if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') {

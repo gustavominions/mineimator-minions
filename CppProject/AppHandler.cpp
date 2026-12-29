@@ -416,7 +416,7 @@ namespace CppProject
 			StringType fileDir = file_directory_get();
 			if (QDir(fileDir).exists())
 				DEBUG("Using file directory " + fileDir);
-			else if (QDir().mkdir(fileDir))
+			else if (QDir().mkpath(fileDir))
 				DEBUG("Created file directory " + fileDir);
 			else
 				FATAL("Could not create file directory " + fileDir);

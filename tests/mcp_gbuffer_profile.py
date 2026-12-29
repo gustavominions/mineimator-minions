@@ -62,7 +62,7 @@ def render(camera, renderer, width, height, profile, state):
     assert struct.unpack(">II", png[16:24]) == (width, height)
     digest = hashlib.sha256(png).hexdigest()
     if not profile:
-        assert "gbuffer_breakdown_ms" not in meta
+        assert "gbuffer_breakdown_ms" not in meta and "gbuffer_world_profile" not in meta
         return digest
     parent = meta["render_pass_ms"]
     split = meta["gbuffer_breakdown_ms"]
@@ -76,7 +76,18 @@ def render(camera, renderer, width, height, profile, state):
     assert 0 <= hits <= count and count > 0
     assert draws["color"] == count - hits and all(0 <= v <= count - hits for v in draws.values()), meta
     assert clears >= 5 * (count - hits), meta
-    return {"png_sha256": digest, "render_ms": meta["timing_ms"]["render"],
+    world = meta["gbuffer_world_profile"]
+    assert set(world) == draw_keys
+    for mode, item in world.items():
+        assert 0 <= item["eligible"] <= item["scanned"]
+        assert 0 <= item["replayed"] <= item["eligible"]
+        assert 0 <= item["shape_texture_arrays"] <= item["eligible"] + item["replayed"]
+        assert 0 <= item["timeline_ms"] <= item["list_ms"] <= item["world_ms"] <= split[mode] + 1e-6, meta
+        if draws[mode]:
+            assert item["lists"] > 0 and item["scanned"] > 0 and item["shape_texture_arrays"] > 0, meta
+        else:
+            assert all(v == 0 for v in item.values()), meta
+    return {"gbuffer_world_profile": world, "png_sha256": digest, "render_ms": meta["timing_ms"]["render"],
             "gbuffer_ms": parent["gbuffers"], "gbuffer_breakdown_ms": split,
             "gbuffer_world_passes": draws, "gbuffer_calls": count, "gbuffer_cache_hits": hits,
             "gbuffer_explicit_clears": clears,
@@ -110,6 +121,7 @@ with tempfile.TemporaryDirectory(prefix="minions-gbuffer-profile-") as tmp:
                 median = {k: statistics.median(s[k] for s in samples) for k in counters}
                 for k in ("gbuffer_breakdown_ms", "gbuffer_world_passes", "gbuffer_storage"):
                     median[k] = {f: statistics.median(s[k][f] for s in samples) for f in samples[0][k]}
+                median["gbuffer_world_profile"] = {mode: {field: statistics.median(s["gbuffer_world_profile"][mode][field] for s in samples) for field in samples[0]["gbuffer_world_profile"][mode]} for mode in draw_keys}
                 reports.append({"objects": objects, "width": width, "height": height, "renderer": renderer,
                                 "png_sha256": expected, "median": median, "samples": samples})
 assert len(reports) == 6

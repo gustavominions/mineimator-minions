@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "../Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -798,6 +799,7 @@ namespace CppProject
 					
 					if (sVar(type) == e_tl_type_SURFACE && sInt(video_texture) != null_)
 						tex = sInt(video_texture);
+					RenderPassProfile::WorldClock::Shape();
 					render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
 					break;
 				}
@@ -953,6 +955,7 @@ namespace CppProject
 					
 					if (sVar(type) == e_tl_type_SURFACE && sInt(video_texture) != null_)
 						tex = sInt(video_texture);
+					RenderPassProfile::WorldClock::Shape();
 					render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, null_, null_ }));
 					break;
 				}

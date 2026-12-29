@@ -3957,6 +3957,22 @@ namespace CppProject
 				meta["gbuffer_calls"] = qint64(passProfile.gbufferCalls);
 				meta["gbuffer_cache_hits"] = qint64(passProfile.gbufferCacheHits);
 				meta["gbuffer_explicit_clears"] = qint64(passProfile.gbufferExplicitClears);
+				QJsonObject worldProfile;
+				for (std::size_t i = 0; i < RenderPassProfile::DrawCount; ++i)
+				{
+					const auto& stats = passProfile.worldStats[i];
+					QJsonObject item;
+					item["lists"] = qint64(stats.lists);
+					item["scanned"] = qint64(stats.scanned);
+					item["eligible"] = qint64(stats.eligible);
+					item["replayed"] = qint64(stats.replayed);
+					item["shape_texture_arrays"] = qint64(stats.shapes);
+					item["world_ms"] = stats.worldNs / 1000000.0;
+					item["list_ms"] = stats.listNs / 1000000.0;
+					item["timeline_ms"] = stats.timelineNs / 1000000.0;
+					worldProfile[RenderPassProfile::gbufferDrawNames[i]] = item;
+				}
+				meta["gbuffer_world_profile"] = worldProfile;
 			}
 		}
 

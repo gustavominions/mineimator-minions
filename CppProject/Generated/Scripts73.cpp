@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "../Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -317,16 +318,21 @@ namespace CppProject
 	
 	RealType render_world_list(VarType list)
 	{
+		RenderPassProfile::WorldListClock listClock;
 		if (ds_list_size((IntType)(list)) == IntType(0))
 			return IntType(0);
 		BoolType transpblocks = false;
 		for (IntType i = IntType(0); i < ds_list_size((IntType)(list)); i++)
 		{
+			listClock.Scan();
 			withOne (Object, DsList(list).Value(i), noone)
 			{
 				if (!(sVar(render_visible) > 0))
 					continue;
-				render_world_tl(self);
+				{
+					RenderPassProfile::WorldListClock::TimelineClock timelineClock(listClock.stats, false);
+					render_world_tl(self);
+				}
 				if (global::render_world_blocks_transparent == null_ || !sBool(render_blocks_transparent))
 					continue;
 				if (sVar(type) == e_tl_type_PARTICLE_SPAWNER && !(global::render_particles > 0))
@@ -348,7 +354,10 @@ namespace CppProject
 		global::render_world_blocks_transparent = true;
 		for (IntType i = IntType(0); i < ds_list_size(global::render_block_transparent_list); i++)
 			withOne (Object, DsList(global::render_block_transparent_list).Value(i), noone)
+			{
+				RenderPassProfile::WorldListClock::TimelineClock timelineClock(listClock.stats, true);
 				render_world_tl(self);
+			}
 		
 		global::render_world_blocks_transparent = false;
 		gpu_set_tex_mip_bias(filterprev);

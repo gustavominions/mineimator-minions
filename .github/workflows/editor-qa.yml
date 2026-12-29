@@ -30,6 +30,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_gbuffer_profile.py'
 
 permissions:
   contents: read

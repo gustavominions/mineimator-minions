@@ -82,6 +82,91 @@ namespace CppProject
 		std::array<std::uint64_t, DrawCount> gbufferDraws{};
 		std::uint64_t gbufferCalls = 0, gbufferCacheHits = 0, gbufferExplicitClears = 0;
 
+		struct WorldStats
+		{
+			std::uint64_t lists = 0, scanned = 0, eligible = 0, replayed = 0, shapes = 0;
+			std::int64_t listNs = 0, timelineNs = 0, worldNs = 0;
+		};
+		std::array<WorldStats, DrawCount> worldStats{};
+
+		class WorldClock
+		{
+		public:
+			WorldClock() : profile(active && active->gbufferActive && !active->worldActive && active->worldDraw < DrawCount ? active : nullptr)
+			{
+				if (profile)
+				{
+					profile->worldActive = true;
+					start = std::chrono::steady_clock::now();
+				}
+			}
+			~WorldClock()
+			{
+				if (profile)
+				{
+					profile->worldStats[profile->worldDraw].worldNs += Elapsed(start);
+					profile->worldActive = false;
+					profile->worldDraw = DrawCount;
+				}
+			}
+			WorldClock(const WorldClock&) = delete;
+			WorldClock& operator=(const WorldClock&) = delete;
+			static WorldStats* Current()
+			{
+				return active && active->worldActive ? &active->worldStats[active->worldDraw] : nullptr;
+			}
+			static std::int64_t Elapsed(std::chrono::steady_clock::time_point start)
+			{
+				return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+			}
+			static void Shape()
+			{
+				if (auto* stats = Current())
+					++stats->shapes;
+			}
+		private:
+			RenderPassProfile* profile;
+			std::chrono::steady_clock::time_point start;
+		};
+
+		class WorldListClock
+		{
+		public:
+			WorldListClock() : stats(WorldClock::Current())
+			{
+				if (stats)
+				{
+					++stats->lists;
+					start = std::chrono::steady_clock::now();
+				}
+			}
+			~WorldListClock() { if (stats) stats->listNs += WorldClock::Elapsed(start); }
+			WorldListClock(const WorldListClock&) = delete;
+			WorldListClock& operator=(const WorldListClock&) = delete;
+			void Scan() { if (stats) ++stats->scanned; }
+			class TimelineClock
+			{
+			public:
+				TimelineClock(WorldStats* stats, bool replay) : stats(stats)
+				{
+					if (stats)
+					{
+						++(replay ? stats->replayed : stats->eligible);
+						start = std::chrono::steady_clock::now();
+					}
+				}
+				~TimelineClock() { if (stats) stats->timelineNs += WorldClock::Elapsed(start); }
+				TimelineClock(const TimelineClock&) = delete;
+				TimelineClock& operator=(const TimelineClock&) = delete;
+			private:
+				WorldStats* stats;
+				std::chrono::steady_clock::time_point start;
+			};
+			WorldStats* stats;
+		private:
+			std::chrono::steady_clock::time_point start;
+		};
+
 		class GbufferClock
 		{
 		public:
@@ -116,7 +201,10 @@ namespace CppProject
 			void Draw(GbufferDraw draw)
 			{
 				if (profile)
+				{
 					++profile->gbufferDraws[draw];
+					profile->worldDraw = draw;
+				}
 			}
 			void CacheHit()
 			{
@@ -211,6 +299,8 @@ namespace CppProject
 		RenderPassProfile* previous;
 		bool capturing = true;
 		bool gbufferActive = false;
+		bool worldActive = false;
+		GbufferDraw worldDraw = DrawCount;
 		std::array<std::int64_t, Count> elapsed{};
 		std::array<StorageStats, Count + 1> storage{};
 		StorageStats pendingStorage;

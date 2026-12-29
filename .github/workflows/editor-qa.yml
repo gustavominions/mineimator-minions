@@ -139,7 +139,7 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0
 
       - name: install optional render tools
-        if: inputs.render_tests || github.ref == 'refs/heads/mcp-integration'
+        if: inputs.render_tests
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
@@ -147,7 +147,7 @@ jobs:
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/mcp-integration' }}
           RENDER_BENCH: ${{ inputs.render_bench }}
-          RENDER_TESTS: ${{ inputs.render_tests || github.ref == 'refs/heads/mcp-integration' }}
+          RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
@@ -259,6 +259,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys

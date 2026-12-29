@@ -53,6 +53,92 @@ namespace CppProject
 			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
 		}
 
+		void FreePreviewRenderPools(ScopeAny self)
+		{
+			render_surface_pool_save();
+			for (IntType i = ds_list_size(global::render_surface_pool_list) - IntType(1); i >= IntType(0); i--)
+			{
+				VarType pool = DsList(global::render_surface_pool_list).Value(i);
+				auto* entry = ObjTypeOpt(obj_render_surface_pool, pool.ToInt());
+				auto* view = entry &&
+					(entry->owner == global::_app->view_main || entry->owner == global::_app->view_second) ?
+					ObjTypeOpt(obj_view, entry->owner.ToInt()) : nullptr;
+				if (view && view->show > 0 && entry->width == view->surface_width && entry->height == view->surface_height)
+				{
+					entry->gbuffers_cache_ready = false;
+					if (entry->shadow_cache_ready != null_)
+						ds_map_clear(entry->shadow_cache_ready);
+					surface_free(entry->surface_samples.ToInt());
+					entry->surface_samples = null_;
+					continue;
+				}
+				render_surface_pool_free(self, pool);
+				ds_list_delete(global::render_surface_pool_list, i);
+			}
+			global::render_surface_pool_current = null_;
+			render_surface_pool_clear();
+			surface_free(global::render_pass_surf);
+			global::render_pass_surf = null_;
+			for (IntType pass = IntType(0); pass < array_length(VarType::CreateRef(global::render_pass_surfs)); pass++)
+				surface_free((IntType)(global::render_pass_surfs.ValueRef(pass)));
+			global::render_pass_surfs = array_create({ e_render_pass_amount, null_ });
+			withAll (obj_view, global::_app->id)
+			{
+				if ((self->id == global::_app->view_main || self->id == global::_app->view_second) && self->show > 0)
+					continue;
+				surface_free(self->surface_gizmos.ToInt());
+				surface_free(self->surface_gizmos_temp.ToInt());
+				self->surface_gizmos = null_;
+				self->surface_gizmos_temp = null_;
+			}
+			if (GFX)
+				GFX->ResetTextureBindings();
+			view_changed();
+		}
+
+		QJsonObject PreviewRenderOwnership()
+		{
+			QJsonArray pools, views;
+			int imageCount = 0, nativeCount = 0, gizmoCount = 0;
+			for (IntType i = 0; i < ds_list_size(global::render_surface_pool_list); i++)
+			{
+				auto* pool = ObjTypeOpt(obj_render_surface_pool,
+					DsList(global::render_surface_pool_list).Value(i).ToInt());
+				if (!pool)
+					continue;
+				bool image = pool->owner == StringType("image");
+				if (image)
+					imageCount++;
+				else
+					nativeCount++;
+				auto* view = (pool->owner == global::_app->view_main || pool->owner == global::_app->view_second) ?
+					ObjTypeOpt(obj_view, pool->owner.ToInt()) : nullptr;
+				const bool retainable = view && view->show > 0 && pool->width == view->surface_width && pool->height == view->surface_height;
+				const auto sample = pool->surface_samples.ToInt();
+				pools.append(QJsonObject{{"id", qint64(pool->id)}, {"owner", pool->owner.ToStr().QStr()},
+					{"image", image}, {"width", double(pool->width.ToReal())}, {"height", double(pool->height.ToReal())},
+					{"retainable", retainable}, {"gbuffers_ready", bool(pool->gbuffers_cache_ready)},
+					{"shadow_ready", pool->shadow_cache_ready != null_ ? qint64(ds_map_size(pool->shadow_cache_ready)) : qint64(0)},
+					{"sample", surface_exists(sample) ? qint64(sample) : qint64(-1)}});
+			}
+			withAll (obj_view, global::_app->id)
+			{
+				const auto surfaceId = self->surface.ToInt();
+				const auto gizmoId = self->surface_gizmos.ToInt();
+				const auto tempId = self->surface_gizmos_temp.ToInt();
+				const auto surface = surface_exists(surfaceId) ? qint64(surfaceId) : qint64(-1);
+				const auto gizmo = surface_exists(gizmoId) ? qint64(gizmoId) : qint64(-1);
+				const auto temp = surface_exists(tempId) ? qint64(tempId) : qint64(-1);
+				gizmoCount += (gizmo >= 0) + (temp >= 0);
+				const bool live = (self->id == global::_app->view_main || self->id == global::_app->view_second) && self->show > 0;
+				views.append(QJsonObject{{"id", qint64(self->id)}, {"surface", surface}, {"live", live},
+					{"gizmo", gizmo}, {"gizmo_temp", temp}, {"dirty", bool(self->update)},
+					{"gizmo_dirty", bool(self->update_gizmos)}});
+			}
+			return QJsonObject{{"pools", pools}, {"views", views}, {"image_count", imageCount},
+				{"native_count", nativeCount}, {"gizmo_count", gizmoCount}};
+		}
+
 		struct PreviewGlScope
 		{
 			~PreviewGlScope() { Stop(); }
@@ -3604,11 +3690,19 @@ namespace CppProject
 				renderPreset = ObjTypeOpt(obj_render_preset_renderer, preset->renderer.Value(renderer).ToInt());
 		}
 
+		const QByteArray previewPoolStage = qgetenv("MINEIMATOR_PREVIEW_POOL_STAGE");
+		const bool retainPreviewPools = IS_OPENGL && (previewPoolStage == "retain" || previewPoolStage == "retain-check");
+		const bool stageDiagnostic = previewPoolStage == "retain-check" || previewPoolStage == "baseline-check";
+		const QJsonObject ownershipBefore = stageDiagnostic ? PreviewRenderOwnership() : QJsonObject();
+		QJsonObject ownershipStage;
 		auto restoreState = [&]() {
 			if (renderStarted)
 			{
 				graphics.RestoreRenderTarget();
-				render_free(ScopeAny(app->id));
+				if (retainPreviewPools)
+					FreePreviewRenderPools(ScopeAny(app->id));
+				else
+					render_free(ScopeAny(app->id));
 				if (surf != null_ && surface_exists(surf.ToInt()))
 					surface_free(surf.ToInt());
 				global::render_target = null_;
@@ -3625,6 +3719,12 @@ namespace CppProject
 			render_world_changed();
 			view_changed();
 			graphics.Stop();
+			if (stageDiagnostic)
+			{
+				ownershipStage = QJsonObject{{"mode", QString::fromLatin1(previewPoolStage)}, {"retained", retainPreviewPools},
+					{"before", ownershipBefore}, {"after", PreviewRenderOwnership()}};
+				Diagnostics::LogInfo("Preview pool stage: " + QString::fromUtf8(QJsonDocument(ownershipStage).toJson(QJsonDocument::Compact)));
+			}
 		};
 		auto restore = qScopeGuard([&]() { restoreState(); });
 
@@ -3717,6 +3817,8 @@ namespace CppProject
 			mark("restore");
 			timings["total"] = lastTime / 1000000.0;
 			meta["timing_ms"] = timings;
+			if (stageDiagnostic)
+				meta["pool_stage"] = ownershipStage;
 			auto storageJson = [](const RenderPassProfile::StorageStats& stats) {
 				QJsonObject data;
 				data["updates"] = qint64(stats.updates);

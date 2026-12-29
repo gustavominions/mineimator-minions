@@ -430,6 +430,120 @@ jobs:
           if-no-files-found: warn
 
 
+      - name: compare retained native viewport pools
+        if: inputs.render_bench
+        timeout-minutes: 24
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/preview-pool-stage"
+          mkdir -p "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          run_mode() (
+            round="$1"
+            mode="$2"
+            kind="$3"
+            out="$root/$round"
+            mkdir -p "$out"/{home/Mine-imator,cache,config,data,runtime}
+            chmod 700 "$out/runtime"
+            export HOME="$out/home" XDG_CONFIG_HOME="$out/config"
+            export XDG_CACHE_HOME="$out/cache" XDG_DATA_HOME="$out/data"
+            export XDG_RUNTIME_DIR="$out/runtime" QT_QPA_PLATFORM=xcb
+            export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+            unset MINEIMATOR_MCP_TOKEN MINEIMATOR_PREVIEW_POOL_STAGE MINEIMATOR_PREVIEW_VIEW_HASH
+            printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
+            if [ "$kind" = "check" ]; then
+              export MINEIMATOR_PREVIEW_POOL_STAGE="$mode-check" MINEIMATOR_PREVIEW_VIEW_HASH=1
+            elif [ "$mode" = retain ]; then
+              export MINEIMATOR_PREVIEW_POOL_STAGE=retain
+            fi
+            echo "$(date -u +%FT%TZ) $round ($mode/$kind): starting isolated editor"
+            setsid xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+              "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
+            wrapper=$!
+            owned_group() {
+              ps -eo stat=,pgid=,sid= | awk -v owner="$wrapper" '
+                $2 == owner && $3 == owner && $1 !~ /^Z/ { found=1 }
+                END { exit !found }'
+            }
+            cleanup() {
+              if owned_group; then
+                kill -TERM -- "-$wrapper" 2>/dev/null || true
+                for ((j=0; j<20; ++j)); do
+                  owned_group || break
+                  sleep 0.25
+                done
+                if owned_group; then kill -KILL -- "-$wrapper" 2>/dev/null || true; fi
+              fi
+              for ((j=0; j<20; ++j)); do
+                kill -0 "$wrapper" 2>/dev/null || break
+                sleep 0.25
+              done
+              if kill -0 "$wrapper" 2>/dev/null || owned_group; then return 1; fi
+              wait "$wrapper" 2>/dev/null || true
+              cp "$PWD/logs/latest.log" "$out/native.log" || true
+            }
+            trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
+            ready=0
+            deadline=$((SECONDS + 120))
+            while ((SECONDS < deadline)); do
+              kill -0 "$wrapper" 2>/dev/null || break
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$out/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") and h.get("window_state") == ""))' "$out/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ready" != 1 ]; then tail -120 "$out/editor.log"; exit 1; fi
+            if [ "$kind" = check ]; then
+              timeout -k 5s 360s python3 "$GITHUB_WORKSPACE/tests/mcp_preview_pool_stage.py" --disposable-editor "$port" \
+                --mode "$mode-check" --expect-views 2 --reference "$root/reference.json" --log "$PWD/logs/latest.log" \
+                | tee "$out/check.log"
+            else
+              timeout -k 5s 240s python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+                --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+                --groups 7 --objects 32 --lights 4 --renderers standard realistic > "$out/batch.json"
+            fi
+          )
+          run_mode baseline-check baseline check
+          run_mode retain-check retain check
+          run_mode baseline-1 baseline timing
+          run_mode retain-1 retain timing
+          run_mode retain-2 retain timing
+          run_mode baseline-2 baseline timing
+          python3 - "$root" <<'PY'
+          import json, statistics, sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          order=("baseline-1","retain-1","retain-2","baseline-2")
+          rounds={name:json.loads((root/name/"batch.json").read_text()) for name in order}
+          for renderer in ("standard","realistic"):
+              reports=[next(r for r in rounds[name]["results"] if r["renderer"]==renderer) for name in order]
+              digests=[tuple(run["png_sha256"]) for report in reports for mode in ("single","batch") for run in report["runs"][mode]]
+              assert digests and len(set(digests))==1,(renderer,digests)
+              stats={}
+              for transport in ("single","batch"):
+                  stats[transport]={}
+                  for mode,ids in (("baseline",(0,3)),("retain",(1,2))):
+                      samples=[run for i in ids for run in reports[i]["runs"][transport]]
+                      stats[transport][mode]={k:statistics.median(v[k] for v in samples) for k in
+                          ("wall_ms","preview_ms","outside_preview_headers_ms","render_ms","restore_ms","shadows_ms")}
+              print(json.dumps({"renderer":renderer,"stats":stats,"png_exact":True},indent=2))
+          PY
+
+      - name: save preview pool results
+        if: always() && inputs.render_bench
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-pool-comparison
+          path: |
+            ${{ runner.temp }}/preview-pool-stage/reference.json
+            ${{ runner.temp }}/preview-pool-stage/*/*.log
+            ${{ runner.temp }}/preview-pool-stage/*/*.json
+          if-no-files-found: warn
+
       - name: report diagnostics
         if: failure()
         run: |

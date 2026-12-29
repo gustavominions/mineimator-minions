@@ -7,6 +7,12 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/Surface.hpp"
+#include "Diagnostics.hpp"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <limits>
 
 namespace CppProject
 {
@@ -1012,10 +1018,34 @@ namespace CppProject
 		}
 		if ((sVar(window_busy) == /*"render/control"*/ STR(81) || sVar(window_busy) == /*"render/control_click"*/ STR(5689)) && sInt(view_control_edit_view) == view && (!(sInt(mouse_still) > 0) || !sBool(mouse_left)))
 			static_cast<obj_view*>(Obj(view))->update_gizmos = true;
+		const bool checkPixels = qEnvironmentVariableIsSet("MINEIMATOR_PREVIEW_VIEW_HASH") &&
+			!sBool(place_build) && (view == sInt(view_main) || view == sInt(view_second)) &&
+			(static_cast<obj_view*>(Obj(view))->update || static_cast<obj_view*>(Obj(view))->update_gizmos);
 		if (static_cast<obj_view*>(Obj(view))->update && !sBool(place_build))
 			view_update_surface(self, view, cam);
 		if (static_cast<obj_view*>(Obj(view))->update_gizmos && !sBool(place_build))
 			view_update_gizmos(self, view, cam);
+		if (checkPixels)
+		{
+			auto hashSurface = [](IntType id) {
+				auto* surface = FindSurface(id);
+				if (!surface || !surface->frameBuffer)
+					return QString();
+				QImage image = surface->ToImage();
+				if (image.isNull() || image.sizeInBytes() > std::numeric_limits<int>::max())
+					return QString();
+				return QString::fromLatin1(QCryptographicHash::hash(
+					QByteArray(reinterpret_cast<const char*>(image.constBits()), int(image.sizeInBytes())),
+					QCryptographicHash::Sha256).toHex());
+			};
+			auto* observed = static_cast<obj_view*>(Obj(view));
+			QJsonObject snapshot{{"project", sVar(project_name).ToStr().QStr()},
+				{"marker", sVar(timeline_marker).ToReal()}, {"view", view == sInt(view_main) ? "main" : "second"},
+				{"width", double(observed->surface_width.ToReal())}, {"height", double(observed->surface_height.ToReal())},
+				{"scene", hashSurface(observed->surface.ToInt())},
+				{"gizmo", hashSurface(observed->surface_gizmos.ToInt())}};
+			Diagnostics::LogInfo("Preview viewport hash: " + QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact)));
+		}
 		if (sBool(place_build) && sBool(mouse_middle_pressed) && sBool(content_mouseon) && !static_cast<obj_view*>(Obj(view))->overlay_mouseon && sVar(window_busy) == sVar(place_busy) && (!sBool(build_first_person) || view == sInt(view_main)))
 		{
 			sVar(place_view_pos) = null_;

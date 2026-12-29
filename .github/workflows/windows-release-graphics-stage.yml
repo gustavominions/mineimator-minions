@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Generated/Scripts63.cpp'
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'

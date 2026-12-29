@@ -5,6 +5,7 @@
 #include "AppWindow.hpp"
 #include "Generated/Scripts.hpp"
 #include "GraphicsApiHandler.hpp"
+#include "RenderPassProfile.hpp"
 
 #include <QFloat16>
 
@@ -160,7 +161,8 @@ namespace CppProject
 		{
 			if (size == this->size)
 				return;
-			
+
+			RenderPassProfile::StorageClock allocation;
 			this->size = size;
 
 			// Free resources
@@ -184,6 +186,9 @@ namespace CppProject
 			texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 			texDesc.CPUAccessFlags = 0;
 			texDesc.MiscFlags = 0;
+			if (allocation.Enabled())
+				allocation.Request(std::uint64_t(texDesc.Width) * texDesc.Height *
+					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)));
 
 			if (depthOnly)
 			{
@@ -263,6 +268,7 @@ namespace CppProject
 	#endif
 		if (IS_OPENGL)
 		{
+			RenderPassProfile::StorageClock allocation;
 			// Switch FBO to this context
 			if (fboContext && fboContext != GFX->glContext)
 			{
@@ -293,6 +299,10 @@ namespace CppProject
 				return;
 			
 			this->size = size;
+
+			if (allocation.Enabled() && size.width() > 0 && size.height() > 0)
+				allocation.Request(std::uint64_t(size.width()) * size.height() *
+					(GetPixelSize(true) + (depthBuffer && !depthOnly ? GetPixelSize(false) : 0)));
 
 			// Resize color and depth/stencil texture
 			GFX->ResetTextureBindings();

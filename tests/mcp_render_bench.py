@@ -17,6 +17,7 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
     stages = []
     passes = []
     clients = []
+    storage = []
     for i in range(warmup + repeats):
         start = time.perf_counter()
         client = {} if profile else None
@@ -37,6 +38,19 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
                 assert all(math.isfinite(v) and v >= 0 for v in timing.values())
                 assert math.isclose(sum(v for k, v in timing.items() if k != "total"), timing["total"], abs_tol=1e-6)
                 stages.append(timing)
+                allocations = meta["framebuffer_storage"]
+                assert set(allocations) == {"setup", "jitter", "prepasses", "gbuffers", "shadows", "indirect_ssao",
+                                            "lighting", "atmosphere", "effects", "sample_output", "resolve_post",
+                                            "outside_render_high", "total"}
+                for entry in allocations.values():
+                    assert set(entry) == {"updates", "requested_bytes", "cpu_ms"}
+                    assert all(math.isfinite(v) and v >= 0 for v in entry.values())
+                total = allocations["total"]
+                for field in total:
+                    assert math.isclose(sum(entry[field] for k, entry in allocations.items() if k != "total"),
+                                        total[field], abs_tol=1e-6)
+                assert total["cpu_ms"] <= timing["render"] + 1e-6
+                storage.append(allocations)
                 if renderer != "quick":
                     stage = meta["render_pass_ms"]
                     assert set(stage) == {"setup", "jitter", "prepasses", "gbuffers", "shadows", "indirect_ssao",
@@ -63,6 +77,9 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
         report["stage_times_ms"] = stages
         report["client_median_ms"] = {k: statistics.median(s[k] for s in clients) for k in clients[0]}
         report["client_times_ms"] = clients
+        report["storage_median"] = {k: {field: statistics.median(s[k][field] for s in storage)
+            for field in storage[0][k]} for k in storage[0]}
+        report["storage_samples"] = storage
     if passes:
         report["pass_median_ms"] = {k: statistics.median(s[k] for s in passes) for k in passes[0]}
         report["pass_times_ms"] = passes

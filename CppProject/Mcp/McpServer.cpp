@@ -3212,7 +3212,7 @@ namespace CppProject
 
 		mark("animate");
 		IntType maxSteps = 1;
-		RenderPassProfile passProfile(profile && renderer != e_renderer_QUICK);
+		RenderPassProfile passProfile(profile);
 		renderStarted = true;
 		for (IntType s = 0; s < maxSteps; s++)
 		{
@@ -3275,6 +3275,23 @@ namespace CppProject
 			mark("restore");
 			timings["total"] = lastTime / 1000000.0;
 			meta["timing_ms"] = timings;
+			auto storageJson = [](const RenderPassProfile::StorageStats& stats) {
+				QJsonObject data;
+				data["updates"] = qint64(stats.updates);
+				data["requested_bytes"] = qint64(stats.requestedBytes);
+				data["cpu_ms"] = stats.nanoseconds / 1000000.0;
+				return data;
+			};
+			QJsonObject storage;
+			RenderPassProfile::StorageStats totalStorage;
+			for (std::size_t i = 0; i <= RenderPassProfile::Count; i++)
+			{
+				const auto& stats = passProfile.Storage(i);
+				storage[i == RenderPassProfile::Count ? "outside_render_high" : RenderPassProfile::names[i]] = storageJson(stats);
+				totalStorage.Add(stats);
+			}
+			storage["total"] = storageJson(totalStorage);
+			meta["framebuffer_storage"] = storage;
 			if (renderer != e_renderer_QUICK)
 			{
 				QJsonObject passes;

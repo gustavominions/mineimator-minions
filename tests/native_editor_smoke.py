@@ -125,7 +125,7 @@ def main():
                         env=env, check=True, timeout=240,
                     )
                 if opts.extended_correctness:
-                    for test in ("mcp_keyframe_curve.py", "mcp_pose.py"):
+                    for test in ("mcp_keyframe_curve.py", "mcp_pose.py", "mcp_grouped_keyframe_positions.py", "mcp_animation_clip.py", "mcp_render_queue.py"):
                         print("native editor check:", test, flush=True)
                         subprocess.run(
                             [sys.executable, str(tests / test), "--disposable-editor", str(port)],

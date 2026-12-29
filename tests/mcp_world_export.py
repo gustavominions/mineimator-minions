@@ -39,14 +39,14 @@ def nlist(name, kind, entries=()):
 def root(*tags, name=""):
     return tag(10, name, compound(*tags))
 
-def chunk(x, block):
+def chunk(x, block, z=0):
     section = compound(
         number("Y", 4, 1),
         container("block_states", nlist("palette", 10, [compound(text("Name", block))])),
         container("biomes", nlist("palette", 8, [string("minecraft:plains")])),
         array("SkyLight", bytes([255]) * 2048),
         array("BlockLight", bytes(2048)))
-    return root(number("DataVersion", 3700), number("xPos", x), number("zPos", 0),
+    return root(number("DataVersion", 3700), number("xPos", x), number("zPos", z),
                 number("yPos", -4), text("Status", "minecraft:full"),
                 nlist("sections", 10, [section]), nlist("block_entities", 10))
 
@@ -86,6 +86,14 @@ def world_bytes():
     record = be("I",len(inline)+1)+bytes([4])+inline
     region[8192:8192+len(record)] = record
     region[12288:12293] = be("I", 1) + bytes([132])
+    for slot in range(128, 256):
+        payload = chunk(slot % 32, "minecraft:stone", slot // 32)
+        record = be("I", len(payload) + 1) + bytes([3]) + payload
+        sector = len(region) // 4096
+        count = (len(record) + 4095) // 4096
+        region[slot * 4:slot * 4 + 4] = be("I", (sector << 8) | count)
+        region.extend(record + bytes(count * 4096 - len(record)))
+    assert len(region) >= 1024 * 1024
     return level, region, external
 
 def schematic_bytes():

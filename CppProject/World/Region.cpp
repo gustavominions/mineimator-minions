@@ -108,18 +108,15 @@ namespace CppProject
 			return;
 		}
 
-		QByteArray data = file.readAll();
-		if (data.size() < 8192 || data.size() != file.size())
+		const qint64 fileSize = file.size();
+		if (fileSize < 8192 || uint64_t(fileSize) > std::numeric_limits<size_t>::max())
 		{
 			loadStatus = LOAD_ERROR;
 			return;
 		}
 
-		// Read chunk offsets
-		QVector<RegionRecord> records;
-		int loadErrors = 0;
-		uint16_t maxChunks = 32 * 32;
-		for (uint16_t i = 0; i < maxChunks; i++)
+		QVector<int> selectedSlots;
+		for (int i = 0; i < REGION_CHUNKS; ++i)
 		{
 			if (schematic)
 			{
@@ -127,14 +124,44 @@ namespace CppProject
 				if (!box.Intersects({ chunkPos, chunkPos + WorldVec(SECTION_SIZE, box.end.y - box.start.y, SECTION_SIZE) }))
 					continue;
 			}
+			selectedSlots.append(i);
+		}
 
+		const bool sparse = schematic && selectedSlots.size() <= 128 && fileSize >= 1024 * 1024;
+		QByteArray data = sparse ? file.read(8192) : file.readAll();
+		if (data.size() != (sparse ? 8192 : fileSize) || file.size() != fileSize)
+		{
+			loadStatus = LOAD_ERROR;
+			return;
+		}
+
+		QVector<QByteArray> payloads;
+		if (sparse)
+			payloads.resize(REGION_CHUNKS);
+
+		auto readAt = [&](size_t offset, char* dst, size_t length) {
+			return file.seek(qint64(offset)) && file.read(dst, qint64(length)) == qint64(length);
+		};
+
+		QVector<RegionRecord> records;
+		int loadErrors = 0;
+		for (int i : selectedSlots)
+		{
 			RegionRecord record;
-			switch (ReadRegionRecord(data.constData(), data.size(), i, record))
+			RegionRecord::Status status = sparse
+				? ReadSparseRegionRecord(data.constData(), size_t(fileSize), i, record, payloads[i], readAt)
+				: ReadRegionRecord(data.constData(), size_t(fileSize), i, record);
+			switch (status)
 			{
 				case RegionRecord::VALID: records.append(record); break;
 				case RegionRecord::INVALID: loadErrors++; break;
 				case RegionRecord::EMPTY: break;
 			}
+		}
+		if (file.size() != fileSize)
+		{
+			loadStatus = LOAD_ERROR;
+			return;
 		}
 
 		numChunks = records.size();

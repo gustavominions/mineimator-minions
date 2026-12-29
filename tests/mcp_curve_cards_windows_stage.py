@@ -131,8 +131,8 @@ def button(down):
     send_mouse(2 if down else 4)
 
 
-def wheel(direction):
-    for _ in range(3):
+def wheel(direction, steps=3):
+    for _ in range(steps):
         send_mouse(0x0800, data=ctypes.c_uint(-120 if direction == "5" else 120).value)
         time.sleep(.1)
 
@@ -154,6 +154,31 @@ def capture(path, handle):
             return True
         return False
     wait_for(presented, label="actual foreground D3D client screenshot with visible native handle")
+
+CARD = r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) top=([0-9.]+) bottom=([0-9.]+) outer=(\d+),(\d+),(\d+) inner=(\d+),(\d+),(\d+)"
+
+
+def capture_card(card, path):
+    window, cx, cy, cardw, cardh, top, bottom, *colors = card
+    x, y, w, h = map(float, (cx, cy, cardw, cardh))
+    assert float(top)+h/2+3 <= y <= float(bottom)-h/2-3, card
+    outer, inner = tuple(map(int, colors[:3])), tuple(map(int, colors[3:]))
+    assert outer != inner, (outer, inner)
+    def presented():
+        ox, oy, width, height = client_bounds(window)
+        img = ImageGrab.grab(bbox=(ox,oy,ox+width,oy+height), all_screens=True).convert("RGB")
+        assert img.size == (width,height)
+        def matches(px, py, rgb, radius):
+            xx, yy = round(px), round(py)
+            assert radius <= xx < width-radius and radius <= yy < height-radius, (xx,yy,width,height)
+            pixels = img.crop((xx-radius, yy-radius, xx+radius+1, yy+radius+1)).getdata()
+            return sum(all(abs(a-b) <= 8 for a,b in zip(pixel,rgb)) for pixel in pixels)
+        # Actual opaque outer margin and inner shaded graph-band colors.
+        if matches(x-w/2+2, y+h/2-5, outer, 1) >= 2 and matches(x, y+7, inner, 2) >= 4:
+            img.save(path)
+            return True
+        return False
+    wait_for(presented, label="actual card colors in visible D3D client")
 
 
 HANDLE = r"CURVE_HANDLE frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+) rgb=(\d+),(\d+),(\d+) top=([0-9.]+) bottom=([0-9.]+)"
@@ -216,11 +241,24 @@ with tempfile.TemporaryDirectory(prefix="minions-curve-workspace-") as tmp:
 
     before = curves(tl)
     offset = opts.trace.stat().st_size
-    window, x, y = event(r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+)", offset, stable=True)
+    card = event(CARD, offset, stable=True)
+    window = card[0]
     focus(window)
-    offset = opts.trace.stat().st_size
     ox, oy, width, height = client_bounds(window)
-    ImageGrab.grab(bbox=(ox, oy, ox+width, oy+height), all_screens=True).save(opts.screenshot.with_name("curve-pre-hover.png"))
+    ImageGrab.grab(bbox=(ox, oy, ox+width, oy+height), all_screens=True).save(opts.screenshot.with_name("curve-before-scroll.png"))
+    for _ in range(8):
+        card_y, card_h, top, bottom = map(float, (card[2],card[4],card[5],card[6]))
+        margin = card_h/2+3
+        if top+margin <= card_y <= bottom-margin:
+            break
+        mouse(card[0], card[1], (top+bottom)/2)
+        offset = opts.trace.stat().st_size
+        direction = "5" if card_y > bottom-margin else "4"
+        wheel(direction, steps=2 if abs(card_y-(top+bottom)/2) > 120 else 1)
+        card = event(CARD, offset, stable=True, accept=lambda h: abs(float(h[2])-card_y)>2)
+    capture_card(card, opts.screenshot.with_name("curve-pre-hover.png"))
+    window, x, y, *_ = card
+    offset = opts.trace.stat().st_size
     mouse(window, x, y)
     event(r"(CURVE_CARD_HOVER frame=10)", offset)
     offset = opts.trace.stat().st_size

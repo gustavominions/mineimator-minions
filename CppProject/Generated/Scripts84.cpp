@@ -845,10 +845,17 @@ namespace CppProject
 				if (now - loggedAt[i] >= 500)
 				{
 					loggedAt[i] = now;
-					std::fprintf(stderr, "CURVE_CARD frame=%.0f wid=%llu x=%.1f y=%.1f\n",
+					std::fprintf(stderr, "CURVE_CARD frame=%.0f wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f top=%.1f bottom=%.1f outer=%lld,%lld,%lld inner=%lld,%lld,%lld\n",
 						(double)(RealType)a->position, (unsigned long long)AppWin->winId(),
 						(double)((x + cardWidth / 2.0) * App->scale),
-						(double)((y + cardHeight / 2.0) * App->scale));
+						(double)((y + cardHeight / 2.0) * App->scale),
+						(double)(cardWidth * App->scale), (double)(cardHeight * App->scale),
+						(double)((RealType)sVar(content_y) * App->scale),
+						(double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale),
+						(long long)color_get_red((IntType)global::c_level_bottom), (long long)color_get_green((IntType)global::c_level_bottom),
+						(long long)color_get_blue((IntType)global::c_level_bottom),
+						(long long)color_get_red((IntType)global::c_level_top), (long long)color_get_green((IntType)global::c_level_top),
+						(long long)color_get_blue((IntType)global::c_level_top));
 					if ((RealType)a->position == 10.0)
 						std::fprintf(stderr, "CURVE_INPUT mouse=%lld,%lld native=%d,%d own=%d content=%d busy=%d popup=%d\n",
 							(long long)gmlGlobal::mouse_x, (long long)gmlGlobal::mouse_y, AppWin->mousePos.x(), AppWin->mousePos.y(),

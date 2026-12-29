@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+import time
 import urllib.request
 import uuid
 
@@ -17,8 +19,16 @@ def rpc(method, params):
     rid += 1
     data = json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode()
     req = urllib.request.Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        result = json.load(response)
+    label = params.get("name", method)
+    start = time.monotonic()
+    if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+        print(f"rpc {rid} {label} begin", flush=True)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            result = json.load(response)
+    finally:
+        if os.getenv("MINEIMATOR_NATIVE_TRACE"):
+            print(f"rpc {rid} {label} {time.monotonic() - start:.3f}s", flush=True)
     assert "error" not in result, result
     return result["result"]
 

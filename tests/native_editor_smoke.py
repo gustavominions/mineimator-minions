@@ -11,8 +11,8 @@ import urllib.error
 import urllib.request
 
 
-def health(opener, url):
-    with opener.open(url + "/health", timeout=2) as response:
+def health(opener, url, timeout=2):
+    with opener.open(url + "/health", timeout=timeout) as response:
         return json.load(response)
 
 
@@ -37,22 +37,54 @@ def create_project(opener, url, folder):
     assert Path(state["project_folder"]).resolve() == folder.resolve(), state
 
 
-def wait_ready(proc, opener, url, port, timeout=240):
-    deadline = time.monotonic() + timeout
+def wait_ready(proc, opener, url, port, timeout=240, health_timeout=2):
+    start = time.monotonic()
+    deadline = start + timeout
+    last_state = None
+    last_response = None
+    last_error = None
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"editor exited with code {proc.returncode}")
         try:
-            state = health(opener, url)
-        except (OSError, ValueError):
+            state = health(opener, url, min(health_timeout, deadline - time.monotonic()))
+        except (OSError, ValueError) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
             time.sleep(1)
             continue
         assert state["ok"] is True and state["app"] == "Mine-imator", state
         assert state["port"] == port and state["protocol"] == "2025-03-26", state
+        last_response = round(time.monotonic() - start, 1)
+        if state != last_state:
+            print(f"native editor health at {last_response}s: {state}", flush=True)
+            last_state = state
         if state["assets_ready"] is True and state["window_state"] == "":
             return
         time.sleep(1)
-    raise TimeoutError(f"native editor did not reach assets_ready within {timeout} seconds")
+    raise TimeoutError(
+        f"native editor did not reach assets_ready within {timeout} seconds; "
+        f"last valid health at {last_response}s: {last_state}; last request error: {last_error}"
+    )
+
+
+def sample_macos_editor(proc, root):
+    if sys.platform != "darwin" or proc.poll() is not None:
+        return
+    try:
+        stats = subprocess.run(["/bin/ps", "-p", str(proc.pid), "-o", "pid,state,%cpu,time"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5, text=True)
+        print(stats.stdout, flush=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"native editor process stats unavailable: {exc}", flush=True)
+    path = root / "editor-sample.txt"
+    try:
+        subprocess.run(
+            ["/usr/bin/sample", str(proc.pid), "5", "1", "-file", str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, check=True,
+        )
+        print(path.read_text(errors="replace")[:24000], flush=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"native editor sample unavailable: {exc}", flush=True)
 
 
 def main():
@@ -60,9 +92,10 @@ def main():
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
+    parser.add_argument("--health-timeout", type=int, default=2)
     opts = parser.parse_args()
-    if opts.startup_timeout <= 0:
-        parser.error("--startup-timeout must be positive")
+    if opts.startup_timeout <= 0 or opts.health_timeout <= 0:
+        parser.error("timeouts must be positive")
     app = opts.disposable_editor.resolve(strict=True)
     assert app.is_file()
     tests = Path(__file__).resolve().parent
@@ -78,6 +111,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        if sys.platform == "darwin":
+            env["MINEIMATOR_NATIVE_TRACE"] = "1"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -98,14 +133,21 @@ def main():
                 cwd=app.parent, env=env, stdout=output, stderr=subprocess.STDOUT,
             )
             try:
-                wait_ready(proc, opener, url, port, opts.startup_timeout)
+                wait_ready(proc, opener, url, port, opts.startup_timeout, opts.health_timeout)
+                print("native editor create project", flush=True)
                 create_project(opener, url, root / "scene")
                 for filename in ("mcp_scene.py", "mcp_save_preview.py"):
+                    start = time.monotonic()
+                    print(f"native editor {filename} begin", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
                         env=env, check=True, timeout=240,
                     )
+                    print(f"native editor {filename} passed in {time.monotonic() - start:.3f}s", flush=True)
                 assert proc.poll() is None, proc.returncode
+            except Exception:
+                sample_macos_editor(proc, root)
+                raise
             finally:
                 if proc.poll() is None:
                     proc.terminate()

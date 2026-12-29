@@ -371,9 +371,15 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
-						self->value.Arr().vec.Alloc(e_value_amount);
-						for (IntType v = IntType(0); v < e_value_amount; v++)
-							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+						if (defaults.Size() == e_value_amount)
+							self->value = defaults;
+						else
+						{
+							self->value.Arr().vec.Alloc(e_value_amount);
+							for (IntType v = IntType(0); v < e_value_amount; v++)
+								self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						}
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
 						project_load_values_update(self, DsMap(kfmap).Value(key));
 						if (global::load_format < e_project_FORMAT_210 && static_cast<obj_timeline*>(Obj(self.otherId))->type == e_tl_type_CAMERA)

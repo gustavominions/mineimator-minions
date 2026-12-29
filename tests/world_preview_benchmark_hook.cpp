@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QFileInfo>
 #include <QFile>
 #include <exception>
@@ -63,6 +64,72 @@ namespace CppProject
 		hash.addData(bytes);
 		return {{"vertices", qint64(layer.numVertices)}, {"indices", qint64(layer.numIndices)},
 		        {"sha256", QString::fromLatin1(hash.result().toHex())}};
+	}
+
+	static QJsonObject previewMeshDiagnostic(const Region& region)
+	{
+	    QJsonArray styles, chunks;
+	    const uint16_t plains = Preview::mcBiomeIdIndexMap.value(StringType("plains"), 0);
+	    auto colorAt = [](uint32_t tex) {
+	        if (tex >= uint32_t(BlockStyle::previewColors.size()) || tex >= PREVIEW_TEXTURE_SIZE * PREVIEW_TEXTURE_SIZE)
+	            throw QString("preview atlas position outside palette");
+	        const QColor pixel = BlockStyle::previewImage.pixelColor(int(tex % PREVIEW_TEXTURE_SIZE), int(tex / PREVIEW_TEXTURE_SIZE));
+	        if (pixel.rgba() != BlockStyle::previewColors[int(tex)].rgba())
+	            throw QString("preview atlas pixel mismatch");
+	        return qint64(pixel.rgba());
+	    };
+	    for (const char* name : {"stone", "dirt", "grass_block", "air", "sand", "water"})
+	    {
+	        const auto index = Preview::filteredMcBlockIdStyleIndexMap.value(StringType(name), 0);
+	        const auto* style = BlockStyle::blockStyles.Value(index);
+	        const uint16_t biome = style->tint ? plains : 0;
+	        styles.append(QJsonObject{{"name", QString::fromLatin1(name)}, {"index", int(index)},
+	            {"flags", int(BlockStyle::blockPreviewStates.Value(index).value)},
+	            {"top", int(style->topPos)}, {"side", int(style->sidePos)},
+	            {"tint", int(style->tint)}, {"biome", int(biome)},
+	            {"top_rgba", colorAt(style->topPos + biome)}, {"side_rgba", colorAt(style->sidePos + biome)}});
+	    }
+	    auto digest = [&](const Chunk::Mesh& mesh) {
+	        QCryptographicHash expanded(QCryptographicHash::Sha256), positions(QCryptographicHash::Sha256), lights(QCryptographicHash::Sha256);
+	        QByteArray bytes;
+	        bytes.reserve(65536);
+	        auto word = [&](uint32_t value) {
+	            for (unsigned shift = 0; shift < 32; shift += 8)
+	                bytes.append(char((value >> shift) & 255));
+	            if (bytes.size() >= 65536) { expanded.addData(bytes); bytes.clear(); }
+	        };
+	        uint64_t highAtlas = 0;
+	        for (IntType j = 0; j < mesh.vertices.Size(); j++)
+	            highAtlas += (mesh.vertices.Value(j).data >> 6) >= 1024;
+	        for (IntType j = 0; j < mesh.indices.Size(); j++)
+	        {
+	            const uint32_t index = mesh.indices.Value(j);
+	            if (index >= uint32_t(mesh.vertices.Size()))
+	                throw QString("preview chunk index mismatch");
+	            const WorldVertex& v = mesh.vertices.Value(index);
+	            word(v.pos);
+	            word(uint32_t(colorAt(v.data >> 6)));
+	            word(v.data & 63);
+	            char posBytes[4];
+	            for (unsigned shift = 0; shift < 32; shift += 8)
+	                posBytes[shift / 8] = char((v.pos >> shift) & 255);
+	            positions.addData(posBytes, 4);
+	            const char light = char(v.data & 63);
+	            lights.addData(&light, 1);
+	        }
+	        expanded.addData(bytes);
+	        return QJsonObject{{"vertices", qint64(mesh.vertices.Size())}, {"indices", qint64(mesh.indices.Size())},
+	            {"high_atlas_vertices", qint64(highAtlas)},
+	            {"expanded_positions", QString::fromLatin1(positions.result().toHex())},
+	            {"expanded_lights", QString::fromLatin1(lights.result().toHex())},
+	            {"expanded_rgba_light", QString::fromLatin1(expanded.result().toHex())}};
+	    };
+	    for (Chunk* chunk : region.chunks)
+	        if (chunk)
+	            chunks.append(QJsonObject{{"x", qint64(chunk->x)}, {"z", qint64(chunk->z)},
+	                {"opaque", digest(chunk->meshes[Region::DEFAULT])},
+	                {"transparent", digest(chunk->meshes[Region::TRANSPARENT])}});
+	    return QJsonObject{{"plains", int(plains)}, {"atlas_colors", BlockStyle::previewColors.size()}, {"styles", styles}, {"chunks", chunks}};
 	}
 
 	void RunWorldLifecycleTest()
@@ -126,6 +193,12 @@ namespace CppProject
 				for (int stage = 0; stage < int(marks.size()); ++stage)
 					if (marks[stage] == Steady::time_point{} || (stage && marks[stage] < marks[stage - 1]))
 						throw QString("world benchmark timing markers missing");
+				if (sample == -1)
+				{
+				    const auto diagnostic = previewMeshDiagnostic(*region);
+				    std::fprintf(stderr, "WORLD_BENCH_DETAIL %s\n", QJsonDocument(diagnostic).toJson(QJsonDocument::Compact).constData());
+				    std::fflush(stderr);
+				}
 				const auto mergeBegin = Steady::now();
 				region->UpdateMesh();
 				const auto mergeEnd = Steady::now();

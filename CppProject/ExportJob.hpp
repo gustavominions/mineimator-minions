@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -19,6 +20,9 @@ namespace CppProject
 		std::string path;
 		std::string error;
 		int64_t errorCode = 0;
+		std::string cameraSaveId;
+		std::optional<int64_t> camera;
+		std::optional<int64_t> previousCamera;
 
 		static uint64_t FrameCount(double start, double end, double tempo, double fps)
 		{
@@ -57,6 +61,29 @@ namespace CppProject
 			path = std::move(filename);
 			error.clear();
 			errorCode = 0;
+			cameraSaveId.clear();
+			camera.reset();
+			previousCamera.reset();
+		}
+
+		void PinCamera(int64_t id, int64_t previous, std::string saveId)
+		{
+			if (phase != ExportPhase::Starting)
+				return;
+			camera = id;
+			previousCamera = previous;
+			cameraSaveId = std::move(saveId);
+		}
+
+		std::optional<int64_t> ForcedCamera() const
+		{
+			return phase == ExportPhase::Running ? camera : std::nullopt;
+		}
+
+		std::optional<int64_t> ReleaseCamera()
+		{
+			camera.reset();
+			return std::exchange(previousCamera, std::nullopt);
 		}
 
 		void Start()

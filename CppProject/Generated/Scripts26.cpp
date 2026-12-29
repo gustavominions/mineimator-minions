@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -951,6 +952,17 @@ namespace CppProject
 		sVar(project_ik_part_array) = null_;
 		VarType prevenv = sVar(timeline_environment);
 		sVar(timeline_camera) = null_;
+		if (sStr(window_state) == /*"export_movie"*/ STR(101))
+		{
+			if (auto forced = lastExport.ForcedCamera())
+			{
+				obj_timeline* camera = ObjTypeOpt(obj_timeline, IntType(*forced));
+				if (camera && camera->type == e_tl_type_CAMERA)
+					sVar(timeline_camera) = camera->id;
+				else
+					lastExport.Fail("export camera no longer exists");
+			}
+		}
 		sVar(timeline_environment) = null_;
 		for (IntType i = IntType(0); i < ds_list_size(sInt(project_timeline_list)); i++)
 		{

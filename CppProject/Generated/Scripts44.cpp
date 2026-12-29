@@ -100,6 +100,13 @@ namespace CppProject
 		global::render_background = true;
 		global::render_hidden = false;
 		sVar(timeline_marker) = sVar(exportmovie_marker_previous);
+		if (auto previous = lastExport.ReleaseCamera())
+		{
+			app_update_animate(self, true);
+			obj_timeline* camera = ObjTypeOpt(obj_timeline, IntType(*previous));
+			sVar(timeline_camera) = camera && camera->type == e_tl_type_CAMERA ? camera->id : null_;
+			view_changed();
+		}
 		VarType fn;
 		if (sVar(exportmovie_format) == /*"png"*/ STR(112))
 			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);
@@ -158,6 +165,12 @@ namespace CppProject
 	
 	BoolType export_update(ScopeAny self)
 	{
+		if (sStr(window_state) == /*"export_movie"*/ STR(101) && lastExport.phase == ExportPhase::Failed)
+		{
+			export_done_movie(self);
+			error(/*"error/export_movie"*/ STR(119));
+			return false;
+		}
 		if (keyboard_check(vk_escape) && sInt(export_escape_time) == IntType(0))
 			sInt(export_escape_time) = current_time();
 		if (sInt(export_escape_time) > IntType(0) && current_time() - sInt(export_escape_time) > IntType(1000))
@@ -214,6 +227,12 @@ namespace CppProject
 			}
 			
 			sVar(export_surface) = render_done();
+			if (sStr(window_state) == /*"export_movie"*/ STR(101) && lastExport.phase == ExportPhase::Failed)
+			{
+				export_done_movie(self);
+				error(/*"error/export_movie"*/ STR(119));
+				return false;
+			}
 			sReal(export_sample)++;
 			if (global::renderer_current == e_renderer_REALISTIC)
 			{
@@ -306,6 +325,12 @@ namespace CppProject
 					return false;
 				}
 				app_update_animate(self);
+				if (lastExport.phase == ExportPhase::Failed)
+				{
+					export_done_movie(self);
+					error(/*"error/export_movie"*/ STR(119));
+					return false;
+				}
 			}
 			else
 				if (sStr(window_state) == /*"export_image"*/ STR(108))

@@ -120,6 +120,8 @@ namespace CppProject
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
 			status["success"] = lastExport.phase == ExportPhase::Succeeded;
+			if (!lastExport.cameraSaveId.empty())
+				status["camera_save_id"] = QString::fromStdString(lastExport.cameraSaveId);
 			if (!lastExport.error.empty())
 			{
 				status["error"] = QString::fromStdString(lastExport.error);
@@ -1170,7 +1172,7 @@ namespace CppProject
 			p["end_frame"] = MakeProp("number", "Optional end frame (default timeline_length)");
 			p["watermark"] = MakeProp("boolean", "Include watermark (default false)");
 			p["include_audio"] = MakeProp("boolean", "Include audio tracks (default false)");
-			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to render from");
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to keep active for the entire export");
 			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_export_status with the returned job_id.", p, {"output_path"}));
 		}
 		{
@@ -2534,12 +2536,12 @@ namespace CppProject
 			else renderer = e_renderer_REALISTIC;
 		}
 
-		if (args.contains("camera_save_id") && args["camera_save_id"].isString())
+		obj_timeline* exportCamera = nullptr;
+		if (args.contains("camera_save_id"))
 		{
-			obj_timeline* cam = FindCameraByArg(args);
-			if (!cam)
+			exportCamera = FindCameraByArg(args);
+			if (!exportCamera)
 				return MakeTextResult("Camera timeline not found.", true);
-			global::_app->timeline_camera = cam->id;
 		}
 
 		RealType startFrame = args.contains("start_frame") ? args["start_frame"].toDouble() : 0.0;
@@ -2642,6 +2644,9 @@ namespace CppProject
 		global::_app->exportmovie_start = get_timer();
 		global::_app->exportmovie_frame_last_time = global::_app->exportmovie_start;
 		global::_app->exportmovie_frame = 0;
+		if (exportCamera)
+			lastExport.PinCamera(exportCamera->id, global::_app->timeline_camera.ToInt(),
+				exportCamera->save_id.ToStr().ToStdString());
 		export_start(ScopeAny(global::_app->id), StringType("export_movie"));
 		global::_app->timeline_marker = startFrame;
 		action_tl_play_start(ScopeAny(global::_app->id));
@@ -2650,6 +2655,8 @@ namespace CppProject
 		QJsonObject out;
 		out["started"] = true;
 		out["job_id"] = QString::number(qulonglong(lastExport.id));
+		if (exportCamera)
+			out["camera_save_id"] = exportCamera->save_id.ToStr().QStr();
 		out["output_path"] = outPath;
 		out["width"] = qint64(width);
 		out["height"] = qint64(height);

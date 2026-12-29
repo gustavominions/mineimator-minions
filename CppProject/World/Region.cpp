@@ -588,9 +588,17 @@ namespace CppProject
 		}
 		
 		// Find section
-		uint16_t sectionIndex = ((pos.y >> 4) - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ + (pos.z >> 4) * REGION_SIZE_CHUNKS + (pos.x >> 4);
+		const uint16_t slot = (pos.z >> 4) * REGION_SIZE_CHUNKS + (pos.x >> 4);
+		uint16_t sectionIndex = ((pos.y >> 4) - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ + slot;
 		Section* section = loadedSections[sectionIndex];
-		if (!section || section->chunk->error)
+		if (!section)
+		{
+			const Chunk* chunk = chunks[slot];
+			if (chunk && chunk->previewReady && !chunk->error)
+				return { false, false, false, 0 };
+			return { true, true, false, 0 };
+		}
+		if (section->chunk->error)
 			return { true, true, false, 0 }; // Solid
 
 		// Find style in section

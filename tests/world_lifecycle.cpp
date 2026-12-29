@@ -169,6 +169,30 @@ namespace CppProject
 							airFirst.IsBlock() || airSecond.IsBlock() || airFirst.GetLight() != 3 || airSecond.GetLight() != 4)
 							{ fail("uniform material preview lookup lost local or neighboring light"); return; }
 						std::fprintf(stderr, "uniform stone and neighboring air light verified\n");
+						const PreviewState omittedTop = stone->GetPreviewState({0, 16, 0}, Region::FIRST);
+						const PreviewState omittedBottom = stone->GetPreviewState({0, -1, 0}, Region::FIRST);
+						const PreviewState omittedNeighbor = region->GetPreviewState({16, 80, 0}, Region::FIRST);
+						const PreviewState missingChunk = region->GetPreviewState({6 * SECTION_SIZE, 80, 0}, Region::FIRST);
+						const PreviewState missingEdge = region->GetPreviewState({REGION_SIZE - 1, 80, 0}, Region::FIRST);
+						const PreviewState above = region->GetPreviewState({0, CHUNK_HEIGHT_MAX, 0}, Region::FIRST);
+						const PreviewState below = region->GetPreviewState({0, CHUNK_HEIGHT_MIN - 1, 0}, Region::FIRST);
+						const PreviewState darkAir(false, false, false, 0), solid(true, true, false, 0), litAir(false, false, false, 15);
+						if (omittedTop.value != darkAir.value || omittedBottom.value != darkAir.value ||
+							omittedNeighbor.value != darkAir.value || missingChunk.value != solid.value ||
+							missingEdge.value != solid.value || above.value != litAir.value || below.value != solid.value)
+							{ fail("omitted section or missing chunk preview semantics changed"); return; }
+						for (IntType slot = 0; slot < 6; ++slot)
+						{
+							const Chunk* chunk = region->chunks[slot];
+							if (!chunk || chunk->error)
+								{ fail("expected fixture chunk missing"); return; }
+							IntType sections = 0;
+							for (Section* section : chunk->sections)
+								sections += (section != nullptr);
+							if (sections != 1)
+								{ fail("omitted sections still allocated"); return; }
+						}
+						std::fprintf(stderr, "omitted sections remain dark air without allocation\n");
 						const IntType base = (64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ;
 						for (IntType slot : {2, 4})
 						{

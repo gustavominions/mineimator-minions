@@ -249,10 +249,7 @@ namespace CppProject
 				}
 			}
 			else
-				// Add sections where needed for preview mesh generation
-				for (IntType i = 0; i < CHUNK_SECTIONS; i++)
-					if (!sections[i])
-						sections[i] = new Section(this, i + CHUNK_SECTION_MIN, box);
+				previewReady = true;
 		}
 		catch (const QString& ex)
 		{

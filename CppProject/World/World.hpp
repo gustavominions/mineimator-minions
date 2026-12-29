@@ -549,7 +549,7 @@ namespace CppProject
 		Section* sections[CHUNK_SECTIONS];
 		Heap<uint16_t> legacyBiomes;
 		BoolType leftEdge, rightEdge, backEdge, frontEdge;
-		BoolType error = false;
+		BoolType error = false, previewReady = false;
 		IntType dataVersion = 0;
 		NbtCompound* exportData = nullptr;
 		QVector<BlockEntity> blockEntities;

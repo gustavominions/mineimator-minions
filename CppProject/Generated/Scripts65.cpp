@@ -7,15 +7,41 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/Buffer.hpp"
+#include <QDebug>
+#include <cstring>
 
 namespace CppProject
 {
+	static bool project_save_scalar_direct(const VarType& value)
+	{
+		return !value.IsContainer() && !value.IsRealRef() && !value.IsVariantRef();
+	}
+
+	static bool project_save_scalar_changed(const VarType& arr, const ArrType* fields, const ArrType& defarr, IntType v)
+	{
+		const VarType* value = fields ? &fields->ValueRef(v) : nullptr;
+		if (value && project_save_scalar_direct(*value))
+			return *value != defarr.ValueRef(v);
+		return arr.Value(v) != defarr.ValueRef(v);
+	}
+
+	template<bool DirectScalar = false>
 	static void project_save_values_impl(StringType name, const VarType& arr, const ArrType& defarr)
 	{
+		const ArrType* fields = nullptr;
+		if constexpr (DirectScalar)
+			if (arr.IsArray())
+				fields = &arr.Arr();
 		json_save_object_start(name);
 		for (IntType v = IntType(0); v < e_value_amount; v++)
 		{
-			if (arr.Value(v) != defarr.ValueRef(v))
+			bool changed;
+			if constexpr (DirectScalar)
+				changed = project_save_scalar_changed(arr, fields, defarr, v);
+			else
+				changed = arr.Value(v) != defarr.ValueRef(v);
+			if (changed)
 			{
 				if (tl_value_is_bool(v))
 					json_save_var_bool(DsList(global::value_name_list).Value(v), arr.Value(v));
@@ -43,6 +69,155 @@ namespace CppProject
 	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
 	{
 		project_save_values_impl(name, arr, defarr);
+	}
+
+	static void project_save_keyframe_values_scalar(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		project_save_values_impl<true>(name, arr, defarr);
+	}
+
+	namespace
+	{
+		struct SaveScalarOracle
+		{
+			bool enabled = false, syntheticDone = false;
+			qint64 frames = 0, fields = 0, changed = 0, direct = 0, fallback = 0, references = 0, arrays = 0, bytes = 0;
+		};
+		thread_local SaveScalarOracle saveScalarOracle;
+
+		void countSaveScalarField(const VarType& field)
+		{
+			if (field.IsRealRef() || field.IsMatrixRef() || field.IsArrayRef() || field.IsVariantRef())
+				++saveScalarOracle.references;
+			if (field.IsArray())
+			{
+				++saveScalarOracle.arrays;
+				const ArrType& array = field.Arr();
+				for (IntType i = 0; i < array.Size(); ++i)
+					countSaveScalarField(array.ValueRef(i));
+			}
+		}
+
+		void compareScalarSave(StringType name, const VarType& arr, const ArrType& defarr)
+		{
+			if (!arr.IsArray())
+				qFatal("keyframe save oracle expected native keyframe array");
+			for (IntType v = 0; v < e_value_amount; ++v)
+			{
+				const bool oldChanged = arr.Value(v) != defarr.ValueRef(v);
+				const bool scalarChanged = project_save_scalar_changed(arr, &arr.Arr(), defarr, v);
+				if (project_save_scalar_direct(arr.Arr().ValueRef(v)))
+					++saveScalarOracle.direct;
+				else
+					++saveScalarOracle.fallback;
+				if (oldChanged != scalarChanged)
+					qFatal("keyframe save scalar field selection mismatch");
+				++saveScalarOracle.fields;
+				if (oldChanged)
+					++saveScalarOracle.changed;
+				countSaveScalarField(arr.Arr().ValueRef(v));
+				countSaveScalarField(defarr.ValueRef(v));
+			}
+			const IntType originalId = global::buffer_current;
+			Buffer* original = FindBuffer(originalId);
+			if (!original)
+				qFatal("keyframe save oracle original buffer missing");
+			const IntType start = original->pos;
+			const IntType indent = global::json_indent;
+			const BoolType empty = global::json_empty, comma = global::json_add_comma;
+			project_save_keyframe_values(name, arr, defarr);
+			const IntType finish = original->pos;
+			const IntType afterIndent = global::json_indent;
+			const BoolType afterEmpty = global::json_empty, afterComma = global::json_add_comma;
+			const IntType probeId = buffer_create(IntType(8), buffer_grow, IntType(1));
+			global::buffer_current = probeId;
+			global::json_indent = indent;
+			global::json_empty = empty;
+			global::json_add_comma = comma;
+			project_save_keyframe_values_scalar(name, arr, defarr);
+			Buffer* probe = FindBuffer(probeId);
+			if (!probe || finish < start || probe->pos != finish - start ||
+				std::memcmp(original->data.data + start, probe->data.data, size_t(probe->pos)) != 0 ||
+				global::json_indent != afterIndent || global::json_empty != afterEmpty ||
+				global::json_add_comma != afterComma || original->pos != finish)
+				qFatal("keyframe save scalar JSON mismatch");
+			++saveScalarOracle.frames;
+			saveScalarOracle.bytes += probe->pos;
+			global::buffer_current = originalId;
+			global::json_indent = afterIndent;
+			global::json_empty = afterEmpty;
+			global::json_add_comma = afterComma;
+			buffer_delete(probeId);
+		}
+
+		void verifySyntheticSaveScalar(const VarType& arr, const ArrType& defarr)
+		{
+			const SaveScalarOracle previous = saveScalarOracle;
+			saveScalarOracle = SaveScalarOracle{};
+			VarType fixture = arr;
+			ArrType defaults = defarr;
+			RealType position = 17.0, defaultPosition = -0.0;
+			VarType textValue = StringType("scalar text");
+			ArrType nested;
+			nested[0] = StringType("nested");
+			nested[1].Arr()[0].SetVar(VarType::CreateRef(position), false);
+			fixture[e_value_POS_X].SetUndefined();
+			fixture[e_value_POS_X].SetVar(VarType::CreateRef(position), false);
+			defaults[e_value_POS_X].SetUndefined();
+			defaults[e_value_POS_X].SetVar(VarType::CreateRef(defaultPosition), false);
+			fixture[e_value_TEXT].SetUndefined();
+			fixture[e_value_TEXT].SetVar(VarType::CreateRef(textValue), false);
+			fixture[e_value_POS_Y].SetUndefined();
+			fixture[e_value_POS_Y].SetVar(VarType::CreateRef(nested), false);
+			defaults[e_value_POS_Z].Arr()[0].SetVar(VarType::CreateRef(defaultPosition), false);
+			fixture[e_value_POS_Z].Arr()[0] = RealType(-0.0);
+			const IntType originalId = global::buffer_current;
+			const IntType indent = global::json_indent;
+			const BoolType empty = global::json_empty, comma = global::json_add_comma;
+			const IntType syntheticId = buffer_create(IntType(8), buffer_grow, IntType(1));
+			global::buffer_current = syntheticId;
+			compareScalarSave(StringType("synthetic"), fixture, defaults);
+			global::buffer_current = originalId;
+			global::json_indent = indent;
+			global::json_empty = empty;
+			global::json_add_comma = comma;
+			buffer_delete(syntheticId);
+			qInfo() << "keyframe save scalar synthetic exact" << "fields" << saveScalarOracle.fields
+				<< "changed" << saveScalarOracle.changed << "direct" << saveScalarOracle.direct << "fallback" << saveScalarOracle.fallback << "references" << saveScalarOracle.references
+				<< "arrays" << saveScalarOracle.arrays << "bytes" << saveScalarOracle.bytes;
+			saveScalarOracle = previous;
+		}
+	}
+
+	void project_save_keyframe_scalar_oracle_begin()
+	{
+		saveScalarOracle = SaveScalarOracle{};
+		saveScalarOracle.enabled = qgetenv("MINEIMATOR_KEYFRAME_SAVE_SCALAR_ORACLE") == "1";
+	}
+
+	void project_save_keyframe_scalar_oracle_end()
+	{
+		if (saveScalarOracle.enabled)
+			qInfo() << "keyframe save scalar oracle" << "frames" << saveScalarOracle.frames
+				<< "fields" << saveScalarOracle.fields << "changed" << saveScalarOracle.changed << "direct" << saveScalarOracle.direct << "fallback" << saveScalarOracle.fallback
+				<< "references" << saveScalarOracle.references << "arrays" << saveScalarOracle.arrays
+				<< "bytes" << saveScalarOracle.bytes;
+		saveScalarOracle.enabled = false;
+	}
+
+	void project_save_keyframe_values_oracle(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		if (!saveScalarOracle.enabled)
+		{
+			project_save_keyframe_values(name, arr, defarr);
+			return;
+		}
+		if (!saveScalarOracle.syntheticDone)
+		{
+			verifySyntheticSaveScalar(arr, defarr);
+			saveScalarOracle.syntheticDone = true;
+		}
+		compareScalarSave(name, arr, defarr);
 	}
 
 	void project_startup(ScopeAny self)

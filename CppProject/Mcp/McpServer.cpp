@@ -802,13 +802,34 @@ namespace CppProject
 			}
 			socket->setReadBufferSize(McpHttp::MaxHeaderBytes + McpHttp::MaxBodyBytes + 1);
 			Connection connection;
+			if (McpTiming::Enabled()) connection.trace.accepted = McpTiming::Now();
 			connection.timeout = new QTimer(socket);
 			connection.timeout->setSingleShot(true);
 			QObject::connect(connection.timeout, &QTimer::timeout, socket, &QTcpSocket::abort);
 			connection.timeout->start(RequestTimeout);
 			buffers.insert(socket, connection);
 			QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket]() { OnSocketReadyRead(socket); });
+			if (McpTiming::Enabled())
+				QObject::connect(socket, &QTcpSocket::bytesWritten, socket, [this, socket](qint64 bytes) {
+					auto it = buffers.find(socket);
+					if (it != buffers.end())
+					{
+						auto& trace = it->trace;
+						trace.writtenBytes += bytes;
+						trace.lastWritten = McpTiming::Now();
+						if (!trace.firstWritten) trace.firstWritten = trace.lastWritten;
+					}
+				});
 			QObject::connect(socket, &QTcpSocket::disconnected, socket, [this, socket]() {
+				if (McpTiming::Enabled())
+				{
+					auto it = buffers.find(socket);
+					if (it != buffers.end())
+					{
+						it->trace.closed = McpTiming::Now();
+						McpTiming::Emit(it->trace);
+					}
+				}
 				buffers.remove(socket);
 				socket->deleteLater();
 			});
@@ -823,6 +844,7 @@ namespace CppProject
 		if (it == buffers.end() || it->handled)
 			return;
 		Connection& connection = it.value();
+		if (McpTiming::Enabled() && !connection.trace.ready) connection.trace.ready = McpTiming::Now();
 		int status = 413;
 		constexpr size_t maxSize = McpHttp::MaxHeaderBytes + McpHttp::MaxBodyBytes;
 		if (socket->bytesAvailable() <= qint64(maxSize - size_t(connection.buffer.size())))
@@ -837,6 +859,11 @@ namespace CppProject
 			return;
 
 		connection.handled = true;
+		if (McpTiming::Enabled())
+		{
+			connection.trace.parsed = McpTiming::Now();
+			connection.trace.requestBytes = connection.buffer.size();
+		}
 		connection.timeout->stop();
 		if (status != 200)
 		{
@@ -879,8 +906,22 @@ namespace CppProject
 		resp += "Connection: close\r\n\r\n";
 		auto it = buffers.find(socket.data());
 		if (it != buffers.end())
+		{
 			it->timeout->start(RequestTimeout);
-		if (socket->write(resp) < 0 || socket->write(body) < 0)
+			if (McpTiming::Enabled())
+			{
+				it->trace.status = statusCode;
+				it->trace.responseBytes = resp.size() + body.size();
+				it->trace.sendBegin = McpTiming::Now();
+			}
+		}
+		const bool failed = socket->write(resp) < 0 || socket->write(body) < 0;
+		if (McpTiming::Enabled())
+		{
+			it = buffers.find(socket.data());
+			if (it != buffers.end()) it->trace.enqueued = McpTiming::Now();
+		}
+		if (failed)
 			socket->abort();
 		else
 			socket->disconnectFromHost();
@@ -921,8 +962,14 @@ namespace CppProject
 			return;
 		}
 
+		const bool traceEnabled = McpTiming::Enabled();
 		QJsonParseError err;
 		QJsonDocument doc = QJsonDocument::fromJson(body, &err);
+		if (traceEnabled)
+		{
+			auto it = buffers.find(socket.data());
+			if (it != buffers.end()) it->trace.jsonParsed = McpTiming::Now();
+		}
 		if (err.error != QJsonParseError::NoError)
 		{
 			QJsonDocument scalar = QJsonDocument::fromJson(QByteArray("[") + body + "]");
@@ -934,14 +981,48 @@ namespace CppProject
 		}
 
 		QScopedValueRollback<bool> guard(dispatching, true);
+		std::int64_t dispatchNs = 0, serializeNs = 0;
+		if (traceEnabled)
+		{
+			auto it = buffers.find(socket.data());
+			if (it != buffers.end())
+			{
+				auto& trace = it->trace;
+				QJsonArray entries = doc.isArray() ? doc.array() : QJsonArray{doc.object()};
+				trace.rpcCount = entries.size();
+				auto id = [](const QJsonValue& entry) -> std::int64_t {
+					QJsonValue value = entry.toObject()["id"];
+					return value.isDouble() && ValidId(value) && value.toDouble() >= 0 && value.toDouble() <= 9007199254740991.0
+						? qint64(value.toDouble()) : -1;
+				};
+				if (!entries.isEmpty())
+				{
+					trace.firstId = id(entries.first());
+					trace.lastId = id(entries.last());
+				}
+				trace.dispatchBegin = McpTiming::Now();
+			}
+		}
+		auto dispatch = [&](const QJsonObject& request, bool& notification) {
+			const auto start = traceEnabled ? McpTiming::Now() : 0;
+			auto reply = DispatchJsonRpc(request, notification);
+			if (traceEnabled) dispatchNs += McpTiming::Now() - start;
+			return reply;
+		};
+		auto serialize = [&](const QJsonObject& reply) {
+			const auto start = traceEnabled ? McpTiming::Now() : 0;
+			auto encoded = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+			if (traceEnabled) serializeNs += McpTiming::Now() - start;
+			return encoded;
+		};
 		QByteArray response;
 		if (doc.isObject())
 		{
 			bool notification = false;
-			QJsonObject reply = DispatchJsonRpc(doc.object(), notification);
+			QJsonObject reply = dispatch(doc.object(), notification);
 			if (!notification)
 			{
-				response = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+				response = serialize(reply);
 				if (size_t(response.size()) > McpHttp::MaxReplyBytes)
 					response = QJsonDocument(MakeRpcError(reply["id"], -32000, "Response too large")).toJson(QJsonDocument::Compact);
 			}
@@ -964,10 +1045,10 @@ namespace CppProject
 					else if (ValidEnvelope(entry.toObject()) && entry.toObject()["method"].toString() == "initialize" && entry.toObject().contains("id"))
 						reply = MakeRpcError(entry.toObject()["id"], -32600, "Initialize cannot be batched");
 					else
-						reply = DispatchJsonRpc(entry.toObject(), notification);
+						reply = dispatch(entry.toObject(), notification);
 					if (notification)
 						continue;
-					QByteArray encoded = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+					QByteArray encoded = serialize(reply);
 					if (size_t(response.size()) + size_t(encoded.size()) + McpHttp::MaxBodyBytes + McpHttp::MaxHeaderBytes > McpHttp::MaxReplyBytes)
 						encoded = QJsonDocument(MakeRpcError(reply["id"], -32000, "Batch response too large")).toJson(QJsonDocument::Compact);
 					response += response.isEmpty() ? '[' : ',';
@@ -975,6 +1056,16 @@ namespace CppProject
 				}
 				if (!response.isEmpty())
 					response += ']';
+			}
+		}
+		if (traceEnabled)
+		{
+			auto it = buffers.find(socket.data());
+			if (it != buffers.end())
+			{
+				it->trace.dispatchNs = dispatchNs;
+				it->trace.serializeNs = serializeNs;
+				it->trace.dispatchEnd = McpTiming::Now();
 			}
 		}
 		if (response.isEmpty())

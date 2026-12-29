@@ -6,6 +6,7 @@
 #include "Generated/Scripts.hpp"
 #include "GraphicsApiHandler.hpp"
 #include "PrimitiveRenderer.hpp"
+#include "Mcp/McpTimingTrace.hpp"
 #include "TexturePage.hpp"
 #include "VertexBufferRenderer.hpp"
 
@@ -38,6 +39,7 @@ namespace CppProject
 		if (!widgetRender)
 			return;
 
+		McpTiming::Scope trace(McpTiming::Paint);
 		GFX->ResetTextureBindings();
 		
 		RealType scale = QApplication::desktop()->devicePixelRatio();

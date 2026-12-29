@@ -46,14 +46,17 @@ def measure(request, camera, renderer, frames, width, height, samples, batch):
     assert len(results) == len(frames)
     assert len(client) == (1 if batch else len(frames))
     server = stages["total"]
-    http = {k: sum(x[k] for x in client) for k in client[0]}
-    return {"wall_ms": wall, "preview_ms": server, "outside_preview_ms": wall - server,
+    http = {k: sum(x[k] for x in client) for k in ("headers_ms", "body_ms", "json_ms", "response_bytes")}
+    report = {"wall_ms": wall, "preview_ms": server, "outside_preview_ms": wall - server,
             "headers_ms": http["headers_ms"], "outside_preview_headers_ms": http["headers_ms"] - server,
             "body_ms": http["body_ms"], "json_ms": http["json_ms"],
             "response_bytes": http["response_bytes"], "http_requests": len(client),
             "render_ms": stages["render"], "restore_ms": stages["restore"],
             "shadows_ms": shadows, "server_stages_ms": stages, "point_shadow_passes": shadow_passes,
             "png_sha256": hashes, "sky_rgba": sky}
+    if "start_ns" in client[0]:
+        report["http_trace"] = client
+    return report
 
 
 def main():
@@ -65,6 +68,7 @@ def main():
     parser.add_argument("--groups", type=int, default=5)
     parser.add_argument("--lights", type=int, choices=(0, 1, 4), default=0)
     parser.add_argument("--expect-sky", action="store_true", help="use daytime sky and assert opaque sky corner")
+    parser.add_argument("--trace-timing", action="store_true", help="record monotonic request timestamps for MCP_TIMING logs")
     parser.add_argument("--renderers", nargs="+", choices=("quick", "standard", "realistic"),
                         default=("quick", "standard", "realistic"))
     parser.add_argument("--width", type=int, default=320)
@@ -81,7 +85,8 @@ def main():
 
     url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    rid = 0
+    rid = (time.monotonic_ns() % (1 << 40)) if opts.trace_timing else 0
+    calibration = []
 
     def request(calls, batch=False, client_timing=None):
         nonlocal rid
@@ -95,17 +100,23 @@ def main():
             req = urllib.request.Request(url, json.dumps(body).encode(), headers={
                 "Content-Type": "application/json", "Accept": "application/json",
             })
-            start = time.perf_counter()
+            start_ns = time.monotonic_ns()
             with opener.open(req, timeout=180) as response:
-                headers = time.perf_counter()
+                headers_ns = time.monotonic_ns()
                 data = response.read()
-                body_done = time.perf_counter()
+                body_done_ns = time.monotonic_ns()
             reply = json.loads(data)
+            json_done_ns = time.monotonic_ns()
             if client_timing is not None:
-                client_timing.append({"headers_ms": (headers - start) * 1000,
-                    "body_ms": (body_done - headers) * 1000,
-                    "json_ms": (time.perf_counter() - body_done) * 1000,
+                client_timing.append({"headers_ms": (headers_ns - start_ns) / 1e6,
+                    "body_ms": (body_done_ns - headers_ns) / 1e6,
+                    "json_ms": (json_done_ns - body_done_ns) / 1e6,
                     "response_bytes": len(data)})
+                if opts.trace_timing:
+                    entries = body if isinstance(body, list) else [body]
+                    client_timing[-1].update(first_id=entries[0]["id"], last_id=entries[-1]["id"],
+                        rpc_count=len(entries), start_ns=start_ns, headers_ns=headers_ns,
+                        body_done_ns=body_done_ns, json_done_ns=json_done_ns)
             return reply
 
         replies = send(payload) if batch else [send(entry) for entry in payload]
@@ -126,7 +137,23 @@ def main():
     def capture():
         return digest(request([("capture_viewport", {})])[0]["content"][0])
 
+    def calibrate():
+        nonlocal rid
+        for _ in range(5):
+            rid += 1
+            req = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": rid, "method": "ping"}).encode(),
+                headers={"Content-Type": "application/json", "Accept": "application/json"})
+            start_ns = time.monotonic_ns()
+            with opener.open(req, timeout=180) as response:
+                headers_ns = time.monotonic_ns()
+                reply = json.load(response)
+            assert reply["id"] == rid and "error" not in reply, reply
+            calibration.append({"first_id": rid, "last_id": rid, "rpc_count": 1,
+                "start_ns": start_ns, "headers_ns": headers_ns})
+
     assert call("get_app_state")["assets_ready"]
+    if opts.trace_timing:
+        calibrate()
     with tempfile.TemporaryDirectory(prefix="minions-render-batch-") as tmp:
         call("project_action", action="new", name="render-batch", folder=tmp)
         camera = call("create_object", type="camera", name="bench camera")["save_id"]
@@ -209,8 +236,11 @@ def main():
                     for mode, samples in runs.items()},
                 "runs": runs,
             })
+    if opts.trace_timing:
+        calibrate()
     print(json.dumps({
         "timing": "four previews per group, sequential versus one JSON-RPC batch",
+        "clock_calibration": calibration,
         "viewport_hashes": "informational only; whole UI may change between captures",
         "outside_preview_headers_ms": "request-to-headers minus preview timers; includes scheduling, response encoding and transport, not pure queue time",
         "system": platform.platform(), "revision": opts.revision, "graphics": opts.graphics,

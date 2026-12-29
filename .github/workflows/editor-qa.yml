@@ -153,6 +153,7 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export MINEIMATOR_MCP_TIMING_TRACE=1
           unset MINEIMATOR_MCP_TOKEN
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
@@ -256,14 +257,11 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
-              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
-              --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
-              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
               --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
-              --groups 7 --objects 32 --lights 4 --renderers standard realistic
+              --groups 3 --objects 32 --lights 4 --renderers standard realistic --trace-timing > "$smoke/batch-timing.json"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timing_trace_report.py" "$smoke/editor.log" "$smoke/batch-timing.json" > "$smoke/timing-report.json"
+            cat "$smoke/timing-report.json"
           fi
           if [ "$RENDER_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
@@ -287,6 +285,16 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.render_bench }}
+        with:
+          name: mcp-transport-timing
+          path: |
+            ${{ runner.temp }}/editor-smoke/batch-timing.json
+            ${{ runner.temp }}/editor-smoke/timing-report.json
+            ${{ runner.temp }}/editor-smoke/editor.log
+          if-no-files-found: warn
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

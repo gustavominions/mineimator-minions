@@ -1,5 +1,6 @@
 #include "AppHandler.hpp"
 #include "Mcp/McpServer.hpp"
+#include "Mcp/McpTimingTrace.hpp"
 #include "Mcp/McpOptions.hpp"
 #include "AppWindow.hpp"
 
@@ -706,6 +707,7 @@ namespace CppProject
 
 	void AppHandler::timerEvent(QTimerEvent* event)
 	{
+		McpTiming::Scope trace(McpTiming::Timer);
 		stepTimer.stop();
 
 	#if OS_WINDOWS
@@ -795,8 +797,14 @@ namespace CppProject
 				
 				if (drawFrame)
 				{
-					app_event_step(global::_app->id);
-					app_event_draw(global::_app->id);
+					{
+						McpTiming::Scope traceStep(McpTiming::Step);
+						app_event_step(global::_app->id);
+					}
+					{
+						McpTiming::Scope traceDraw(McpTiming::Draw);
+						app_event_draw(global::_app->id);
+					}
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
 					if (win == mainWindow)
 						RunWorldLifecycleTest();
@@ -882,8 +890,11 @@ namespace CppProject
 				if (win->mouseUnlock)
 					win->mouseLocked = win->mouseUnlock = false;
 
-				win->Present();
-				win->UpdateSize();
+				{
+					McpTiming::Scope tracePresent(McpTiming::Present);
+					win->Present();
+					win->UpdateSize();
+				}
 			}
 		}
 

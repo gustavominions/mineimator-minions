@@ -2,6 +2,7 @@
 
 #include "Common.hpp"
 #include "McpHttp.hpp"
+#include "McpTimingTrace.hpp"
 
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -93,6 +94,7 @@ namespace CppProject
 			McpHttp::Request request;
 			QTimer* timeout = nullptr;
 			bool handled = false;
+			McpTiming::Connection trace;
 		};
 		QHash<QTcpSocket*, Connection> buffers;
 		bool dispatching = false;

@@ -3716,10 +3716,12 @@ namespace CppProject
 			QString path = args["path"].toString();
 			if (path.isEmpty() || !QFileInfo::exists(path))
 				return MakeTextResult("Project file does not exist: " + path, true);
-			BoolType ok = project_load(ScopeAny(global::_app->id), StringType(path));
+			BoolType ok = project_load(ScopeAny(global::_app->id), StringType(path), true);
 			QJsonObject out;
 			out["loaded"] = bool(ok);
 			out["path"] = path;
+			if (!ok)
+				out["error"] = "Project could not be loaded or its format is unsupported.";
 			return MakeJsonResult(out, !ok);
 		}
 		if (act == "list_presets")

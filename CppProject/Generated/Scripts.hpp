@@ -10442,7 +10442,7 @@ namespace CppProject
 	BoolType project_backup(ScopeAny self);
 	RealType project_create(ScopeAny self);
 	BoolType project_file_save_atomic(StringType, StringType);
-	BoolType project_load(ScopeAny self, VarType fn = /*""*/ STR(0));
+	BoolType project_load(ScopeAny self, VarType fn = /*""*/ STR(0), BoolType quiet = false);
 	RealType project_load_environment(ScopeAny self, VarType map);
 	void project_load_find_save_ids(ScopeAny self, BoolType isproject = false);
 	void project_load_legacy_beta(ScopeAny self, BoolType loadbackground);
@@ -10471,7 +10471,7 @@ namespace CppProject
 	RealType project_load_render(ScopeAny self, VarType map);
 	RealType project_load_resource(VarType map);
 	void project_load_set_part_root(ScopeAny self, VarType part_root);
-	IntType project_load_start(VarType fn, BoolType allowlayers = false);
+	IntType project_load_start(VarType fn, BoolType allowlayers = false, BoolType quiet = false);
 	RealType project_load_template(VarType map);
 	RealType project_load_template_update_model(Scope<obj_template> self);
 	RealType project_load_timeline(VarType map);

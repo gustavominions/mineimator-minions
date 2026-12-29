@@ -16,6 +16,8 @@ on:
       - 'CppProject/Generated/Scripts97.cpp'
       - 'CppProject/Mcp/McpServer.cpp'
       - 'CppProject/World/World.cpp'
+      - 'CppProject/World/World.hpp'
+      - 'tests/world_lifecycle.cpp'
       - 'tests/mcp_transport_backpressure.py'
       - 'CppProject/Asset/LegacyVertexInputs.hpp'
       - 'CppProject/Asset/Shader.cpp'

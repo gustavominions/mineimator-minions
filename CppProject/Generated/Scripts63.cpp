@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/MaterialGraphEditor.hpp"
 
 namespace CppProject
 {
@@ -896,6 +897,7 @@ namespace CppProject
 	
 	void project_reset(ScopeAny self)
 	{
+		MaterialGraph::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

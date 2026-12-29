@@ -70,16 +70,21 @@ with tempfile.TemporaryDirectory(prefix="minions-grade-neutral-") as tmp:
                  values={"CAM_FX_CONTRAST": 0.2, "CAM_FX_BRIGHTNESS": 0.05,
                          "CAM_FX_SATURATION": 0.6, "CAM_FX_VIBRANCE": 0.15})
             assert call("project_action", action="save")["saved"]
-        for renderer in ("standard", "realistic"):
-            for transparent in (False, True):
-                hashes = [render(camera, renderer, transparent) for _ in range(3)]
-                assert hashes[0] == hashes[1] == hashes[2], (active, renderer, transparent, hashes)
-                report = {"camera_correction": active, "renderer": renderer,
-                          "transparent": transparent, "png_sha256": hashes[0]}
-                reports.append(report)
-                print("NEUTRAL_SHA " + json.dumps(report, sort_keys=True), flush=True)
-assert len(reports) == 8
-assert all(reports[i]["png_sha256"] != reports[i + 4]["png_sha256"] for i in range(4)), reports
+        for warmth in (0, 0.8):
+            grade = call("set_color_grading", warmth=warmth)
+            assert grade["warmth"] == warmth
+            assert grade.get("lift", 0) == 0 and grade.get("grade_gamma", 1) == 1 and grade.get("gain", 1) == 1
+            for renderer in ("standard", "realistic"):
+                for transparent in (False, True):
+                    hashes = [render(camera, renderer, transparent) for _ in range(2)]
+                    assert hashes[0] == hashes[1], (active, warmth, renderer, transparent, hashes)
+                    report = {"camera_correction": active, "warmth": warmth, "renderer": renderer,
+                              "transparent": transparent, "png_sha256": hashes[0]}
+                    reports.append(report)
+                    print("NEUTRAL_SHA " + json.dumps(report, sort_keys=True), flush=True)
+assert len(reports) == 16
+assert all(reports[i]["png_sha256"] != reports[i + 8]["png_sha256"] for i in range(8)), reports
+assert all(reports[i]["png_sha256"] != reports[i + 4]["png_sha256"] for i in (0, 1, 2, 3, 8, 9, 10, 11)), reports
 print("NEUTRAL_RESULT " + json.dumps({"revision": opts.revision, "graphics": opts.graphics,
                                                "results": reports}, sort_keys=True), flush=True)
-print("eight neutral project and camera-correction PNG cases repeated exactly")
+print("sixteen neutral/warm-only and camera-correction PNG cases repeated exactly")

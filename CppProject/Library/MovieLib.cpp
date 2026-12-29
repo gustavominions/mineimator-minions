@@ -4,6 +4,7 @@
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
 #include <limits>
+#include <memory>
 
 extern "C"
 {
@@ -25,26 +26,9 @@ extern "C"
 
 namespace CppProject
 {
-	// Media file output
-	AVFormatContext* outContext;
-
-	// Video
 	IntType videoWidth, videoHeight, videoBitRate, videoFrameRate;
-	AVStream* videoStream;
-	AVCodecContext* videoCodecContext;
-	IntType videoFrameNum;
-	SwsContext* videoSwsContext;
-	uchar* videoFrameData = nullptr;
-
-	// Audio
 	BoolType audioEnabled;
-	AVStream* audioStream;
-	AVCodec* audioCodec;
-	AVCodecContext* audioCodecContext;
-	AVRational audioTimeBase;
-	IntType audioFrameNum;
 
-	// Movie sound
 	struct MovieSound
 	{
 		Sound* sound;
@@ -55,7 +39,95 @@ namespace CppProject
 		RealType firstFrame = 0;
 		RealType videoDuration = 0;
 	};
-	QVector<MovieSound*> movieSounds;
+
+	struct MovieSession
+	{
+		MovieSession() = default;
+		MovieSession(const MovieSession&) = delete;
+		MovieSession& operator=(const MovieSession&) = delete;
+
+		~MovieSession()
+		{
+			Close();
+		}
+
+		int Close()
+		{
+			av_packet_free(&packet);
+			av_frame_free(&videoFrame);
+			av_frame_free(&audioFrame);
+			sws_freeContext(videoSwsContext);
+			videoSwsContext = nullptr;
+			avcodec_free_context(&videoCodecContext);
+			avcodec_free_context(&audioCodecContext);
+
+			int result = 0;
+			if (outContext)
+			{
+				if (outContext->pb)
+					result = avio_closep(&outContext->pb);
+
+				avformat_free_context(outContext);
+				outContext = nullptr;
+			}
+
+			videoStream = audioStream = nullptr;
+			videoFrameData.reset();
+			movieSounds.clear();
+			return result;
+		}
+
+		AVFormatContext* outContext = nullptr;
+		AVStream* videoStream = nullptr;
+		AVStream* audioStream = nullptr;
+		AVCodecContext* videoCodecContext = nullptr;
+		AVCodecContext* audioCodecContext = nullptr;
+		SwsContext* videoSwsContext = nullptr;
+		AVFrame* videoFrame = nullptr;
+		AVFrame* audioFrame = nullptr;
+		AVPacket* packet = nullptr;
+		std::unique_ptr<uchar[]> videoFrameData;
+		QVector<MovieSound> movieSounds;
+		IntType videoFrameNum = 0, audioFrameNum = 0;
+		AVRational audioTimeBase = { 0, 1 };
+	};
+
+	static std::unique_ptr<MovieSession> movie;
+
+	static AVFrame* PrepareVideoFrame(MovieSession& session)
+	{
+		AVFrame* frame = session.videoFrame;
+		if (!av_frame_is_writable(frame))
+		{
+			av_frame_unref(frame);
+			frame->format = session.videoCodecContext->pix_fmt;
+			frame->width = session.videoCodecContext->width;
+			frame->height = session.videoCodecContext->height;
+
+			if (av_frame_get_buffer(frame, 0) < 0)
+				throw "av_frame_get_buffer failed";
+		}
+
+		return frame;
+	}
+
+	static AVFrame* PrepareAudioFrame(MovieSession& session)
+	{
+		AVFrame* frame = session.audioFrame;
+		if (!av_frame_is_writable(frame))
+		{
+			av_frame_unref(frame);
+			frame->nb_samples = session.audioCodecContext->frame_size;
+			frame->format = STREAM_AUDIO_SAMPLE_FORMAT_MOVIE;
+			av_channel_layout_default(&frame->ch_layout, STREAM_AUDIO_CHANNELS);
+			frame->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
+
+			if (av_frame_get_buffer(frame, 0) < 0)
+				throw "av_frame_get_buffer failed";
+		}
+
+		return frame;
+	}
 
 	RealType lib_movie_init()
 	{
@@ -71,6 +143,18 @@ namespace CppProject
 
 	RealType lib_movie_set(RealType width, RealType height, RealType bitRate, RealType frameRate, RealType audio)
 	{
+		if (movie)
+			return -1;
+
+		if (!(width >= 1 && width <= std::numeric_limits<int>::max() &&
+			height >= 1 && height <= std::numeric_limits<int>::max() &&
+			frameRate >= 1 && frameRate <= std::numeric_limits<int>::max() &&
+			bitRate >= 0 && bitRate < std::numeric_limits<IntType>::max() / 5.0))
+		{
+			videoWidth = videoHeight = videoBitRate = videoFrameRate = 0;
+			return -1;
+		}
+
 		videoWidth = width;
 		videoHeight = height;
 		videoBitRate = bitRate;
@@ -82,11 +166,15 @@ namespace CppProject
 
 	RealType lib_movie_start(StringType outFile, StringType outFormat)
 	{
-		std::string outFileStd = outFile.ToStdString();
-		std::string outFormatStd = outFormat.ToStdString();
-		
+		if (movie)
+			return -1;
+
 		try
 		{
+			auto session = std::make_unique<MovieSession>();
+			std::string outFileStd = outFile.ToStdString();
+			std::string outFormatStd = outFormat.ToStdString();
+
 			if (videoWidth <= 0 || videoHeight <= 0 || videoFrameRate <= 0 ||
 				videoWidth > std::numeric_limits<int>::max() / 4 ||
 				videoHeight > std::numeric_limits<int>::max() ||
@@ -100,107 +188,134 @@ namespace CppProject
 				throw "av_guess_format failed";
 
 			// Allocate the output media context
-			avformat_alloc_output_context2(&outContext, outFmt, 0, 0);
-			if (!outContext)
+			if (avformat_alloc_output_context2(&session->outContext, outFmt, 0, 0) < 0 || !session->outContext)
 				throw "avformat_alloc_output_context2 failed";
 
 			// Find video encoder
-			const AVCodec* videoCodec = avcodec_find_encoder(outContext->oformat->video_codec);
+			const AVCodec* videoCodec = avcodec_find_encoder(session->outContext->oformat->video_codec);
 			if (!videoCodec)
 				throw "avcodec_find_encoder failed";
 
 			DEBUG("Encoder: " + QString(videoCodec->long_name));
 
 			// Start video stream
-			videoStream = avformat_new_stream(outContext, videoCodec);
-			if (!videoStream)
+			session->videoStream = avformat_new_stream(session->outContext, videoCodec);
+			if (!session->videoStream)
 				throw "avformat_new_stream failed";
 
-			videoStream->id = 0;
-			videoStream->codecpar->width = videoWidth;
-			videoStream->codecpar->height = videoHeight;
-			videoStream->codecpar->codec_id = videoCodec->id;
-			videoStream->codecpar->codec_type = videoCodec->type;
-			videoStream->avg_frame_rate = { (int)videoFrameRate, 1 };
+			session->videoStream->id = 0;
+			session->videoStream->codecpar->width = videoWidth;
+			session->videoStream->codecpar->height = videoHeight;
+			session->videoStream->codecpar->codec_id = videoCodec->id;
+			session->videoStream->codecpar->codec_type = videoCodec->type;
+			session->videoStream->avg_frame_rate = { (int)videoFrameRate, 1 };
 			
 			// Setup context
-			videoCodecContext = avcodec_alloc_context3(videoCodec);
-			videoCodecContext->bit_rate = videoBitRate * 5;
-			videoCodecContext->width = videoWidth;
-			videoCodecContext->height = videoHeight;
-			videoCodecContext->time_base = { 1, (int)videoFrameRate };
-			videoCodecContext->framerate = { (int)videoFrameRate, 1 };
-			videoCodecContext->pix_fmt = STREAM_VIDEO_PIXEL_FORMAT;
-			videoCodecContext->gop_size = 12;
-			if (outContext->oformat->flags & AVFMT_GLOBALHEADER)
-				videoCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+			session->videoCodecContext = avcodec_alloc_context3(videoCodec);
+			if (!session->videoCodecContext)
+				throw "avcodec_alloc_context3 failed";
+
+			session->videoCodecContext->bit_rate = videoBitRate * 5;
+			session->videoCodecContext->width = videoWidth;
+			session->videoCodecContext->height = videoHeight;
+			session->videoCodecContext->time_base = { 1, (int)videoFrameRate };
+			session->videoCodecContext->framerate = { (int)videoFrameRate, 1 };
+			session->videoCodecContext->pix_fmt = STREAM_VIDEO_PIXEL_FORMAT;
+			session->videoCodecContext->gop_size = 12;
+			if (session->outContext->oformat->flags & AVFMT_GLOBALHEADER)
+				session->videoCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
 			// Open the codec
-			AVDictionary* opt = NULL;
-			av_dict_set(&opt, "tune", "zerolatency", 0);
-			if (avcodec_open2(videoCodecContext, videoCodec, &opt) < 0)
-				throw "avcodec_open2 failed";
+			AVDictionary* opt = nullptr;
+			int result = av_dict_set(&opt, "tune", "zerolatency", 0);
+			if (result >= 0)
+				result = avcodec_open2(session->videoCodecContext, videoCodec, &opt);
 
-			videoFrameNum = 0;
-			avcodec_parameters_from_context(videoStream->codecpar, videoCodecContext);
+			av_dict_free(&opt);
+			if (result < 0)
+				throw "video codec setup failed";
+
+			if (avcodec_parameters_from_context(session->videoStream->codecpar, session->videoCodecContext) < 0)
+				throw "avcodec_parameters_from_context failed";
 
 			// Scaling context
-			videoSwsContext = sws_getContext(videoWidth, videoHeight, INPUT_PIXEL_FORMAT,
+			session->videoSwsContext = sws_getContext(videoWidth, videoHeight, INPUT_PIXEL_FORMAT,
 											 videoWidth, videoHeight, STREAM_VIDEO_PIXEL_FORMAT,
 											 SWS_BILINEAR, nullptr, nullptr, nullptr);
-			if (!videoSwsContext)
+			if (!session->videoSwsContext)
 				throw "sws_getContext failed";
 
-			deleteArrayAndReset(videoFrameData);
-			videoFrameData = new uchar[videoWidth * videoHeight * 4];
+			session->videoFrameData.reset(new uchar[videoWidth * videoHeight * 4]);
 
 			if (audioEnabled)
 			{
 				// Find audio encoder
-				const AVCodec* audioCodec = avcodec_find_encoder(outContext->oformat->audio_codec);
+				const AVCodec* audioCodec = avcodec_find_encoder(session->outContext->oformat->audio_codec);
 				if (!audioCodec)
 					throw "avcodec_find_encoder failed";
 
 				// Start audio stream
-				audioStream = avformat_new_stream(outContext, audioCodec);
-				if (!audioStream)
+				session->audioStream = avformat_new_stream(session->outContext, audioCodec);
+				if (!session->audioStream)
 					throw "avformat_new_stream failed";
 				
-				audioStream->id = 1;
-				audioStream->codecpar->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
-				audioStream->codecpar->frame_size = STREAM_AUDIO_FRAME_SIZE;
-				audioStream->codecpar->codec_id = audioCodec->id;
-				audioStream->codecpar->codec_type = audioCodec->type;
+				session->audioStream->id = 1;
+				session->audioStream->codecpar->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
+				session->audioStream->codecpar->frame_size = STREAM_AUDIO_FRAME_SIZE;
+				session->audioStream->codecpar->codec_id = audioCodec->id;
+				session->audioStream->codecpar->codec_type = audioCodec->type;
 
 				// Setup context
-				audioCodecContext = avcodec_alloc_context3(audioCodec);
-				audioCodecContext->sample_fmt = STREAM_AUDIO_SAMPLE_FORMAT_MOVIE;
-				audioCodecContext->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
-				audioCodecContext->bit_rate = STREAM_AUDIO_BIT_RATE;
+				session->audioCodecContext = avcodec_alloc_context3(audioCodec);
+				if (!session->audioCodecContext)
+					throw "avcodec_alloc_context3 failed";
+
+				session->audioCodecContext->sample_fmt = STREAM_AUDIO_SAMPLE_FORMAT_MOVIE;
+				session->audioCodecContext->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
+				session->audioCodecContext->bit_rate = STREAM_AUDIO_BIT_RATE;
 				
-				av_channel_layout_default(&audioCodecContext->ch_layout, STREAM_AUDIO_CHANNELS);
+				av_channel_layout_default(&session->audioCodecContext->ch_layout, STREAM_AUDIO_CHANNELS);
 				
-				if (outContext->oformat->flags & AVFMT_GLOBALHEADER)
-					audioCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+				if (session->outContext->oformat->flags & AVFMT_GLOBALHEADER)
+					session->audioCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
 				// Open the codec
-				if (avcodec_open2(audioCodecContext, audioCodec, nullptr) < 0)
+				if (avcodec_open2(session->audioCodecContext, audioCodec, nullptr) < 0)
 					throw "avcodec_open2 failed";
 
-				audioFrameNum = 0;
-				audioTimeBase = { audioCodecContext->frame_size, STREAM_AUDIO_SAMPLE_RATE };
-				
-				avcodec_parameters_from_context(audioStream->codecpar, audioCodecContext);
+				if (session->audioCodecContext->frame_size <= 0)
+					throw "invalid audio frame size";
+
+				session->audioTimeBase = { session->audioCodecContext->frame_size, STREAM_AUDIO_SAMPLE_RATE };
+
+				if (avcodec_parameters_from_context(session->audioStream->codecpar, session->audioCodecContext) < 0)
+					throw "avcodec_parameters_from_context failed";
+			}
+
+			session->packet = av_packet_alloc();
+			session->videoFrame = av_frame_alloc();
+			if (!session->packet || !session->videoFrame)
+				throw "frame or packet allocation failed";
+
+			PrepareVideoFrame(*session);
+			if (audioEnabled)
+			{
+				session->audioFrame = av_frame_alloc();
+				if (!session->audioFrame)
+					throw "av_frame_alloc failed";
+
+				PrepareAudioFrame(*session);
 			}
 
 			// Open the output file
-			if (avio_open(&outContext->pb, outFileStd.c_str(), AVIO_FLAG_WRITE) < 0)
+			if (avio_open(&session->outContext->pb, outFileStd.c_str(), AVIO_FLAG_WRITE) < 0)
 				throw "avio_open failed";
 
 			// Write the stream header, if any
-			if (avformat_write_header(outContext, nullptr) < 0)
+			if (avformat_write_header(session->outContext, nullptr) < 0)
 				throw "avformat_write_header failed";
 
+			movie = std::move(session);
 			return 0;
 		}
 		catch (const char* err)
@@ -208,6 +323,11 @@ namespace CppProject
 			log({ err });
 			WARNING(err);
 
+			return -1;
+		}
+		catch (const std::bad_alloc&)
+		{
+			WARNING("movie allocation failed");
 			return -1;
 		}
 	}
@@ -222,43 +342,36 @@ namespace CppProject
 
 	RealType lib_movie_audio_sound_add(RealType id, RealType time, RealType volume, RealType pitch, RealType start, RealType end)
 	{
-		if (!audioEnabled)
+		if (!movie || !movie->audioCodecContext)
 			return 0.0;
 
-		movieSounds.append(
-			new MovieSound({
-				FindSound(id),
-				av_rescale_q(time * 1000, { 1, 1000 }, audioTimeBase),
-				av_rescale_q(start * 1000, { 1, 1000 }, audioTimeBase),
-				av_rescale_q(end * 1000, { 1, 1000 }, audioTimeBase),
-				volume,
-				pitch,
-				global::_app->exportmovie_current_timeline
-			})
-		);
+		movie->movieSounds.append(MovieSound{
+			FindSound(id),
+			av_rescale_q(time * 1000, { 1, 1000 }, movie->audioTimeBase),
+			av_rescale_q(start * 1000, { 1, 1000 }, movie->audioTimeBase),
+			av_rescale_q(end * 1000, { 1, 1000 }, movie->audioTimeBase),
+			volume,
+			pitch,
+			global::_app->exportmovie_current_timeline
+		});
 
 		return 0.0;
 	}
 
 	void movie_audio_plane_add(IntType timelineId, IntType soundId, RealType firstFrame, RealType duration)
 	{
-		if (!audioEnabled)
+		if (!movie || !movie->audioCodecContext)
 			return;
 		if (Sound* sound = FindSound(soundId))
-			movieSounds.append(new MovieSound({ sound, 0, 0, 0, 1, 1, timelineId, true, firstFrame, duration }));
+			movie->movieSounds.append(MovieSound{ sound, 0, 0, 0, 1, 1, timelineId, true, firstFrame, duration });
 	}
 
-	void Encode(AVCodecContext* context, AVFrame* frame, AVStream* stream)
+	static void Encode(MovieSession& session, AVCodecContext* context, AVFrame* frame, AVStream* stream)
 	{
-		AVPacket* packet = av_packet_alloc();
-		if (!packet)
-			throw "av_packet_alloc failed";
-
-		// Send in a frame, a nullptr will enable flush mode
+		AVPacket* packet = session.packet;
 		if (avcodec_send_frame(context, frame) < 0)
 			throw "avcodec_send_frame failed";
 
-		// Encode a submitted video or audio frame to the stream
 		while (true)
 		{
 			switch (avcodec_receive_packet(context, packet))
@@ -268,82 +381,57 @@ namespace CppProject
 					av_packet_rescale_ts(packet, context->time_base, stream->time_base);
 					packet->stream_index = stream->index;
 
-					if (av_interleaved_write_frame(outContext, packet) < 0)
+					if (av_interleaved_write_frame(session.outContext, packet) < 0)
 						throw "av_interleaved_write_frame failed";
-					
+
 					break;
 				}
 
 				case AVERROR(EAGAIN):
 				case AVERROR_EOF:
-					av_packet_free(&packet);
 					return;
 
 				default:
 					throw "avcodec_receive_packet failed";
 			}
 		}
-
-		av_packet_free(&packet);
 	}
 
 	RealType lib_movie_frame(StringType)
 	{
+		if (!movie)
+			return -1;
+
 		try
 		{
+			MovieSession& session = *movie;
 			Surface* surface = FindSurface(global::_app->export_surface);
-			if (!surface || !surface->frameBuffer || !videoFrameData || !videoCodecContext || !videoSwsContext ||
+			if (!surface || !surface->frameBuffer || !session.videoFrameData || !session.videoCodecContext || !session.videoSwsContext ||
 				surface->size.width() != videoWidth || surface->size.height() != videoHeight ||
-				videoCodecContext->width != videoWidth || videoCodecContext->height != videoHeight ||
+				session.videoCodecContext->width != videoWidth || session.videoCodecContext->height != videoHeight ||
 				surface->frameBuffer->size != surface->size)
 				throw "invalid export surface";
 
-			if (audioEnabled && (!audioCodecContext || !audioStream || audioCodecContext->frame_size <= 0))
+			if (audioEnabled && (!session.audioCodecContext || !session.audioStream || session.audioCodecContext->frame_size <= 0))
 				throw "invalid audio stream";
 
-			// Allocate and init frame
-			AVFrame* videoFrame = av_frame_alloc();
-			if (!videoFrame)
-				throw "av_frame_alloc failed";
-
-			videoFrame->pts = videoFrameNum++;
-			videoFrame->format = videoCodecContext->pix_fmt;
-			videoFrame->width = videoCodecContext->width;
-			videoFrame->height = videoCodecContext->height;
-
-			if (av_frame_get_buffer(videoFrame, 0) < 0)
-				throw "av_frame_get_buffer failed";
+			AVFrame* videoFrame = PrepareVideoFrame(session);
+			videoFrame->pts = session.videoFrameNum++;
 
 			// Convert surface into frame
-			surface->frameBuffer->CopyColorData(videoFrameData);
-			uint8_t* inData[1] = { videoFrameData }; // RGBA have one plane
+			surface->frameBuffer->CopyColorData(session.videoFrameData.get());
+			uint8_t* inData[1] = { session.videoFrameData.get() }; // RGBA have one plane
 			int inLinesize[1] = { 4 * (int)videoWidth }; // RGBA stride
-			sws_scale(videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize);
+			if (sws_scale(session.videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize) != videoHeight)
+				throw "sws_scale failed";
 			
 			// Submit frame and encode
-			Encode(videoCodecContext, videoFrame, videoStream);
-
-			// Cleanup video
-			av_frame_free(&videoFrame);
+			Encode(session, session.videoCodecContext, videoFrame, session.videoStream);
 
 			// Write interleaved audio
-			while (audioEnabled && av_compare_ts(videoFrameNum, videoCodecContext->time_base, audioFrameNum, audioTimeBase) > 0)
+			while (audioEnabled && av_compare_ts(session.videoFrameNum, session.videoCodecContext->time_base, session.audioFrameNum, session.audioTimeBase) > 0)
 			{
-				// Allocate frame
-				AVFrame* audioFrame = av_frame_alloc();
-				if (!audioFrame)
-					throw "av_frame_alloc failed";
-
-				audioFrame->nb_samples = audioCodecContext->frame_size;
-				audioFrame->format = STREAM_AUDIO_SAMPLE_FORMAT_MOVIE;
-				av_channel_layout_default(&audioFrame->ch_layout, STREAM_AUDIO_CHANNELS);
-				audioFrame->sample_rate = STREAM_AUDIO_SAMPLE_RATE;
-
-				if (av_frame_get_buffer(audioFrame, 0) < 0)
-					throw "av_frame_get_buffer failed";
-
-				if (av_frame_make_writable(audioFrame) < 0)
-					throw "av_frame_make_writable failed";
+				AVFrame* audioFrame = PrepareAudioFrame(session);
 
 				struct FrameSound
 				{
@@ -356,29 +444,29 @@ namespace CppProject
 					float gain[2];
 				};
 				QVector<FrameSound> frameSounds;
-				IntType frameSize = audioCodecContext->frame_size;
-				IntType frameStart = audioFrameNum * frameSize;
+				IntType frameSize = session.audioCodecContext->frame_size;
+				IntType frameStart = session.audioFrameNum * frameSize;
 				RealType projectStart = 0;
 				BoolType hasPlane = false;
 
-				for (MovieSound* sound : movieSounds)
+				for (const MovieSound& sound : session.movieSounds)
 				{
-					if (!sound->sound || sound->sound->samples <= 0 ||
-						sound->sound->samples > sound->sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
+					if (!sound.sound || sound.sound->samples <= 0 ||
+						sound.sound->samples > sound.sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
 						continue;
 
 					FrameSound entry;
-					entry.data = (const int16_t*)sound->sound->pcm.constData();
-					entry.samples = sound->sound->samples;
-					entry.pitch = sound->pitch;
-					entry.plane = sound->plane;
-					RealType volume = sound->volume;
+					entry.data = (const int16_t*)sound.sound->pcm.constData();
+					entry.samples = sound.sound->samples;
+					entry.pitch = sound.pitch;
+					entry.plane = sound.plane;
+					RealType volume = sound.volume;
 					obj_timeline* timeline;
 
 					if (entry.plane)
 					{
-						timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
-						if (!timeline || !timeline->value_inherit[e_value_VISIBLE] || sound->videoDuration <= 0)
+						timeline = ObjTypeOpt(obj_timeline, sound.timelineId);
+						if (!timeline || !timeline->value_inherit[e_value_VISIBLE] || sound.videoDuration <= 0)
 							continue;
 
 						if (!hasPlane)
@@ -387,25 +475,25 @@ namespace CppProject
 							hasPlane = true;
 						}
 
-						entry.firstSecond = sound->firstFrame / global::_app->project_tempo;
+						entry.firstSecond = sound.firstFrame / global::_app->project_tempo;
 						entry.start = timeline->video_start;
-						entry.duration = sound->videoDuration;
+						entry.duration = sound.videoDuration;
 						entry.loop = timeline->video_loop;
 						volume = timeline->video_volume;
 					}
 					else
 					{
-						if (!(sound->pitch > 0) || !std::isfinite(sound->pitch))
+						if (!(sound.pitch > 0) || !std::isfinite(sound.pitch))
 							continue;
 
-						RealType period = entry.samples / sound->pitch;
+						RealType period = entry.samples / sound.pitch;
 						if (!(period >= 1 && period < 0x1p64) ||
-							audioFrameNum < sound->frame ||
-							audioFrameNum >= sound->frame + entry.samples / frameSize / sound->pitch - sound->start + sound->end)
+							session.audioFrameNum < sound.frame ||
+							session.audioFrameNum >= sound.frame + entry.samples / frameSize / sound.pitch - sound.start + sound.end)
 							continue;
 
-						entry.offset = ((audioFrameNum - sound->frame + sound->start) * frameSize) % uint64_t(period);
-						timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
+						entry.offset = ((session.audioFrameNum - sound.frame + sound.start) * frameSize) % uint64_t(period);
+						timeline = ObjTypeOpt(obj_timeline, sound.timelineId);
 					}
 
 					entry.spatial = timeline && (entry.plane ? timeline->video_spatial : timeline->audio_spatial);
@@ -466,13 +554,10 @@ namespace CppProject
 					right[s] = dstRight;
 				}
 
-				audioFrame->pts = av_rescale_q(audioFrameNum++, audioTimeBase, audioCodecContext->time_base);
+				audioFrame->pts = av_rescale_q(session.audioFrameNum++, session.audioTimeBase, session.audioCodecContext->time_base);
 
 				// Submit frame and encode
-				Encode(audioCodecContext, audioFrame, audioStream);
-
-				// Cleanup audio
-				av_frame_free(&audioFrame);
+				Encode(session, session.audioCodecContext, audioFrame, session.audioStream);
 			}
 
 			return 0;
@@ -482,47 +567,37 @@ namespace CppProject
 			log({ err });
 			WARNING(err);
 
+			return -1;
+		}
+		catch (const std::bad_alloc&)
+		{
+			WARNING("movie allocation failed");
+			return -1;
+		}
+		catch (const QString& err)
+		{
+			WARNING(err);
 			return -1;
 		}
 	}
 
 	RealType lib_movie_done()
 	{
+		auto session = std::move(movie);
+		if (!session)
+			return 0;
+
 		try
 		{
-			// Flush video & audio
-			Encode(videoCodecContext, nullptr, videoStream);
+			Encode(*session, session->videoCodecContext, nullptr, session->videoStream);
+			if (session->audioCodecContext)
+				Encode(*session, session->audioCodecContext, nullptr, session->audioStream);
 
-			if (audioEnabled)
-				Encode(audioCodecContext, nullptr, audioStream);
-
-			// Write the trailer
-			if (av_write_trailer(outContext) < 0)
+			if (av_write_trailer(session->outContext) < 0)
 				throw "av_write_trailer failed";
 
-			// Close video
-			sws_freeContext(videoSwsContext);
-			avcodec_close(videoCodecContext);
-
-			// Close audio
-			if (audioEnabled)
-			{
-				avcodec_close(audioCodecContext);
-
-				for (MovieSound* snd : movieSounds)
-					delete snd;
-				
-				movieSounds.clear();
-			}
-
-			// Close the output file.
-			if (avio_close(outContext->pb) < 0)
+			if (session->Close() < 0)
 				throw "avio_close failed";
-
-			// Free the stream
-			avformat_free_context(outContext);
-
-			deleteArrayAndReset(videoFrameData);
 
 			return 0;
 		}
@@ -534,5 +609,4 @@ namespace CppProject
 			return -1;
 		}
 	}
-
 }

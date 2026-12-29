@@ -2105,7 +2105,7 @@ namespace CppProject
 				bench->text = StringType(args["text"].toString());
 			global::_app->bench_tab = benchTab;
 			global::_app->setting_place_new = false;
-			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE);
+			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE, false);
 			global::_app->setting_place_new = oldPlaceNew;
 			global::_app->bench_tab = oldTab;
 

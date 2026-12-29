@@ -318,7 +318,7 @@ jobs:
 
           if [ "$RENDER_TESTS" = true ]; then
             cleanup
-            queue_fixture="$smoke/render-queue-restart"
+            queue_fixture="$smoke/render-queue-multi-project"
             queue_home="$queue_fixture/home"
             mkdir -p "$queue_home"
             export MINEIMATOR_RENDER_QUEUE_MANIFEST="$queue_fixture/render-queue.json"

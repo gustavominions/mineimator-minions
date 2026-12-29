@@ -809,3 +809,51 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     assert picture(root / "collision-reopened.png") == seed_image
     assert seed.read_bytes() == original
     print("large project reference resolution and collision remap verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
+    import copy
+
+    root = Path(tmp)
+    project = root / "project"
+    call("project_action", action="new", name="value-alias", folder=str(project))
+    camera = call("create_object", type="camera", name="alias camera")["save_id"]
+    call("create_object", type="cube", name="alias cube", values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})
+    environment = call("create_object", type="environment", name="alias environment")["save_id"]
+    call("add_keyframe", save_id=environment, frame=0, values={"ENV_SKY_TIME": 45, "TRANSITION": "linear"})
+    call("add_keyframe", save_id=environment, frame=10, values={"ENV_SKY_TIME": 120})
+    call("camera_look_at", save_id=camera, pos=[0, -180, 0], target=[0, 0, 0])
+    call("set_environment", sky_clouds_show=False, ground_show=False)
+    call("set_playback", marker=5, playing=False)
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    scene = Path(saved["path"])
+    source = scene.read_bytes()
+    document = json.loads(source)
+    reference = next(t for t in document["timelines"] if t["id"] == environment)
+    assert sum("ENV_SKY_TIME" in values for values in reference["keyframes"].values()) == 2, reference
+    before = root / "before.png"
+    preview(before, camera, renderer="quick", frame=5, remove_background=True)
+    image = before.read_bytes()
+    before_sky = call("get_environment")["sky_time"]
+
+    altered = copy.deepcopy(document)
+    changed = next(t for t in altered["timelines"] if t["id"] == environment)
+    for values in changed["keyframes"].values():
+        if "ENV_SKY_TIME" in values:
+            values["BG_SKY_TIME"] = values.pop("ENV_SKY_TIME")
+            values["FUTURE_VALUE_TEST"] = 17
+            values["123"] = 23
+    alias = project / "alias.miproject"
+    alias.write_text(json.dumps(altered, ensure_ascii=False), encoding="utf-8")
+    assert call("project_action", action="open", path=str(alias))["loaded"]
+    call("set_playback", marker=5, playing=False)
+    assert call("get_environment")["sky_time"] == before_sky
+    after = root / "after.png"
+    preview(after, camera, renderer="quick", frame=5, remove_background=True)
+    assert after.read_bytes() == image, "legacy value alias changed the scene preview"
+    saved = call("project_action", action="save")
+    assert saved["saved"] and Path(saved["path"]) == alias
+    canonical = next(t for t in json.loads(alias.read_bytes())["timelines"] if t["id"] == environment)
+    assert canonical["keyframes"] == reference["keyframes"], (reference["keyframes"], canonical["keyframes"])
+    assert scene.read_bytes() == source
+    print("legacy value alias and unknown/numeric-string value names roundtrip verified")

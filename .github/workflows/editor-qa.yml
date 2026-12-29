@@ -482,3 +482,10 @@ jobs:
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
+
+      - name: report value name oracle
+        if: always()
+        run: |
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+            if [ -f "$log" ]; then grep -F 'project value name index' "$log" || true; fi
+          done

@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/intel-native-graphics-stage.yml'
       - 'tests/native_editor_smoke.py'
+      - 'CppProject/Generated/Scripts23.cpp'
+      - 'CppProject/Generated/Scripts65.cpp'
 
 permissions:
   contents: read

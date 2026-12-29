@@ -222,8 +222,14 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
     capture(dialog, opts.screenshot)
 
+    offset = opts.trace.stat().st_size
+    trace(r"(ANIM_LAYER_MUTE checked=0)", offset)
+    offset = opts.trace.stat().st_size
     click_control(dialog, "mute")
+    trace(r"(ANIM_LAYER_MUTE checked=1)", offset)
+    offset = opts.trace.stat().st_size
     click_control(dialog, "update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=0)", offset)
     wait_for(lambda: tracks(target) and not tracks(target)[0]["enabled"], "real mute and update widgets")
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - base) < 1e-6
     capture(dialog, opts.screenshot.with_name(opts.screenshot.stem + "-muted.png"))

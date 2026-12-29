@@ -19,6 +19,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cstdio>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <QStyle>
+#include <QStyleOptionButton>
+#endif
 
 namespace CppProject
 {
@@ -307,6 +311,14 @@ namespace CppProject
 			void Run(const QString& action, const QJsonObject& args)
 			{
 				const auto result = ExecuteAnimationLayerAction(action, args);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA"))
+				{
+					std::fprintf(stderr, "ANIM_LAYER_WIDGET_ACTION %s ok=%d enabled=%d\n",
+						action.toUtf8().constData(), result.ok() ? 1 : 0, args.value("enabled").toBool() ? 1 : 0);
+					std::fflush(stderr);
+				}
+#endif
 				if (!result.ok())
 				{
 					status->setText(result.error);
@@ -367,7 +379,22 @@ namespace CppProject
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
 					{
-						const QPoint center = widget->mapToGlobal(widget->rect().center());
+						QPoint localCenter = widget->rect().center();
+						if (widget == mute)
+						{
+							QStyleOptionButton option;
+							option.initFrom(mute);
+							option.text = mute->text();
+							option.icon = mute->icon();
+							option.iconSize = mute->iconSize();
+							option.state |= mute->isChecked() ? QStyle::State_On : QStyle::State_Off;
+							const QRect hit = mute->style()->subElementRect(QStyle::SE_CheckBoxClickRect, &option, mute);
+							std::fprintf(stderr, "ANIM_LAYER_MUTE checked=%d old_center_hits=%d hit=%d,%d,%d,%d\n",
+								mute->isChecked() ? 1 : 0, hit.contains(localCenter) ? 1 : 0,
+								hit.x(), hit.y(), hit.width(), hit.height());
+							localCenter = hit.center();
+						}
+						const QPoint center = widget->mapToGlobal(localCenter);
 						std::fprintf(stderr, "ANIM_LAYER_UI %s wid=%llu x=%d y=%d enabled=%d\n",
 							widget->objectName().toUtf8().constData(), static_cast<unsigned long long>(winId()),
 							center.x(), center.y(), widget->isEnabled() ? 1 : 0);

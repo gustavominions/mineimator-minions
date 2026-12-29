@@ -1010,6 +1010,7 @@ namespace CppProject
 			keyframes["minItems"] = 1;
 			keyframes["maxItems"] = MaxKeyframeBatch;
 			p["keyframes"] = keyframes;
+			p["include_values"] = MakeProp("boolean", "Include created status and actual nondefault values after each edit (default false)");
 			tools.append(MakeToolDef("set_keyframes", "Validate and apply multiple keyframes to one timeline in order. Existing unspecified values are retained; new frames capture the current pose. Undo uses separate native history actions.", p, {"keyframes"}));
 		}
 		{
@@ -2219,6 +2220,10 @@ namespace CppProject
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
 
+		if (args.contains("include_values") && !args["include_values"].isBool())
+			return MakeTextResult("include_values must be a boolean.", true);
+		const bool includeValues = args["include_values"].toBool();
+
 		QVector<KeyframeInput> frames;
 		QString error = ReadKeyframeBatch(args["keyframes"], frames);
 		if (!error.isEmpty())
@@ -2229,12 +2234,16 @@ namespace CppProject
 		for (int i = 0; i < frames.size(); i++)
 		{
 			QList<QPair<IntType, VarType>> frameEdits;
+			QSet<IntType> properties;
 			const QJsonObject& values = frames[i].values;
 			for (auto it = values.begin(); it != values.end(); ++it)
 			{
 				IntType vid = FindListIndexCI(global::value_name_list, it.key());
 				if (vid < 0)
 					return MakeTextResult(QString("keyframes[%1]: unknown value: %2").arg(i).arg(it.key()), true);
+				if (properties.contains(vid))
+					return MakeTextResult(QString("keyframes[%1]: duplicate value: %2").arg(i).arg(it.key()), true);
+				properties.insert(vid);
 				VarType value;
 				if (!JsonToGmlVar(vid, it.value(), value))
 					return MakeTextResult(QString("keyframes[%1]: invalid value for %2").arg(i).arg(it.key()), true);
@@ -2249,6 +2258,7 @@ namespace CppProject
 		QJsonArray results;
 		for (int i = 0; i < frames.size(); i++)
 		{
+			const bool created = includeValues && !FindKeyframe(tl, frames[i].frame);
 			obj_keyframe* kf = ApplyTimelineEdits(tl, frames[i].frame, true, edits[i]) ?
 				FindKeyframe(tl, frames[i].frame) : nullptr;
 			if (!kf)
@@ -2259,7 +2269,13 @@ namespace CppProject
 				out["error"] = "Failed to create or edit keyframe.";
 				return MakeJsonResult(out, true);
 			}
-			results.append(QJsonObject{{"frame", frames[i].frame}, {"keyframe_id", qint64(kf->id)}});
+			QJsonObject result{{"frame", frames[i].frame}, {"keyframe_id", qint64(kf->id)}};
+			if (includeValues)
+			{
+				result["created"] = created;
+				result["values"] = SerializeValues(kf->value, tl->value_default);
+			}
+			results.append(result);
 		}
 		out["completed"] = results.size();
 		out["keyframes"] = results;

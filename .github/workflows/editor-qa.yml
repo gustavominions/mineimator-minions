@@ -150,6 +150,7 @@ jobs:
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.transport_trace }}
+          REQUIRE_ASSETS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.transport_trace || inputs.transport_flush_bench }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
           TRANSPORT_TRACE: ${{ inputs.transport_trace }}
@@ -188,14 +189,14 @@ jobs:
           trap cleanup EXIT
           ready=0
           limit=120
-          if [ "$ASSET_TESTS" = true ]; then limit=240; fi
+          if [ "$REQUIRE_ASSETS" = true ]; then limit=240; fi
           for ((i=0; i<limit; ++i)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if python3 - "$smoke/health.json" "$REQUIRE_ASSETS" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:

@@ -9,7 +9,7 @@
 #include "Scripts.hpp"
 #include <QFileInfo>
 #include <QCryptographicHash>
-#include <QDebug>
+#include <cstdio>
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 
@@ -419,8 +419,10 @@ namespace CppProject
 					actualOpaque += actual.pixelColor(x, y).alpha() == 255;
 					expectedOpaque += expected.pixelColor(x, y).alpha() == 255;
 				}
-			qInfo() << "minecraft map full pixel oracle" << fn.QStr() << "actual" << digest(actual)
-				<< actualOpaque << "expected" << digest(expected) << expectedOpaque;
+			const QByteArray filename = fn.QStr().toUtf8();
+			const QByteArray actualSha = digest(actual), expectedSha = digest(expected);
+			std::fprintf(stderr, "minecraft map full pixel oracle %s actual %s %d expected %s %d\n",
+				filename.constData(), actualSha.constData(), actualOpaque, expectedSha.constData(), expectedOpaque);
 			for (int flip = 0; flip <= 1; flip++)
 				for (int dy = -1; dy <= 1; dy++)
 					for (int dx = -1; dx <= 1; dx++)
@@ -433,8 +435,9 @@ namespace CppProject
 								QRgb rgba = expected.rect().contains(sx, sy) ? expected.pixel(sx, sy) : qRgba(0, 0, 0, 0);
 								mismatches += actual.pixel(x, y) != rgba;
 							}
-						qInfo() << "minecraft map pixel offset" << flip << dx << dy << mismatches;
+						std::fprintf(stderr, "minecraft map pixel offset %d %d %d %d\n", flip, dx, dy, mismatches);
 					}
+			std::fflush(stderr);
 		}
 		surface_free(surf);
 		ds_map_destroy(rootmap);

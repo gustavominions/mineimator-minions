@@ -125,7 +125,7 @@ jobs:
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/playback-tempo-integration' }}"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -145,7 +145,7 @@ jobs:
       - name: smoke test with xvfb
         timeout-minutes: 15
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || github.ref == 'refs/heads/playback-tempo-integration' }}
+          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
@@ -186,35 +186,48 @@ jobs:
           }
           trap cleanup EXIT
           ready=0
+          seen_live=0
+          started=$SECONDS
           limit=120
           if [ "$ASSET_TESTS" = true ]; then limit=240; fi
-          for ((i=0; i<limit; ++i)); do
+          while ((SECONDS - started < limit)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:
               health = json.load(f)
-          valid = health.get("ok") is True and health.get("app") == "Mine-imator"
-          valid = valid and health.get("port") == int(sys.argv[3])
-          if sys.argv[2] == "true":
-              valid = valid and health.get("assets_ready") is True and health.get("window_state") == ""
-          if valid:
-              print(health)
-          sys.exit(0 if valid else 1)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
           PY
-              then
-                ready=1
-                break
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
               fi
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
             tail -120 "$smoke/editor.log"
             exit 1
           fi
@@ -244,6 +257,10 @@ jobs:
           anyio.run(ping)
           PY
           if [ "$ASSET_TESTS" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -274,6 +291,9 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
@@ -303,6 +323,15 @@ jobs:
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
+            grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
+            grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

@@ -1,4 +1,5 @@
 import gzip
+import os
 import struct
 import sys
 import zlib
@@ -85,3 +86,32 @@ level = compound("", compound("Data", text("LevelName", "fixture world"),
 (p / "level.dat").write_bytes(gzip.compress(level, mtime=0))
 make_region(p / "region", "minecraft:stone", True)
 make_region(p / "DIM-1" / "region", "minecraft:netherrack")
+
+def player_fields(x, y, z, yaw, pitch, dimension, uuid_tail):
+    return (integer("DataVersion", 2975)
+            + tag(11, "UUID", pack(">iiiii", 4, 0, 0, 0, uuid_tail))
+            + sequence("Pos", 6, [pack(">d", n) for n in (x, y, z)])
+            + sequence("Rotation", 5, [pack(">f", n) for n in (yaw, pitch)])
+            + text("Dimension", dimension))
+
+def player_world(folder, embedded=False):
+    players = folder / "playerdata"
+    players.mkdir(parents=True, exist_ok=True)
+    data = (text("LevelName", "player order fixture")
+            + integer("version", 19133) + integer("DataVersion", 2975)
+            + integer("SpawnX", 8) + integer("SpawnY", 64) + integer("SpawnZ", 8))
+    if embedded:
+        data += compound("Player", player_fields(3, 64, 5, 90, 5, "minecraft:the_nether", 3))
+    (folder / "level.dat").write_bytes(gzip.compress(compound("", compound("Data", data)), mtime=0))
+    old = players / "00000000-0000-0000-0000-000000000001.dat"
+    new = players / "00000000-0000-0000-0000-000000000002.dat"
+    old.write_bytes(gzip.compress(compound("", player_fields(8, 64, 8, 0, 0, "minecraft:the_nether", 1)), mtime=0))
+    new.write_bytes(gzip.compress(compound("", player_fields(25, 70, 5, 30, -10, "minecraft:overworld", 2)), mtime=0))
+    os.utime(old, (1700000000, 1700000000))
+    os.utime(new, (1700086400, 1700086400))
+    assert new.stat().st_mtime_ns - old.stat().st_mtime_ns >= 3600 * 10**9
+    make_region(folder / "region", "minecraft:stone", True)
+    make_region(folder / "DIM-1" / "region", "minecraft:netherrack")
+
+player_world(p / "player-order")
+player_world(p / "player-embedded", True)

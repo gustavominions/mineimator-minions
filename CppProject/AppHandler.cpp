@@ -717,6 +717,26 @@ namespace CppProject
 		BoolType drawFrame = (!loading || stepStart >= loadDrawDeadline);
 		BoolType loadMore = false;
 
+		static const bool traceStartup = qEnvironmentVariableIsSet("MINEIMATOR_TRACE_STARTUP");
+		static int traceFrames = 0;
+		static bool seenAssetLoad = false;
+		if (traceStartup && global::_app && global::_app->window_state == "load_assets")
+			seenAssetLoad = true;
+		const bool traceFrame = traceStartup && seenAssetLoad && drawFrame && global::_app && traceFrames < 12 &&
+			(global::load_assets_stage == "done" || global::load_assets_stage == "exit" || global::_app->window_state == "");
+		if (traceFrame)
+			++traceFrames;
+		auto trace = [&](const char* phase)
+		{
+			if (traceFrame)
+			{
+				double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
+				std::fprintf(stderr, "startup frame %d %.2f ms %s\n", traceFrames, elapsed, phase);
+				std::fflush(stderr);
+			}
+		};
+		trace("begin");
+
 		// Measure the full interval between update steps
 		if (drawFrame)
 		{
@@ -725,8 +745,10 @@ namespace CppProject
 			loadDrawDeadline = stepStart + std::chrono::milliseconds(33);
 		}
 		
+		trace("audio begin");
 		audio.Update();
 		Sound::UpdateLoads();
+		trace("audio end");
 
 		// Debug
 		if (drawFrame && keyboard_check_pressed(vk_f6) && !RELEASE_MODE)
@@ -767,9 +789,11 @@ namespace CppProject
 			else
 				gmlGlobal::mouse_x = gmlGlobal::mouse_y = -1;
 
+			trace("offscreen begin");
 			if (!GFX->StartOffScreenRender())
 				continue;
 			
+			trace("offscreen end");
 			GFX->surface = win ? win->GetSurface() : headlessSurface;
 			GFX->surface->BeginUse(win ? win->size() : QSize());
 
@@ -791,12 +815,20 @@ namespace CppProject
 
 				// Load resources
 				if (loading && win == mainWindow)
+				{
+					trace("load update begin");
 					loadMore = load_update();
+					trace("load update end");
+				}
 				
 				if (drawFrame)
 				{
+					trace("step begin");
 					app_event_step(global::_app->id);
+					trace("step end");
+					trace("draw begin");
 					app_event_draw(global::_app->id);
+					trace("draw end");
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
 					if (win == mainWindow)
 						RunWorldLifecycleTest();
@@ -869,10 +901,13 @@ namespace CppProject
 				return;
 			}
 
+			trace("submit begin");
 			GFX->SubmitBatch();
+			trace("submit end");
 
 			GFX->shader->EndUse();
 			GFX->surface->EndUse();
+			trace("surface end");
 
 			if (win && drawFrame)
 			{
@@ -882,13 +917,18 @@ namespace CppProject
 				if (win->mouseUnlock)
 					win->mouseLocked = win->mouseUnlock = false;
 
+				trace("present begin");
 				win->Present();
+				trace("present end");
 				win->UpdateSize();
+				trace("size end");
 			}
 		}
 
+		trace("vertex end frame begin");
 		if (drawFrame)
 			VB->EndFrame();
+		trace("vertex end frame end");
 
 		currentWindow = mainWindow;
 		blocked = false;
@@ -900,6 +940,7 @@ namespace CppProject
 			if (!loadMore && load_active())
 				delay = 33;
 			stepTimer.start(delay, Qt::PreciseTimer, this);
+			trace("loading return");
 			
 			return;
 		}
@@ -910,6 +951,7 @@ namespace CppProject
 		
 		keyStateMap[vk_nokey].pressed = keyStateMap[vk_nokey].released = true;
 
+		trace("window queue begin");
 		// Add new window(s)
 		if (!headless && global::_app->window_state == "")
 		{
@@ -923,6 +965,7 @@ namespace CppProject
 			addedWindows.clear();
 		}
 
+		trace("window queue end");
 		// Measure completed frames
 		auto fpsNow = std::chrono::steady_clock::now();
 		fpsSampleFrames++;
@@ -945,6 +988,7 @@ namespace CppProject
 
 			fpsLastUpdate = QDateTime::currentDateTime();
 
+			trace("clean begin");
 			// Clean unused data
 			VecType::CleanHeapData();
 			Font::CleanUnused();
@@ -952,7 +996,9 @@ namespace CppProject
 			StringType::GetCurrentQThreadData()->mainTable.Clean();
 
 			// Reload shader when debugging
+			trace("shader reload begin");
 			Shader::CheckReload();
+			trace("clean end");
 		}
 
 		// Delete finished sounds
@@ -966,6 +1012,7 @@ namespace CppProject
 				delay = 33;
 			
 			stepTimer.start(delay, Qt::PreciseTimer, this);
+			trace("loading return");
 			
 			return;
 		}
@@ -979,6 +1026,7 @@ namespace CppProject
 		
 		auto stepDelay = std::chrono::ceil<std::chrono::milliseconds>(stepDeadline - stepNow);
 		stepTimer.start(int(stepDelay.count()), Qt::PreciseTimer, this);
+		trace("frame return");
 	}
 
 	IntType AppHandler::GetMsec() const

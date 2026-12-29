@@ -170,4 +170,4 @@ jobs:
         run: |
           set -euo pipefail
           system_profiler SPDisplaysDataType
-          python3 tests/native_editor_smoke.py --disposable-editor "$RUNNER_TEMP/editor-install/Mine-imator" --gfx gl --health-timeout 10
+          MINEIMATOR_TRACE_STARTUP=1 python3 tests/native_editor_smoke.py --disposable-editor "$RUNNER_TEMP/editor-install/Mine-imator" --gfx gl --health-timeout 10

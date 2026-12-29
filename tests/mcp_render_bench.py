@@ -15,6 +15,7 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
     times = []
     digests = []
     stages = []
+    passes = []
     clients = []
     for i in range(warmup + repeats):
         start = time.perf_counter()
@@ -30,11 +31,21 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
             times.append(elapsed)
             digests.append(hashlib.sha256(png).hexdigest())
             if profile:
-                timing = json.loads(result["content"][0]["text"])["timing_ms"]
+                meta = json.loads(result["content"][0]["text"])
+                timing = meta["timing_ms"]
                 assert set(timing) == {"setup", "animate", "render", "readback_encode", "read_png", "save", "response", "restore", "total"}
                 assert all(math.isfinite(v) and v >= 0 for v in timing.values())
                 assert math.isclose(sum(v for k, v in timing.items() if k != "total"), timing["total"], abs_tol=1e-6)
                 stages.append(timing)
+                if renderer != "quick":
+                    stage = meta["render_pass_ms"]
+                    assert set(stage) == {"setup", "jitter", "prepasses", "gbuffers", "shadows", "indirect_ssao",
+                                          "lighting", "atmosphere", "effects", "sample_output", "resolve_post"}
+                    assert all(math.isfinite(v) and v >= 0 for v in stage.values())
+                    assert sum(stage.values()) <= timing["render"] + 1e-6
+                    passes.append(stage)
+                else:
+                    assert "render_pass_ms" not in meta
                 clients.append(client)
     ordered = sorted(times)
     report = {
@@ -52,6 +63,9 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup, pro
         report["stage_times_ms"] = stages
         report["client_median_ms"] = {k: statistics.median(s[k] for s in clients) for k in clients[0]}
         report["client_times_ms"] = clients
+    if passes:
+        report["pass_median_ms"] = {k: statistics.median(s[k] for s in passes) for k in passes[0]}
+        report["pass_times_ms"] = passes
     return report
 
 

@@ -7,6 +7,7 @@
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
 #include "ExportJob.hpp"
+#include "Render/RenderPassProfile.hpp"
 
 #include <QBuffer>
 #include <QColor>
@@ -3211,6 +3212,7 @@ namespace CppProject
 
 		mark("animate");
 		IntType maxSteps = 1;
+		RenderPassProfile passProfile(profile && renderer != e_renderer_QUICK);
 		renderStarted = true;
 		for (IntType s = 0; s < maxSteps; s++)
 		{
@@ -3225,6 +3227,7 @@ namespace CppProject
 			if (renderer != e_renderer_REALISTIC || global::render_samples_done)
 				break;
 		}
+		passProfile.Stop();
 		if (surf == null_ || !surface_exists(surf.ToInt()))
 			return MakeTextResult("Failed to render camera frame.", true);
 		mark("render");
@@ -3272,6 +3275,13 @@ namespace CppProject
 			mark("restore");
 			timings["total"] = lastTime / 1000000.0;
 			meta["timing_ms"] = timings;
+			if (renderer != e_renderer_QUICK)
+			{
+				QJsonObject passes;
+				for (std::size_t i = 0; i < RenderPassProfile::Count; i++)
+					passes[RenderPassProfile::names[i]] = passProfile.Milliseconds(RenderPassProfile::Stage(i));
+				meta["render_pass_ms"] = passes;
+			}
 		}
 
 		QJsonObject txtItem;

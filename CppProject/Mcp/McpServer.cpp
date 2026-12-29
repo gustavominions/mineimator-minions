@@ -772,6 +772,16 @@ namespace CppProject
 			return nullptr;
 		}
 
+		QJsonObject SerializeKeyframeCurve(obj_keyframe* kf)
+		{
+			const VarType& value = kf->value;
+			return QJsonObject{
+				{"transition", value.Value(e_value_TRANSITION).ToStr().QStr()},
+				{"ease_in", QJsonArray{value.Value(e_value_EASE_IN_X).ToReal(), value.Value(e_value_EASE_IN_Y).ToReal()}},
+				{"ease_out", QJsonArray{value.Value(e_value_EASE_OUT_X).ToReal(), value.Value(e_value_EASE_OUT_Y).ToReal()}}
+			};
+		}
+
 		bool ReadFrame(const QJsonObject& args, RealType& frame, bool required = false)
 		{
 			if (!args.contains("frame"))
@@ -1311,6 +1321,18 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
+			QJsonObject frame = MakeProp("integer", "Frame of an existing keyframe");
+			frame["minimum"] = 0;
+			p["frame"] = frame;
+			p["transition"] = MakeProp("string", "Native transition name from list_enums");
+			p["ease_in"] = MakeArrayProp("number", "Bezier first control point [x,y]; x from 0 to 1", 2);
+			p["ease_out"] = MakeArrayProp("number", "Bezier second control point [x,y]; x from 0 to 1", 2);
+			tools.append(MakeToolDef("set_keyframe_curve", "Edit the outgoing segment easing of an existing keyframe. Omitted controls are preserved; supplying a control point selects bezier.", p, {"frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id");
+			p["name"] = MakeProp("string", "Timeline display name");
 			QJsonObject frame = MakeProp("integer", "Nonnegative frame position");
 			frame["minimum"] = 0;
 			QJsonObject item;
@@ -1589,7 +1611,7 @@ namespace CppProject
 			p["job_id"] = MakeProp("string", "Current job_id returned by export_video");
 			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
 		}
-		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, and e_modifier names.", QJsonObject()));
+		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, e_modifier, and transition names.", QJsonObject()));
 
 		QJsonObject res;
 		res["tools"] = tools;
@@ -1662,6 +1684,7 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
+		if (name == "set_keyframe_curve") return ToolSetKeyframeCurve(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "set_playback") return ToolSetPlayback(args);
@@ -1770,6 +1793,7 @@ namespace CppProject
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
 		o["project_render_smoke_simulation"] = bool(global::_app->project_render_smoke_simulation);
 		o["window_state"] = global::_app->window_state.QStr();
+		o["placing"] = bool(global::_app->window_place);
 		o["export"] = SerializeExportStatus();
 		if (global::_app->timeline_camera != null_)
 		{
@@ -1949,6 +1973,7 @@ namespace CppProject
 						ko["frame"] = kf->position.ToReal();
 						ko["selected"] = bool(kf->selected);
 						ko["values"] = SerializeValues(kf->value, tl->value_default);
+						ko["curve"] = SerializeKeyframeCurve(kf);
 						kfsArr.append(ko);
 					}
 				}
@@ -2104,7 +2129,7 @@ namespace CppProject
 				bench->text = StringType(args["text"].toString());
 			global::_app->bench_tab = benchTab;
 			global::_app->setting_place_new = false;
-			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE);
+			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE, false);
 			global::_app->setting_place_new = oldPlaceNew;
 			global::_app->bench_tab = oldTab;
 
@@ -2684,6 +2709,77 @@ namespace CppProject
 		}
 		out["completed"] = results.size();
 		out["keyframes"] = results;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetKeyframeCurve(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+		RealType frame;
+		if (!ReadFrame(args, frame, true))
+			return MakeTextResult("frame must be a nonnegative integer.", true);
+		obj_keyframe* kf = FindKeyframe(tl, frame);
+		if (!kf || !tl->animated)
+			return MakeTextResult("An existing animated keyframe is required.", true);
+
+		const bool handles = args.contains("ease_in") || args.contains("ease_out");
+		if (!handles && !args.contains("transition"))
+			return MakeTextResult("Provide transition or a control point.", true);
+		QString transition;
+		if (args.contains("transition"))
+		{
+			if (!args["transition"].isString())
+				return MakeTextResult("transition must be a string.", true);
+			IntType index = FindListIndexCI(global::transition_list, args["transition"].toString());
+			if (index < 0)
+				return MakeTextResult("Unknown native transition.", true);
+			transition = DsList(global::transition_list).Value(index).ToStr().QStr();
+			if (handles && transition != "bezier")
+				return MakeTextResult("Control points require the bezier transition.", true);
+		}
+		else
+			transition = "bezier";
+
+		QList<QPair<IntType, VarType>> edits;
+		auto appendChanged = [&](IntType id, const VarType& value) {
+			if (kf->value.Value(id) != value)
+				edits.append(qMakePair(id, value));
+		};
+		appendChanged(e_value_TRANSITION, StringType(transition));
+		auto appendPoint = [&](const QString& key, IntType xid, IntType yid) {
+			if (!args.contains(key))
+				return true;
+			if (!IsNumericPoint(args[key], 2))
+				return false;
+			const QJsonArray point = args[key].toArray();
+			const double x = point[0].toDouble(), y = point[1].toDouble();
+			if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0 || x > 1.0)
+				return false;
+			appendChanged(xid, RealType(x));
+			appendChanged(yid, RealType(y));
+			return true;
+		};
+		if (!appendPoint("ease_in", e_value_EASE_IN_X, e_value_EASE_IN_Y) ||
+			!appendPoint("ease_out", e_value_EASE_OUT_X, e_value_EASE_OUT_Y))
+			return MakeTextResult("Control points require finite [x,y] with x from 0 to 1.", true);
+
+		const bool changed = !edits.isEmpty();
+		if (changed)
+		{
+			if (!ApplyTimelineEdits(tl, frame, true, edits))
+				return MakeTextResult("Failed to edit keyframe.", true);
+			kf = FindKeyframe(tl, frame);
+			if (!kf)
+				return MakeTextResult("Failed to resolve edited keyframe.", true);
+		}
+		QJsonObject out = SerializeKeyframeCurve(kf);
+		out["save_id"] = tl->save_id.ToStr().QStr();
+		out["frame"] = frame;
+		out["changed"] = changed;
 		return MakeJsonResult(out);
 	}
 
@@ -4209,6 +4305,7 @@ namespace CppProject
 		out["e_cam_fx"] = listToArr(global::camera_effect_name_list);
 		out["e_modifier"] = listToArr(global::modifier_name_list);
 		out["e_value"] = listToArr(global::value_name_list);
+		out["transitions"] = listToArr(global::transition_list);
 		return MakeJsonResult(out);
 	}
 

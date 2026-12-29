@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         assert app["project_video_width"] == before["project_video_width"]
         assert app["project_video_height"] == before["project_video_height"]
 
-    assert status()["session_only"] and not status()["jobs"]
+    assert status()["persistent"] and not status()["session_only"] and not status()["jobs"]
     existing = root / "existing.mp4"
     existing.write_bytes(b"unrelated disposable file")
     untouched = existing.read_bytes()
@@ -171,6 +171,8 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert states[retry_id]["state"] == "cancelled" and states[later_id]["state"] == "pending", cancelled
     assert states[retry_id]["frames_done"] < states[retry_id]["total_frames"]
     assert not long_output.exists() and not later_output.exists()
+    retained = Path(states[retry_id]["temporary_path"]) if states[retry_id].get("temporary_path") else None
+    retained_bytes = retained.read_bytes() if retained and retained.is_file() else None
     check_restored()
     control("retry", job_id=retry_id)
     control("resume")
@@ -179,6 +181,10 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     jobs = jobs_by_id(final)
     assert jobs[retry_id]["state"] == "succeeded" and jobs[retry_id]["attempts"] == 2, final
     assert jobs[later_id]["state"] == "succeeded" and jobs[later_id]["attempts"] == 1
+    if retained:
+        assert str(retained) in jobs[retry_id]["retained_temporary_paths"]
+        if retained_bytes is not None:
+            assert retained.read_bytes() == retained_bytes
     check_video(long_output, jobs[retry_id]["total_frames"], 24)
     check_video(later_output, jobs[later_id]["total_frames"], 10)
     check_restored()
@@ -214,5 +220,5 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert call("get_app_state")["project_changed"]
     control("clear")
     assert not status()["jobs"] and existing.read_bytes() == untouched
-    assert not list(root.glob(".mineimator-render-*"))
+    assert set(root.glob(".mineimator-render-*")) <= ({retained} if retained else set())
     print("render queue refuses changed scene without saving or replacing user data")

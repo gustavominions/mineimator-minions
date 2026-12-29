@@ -316,6 +316,50 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
+          if [ "$RENDER_TESTS" = true ]; then
+            cleanup
+            queue_fixture="$smoke/render-queue-restart"
+            queue_home="$queue_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$queue_fixture/render-queue.json"
+            queue_start() {
+              local phase="$1"
+              rm -f "$smoke/editor.pid"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$queue_home" xvfb-run -a -e "$smoke/queue-$phase-xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+                sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/queue-$phase.log" 2>&1 &
+              wrapper=$!
+              local started=$SECONDS
+              while ((SECONDS - started < 180)); do
+                if ! kill -0 "$wrapper" 2>/dev/null; then
+                  tail -120 "$smoke/queue-$phase.log"
+                  return 1
+                fi
+                if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/queue-health.json" &&
+                  python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/queue-health.json" "$port"; then
+                  return 0
+                fi
+                sleep 1
+              done
+              tail -120 "$smoke/queue-$phase.log"
+              return 1
+            }
+            queue_start prepare
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase prepare
+            cleanup
+            queue_start verify
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify
+            cleanup
+            corrupt_fixture="$smoke/render-queue-corrupt"
+            queue_home="$corrupt_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$corrupt_fixture/render-queue.json"
+            printf '%s\n' '{"version":1,"jobs":[' > "$MINEIMATOR_RENDER_QUEUE_MANIFEST"
+            queue_start corrupt
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$corrupt_fixture" --phase corrupt
+            cleanup
+            unset MINEIMATOR_RENDER_QUEUE_MANIFEST
+          fi
+
           if [ "$ASSET_TESTS" = true ]; then
             cleanup
             trap - EXIT

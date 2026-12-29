@@ -594,6 +594,7 @@ namespace CppProject
 		if (mcpEnabled || !headless)
 		{
 			mcpServer = new McpServer();
+			mcpServer->InitializeRenderQueuePersistence();
 			if (mcpEnabled)
 				mcpServer->Start(mcpPort);
 		}

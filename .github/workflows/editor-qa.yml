@@ -308,6 +308,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

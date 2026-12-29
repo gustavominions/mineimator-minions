@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <QFileInfo>
 
 namespace CppProject
 {
@@ -482,10 +483,38 @@ namespace CppProject
 				
 			}
 		
+		BoolType untrackedTextureCollision = false;
+		if (type == e_res_type_TEXTURE && res == null_ && !copied)
+		{
+			QFileInfo target(newfn.QStr());
+			untrackedTextureCollision = (target.exists() || target.isSymLink()) &&
+				QFileInfo(fn.ToStr().QStr()) != target;
+			if (untrackedTextureCollision)
+				copied = true;
+		}
 		if (copied)
 		{
 			if (type == e_res_type_SCHEMATIC)
 				newfn = sStr(project_folder) + /*"/"*/ STR(17) + res_get_world_filename(self, filename_new_ext(filename_name(fn), /*""*/ STR(0)), filename_ext(fn));
+			else if (untrackedTextureCollision)
+			{
+				StringType path = filename_dir(newfn) + /*"/"*/ STR(17);
+				VarType noext = filename_new_ext(filename_name(newfn), /*""*/ STR(0));
+				StringType ext = filename_ext(newfn);
+				IntType num = IntType(2);
+				BoolType exists;
+				do
+				{
+					newfn = path + noext + /*" ("*/ STR(1654) + string(num++) + /*")"*/ STR(1655) + ext;
+					QFileInfo target(newfn.QStr());
+					exists = target.exists() || target.isSymLink();
+					if (!exists)
+						withAll (obj_resource, self->id)
+							if (string_lower(self->filename) == string_lower(filename_name(newfn)))
+								exists = true;
+				}
+				while (exists);
+			}
 			else
 				newfn = filename_get_unique(newfn);
 			

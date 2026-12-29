@@ -36,8 +36,8 @@ def chunk(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xffffffff)
 
 
-def texture():
-    pixels = b"".join(b"\0" + b"".join(bytes((x * 16, y * 16, 127, 255)) for x in range(16)) for y in range(16))
+def texture(blue=127):
+    pixels = b"".join(b"\0" + b"".join(bytes((x * 16, y * 16, blue, 255)) for x in range(16)) for y in range(16))
     return (b"\x89PNG\r\n\x1a\n" +
             chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0)) +
             chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
@@ -160,6 +160,34 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert not json.loads(blank_copy.read_text(encoding="utf-8")).get("resources", [])
     assert blank_scene.read_bytes() == blank_data
     assert Path(call("get_app_state")["project_file"]) == blank_scene
+    collision = root / "texture-collision"
+    call("project_action", action="new", name="collision-test", folder=str(collision))
+    old_texture = collision / external.name
+    old_png = texture(31)
+    old_texture.write_bytes(old_png)
+    occupied_suffix = collision / "source (2).png"
+    occupied_png = texture(63)
+    occupied_suffix.write_bytes(occupied_png)
+    imported = call("import_asset", path=str(external), type="texture")
+    imported_texture = collision / imported["filename"]
+    assert imported_texture not in (old_texture, occupied_suffix), imported
+    assert imported_texture.read_bytes() == png
+    assert old_texture.read_bytes() == old_png and occupied_suffix.read_bytes() == occupied_png
+    assert external.read_bytes() == png
+    local = call("import_asset", path=str(old_texture), type="texture")
+    assert local["filename"] == old_texture.name, local
+    assert old_texture.read_bytes() == old_png
+    saved = call("project_action", action="save")
+    collision_scene = Path(saved["path"])
+    assert saved["saved"]
+    saved_resources = json.loads(collision_scene.read_text(encoding="utf-8"))["resources"]
+    assert {x["filename"] for x in saved_resources} == {imported["filename"], local["filename"]}, saved_resources
+    assert call("project_action", action="open", path=str(collision_scene))["loaded"]
+    current = {x["filename"]: x for x in call("list_resources")["resources"]}
+    assert current[imported["filename"]]["ready"] and current[local["filename"]]["ready"], current
+    assert imported_texture.read_bytes() == png and old_texture.read_bytes() == old_png
+    assert occupied_suffix.read_bytes() == occupied_png and external.read_bytes() == png
+    print("texture name collision and local same-file import verified")
     app = call("project_action", action="new", name="untitled without folder")
     assert app["project_folder"] == "" and app["project_file"] == "", app
     print("asset import, project dirty state, validated project creation, copies, and Save As verified")

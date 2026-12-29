@@ -7,10 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
-#include <QFile>
-#include <ctime>
 #include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
@@ -147,64 +143,8 @@ namespace CppProject
 		sBool(loaded) = false;
 	}
 	
-	static thread_local const bool* projectSaveBorrowBenchmarkAdaptive = nullptr;
-
-	bool project_save_use_keyframe_borrow()
-	{
-		return !projectSaveBorrowBenchmarkAdaptive || *projectSaveBorrowBenchmarkAdaptive;
-	}
-
-	namespace
-	{
-		class ProjectSaveBorrowBenchmark
-		{
-			bool enabled = false;
-			bool adaptive = true;
-			QByteArray phase;
-			const bool* previous = nullptr;
-			QElapsedTimer timer;
-			std::clock_t cpuStart = 0;
-
-		public:
-			ProjectSaveBorrowBenchmark()
-			{
-				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_BENCHMARK_CONTROL");
-				if (path.isEmpty())
-					return;
-				QFile file(QString::fromUtf8(path));
-				if (!file.open(QIODevice::ReadOnly))
-					qFatal("project save benchmark control missing");
-				const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
-				const QByteArray mode = fields.value(0);
-				phase = fields.value(1, "setup");
-				if (fields.size() > 2 || (mode != "legacy" && mode != "adaptive"))
-					qFatal("project save benchmark control invalid");
-				adaptive = mode == "adaptive";
-				previous = projectSaveBorrowBenchmarkAdaptive;
-				projectSaveBorrowBenchmarkAdaptive = &adaptive;
-				enabled = true;
-				timer.start();
-				cpuStart = std::clock();
-			}
-
-			~ProjectSaveBorrowBenchmark()
-			{
-				if (!enabled)
-					return;
-				const qint64 wallNs = timer.nsecsElapsed();
-				const std::clock_t cpuEnd = std::clock();
-				const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-					? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
-				projectSaveBorrowBenchmarkAdaptive = previous;
-				qInfo() << "native project save keyframe borrow benchmark" << (adaptive ? "adaptive" : "legacy") << phase
-					<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			}
-		};
-	}
-
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
-		ProjectSaveBorrowBenchmark benchmark;
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });
@@ -217,24 +157,7 @@ namespace CppProject
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
-		const bool profile = qgetenv("MINEIMATOR_PROJECT_SAVE_PROFILE") == "1";
-		QElapsedTimer objectsTimer;
-		std::clock_t objectsCpu = 0;
-		if (profile)
-		{
-			objectsTimer.start();
-			objectsCpu = std::clock();
-		}
 		project_save_objects(self);
-		if (profile)
-		{
-			const qint64 wall = objectsTimer.nsecsElapsed();
-			const std::clock_t end = std::clock();
-			const qint64 cpu = objectsCpu == std::clock_t(-1) || end == std::clock_t(-1)
-				? -1 : qint64(double(end - objectsCpu) * 1000000000.0 / CLOCKS_PER_SEC);
-			qInfo() << "project save phase objects" << (project_save_use_keyframe_borrow() ? "adaptive" : "legacy")
-				<< "wall_ns" << wall << "process_cpu_ns" << cpu;
-		}
 		project_save_markers(self);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
@@ -1244,10 +1167,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				if (project_save_use_keyframe_borrow())
-					project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
-				else
-					project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

@@ -8462,7 +8462,7 @@ namespace CppProject
 	RealType action_bench_block_tex_normal(ScopeAny self, IntType res);
 	void action_bench_camera_effect(ScopeAny self, VarType fxtype);
 	void action_bench_camera_effect_camera(ScopeAny self, VarType cam = null_);
-	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE);
+	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE, BoolType allowPlacement = true);
 	void action_bench_item_3d(ScopeAny self, VarType enabled);
 	void action_bench_item_bounce(ScopeAny self, VarType enabled);
 	void action_bench_item_face_camera(ScopeAny self, VarType enabled);

@@ -1770,6 +1770,7 @@ namespace CppProject
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
 		o["project_render_smoke_simulation"] = bool(global::_app->project_render_smoke_simulation);
 		o["window_state"] = global::_app->window_state.QStr();
+		o["placing"] = bool(global::_app->window_place);
 		o["export"] = SerializeExportStatus();
 		if (global::_app->timeline_camera != null_)
 		{
@@ -2104,7 +2105,7 @@ namespace CppProject
 				bench->text = StringType(args["text"].toString());
 			global::_app->bench_tab = benchTab;
 			global::_app->setting_place_new = false;
-			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE);
+			action_bench_create(ScopeAny(global::_app->id), e_bench_button_CREATE, false);
 			global::_app->setting_place_new = oldPlaceNew;
 			global::_app->bench_tab = oldTab;
 

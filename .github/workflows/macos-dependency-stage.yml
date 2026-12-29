@@ -1,0 +1,69 @@
+name: mac dependency stage
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/macos-dependency-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-dependency-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install build dependencies
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          omp="$(brew --prefix libomp 2>/dev/null || true)"
+          if [ -z "$omp" ] || [ ! -f "$omp/include/omp.h" ] || [ ! -f "$omp/lib/libomp.dylib" ]; then
+            brew install libomp
+            omp="$(brew --prefix libomp)"
+          fi
+          test -f "$omp/include/omp.h"
+          lipo -verify_arch x86_64 "$omp/lib/libomp.dylib"
+          lipo -verify_arch x86_64 CppProject/External/Mac/libomp.dylib
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          hash=$(
+            {
+              printf '%s\n' "$DEV_DIR" "${ImageVersion:-}" "${CC:-}" "${CXX:-}" "${CPPFLAGS:-}" "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}"
+              printf '%s\n' "${QMAKEFLAGS:-}" "${QMAKESPEC:-}" "${PKG_CONFIG_PATH:-}" "${PKG_CONFIG_LIBDIR:-}" "${PKG_CONFIG_SYSROOT_DIR:-}"
+              clang++ --version
+              xcodebuild -version
+              xcrun --show-sdk-version
+              xcrun --show-sdk-build-version
+              sw_vers -buildVersion
+              brew list --formula --versions | LC_ALL=C sort
+              for opt in "$(brew --prefix)"/opt/*; do
+                if [ -L "$opt" ]; then
+                  printf '%s=%s\n' "$opt" "$(readlink "$opt")"
+                fi
+              done | LC_ALL=C sort
+            } | shasum -a 256 | cut -c1-24
+          )
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: verify dependency fingerprint
+        run: |
+          printf '%s\n' '${{ steps.compiler.outputs.hash }}' | grep -E '^[0-9a-f]{24}$'

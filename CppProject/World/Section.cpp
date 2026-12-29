@@ -414,19 +414,16 @@ namespace CppProject
 		if (nbt->HasKey(dataName) && nbt->LongArray(dataName).Size()) // Has array
 		{
 			preview.blockStyleIndices.Alloc(SECTION_SIZE3);
-			ParsePaletteIndices(nbt->LongArray(dataName), preview.blockStyleIndices, blockStylePalette.Size(), format, 4);
-
-			// Set render states in section
-			for (IntType b = 0; b < SECTION_SIZE3; b++)
-			{
-				uint16_t& index = preview.blockStyleIndices[b];
-				const PreviewPaletteEntry& entry = blockStylePalette.Value(index);
-				index = entry.styleIndex; // Palette index to style index
-
-				preview.hasTransparent |= entry.transparent;
-				PreviewState& state = preview.states[b];
-				state.value = entry.stateFlags | std::min((int)state.value, 15);
-			}
+			const Heap<int64_t>& data = nbt->LongArray(dataName);
+			if (!ForEachPaletteIndex(data.Data(), data.Size(), SECTION_SIZE3, blockStylePalette.Size(), 4,
+				format >= Chunk::JAVA_1_16, [&](size_t b, uint16_t index) {
+					const PreviewPaletteEntry& entry = blockStylePalette.Value(index);
+					preview.blockStyleIndices[b] = entry.styleIndex;
+					preview.hasTransparent |= entry.transparent;
+					PreviewState& state = preview.states[b];
+					state.value = entry.stateFlags | std::min((int)state.value, 15);
+				}))
+				throw QString("Invalid section palette indices");
 		}
 		else if (blockStylePalette.Size() == 1) // Single block fills section
 		{

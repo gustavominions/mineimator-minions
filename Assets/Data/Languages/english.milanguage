@@ -4788,6 +4788,7 @@
 		"glint_speed": "Speed",
 		"glint_strength": "Strength",
 		"light_management": "Color grading",
+		"grade_warmth": "Warmth",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",

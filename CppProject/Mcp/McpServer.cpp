@@ -1527,6 +1527,7 @@ namespace CppProject
 			p["tonemapper"] = MakeProp("string", "Tone mapper name from get_color_grading");
 			p["exposure"] = MakeProp("number", "Scene exposure multiplier (nonnegative)");
 			p["gamma"] = MakeProp("number", "Gamma (nonnegative; renderer floors effective gamma at 0.01)");
+			p["warmth"] = MakeProp("number", "Display-referred creative warmth from -1 (cool) to 1 (warm); zero is neutral");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -4012,6 +4013,7 @@ namespace CppProject
 		out["tonemappers"] = tonemappers;
 		out["exposure"] = global::_app->project_render_exposure.ToReal();
 		out["gamma"] = global::_app->project_render_gamma.ToReal();
+		out["warmth"] = global::_app->project_grade_warmth;
 		return MakeJsonResult(out);
 	}
 
@@ -4025,6 +4027,7 @@ namespace CppProject
 		const IntType oldTonemapper = tonemapper;
 		double exposure = app->project_render_exposure.ToReal();
 		double gamma = app->project_render_gamma.ToReal();
+		double warmth = app->project_grade_warmth;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4055,6 +4058,13 @@ namespace CppProject
 				else
 					gamma = value;
 			}
+			else if (it.key() == "warmth")
+			{
+				const double value = it.value().toDouble();
+				if (!it.value().isDouble() || !std::isfinite(value) || value < -1.0 || value > 1.0)
+					return MakeTextResult("warmth must be between -1 and 1.", true);
+				warmth = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4062,7 +4072,8 @@ namespace CppProject
 		const bool changeTone = tonemapper != oldTonemapper;
 		const bool changeExposure = exposure != app->project_render_exposure.ToReal();
 		const bool changeGamma = gamma != app->project_render_gamma.ToReal();
-		if (changeTone || changeExposure || changeGamma)
+		const bool changeWarmth = warmth != app->project_grade_warmth;
+		if (changeTone || changeExposure || changeGamma || changeWarmth)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4071,6 +4082,8 @@ namespace CppProject
 				action_project_render_exposure(ScopeAny(app->id), RealType(exposure), IntType(0));
 			if (changeGamma)
 				action_project_render_gamma(ScopeAny(app->id), RealType(gamma), IntType(0));
+			if (changeWarmth)
+				action_project_grade_warmth(ScopeAny(app->id), RealType(warmth), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}

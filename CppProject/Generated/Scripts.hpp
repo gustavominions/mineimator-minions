@@ -1842,6 +1842,8 @@ namespace CppProject
 		e_uniform_USE_PACKED_HDR,
 		e_uniform_VOLUME_BUFFER_SIZE,
 		e_uniform_BLUR_STRENGTH,
+		e_uniform_GRADE_WARMTH,
+		e_uniform_GRADE_CAMERA,
 		e_uniform_amount
 	};
 	
@@ -3713,6 +3715,7 @@ namespace CppProject
 		VarType project_render_tonemapper;
 		VarType project_render_exposure;
 		VarType project_render_gamma;
+		RealType project_grade_warmth = 0.0;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -7501,6 +7504,7 @@ namespace CppProject
 		IntType tbx_texture_filtering_level;
 		IntType tbx_exposure;
 		IntType tbx_gamma;
+		IntType tbx_grade_warmth;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8851,6 +8855,7 @@ namespace CppProject
 	void action_project_render_dof_realistic_blur(ScopeAny self, VarType enabled);
 	void action_project_render_exposure(ScopeAny self, VarType value, VarType add);
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add);
+	void action_project_grade_warmth(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_strength(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glow(ScopeAny self, VarType enabled);
@@ -14809,6 +14814,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_project_grade_warmth IntType(3296)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18489,5 +18495,7 @@ namespace CppProject
 	#define M_zangle IntType(3675)
 	#define M_zoom IntType(3676)
 	#define M_zoomable IntType(3677)
+	#define M_project_grade_warmth IntType(3685)
+	#define M_tbx_grade_warmth IntType(3686)
 	
 }

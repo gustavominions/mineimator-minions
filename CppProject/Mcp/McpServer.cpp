@@ -1400,7 +1400,10 @@ namespace CppProject
 			p["shadows"] = MakeProp("boolean", "Enable shadows");
 			p["planar_mirrors"] = MakeProp("boolean", "Enable planar mirrors globally");
 			p["smoke_simulation"] = MakeProp("boolean", "Enable 3D smoke simulation globally");
-			p["preset"] = MakeProp("string", "Optional .mirender preset filename to load (e.g. 'Balanced (Medium).mirender')");
+			p["preset"] = MakeProp("string", "Optional loaded .mirender preset filename (e.g. 'balanced.mirender')");
+			QJsonObject presetRenderer = MakeProp("string", "Renderer for preset loading; defaults to the active render editor, or standard if none");
+			presetRenderer["enum"] = QJsonArray{"standard", "realistic"};
+			p["renderer"] = presetRenderer;
 			tools.append(MakeToolDef("set_render_settings", "Configure project render settings or load a render preset.", p));
 		}
 		{
@@ -3191,17 +3194,56 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetRenderSettings(const QJsonObject& args)
 	{
+		QString presetName;
+		IntType presetRenderer = e_renderer_STANDARD;
+		IntType previousPreset = null_;
+		if (args.contains("renderer") && !args.contains("preset"))
+			return MakeTextResult("renderer applies only when loading a preset.", true);
+		if (args.contains("preset"))
+		{
+			if (!args["preset"].isString())
+				return MakeTextResult("preset must be a .mirender filename.", true);
+			presetName = args["preset"].toString();
+			if (!presetName.endsWith(".mirender", Qt::CaseInsensitive) || presetName.contains('/') || presetName.contains('\\'))
+				return MakeTextResult("preset must be a .mirender filename.", true);
+			if (args.contains("renderer"))
+			{
+				const QString renderer = args["renderer"].toString().toLower();
+				if (!args["renderer"].isString() || (renderer != "standard" && renderer != "realistic"))
+					return MakeTextResult("renderer must be standard or realistic.", true);
+				presetRenderer = renderer == "realistic" ? e_renderer_REALISTIC : e_renderer_STANDARD;
+			}
+			else
+			{
+				const IntType current = global::renderer_edit.ToInt();
+				if (current == e_renderer_STANDARD || current == e_renderer_REALISTIC)
+					presetRenderer = current;
+			}
+			const VarType presetId = DsMap(global::render_preset_map).Value(StringType(presetName));
+			obj_render_preset* preset = !is_undefined(presetId) && presetId != null_ ?
+				ObjTypeOpt(obj_render_preset, presetId.ToInt()) : nullptr;
+			if (!preset)
+				return MakeTextResult("Render preset not loaded: " + presetName, true);
+			if ((presetRenderer == e_renderer_STANDARD && !preset->has_standard) ||
+				(presetRenderer == e_renderer_REALISTIC && !preset->has_realistic))
+				return MakeTextResult("Render preset does not support the selected renderer.", true);
+			const VarType currentPreset = DsMap(global::render_preset_map).Value(global::_app->project_render_preset.Value(presetRenderer));
+			if (is_undefined(currentPreset) || currentPreset == null_ || !ObjTypeOpt(obj_render_preset, currentPreset.ToInt()))
+				return MakeTextResult("Current render preset is not loaded.", true);
+			previousPreset = currentPreset.ToInt();
+		}
 		if (args.contains("samples")) global::_app->project_render_samples = std::max(1.0, args["samples"].toDouble());
 		if (args.contains("shadows")) global::_app->project_render_shadows = BoolType(args["shadows"].toBool());
 		if (args.contains("planar_mirrors")) global::_app->project_render_planar_mirrors = BoolType(args["planar_mirrors"].toBool());
 		if (args.contains("smoke_simulation")) global::_app->project_render_smoke_simulation = BoolType(args["smoke_simulation"].toBool());
-		if (args.contains("preset") && args["preset"].isString())
+		if (previousPreset != null_)
 		{
-			QString presetPath = QDir(QString(gmlGlobal::working_directory.QStr()) + "/Data/Render").filePath(args["preset"].toString());
-			if (QFileInfo::exists(presetPath))
-				action_project_render_preset(ScopeAny(global::_app->id), StringType(presetPath));
-			else
-				return MakeTextResult("Render preset not found: " + presetPath, true);
+			QScopedValueRollback<VarType> rendererEdit(global::renderer_edit, VarType(presetRenderer));
+			QScopedValueRollback<IntType> presetEdit(global::render_preset_edit, previousPreset);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			action_project_render_preset(ScopeAny(global::_app->id), StringType(presetName));
+			global::_app->project_changed = true;
+			view_changed();
 		}
 		return ToolGetAppState();
 	}

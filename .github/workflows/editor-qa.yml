@@ -31,6 +31,8 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/mcp_gbuffer_profile.py'
+      - 'tests/mcp_cloud_instance.py'
+      - 'tests/mcp_cloud_instance_compare.py'
 
 permissions:
   contents: read
@@ -42,7 +44,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.ref == 'refs/heads/gbuffer-profile-stage' && 75 || 45 }}
     env:
       JOBS: "4"
       QT_REF: v5.15.19-lts-lgpl
@@ -152,7 +154,7 @@ jobs:
         env:
           ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
           REQUIRE_ASSETS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench || inputs.gbuffer_profile || github.ref == 'refs/heads/gbuffer-profile-stage' }}
-          GBUFFER_PROFILE: ${{ inputs.gbuffer_profile || github.ref == 'refs/heads/gbuffer-profile-stage' }}
+          GBUFFER_PROFILE: ${{ inputs.gbuffer_profile }}
           RENDER_BENCH: ${{ inputs.render_bench }}
           RENDER_TESTS: ${{ inputs.render_tests }}
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
@@ -338,11 +340,102 @@ jobs:
           fi
 
       - name: save gbuffer profile
-        if: always() && (inputs.gbuffer_profile || github.ref == 'refs/heads/gbuffer-profile-stage')
+        if: always() && inputs.gbuffer_profile
         uses: actions/upload-artifact@v4
         with:
           name: gbuffer-profile
           path: ${{ runner.temp }}/gbuffer-profile.json
+          if-no-files-found: warn
+
+      - name: compare cloud instance render paths
+        if: github.ref == 'refs/heads/gbuffer-profile-stage'
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cloud-instance"
+          mkdir -p "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          run_variant() (
+            set -euo pipefail
+            variant="$1"
+            index="$2"
+            port=$((47400 + index))
+            out="$root/$index-$variant"
+            mkdir -p "$out"/{home,config,cache,data,runtime}
+            chmod 700 "$out/runtime"
+            export HOME="$out/home" XDG_CONFIG_HOME="$out/config" XDG_CACHE_HOME="$out/cache"
+            export XDG_DATA_HOME="$out/data" XDG_RUNTIME_DIR="$out/runtime"
+            export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0
+            unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+            if [ "$variant" = instance ]; then
+              export MINEIMATOR_INSTANCE_CLOUD_TILES=1
+            else
+              export MINEIMATOR_INSTANCE_CLOUD_TILES=0
+            fi
+            xvfb-run -a -e "$out/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$out/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$out/editor.pid" ]; then
+                  kill "$(cat "$out/editor.pid")" 2>/dev/null || true
+                else
+                  kill "$wrapper" 2>/dev/null || true
+                fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+            }
+            trap cleanup EXIT
+            ready=0
+            for ((attempt=0; attempt<240; ++attempt)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then
+                tail -120 "$out/editor.log"
+                exit 1
+              fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$out/health.json"; then
+                if python3 - "$out/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              h = json.load(f)
+          sys.exit(0 if h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == "" else 1)
+          PY
+                then
+                  ready=1
+                  break
+                fi
+              fi
+              sleep 1
+            done
+            if [ "$ready" != 1 ]; then
+              tail -120 "$out/editor.log"
+              exit 1
+            fi
+            timeout -k 5s 480s python3 "$GITHUB_WORKSPACE/tests/mcp_cloud_instance.py" \
+              --disposable-editor "$port" --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --variant "$variant" | tee "$out/profile.json"
+          )
+          run_variant baseline 1
+          run_variant instance 2
+          run_variant instance 3
+          run_variant baseline 4
+          python3 "$GITHUB_WORKSPACE/tests/mcp_cloud_instance_compare.py" \
+            "$root/1-baseline/profile.json" "$root/2-instance/profile.json" \
+            "$root/3-instance/profile.json" "$root/4-baseline/profile.json" | tee "$root/comparison.json"
+
+      - name: save cloud instance comparison
+        if: always() && github.ref == 'refs/heads/gbuffer-profile-stage'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-instance
+          path: |
+            ${{ runner.temp }}/cloud-instance/*/profile.json
+            ${{ runner.temp }}/cloud-instance/*/editor.log
+            ${{ runner.temp }}/cloud-instance/*/health.json
+            ${{ runner.temp }}/cloud-instance/*/xvfb.log
+            ${{ runner.temp }}/cloud-instance/comparison.json
           if-no-files-found: warn
 
       - name: compare point shadow render paths

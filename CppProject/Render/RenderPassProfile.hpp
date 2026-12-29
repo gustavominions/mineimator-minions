@@ -88,6 +88,8 @@ namespace CppProject
 		struct WorldStats
 		{
 			std::uint64_t lists = 0, scanned = 0, eligible = 0, replayed = 0, shapes = 0, groundDraws = 0, cloudDraws = 0;
+			std::uint64_t cloudNativeRequests = 0, cloudNativeRejected = 0, cloudNativeDraws = 0;
+			std::uint64_t cloudNativeTriangles = 0, cloudNativeMerged = 0, cloudNativeInstanced = 0;
 			std::array<std::int64_t, EnvironmentCount> environmentNs{};
 			std::array<std::uint64_t, EnvironmentCount> environmentCalls{};
 			std::int64_t listNs = 0, timelineNs = 0, worldNs = 0;

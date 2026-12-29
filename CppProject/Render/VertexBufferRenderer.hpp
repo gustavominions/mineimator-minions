@@ -19,6 +19,22 @@ namespace CppProject
 	{
 		VertexBufferRenderer();
 
+		class CloudBatchScope
+		{
+		public:
+			CloudBatchScope(VertexBufferRenderer& renderer, IntType id) : renderer(renderer), previous(renderer.cloudBuffer)
+			{
+				renderer.cloudBuffer = id;
+			}
+			~CloudBatchScope() { renderer.cloudBuffer = previous; }
+			CloudBatchScope(const CloudBatchScope&) = delete;
+			CloudBatchScope& operator=(const CloudBatchScope&) = delete;
+		private:
+			VertexBufferRenderer& renderer;
+			IntType previous;
+		};
+		IntType cloudBuffer = 0;
+
 		// Adds an object to the queue with the current uniform settings.
 		void Add(VertexBuffer* buffer);
 
@@ -63,6 +79,7 @@ namespace CppProject
 			Bounds bounds;
 			bool isInCurrentFrame = false;
 			bool isInstanced = false;
+			bool cloudInstanced = false;
 		};
 
 		Batch* currentBatch = nullptr;

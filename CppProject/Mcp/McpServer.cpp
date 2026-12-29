@@ -3972,6 +3972,12 @@ namespace CppProject
 					item["timeline_ms"] = stats.timelineNs / 1000000.0;
 					item["ground_draw_requests"] = qint64(stats.groundDraws);
 					item["cloud_draw_requests"] = qint64(stats.cloudDraws);
+					item["cloud_native_requests"] = qint64(stats.cloudNativeRequests);
+					item["cloud_native_rejected"] = qint64(stats.cloudNativeRejected);
+					item["cloud_native_draws"] = qint64(stats.cloudNativeDraws);
+					item["cloud_native_triangles"] = qint64(stats.cloudNativeTriangles);
+					item["cloud_native_merged"] = qint64(stats.cloudNativeMerged);
+					item["cloud_native_instanced"] = qint64(stats.cloudNativeInstanced);
 					for (std::size_t j = 0; j < RenderPassProfile::EnvironmentCount; ++j)
 					{
 						const QString name = QString::fromLatin1(RenderPassProfile::environmentNames[j]);

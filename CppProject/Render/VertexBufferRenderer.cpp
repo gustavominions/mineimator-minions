@@ -4,6 +4,7 @@
 #include "Asset/Shader.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include "GraphicsApiHandler.hpp"
+#include "RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -64,17 +65,21 @@ namespace CppProject
 			return;
 		}
 
-		bool instanced = (
-			GFX->shader->useBatching &&
-			GFX->shader->vertexFormat == Shader::VERTEX_BUFFER &&
-			buffer->numIndices >= MAX_BATCH_INDICES
-		);
+		const bool cloud = cloudBuffer != 0 && cloudBuffer == buffer->id;
+		static const bool instanceCloudTiles = qEnvironmentVariableIntValue("MINEIMATOR_INSTANCE_CLOUD_TILES") == 1;
+		const bool supportsInstancing = GFX->shader->useBatching && GFX->shader->vertexFormat == Shader::VERTEX_BUFFER;
+		const bool cloudInstanced = cloud && instanceCloudTiles && supportsInstancing && buffer->numIndices < MAX_BATCH_INDICES;
+		const bool instanced = supportsInstancing && (buffer->numIndices >= MAX_BATCH_INDICES || cloudInstanced);
+		if (cloud)
+			if (auto* stats = RenderPassProfile::WorldClock::Current())
+				++stats->cloudNativeRequests;
 
 		// Keep batch boundaries stable even when the next large buffer is culled
 		if (currentBatch->numObjects &&
 			(currentBatch->isInstanced != instanced ||
+			currentBatch->cloudInstanced != cloudInstanced ||
 			(instanced && currentBatch->objects[0] != buffer->id) ||
-			(!instanced && currentBatch->mesh.numIndices + buffer->numIndices >= MAX_BATCH_INDICES)))
+			((!instanced || cloudInstanced) && currentBatch->mesh.numIndices + buffer->numIndices >= MAX_BATCH_INDICES)))
 		{
 			SubmitBatch();
 		}
@@ -82,14 +87,20 @@ namespace CppProject
 		Bounds worldBounds;
 		worldBounds.AddBounds(buffer->bounds, GFX->matrixM);
 
-		if (instanced && !GFX->IsVisible(worldBounds))
+		if (instanced && !cloudInstanced && !GFX->IsVisible(worldBounds))
+		{
+			if (cloud)
+				if (auto* stats = RenderPassProfile::WorldClock::Current())
+					++stats->cloudNativeRejected;
 			return;
+		}
 
 		submitBend();
 
 		// Append new object
 		currentBatch->objects[currentBatch->numObjects] = buffer->id;
 		currentBatch->isInstanced = instanced;
+		currentBatch->cloudInstanced = cloudInstanced;
 		if (!currentBatch->numObjects)
 			currentBatch->firstMatrix = GFX->matrixM;
 		currentBatch->bounds.AddBounds(worldBounds);
@@ -100,7 +111,7 @@ namespace CppProject
 		bool submit = GFX->shader->SubmitObject();
 		if (submit ||
 			currentBatch->numObjects >= MAX_BATCH_OBJECTS ||
-			(!instanced && currentBatch->mesh.numIndices >= MAX_BATCH_INDICES))
+			((!instanced || cloudInstanced) && currentBatch->mesh.numIndices >= MAX_BATCH_INDICES))
 		{
 			SubmitBatch();
 		}
@@ -112,6 +123,7 @@ namespace CppProject
 			return;
 
 		submitBatch = nullptr;
+		auto* cloudStats = cloudBuffer != 0 && currentBatch->objects[0] == cloudBuffer ? RenderPassProfile::WorldClock::Current() : nullptr;
 
 		// Bind the only submitted vertex buffer if batching is disabled or max triangles was exceeded
 		if (currentBatch->numObjects == 1)
@@ -123,8 +135,14 @@ namespace CppProject
 
 			if (calls)
 				trianglesSubmitted += buffer->numIndices / 3;
+			if (cloudStats)
+			{
+				cloudStats->cloudNativeDraws += calls;
+				cloudStats->cloudNativeTriangles += calls ? buffer->numIndices / 3 : 0;
+				cloudStats->cloudNativeRejected += calls ? 0 : 1;
+			}
 		}
-		else if (currentBatch->isInstanced)
+		else if (currentBatch->isInstanced && (!currentBatch->cloudInstanced || GFX->IsVisible(currentBatch->bounds)))
 		{
 			// Re-use the same mesh for all visible instances
 			VertexBuffer* buffer = FindVertexBuffer(currentBatch->objects[0]);
@@ -137,6 +155,12 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += buffer->numIndices / 3 * currentBatch->numObjects;
+			if (cloudStats)
+			{
+				++cloudStats->cloudNativeDraws;
+				++cloudStats->cloudNativeInstanced;
+				cloudStats->cloudNativeTriangles += buffer->numIndices / 3 * currentBatch->numObjects;
+			}
 		}
 		else if (GFX->IsVisible(currentBatch->bounds))
 		{
@@ -173,9 +197,19 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += submitBatch->mesh.numIndices / 3;
+			if (cloudStats)
+			{
+				++cloudStats->cloudNativeDraws;
+				++cloudStats->cloudNativeMerged;
+				cloudStats->cloudNativeTriangles += submitBatch->mesh.numIndices / 3;
+			}
 		}
 		else
+		{
 			GFX->shader->ResetObjects();
+			if (cloudStats)
+				cloudStats->cloudNativeRejected += currentBatch->numObjects;
+		}
 
 		// Mark as active
 		if (submitBatch)
@@ -284,6 +318,7 @@ namespace CppProject
 	{
 		numObjects = 0;
 		isInstanced = false;
+		cloudInstanced = false;
 		bounds.Reset();
 
 		mesh.numVertices = mesh.numIndices = 0;

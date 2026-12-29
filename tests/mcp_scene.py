@@ -88,6 +88,45 @@ try:
     call("select_timelines", save_ids=[folder, sibling])
     selected = [call("get_timeline", save_id=sid)["selected"] for sid in targets]
 
+    missing = prefix + "-not-present"
+    calls = [
+        ("get_app_state", {}), ("list_timelines", {}),
+        ("select_timelines", {"save_ids": [sibling, missing]}),
+        ("select_timelines", {"save_ids": [missing]}),
+        ("select_timelines", {"save_ids": [sibling, 7]}),
+        ("get_app_state", {}), ("list_timelines", {}),
+    ]
+    payload = []
+    for name, arguments in calls:
+        rid += 1
+        payload.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}})
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        replies = json.load(response)
+    replies = {reply["id"]: reply for reply in replies}
+    assert len(replies) == len(payload), replies
+    results = [replies[entry["id"]]["result"] for entry in payload]
+    assert all(results[i].get("isError", False) for i in (2, 3, 4)), results
+    assert missing in results[2]["content"][0]["text"] and missing in results[3]["content"][0]["text"]
+    def decoded(index):
+        result = results[index]
+        assert not result.get("isError", False), result
+        return json.loads(result["content"][0]["text"])
+    assert decoded(0) == decoded(5), (decoded(0), decoded(5))
+    assert decoded(1) == decoded(6), (decoded(1), decoded(6))
+    assert call("select_timelines", save_ids=[sibling, sibling])["selected_count"] == 1
+    assert [item["save_id"] for item in call("list_timelines")["timelines"] if item["selected"]] == [sibling]
+    assert call("select_timelines", save_ids=[])["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    assert call("select_timelines", save_ids=[sibling])["selected_count"] == 1
+    assert call("select_timelines")["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    call("select_timelines", save_ids=[folder, sibling])
+    assert [call("get_timeline", save_id=sid)["selected"] for sid in targets] == selected
+    print("selection requests validated atomically")
+
     def assert_names(expected):
         names = [call("get_timeline", save_id=sid)["name"] for sid in targets]
         assert names == expected, names
@@ -192,23 +231,18 @@ try:
     call("add_keyframe", save_id=root_cube, frame=0, values={"POS_Y": 0, "TRANSITION": "linear"})
     call("add_keyframe", save_id=root_cube, frame=20, values={"POS_Y": 20})
     call("set_playback", marker=4, playing=False)
-    before_look, root_before, _, _, _, _, _, after_look, root_after = call_batch(
-        ("get_app_state", {}, False),
-        ("get_timeline", {"save_id": root_cube}, False),
-        ("set_timeline_values", {"save_id": root_cube, "frame": 900, "look_at": [10, 30, 10],
-                                 "values": {"NOT_A_REAL_PROPERTY": 1}}, True),
-        ("add_keyframe", {"save_id": root_cube, "frame": 901, "look_at": [10, 30, 10],
-                          "values": {"POS_X": "invalid"}}, True),
-        ("set_timeline_values", {"save_id": root_cube, "frame": 902, "look_at": [10, 30, 10],
-                                 "values": []}, True),
-        ("add_keyframe", {"save_id": root_cube, "frame": 903, "values": []}, True),
-        ("set_timeline_values", {"save_id": root_cube, "frame": 904, "look_at": [10, 30, 10],
-                                 "text": 123}, True),
-        ("get_app_state", {}, False),
-        ("get_timeline", {"save_id": root_cube}, False),
-    )
-    assert_state_equal(before_look, after_look)
-    assert_state_equal(root_before, root_after)
+    before_look = call("get_app_state")
+    root_before = call("get_timeline", save_id=root_cube)
+    call("set_timeline_values", save_id=root_cube, frame=900, look_at=[10, 30, 10],
+         values={"NOT_A_REAL_PROPERTY": 1}, error=True)
+    call("add_keyframe", save_id=root_cube, frame=901, look_at=[10, 30, 10],
+         values={"POS_X": "invalid"}, error=True)
+    call("set_timeline_values", save_id=root_cube, frame=902, look_at=[10, 30, 10],
+         values=[], error=True)
+    call("add_keyframe", save_id=root_cube, frame=903, values=[], error=True)
+    call("set_timeline_values", save_id=root_cube, frame=904, look_at=[10, 30, 10], text=123, error=True)
+    assert call("get_app_state") == before_look
+    assert call("get_timeline", save_id=root_cube) == root_before
 
     looked = call("set_timeline_values", save_id=root_cube, frame=10, look_at=[14, 30, 10],
                   values={"POS_X": 4})

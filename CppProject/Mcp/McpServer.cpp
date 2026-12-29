@@ -2071,32 +2071,30 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSelectTimelines(const QJsonObject& args)
 	{
+		QVector<obj_timeline*> targets;
 		if (args.contains("save_ids"))
 		{
 			if (!args["save_ids"].isArray())
 				return MakeTextResult("save_ids must be an array of strings.", true);
 			for (const QJsonValue& id : args["save_ids"].toArray())
+			{
 				if (!id.isString())
 					return MakeTextResult("save_ids must be an array of strings.", true);
+				VarType found = save_id_find(StringType(id.toString()));
+				obj_timeline* tl = found != null_ ? ObjTypeOpt(obj_timeline, found.ToInt()) : nullptr;
+				if (!tl)
+					return MakeTextResult("Timeline not found: " + id.toString(), true);
+				targets.append(tl);
+			}
 		}
 		tl_deselect_all();
 		int selectedCount = 0;
-		if (args.contains("save_ids") && args["save_ids"].isArray())
+		for (obj_timeline* tl : targets)
 		{
-			for (const QJsonValue& v : args["save_ids"].toArray())
+			if (!tl->selected)
 			{
-				VarType found = save_id_find(StringType(v.toString()));
-				if (found != null_)
-				{
-					if (obj_timeline* tl = ObjTypeOpt(obj_timeline, found.ToInt()))
-					{
-						if (!tl->selected)
-						{
-							tl_select(ScopeAny(tl->id));
-							selectedCount++;
-						}
-					}
-				}
+				tl_select(ScopeAny(tl->id));
+				selectedCount++;
 			}
 		}
 		app_update_tl_edit(ScopeAny(global::_app->id));

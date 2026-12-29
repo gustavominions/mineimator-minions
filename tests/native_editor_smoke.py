@@ -106,6 +106,12 @@ def main():
                         [sys.executable, str(tests / "mcp_render_preset.py"), "--disposable-editor", str(port)],
                         env=env, check=True, timeout=240,
                     )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_timeline_duplicate_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_timeline_duplicate_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

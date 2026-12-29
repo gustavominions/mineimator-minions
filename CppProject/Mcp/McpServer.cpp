@@ -2674,18 +2674,37 @@ namespace CppProject
 		QString act = args["action"].toString().toLower();
 		if (act == "new")
 		{
+			if (args.contains("name") && !args["name"].isString())
+				return MakeTextResult("Project name must be a string.", true);
+			if (args.contains("folder") && !args["folder"].isString())
+				return MakeTextResult("Project folder must be a string.", true);
+			QString name = args["name"].toString();
+			bool hasFolder = args.contains("folder");
+			QString folder = args["folder"].toString();
+			QString path;
+			if (hasFolder)
+			{
+				QString pname = name.isEmpty() ? QString("New Project") : name;
+				QString filename = filename_get_valid(StringType(pname)).ToStr().QStr();
+				if (filename.isEmpty() || filename == "." || filename == ".." || QFileInfo(filename).fileName() != filename)
+					return MakeTextResult("Invalid project name.", true);
+				QDir directory(folder);
+				path = directory.filePath(filename + ".miproject");
+				QFileInfo target(path);
+				if (target.exists() || target.isSymLink())
+					return MakeTextResult("Project file already exists: " + path + ". Use open to work on it.", true);
+				if ((!directory.exists() && !QDir().mkpath(folder)) || !QDir(folder).exists())
+					return MakeTextResult("Could not create project folder: " + folder, true);
+			}
+
 			popup_close(ScopeAny(global::_app->id));
 			project_reset(ScopeAny(global::_app->id));
 			if (args.contains("name") && args["name"].isString())
-				global::_app->project_name = StringType(args["name"].toString());
-			if (args.contains("folder") && args["folder"].isString())
+				global::_app->project_name = StringType(name);
+			if (hasFolder)
 			{
-				QString folder = args["folder"].toString();
-				QDir().mkpath(folder);
 				global::_app->project_folder = StringType(folder);
-				QString pname = global::_app->project_name.ToStr().QStr();
-				if (pname.isEmpty()) pname = "New Project";
-				global::_app->project_file = StringType(QDir(folder).filePath(pname + ".miproject"));
+				global::_app->project_file = StringType(path);
 			}
 			return ToolGetAppState();
 		}

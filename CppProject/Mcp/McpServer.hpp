@@ -86,6 +86,7 @@ namespace CppProject
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);
+		QJsonObject ToolExportRig(const QJsonObject& args);
 		QJsonObject ToolExportWorldSchematic(const QJsonObject& args);
 		QJsonObject ToolBindResource(const QJsonObject& args);
 		QJsonObject ToolListResources();

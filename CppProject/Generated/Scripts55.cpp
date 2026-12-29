@@ -483,20 +483,20 @@ namespace CppProject
 				
 			}
 		
-		BoolType untrackedTextureCollision = false;
-		if (type == e_res_type_TEXTURE && res == null_ && !copied)
+		BoolType untrackedMediaCollision = false;
+		if ((type == e_res_type_TEXTURE || type == e_res_type_SOUND) && res == null_ && !copied)
 		{
 			QFileInfo target(newfn.QStr());
-			untrackedTextureCollision = (target.exists() || target.isSymLink()) &&
+			untrackedMediaCollision = (target.exists() || target.isSymLink()) &&
 				QFileInfo(fn.ToStr().QStr()) != target;
-			if (untrackedTextureCollision)
+			if (untrackedMediaCollision)
 				copied = true;
 		}
 		if (copied)
 		{
 			if (type == e_res_type_SCHEMATIC)
 				newfn = sStr(project_folder) + /*"/"*/ STR(17) + res_get_world_filename(self, filename_new_ext(filename_name(fn), /*""*/ STR(0)), filename_ext(fn));
-			else if (untrackedTextureCollision)
+			else if (untrackedMediaCollision)
 			{
 				StringType path = filename_dir(newfn) + /*"/"*/ STR(17);
 				VarType noext = filename_new_ext(filename_name(newfn), /*""*/ STR(0));

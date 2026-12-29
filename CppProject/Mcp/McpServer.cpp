@@ -3947,6 +3947,16 @@ namespace CppProject
 				for (std::size_t i = 0; i < RenderPassProfile::Count; i++)
 					passes[RenderPassProfile::names[i]] = passProfile.Milliseconds(RenderPassProfile::Stage(i));
 				meta["render_pass_ms"] = passes;
+				QJsonObject gbufferTimes, gbufferDraws;
+				for (std::size_t i = 0; i < RenderPassProfile::GbufferCount; ++i)
+					gbufferTimes[RenderPassProfile::gbufferNames[i]] = passProfile.gbufferElapsed[i] / 1000000.0;
+				for (std::size_t i = 0; i < RenderPassProfile::DrawCount; ++i)
+					gbufferDraws[RenderPassProfile::gbufferDrawNames[i]] = qint64(passProfile.gbufferDraws[i]);
+				meta["gbuffer_breakdown_ms"] = gbufferTimes;
+				meta["gbuffer_world_passes"] = gbufferDraws;
+				meta["gbuffer_calls"] = qint64(passProfile.gbufferCalls);
+				meta["gbuffer_cache_hits"] = qint64(passProfile.gbufferCacheHits);
+				meta["gbuffer_explicit_clears"] = qint64(passProfile.gbufferExplicitClears);
 			}
 		}
 

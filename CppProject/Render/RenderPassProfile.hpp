@@ -65,6 +65,75 @@ namespace CppProject
 
 		const StorageStats& Storage(std::size_t stage) const { return storage[stage]; }
 
+		enum GbufferStage : std::size_t
+		{
+			GbufferRequire, GbufferClear, GbufferColor, GbufferMask, GbufferGeometry,
+			GbufferAuxiliary, GbufferCacheStore, GbufferCacheRestore, GbufferCapture, GbufferCount
+		};
+		static constexpr const char* gbufferNames[GbufferCount] = {
+			"require", "clear", "color", "scene_mask", "geometry_mrt", "auxiliary",
+			"cache_store", "cache_restore", "capture"
+		};
+		enum GbufferDraw : std::size_t { ColorDraw, MaskDraw, GeometryDraw, AuxiliaryDraw, DrawCount };
+		static constexpr const char* gbufferDrawNames[DrawCount] = {
+			"color", "scene_mask", "geometry_mrt", "auxiliary"
+		};
+		std::array<std::int64_t, GbufferCount> gbufferElapsed{};
+		std::array<std::uint64_t, DrawCount> gbufferDraws{};
+		std::uint64_t gbufferCalls = 0, gbufferCacheHits = 0, gbufferExplicitClears = 0;
+
+		class GbufferClock
+		{
+		public:
+			GbufferClock() : profile(active && active->depth == 1 && !active->gbufferActive ? active : nullptr)
+			{
+				if (profile)
+				{
+					profile->gbufferActive = true;
+					++profile->gbufferCalls;
+					last = std::chrono::steady_clock::now();
+				}
+			}
+			~GbufferClock()
+			{
+				if (profile)
+				{
+					Mark(GbufferCapture);
+					profile->gbufferActive = false;
+				}
+			}
+			GbufferClock(const GbufferClock&) = delete;
+			GbufferClock& operator=(const GbufferClock&) = delete;
+
+			void Mark(GbufferStage stage)
+			{
+				if (!profile)
+					return;
+				auto now = std::chrono::steady_clock::now();
+				profile->gbufferElapsed[stage] += std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+				last = now;
+			}
+			void Draw(GbufferDraw draw)
+			{
+				if (profile)
+					++profile->gbufferDraws[draw];
+			}
+			void CacheHit()
+			{
+				if (profile)
+					++profile->gbufferCacheHits;
+			}
+			static void NoteClear()
+			{
+				if (active && active->depth == 1 && active->gbufferActive)
+					++active->gbufferExplicitClears;
+			}
+
+		private:
+			RenderPassProfile* profile;
+			std::chrono::steady_clock::time_point last;
+		};
+
 		class StorageClock
 		{
 		public:
@@ -141,6 +210,7 @@ namespace CppProject
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;
+		bool gbufferActive = false;
 		std::array<std::int64_t, Count> elapsed{};
 		std::array<StorageStats, Count + 1> storage{};
 		StorageStats pendingStorage;

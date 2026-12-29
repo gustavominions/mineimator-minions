@@ -1,6 +1,7 @@
 #include "World/World.hpp"
 #include "Asset/Object.hpp"
 #include "Compress.hpp"
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <cstdio>
@@ -8,6 +9,30 @@
 
 namespace CppProject
 {
+	static void CheckPreviewAtlasCache()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_WORLD_ATLAS_TEST") == 1;
+		static bool done = false;
+		if (!enabled || done || !global::_app || !Region::loader || load_active() ||
+			global::_app->window_state != "" || global::mc_res == null_ || !World::preview || !BlockStyle::airStyle)
+			return;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return;
+		QCryptographicHash hash(QCryptographicHash::Sha256);
+		for (int y = 0; y < PREVIEW_TEXTURE_SIZE; y++)
+			for (int x = 0; x < PREVIEW_TEXTURE_SIZE; x++)
+			{
+				const uint32_t rgba = BlockStyle::previewImage.pixelColor(x, y).rgba();
+				const char bytes[4] = {char(rgba >> 24), char(rgba >> 16), char(rgba >> 8), char(rgba)};
+				hash.addData(bytes, 4);
+			}
+		std::fprintf(stderr, "WORLD_ATLAS_CACHE %d %d %s\n", int(mcRes->pack_cache_loaded),
+			int(BlockStyle::previewColors.size()), hash.result().toHex().constData());
+		std::fflush(stderr);
+		done = true;
+	}
+
 	static void CheckPreviewVertexReuse()
 	{
 		Region region("r.0.0.mca");
@@ -74,6 +99,7 @@ namespace CppProject
 
 	void RunWorldLifecycleTest()
 	{
+		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");
 		static QElapsedTimer deadline;
 		static int phase = 0;

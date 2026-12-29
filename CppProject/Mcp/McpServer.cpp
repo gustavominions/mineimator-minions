@@ -2593,12 +2593,36 @@ namespace CppProject
 		}
 		if (act == "save")
 		{
+			QString activePath = global::_app->project_file.ToStr().QStr();
 			QString path = args["path"].toString();
 			if (path.isEmpty())
-				path = global::_app->project_file.ToStr().QStr();
+				path = activePath;
 			if (path.isEmpty())
 				return MakeTextResult("No project file path. Provide path to save.", true);
+
+			auto pathKey = [](const QString& value)
+			{
+				QFileInfo info(value);
+				QString canonical = info.canonicalFilePath();
+				if (!canonical.isEmpty())
+					return canonical;
+				QString parent = info.absoluteDir().canonicalPath();
+				return parent.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir(parent).filePath(info.fileName());
+			};
+			bool activeSave = activePath.isEmpty() || QFileInfo(activePath) == QFileInfo(path) ||
+#if OS_WINDOWS
+				pathKey(activePath).compare(pathKey(path), Qt::CaseInsensitive) == 0;
+#else
+				pathKey(activePath) == pathKey(path);
+#endif
+			auto changed = global::_app->project_changed;
+			auto recent = global::_app->recent_add_wait;
 			BoolType saved = project_save(ScopeAny(global::_app->id), StringType(path));
+			if (!activeSave)
+			{
+				global::_app->project_changed = changed;
+				global::_app->recent_add_wait = recent;
+			}
 			QJsonObject out;
 			out["saved"] = bool(saved);
 			out["path"] = path;

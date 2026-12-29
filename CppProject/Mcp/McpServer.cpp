@@ -2131,6 +2131,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolCameraLookAt(const QJsonObject& args)
 	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* cam = FindCameraByArg(args);
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
@@ -2139,12 +2141,32 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		if (args.contains("pos") && !IsNumericPoint(args["pos"], 3))
+		auto validPoint = [](const QJsonValue& value) {
+			if (!IsNumericPoint(value, 3))
+				return false;
+			for (const QJsonValue& component : value.toArray())
+				if (!std::isfinite(component.toDouble()))
+					return false;
+			return true;
+		};
+		if (args.contains("pos") && !validPoint(args["pos"]))
 			return MakeTextResult("pos must contain three numbers.", true);
-		if (args.contains("target") && !IsNumericPoint(args["target"], 3))
+		if (args.contains("target") && !validPoint(args["target"]))
 			return MakeTextResult("target must contain three numbers.", true);
-		if (args.contains("target_offset") && !IsNumericPoint(args["target_offset"], 3))
+		if (args.contains("target_offset") && !validPoint(args["target_offset"]))
 			return MakeTextResult("target_offset must contain three numbers.", true);
+		obj_timeline* targetTimeline = nullptr;
+		if (!args.contains("target"))
+		{
+			if (args["target_save_id"].isString())
+			{
+				VarType found = save_id_find(StringType(args["target_save_id"].toString()));
+				if (found != null_)
+					targetTimeline = ObjTypeOpt(obj_timeline, found.ToInt());
+			}
+			if (!targetTimeline)
+				return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
+		}
 		if (args.contains("frame"))
 		{
 			action_tl_play_break(ScopeAny(global::_app->id));
@@ -2169,32 +2191,20 @@ namespace CppProject
 		}
 
 		double tx = 0.0, ty = 0.0, tz = 0.0;
-		bool hasTarget = false;
-		if (args.contains("target") && args["target"].isArray() && args["target"].toArray().size() >= 3)
+		if (args.contains("target"))
 		{
 			QJsonArray t = args["target"].toArray();
 			tx = t[0].toDouble();
 			ty = t[1].toDouble();
 			tz = t[2].toDouble();
-			hasTarget = true;
 		}
-		else if (args.contains("target_save_id") && args["target_save_id"].isString())
+		else
 		{
-			VarType found = save_id_find(StringType(args["target_save_id"].toString()));
-			if (found != null_)
-			{
-				if (obj_timeline* tgt = ObjTypeOpt(obj_timeline, found.ToInt()))
-				{
-					tl_update_matrix(ScopeAny(tgt->id));
-					tx = tgt->world_pos.Value(X_).ToReal();
-					ty = tgt->world_pos.Value(Y_).ToReal();
-					tz = tgt->world_pos.Value(Z_).ToReal();
-					hasTarget = true;
-				}
-			}
+			tl_update_matrix(ScopeAny(targetTimeline->id));
+			tx = targetTimeline->world_pos.Value(X_).ToReal();
+			ty = targetTimeline->world_pos.Value(Y_).ToReal();
+			tz = targetTimeline->world_pos.Value(Z_).ToReal();
 		}
-		if (!hasTarget)
-			return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
 
 		if (args.contains("target_offset") && args["target_offset"].isArray() && args["target_offset"].toArray().size() >= 3)
 		{

@@ -80,6 +80,46 @@ try:
     call("history_action", action="redo")
     assert_names([prefix, sibling_name, cube_name])
 
+    call("select_timelines", save_ids=[folder, sibling])
+    selected = [call("get_timeline", save_id=sid)["selected"] for sid in targets]
+    flag_keys = ("hide", "lock", "ghost")
+
+    def flags():
+        states = [call("get_timeline", save_id=sid) for sid in targets]
+        return [tuple(item[key] for key in flag_keys) for item in states]
+
+    def assert_flags(expected):
+        actual = flags()
+        assert actual == expected, (actual, expected)
+
+    original_flags = flags()
+    f0, s0, c0 = original_flags
+    f1 = (not f0[0], f0[1], f0[2])
+    f2 = (f1[0], not f0[1], f0[2])
+    f3 = (f2[0], f2[1], not f0[2])
+    s1 = (not s0[0], s0[1], s0[2])
+    flag_history = [original_flags, [f1, s0, c0], [f2, s0, c0], [f3, s0, c0], [f3, s1, c0]]
+
+    call("set_timeline_flags", save_id=folder, **dict(zip(flag_keys, f3)))
+    assert_flags(flag_history[3])
+    call("set_timeline_flags", save_id=sibling, hide=s1[0])
+    assert_flags(flag_history[4])
+    assert [call("get_timeline", save_id=sid)["selected"] for sid in targets] == selected
+
+    call("set_timeline_flags", save_id=sibling, hide=s1[0])
+    call("set_timeline_flags", save_id=sibling, hide=s0[0], lock="false", error=True)
+    assert_flags(flag_history[4])
+
+    for expected in reversed(flag_history[:-1]):
+        call("history_action", action="undo")
+        assert_flags(expected)
+    for expected in flag_history[1:]:
+        call("history_action", action="redo")
+        assert_flags(expected)
+    for expected in reversed(flag_history[:-1]):
+        call("history_action", action="undo")
+        assert_flags(expected)
+
     a = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 3})
     b = call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 5})
     assert a["keyframe_id"] == b["keyframe_id"]

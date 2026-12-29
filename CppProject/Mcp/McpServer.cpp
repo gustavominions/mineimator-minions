@@ -970,7 +970,7 @@ namespace CppProject
 			p["hide"] = MakeProp("boolean", "Hide timeline");
 			p["lock"] = MakeProp("boolean", "Lock timeline");
 			p["ghost"] = MakeProp("boolean", "Ghost mode");
-			tools.append(MakeToolDef("set_timeline_flags", "Toggle hide, lock, or ghost flags on a timeline.", p));
+			tools.append(MakeToolDef("set_timeline_flags", "Set hide, lock, or ghost flags on one timeline. Each changed flag is a separate undo step.", p));
 		}
 		{
 			QJsonObject p;
@@ -1935,11 +1935,37 @@ namespace CppProject
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
-		if (args.contains("hide")) tl->hide = BoolType(args["hide"].toBool());
-		if (args.contains("lock")) tl->lock = BoolType(args["lock"].toBool());
-		if (args.contains("ghost")) tl->ghost = BoolType(args["ghost"].toBool());
-		global::_app->project_changed = true;
-		view_changed();
+		for (const QString& key : {QString("hide"), QString("lock"), QString("ghost")})
+			if (args.contains(key) && !args[key].isBool())
+				return MakeTextResult(key + " must be a boolean.", true);
+
+		auto setFlag = [&](const QString& key, VarType& flag, IntType script)
+		{
+			if (!args.contains(key))
+				return false;
+			BoolType enabled = args[key].toBool();
+			if (BoolType(flag) == enabled)
+				return false;
+			VarType hobj = history_save_var_start(ScopeAny(global::_app->id), script, false);
+			history_save_var(ScopeAny(hobj.ToInt()), tl->id, flag, enabled);
+			flag = enabled;
+			return true;
+		};
+
+		bool hideChanged = setFlag("hide", tl->hide, ID_action_tl_hide);
+		bool lockChanged = setFlag("lock", tl->lock, ID_action_tl_lock);
+		bool ghostChanged = setFlag("ghost", tl->ghost, ID_action_tl_ghost);
+		if (hideChanged)
+		{
+			if (tl->type == e_tl_type_MODIFIER)
+				tl_modifier_apply(tl->parent);
+			render_world_changed();
+		}
+		if (hideChanged || lockChanged || ghostChanged)
+		{
+			global::_app->project_changed = true;
+			view_changed();
+		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
 	}
 

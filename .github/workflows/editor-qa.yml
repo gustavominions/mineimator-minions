@@ -50,7 +50,7 @@ jobs:
             libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
             libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
-            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
@@ -247,6 +247,7 @@ jobs:
           PY
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then

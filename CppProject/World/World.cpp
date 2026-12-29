@@ -9,7 +9,9 @@
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/Texture.hpp"
 
+#include <QCoreApplication>
 #include <QDirIterator>
+#include <QTemporaryDir>
 
 namespace CppProject
 {
@@ -317,7 +319,7 @@ namespace CppProject
 		}
 	}
 
-	BoolType World::AddSave(QString dir)
+	BoolType World::ReadSave(QString dir, SaveInfo& info, BoolType readPlayer)
 	{
 		StringType levelsDat = dir + "/level.dat";
 		if (!QFile(levelsDat).exists())
@@ -328,7 +330,7 @@ namespace CppProject
 			return false;
 
 		// Get save info
-		SaveInfo info;
+		info = SaveInfo{};
 		try
 		{
 			NbtStream stream(bytesRaw, QHash<NbtType, QVector<StringType>>({
@@ -418,9 +420,9 @@ namespace CppProject
 			};
 
 			// Load player
-			if (data->HasKey("Player"))
+			if (readPlayer && data->HasKey("Player"))
 				loadPlayerData(data->Compound("Player"));
-			else
+			else if (readPlayer)
 			{
 				// Get player from newest <UUID>.dat file
 				QDir playerDir(dir + "/playerdata");
@@ -490,8 +492,15 @@ namespace CppProject
 		if (endDir.exists() && !endDir.isEmpty())
 			info.dimDir["the_end"] = endDir;
 
-		World::saves[dir] = info;
+		return true;
+	}
 
+	BoolType World::AddSave(QString dir)
+	{
+		SaveInfo info{};
+		if (!ReadSave(dir, info))
+			return false;
+		saves[dir] = info;
 		return true;
 	}
 
@@ -591,6 +600,90 @@ namespace CppProject
 		}
 
 		schematic.Save(filename);
+	}
+
+	void World::ExportLocalSchematic(const QString& root, const QString& dimension, const WorldBox& box, const QString& filename)
+	{
+		SaveInfo info{};
+		if (!QCoreApplication::instance() ||
+			QThread::currentThread() != QCoreApplication::instance()->thread() ||
+			!global::_app || !Region::loader || Region::loader->IsActive() || Region::loader->HasPause() ||
+			!regions.isEmpty() || (preview && !preview->exportFilename.isEmpty()) ||
+			!global::_app->window_state.QStr().isEmpty() || global::_app->timeline_playing)
+			throw QString("World export requires the idle editor");
+		if (!QDir::isAbsolutePath(root) || !QFileInfo(root).isDir() || !ReadSave(root, info, false))
+			throw QString("Could not open Minecraft world");
+		if (!info.dimDir.contains(dimension) || !info.dimDir.value(dimension).exists())
+			throw QString("World dimension not found");
+
+		const WorldVec begin = box.start, end = box.end;
+		if (!box.active || begin.x < -30000000 || begin.z < -30000000 ||
+			end.x > 30000000 || end.z > 30000000 ||
+			begin.y < CHUNK_HEIGHT_MIN || end.y > CHUNK_HEIGHT_MAX ||
+			end.x <= begin.x || end.y <= begin.y || end.z <= begin.z)
+			throw QString("Invalid Minecraft selection");
+		const qint64 dx = end.x - begin.x, dy = end.y - begin.y, dz = end.z - begin.z;
+		if (dx > 128 || dy > 128 || dz > 128 || dx * dy * dz > 1048576)
+			throw QString("Selection exceeds 128 blocks per axis or 1048576 blocks");
+
+		SchematicExport schematic(box, info.dataVersion, false, false);
+		QFileInfo target(filename);
+		if (!QDir::isAbsolutePath(filename) || target.exists() || target.isSymLink() ||
+			!target.absoluteDir().exists() || !filename.endsWith(schematic.Extension(), Qt::CaseInsensitive))
+			throw QString("Output must be a new absolute " + schematic.Extension() + " file");
+
+		const QDir directory = info.dimDir.value(dimension);
+		const QString extension = directory.nameFilters().contains("*.mcr") ? ".mcr" : ".mca";
+		auto regionCoord = [](IntType n) {
+			return n < 0 ? (n + 1) / REGION_SIZE - 1 : n / REGION_SIZE;
+		};
+		bool found = false;
+		for (IntType z = regionCoord(begin.z); z <= regionCoord(end.z - 1); ++z)
+			for (IntType x = regionCoord(begin.x); x <= regionCoord(end.x - 1); ++x)
+			{
+				const QString path = directory.filePath("r." + NumStr(x) + "." + NumStr(z) + extension);
+				QFileInfo source(path);
+				if (!source.exists())
+					continue;
+				if (!source.isFile() || !source.isReadable())
+					throw QString("Could not read world region");
+				if (source.size() > 256 * 1024 * 1024)
+					throw QString("Region exceeds 256 MiB export limit");
+				Region region(path);
+				region.Load(schematic.box, &schematic);
+				if (region.loadStatus == Region::LOAD_ERROR)
+					throw QString("Could not load region " + path);
+				found = true;
+			}
+		if (!found)
+			throw QString("No region found in selection");
+
+		QTemporaryDir temporary(target.absoluteDir().filePath(".mineimator-world-XXXXXX"));
+		if (!temporary.isValid())
+			throw QString("Could not stage world schematic");
+		const QString staged = temporary.filePath("selection" + schematic.Extension());
+		schematic.Save(staged);
+		QFile source(staged), destination(filename);
+		if (!source.open(QIODevice::ReadOnly) || !source.size())
+			throw QString("Could not read staged schematic");
+		if (!destination.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+			throw QString("Could not create new schematic: " + destination.errorString());
+
+		bool success = true;
+		QByteArray buffer;
+		while (!source.atEnd())
+		{
+			buffer = source.read(65536);
+			if (buffer.isEmpty() || destination.write(buffer) != buffer.size())
+			{
+				success = false;
+				break;
+			}
+		}
+		success = success && destination.flush();
+		destination.close();
+		if (!success)
+			throw QString("Could not complete new schematic; partial file may remain at " + filename);
 	}
 
 	WorldVec::operator VecType() const

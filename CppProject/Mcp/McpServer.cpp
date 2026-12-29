@@ -7,6 +7,7 @@
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
 #include "ExportJob.hpp"
+#include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 
 #include <QBuffer>
@@ -1168,6 +1169,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["world_path"] = MakeProp("string", "Absolute path to the local Minecraft world folder containing level.dat");
+			p["dimension"] = MakeProp("string", "overworld, the_nether or the_end");
+			p["start"] = MakeArrayProp("integer", "Inclusive Minecraft block coordinate [x,y,z]", 3);
+			p["end"] = MakeArrayProp("integer", "Exclusive Minecraft block coordinate [x,y,z]", 3);
+			p["output_path"] = MakeProp("string", "Absolute path to a new .schem or legacy .schematic file");
+			tools.append(MakeToolDef("export_world_schematic", "Export a bounded unfiltered selection from a local Minecraft world while the editor is idle. Does not open the preview or change the scene; use import_asset_to_scene to import the output.", p, {"world_path","dimension","start","end","output_path"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Target timeline save_id");
 			p["resource_save_id"] = MakeProp("string", "Imported resource save_id (from import_asset or list_resources)");
 			p["slot"] = MakeProp("string", "Target slot: skin, texture, material, normal, font, or sound");
@@ -1313,6 +1323,7 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
+		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
 		if (name == "import_asset_to_scene") return ToolImportAssetToScene(args);
 		if (name == "bind_resource") return ToolBindResource(args);
 		if (name == "list_resources") return ToolListResources();
@@ -2918,6 +2929,41 @@ namespace CppProject
 		out["display_name"] = res->display_name.ToStr().QStr();
 		out["ready"] = bool(res->ready);
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolExportWorldSchematic(const QJsonObject& args)
+	{
+		auto readPoint = [](const QJsonValue& value, WorldVec& result) {
+			if (!value.isArray() || value.toArray().size() != 3)
+				return false;
+			const QJsonArray a = value.toArray();
+			for (int i = 0; i < 3; ++i)
+			{
+				const double v = a[i].toDouble(std::numeric_limits<double>::quiet_NaN());
+				if (!std::isfinite(v) || v != std::floor(v) || v < -30000000 || v > 30000000)
+					return false;
+				result[i] = IntType(v);
+			}
+			return true;
+		};
+		WorldVec start, end;
+		if (!readPoint(args["start"], start) || !readPoint(args["end"], end))
+			return MakeTextResult("Start and end must contain three integer Minecraft coordinates.", true);
+		const QString dimension = args["dimension"].toString();
+		if (dimension != "overworld" && dimension != "the_nether" && dimension != "the_end")
+			return MakeTextResult("Choose overworld, the_nether or the_end.", true);
+		const QString root = args["world_path"].toString(), path = args["output_path"].toString();
+		if (root.isEmpty() || path.isEmpty())
+			return MakeTextResult("Specify the world folder and new output file.", true);
+		try
+		{
+			World::ExportLocalSchematic(root, dimension, WorldBox(start, end), path);
+		}
+		catch (const QString& error)
+		{
+			return MakeTextResult(error, true);
+		}
+		return MakeJsonResult(QJsonObject{{"path", path}, {"dimension", dimension}, {"saved", true}});
 	}
 
 	QJsonObject McpServer::ToolImportAssetToScene(const QJsonObject& args)

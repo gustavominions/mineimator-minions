@@ -1,0 +1,242 @@
+import argparse
+import ctypes as C
+import gzip
+import json
+from pathlib import Path
+import struct
+import tempfile
+import time
+import urllib.request
+
+def be(fmt, *values):
+    return struct.pack(">" + fmt, *values)
+
+def string(value):
+    value = value.encode()
+    return be("H", len(value)) + value
+
+def tag(kind, name, payload):
+    return bytes((kind,)) + string(name) + payload
+
+def compound(*tags):
+    return b"".join(tags) + b"\0"
+
+def number(name, value, kind=3):
+    return tag(kind, name, be({1:"b",2:"h",3:"i"}[kind], value))
+
+def text(name, value):
+    return tag(8, name, string(value))
+
+def array(name, payload):
+    return tag(7, name, be("i", len(payload)) + payload)
+
+def container(name, *tags):
+    return tag(10, name, compound(*tags))
+
+def nlist(name, kind, entries=()):
+    return tag(9, name, bytes((kind,)) + be("i", len(entries)) + b"".join(entries))
+
+def root(*tags, name=""):
+    return tag(10, name, compound(*tags))
+
+def chunk(x, block):
+    section = compound(
+        number("Y", 4, 1),
+        container("block_states", nlist("palette", 10, [compound(text("Name", block))])),
+        container("biomes", nlist("palette", 8, [string("minecraft:plains")])),
+        array("SkyLight", bytes([255]) * 2048),
+        array("BlockLight", bytes(2048)))
+    return root(number("DataVersion", 3700), number("xPos", x), number("zPos", 0),
+                number("yPos", -4), text("Status", "minecraft:full"),
+                nlist("sections", 10, [section]), nlist("block_entities", 10))
+
+def lz4_stream(data):
+    lz = C.CDLL("liblz4.so.1")
+    hashlib = C.CDLL("libxxhash.so.0")
+    lz.LZ4_compressBound.argtypes = [C.c_int]
+    lz.LZ4_compressBound.restype = C.c_int
+    lz.LZ4_compress_default.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+    lz.LZ4_compress_default.restype = C.c_int
+    lz.LZ4_decompress_safe.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+    lz.LZ4_decompress_safe.restype = C.c_int
+    hashlib.XXH32.argtypes = [C.c_void_p,C.c_size_t,C.c_uint32]
+    hashlib.XXH32.restype = C.c_uint32
+    dest = C.create_string_buffer(lz.LZ4_compressBound(len(data)))
+    count = lz.LZ4_compress_default(data, dest, len(data), len(dest))
+    assert 0 < count < len(data) <= 65536
+    payload = dest.raw[:count]
+    check = C.create_string_buffer(len(data))
+    assert lz.LZ4_decompress_safe(payload, check, count, len(data)) == len(data)
+    assert check.raw == data
+    checksum = hashlib.XXH32(data, len(data), 0x9747b28c) & 0xffffffF
+    header = lambda method, c, o, h: b"LZ4Block" + struct.pack("<BIII", method, c, o, h)
+    return header(0x26, count,len(data), checksum) + payload + header(0x16,0,0,0)
+
+def world_bytes():
+    level = root(container("Data",
+              number("version", 19133), number("DataVersion", 3700),
+              text("LevelName","Minions LZ4 QA"),
+              number("SpawnX", 15), number("SpawnY", 81), number("SpawnZ", 8)))
+    inline = lz4_stream(chunk(0,"minecraft:stone"))
+    external = lz4_stream(chunk(1,"minecraft:gold_block"))
+    assert len(inline) < 4091
+    region = bytearray(4*4096)
+    region[0:4] = be("I", (2 << 8) | 1)
+    region[4:8] = be("I", (3 << 8) | 1)
+    record = be("I",len(inline)+1)+bytes([4])+inline
+    region[8192:8192+len(record)] = record
+    region[12288:12293] = be("I", 1) + bytes([132])
+    return level, region, external
+
+def schematic_bytes():
+    size = 32*16*16
+    indices = (bytes([1])*16 + bytes([2])*16)*16*16
+    assert len(indices)==size
+    return root(container("Schematic", number("Version",3), number("DataVersion",3700),
+                number("Width",32,2), number("Height",16,2), number("Length",16,2),
+                tag(11,"Offset", be("iiii",3,0,0,0)),
+                container("Blocks",
+                  container("Palette",number("minecraft:air",0),number("minecraft:stone",1),number("minecraft:gold_block",2)),
+                  array("Data",indices), nlist("BlockEntities",10)),
+                nlist("Entities",10)))
+
+def create_fixture(base):
+    world = base / "minions-lz4"
+    region_dir = world / "region"
+    region_dir.mkdir(parents=True)
+    level, region, external = world_bytes()
+    (world / "level.dat").write_bytes(gzip.compress(level, mtime=0))
+    (region_dir / "r.0.0.mca").write_bytes(region)
+    (region_dir / "c.1.0.mcc").write_bytes(external)
+    schem = base / "two-chunks.schem"
+    schem.write_bytes(gzip.compress(schematic_bytes(),mtime=0))
+    return world,schem
+
+def read_nbt(data):
+    pos = 0
+    def scalar(fmt):
+        nonlocal pos
+        size = struct.calcsize(">" + fmt)
+        result = struct.unpack_from(">" + fmt, data, pos)[0]
+        pos += size
+        return result
+    def take(size):
+        nonlocal pos
+        assert size >= 0 and pos + size <= len(data)
+        result = data[pos:pos+size]
+        pos += size
+        return result
+    def readstr():
+        return take(scalar("H")).decode()
+    def value(kind):
+        if kind in (1,2,3,4,5,6):
+            return scalar({1:"b",2:"h",3:"i",4:"q",5:"f",6:"d"}[kind])
+        if kind == 7:
+            return take(scalar("i"))
+        if kind == 8:
+            return readstr()
+        if kind == 9:
+            child, count = scalar("B"), scalar("i")
+            return [value(child) for _ in range(count)]
+        if kind == 10:
+            result = {}
+            while True:
+                child = scalar("B")
+                if not child:
+                    return result
+                key = readstr()
+                result[key] = value(child)
+        if kind in (11,12):
+            return [scalar("i" if kind == 11 else "q") for _ in range(scalar("i"))]
+        raise AssertionError(kind)
+    assert scalar("B")==10
+    readstr()
+    result=value(10)
+    assert pos==len(data)
+    return result
+
+def validate_schematic(path):
+    data=read_nbt(gzip.decompress(path.read_bytes()))["Schematic"]
+    assert data["Version"]==3 and data["DataVersion"]>=3700,data
+    assert (data["Width"],data["Height"],data["Length"])==(32,16,16),data
+    blocks=data["Blocks"]
+    palette={v:k for k,v in blocks["Palette"].items()}
+    indices=[]
+    pending=shift=0
+    for byte in blocks["Data"]:
+        pending |= (byte & 127) << shift
+        if byte & 128:
+            shift += 7
+        else:
+            indices.append(pending)
+            pending=shift=0
+    assert not shift and len(indices)==8192
+    expected=["minecraft:stone"]*16 + ["minecraft:gold_block"]*16
+    assert [palette[i] for i in indices]==expected*16*16
+
+def exercise(world, generated, port, project):
+    rid = 0
+    def call(tool, /, expect_error=False, **args):
+        nonlocal rid
+        rid += 1
+        payload = json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call","params":{"name":tool,"arguments":args}}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp",payload,headers={"Content-Type":"application/json","Accept":"application/json"})
+        with urllib.request.urlopen(req, timeout=120) as response:
+            reply=json.load(response)
+        assert "error" not in reply, reply
+        result=reply["result"]
+        assert result.get("isError",False)==expect_error,result
+        if expect_error:
+            return result
+        return json.loads(result["content"][0]["text"])
+    assert call("get_app_state")["assets_ready"]
+    call("project_action",action="new",name="schematic-test",folder=str(project))
+    validate_schematic(generated)
+    original_files={p:p.read_bytes() for p in world.rglob("*") if p.is_file()}
+    before=call("get_app_state")
+    schem=generated.with_name("exported-world.schem")
+    args={"world_path":str(world), "dimension":"overworld", "start":[0,64,0], "end":[32,80,16], "output_path":str(schem)}
+    result=call("export_world_schematic",**args)
+    assert result["saved"] and Path(result["path"])==schem,result
+    validate_schematic(schem)
+    saved=schem.read_bytes()
+    call("export_world_schematic",expect_error=True,**args)
+    assert schem.read_bytes()==saved
+    after=call("get_app_state")
+    for key in ("project_name","project_folder","project_file","project_changed","timeline_count","selected_save_ids","timeline_marker","window_state","active_camera_save_id"):
+        assert before.get(key)==after.get(key),(key,before.get(key),after.get(key))
+    assert all(p.read_bytes()==data for p,data in original_files.items())
+    result=call("import_asset_to_scene",path=str(schem))
+    assert result["ok"] and result["created_count"]>=1 and result["created_timelines"],result
+    deadline=time.monotonic()+60
+    while time.monotonic()<deadline:
+        resources=call("list_resources")["resources"]
+        matches=[r for r in resources if Path(r["filename"]).name==schem.name]
+        if matches and any(r["ready"] for r in matches):
+            break
+        time.sleep(.25)
+    else:
+        raise AssertionError(("schematic did not become ready",resources))
+    assert call("project_action",action="save")["saved"]
+    print("schematic fixture imported, instantiated and saved")
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--output",type=Path)
+    parser.add_argument("--disposable-editor",type=int)
+    opts=parser.parse_args()
+    if opts.output:
+        opts.output.mkdir(parents=True,exist_ok=True)
+        world,schem=create_fixture(opts.output)
+        print(world,schem)
+    if opts.disposable_editor:
+        with tempfile.TemporaryDirectory(prefix="minions-world-qa-") as tmp:
+            base=Path(tmp)
+            world,schem=create_fixture(base)
+            project=base/"project";project.mkdir()
+            exercise(world,schem,opts.disposable_editor,project)
+    elif not opts.output:
+        parser.error("provide --output or --disposable-editor")
+
+if __name__ == "__main__":
+    main()

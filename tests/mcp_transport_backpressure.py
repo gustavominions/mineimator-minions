@@ -35,7 +35,7 @@ def main():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     rid = time.monotonic_ns() % (1 << 40)
 
-    def payload(name, **args):
+    def payload(name, /, **args):
         nonlocal rid
         rid += 1
         return {"jsonrpc": "2.0", "id": rid, "method": "tools/call",

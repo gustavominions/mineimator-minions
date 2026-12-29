@@ -4271,6 +4271,13 @@ namespace CppProject
 #endif
 		}
 
+		bool RenderQueueEditorIdle()
+		{
+			return global::_app && IsAssetsReady() && !load_active() && global::_app->window_state.QStr() == "" &&
+				global::_app->popup_current == null_ && !bool(global::_app->window_place) &&
+				!global::_app->place_build && !global::_app->place_selection;
+		}
+
 		bool RenderQueueProjectSnapshot(QString& path, QByteArray& digest)
 		{
 			if (!global::_app || global::_app->project_changed || load_active())
@@ -4602,9 +4609,7 @@ namespace CppProject
 	{
 		if (renderQueuePersistenceBlocked)
 			return MakeTextResult(renderQueuePersistenceError, true);
-		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() ||
-			!global::_app || !IsAssetsReady() || global::_app->window_state.QStr() != "" || global::_app->popup_current != null_ ||
-			bool(global::_app->window_place) || global::_app->place_build || global::_app->place_selection)
+		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
 			return MakeTextResult("Pause the render queue and wait for the editor to become idle.", true);
 		QString projectPath;
 		QByteArray projectDigest;
@@ -4872,9 +4877,7 @@ namespace CppProject
 				renderQueuePauseReason = "manifest write failed";
 			}
 		}
-		if (!renderQueueRunning || lastExport.Active() || !IsAssetsReady() || load_active() ||
-			global::_app->window_state.QStr() != "" || global::_app->popup_current != null_ ||
-			bool(global::_app->window_place) || global::_app->place_build || global::_app->place_selection)
+		if (!renderQueueRunning || lastExport.Active() || !RenderQueueEditorIdle())
 			return;
 		int index = -1;
 		for (int i = 0; i < renderQueue.size(); ++i)
@@ -5159,8 +5162,10 @@ namespace CppProject
 			if (selectedRow >= 0 && table->currentRow() != selectedRow)
 				table->selectRow(selectedRow);
 			const bool stopped = state != "running" && state != "pausing";
-			add->setEnabled(current["persistent"].toBool() && stopped && cameras->count() && !lastExport.Active());
-			run->setEnabled(state != "running" && (pending || state == "pausing"));
+			const bool idle = RenderQueueEditorIdle() && !lastExport.Active();
+			const bool persistent = current["persistent"].toBool();
+			add->setEnabled(persistent && stopped && cameras->count() && idle);
+			run->setEnabled(persistent && state != "running" && ((pending && idle) || state == "pausing"));
 			pause->setEnabled(state == "running");
 			cancel->setEnabled(selectedState == "pending" || selectedState == "running");
 			retry->setEnabled(stopped && (selectedState == "failed" || selectedState == "cancelled"));

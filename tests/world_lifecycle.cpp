@@ -12,7 +12,6 @@
 #include <QDialog>
 #include <QComboBox>
 #include <QLineEdit>
-#include <QLabel>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
@@ -756,7 +755,7 @@ namespace CppProject
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
 		static QElapsedTimer deadline;
 		static int phase = 0;
-		static QString first, second;
+		static QString first, second, cameraSaveId;
 		if (!enabled)
 			return false;
 		static QTemporaryDir directory;
@@ -800,7 +799,11 @@ namespace CppProject
 			{
 				if (global::_app->window_state != "")
 					return true;
-				popup_close(scope);
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
 				project_reset(scope);
 				const QString folder = QDir(directory.path()).filePath("project");
 				if (!QDir().mkpath(folder))
@@ -817,10 +820,36 @@ namespace CppProject
 				project_update_counts();
 				if (!project_save(scope))
 					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				phase = 10;
+			}
+			else if (phase == 10)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				popup_show(scope, global::_app->popup_exportmovie);
 				script_execute(scope, {ID_action_show_render_queue});
 				QDialog* window = dialog();
 				if (!window || !window->isVisible())
 					throw QString("registered native queue action did not show its dialog");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				if (!add || !run || global::_app->popup_current == null_ || add->isEnabled() || run->isEnabled())
+					throw QString("queue controls enabled before native popup finished closing");
+				phase = 11;
+			}
+			else if (phase == 11)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue dialog disappeared");
 				auto* cameras = window->findChild<QComboBox*>("queueCamera");
 				auto* output = window->findChild<QLineEdit*>("queueOutput");
 				auto* width = window->findChild<QSpinBox*>("queueWidth");
@@ -833,7 +862,9 @@ namespace CppProject
 				auto* table = window->findChild<QTableWidget*>("queueJobs");
 				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !run || !table)
 					throw QString("native render queue controls missing");
-				const int cameraIndex = cameras->findData(camera->save_id.ToStr().QStr());
+				if (!add->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
 				if (cameraIndex < 0)
 					throw QString("saved camera missing from queue list");
 				cameras->setCurrentIndex(cameraIndex);
@@ -844,23 +875,10 @@ namespace CppProject
 				renderer->setCurrentIndex(renderer->findData(QString("quick")));
 				first = QDir(directory.path()).filePath("first.mp4");
 				second = QDir(directory.path()).filePath("second.mp4");
-				auto* message = window->findChild<QLabel*>("queueMessage");
-				auto* status = window->findChild<QLabel*>("queueStatus");
-				if (!message || !status)
-					throw QString("native queue feedback controls missing");
-				std::fprintf(stderr, "queue ui prep: project=%s exists=%d canonical=%s dirty=%d window=%s popup=%lld place=%d status=%s start=%d add=%d\n",
-					qPrintable(global::_app->project_file.ToStr().QStr()), int(QFileInfo::exists(global::_app->project_file.ToStr().QStr())),
-					qPrintable(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()), int(bool(global::_app->project_changed)),
-					qPrintable(global::_app->window_state.QStr()), static_cast<long long>(global::_app->popup_current),
-					int(bool(global::_app->window_place)), qPrintable(status->text()), int(run->isEnabled()), int(add->isEnabled()));
 				for (const QString& path : {first, second})
 				{
 					output->setText(path);
 					add->click();
-					std::fprintf(stderr, "queue ui add: output=%s parent=%s selected=%s rows=%d add=%d run=%d status=%s result=%s\n",
-						qPrintable(path), qPrintable(QFileInfo(path).absoluteDir().canonicalPath()), qPrintable(cameras->currentData().toString()),
-						table->rowCount(), int(add->isEnabled()), int(run->isEnabled()), qPrintable(status->text()), qPrintable(message->text()));
-					std::fflush(stderr);
 				}
 				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
 					table->item(1, 3)->text() != "pending" || !run->isEnabled())

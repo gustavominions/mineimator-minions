@@ -8,6 +8,10 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
+#include "Asset/Sprite.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QCryptographicHash>
+#include <QDebug>
 
 namespace CppProject
 {
@@ -375,24 +379,38 @@ namespace CppProject
 			log({ /*"Minecraft map error"*/ STR(2833), /*"Colors not found"*/ STR(2836) });
 			return IntType(0);
 		}
-		IntType surf = surface_create({ IntType(128), IntType(128) });
-		surface_set_target(surf);
-	{
-		draw_clear_alpha(c_black, 0.0);
-		IntType col;
-		for (IntType xx = IntType(0); xx < IntType(128); xx++)
+		QImage image(128, 128, QImage::Format_RGBA8888);
+		image.fill(Qt::transparent);
+		for (int y = 1; y < 128; y++)
 		{
-			for (IntType yy = IntType(0); yy < IntType(128); yy++)
+			uchar* row = image.scanLine(y);
+			for (int x = 0; x < 128; x++)
 			{
-				col = buffer_peek(global::buffer_current, (IntType)(colors + (xx + yy * IntType(128))), buffer_u8);
-				if (col > IntType(3))
-					draw_point_color(xx + (IntType(1) * (IntType)is_cpp()), yy + (IntType(1) * (IntType)is_cpp()), (IntType)(global::minecraft_map_color_array.ValueRef(col)));
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - 1) * 128)), buffer_u8);
+				if (col > 3)
+				{
+					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
+					uchar* pixel = row + x * 4;
+					pixel[0] = rgb.red();
+					pixel[1] = rgb.green();
+					pixel[2] = rgb.blue();
+					pixel[3] = 255;
+				}
 			}
 		}
-	}
-		surface_reset_target();
-		map = texture_surface(surf);
-		surface_free(surf);
+		map = texture_page_add_res((new Sprite(image, QPoint()))->id, true);
+		if (Sprite* sprite = FindSprite(map))
+		{
+			QImage actual(128, 128, QImage::Format_RGBA8888);
+			for (int y = 0; y < 128; y++)
+				for (int x = 0; x < 128; x++)
+					actual.setPixelColor(x, y, sprite->GetPixel(0, QPoint(x, y)));
+			auto digest = [](const QImage& img) {
+				return QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(img.constBits()), 128 * 128 * 4), QCryptographicHash::Sha256).toHex();
+			};
+			qInfo() << "minecraft map cpu sprite sha256" << fn.QStr() << digest(actual)
+				<< "image" << digest(image) << "match" << (actual == image);
+		}
 		ds_map_destroy(rootmap);
 		return map;
 	}

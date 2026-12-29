@@ -886,8 +886,6 @@ namespace CppProject
 		return name;
 	}
 	
-	bool project_load_use_reset_skip_keyframes();
-
 	void project_reset(ScopeAny self)
 	{
 		log({ /*"Resetting project"*/ STR(3510) });
@@ -948,7 +946,7 @@ namespace CppProject
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
 		{
-			ProjectResetKeyframeScope discardKeyframes(project_load_use_reset_skip_keyframes());
+			ProjectResetKeyframeScope discardKeyframes;
 			withAll (obj_template, self->id)
 				instance_destroy(ScopeAny(self));
 			

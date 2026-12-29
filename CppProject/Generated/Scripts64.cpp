@@ -174,6 +174,11 @@ namespace CppProject
 	RealType project_save_as(ScopeAny self)
 	{
 		StringType dirname = sStr(setting_project_folder) + static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->folder;
+		if (directory_exists_lib(dirname))
+		{
+			error(/*"error/new_project_access"*/ STR(3023));
+			return IntType(0);
+		}
 		directory_create_lib(sStr(setting_project_folder));
 		directory_create_lib(dirname);
 		if (!directory_exists_lib(dirname))
@@ -182,6 +187,13 @@ namespace CppProject
 			return IntType(0);
 		}
 		log({ /*"Saving project as new"*/ STR(3517), dirname });
+		VarType oldName = sVar(project_name);
+		VarType oldAuthor = sVar(project_author);
+		VarType oldDescription = sVar(project_description);
+		VarType oldFile = sVar(project_file);
+		StringType oldFolder = sStr(project_folder);
+		StringType oldLoadFolder = global::load_folder;
+		StringType oldSaveFolder = global::save_folder;
 		sVar(project_name) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_name))->text;
 		sVar(project_author) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_author))->text;
 		sVar(project_description) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_save_as)))->tbx_description))->text;
@@ -193,8 +205,19 @@ namespace CppProject
 			if (self->id != global::mc_res)
 				res_save(ScopeAny(self));
 		
+		if (!project_save(self))
+		{
+			sVar(project_name) = oldName;
+			sVar(project_author) = oldAuthor;
+			sVar(project_description) = oldDescription;
+			sVar(project_file) = oldFile;
+			sStr(project_folder) = oldFolder;
+			global::load_folder = oldLoadFolder;
+			global::save_folder = oldSaveFolder;
+			error(/*"error/save_project"*/ STR(131));
+			return IntType(0);
+		}
 		popup_close(self);
-		project_save(self);
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/project_created"*/ STR(3025) }));
 		toast_add_action(self, /*"alert/project_created_view"*/ STR(3026), ID_open_url, sStr(project_folder));
 		return 0.0;

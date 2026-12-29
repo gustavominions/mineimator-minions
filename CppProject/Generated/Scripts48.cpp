@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/ProjectBackup.hpp"
 
 namespace CppProject
 {
@@ -203,7 +204,9 @@ namespace CppProject
 				list_item_add(text_get({ /*"toolbar/file/open"*/ STR(2416) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_OPEN)))->keybind), null_, icons_FOLDER, null_, ID_action_toolbar_open);
 				list_item_add(text_get({ /*"toolbar/file/recent"*/ STR(2417) }), VarType(), /*""*/ STR(0), null_, icons_FOLDER_RECENTS, null_, ID_action_toolbar_open_recent);
 				list_item_add(text_get({ /*"toolbar/file/last_backup"*/ STR(2418) }), VarType(), /*""*/ STR(0), null_, icons_RECENTS, null_, ID_action_toolbar_open_last_backup);
-				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled = !file_exists(sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder)) + /*".backup1"*/ STR(128));
+				StringType backupBase = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
+				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled =
+					sStr(project_folder) == /*""*/ STR(0) || LatestProjectBackup(backupBase.QStr()).isEmpty();
 				list_item_add(text_get({ /*"toolbar/file/save"*/ STR(2419) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_SAVE)))->keybind), null_, icons_SAVE, null_, ID_action_toolbar_save, true);
 				list_item_add(text_get({ /*"toolbar/file/save_as"*/ STR(2420) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_SAVE_AS)))->keybind), null_, icons_SAVE_AS, null_, ID_action_toolbar_save_as);
 				if (sStr(window_state) == /*""*/ STR(0))

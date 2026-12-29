@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/ProjectBackup.hpp"
 
 namespace CppProject
 {
@@ -978,18 +979,28 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	void project_backup(ScopeAny self)
+	BoolType project_backup(ScopeAny self)
 	{
 		StringType fn = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
 		log({ /*"Backup"*/ STR(3021), fn });
-		for (RealType b = sVar(setting_backup_amount) - IntType(1); b > IntType(0); b--)
-			if (file_exists_lib(fn + /*".backup"*/ STR(54) + string(b)))
-				file_rename_lib(fn + /*".backup"*/ STR(54) + string(b), fn + /*".backup"*/ STR(54) + string(b + IntType(1)));
-		project_save(self, fn + /*".backup"*/ STR(54) + ((sVar(setting_backup_amount) > IntType(1)) ? StringType(/*"1"*/ STR(1095)) : StringType(/*""*/ STR(0))));
+		RealType count = sVar(setting_backup_amount);
+		int amount = std::isfinite(count) ? int(clamp(count, IntType(1), IntType(20))) : 1;
+		auto result = SaveProjectBackup(fn.QStr(), amount, [&](const QString& path) {
+			return bool(project_save(self, StringType(path)));
+		});
 		project_reset_backup(self);
+		if (!result.saved)
+		{
+			log({ StringType("Backup failed"), fn });
+			if (!result.recoveryPath.isEmpty())
+				log({ StringType("Backup recovery directory"), StringType(result.recoveryPath) });
+			toast_new(self, e_toast_WARNING, text_get({ /*"error/save_project"*/ STR(131) }));
+			return false;
+		}
 		log({ /*"Backup saved"*/ STR(3022) });
+		return true;
 	}
-	
+
 	RealType project_create(ScopeAny self)
 	{
 		StringType dirname = sStr(setting_project_folder) + static_cast<obj_popup*>(Obj(sInt(popup_new_project)))->folder;
@@ -1000,13 +1011,20 @@ namespace CppProject
 			error(/*"error/new_project_access"*/ STR(3023));
 			return IntType(0);
 		}
+		VarType name = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_new_project)))->tbx_name))->text;
+		StringType file = dirname + /*"/"*/ STR(17) + filename_get_valid(name) + /*".miproject"*/ STR(1106);
+		if (file_exists_lib(file))
+		{
+			error(/*"error/new_project_access"*/ STR(3023));
+			return IntType(0);
+		}
 		log({ /*"Creating project"*/ STR(3024), dirname });
 		project_reset(self);
-		sVar(project_name) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_new_project)))->tbx_name))->text;
+		sVar(project_name) = name;
 		sVar(project_author) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_new_project)))->tbx_author))->text;
 		sVar(project_description) = static_cast<obj_textbox*>(Obj(static_cast<obj_popup*>(Obj(sInt(popup_new_project)))->tbx_description))->text;
 		sStr(project_folder) = dirname;
-		sVar(project_file) = sStr(project_folder) + /*"/"*/ STR(17) + filename_get_valid(sVar(project_name)) + /*".miproject"*/ STR(1106);
+		sVar(project_file) = file;
 		popup_close(self);
 		if (sInt(popup_current) == sInt(popup_new_project) && sVar(setting_project_pack) != /*""*/ STR(0))
 		{
@@ -1021,7 +1039,12 @@ namespace CppProject
 				action_project_pack(self, packres);
 			}
 		}
-		project_save(self);
+		if (!project_save(self))
+		{
+			sInt(project_changed) = true;
+			error(/*"error/save_project"*/ STR(131));
+			return IntType(0);
+		}
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/project_created"*/ STR(3025) }));
 		toast_add_action(self, /*"alert/project_created_view"*/ STR(3026), ID_open_url, sStr(project_folder));
 		idReal(sVar(toast_last), dismiss_time) = IntType(10);

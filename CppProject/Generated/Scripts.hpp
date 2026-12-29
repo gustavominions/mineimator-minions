@@ -10434,7 +10434,7 @@ namespace CppProject
 	VarType preview_surface_update(ScopeAny self, VarType xx, VarType yy, VarType width, RealType height, BoolType is3d, BoolType mouseon, BoolType isplaying);
 	RealType preview_zoom_text(IntType preview, VarType text, VarType res);
 	ArrType program_args_get();
-	void project_backup(ScopeAny self);
+	BoolType project_backup(ScopeAny self);
 	RealType project_create(ScopeAny self);
 	BoolType project_file_save_atomic(StringType, StringType);
 	BoolType project_load(ScopeAny self, VarType fn = /*""*/ STR(0));

@@ -68,8 +68,7 @@ namespace CppProject
 			sReal(backup_text_ani) += 0.04 * global::delta;
 			if (sReal(backup_text_ani) > IntType(1))
 			{
-				project_backup(self);
-				sReal(backup_text_ani) = IntType(4);
+				sReal(backup_text_ani) = project_backup(self) ? IntType(4) : IntType(0);
 			}
 		}
 		else

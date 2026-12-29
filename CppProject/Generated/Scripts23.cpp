@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/ProjectBackup.hpp"
 
 namespace CppProject
 {
@@ -132,10 +133,13 @@ namespace CppProject
 	
 	RealType action_toolbar_open_last_backup(ScopeAny self)
 	{
-		StringType fn = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder)) + /*".backup1"*/ STR(128);
-		if (!file_exists(fn))
+		if (sStr(project_folder) == /*""*/ STR(0))
 			return IntType(0);
-		action_toolbar_open(self, fn);
+		StringType base = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
+		QString backup = LatestProjectBackup(base.QStr());
+		if (backup.isEmpty())
+			return IntType(0);
+		action_toolbar_open(self, StringType(backup));
 		return 0.0;
 	}
 	

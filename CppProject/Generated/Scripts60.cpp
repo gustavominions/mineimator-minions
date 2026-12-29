@@ -96,8 +96,14 @@ namespace CppProject
 		view_changed();
 		if (global::load_format < e_project_FORMAT_110_PRE_1)
 		{
-			file_rename_lib(fn, fn + /*".old"*/ STR(3034));
-			project_save(self);
+			StringType oldFile = filename_get_unique(fn + /*".old"*/ STR(3034));
+			if (!file_copy_lib(fn, oldFile) || !project_save(self))
+			{
+				sInt(project_changed) = true;
+				sBool(recent_add_wait) = false;
+				error(/*"error/save_project"*/ STR(131));
+				return true;
+			}
 		}
 		sBool(recent_add_wait) = true;
 		return true;

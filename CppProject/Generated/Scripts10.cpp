@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -837,6 +838,23 @@ namespace CppProject
 			history_set_var(self, ID_action_project_render_exposure, sVar(project_render_exposure), sVar(project_render_exposure) * add + value, true);
 		sVar(project_render_exposure) = sVar(project_render_exposure) * add + value;
 		global::render_samples = -IntType(1);
+	}
+	
+	void action_project_grade_warmth(ScopeAny self, RealType value, VarType add)
+	{
+		const RealType previous = sReal(project_grade_warmth);
+		const RealType requested = previous * add.ToReal() + value;
+		if (!std::isfinite(requested))
+			return;
+		const RealType next = clamp(requested, -1.0, 1.0);
+		if (next == previous)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, ID_action_project_grade_warmth, previous, next, true);
+		sReal(project_grade_warmth) = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
 	}
 	
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add)

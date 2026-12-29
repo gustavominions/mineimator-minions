@@ -8,6 +8,10 @@
 
 #include "Scripts.hpp"
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QDebug>
+#include "Asset/Sprite.hpp"
+#include "Render/GraphicsApiHandler.hpp"
 
 namespace CppProject
 {
@@ -392,6 +396,46 @@ namespace CppProject
 	}
 		surface_reset_target();
 		map = texture_surface(surf);
+		if (Sprite* sprite = FindSprite(map))
+		{
+			QImage expected(128, 128, QImage::Format_RGBA8888);
+			QImage actual(128, 128, QImage::Format_RGBA8888);
+			expected.fill(Qt::transparent);
+			for (int y = 0; y < 128; y++)
+				for (int x = 0; x < 128; x++)
+				{
+					IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + y * 128)), buffer_u8);
+					if (col > 3)
+						expected.setPixelColor(x, y, GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col)));
+					actual.setPixelColor(x, y, sprite->GetPixel(0, QPoint(x, y)));
+				}
+			auto digest = [](const QImage& image) {
+				return QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(image.constBits()), 128 * 128 * 4), QCryptographicHash::Sha256).toHex();
+			};
+			int actualOpaque = 0, expectedOpaque = 0;
+			for (int y = 0; y < 128; y++)
+				for (int x = 0; x < 128; x++)
+				{
+					actualOpaque += actual.pixelColor(x, y).alpha() == 255;
+					expectedOpaque += expected.pixelColor(x, y).alpha() == 255;
+				}
+			qInfo() << "minecraft map full pixel oracle" << fn.QStr() << "actual" << digest(actual)
+				<< actualOpaque << "expected" << digest(expected) << expectedOpaque;
+			for (int flip = 0; flip <= 1; flip++)
+				for (int dy = -1; dy <= 1; dy++)
+					for (int dx = -1; dx <= 1; dx++)
+					{
+						int mismatches = 0;
+						for (int y = 0; y < 128; y++)
+							for (int x = 0; x < 128; x++)
+							{
+								int sx = x + dx, sy = (flip ? 127 - y : y) + dy;
+								QRgb rgba = expected.rect().contains(sx, sy) ? expected.pixel(sx, sy) : qRgba(0, 0, 0, 0);
+								mismatches += actual.pixel(x, y) != rgba;
+							}
+						qInfo() << "minecraft map pixel offset" << flip << dx << dy << mismatches;
+					}
+		}
 		surface_free(surf);
 		ds_map_destroy(rootmap);
 		return map;

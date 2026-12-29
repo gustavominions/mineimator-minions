@@ -221,3 +221,55 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
     call("set_playback", marker=5)
     check_light(call("get_timeline", save_id=light), 0)
     print("animated light explicit frame regression passed")
+
+
+with tempfile.TemporaryDirectory(prefix="minions-map-") as tmp:
+    import gzip
+    import hashlib
+
+    root = Path(tmp)
+    renders = []
+    for index, palette in enumerate(((6, 18), (50, 90))):
+        project = root / f"map-project-{index}"
+        call("project_action", action="new", name="map-test", folder=str(project))
+        external = root / f"map_{index}.dat"
+        colors = bytes(palette[(x // 32 + y // 32) % 2] for y in range(128) for x in range(128))
+        nbt = (b"\x0a\x00\x00\x0a\x00\x04data\x07\x00\x06colors"
+               + struct.pack(">I", len(colors)) + colors + b"\x00\x00")
+        external.write_bytes(gzip.compress(nbt, mtime=0))
+        original = external.read_bytes()
+
+        cam = call("create_object", type="camera", name="map camera")["save_id"]
+        cube = call("create_object", type="cube", name="map cube", texture_path=str(external),
+                    values={"SCA_X": 6, "SCA_Y": 6, "SCA_Z": 6})["save_id"]
+        call("camera_look_at", save_id=cam, pos=[0, -180, 50], target=[0, 0, 20])
+        call("set_environment", sky_clouds_show=False, ground_show=False)
+        call("set_playback", marker=0, playing=False)
+        resources = [r for r in call("list_resources")["resources"] if r["filename"] == external.name]
+        assert len(resources) == 1 and resources[0]["ready"], resources
+        sid = resources[0]["save_id"]
+        copied = project / external.name
+        assert copied.read_bytes() == original and external.read_bytes() == original
+
+        def map_image(path):
+            preview(path, cam, renderer="quick", frame=0, remove_background=True)
+            return path.read_bytes()
+
+        baseline = map_image(root / f"map-before-{index}.png")
+        saved = call("project_action", action="save")
+        scene = Path(saved["path"])
+        assert saved["saved"] and scene.is_file()
+        document = json.loads(scene.read_text(encoding="utf-8"))
+        entries = [r for r in document["resources"] if r["id"] == sid]
+        assert len(entries) == 1 and entries[0]["filename"] == external.name, entries
+        assert call("project_action", action="open", path=str(scene))["loaded"]
+        entries = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
+        assert len(entries) == 1 and entries[0]["ready"] and entries[0]["filename"] == external.name, entries
+        assert call("get_timeline", save_id=cube)["name"] == "map cube"
+        reopened = map_image(root / f"map-after-{index}.png")
+        assert reopened == baseline, "map preview changed across save and reopen"
+        assert copied.read_bytes() == original and external.read_bytes() == original
+        renders.append(reopened)
+        print(f"map {index} preview sha256: {hashlib.sha256(reopened).hexdigest()}")
+    assert renders[0] != renders[1], "distinct map textures produced identical previews"
+    print("minecraft map import and rendered persistence verified")

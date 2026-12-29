@@ -8,9 +8,11 @@
 
 #pragma once
 #include "GmlFunc.hpp"
+#include <memory>
 
 namespace CppProject
 {
+	namespace MaterialGraph { struct Document; }
 	#define mineimator_version /*"1.3.9"*/ STR(2461)
 	#define mineimator_version_sub /*"Minions"*/ STR(2462)
 	#define mineimator_version_extra /*""*/ STR(0)
@@ -5974,6 +5976,7 @@ namespace CppProject
 		VarType rot_point_custom;
 		VarType rot_point;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_history_save();
 		void InitMembers() override;
 	};
@@ -8261,6 +8264,7 @@ namespace CppProject
 		BoolType history_resource_update;
 		IntType project_changed;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_timeline();
 		~obj_timeline();
 		void InitMembers() override;
@@ -8462,7 +8466,7 @@ namespace CppProject
 	RealType action_bench_block_tex_normal(ScopeAny self, IntType res);
 	void action_bench_camera_effect(ScopeAny self, VarType fxtype);
 	void action_bench_camera_effect_camera(ScopeAny self, VarType cam = null_);
-	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE);
+	RealType action_bench_create(ScopeAny self, IntType button = e_bench_button_CREATE, BoolType allowPlacement = true);
 	void action_bench_item_3d(ScopeAny self, VarType enabled);
 	void action_bench_item_bounce(ScopeAny self, VarType enabled);
 	void action_bench_item_face_camera(ScopeAny self, VarType enabled);
@@ -9316,6 +9320,7 @@ namespace CppProject
 	void action_tl_frame_rot(ScopeAny self, RealType value, BoolType add);
 	void action_tl_frame_rot_xyz(ScopeAny self, VarType rotation);
 	void action_tl_frame_roughness(ScopeAny self, RealType value, VarType add);
+	void action_tl_material_graph(ScopeAny self, VarType text);
 	void action_tl_frame_scale(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_all_axis(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_xyz(ScopeAny self, VarType value);
@@ -11186,6 +11191,15 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
+	class ProjectResetKeyframeScope
+	{
+		bool previous;
+	public:
+		explicit ProjectResetKeyframeScope(bool enabled = true);
+		~ProjectResetKeyframeScope();
+		ProjectResetKeyframeScope(const ProjectResetKeyframeScope&) = delete;
+		ProjectResetKeyframeScope& operator=(const ProjectResetKeyframeScope&) = delete;
+	};
 	void tl_remove_clean(ScopeAny self);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);
@@ -14795,6 +14809,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
 	#define M_aa_mode IntType(1)

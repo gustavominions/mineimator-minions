@@ -8,11 +8,71 @@
 
 #include "Scripts.hpp"
 #include <QHash>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QFile>
+#include <ctime>
 
 namespace CppProject
 {
+	static thread_local const bool* projectLoadCombinedBenchmarkAdaptive = nullptr;
+
+	bool project_load_use_combined_optimization()
+	{
+		return !projectLoadCombinedBenchmarkAdaptive || *projectLoadCombinedBenchmarkAdaptive;
+	}
+
+	namespace
+	{
+		class ProjectLoadCombinedBenchmark
+		{
+			bool enabled = false;
+			bool adaptive = true;
+			QByteArray phase;
+			const bool* previous = nullptr;
+			QElapsedTimer timer;
+			std::clock_t cpuStart = 0;
+
+		public:
+			ProjectLoadCombinedBenchmark()
+			{
+				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL");
+				if (path.isEmpty())
+					return;
+				QFile file(QString::fromUtf8(path));
+				if (!file.open(QIODevice::ReadOnly))
+					qFatal("project load benchmark control missing");
+				const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
+				const QByteArray mode = fields.value(0);
+				phase = fields.value(1, "setup");
+				if (fields.size() > 2 || (mode != "legacy" && mode != "adaptive"))
+					qFatal("project load benchmark control invalid");
+				adaptive = mode == "adaptive";
+				previous = projectLoadCombinedBenchmarkAdaptive;
+				projectLoadCombinedBenchmarkAdaptive = &adaptive;
+				enabled = true;
+				timer.start();
+				cpuStart = std::clock();
+			}
+
+			~ProjectLoadCombinedBenchmark()
+			{
+				if (!enabled)
+					return;
+				const qint64 wallNs = timer.nsecsElapsed();
+				const std::clock_t cpuEnd = std::clock();
+				const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
+					? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
+				projectLoadCombinedBenchmarkAdaptive = previous;
+				qInfo() << "native project combined open benchmark" << (adaptive ? "adaptive" : "legacy") << phase
+					<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
+			}
+		};
+	}
+
 	BoolType project_load(ScopeAny self, VarType fn)
 	{
+		ProjectLoadCombinedBenchmark benchmark;
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))
@@ -53,7 +113,15 @@ namespace CppProject
 			legacy = true;
 		}
 		
+		QElapsedTimer resetTimer;
+		resetTimer.start();
+		const std::clock_t resetCpu = std::clock();
 		project_reset(self);
+		const qint64 resetWall = resetTimer.nsecsElapsed();
+		const std::clock_t resetEnd = std::clock();
+		if (qgetenv("MINEIMATOR_PROJECT_LOAD_PROFILE") == "1")
+			qInfo() << "project reset phase" << (project_load_use_combined_optimization() ? "adaptive" : "legacy")
+				<< "wall_ns" << resetWall << "process_cpu_ns" << qint64(double(resetEnd - resetCpu) * 1000000000.0 / CLOCKS_PER_SEC);
 		project_reset_loaded(self);
 		sVar(project_file) = filename_new_ext(fn, /*".miproject"*/ STR(1106));
 		sStr(project_folder) = filename_dir(fn);
@@ -267,6 +335,8 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	bool project_load_use_combined_optimization();
+
 	namespace
 	{
 		class ProjectLoadIdIndex
@@ -311,6 +381,8 @@ namespace CppProject
 		public:
 			VarType find(VarType saveid)
 			{
+				if (!project_load_use_combined_optimization())
+					return save_id_find(saveid);
 				if (saveid == particle_sheet || saveid == particle_template || saveid == project_pack_res)
 					return saveid;
 				if (saveid == /*"default"*/ STR(1527))

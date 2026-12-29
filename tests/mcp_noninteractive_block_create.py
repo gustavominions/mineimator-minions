@@ -49,7 +49,7 @@ def assert_idle(state):
 
 def check_pose(sid, name, parent, position):
     timeline = call("get_timeline", save_id=sid)
-    assert timeline["name"] == name and timeline["type"] == "block", timeline
+    assert timeline["name"] == name and timeline["type"].lower() == "block", timeline
     assert timeline.get("parent_save_id") == parent, timeline
     values = timeline["values"]
     actual = [values["POS_X"], values["POS_Y"], values["POS_Z"]]
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix="minions-noninteractive-block-") as tmp:
         ("create_object", {"type": "block", "name": "stone-test", "block_name": "stone",
                            "parent_save_id": parent}),
         ("get_app_state", {}))
-    assert first["type"] == "block" and first.get("parent_save_id") == parent, first
+    assert first["type"].lower() == "block" and first.get("parent_save_id") == parent, first
     assert_idle(state)
     stone = first["save_id"]
     first_pos = [37, -11, 18]

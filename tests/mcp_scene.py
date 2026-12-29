@@ -32,6 +32,35 @@ def call(name, /, *, error=False, **args):
     return json.loads(result["content"][0]["text"])
 
 
+def call_batch(*calls):
+    global rid
+    requests = []
+    for name, args, error in calls:
+        rid += 1
+        requests.append({"jsonrpc":"2.0","id":rid,"method":"tools/call",
+                         "params":{"name":name,"arguments":args}})
+    req = urllib.request.Request(url, json.dumps(requests).encode(),
+                                 headers={"Content-Type":"application/json","Accept":"application/json"})
+    with urllib.request.urlopen(req,timeout=30) as response:
+        replies = json.load(response)
+    by_id = {reply["id"]:reply for reply in replies}
+    assert len(by_id) == len(replies) == len(requests), replies
+    results = []
+    for request, (_, _, error) in zip(requests,calls):
+        reply = by_id[request["id"]]
+        assert "error" not in reply, reply
+        result = reply["result"]
+        assert result.get("isError", False) == error, (request,result)
+        results.append(result if error else json.loads(result["content"][0]["text"]))
+    return results
+
+
+def assert_state_equal(before, after):
+    assert before == after, {key:(before.get(key,"<missing>"),after.get(key,"<missing>"))
+        for key in before.keys() | after.keys()
+        if key not in before or key not in after or before[key] != after[key]}
+
+
 def create(type, name, **kwargs):
     result = call("create_object", type=type, name=name, **kwargs)
     sid = result["save_id"]
@@ -227,14 +256,18 @@ try:
 
     cam = create("camera", prefix + "-camera")
     call("camera_look_at", save_id=cam, target=[0, 50, 20])
-    before_aim = call("get_app_state")
-    camera_before = call("get_timeline", save_id=cam)
-    call("camera_look_at", save_id=cam, frame=999, target_save_id="invalid-target", error=True)
-    call("camera_look_at", save_id=cam, frame=998, error=True)
-    call("camera_look_at", save_id=cam, frame=997, target=["0", 0, 0], error=True)
-    call("camera_look_at", save_id=cam, frame=996, target_save_id=cube, target_offset=[0, 0, None], error=True)
-    assert call("get_app_state") == before_aim
-    assert call("get_timeline", save_id=cam) == camera_before
+    before_aim, camera_before, _, _, _, _, after_aim, camera_after = call_batch(
+        ("get_app_state", {}, False),
+        ("get_timeline", {"save_id":cam}, False),
+        ("camera_look_at", {"save_id":cam,"frame":999,"target_save_id":"invalid-target"}, True),
+        ("camera_look_at", {"save_id":cam,"frame":998}, True),
+        ("camera_look_at", {"save_id":cam,"frame":997,"target":["0",0,0]}, True),
+        ("camera_look_at", {"save_id":cam,"frame":996,"target_save_id":cube,"target_offset":[0,0,None]}, True),
+        ("get_app_state", {}, False),
+        ("get_timeline", {"save_id":cam}, False),
+    )
+    assert_state_equal(before_aim, after_aim)
+    assert_state_equal(camera_before, camera_after)
 
     offset = [1, 2, 3]
     aimed = call("camera_look_at", save_id=cam, frame=10, target_save_id=cube, target_offset=offset)

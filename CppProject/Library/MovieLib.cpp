@@ -3,6 +3,7 @@
 #include "Asset/Sound.hpp"
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
+#include <limits>
 
 extern "C"
 {
@@ -86,6 +87,13 @@ namespace CppProject
 		
 		try
 		{
+			if (videoWidth <= 0 || videoHeight <= 0 || videoFrameRate <= 0 ||
+				videoWidth > std::numeric_limits<int>::max() / 4 ||
+				videoHeight > std::numeric_limits<int>::max() ||
+				videoFrameRate > std::numeric_limits<int>::max() ||
+				videoWidth * videoHeight > std::numeric_limits<int>::max() / 4)
+				throw "invalid video dimensions or frame rate";
+
 			// Find format
 			const AVOutputFormat* outFmt = av_guess_format(outFormatStd.c_str(), 0, 0);
 			if (!outFmt)
@@ -283,6 +291,16 @@ namespace CppProject
 	{
 		try
 		{
+			Surface* surface = FindSurface(global::_app->export_surface);
+			if (!surface || !surface->frameBuffer || !videoFrameData || !videoCodecContext || !videoSwsContext ||
+				surface->size.width() != videoWidth || surface->size.height() != videoHeight ||
+				videoCodecContext->width != videoWidth || videoCodecContext->height != videoHeight ||
+				surface->frameBuffer->size != surface->size)
+				throw "invalid export surface";
+
+			if (audioEnabled && (!audioCodecContext || !audioStream || audioCodecContext->frame_size <= 0))
+				throw "invalid audio stream";
+
 			// Allocate and init frame
 			AVFrame* videoFrame = av_frame_alloc();
 			if (!videoFrame)
@@ -297,7 +315,7 @@ namespace CppProject
 				throw "av_frame_get_buffer failed";
 
 			// Convert surface into frame
-			FindSurface(global::_app->export_surface)->frameBuffer->CopyColorData(videoFrameData);
+			surface->frameBuffer->CopyColorData(videoFrameData);
 			uint8_t* inData[1] = { videoFrameData }; // RGBA have one plane
 			int inLinesize[1] = { 4 * (int)videoWidth }; // RGBA stride
 			sws_scale(videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize);
@@ -327,73 +345,125 @@ namespace CppProject
 				if (av_frame_make_writable(audioFrame) < 0)
 					throw "av_frame_make_writable failed";
 
-				// Find sounds
-				QVector<MovieSound*> frameSounds;
+				struct FrameSound
+				{
+					const int16_t* data;
+					IntType samples;
+					uint64_t offset = 0;
+					RealType pitch;
+					BoolType plane, spatial, loop = false;
+					RealType firstSecond = 0, start = 0, duration = 0;
+					float gain[2];
+				};
+				QVector<FrameSound> frameSounds;
+				IntType frameSize = audioCodecContext->frame_size;
+				IntType frameStart = audioFrameNum * frameSize;
+				RealType projectStart = 0;
+				BoolType hasPlane = false;
+
 				for (MovieSound* sound : movieSounds)
-					if (sound->plane || (audioFrameNum >= sound->frame &&
-						audioFrameNum < sound->frame + sound->sound->samples / audioCodecContext->frame_size / sound->pitch - sound->start + sound->end)
-						)
-						frameSounds.append(sound);
-
-				QVector<VecType> spatialValues;
-				for (MovieSound* sound : frameSounds)
 				{
-					obj_timeline* timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
-					BoolType spatial = timeline && (sound->plane ? timeline->video_spatial : timeline->audio_spatial);
-					VecType values = spatial ? SpatialAudioGains(timeline) : VecType(1, 0);
-					spatialValues.append(VecType(values.x, values.y, spatial ? 1 : 0));
-				}
+					if (!sound->sound || sound->sound->samples <= 0 ||
+						sound->sound->samples > sound->sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
+						continue;
 
-				// Write to frame (mix sounds)
-				for (IntType c = 0; c < 2; c++)
-				{
-					float* dstData = (float*)audioFrame->data[c];
-					for (IntType s = 0; s < audioCodecContext->frame_size; s++)
+					FrameSound entry;
+					entry.data = (const int16_t*)sound->sound->pcm.constData();
+					entry.samples = sound->sound->samples;
+					entry.pitch = sound->pitch;
+					entry.plane = sound->plane;
+					RealType volume = sound->volume;
+					obj_timeline* timeline;
+
+					if (entry.plane)
 					{
-						float dstVal = 0.f; // 0 = silence
+						timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
+						if (!timeline || !timeline->value_inherit[e_value_VISIBLE] || sound->videoDuration <= 0)
+							continue;
 
-						for (int i = 0; i < frameSounds.size(); i++)
+						if (!hasPlane)
 						{
-							MovieSound* sound = frameSounds[i];
-							const int16_t* srcData = (const int16_t*)sound->sound->pcm.constData();
-							IntType srcSample = ((((audioFrameNum - sound->frame + sound->start) * audioCodecContext->frame_size) % (uint64_t)(sound->sound->samples / sound->pitch)) + s) * sound->pitch;
-							RealType volume = sound->volume;
-							if (sound->plane)
-							{
-								obj_timeline* timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
-								if (!timeline)
-									continue;
-								if (!timeline->value_inherit[e_value_VISIBLE])
-									continue;
-								RealType projectSeconds = (RealType)global::_app->exportmovie_marker_start / global::_app->project_tempo +
-									(RealType)(audioFrameNum * audioCodecContext->frame_size + s) / STREAM_AUDIO_SAMPLE_RATE;
-								RealType elapsed = projectSeconds - sound->firstFrame / global::_app->project_tempo;
-								RealType seconds = elapsed + timeline->video_start;
-								RealType duration = sound->videoDuration;
-								if (elapsed < 0 || duration <= 0 || (!timeline->video_loop && seconds >= duration))
-									continue;
-								if (timeline->video_loop)
-									seconds = std::fmod(seconds, duration);
-								srcSample = seconds * STREAM_AUDIO_SAMPLE_RATE;
-								volume = timeline->video_volume;
-							}
-
-							// Add and clamp audio if in buffer range
-							if (srcSample >= 0 && srcSample < sound->sound->samples)
-							{
-								float srcVal = (float)srcData[srcSample * 2 + c] / sample_max;
-								const VecType& spatial = spatialValues[i];
-								if (spatial.z)
-								{
-									srcVal = ((float)srcData[srcSample * 2] + srcData[srcSample * 2 + 1]) / (2 * sample_max);
-									volume *= std::sqrt(std::max(0.0, (c == 0 ? 1 - spatial.y : 1 + spatial.y) * 0.5));
-								}
-								dstVal = std::clamp(dstVal + srcVal * (float)(volume * spatial.x), -1.f, 1.f);
-							}
+							projectStart = (RealType)global::_app->exportmovie_marker_start / global::_app->project_tempo;
+							hasPlane = true;
 						}
 
-						dstData[s] = dstVal;
+						entry.firstSecond = sound->firstFrame / global::_app->project_tempo;
+						entry.start = timeline->video_start;
+						entry.duration = sound->videoDuration;
+						entry.loop = timeline->video_loop;
+						volume = timeline->video_volume;
 					}
+					else
+					{
+						if (!(sound->pitch > 0) || !std::isfinite(sound->pitch))
+							continue;
+
+						RealType period = entry.samples / sound->pitch;
+						if (!(period >= 1 && period < 0x1p64) ||
+							audioFrameNum < sound->frame ||
+							audioFrameNum >= sound->frame + entry.samples / frameSize / sound->pitch - sound->start + sound->end)
+							continue;
+
+						entry.offset = ((audioFrameNum - sound->frame + sound->start) * frameSize) % uint64_t(period);
+						timeline = ObjTypeOpt(obj_timeline, sound->timelineId);
+					}
+
+					entry.spatial = timeline && (entry.plane ? timeline->video_spatial : timeline->audio_spatial);
+					VecType spatial = entry.spatial ? SpatialAudioGains(timeline) : VecType(1, 0);
+					for (IntType c = 0; c < 2; c++)
+					{
+						RealType channelVolume = volume;
+						if (entry.spatial)
+							channelVolume *= std::sqrt(std::max(0.0, (c == 0 ? 1 - spatial.y : 1 + spatial.y) * 0.5));
+
+						entry.gain[c] = (float)(channelVolume * spatial.x);
+					}
+
+					frameSounds.append(entry);
+				}
+
+				float* left = (float*)audioFrame->data[0];
+				float* right = (float*)audioFrame->data[1];
+				for (IntType s = 0; s < frameSize; s++)
+				{
+					float dstLeft = 0.f, dstRight = 0.f;
+					RealType projectSeconds = hasPlane ? projectStart + (RealType)(frameStart + s) / STREAM_AUDIO_SAMPLE_RATE : 0;
+					for (const FrameSound& sound : frameSounds)
+					{
+						RealType sample;
+						if (sound.plane)
+						{
+							RealType elapsed = projectSeconds - sound.firstSecond;
+							RealType seconds = sound.start + elapsed;
+							if (elapsed < 0 || (!sound.loop && seconds >= sound.duration))
+								continue;
+							if (sound.loop)
+								seconds = std::fmod(seconds, sound.duration);
+
+							sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
+						}
+						else
+							sample = (sound.offset + s) * sound.pitch;
+
+						if (!(sample > -1 && sample < sound.samples))
+							continue;
+
+						IntType srcSample = IntType(sample) * 2;
+						float srcLeft, srcRight;
+						if (sound.spatial)
+							srcLeft = srcRight = ((float)sound.data[srcSample] + sound.data[srcSample + 1]) / (2 * sample_max);
+						else
+						{
+							srcLeft = (float)sound.data[srcSample] / sample_max;
+							srcRight = (float)sound.data[srcSample + 1] / sample_max;
+						}
+
+						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
+						dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+					}
+
+					left[s] = dstLeft;
+					right[s] = dstRight;
 				}
 
 				audioFrame->pts = av_rescale_q(audioFrameNum++, audioTimeBase, audioCodecContext->time_base);

@@ -166,15 +166,14 @@ namespace CppProject
 			batchBufferSize = batchBufferMaxObjects * batchBufferObjectSize;
 
 			// Add a std140 uniform buffer for per-object data
-			QString uboDef = "layout(std140) uniform _ubo\n{\n";
-			uboDef += "\tstruct\n\t{\n";
+			QString uboDef = "struct _Object\n{\n";
 			for (IntType i = 0; i < numUniforms; i++)
 			{
 				UniformState& uni = uniforms[i];
 				if (uni.isStatic)
 					continue;
 
-				uboDef += "\t\t" + uni.typeName + " " + uni.name + ";\n";
+				uboDef += "\t" + uni.typeName + " " + uni.name + ";\n";
 
 				// Remove uniform from header and add array accesor with vertex index
 				QRegularExpression uniHeader = GetRegex("uniform " + uni.typeName + " " + uni.name + ";(.*?)\n");
@@ -188,7 +187,7 @@ namespace CppProject
 				fsCode = fsCode.replace(uniFind, uniReplFs);
 			}
 
-			uboDef += "\t} _obj[" + NumStr(batchBufferMaxObjects) + "];\n};\n\n";
+			uboDef += "};\nlayout(std140) uniform _ubo\n{\n\t_Object _obj[" + NumStr(batchBufferMaxObjects) + "];\n};\n\n";
 			vsCode = uboDef + vsCode;
 			fsCode = uboDef + fsCode;
 		}

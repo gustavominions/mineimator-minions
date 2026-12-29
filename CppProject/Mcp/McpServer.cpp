@@ -1096,6 +1096,7 @@ namespace CppProject
 			p["samples"] = MakeProp("integer", "Optional temporary sample count override for fast previews (e.g. 8-16)");
 			p["remove_background"] = MakeProp("boolean", "Render with transparent background alpha channel (default false)");
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
+			p["profile"] = MakeProp("boolean", "Return preview stage wall times in milliseconds (default false)");
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -3013,6 +3014,23 @@ namespace CppProject
 			sampleOverride = IntType(count);
 		}
 
+		if (args.contains("profile") && !args["profile"].isBool())
+			return MakeTextResult("profile must be a boolean.", true);
+		const bool profile = args["profile"].toBool();
+		QElapsedTimer timer;
+		QJsonObject timings;
+		qint64 lastTime = 0;
+		if (profile)
+			timer.start();
+		auto mark = [&](const char* stage) {
+			if (profile)
+			{
+				qint64 now = timer.nsecsElapsed();
+				timings[stage] = (now - lastTime) / 1000000.0;
+				lastTime = now;
+			}
+		};
+
 		QTemporaryDir temp;
 		if (!temp.isValid())
 			return MakeTextResult("Could not create temporary render directory.", true);
@@ -3067,7 +3085,7 @@ namespace CppProject
 				renderPreset = ObjTypeOpt(obj_render_preset_renderer, preset->renderer.Value(renderer).ToInt());
 		}
 
-		auto restore = qScopeGuard([&]() {
+		auto restoreState = [&]() {
 			if (renderStarted)
 			{
 				render_free(ScopeAny(app->id));
@@ -3086,7 +3104,8 @@ namespace CppProject
 			global::render_samples_done = false;
 			render_world_changed();
 			view_changed();
-		});
+		};
+		auto restore = qScopeGuard([&]() { restoreState(); });
 
 		if (renderPreset && sampleOverride)
 		{
@@ -3096,6 +3115,7 @@ namespace CppProject
 		if (sampleOverride)
 			app->project_render_samples = sampleOverride;
 
+		mark("setup");
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true);
 		app->timeline_camera = cam->id;
@@ -3111,6 +3131,7 @@ namespace CppProject
 		global::render_samples = -IntType(1);
 		global::render_samples_done = false;
 
+		mark("animate");
 		IntType maxSteps = 1;
 		renderStarted = true;
 		for (IntType s = 0; s < maxSteps; s++)
@@ -3128,7 +3149,9 @@ namespace CppProject
 		}
 		if (surf == null_ || !surface_exists(surf.ToInt()))
 			return MakeTextResult("Failed to render camera frame.", true);
+		mark("render");
 		surface_save_lib(surf, StringType(tempPath), removeBg);
+		mark("readback_encode");
 
 		QFile f(tempPath);
 		if (!f.open(QIODevice::ReadOnly))
@@ -3137,6 +3160,7 @@ namespace CppProject
 		if (!pngBytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")) ||
 			!pngBytes.endsWith(QByteArray::fromHex("0000000049454e44ae426082")))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);
+		mark("read_png");
 		if (!savePath.isEmpty())
 		{
 			if (!QDir().mkpath(QFileInfo(savePath).absolutePath()))
@@ -3146,6 +3170,7 @@ namespace CppProject
 				return MakeTextResult("Failed to save rendered frame: " + savePath, true);
 		}
 
+		mark("save");
 		QJsonObject imgItem;
 		imgItem["type"] = "image";
 		imgItem["mimeType"] = "image/png";
@@ -3160,6 +3185,16 @@ namespace CppProject
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())
 			meta["saved_path"] = savePath;
+
+		mark("response");
+		if (profile)
+		{
+			restore.dismiss();
+			restoreState();
+			mark("restore");
+			timings["total"] = lastTime / 1000000.0;
+			meta["timing_ms"] = timings;
+		}
 
 		QJsonObject txtItem;
 		txtItem["type"] = "text";

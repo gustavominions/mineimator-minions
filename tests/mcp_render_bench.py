@@ -11,14 +11,15 @@ import time
 import urllib.request
 
 
-def measure(call, camera, renderer, width, height, samples, repeats, warmup):
+def measure(call, camera, renderer, width, height, samples, repeats, warmup, profile=False):
     times = []
     digests = []
+    stages = []
     for i in range(warmup + repeats):
         start = time.perf_counter()
         result = call("render_camera_frame", raw=True, camera_save_id=camera,
                       renderer=renderer, width=width, height=height,
-                      samples=samples, frame=0)
+                      samples=samples, frame=0, **({"profile": True} if profile else {}))
         elapsed = (time.perf_counter() - start) * 1000
         png = base64.b64decode(result["content"][1]["data"], validate=True)
         assert png[:8] == bytes.fromhex("89504e470d0a1a0a")
@@ -26,8 +27,14 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup):
         if i >= warmup:
             times.append(elapsed)
             digests.append(hashlib.sha256(png).hexdigest())
+            if profile:
+                timing = json.loads(result["content"][0]["text"])["timing_ms"]
+                assert set(timing) == {"setup", "animate", "render", "readback_encode", "read_png", "save", "response", "restore", "total"}
+                assert all(math.isfinite(v) and v >= 0 for v in timing.values())
+                assert math.isclose(sum(v for k, v in timing.items() if k != "total"), timing["total"], abs_tol=1e-6)
+                stages.append(timing)
     ordered = sorted(times)
-    return {
+    report = {
         "renderer": renderer,
         "width": width,
         "height": height,
@@ -37,6 +44,10 @@ def measure(call, camera, renderer, width, height, samples, repeats, warmup):
         "times_ms": times,
         "png_sha256": digests,
     }
+    if stages:
+        report["stage_median_ms"] = {k: statistics.median(s[k] for s in stages) for k in stages[0]}
+        report["stage_times_ms"] = stages
+    return report
 
 
 def main():
@@ -50,6 +61,7 @@ def main():
     parser.add_argument("--width", type=int, default=320)
     parser.add_argument("--height", type=int, default=180)
     parser.add_argument("--samples", type=int, default=2)
+    parser.add_argument("--profile", action="store_true", help="collect editor stage wall times")
     opts = parser.parse_args()
     if not (1 <= opts.repeats <= 1000 and 0 <= opts.warmup <= 100
             and 64 <= opts.width <= 3840 and 64 <= opts.height <= 2160
@@ -94,7 +106,7 @@ def main():
         call("project_action", action="save")
         results = [
             measure(call, camera, renderer, opts.width, opts.height,
-                    opts.samples, opts.repeats, opts.warmup)
+                    opts.samples, opts.repeats, opts.warmup, opts.profile)
             for renderer in ("quick", "standard", "realistic")
         ]
     print(json.dumps({
@@ -104,6 +116,7 @@ def main():
         "revision": opts.revision,
         "graphics": opts.graphics,
         "objects": opts.objects,
+        "profile": opts.profile,
         "warmup": opts.warmup,
         "repeats": opts.repeats,
         "results": results,

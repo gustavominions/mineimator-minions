@@ -411,3 +411,114 @@ with tempfile.TemporaryDirectory(prefix="minions-map-cube-") as tmp:
     assert after.read_bytes() == png, "cube map preview changed across save and reopen"
     assert source.read_bytes() == original and (project / source.name).read_bytes() == original
     print("minecraft map cube persistence verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-custom-font-") as tmp:
+    root = Path(tmp)
+    bundled = Path(__file__).resolve().parents[1] / "Assets/Data/Fonts"
+    assert bundled.is_dir(), bundled
+    references = []
+    previous_sid = None
+    for index, name in enumerate(("notomono_regular.ttf", "rubik_medium.ttf")):
+        project = root / f"font-project-{index}"
+        call("project_action", action="new", name="font-test", folder=str(project))
+        if previous_sid is not None:
+            assert not any(r["save_id"] == previous_sid for r in call("list_resources")["resources"])
+        source_dir = root / f"fonte-ç-{index}"
+        source_dir.mkdir()
+        external = source_dir / f"fonte-Ω-{index}.ttf"
+        original = (bundled / name).read_bytes()
+        external.write_bytes(original)
+        font = call("import_asset", path=str(external), type="font")
+        sid = font["save_id"]
+        previous_sid = sid
+        copied = project / font["filename"]
+        assert font["filename"] == external.name, font
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
+            if len(current) == 1 and current[0]["ready"] and call("get_app_state")["assets_ready"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("imported font did not become ready")
+        assert current[0]["filename"] == external.name
+        assert copied.read_bytes() == original and external.read_bytes() == original
+
+        camera = call("create_object", type="camera", name="font camera")["save_id"]
+        text_obj = call("create_object", type="text", name="font text", text="Ab9 Ω ç",
+                        values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
+        call("camera_look_at", save_id=camera, pos=[0, -180, 0], target=[0, 0, 0])
+        call("set_environment", sky_clouds_show=False, ground_show=False)
+        call("set_playback", marker=0, playing=False)
+
+        def font_preview(path):
+            preview(path, camera, renderer="quick", frame=0, remove_background=True)
+            png = path.read_bytes()
+            pixels = png_rgba(png)
+            visible = sum(pixels[i] != 0 for i in range(3, len(pixels), 4))
+            assert 0 < visible < 96 * 64, "custom font text was not visible"
+            return png, pixels
+
+        def reopen_font(scene):
+            assert call("project_action", action="open", path=str(scene))["loaded"]
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                current = [r for r in call("list_resources")["resources"] if r["save_id"] == sid]
+                if len(current) == 1 and current[0]["ready"] and call("get_app_state")["assets_ready"]:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("reopened font did not become ready")
+            assert current[0]["filename"] == external.name
+            assert call("get_timeline", save_id=text_obj)["name"] == "font text"
+            assert external.read_bytes() == original and copied.read_bytes() == original
+
+        saved = call("project_action", action="save")
+        scene = Path(saved["path"])
+        assert saved["saved"] and scene.is_file()
+        scene_original = scene.read_bytes()
+        document = json.loads(scene_original)
+        entries = [r for r in document["resources"] if r["id"] == sid]
+        assert len(entries) == 1 and entries[0]["filename"] == external.name, entries
+
+        def text_settings(doc):
+            entries = [t for t in doc["timelines"] if t["id"] == text_obj]
+            assert len(entries) == 1 and "text_aa" in entries[0], entries
+            return entries[0]
+
+        settings = text_settings(document)
+        settings["text_font"] = sid
+        settings["text_aa"] = True
+        aa_scene = project / "font-aa.miproject"
+        aa_scene.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        reopen_font(aa_scene)
+        aa = font_preview(root / f"font-aa-before-{index}.png")
+        result = call("project_action", action="save")
+        assert result["saved"]
+        aa_original = aa_scene.read_bytes()
+        document = json.loads(aa_original)
+        settings = text_settings(document)
+        assert settings["text_font"] == sid and settings["text_aa"], settings
+        reopen_font(aa_scene)
+        assert font_preview(root / f"font-aa-after-{index}.png") == aa
+        assert aa_scene.read_bytes() == aa_original and scene.read_bytes() == scene_original
+
+        settings["text_aa"] = False
+        noaa_scene = project / "font-noaa.miproject"
+        noaa_scene.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        reopen_font(noaa_scene)
+        noaa = font_preview(root / f"font-noaa-before-{index}.png")
+        assert aa[1] != noaa[1], "anti-aliased and non-anti-aliased font previews matched"
+        result = call("project_action", action="save")
+        assert result["saved"]
+        settings = text_settings(json.loads(noaa_scene.read_text(encoding="utf-8")))
+        assert settings["text_font"] == sid and not settings["text_aa"], settings
+        reopen_font(noaa_scene)
+        assert font_preview(root / f"font-noaa-after-{index}.png") == noaa
+        assert aa_scene.read_bytes() == aa_original and scene.read_bytes() == scene_original
+        references.append(aa[1])
+        print(f"custom font {index} aa/noaa sha256: {hashlib.sha256(aa[0]).hexdigest()} {hashlib.sha256(noaa[0]).hexdigest()}")
+    assert references[0] != references[1], "distinct font families produced identical previews"
+    call("project_action", action="new", name="font-cleanup", folder=str(root / "cleanup"))
+    assert not any(r["save_id"] == previous_sid for r in call("list_resources")["resources"])
+    print("custom font import, rendering and persistence verified")

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 
 namespace CppProject
 {
@@ -557,6 +558,9 @@ namespace CppProject
 	
 	void action_project_tempo(ScopeAny self, VarType value, VarType add)
 	{
+		const VarType tempo = sVar(project_tempo) * add + value;
+		if (!AnimationLayersFitTempo(tempo.ToReal()))
+			return;
 		if (!global::history_undo && !global::history_redo)
 			history_set_var(self, ID_action_project_tempo, sVar(project_tempo), sVar(project_tempo) * add + value, true);
 		sVar(project_tempo) = sVar(project_tempo) * add + value;

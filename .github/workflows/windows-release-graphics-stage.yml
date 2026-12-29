@@ -22,6 +22,7 @@ on:
       - 'tests/native_editor_smoke.py'
       - 'tests/mcp_color_grading.py'
       - 'tests/mcp_color_warmth.py'
+      - 'tests/mcp_color_lgg.py'
 
 permissions:
   contents: read
@@ -41,7 +42,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/d3d-release-integration'
     env:
-      MODE: ${{ inputs.mode || 'release' }}
+      MODE: ${{ inputs.mode || 'regenerate' }}
     steps:
       - uses: actions/checkout@v4
 

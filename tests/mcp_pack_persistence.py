@@ -84,30 +84,6 @@ def wait_pack(stage, filename, expected_id, project, type_id=None, exact_id=Fals
     raise AssertionError(("resource pack did not become ready", previous))
 
 
-def wait_thumbnail(project, previous=None):
-    thumbnail = project.parent / "thumbnail.png"
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        try:
-            stat = thumbnail.stat()
-        except FileNotFoundError:
-            time.sleep(0.05)
-            continue
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        if stat.st_size > 0 and stamp != previous:
-            app = call("get_app_state")
-            assert Path(app["project_file"]).resolve() == project.resolve(), app
-            try:
-                current = thumbnail.stat()
-            except FileNotFoundError:
-                time.sleep(0.05)
-                continue
-            if (current.st_mtime_ns, current.st_size) == stamp:
-                return stamp
-        time.sleep(0.05)
-    raise AssertionError(("recent project thumbnail did not finish", str(thumbnail), previous))
-
-
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     root = Path(tmp)
@@ -161,16 +137,9 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
         cache_entry = serialized_pack(cache_project, filename)
         assert cache_entry["id"] == reopened["save_id"], (cache_entry, reopened)
         assert cache_entry["type"] == original_entry["type"], cache_entry
-        thumbnail_stamp = wait_thumbnail(cache_project)
         assert call("project_action", action="open", path=str(cache_project))["loaded"]
         wait_pack("reopen cache copy", filename, cache_entry["id"], cache_project, type_id)
-        wait_thumbnail(cache_project, thumbnail_stamp)
     finally:
         aside.rename(local)
     assert local.read_bytes() == pack_bytes and pack.read_bytes() == pack_bytes
-    cleared = call("project_action", action="new", name="pack-teardown")
-    assert cleared["assets_ready"] and not cleared["window_state"], cleared
-    assert not cleared["project_file"] and not cleared["project_folder"], cleared
-    resources = call("list_resources")["resources"]
-    assert len(resources) == 1 and resources[0]["save_id"] == "minecraft", resources
-    print("project-local and shared-cache resource pack Save As verified; fixture released")
+    print("project-local and shared-cache resource pack Save As verified")

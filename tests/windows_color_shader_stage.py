@@ -38,12 +38,14 @@ source_paths = sorted(path for path in shaders.iterdir() if path.is_file() and p
 source_paths.extend(repo / path for path in (
     "CppProject/Asset/Shader.cpp", "CppProject/Asset/ShaderLoadD3D11.cpp",
     "CppProject/Asset/ShaderLoadPointD3D11.cpp", "CppProject/Asset/Shader.hpp",
-    "CppProject/Generated/Scripts79.cpp", "CppProject/Generated/Scripts81.cpp",
+    "CppProject/Generated/Scripts79.cpp", "CppProject/Generated/Scripts80.cpp", "CppProject/Generated/Scripts81.cpp"
     "CppProject/Generated/Scripts.hpp", "CppProject/CMakeLists.txt", "CppProject/Asset/index.qrc",
 ))
 source = {rel(path): digest(path) for path in source_paths}
 assert "uGradeWarmth" in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
 assert "uGradeCamera" in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
+for name in ("uGradeLift", "uGradeGamma", "uGradeGain"):
+    assert name in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
 before = {rel(path): digest(path) for path in compiled.glob("*.d3d")}
 old_target = {rel(path): before[rel(path)] for path in targets}
 other = {key: value for key, value in before.items() if key not in old_target}

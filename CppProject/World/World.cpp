@@ -159,6 +159,21 @@ namespace CppProject
 
 		// Start region loading
 		Region::loader = new RegionLoader;
+		QObject::connect(Region::loader, &RegionLoader::Paused, preview,
+			[](quint64 token)
+			{
+				if (!Region::loader)
+					return;
+				using Action = RegionLoader::PauseAction;
+				switch (Region::loader->TakePause(token))
+				{
+					case Action::Reset: World::preview->Reset(); break;
+					case Action::Confirm: World::preview->Confirm(); break;
+					case Action::Cancel: World::preview->Cancel(); break;
+					case Action::Export: World::preview->ExportSchematic(); break;
+					case Action::None: break;
+				}
+			}, Qt::QueuedConnection);
 	}
 
 	void World::Open(QDir regionsDir)

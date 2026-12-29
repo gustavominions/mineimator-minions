@@ -3,6 +3,8 @@
 #include "FastVector.hpp"
 #include "Render/Mesh.hpp"
 #include "NBT.hpp"
+#include <QTimer>
+#include "RegionPauseState.hpp"
 
 #define PREVIEW_ZNEAR 1.0
 #define PREVIEW_ZFAR 10000.0
@@ -175,7 +177,7 @@ namespace CppProject
 	{
 		QString name;
 		IntType version, dataVersion = 0;
-		BoolType hasPlayer;
+		BoolType hasPlayer = false;
 		VecType spawnPos, playerPos, playerRot;
 		QString playerDim;
 		QHash<QString, QDir> dimDir;
@@ -459,16 +461,25 @@ namespace CppProject
 	{
 		Q_OBJECT
 	public:
+		using PauseAction = RegionPauseState::Action;
 		RegionLoader();
+		void Pause(PauseAction action);
+		void Resume();
+		PauseAction TakePause(quint64 token);
+		bool HasPause() const { return state.HasPause(); }
+		bool IsActive() const { return state.Active(); }
+		void Stop();
 
 	signals:
-		void UpdateDone();
+		void Paused(quint64 token);
 
-	public slots:
+	private slots:
 		void UpdateLoadRegions();
 
-	public:
-		std::atomic<BoolType> active{ true };
+	private:
+		RegionPauseState state;
+		QThread* worker = nullptr;
+		QTimer* timer = nullptr;
 	};
 
 	// A collection of sections.

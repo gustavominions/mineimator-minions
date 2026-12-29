@@ -992,6 +992,9 @@ namespace CppProject
 		if (!QDir(StringType(self->world_regions_dir).QStr()).exists())
 			return false;
 
+		if (Region::loader && (Region::loader->IsActive() || Region::loader->HasPause()))
+			return false;
+
 		World::Open(StringType(self->world_regions_dir).QStr());
 
 		// Missing regions in dimension

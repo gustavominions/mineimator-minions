@@ -63,14 +63,9 @@ namespace CppProject
 		project_save_values_impl(name, arr, defarr);
 	}
 
-	bool project_save_use_scalar_comparison();
-
 	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
 	{
-		if (project_save_use_scalar_comparison())
-			project_save_values_impl<true>(name, arr, defarr);
-		else
-			project_save_values_impl(name, arr, defarr);
+		project_save_values_impl<true>(name, arr, defarr);
 	}
 
 	void project_startup(ScopeAny self)

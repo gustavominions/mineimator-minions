@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 	enable_testing()
 endif()
 
-foreach(TEST mcp_options_test mcp_http region_file packed_palette export_job)
+foreach(TEST mcp_options_test mcp_http region_file packed_palette export_job region_mesh)
 	add_executable(${TEST} ${TEST}.cpp)
 	target_compile_features(${TEST} PRIVATE cxx_std_17)
 	target_include_directories(${TEST} PRIVATE "../CppProject")

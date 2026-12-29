@@ -1,6 +1,7 @@
 #include "World.hpp"
 #include "Schematic.hpp"
 #include "RegionFile.hpp"
+#include "RegionMesh.hpp"
 
 #include "Compress.hpp"
 #include "NBT.hpp"
@@ -351,6 +352,8 @@ namespace CppProject
 		{
 			MeshData& mData = meshData[m];
 			mData.loaded = true;
+			const IntType oldVertices = mData.numVertices;
+			const IntType oldIndices = mData.numIndices;
 
 			// Get new region mesh size and apply offsets to chunk meshes
 			for (Chunk* chunk : chunks)
@@ -377,7 +380,10 @@ namespace CppProject
 			}
 
 			// Copy chunk data to region mesh
-			#pragma OPENMP_FOR(1)
+			const IntType copyBytes = (mData.numVertices - oldVertices) * IntType(sizeof(WorldVertex)) +
+				(mData.numIndices - oldIndices) * IntType(sizeof(uint32_t));
+			const int copyThreads = std::min(omp_get_max_threads(), 4);
+			#pragma omp parallel for schedule(static) if(copyBytes >= 4 * 1024 * 1024 && copyThreads > 1) num_threads(copyThreads)
 			for (int16_t i = 0; i < REGION_CHUNKS; i++)
 			{
 				Chunk* chunk = chunks[i];
@@ -387,22 +393,16 @@ namespace CppProject
 				Chunk::Mesh& chunkMesh = chunk->meshes[m];
 				if (chunkMesh.indices.Size())
 				{
-					// Vertices
-					mData.mesh.vertexData.Copy(chunkMesh.vertices.heap, chunkMesh.vertices.Size(), 0, chunkMesh.vertexOffset);
+					CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
+						chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
+						chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
 					chunkMesh.vertices.Clear();
-
-					// Indices
-					if (chunkMesh.vertexOffset == 0)
-						memcpy(mData.mesh.indexData.data + chunkMesh.indexOffset, chunkMesh.indices.Data(), chunkMesh.indices.SizeInBytes());
-					else
-						for (IntType i = 0; i < chunkMesh.indices.Size(); i++)
-							mData.mesh.indexData[chunkMesh.indexOffset + i] = chunkMesh.indices.Value(i) + chunkMesh.vertexOffset;
-					
 					chunkMesh.indices.Clear();
 				}
-
-				chunkStatus[i] = ChunkStatus::CHUNK_MESH_COPIED;
 			}
+			for (int16_t i = 0; i < REGION_CHUNKS; i++)
+				if (chunks[i])
+					chunkStatus[i] = ChunkStatus::CHUNK_MESH_COPIED;
 		}
 
 

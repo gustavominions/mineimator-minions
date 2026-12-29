@@ -9,6 +9,7 @@
 #include <QScreen>
 #include <QStyle>
 #include <QTimer>
+#include <cstdio>
 
 namespace CppProject
 {
@@ -379,6 +380,12 @@ namespace CppProject
 		App->mouseWindow = this;
 
 		mousePos = event->pos();
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
+		{
+			std::fprintf(stderr, "CURVE_NATIVE_MOUSE wid=%llu local=%d,%d global=%d,%d\n",
+				(unsigned long long)winId(), mousePos.x(), mousePos.y(), event->globalPos().x(), event->globalPos().y());
+			std::fflush(stderr);
+		}
 	}
 
 	void AppWindow::wheelEvent(QWheelEvent* event)

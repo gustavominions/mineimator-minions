@@ -849,6 +849,11 @@ namespace CppProject
 						(double)(RealType)a->position, (unsigned long long)AppWin->winId(),
 						(double)((x + cardWidth / 2.0) * App->scale),
 						(double)((y + cardHeight / 2.0) * App->scale));
+					if ((RealType)a->position == 10.0)
+						std::fprintf(stderr, "CURVE_INPUT mouse=%lld,%lld native=%d,%d own=%d content=%d busy=%d popup=%d\n",
+							(long long)gmlGlobal::mouse_x, (long long)gmlGlobal::mouse_y, AppWin->mousePos.x(), AppWin->mousePos.y(),
+							int(App->mouseWindow == AppWin), int(sBool(content_mouseon)), int(sVar(window_busy) != STR(0)),
+							int(sStr(popup_ani_type) != STR(0)));
 					std::fflush(stderr);
 				}
 			}

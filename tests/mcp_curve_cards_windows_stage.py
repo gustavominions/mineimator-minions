@@ -72,7 +72,33 @@ user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.GetDpiForWindow.argtypes = [wintypes.HWND]
 user32.GetDpiForWindow.restype = wintypes.UINT
-user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+class MouseInput(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD), ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+
+class InputUnion(ctypes.Union):
+    _fields_ = [("mouse", MouseInput)]
+
+
+class Input(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("data", InputUnion)]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.GetSystemMetrics.restype = ctypes.c_int
+
+
+def send_mouse(flags, dx=0, dy=0, data=0):
+    event = Input(0, InputUnion(MouseInput(dx, dy, data, flags, 0, 0)))
+    ctypes.set_last_error(0)
+    assert user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1, ("native SendInput rejected", ctypes.get_last_error(), ctypes.sizeof(event))
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 
 
@@ -102,12 +128,12 @@ def client_bounds(window):
 
 
 def button(down):
-    user32.mouse_event(2 if down else 4, 0, 0, 0, 0)
+    send_mouse(2 if down else 4)
 
 
 def wheel(direction):
     for _ in range(3):
-        user32.mouse_event(0x0800, 0, 0, ctypes.c_uint(-120 if direction == "5" else 120).value, 0)
+        send_mouse(0x0800, data=ctypes.c_uint(-120 if direction == "5" else 120).value)
         time.sleep(.1)
 
 
@@ -157,7 +183,19 @@ def mouse(window, x, y):
     ox, oy, width, height = client_bounds(window)
     x, y = round(float(x)), round(float(y))
     assert 0 <= x < width and 0 <= y < height, (x, y, width, height)
-    assert user32.SetCursorPos(ox+x, oy+y)
+    tx, ty = ox+x, oy+y
+    vx, vy, vw, vh = (user32.GetSystemMetrics(i) for i in (76,77,78,79))
+    assert vw > 1 and vh > 1 and vx <= tx < vx+vw and vy <= ty < vy+vh, (tx, ty, vx, vy, vw, vh)
+    send_mouse(0x0001 | 0x4000 | 0x8000, round((tx-vx)*65535/(vw-1)), round((ty-vy)*65535/(vh-1)))
+    point = wintypes.POINT()
+    def at_target():
+        assert user32.GetCursorPos(ctypes.byref(point))
+        return abs(point.x-tx) <= 1 and abs(point.y-ty) <= 1
+    wait_for(at_target, timeout=2, label="physical cursor at editor target")
+    actual = user32.WindowFromPoint(point)
+    root = user32.GetAncestor(actual, 2) if actual else None
+    print("native input", "window", window, "client", (ox,oy,width,height), "cursor", (point.x,point.y), "hit", actual, "root", root, flush=True)
+    assert root == int(window), ("physical cursor is not over disposable editor", actual, root, window)
 
 
 def curves(tl):
@@ -181,6 +219,8 @@ with tempfile.TemporaryDirectory(prefix="minions-curve-workspace-") as tmp:
     window, x, y = event(r"CURVE_CARD frame=10 wid=(\d+) x=([0-9.]+) y=([0-9.]+)", offset, stable=True)
     focus(window)
     offset = opts.trace.stat().st_size
+    ox, oy, width, height = client_bounds(window)
+    ImageGrab.grab(bbox=(ox, oy, ox+width, oy+height), all_screens=True).save(opts.screenshot.with_name("curve-pre-hover.png"))
     mouse(window, x, y)
     event(r"(CURVE_CARD_HOVER frame=10)", offset)
     offset = opts.trace.stat().st_size

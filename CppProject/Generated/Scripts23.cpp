@@ -8,6 +8,9 @@
 
 #include "Scripts.hpp"
 #include "Library/ProjectBackup.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 namespace CppProject
 {
@@ -712,28 +715,72 @@ namespace CppProject
 			sStr(textbox_input) = gmlGlobal::keyboard_string;
 			gmlGlobal::keyboard_string = /*""*/ STR(0);
 			app_update_micro_animations();
+			static bool traceSawAssets = false;
 			if (sStr(window_state) == /*"load_assets"*/ STR(134))
+			{
+				traceSawAssets = true;
 				return IntType(0);
+			}
 			if (sStr(window_state) == /*"new_assets"*/ STR(133) || sStr(window_state) == /*"export_movie"*/ STR(101) || sStr(window_state) == /*"export_image"*/ STR(108))
 				return IntType(0);
 			if (!is_cpp())
 				load_update();
+			static const bool traceEnabled = std::getenv("MINEIMATOR_TRACE_STARTUP") != nullptr;
+			static int traceCount = 0;
+			const bool traceThis = traceEnabled && traceSawAssets && traceCount < 8;
+			if (traceThis) ++traceCount;
+			const auto traceStart = std::chrono::steady_clock::now();
+			auto trace = [&](const char* phase) {
+				if (traceThis) {
+					const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - traceStart).count();
+					std::fprintf(stderr, "startup step %d %.2f ms %s\n", traceCount, ms, phase);
+					std::fflush(stderr);
+				}
+			};
+			trace("app_place_update begin");
 			app_place_update(self);
+			trace("app_place_update end");
+			trace("app_update_keybinds begin");
 			app_update_keybinds();
+			trace("app_update_keybinds end");
+			trace("app_update_keyboard begin");
 			app_update_keyboard(self);
+			trace("app_update_keyboard end");
+			trace("app_update_play begin");
 			app_update_play(self);
+			trace("app_update_play end");
+			trace("app_update_animate begin");
 			app_update_animate(self);
+			trace("app_update_animate end");
+			trace("app_update_previews begin");
 			app_update_previews(self);
+			trace("app_update_previews end");
+			trace("app_update_backup begin");
 			app_update_backup(self);
+			trace("app_update_backup end");
+			trace("app_update_recent begin");
 			app_update_recent(self);
+			trace("app_update_recent end");
+			trace("app_update_work_camera begin");
 			app_update_work_camera(self);
+			trace("app_update_work_camera end");
 			if (window_get_current() == e_window_MAIN)
 				app_update_caption();
+			trace("app_update_toasts begin");
 			app_update_toasts();
+			trace("app_update_toasts end");
+			trace("app_update_interface begin");
 			app_update_interface(self);
+			trace("app_update_interface end");
+			trace("app_update_audio_scrub begin");
 			app_update_audio_scrub();
+			trace("app_update_audio_scrub end");
+			trace("app_update_lists begin");
 			app_update_lists(self);
+			trace("app_update_lists end");
+			trace("app_update_minecraft_resources begin");
 			app_update_minecraft_resources();
+			trace("app_update_minecraft_resources end");
 			global::current_step += 60.0 / game_get_speed(gamespeed_fps);
 		}
 		return 0.0;

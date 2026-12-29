@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 namespace CppProject
 {
@@ -590,6 +593,19 @@ namespace CppProject
 	
 	void recent_add(ScopeAny self)
 	{
+		static const bool traceEnabled = std::getenv("MINEIMATOR_TRACE_STARTUP") != nullptr;
+		static int traceCount = 0;
+		const bool traceThis = traceEnabled && traceCount < 4;
+		if (traceThis) ++traceCount;
+		const auto traceStart = std::chrono::steady_clock::now();
+		auto trace = [&](const char* phase) {
+			if (traceThis) {
+				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - traceStart).count();
+				std::fprintf(stderr, "startup recent %d %.2f ms %s\n", traceCount, ms, phase);
+				std::fflush(stderr);
+			}
+		};
+		trace("begin");
 		sBool(recent_add_wait) = false;
 		IntType obj = null_;
 		for (IntType i = IntType(0); i < ds_list_size(sInt(recent_list)); i++)
@@ -611,11 +627,21 @@ namespace CppProject
 		VarType surf;
 		thumbnailfn = sStr(project_folder) + /*"/thumbnail.png"*/ STR(3549);
 		surf = null_;
+		trace("render_start begin");
 		render_start(self, surf, null_, /*"recent"*/ STR(303), sReal(recent_thumbnail_width), sReal(recent_thumbnail_height));
+		trace("render_start end");
+		trace("render_low begin");
 		render_low(self);
+		trace("render_low end");
+		trace("render_done begin");
 		surf = render_done();
+		trace("render_done end");
+		trace("surface_save begin");
 		surface_save_lib(surf, thumbnailfn);
+		trace("surface_save end");
+		trace("surface_free begin");
 		surface_free((IntType)(surf));
+		trace("surface_free end");
 		if (obj == null_)
 			obj = (new obj_recent)->id;
 		withOne (obj_recent, obj, global::_app->id)
@@ -623,16 +649,24 @@ namespace CppProject
 			self->name = global::_app->project_name;
 			self->author = global::_app->project_author;
 			self->description = global::_app->project_description;
+			trace("texture_page_reset begin");
 			texture_page_reset();
+			trace("texture_page_reset end");
+			trace("texture_create begin");
 			self->thumbnail = texture_create(thumbnailfn, false);
+			trace("texture_create end");
 			self->filename = global::_app->project_file;
 			self->last_opened = date_current_datetime();
 			self->pinned = false;
 			ds_list_insert(global::_app->recent_list, IntType(0), self->id);
 		}
 		
+		trace("recent_update begin");
 		recent_update(self);
+		trace("recent_update end");
+		trace("recent_save begin");
 		recent_save(self);
+		trace("recent_save end");
 	}
 	
 	void recent_event_create(Scope<obj_recent> self)

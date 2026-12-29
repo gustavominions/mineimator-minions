@@ -649,6 +649,7 @@ with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
 with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     import copy
     import hashlib
+    import os
     import time
     import zlib
 
@@ -675,6 +676,11 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
                 values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
     call("add_keyframe", save_id=cube, frame=0, values={"POS_X": -10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
     call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id})
+    for frame in range(20, 120, 10):
+        call("add_keyframe", save_id=cube, frame=frame, values={
+            "POS_X": -10 if frame % 20 == 0 else 10, "POS_Z": frame // 10,
+            "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
+
     collision_parent = call("create_object", type="folder", name="collision parent")["save_id"]
     collision_child = call("create_object", type="folder", name="collision child",
                            parent_save_id=collision_parent)["save_id"]
@@ -688,6 +694,7 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     document = json.loads(original)
     seed_tl = {t["id"]: t for t in document["timelines"]}
     assert seed_tl[cube]["parent"] == group and seed_tl[collision_child]["parent"] == collision_parent
+    assert len(seed_tl[cube]["keyframes"]) == 12, seed_tl[cube]["keyframes"]
     assert all(sid in json.dumps(seed_tl[cube]["keyframes"]) for sid in (anchor, texture_id)), seed_tl[cube]["keyframes"]
 
     def replace_ids(value, mapping):
@@ -725,11 +732,16 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     large = project / "large.miproject"
     large.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
     expected_count = len(document["timelines"])
+    keyframe_count = sum(len(t.get("keyframes", {})) for t in document["timelines"])
+    serialized_fields = sum(len(values) for t in document["timelines"] for values in t.get("keyframes", {}).values())
+    print(f"project value open benchmark scene {expected_count} timelines {keyframe_count} keyframes "
+          f"{serialized_fields} serialized keyframe fields", flush=True)
 
-    def open_large(path):
+    def open_large(path, trial=None):
         started = time.perf_counter()
         assert call("project_action", action="open", path=str(path))["loaded"]
-        print(f"project open wall_ms {1000 * (time.perf_counter() - started):.3f}", flush=True)
+        response_ms = 1000 * (time.perf_counter() - started)
+        print(f"project open wall_ms {response_ms:.3f}", flush=True)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             state = call("get_app_state")
@@ -739,6 +751,10 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
         else:
             raise AssertionError("editor did not become ready")
         assert any(r["save_id"] == texture_id and r["ready"] for r in call("list_resources")["resources"])
+        ready_ms = 1000 * (time.perf_counter() - started)
+        if trial is not None:
+            mode, phase = trial
+            print(f"project open abba {mode} {phase} response_ms {response_ms:.3f} ready_ms {ready_ms:.3f}", flush=True)
         assert texture_copy.read_bytes() == texture_bytes and texture_source.read_bytes() == texture_bytes
         return state
 
@@ -750,8 +766,8 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
             assert child["parent_save_id"] == expected[children[i]] and child["name"] == f"index cube {i}", child
         assert call("get_timeline", save_id=cube)["parent_save_id"] == group
 
-    def save_check(path):
-        result = call("project_action", action="save")
+    def save_check(path, copy=False):
+        result = call("project_action", action="save", **({"path": str(path)} if copy else {}))
         assert result["saved"] and Path(result["path"]) == path
         data = json.loads(path.read_text(encoding="utf-8"))
         entries = {t["id"]: t for t in data["timelines"]}
@@ -781,6 +797,40 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     assert reopened_digest == digest
     print(f"large project {len(expected)} cloned timeline references sha256 {digest}", flush=True)
     print(f"large project preview sha256 {hashlib.sha256(seed_image).hexdigest()}", flush=True)
+
+    control_name = os.environ.get("MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL")
+    if control_name:
+        control = Path(control_name)
+        assert control.is_file(), control
+        measured_source = large.read_bytes()
+        warmup = ("legacy", "adaptive", "adaptive", "legacy")
+        trials = warmup * 3
+        try:
+            for i, mode in enumerate(warmup):
+                phase = f"warmup-{i}"
+                control.write_text(f"{mode} {phase}", encoding="ascii")
+                state = open_large(large, (mode, phase))
+                assert state["timeline_count"] == expected_count
+                assert large.read_bytes() == measured_source
+            for i, mode in enumerate(trials):
+                phase = f"timed-{i}"
+                control.write_text(f"{mode} {phase}", encoding="ascii")
+                state = open_large(large, (mode, phase))
+                assert state["timeline_count"] == expected_count
+                assert large.read_bytes() == measured_source
+            for mode in ("legacy", "adaptive"):
+                phase = "verify"
+                control.write_text(f"{mode} {phase}", encoding="ascii")
+                open_large(large, (mode, phase))
+                check_live(expected_count)
+                assert picture(root / f"abba-{mode}.png") == seed_image
+                _, mode_digest = save_check(project / f"abba-{mode}.miproject", copy=True)
+                assert mode_digest == digest and large.read_bytes() == measured_source
+                print(f"project open abba {mode} semantic sha256 {mode_digest} preview sha256 "
+                      f"{hashlib.sha256(seed_image).hexdigest()}", flush=True)
+            print("project open abba semantic and preview parity verified", flush=True)
+        finally:
+            control.write_text("adaptive setup", encoding="ascii")
 
     asset = project / "collision.miobject"
     current = {t["id"]: t for t in data["timelines"]}

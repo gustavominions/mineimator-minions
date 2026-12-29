@@ -7,8 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
 
 namespace CppProject
 {
@@ -526,27 +524,8 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	namespace
-	{
-		struct ValueNameIndexProbe
-		{
-			qint64 calls = 0, direct = 0, fallback = 0, unknown = 0, aliases = 0;
-			qint64 candidateNs = 0, legacyNs = 0;
-		};
-		ValueNameIndexProbe valueNameProbe;
-		bool valueNameProbeChecked = false;
-	}
-
 	void project_load_update(ScopeAny self)
 	{
-		if (valueNameProbe.calls)
-		{
-			qInfo() << "project value name index benchmark" << "calls" << valueNameProbe.calls
-				<< "direct" << valueNameProbe.direct << "fallback" << valueNameProbe.fallback
-				<< "unknown" << valueNameProbe.unknown << "aliases" << valueNameProbe.aliases
-				<< "candidate_ns" << valueNameProbe.candidateNs << "legacy_ns" << valueNameProbe.legacyNs;
-			valueNameProbe = {};
-		}
 		withAll (obj_resource, self->id)
 			if (self->loaded)
 				res_load(ScopeAny(self));
@@ -685,17 +664,18 @@ namespace CppProject
 		project_update_counts();
 	}
 	
-	static IntType project_load_value_name_index(const VarType& name, bool& direct)
+	bool project_load_use_value_name_index();
+
+	static IntType project_load_value_name_index(const VarType& name)
 	{
+		if (!project_load_use_value_name_index())
+			return ds_list_find_index(global::value_name_list, name);
 		if (is_string(name))
 		{
 			IntType candidate = name.Str().GetId() - STR(455).GetId();
 			if (candidate >= 0 && candidate < ds_list_size(global::value_name_list) &&
 				DsList(global::value_name_list).Value(candidate) == name)
-			{
-				direct = true;
 				return candidate;
-			}
 		}
 		return ds_list_find_index(global::value_name_list, name);
 	}
@@ -705,54 +685,7 @@ namespace CppProject
 		VarType key = ds_map_find_first((IntType)(map));
 		while (!is_undefined(key))
 		{
-			if (!valueNameProbeChecked)
-			{
-				for (const VarType& probe : {VarType(IntType(0)), VarType(IntType(123)), VarType(1.5), VarType(true),
-					VarType(STR(0)), VarType(StringType("123")), VarType(STR(455))})
-				{
-					bool direct = false;
-					if (project_load_value_name_index(probe, direct) != ds_list_find_index(global::value_name_list, probe))
-						qFatal("project value name index scalar probe mismatch");
-				}
-				valueNameProbeChecked = true;
-				qInfo() << "project value name index numeric/string scalar probes exact";
-			}
-			IntType candidate, index;
-			bool direct = false;
-			VarType name;
-			QElapsedTimer timer;
-			auto measureCandidate = [&]() {
-				timer.start();
-				name = project_load_values_update_name(key);
-				candidate = project_load_value_name_index(name, direct);
-				valueNameProbe.candidateNs += timer.nsecsElapsed();
-			};
-			auto measureLegacy = [&]() {
-				timer.start();
-				index = ds_list_find_index(global::value_name_list, project_load_values_update_name(key));
-				valueNameProbe.legacyNs += timer.nsecsElapsed();
-			};
-			if (valueNameProbe.calls % 2)
-			{
-				measureLegacy();
-				measureCandidate();
-			}
-			else
-			{
-				measureCandidate();
-				measureLegacy();
-			}
-			++valueNameProbe.calls;
-			valueNameProbe.direct += direct;
-			valueNameProbe.fallback += !direct;
-			valueNameProbe.unknown += index < 0;
-			valueNameProbe.aliases += name != key;
-			if (candidate != index)
-			{
-				qCritical() << "project value name index mismatch" << key.ToStr().QStr()
-					<< qint64(candidate) << qint64(index);
-				qFatal("project value name index mismatch");
-			}
+			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
 				if (tl_value_is_bool(index))

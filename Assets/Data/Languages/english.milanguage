@@ -4787,7 +4787,7 @@
 		"glint": "Enchantment glint",
 		"glint_speed": "Speed",
 		"glint_strength": "Strength",
-		"light_management": "Light management",
+		"light_management": "Color grading",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",
@@ -6525,6 +6525,7 @@
 		"emissive_tip": "Brightens the object independently of scene lighting.",
 		"metallic": "Metallic",
 		"roughness": "Roughness",
+		"shader_nodes": "Shader nodes",
 		"normal_strength": "Normal strength",
 		"color": "Color properties",
 		"surface": "Surface properties",

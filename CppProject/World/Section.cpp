@@ -315,6 +315,7 @@ namespace CppProject
 			uint16_t styleIndex;
 			BoolType waterlogged;
 			uint8_t stateFlags = 0;
+			uint8_t emission = 0;
 			BoolType transparent = false;
 		};
 		FastVector<PreviewPaletteEntry> blockStylePalette;
@@ -409,6 +410,7 @@ namespace CppProject
 			{
 				const PreviewState& state = BlockStyle::blockPreviewStates[entry.styleIndex];
 				solid = state.IsSolid();
+				entry.emission = state.GetLight();
 				entry.transparent = !solid || (entry.waterlogged && !state.IsBlock());
 			}
 
@@ -425,7 +427,7 @@ namespace CppProject
 					preview.blockStyleIndices[b] = entry.styleIndex;
 					preview.hasTransparent |= entry.transparent;
 					PreviewState& state = preview.states[b];
-					state.value = entry.stateFlags | std::min((int)state.value, 15);
+					state.value = entry.stateFlags | ComposePreviewLight(state.value, entry.emission);
 				}))
 				throw QString("Invalid section palette indices");
 		}
@@ -439,7 +441,7 @@ namespace CppProject
 				state.IsBlock(),
 				state.IsSolid(),
 				entry.waterlogged,
-				(uint8_t)(state.GetLight() + preview.states.Value(0).value)
+				ComposePreviewLight(preview.states.Value(0).value, state.GetLight())
 			};
 			preview.hasTransparent = (!state.IsSolid() || (entry.waterlogged && !state.IsBlock()));
 

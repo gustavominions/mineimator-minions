@@ -60,6 +60,7 @@ def main():
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
+    parser.add_argument("--extended-correctness", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -78,9 +79,18 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
-            folder = root / var.lower()
-            folder.mkdir()
+        user_dirs = {var: root / var.lower() for var in (
+            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+        )}
+        if os.name == "nt":
+            profile = user_dirs["USERPROFILE"]
+            user_dirs["HOME"] = profile
+            user_dirs["APPDATA"] = profile / "AppData" / "Roaming"
+            user_dirs["LOCALAPPDATA"] = profile / "AppData" / "Local"
+            env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(str(profile))
+        for var, folder in user_dirs.items():
+            folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
         log = root / "editor.log"
         with log.open("wb") as output:
@@ -90,10 +100,55 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                create_project(opener, url, root / "scene")
-                for filename in ("mcp_scene.py", "mcp_save_preview.py"):
+                if opts.extended_correctness:
+                    print("native editor check: mcp_render_preset.py", flush=True)
                     subprocess.run(
-                        [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
+                        [sys.executable, str(tests / "mcp_render_preset.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_timeline_duplicate_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_timeline_duplicate_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_noninteractive_block_create.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_noninteractive_block_create.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_shape_binding_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_shape_binding_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
+                if opts.extended_correctness:
+                    for test in ("mcp_keyframe_curve.py", "mcp_pose.py"):
+                        print("native editor check:", test, flush=True)
+                        subprocess.run(
+                            [sys.executable, str(tests / test), "--disposable-editor", str(port)],
+                            env=env, check=True, timeout=240,
+                        )
+                create_project(opener, url, root / "scene")
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.extended_correctness:
+                    checks.extend([
+                        ("mcp_resource_persistence.py", ()),
+                        ("mcp_playback_tempo.py", ()),
+                        ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_delete_keyframes_bulk.py", ()),
+                        ("mcp_particle_region.py", ()),
+                        ("mcp_world_export.py", ()),
+                        ("mcp_mode_visible.py", ()),
+                        ("mcp_light_mode_visible.py", ()),
+                        ("mcp_transport_backpressure.py", ()),
+                    ])
+                for filename, extra in checks:
+                    print(f"native editor check: {filename}", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
                 assert proc.poll() is None, proc.returncode
@@ -110,6 +165,9 @@ def main():
                     if path.is_file():
                         print(path, flush=True)
                         with path.open("rb") as report:
+                            for line in report:
+                                if b"minecraft map cpu sprite sha256" in line:
+                                    print(line.decode("utf-8", errors="replace").rstrip(), flush=True)
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
         print(f"native {opts.gfx} editor scene and previews verified")

@@ -118,6 +118,12 @@ def main():
                         [sys.executable, str(tests / "mcp_noninteractive_block_create.py"), "--disposable-editor", str(port)],
                         env=env, check=True, timeout=240,
                     )
+                if opts.extended_correctness:
+                    print("native editor check: mcp_shape_binding_history.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_shape_binding_history.py"), "--disposable-editor", str(port)],
+                        env=env, check=True, timeout=240,
+                    )
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

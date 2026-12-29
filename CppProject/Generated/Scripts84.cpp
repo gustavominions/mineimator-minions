@@ -750,6 +750,245 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	static void tab_frame_editor_value_curves(ScopeAny self, obj_timeline* tl, IntType first, IntType count)
+	{
+		const IntType types[]{ e_value_type_TRANSFORM_POS, e_value_type_TRANSFORM_ROT, e_value_type_TRANSFORM_SCA };
+		const IntType channels[]{ e_value_POS_X, e_value_ROT_X, e_value_SCA_X };
+		const StringType names[]{ STR(4752), STR(4756), STR(4763) };
+		const IntType colors[]{ (IntType)global::c_axisred, (IntType)global::c_axisgreen, (IntType)global::c_axisblue };
+		static IntType group = 0;
+		static BoolType expanded = false;
+		const RealType width = (RealType)sVar(dw);
+		if (width < 176.0 || count < 1 || count > 3)
+			return;
+		BoolType available[3]{};
+		for (IntType i = 0; i < 3; ++i)
+			available[i] = idArr(tl->id, value_type).IntValue(types[i]) > 0;
+		if (!available[group])
+		{
+			group = 0;
+			while (group < 3 && !available[group])
+				++group;
+			if (group == 3)
+			{
+				group = 0;
+				return;
+			}
+		}
+
+		tab_control(self, 22);
+		const RealType hx = (RealType)sVar(dx), hy = (RealType)sVar(dy);
+		draw_box(hx, hy, width, 22, false, global::c_level_bottom, 1);
+		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
+		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && !expanded)
+		{
+			static IntType last = -1000;
+			const IntType now = App->GetMsec();
+			if (now - last >= 500)
+			{
+				last = now;
+				std::fprintf(stderr, "VALUE_CONTROL id=3 wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
+					(unsigned long long)AppWin->winId(), (double)((hx + width/2) * App->scale), (double)((hy + 11) * App->scale),
+					(double)((RealType)sVar(content_y) * App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
+				std::fflush(stderr);
+			}
+		}
+		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
+		{
+			sInt(mouse_cursor) = cr_handpoint;
+			if (sBool(mouse_left_pressed))
+			{
+				expanded = !expanded;
+				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
+				{
+					std::fprintf(stderr, "VALUE_EXPANDED %d\n", int(expanded));
+					std::fflush(stderr);
+				}
+			}
+		}
+		tab_next(self);
+		if (!expanded)
+			return;
+
+		const RealType x = (RealType)sVar(dx), y = (RealType)sVar(dy);
+		const RealType chipWidth = (width - 8.0) / 3.0;
+		tab_control(self, 142);
+		for (IntType i = 0; i < 3; ++i)
+		{
+			const RealType cx = x + i * (chipWidth + 4.0);
+			draw_box(cx, y, chipWidth, 22, false, i == group ? global::c_level_top : global::c_level_bottom, 1);
+			draw_outline(cx, y, chipWidth, 22, 1, i == group ? global::c_accent : global::c_border, 1, true);
+			draw_label(self, string_limit(text_get({ names[i] }), chipWidth - 4.0), cx + chipWidth / 2.0, y + 11.0,
+				fa_center, fa_middle, global::c_text_secondary, available[i] ? 1.0 : .35, sInt(font_label));
+			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && available[i])
+			{
+				static IntType last[3]{-1000,-1000,-1000};
+				const IntType now = App->GetMsec();
+				if (now - last[i] >= 500)
+				{
+					last[i] = now;
+					std::fprintf(stderr, "VALUE_CONTROL id=%lld wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
+						(long long)i, (unsigned long long)AppWin->winId(), (double)((cx + chipWidth/2)*App->scale),
+						(double)((y+11)*App->scale), (double)((RealType)sVar(content_y)*App->scale),
+						(double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
+					std::fflush(stderr);
+				}
+			}
+			if (available[i] && sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
+				app_mouse_box(self, cx, y, chipWidth, 22))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				if (sBool(mouse_left_pressed))
+				{
+					group = i;
+					if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
+					{
+						std::fprintf(stderr, "VALUE_GROUP_PICK %lld\n", (long long)group);
+						std::fflush(stderr);
+					}
+				}
+			}
+		}
+		draw_label(self, StringType("local values"), x, y + 25.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		for (IntType axis = 0; axis < 3; ++axis)
+			draw_label(self, StringType(axis == 0 ? "x" : axis == 1 ? "y" : "z"), x + width - (3 - axis) * 14.0,
+				y + 25.0, fa_left, fa_top, colors[axis], 1, sInt(font_label));
+
+		RealType frames[4]{}, samples[3][25][3]{};
+		BoolType hold[3]{};
+		RealType low = 0.0, high = 0.0;
+		for (IntType seg = 0; seg < count; ++seg)
+		{
+			obj_keyframe* a = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(first + seg).ToInt());
+			obj_keyframe* b = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(first + seg + 1).ToInt());
+			if (!a || !b)
+			{
+				tab_next(self);
+				return;
+			}
+			frames[seg] = (RealType)a->position;
+			frames[seg + 1] = (RealType)b->position;
+			VarType transition = a->value.Value(e_value_TRANSITION);
+			hold[seg] = transition == STR(968);
+			for (IntType step = 0; step <= 24; ++step)
+			{
+				const RealType t = RealType(step) / 24.0;
+				RealType eased = t;
+				if (step > 0 && step < 24)
+				{
+					if (hold[seg])
+						eased = 0.0;
+					else if (transition == STR(969))
+						eased = ease_bezier_curve(ArrType::From({ IntType(0), IntType(0) }),
+							ArrType::From({ a->value.Value(e_value_EASE_IN_X), a->value.Value(e_value_EASE_IN_Y) }),
+							ArrType::From({ a->value.Value(e_value_EASE_OUT_X), a->value.Value(e_value_EASE_OUT_Y) }),
+							ArrType::From({ IntType(1), IntType(1) }), t);
+					else
+						eased = (RealType)ease(transition, t);
+				}
+				for (IntType axis = 0; axis < 3; ++axis)
+				{
+					const IntType vid = channels[group] + axis;
+					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
+					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, eased, av, bv).ToReal());
+					if (!std::isfinite(value))
+					{
+						tab_next(self);
+						return;
+					}
+					samples[seg][step][axis] = value;
+					if (seg == 0 && step == 0 && axis == 0)
+						low = high = value;
+					low = std::min(low, value);
+					high = std::max(high, value);
+				}
+			}
+		}
+
+		const RealType timeSpan = frames[count] - frames[0];
+		if (!(timeSpan > 0.0) || !std::isfinite(timeSpan))
+		{
+			tab_next(self);
+			return;
+		}
+		const RealType gx = x + 4.0, gy = y + 58.0, gw = width - 8.0, gh = 62.0;
+		draw_box(gx, gy, gw, gh, false, global::c_level_bottom, 1);
+		draw_outline(gx, gy, gw, gh, 1, global::c_border, global::a_border, true);
+		draw_label(self, string_limit(StringType("max ") + string(high), width / 2.0), gx, gy - 14.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_label(self, string_limit(StringType("min ") + string(low), width / 2.0), gx + gw, gy - 14.0, fa_right, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+
+		const RealType mag = std::max(1.0, std::max(std::abs(low), std::abs(high)));
+		const RealType bottom = low / mag, top = high / mag;
+		const RealType range = top - bottom;
+		auto valueY = [&](RealType value)
+		{
+			return gy + gh * (range > 0.0 ? 1.0 - (value / mag - bottom) / range : .5);
+		};
+		auto drawSegment = [&](RealType ax, RealType ay, RealType bx, RealType by, IntType color)
+		{
+			if (ax == bx && ay == by)
+				return;
+			draw_image(ID_spr_handle, 0, ax, ay, .75, point_distance(ax, ay, bx, by),
+				color, 1, point_direction(ax, ay, bx, by) - 90);
+		};
+		clip_begin(gx, gy, gw, gh);
+		for (IntType seg = 0; seg < count; ++seg)
+		{
+			const RealType left = gx + gw * ((frames[seg] - frames[0]) / timeSpan);
+			const RealType right = gx + gw * ((frames[seg + 1] - frames[0]) / timeSpan);
+			for (IntType axis = 0; axis < 3; ++axis)
+			{
+				if (hold[seg])
+				{
+					const RealType start = valueY(samples[seg][0][axis]), end = valueY(samples[seg][24][axis]);
+					drawSegment(left, start, right, start, colors[axis]);
+					drawSegment(right, start, right, end, colors[axis]);
+				}
+				else
+					for (IntType step = 1; step <= 24; ++step)
+						drawSegment(left + (right - left) * RealType(step - 1) / 24.0, valueY(samples[seg][step - 1][axis]),
+							left + (right - left) * RealType(step) / 24.0, valueY(samples[seg][step][axis]), colors[axis]);
+				draw_box(left - 2.0, valueY(samples[seg][0][axis]) - 2.0, 4, 4, false, colors[axis], 1);
+				draw_box(right - 2.0, valueY(samples[seg][24][axis]) - 2.0, 4, 4, false, colors[axis], 1);
+			}
+		}
+		clip_end();
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin)
+		{
+			static IntType last[3]{-1000,-1000,-1000};
+			const IntType now = App->GetMsec();
+			if (now - last[group] >= 500)
+			{
+				last[group] = now;
+				for (IntType seg = 0; seg < count; ++seg)
+					if (frames[seg] == 10.0 && frames[seg+1] == 20.0)
+					{
+						std::fprintf(stderr, "VALUE_MID group=%lld x=%.17g y=%.17g z=%.17g\n",
+							(long long)group, samples[seg][12][0], samples[seg][12][1], samples[seg][12][2]);
+						const RealType pointX = gx + gw * ((frames[seg] - frames[0]) / timeSpan);
+						const RealType pointY = valueY(samples[seg][0][0]);
+						std::fprintf(stderr, "VALUE_POINT group=%lld wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
+							(long long)group, (unsigned long long)AppWin->winId(), (double)(pointX*App->scale), (double)(pointY*App->scale),
+							(double)(gw*App->scale), (double)(gh*App->scale), (long long)color_get_red(colors[0]),
+							(long long)color_get_green(colors[0]), (long long)color_get_blue(colors[0]),
+							(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
+						std::fflush(stderr);
+					}
+			}
+		}
+		draw_label(self, string(frames[0]), gx, gy + gh + 3.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_label(self, string(frames[count]), gx + gw, gy + gh + 3.0, fa_right, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		tab_next(self);
+	}
+
 	static void tab_frame_editor_curve_segments(ScopeAny self)
 	{
 		if (!(sVar(setting_advanced_mode) > 0) || global::tl_edit_amount != IntType(1) ||
@@ -867,6 +1106,7 @@ namespace CppProject
 			}
 		}
 		tab_next(self);
+		tab_frame_editor_value_curves(self, tl, first, cards);
 		if (chosen != null_)
 		{
 			action_tl_keyframe_select_single(self, timeline, chosen);

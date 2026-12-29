@@ -76,7 +76,7 @@ namespace CppProject
 		if (!captureDir.isEmpty() && App->mainWindow && this == App->mainWindow->glWidget &&
 			global::_app && global::_app->timeline_marker == IntType(10))
 		{
-			for (const QString name : { QStringLiteral("curve-workspace"), QStringLiteral("curve-workspace-edited") })
+			for (const QString name : { QStringLiteral("curve-workspace"), QStringLiteral("curve-workspace-edited"), QStringLiteral("value-0"), QStringLiteral("value-1"), QStringLiteral("value-2") })
 			{
 				const QString base = QDir(captureDir).filePath(name);
 				const QString request = base + QStringLiteral(".request");

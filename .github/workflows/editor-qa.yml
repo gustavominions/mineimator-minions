@@ -377,6 +377,27 @@ jobs:
             ${{ runner.temp }}/curve-workspace/health.json
           if-no-files-found: warn
 
+      - name: native value curves with xvfb
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/value-curves"
+          mkdir -p "$out"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          timeout -k 10s 375s xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX" \
+            bash "$GITHUB_WORKSPACE/tests/value_curves_stage.sh" "$PWD/Mine-imator" "$out"
+
+      - name: save native value curve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-value-curves
+          path: |
+            ${{ runner.temp }}/value-curves/*.png
+            ${{ runner.temp }}/value-curves/*.log
+            ${{ runner.temp }}/value-curves/health.json
+          if-no-files-found: warn
+
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench
         timeout-minutes: 30

@@ -100,13 +100,13 @@ namespace CppProject
 		global::render_background = true;
 		global::render_hidden = false;
 		sVar(timeline_marker) = sVar(exportmovie_marker_previous);
+		app_update_animate(self, true, null_, true);
 		if (auto previous = lastExport.ReleaseCamera())
 		{
-			app_update_animate(self, true);
 			obj_timeline* camera = ObjTypeOpt(obj_timeline, IntType(*previous));
 			sVar(timeline_camera) = camera && camera->type == e_tl_type_CAMERA ? camera->id : null_;
-			view_changed();
 		}
+		view_changed();
 		VarType fn;
 		if (sVar(exportmovie_format) == /*"png"*/ STR(112))
 			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);
@@ -830,12 +830,10 @@ namespace CppProject
 	
 	IntType font_add_lib(StringType fn, RealType size, BoolType bold, BoolType italic, BoolType aa)
 	{
-		StringType tmpfile = file_directory_get() + /*"tmp.ttf"*/ STR(1936);
-		file_copy_lib(fn, tmpfile);
-		if (file_exists_lib(tmpfile))
+		if (file_exists_lib(fn))
 		{
 			font_add_enable_aa(aa);
-			IntType fnt = font_add(tmpfile, size, bold, italic, IntType(32), IntType(1024));
+			IntType fnt = font_add(fn, size, bold, italic, IntType(32), IntType(1024));
 			font_add_enable_aa(true);
 			if (font_exists(fnt))
 				return fnt;

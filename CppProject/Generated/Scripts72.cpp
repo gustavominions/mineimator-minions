@@ -641,8 +641,7 @@ namespace CppProject
 	{
 		if (!global::render_background)
 			return IntType(0);
-		BoolType solid = !(global::_app->env_background_image_show > 0) && draw_get_alpha() == 1.0;
-		draw_clear(solid ? global::_app->env_sky_color_final : (IntType)(global::_app->env_sky_color));
+		draw_clear((IntType)(global::_app->env_sky_color));
 		if (global::_app->env_background_image_show > 0)
 		{
 			if (global::_app->env_background_image != null_ && global::_app->env_background_image_type == /*"image"*/ STR(145))
@@ -654,7 +653,7 @@ namespace CppProject
 				
 			}
 		}
-		else if (!solid)
+		else
 			draw_box(IntType(0), IntType(0), global::render_width, global::render_height, false, global::_app->env_sky_color_final, IntType(1));
 		
 		if (global::_app->env_twilight > 0)

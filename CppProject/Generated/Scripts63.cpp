@@ -664,12 +664,24 @@ namespace CppProject
 		project_update_counts();
 	}
 	
+	static IntType project_load_value_name_index(const VarType& name)
+	{
+		if (is_string(name))
+		{
+			IntType candidate = name.Str().GetId() - STR(455).GetId();
+			if (candidate >= 0 && candidate < ds_list_size(global::value_name_list) &&
+				DsList(global::value_name_list).Value(candidate) == name)
+				return candidate;
+		}
+		return ds_list_find_index(global::value_name_list, name);
+	}
+
 	void project_load_values(VarType map, VarType arr)
 	{
 		VarType key = ds_map_find_first((IntType)(map));
 		while (!is_undefined(key))
 		{
-			IntType index = ds_list_find_index(global::value_name_list, project_load_values_update_name(key));
+			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
 				if (tl_value_is_bool(index))
@@ -873,6 +885,8 @@ namespace CppProject
 		return name;
 	}
 	
+	bool project_load_use_reset_skip_keyframes();
+
 	void project_reset(ScopeAny self)
 	{
 		log({ /*"Resetting project"*/ STR(3510) });
@@ -937,7 +951,7 @@ namespace CppProject
 		
 		withAll (obj_timeline, self->id)
 			if (!self->delete_ready)
-				tl_remove_clean(ScopeAny(self));
+				tl_remove_clean(ScopeAny(self), project_load_use_reset_skip_keyframes());
 		
 		withAll (obj_timeline, self->id)
 			instance_destroy(ScopeAny(self));

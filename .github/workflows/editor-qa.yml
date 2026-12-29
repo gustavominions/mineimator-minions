@@ -153,6 +153,9 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          export MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL="$smoke/project-load-mode.txt"
+          export MINEIMATOR_PROJECT_LOAD_PROFILE=1
+          printf '%s\n' 'adaptive setup' > "$MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
@@ -186,35 +189,48 @@ jobs:
           }
           trap cleanup EXIT
           ready=0
+          seen_live=0
+          started=$SECONDS
           limit=120
           if [ "$ASSET_TESTS" = true ]; then limit=240; fi
-          for ((i=0; i<limit; ++i)); do
+          while ((SECONDS - started < limit)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:
               health = json.load(f)
-          valid = health.get("ok") is True and health.get("app") == "Mine-imator"
-          valid = valid and health.get("port") == int(sys.argv[3])
-          if sys.argv[2] == "true":
-              valid = valid and health.get("assets_ready") is True and health.get("window_state") == ""
-          if valid:
-              print(health)
-          sys.exit(0 if valid else 1)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
           PY
-              then
-                ready=1
-                break
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
               fi
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
             tail -120 "$smoke/editor.log"
             exit 1
           fi
@@ -244,6 +260,7 @@ jobs:
           anyio.run(ping)
           PY
           if [ "$ASSET_TESTS" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -276,6 +293,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
@@ -481,4 +499,11 @@ jobs:
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
+          done
+
+      - name: report project reset benchmark
+        if: always()
+        run: |
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+            if [ -f "$log" ]; then grep -E 'native project reset|project load phase main reset' "$log" || true; fi
           done

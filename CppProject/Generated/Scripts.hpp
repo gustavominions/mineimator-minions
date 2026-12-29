@@ -11186,7 +11186,7 @@ namespace CppProject
 	VarType tl_part_find(ScopeAny self, VarType name);
 	ArrType tl_path_offset_get_position(VarType path, VarType offset);
 	void tl_record_keyframes_settings_draw(ScopeAny self);
-	void tl_remove_clean(ScopeAny self);
+	void tl_remove_clean(ScopeAny self, BoolType full_reset = false);
 	RealType tl_save(ScopeAny self);
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts = true);
 	RealType tl_scenery_apply_block_parts(ScopeAny self, VarType block, VarType stateid);

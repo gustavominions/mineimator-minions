@@ -36,7 +36,7 @@ namespace CppProject
 		sVar(settings_menu_w) = (text_max_width({ /*"timeline/record_keyframes/frames"*/ STR(5645) }) + IntType(16) + dragger_width) + IntType(24);
 	}
 	
-	void tl_remove_clean(ScopeAny self)
+	void tl_remove_clean(ScopeAny self, BoolType full_reset)
 	{
 		tl_deselect(self);
 		ds_list_delete_value(global::render_place_parent_list, self->id);
@@ -53,7 +53,7 @@ namespace CppProject
 			ds_list_delete_value(idInt(sVar(part_of), part_list), self->id);
 		while (ds_list_size(sInt(tree_list)) > IntType(0))
 			withOne (Object, DsList(sInt(tree_list)).Value(IntType(0)), self->id)
-				tl_remove_clean(self);
+				tl_remove_clean(self, full_reset);
 		
 		
 		ds_list_destroy(sInt(tree_list));
@@ -132,38 +132,42 @@ namespace CppProject
 				self->update_matrix = true;
 		}
 		
-		withAll (obj_keyframe, self->id)
+		if (!full_reset)
 		{
-			if (self->value.Value(e_value_PATH_OBJ) == self.otherId)
-				self->value[e_value_PATH_OBJ] = null_;
-			if (self->value.Value(e_value_FOG_DENSITY_PATH) == self.otherId)
-				self->value[e_value_FOG_DENSITY_PATH] = null_;
-			if (self->value.Value(e_value_IK_TARGET) == self.otherId)
-				self->value[e_value_IK_TARGET] = null_;
-			if (self->value.Value(e_value_IK_TARGET_ANGLE) == self.otherId)
-				self->value[e_value_IK_TARGET_ANGLE] = null_;
-			if (self->value.Value(e_value_LOOK_AT_TARGET) == self.otherId)
-				self->value[e_value_LOOK_AT_TARGET] = null_;
-			if (self->value.Value(e_value_POS_TARGET) == self.otherId)
-				self->value[e_value_POS_TARGET] = null_;
-			if (self->value.Value(e_value_ROT_TARGET) == self.otherId)
-				self->value[e_value_ROT_TARGET] = null_;
-			if (self->value.Value(e_value_SCALE_TARGET) == self.otherId)
-				self->value[e_value_SCALE_TARGET] = null_;
-			if (self->value.Value(e_value_COPY_BEND_TARGET) == self.otherId)
-				self->value[e_value_COPY_BEND_TARGET] = null_;
-			if (self->value.Value(e_value_BEND_IK_TARGET) == self.otherId)
-				self->value[e_value_BEND_IK_TARGET] = null_;
-			if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
-				self->value[e_value_ATTRACTOR] = null_;
-			if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
-				self->value[e_value_ATTRACTOR] = null_;
-			if (self->value.Value(e_value_TEXTURE_OBJ) == self.otherId)
-				self->value[e_value_TEXTURE_OBJ] = null_;
-			if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == self.otherId)
-				self->value[e_value_TEXTURE_MATERIAL_OBJ] = null_;
-			if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == self.otherId)
-				self->value[e_value_TEXTURE_NORMAL_OBJ] = null_;
+			withAll (obj_keyframe, self->id)
+			{
+				if (self->value.Value(e_value_PATH_OBJ) == self.otherId)
+					self->value[e_value_PATH_OBJ] = null_;
+				if (self->value.Value(e_value_FOG_DENSITY_PATH) == self.otherId)
+					self->value[e_value_FOG_DENSITY_PATH] = null_;
+				if (self->value.Value(e_value_IK_TARGET) == self.otherId)
+					self->value[e_value_IK_TARGET] = null_;
+				if (self->value.Value(e_value_IK_TARGET_ANGLE) == self.otherId)
+					self->value[e_value_IK_TARGET_ANGLE] = null_;
+				if (self->value.Value(e_value_LOOK_AT_TARGET) == self.otherId)
+					self->value[e_value_LOOK_AT_TARGET] = null_;
+				if (self->value.Value(e_value_POS_TARGET) == self.otherId)
+					self->value[e_value_POS_TARGET] = null_;
+				if (self->value.Value(e_value_ROT_TARGET) == self.otherId)
+					self->value[e_value_ROT_TARGET] = null_;
+				if (self->value.Value(e_value_SCALE_TARGET) == self.otherId)
+					self->value[e_value_SCALE_TARGET] = null_;
+				if (self->value.Value(e_value_COPY_BEND_TARGET) == self.otherId)
+					self->value[e_value_COPY_BEND_TARGET] = null_;
+				if (self->value.Value(e_value_BEND_IK_TARGET) == self.otherId)
+					self->value[e_value_BEND_IK_TARGET] = null_;
+				if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
+					self->value[e_value_ATTRACTOR] = null_;
+				if (self->value.Value(e_value_ATTRACTOR) == self.otherId)
+					self->value[e_value_ATTRACTOR] = null_;
+				if (self->value.Value(e_value_TEXTURE_OBJ) == self.otherId)
+					self->value[e_value_TEXTURE_OBJ] = null_;
+				if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == self.otherId)
+					self->value[e_value_TEXTURE_MATERIAL_OBJ] = null_;
+				if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == self.otherId)
+					self->value[e_value_TEXTURE_NORMAL_OBJ] = null_;
+			}
+			
 		}
 		
 		if (global::_app->timeline_camera == self->id)

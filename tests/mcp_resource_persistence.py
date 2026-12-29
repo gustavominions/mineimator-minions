@@ -72,8 +72,40 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert len(entries) == 1 and entries[0]["filename"] == resource["filename"], entries
     assert copied.read_bytes() == png
     original = scene.read_bytes()
-    call("create_object", type="cube", name="copy-state")
+    cube = call("create_object", type="cube", name="copy-state")["save_id"]
     assert call("get_app_state")["project_changed"]
+    invalid_folder = root / "invalid-name-folder"
+    failure = call("project_action", action="new", name=123, folder=str(invalid_folder), error=True)
+    assert "Project name must be a string" in failure["content"][0]["text"], failure
+    assert not invalid_folder.exists()
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
+    assert call("get_timeline", save_id=cube)["name"] == "copy-state"
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+
+    failure = call("project_action", action="new", name="invalid-folder-type", folder=[], error=True)
+    assert "Project folder must be a string" in failure["content"][0]["text"], failure
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
+    assert call("get_timeline", save_id=cube)["name"] == "copy-state"
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+
+    blocked = root / "not-a-folder"
+    blocked.write_bytes(b"disposable file")
+    failure = call("project_action", action="new", name="invalid-folder", folder=str(blocked), error=True)
+    assert "Could not create project folder" in failure["content"][0]["text"], failure
+    assert blocked.read_bytes() == b"disposable file"
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
+    assert call("get_timeline", save_id=cube)["name"] == "copy-state"
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+
+    failure = call("project_action", action="new", name="resource-test", folder=str(project), error=True)
+    assert "Project file already exists" in failure["content"][0]["text"], failure
+    assert scene.read_bytes() == original and copied.read_bytes() == png
+    app = call("get_app_state")
+    assert app["project_changed"] and Path(app["project_file"]) == scene, app
+    assert call("get_timeline", save_id=cube)["name"] == "copy-state"
     prepared = root / "prepared"
     prepared.mkdir()
     prepared_project = prepared / "prepared.miproject"
@@ -115,6 +147,7 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert (clone / resource["filename"]).read_bytes() == png
     assert scene.read_bytes() == original and copied.read_bytes() == png
     blank = root / "blank"
+    blank.mkdir()
     call("project_action", action="new", name="blank", folder=str(blank))
     saved = call("project_action", action="save")
     blank_scene = Path(saved["path"])
@@ -127,4 +160,23 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
     assert not json.loads(blank_copy.read_text(encoding="utf-8")).get("resources", [])
     assert blank_scene.read_bytes() == blank_data
     assert Path(call("get_app_state")["project_file"]) == blank_scene
-    print("asset import, project dirty state, prepared and blank copies, and Save As verified")
+    app = call("project_action", action="new", name="untitled without folder")
+    assert app["project_folder"] == "" and app["project_file"] == "", app
+    print("asset import, project dirty state, validated project creation, copies, and Save As verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-repeat-") as tmp:
+    call("project_action", action="new", name="repeat-test", folder=tmp)
+    assert call("get_app_state")["timeline_repeat_mode"] == "off"
+    for mode, expected in (("off", (False, False)), ("repeat", (True, False)),
+                           ("seamless", (False, True))):
+        state = call("set_playback", repeat=mode, playing=False)
+        assert state["timeline_repeat_mode"] == mode, state
+        saved = call("project_action", action="save")
+        assert saved["saved"], saved
+        scene = Path(saved["path"])
+        timeline = json.loads(scene.read_text(encoding="utf-8"))["project"]["timeline"]
+        assert (timeline["repeat"], timeline["seamless_repeat"]) == expected, timeline
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    assert call("get_app_state")["timeline_repeat_mode"] == "seamless"
+    assert call("set_playback", repeat="off")["timeline_repeat_mode"] == "off"
+    print("native timeline repeat flags and persistence verified")

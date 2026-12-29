@@ -160,10 +160,46 @@ try:
 
     cam = create("camera", prefix + "-camera")
     call("camera_look_at", save_id=cam, target=[0, 50, 20])
+    before_aim = call("get_app_state")
+    camera_before = call("get_timeline", save_id=cam)
+    call("camera_look_at", save_id=cam, frame=999, target_save_id="invalid-target", error=True)
+    call("camera_look_at", save_id=cam, frame=998, error=True)
+    call("camera_look_at", save_id=cam, frame=997, target=["0", 0, 0], error=True)
+    call("camera_look_at", save_id=cam, frame=996, target_save_id=cube, target_offset=[0, 0, None], error=True)
+    assert call("get_app_state") == before_aim
+    assert call("get_timeline", save_id=cam) == camera_before
+
+    offset = [1, 2, 3]
+    aimed = call("camera_look_at", save_id=cam, frame=10, target_save_id=cube, target_offset=offset)
+    target_pos = call("get_timeline", save_id=cube)["world_pos"]
+    assert aimed["target"] == [value + delta for value, delta in zip(target_pos, offset)], aimed
+    key = next(key for key in call("get_timeline", save_id=cam)["keyframes"] if key["frame"] == 10)
+    for axis in ("x", "z"):
+        angle = key["values"].get("ROT_" + axis.upper(), 0)
+        assert abs((angle - aimed["rot_" + axis] + 180) % 360 - 180) < 1e-5, key
     call("camera_look_at", save_id=cube, target=[0, 50, 20], error=True)
     call("camera_look_at", save_id="invalid-camera", target=[0, 50, 20], error=True)
     call("list_camera_effects", camera_save_id="invalid-camera", error=True)
     call("configure_particles", save_id=cube, spawn_amount=10, error=True)
+    playback = call("get_app_state")
+    original_repeat = playback["timeline_repeat_mode"]
+    try:
+        for mode in ("off", "repeat", "SEAMLESS"):
+            actual = call("set_playback", repeat=mode)
+            assert actual["timeline_repeat_mode"] == mode.lower()
+            assert call("get_app_state")["timeline_repeat_mode"] == mode.lower()
+            resource = rpc("resources/read", {"uri": "mineimator://state"})["contents"]
+            assert json.loads(resource[0]["text"])["timeline_repeat_mode"] == mode.lower()
+
+        before = call("get_app_state")
+        call("set_playback", marker=999, repeat="unknown", error=True)
+        call("set_playback", tempo=120, playing="yes", error=True)
+        call("set_playback", marker="10", repeat="off", error=True)
+        call("set_playback", tempo=False, repeat="off", error=True)
+        assert call("get_app_state") == before
+    finally:
+        assert call("set_playback", repeat=original_repeat)["timeline_repeat_mode"] == original_repeat
+    print("playback state round-trip passed")
     print("scene regression checks passed")
 finally:
     for sid in reversed(created):

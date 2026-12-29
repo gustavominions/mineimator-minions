@@ -9,6 +9,12 @@
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include "Render/PrimitiveRenderer.hpp"
+#include "Render/VertexBufferRenderer.hpp"
+#include "Render/GLWidget.hpp"
+#include "Asset/Surface.hpp"
+#include <QOpenGLContext>
 
 #include <QBuffer>
 #include <QColor>
@@ -46,6 +52,148 @@ namespace CppProject
 		{
 			return token.isEmpty() || McpHttp::ValidToken(std::string_view(token.constData(), size_t(token.size())));
 		}
+
+		struct PreviewGlScope
+		{
+			~PreviewGlScope() { Stop(); }
+
+			bool Start()
+			{
+				if (!IS_OPENGL)
+					return true;
+				if (!GFX || !GFX->glContext || !GFX->glOffScreenSurface || !App || !PR || !VB)
+					return false;
+				auto* primitive = PrimitiveRenderer::GetShader();
+				if (!primitive || !primitive->IsLoaded() || !WindowSurface(GFX->surface) ||
+					PR->vertices.Size() || (VB->currentBatch && VB->currentBatch->numObjects))
+					return false;
+
+				windowBefore = App->currentWindow;
+				surfaceBefore = GFX->surface;
+				shaderBefore = GFX->shader;
+				vaoBefore = GFX->glCurrentVboId;
+				contextBefore = QOpenGLContext::currentContext();
+				contextSurfaceBefore = contextBefore ? contextBefore->surface() : nullptr;
+				if (contextBefore && !contextSurfaceBefore)
+					return false;
+
+				if (App->headless)
+					target = App->headlessSurface;
+				else
+				{
+					auto* window = App->mainWindow;
+					if (!window || !window->glWidget || window->glWidget->context() != GFX->glContext)
+						return false;
+					target = window->GetSurface();
+				}
+				if (!target)
+					return false;
+
+				if (contextBefore == GFX->glContext)
+				{
+					GFX->glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+					GFX->glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+					GFX->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+					GFX->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+					GFX->glGetIntegerv(GL_VIEWPORT, viewport);
+					GFX->glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+				}
+
+				if (!App->headless)
+					App->currentWindow = App->mainWindow;
+				if (!GFX->StartOffScreenRender())
+				{
+					App->currentWindow = windowBefore;
+					RestoreContext();
+					return false;
+				}
+				acquired = true;
+
+				GFX->surface = target;
+				surfaceAttempted = true;
+				if (!target->BeginUse(App->headless ? QSize() : AppWin->size()))
+					return false;
+				GFX->shader = primitive;
+				shaderAttempted = true;
+				return primitive->BeginUse();
+			}
+
+			void RestoreRenderTarget()
+			{
+				if (acquired && surfaceAttempted && GFX->surface && GFX->surface != target)
+					surface_reset_target();
+			}
+
+			void Stop()
+			{
+				if (!acquired)
+					return;
+				RestoreRenderTarget();
+				if (shaderAttempted && GFX->shader)
+				{
+					GFX->SubmitBatch();
+					GFX->shader->EndUse();
+				}
+				if (surfaceAttempted)
+				{
+					GFX->ResetMRT();
+					target->EndUse();
+				}
+
+				GFX->surface = surfaceBefore;
+				GFX->shader = shaderBefore;
+				GFX->glCurrentVboId = vaoBefore;
+				App->currentWindow = windowBefore;
+				GFX->ResetTextureBindings();
+
+				RestoreContext();
+				if (contextBefore == GFX->glContext && QOpenGLContext::currentContext() == contextBefore &&
+					contextBefore->surface() == contextSurfaceBefore)
+				{
+					GFX->glUseProgram(program && GFX->glIsProgram(program) ? GLuint(program) : 0);
+					GFX->glBindVertexArray(vao && GFX->glIsVertexArray(vao) ? GLuint(vao) : 0);
+					GFX->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo && GFX->glIsFramebuffer(drawFbo) ? GLuint(drawFbo) : 0);
+					GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo && GFX->glIsFramebuffer(readFbo) ? GLuint(readFbo) : 0);
+					GFX->glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+					GFX->glActiveTexture(activeTexture);
+				}
+				acquired = false;
+			}
+
+		private:
+			static bool WindowSurface(Surface* surface)
+			{
+				if (!surface || surface == App->headlessSurface)
+					return true;
+				for (auto* window : App->windows)
+					if (window && window->glWidget &&
+						(surface == window->glWidget->swapchain[0] || surface == window->glWidget->swapchain[1]))
+						return true;
+				return false;
+			}
+
+			void RestoreContext()
+			{
+				if (contextBefore && contextSurfaceBefore)
+				{
+					if (QOpenGLContext::currentContext() != contextBefore || contextBefore->surface() != contextSurfaceBefore)
+						if (!contextBefore->makeCurrent(contextSurfaceBefore))
+							WARNING("Could not restore preview OpenGL context");
+				}
+				else if (QOpenGLContext::currentContext() == GFX->glContext)
+					GFX->glContext->doneCurrent();
+			}
+
+			AppWindow* windowBefore = nullptr;
+			Surface* surfaceBefore = nullptr;
+			Surface* target = nullptr;
+			Shader* shaderBefore = nullptr;
+			QOpenGLContext* contextBefore = nullptr;
+			QSurface* contextSurfaceBefore = nullptr;
+			GLuint vaoBefore = 0;
+			GLint program = 0, vao = 0, drawFbo = 0, readFbo = 0, viewport[4] = {}, activeTexture = GL_TEXTURE0;
+			bool acquired = false, surfaceAttempted = false, shaderAttempted = false;
+		};
 
 		struct RpcError
 		{
@@ -1124,7 +1272,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["sky_time"] = MakeProp("number", "Time of day angle in degrees (e.g. -120 night, -45 sunset, 0 sunrise, 45 morning, 90 noon)");
+			p["sky_time"] = MakeProp("number", "Sky time angle in degrees (0 noon, 90 sunset, 180 midnight, 270 sunrise)");
 			p["sky_rotation"] = MakeProp("number", "Sky horizontal rotation in degrees");
 			p["sunlight_strength"] = MakeProp("number", "Sunlight intensity (0..5)");
 			p["sunlight_volume_strength"] = MakeProp("number", "Volumetric sunlight strength");
@@ -1443,6 +1591,8 @@ namespace CppProject
 		o["timeline_length"] = global::_app->timeline_length.ToReal();
 		o["project_tempo"] = global::_app->project_tempo.ToReal();
 		o["timeline_playing"] = bool(global::_app->timeline_playing);
+		o["timeline_repeat_mode"] = bool(global::_app->timeline_seamless_repeat) ? "seamless" :
+			(bool(global::_app->timeline_repeat) ? "repeat" : "off");
 		o["project_render_samples"] = global::_app->project_render_samples.ToReal();
 		o["project_render_shadows"] = bool(global::_app->project_render_shadows);
 		o["project_render_planar_mirrors"] = bool(global::_app->project_render_planar_mirrors);
@@ -2131,6 +2281,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolCameraLookAt(const QJsonObject& args)
 	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* cam = FindCameraByArg(args);
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
@@ -2139,12 +2291,32 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		if (args.contains("pos") && !IsNumericPoint(args["pos"], 3))
+		auto validPoint = [](const QJsonValue& value) {
+			if (!IsNumericPoint(value, 3))
+				return false;
+			for (const QJsonValue& component : value.toArray())
+				if (!std::isfinite(component.toDouble()))
+					return false;
+			return true;
+		};
+		if (args.contains("pos") && !validPoint(args["pos"]))
 			return MakeTextResult("pos must contain three numbers.", true);
-		if (args.contains("target") && !IsNumericPoint(args["target"], 3))
+		if (args.contains("target") && !validPoint(args["target"]))
 			return MakeTextResult("target must contain three numbers.", true);
-		if (args.contains("target_offset") && !IsNumericPoint(args["target_offset"], 3))
+		if (args.contains("target_offset") && !validPoint(args["target_offset"]))
 			return MakeTextResult("target_offset must contain three numbers.", true);
+		obj_timeline* targetTimeline = nullptr;
+		if (!args.contains("target"))
+		{
+			if (args["target_save_id"].isString())
+			{
+				VarType found = save_id_find(StringType(args["target_save_id"].toString()));
+				if (found != null_)
+					targetTimeline = ObjTypeOpt(obj_timeline, found.ToInt());
+			}
+			if (!targetTimeline)
+				return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
+		}
 		if (args.contains("frame"))
 		{
 			action_tl_play_break(ScopeAny(global::_app->id));
@@ -2169,32 +2341,20 @@ namespace CppProject
 		}
 
 		double tx = 0.0, ty = 0.0, tz = 0.0;
-		bool hasTarget = false;
-		if (args.contains("target") && args["target"].isArray() && args["target"].toArray().size() >= 3)
+		if (args.contains("target"))
 		{
 			QJsonArray t = args["target"].toArray();
 			tx = t[0].toDouble();
 			ty = t[1].toDouble();
 			tz = t[2].toDouble();
-			hasTarget = true;
 		}
-		else if (args.contains("target_save_id") && args["target_save_id"].isString())
+		else
 		{
-			VarType found = save_id_find(StringType(args["target_save_id"].toString()));
-			if (found != null_)
-			{
-				if (obj_timeline* tgt = ObjTypeOpt(obj_timeline, found.ToInt()))
-				{
-					tl_update_matrix(ScopeAny(tgt->id));
-					tx = tgt->world_pos.Value(X_).ToReal();
-					ty = tgt->world_pos.Value(Y_).ToReal();
-					tz = tgt->world_pos.Value(Z_).ToReal();
-					hasTarget = true;
-				}
-			}
+			tl_update_matrix(ScopeAny(targetTimeline->id));
+			tx = targetTimeline->world_pos.Value(X_).ToReal();
+			ty = targetTimeline->world_pos.Value(Y_).ToReal();
+			tz = targetTimeline->world_pos.Value(Z_).ToReal();
 		}
-		if (!hasTarget)
-			return MakeTextResult("Provide target [x,y,z] or valid target_save_id.", true);
 
 		if (args.contains("target_offset") && args["target_offset"].isArray() && args["target_offset"].toArray().size() >= 3)
 		{
@@ -2364,22 +2524,30 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
-		if (args.contains("marker") && args["marker"].isDouble())
+		for (const QString& key : {QString("marker"), QString("tempo")})
+			if (args.contains(key) && (!args[key].isDouble() || !std::isfinite(args[key].toDouble())))
+				return MakeTextResult(key + " must be a number.", true);
+		if (args.contains("playing") && !args["playing"].isBool())
+			return MakeTextResult("playing must be a boolean.", true);
+		const QString repeat = args["repeat"].toString().toLower();
+		if (args.contains("repeat") && (!args["repeat"].isString() ||
+			(repeat != "off" && repeat != "repeat" && repeat != "seamless")))
+			return MakeTextResult("repeat must be off, repeat or seamless.", true);
+
+		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
-		if (args.contains("tempo") && args["tempo"].isDouble())
+		if (args.contains("tempo"))
 			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
-		if (args.contains("playing") && args["playing"].isBool())
+		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();
 			if (wantPlay != bool(global::_app->timeline_playing))
 				action_tl_play(ScopeAny(global::_app->id), false);
 		}
-		if (args.contains("repeat") && args["repeat"].isString())
+		if (args.contains("repeat"))
 		{
-			QString r = args["repeat"].toString().toLower();
-			if (r == "off") { global::_app->timeline_repeat = false; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "repeat") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = false; }
-			else if (r == "seamless") { global::_app->timeline_repeat = true; global::_app->timeline_seamless_repeat = true; }
+			global::_app->timeline_repeat = repeat == "repeat";
+			global::_app->timeline_seamless_repeat = repeat == "seamless";
 		}
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));
@@ -2674,18 +2842,37 @@ namespace CppProject
 		QString act = args["action"].toString().toLower();
 		if (act == "new")
 		{
+			if (args.contains("name") && !args["name"].isString())
+				return MakeTextResult("Project name must be a string.", true);
+			if (args.contains("folder") && !args["folder"].isString())
+				return MakeTextResult("Project folder must be a string.", true);
+			QString name = args["name"].toString();
+			bool hasFolder = args.contains("folder");
+			QString folder = args["folder"].toString();
+			QString path;
+			if (hasFolder)
+			{
+				QString pname = name.isEmpty() ? QString("New Project") : name;
+				QString filename = filename_get_valid(StringType(pname)).ToStr().QStr();
+				if (filename.isEmpty() || filename == "." || filename == ".." || QFileInfo(filename).fileName() != filename)
+					return MakeTextResult("Invalid project name.", true);
+				QDir directory(folder);
+				path = directory.filePath(filename + ".miproject");
+				QFileInfo target(path);
+				if (target.exists() || target.isSymLink())
+					return MakeTextResult("Project file already exists: " + path + ". Use open to work on it.", true);
+				if ((!directory.exists() && !QDir().mkpath(folder)) || !QDir(folder).exists())
+					return MakeTextResult("Could not create project folder: " + folder, true);
+			}
+
 			popup_close(ScopeAny(global::_app->id));
 			project_reset(ScopeAny(global::_app->id));
 			if (args.contains("name") && args["name"].isString())
-				global::_app->project_name = StringType(args["name"].toString());
-			if (args.contains("folder") && args["folder"].isString())
+				global::_app->project_name = StringType(name);
+			if (hasFolder)
 			{
-				QString folder = args["folder"].toString();
-				QDir().mkpath(folder);
 				global::_app->project_folder = StringType(folder);
-				QString pname = global::_app->project_name.ToStr().QStr();
-				if (pname.isEmpty()) pname = "New Project";
-				global::_app->project_file = StringType(QDir(folder).filePath(pname + ".miproject"));
+				global::_app->project_file = StringType(path);
 			}
 			return ToolGetAppState();
 		}
@@ -3351,6 +3538,10 @@ namespace CppProject
 			}
 		};
 
+		PreviewGlScope graphics;
+		if (!graphics.Start())
+			return MakeTextResult("Could not acquire preview OpenGL rendering state.", true);
+
 		QTemporaryDir temp;
 		if (!temp.isValid())
 			return MakeTextResult("Could not create temporary render directory.", true);
@@ -3408,6 +3599,7 @@ namespace CppProject
 		auto restoreState = [&]() {
 			if (renderStarted)
 			{
+				graphics.RestoreRenderTarget();
 				render_free(ScopeAny(app->id));
 				if (surf != null_ && surface_exists(surf.ToInt()))
 					surface_free(surf.ToInt());
@@ -3424,6 +3616,7 @@ namespace CppProject
 			global::render_samples_done = false;
 			render_world_changed();
 			view_changed();
+			graphics.Stop();
 		};
 		auto restore = qScopeGuard([&]() { restoreState(); });
 

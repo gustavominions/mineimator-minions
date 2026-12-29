@@ -194,20 +194,38 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="minions-repeat-") as tmp:
     call("project_action", action="new", name="repeat-test", folder=tmp)
-    assert call("get_app_state")["timeline_repeat_mode"] == "off"
+    assert call("project_action", action="save")["saved"]
+    initial = call("get_app_state")
+    assert initial["timeline_repeat_mode"] == "off" and not initial["project_changed"], initial
+    previous = "off"
     for mode, expected in (("off", (False, False)), ("repeat", (True, False)),
                            ("seamless", (False, True))):
+        changed = previous != mode
         state = call("set_playback", repeat=mode, playing=False)
-        assert state["timeline_repeat_mode"] == mode, state
+        assert state["timeline_repeat_mode"] == mode and state["project_changed"] == changed, state
+        state = call("set_playback", repeat=mode)
+        assert state["timeline_repeat_mode"] == mode and state["project_changed"] == changed, state
         saved = call("project_action", action="save")
         assert saved["saved"], saved
         scene = Path(saved["path"])
         timeline = json.loads(scene.read_text(encoding="utf-8"))["project"]["timeline"]
         assert (timeline["repeat"], timeline["seamless_repeat"]) == expected, timeline
+        state = call("set_playback", repeat=mode)
+        assert state["timeline_repeat_mode"] == mode and not state["project_changed"], state
+        previous = mode
     assert call("project_action", action="open", path=str(scene))["loaded"]
-    assert call("get_app_state")["timeline_repeat_mode"] == "seamless"
-    assert call("set_playback", repeat="off")["timeline_repeat_mode"] == "off"
-    print("native timeline repeat flags and persistence verified")
+    state = call("get_app_state")
+    assert state["timeline_repeat_mode"] == "seamless" and not state["project_changed"], state
+    state = call("set_playback", repeat="off")
+    assert state["timeline_repeat_mode"] == "off" and state["project_changed"], state
+    assert call("project_action", action="save")["saved"]
+    timeline = json.loads(scene.read_text(encoding="utf-8"))["project"]["timeline"]
+    assert (timeline["repeat"], timeline["seamless_repeat"]) == (False, False), timeline
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    state = call("get_app_state")
+    assert state["timeline_repeat_mode"] == "off" and not state["project_changed"], state
+    print("native timeline repeat flags, dirty state, no-op and persistence verified")
+
 
 def png_rgba(data):
     assert data[:8] == b"\x89PNG\r\n\x1a\n"

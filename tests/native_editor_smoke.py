@@ -105,6 +105,7 @@ def main():
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
+                        ("mcp_playback_tempo.py", ()),
                         ("mcp_world_export.py", ("--compression", "zlib")),
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),

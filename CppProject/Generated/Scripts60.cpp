@@ -8,65 +8,11 @@
 
 #include "Scripts.hpp"
 #include <QHash>
-#include <QDebug>
-#include <QElapsedTimer>
-#include <QFile>
-#include <ctime>
 
 namespace CppProject
 {
-	namespace
-	{
-		thread_local const bool* projectLoadBenchmarkAdaptive = nullptr;
-		class ProjectLoadBenchmark
-		{
-			bool enabled = false;
-			bool adaptive = true;
-			QByteArray phase;
-			const bool* previous = nullptr;
-			QElapsedTimer timer;
-			std::clock_t cpuStart = 0;
-
-		public:
-			ProjectLoadBenchmark()
-			{
-				const QByteArray path = qgetenv("MINEIMATOR_PROJECT_LOAD_BENCHMARK_CONTROL");
-				if (path.isEmpty())
-					return;
-				QFile file(QString::fromUtf8(path));
-				if (!file.open(QIODevice::ReadOnly))
-					qFatal("project load benchmark control missing");
-				const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
-				const QByteArray mode = fields.value(0);
-				phase = fields.value(1, "setup");
-				if (fields.size() > 2 || (mode != "legacy" && mode != "adaptive"))
-					qFatal("project load benchmark control invalid");
-				adaptive = mode == "adaptive";
-				previous = projectLoadBenchmarkAdaptive;
-				projectLoadBenchmarkAdaptive = &adaptive;
-				enabled = true;
-				timer.start();
-				cpuStart = std::clock();
-			}
-
-			~ProjectLoadBenchmark()
-			{
-				if (!enabled)
-					return;
-				const qint64 wallNs = timer.nsecsElapsed();
-				const std::clock_t cpuEnd = std::clock();
-				const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-					? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
-				projectLoadBenchmarkAdaptive = previous;
-				qInfo() << "native project load benchmark" << (adaptive ? "adaptive" : "legacy") << phase
-					<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs;
-			}
-		};
-	}
-
 	BoolType project_load(ScopeAny self, VarType fn)
 	{
-		ProjectLoadBenchmark benchmark;
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))
@@ -328,7 +274,6 @@ namespace CppProject
 			QHash<StringType, IntType> ids;
 			int stringQueries = 0;
 			bool indexed = false;
-			bool allowAdaptive;
 
 			static IntType liveCount()
 			{
@@ -364,12 +309,8 @@ namespace CppProject
 			}
 
 		public:
-			explicit ProjectLoadIdIndex(bool allowed) : allowAdaptive(allowed) {}
-
 			VarType find(VarType saveid)
 			{
-				if (!allowAdaptive)
-					return save_id_find(saveid);
 				if (saveid == particle_sheet || saveid == particle_template || saveid == project_pack_res)
 					return saveid;
 				if (saveid == /*"default"*/ STR(1527))
@@ -392,7 +333,7 @@ namespace CppProject
 	void project_load_find_save_ids(ScopeAny self, BoolType isproject)
 	{
 		{
-			ProjectLoadIdIndex collisionIds(!projectLoadBenchmarkAdaptive || *projectLoadBenchmarkAdaptive);
+			ProjectLoadIdIndex collisionIds;
 			VarType key = ds_map_find_first(global::save_id_map);
 			while (!is_undefined(key))
 			{
@@ -488,7 +429,7 @@ namespace CppProject
 		}
 		
 		{
-			ProjectLoadIdIndex referenceIds(!projectLoadBenchmarkAdaptive || *projectLoadBenchmarkAdaptive);
+			ProjectLoadIdIndex referenceIds;
 			withAll (obj_timeline, self->id)
 			{
 				if (!self->loaded)

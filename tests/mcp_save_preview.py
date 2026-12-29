@@ -645,3 +645,167 @@ with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
     persisted = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     assert any(t.get("shape", {}).get("tex") == tex["save_id"] for t in persisted["templates"]), persisted["templates"]
     print("existing templated texture binding verified")
+
+with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
+    import copy
+    import hashlib
+    import time
+    import zlib
+
+    root = Path(tmp)
+    project = root / "project"
+    call("project_action", action="new", name="reference-index", folder=str(project))
+    def png_chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xffffffff)
+
+    texture_source = root / "index-texture.png"
+    pixels = b"".join(b"\x00" + bytes((40, 180, 80, 255)) * 16 for _ in range(16))
+    texture_bytes = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0))
+                     + png_chunk(b"IDAT", zlib.compress(pixels)) + png_chunk(b"IEND", b""))
+    texture_source.write_bytes(texture_bytes)
+    resource = call("import_asset", path=str(texture_source), type="texture")
+    texture_id = resource["save_id"]
+    texture_copy = project / resource["filename"]
+    assert resource["ready"] and texture_copy.read_bytes() == texture_bytes
+    camera = call("create_object", type="camera", name="index camera")["save_id"]
+    anchor = call("create_object", type="folder", name="index anchor",
+                  values={"POS_X": 80, "POS_Y": 40})["save_id"]
+    group = call("create_object", type="folder", name="index group")["save_id"]
+    cube = call("create_object", type="cube", name="index cube", parent_save_id=group,
+                values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
+    call("add_keyframe", save_id=cube, frame=0, values={"POS_X": -10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
+    call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id})
+    collision_parent = call("create_object", type="folder", name="collision parent")["save_id"]
+    collision_child = call("create_object", type="folder", name="collision child",
+                           parent_save_id=collision_parent)["save_id"]
+    call("camera_look_at", save_id=camera, pos=[0, -180, 0], target=[0, 0, 0])
+    call("set_environment", sky_clouds_show=False, ground_show=False)
+    call("set_playback", marker=5, playing=False)
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    seed = Path(saved["path"])
+    original = seed.read_bytes()
+    document = json.loads(original)
+    seed_tl = {t["id"]: t for t in document["timelines"]}
+    assert seed_tl[cube]["parent"] == group and seed_tl[collision_child]["parent"] == collision_parent
+    assert all(sid in json.dumps(seed_tl[cube]["keyframes"]) for sid in (anchor, texture_id)), seed_tl[cube]["keyframes"]
+
+    def replace_ids(value, mapping):
+        if isinstance(value, str):
+            return mapping.get(value, value)
+        if isinstance(value, list):
+            return [replace_ids(v, mapping) for v in value]
+        if isinstance(value, dict):
+            return {k: replace_ids(v, mapping) for k, v in value.items()}
+        return value
+
+    def picture(path):
+        preview(path, camera, renderer="quick", frame=5, remove_background=True)
+        return path.read_bytes()
+
+    seed_image = picture(root / "seed.png")
+    copies = 512
+    expected = {}
+    children = []
+    root_parent = seed_tl[group]["parent"]
+    first_index = max(t["parent_tree_index"] for t in seed_tl.values() if t["parent"] == root_parent) + 1
+    for i in range(copies):
+        gid, cid = f"G{i:015X}", f"C{i:015X}"
+        assert gid not in seed_tl and cid not in seed_tl
+        mapping = {group: gid, cube: cid}
+        parent = replace_ids(copy.deepcopy(seed_tl[group]), mapping)
+        child = replace_ids(copy.deepcopy(seed_tl[cube]), mapping)
+        parent.update(name=f"index group {i}", hide=True, parent_tree_index=first_index+i)
+        child.update(name=f"index cube {i}", hide=True, parent_tree_index=0)
+        assert child["parent"] == gid and all(sid in json.dumps(child["keyframes"]) for sid in (anchor, texture_id))
+        document["timelines"].extend((parent, child))
+        expected[gid] = root_parent
+        expected[cid] = gid
+        children.append(cid)
+    large = project / "large.miproject"
+    large.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    expected_count = len(document["timelines"])
+
+    def open_large(path):
+        started = time.perf_counter()
+        assert call("project_action", action="open", path=str(path))["loaded"]
+        print(f"project open wall_ms {1000 * (time.perf_counter() - started):.3f}", flush=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            state = call("get_app_state")
+            if state["assets_ready"]:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("editor did not become ready")
+        assert any(r["save_id"] == texture_id and r["ready"] for r in call("list_resources")["resources"])
+        assert texture_copy.read_bytes() == texture_bytes and texture_source.read_bytes() == texture_bytes
+        return state
+
+    def check_live(count):
+        state = call("get_app_state")
+        assert state["timeline_count"] == count, (state["timeline_count"], count)
+        for i in (0, 1, copies//2, copies-1):
+            child = call("get_timeline", save_id=children[i])
+            assert child["parent_save_id"] == expected[children[i]] and child["name"] == f"index cube {i}", child
+        assert call("get_timeline", save_id=cube)["parent_save_id"] == group
+
+    def save_check(path):
+        result = call("project_action", action="save")
+        assert result["saved"] and Path(result["path"]) == path
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entries = {t["id"]: t for t in data["timelines"]}
+        assert len(entries) == len(data["timelines"])
+        normalized = []
+        for sid, parent in expected.items():
+            t = entries[sid]
+            assert t["parent"] == parent, (sid, t["parent"], parent)
+            if sid.startswith("C"):
+                assert t["temp"] == seed_tl[cube]["temp"] and all(ref in json.dumps(t["keyframes"]) for ref in (anchor, texture_id)), t
+                normalized.append({"id": sid, "parent": expected[sid],
+                    "temp": "shared-template", "keyframes": replace_ids(t["keyframes"], {anchor: "anchor", texture_id: "texture"})})
+            else:
+                normalized.append({"id": sid, "parent": "root"})
+        digest = hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return data, digest
+
+    open_large(large)
+    check_live(expected_count)
+    assert picture(root / "large.png") == seed_image, "hidden cloned objects changed the seed image"
+    data, digest = save_check(large)
+    assert seed.read_bytes() == original
+    open_large(large)
+    check_live(expected_count)
+    assert picture(root / "large-reopened.png") == seed_image
+    _, reopened_digest = save_check(large)
+    assert reopened_digest == digest
+    print(f"large project {len(expected)} cloned timeline references sha256 {digest}", flush=True)
+    print(f"large project preview sha256 {hashlib.sha256(seed_image).hexdigest()}", flush=True)
+
+    asset = project / "collision.miobject"
+    current = {t["id"]: t for t in data["timelines"]}
+    asset.write_text(json.dumps({"format": data["format"], "created_in": data["created_in"],
+                                 "resources": [], "templates": [],
+                                 "timelines": [current[collision_parent], current[collision_child]]},
+                                ensure_ascii=False), encoding="utf-8")
+    before_ids = set(current)
+    started = time.perf_counter()
+    imported = call("import_asset_to_scene", path=str(asset))
+    print(f"collision import wall_ms {1000 * (time.perf_counter() - started):.3f}", flush=True)
+    assert imported["ok"] and imported["created_count"] == 2, imported
+    created = imported["created_timelines"]
+    new_ids = {t["save_id"] for t in created}
+    assert len(new_ids) == 2 and not new_ids & before_ids, created
+    new_child = next(t for t in created if t["name"] == "collision child")
+    new_parent = next(t for t in created if t["name"] == "collision parent")
+    assert new_child["parent_save_id"] == new_parent["save_id"], created
+    assert call("get_timeline", save_id=collision_child)["parent_save_id"] == collision_parent
+    data, after_digest = save_check(large)
+    assert after_digest == digest and len(data["timelines"]) == expected_count + 2
+    open_large(large)
+    check_live(expected_count + 2)
+    assert call("get_timeline", save_id=new_child["save_id"])["parent_save_id"] == new_parent["save_id"]
+    assert call("get_timeline", save_id=collision_child)["parent_save_id"] == collision_parent
+    assert picture(root / "collision-reopened.png") == seed_image
+    assert seed.read_bytes() == original
+    print("large project reference resolution and collision remap verified")

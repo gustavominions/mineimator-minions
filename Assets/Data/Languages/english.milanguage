@@ -4789,6 +4789,9 @@
 		"glint_strength": "Strength",
 		"light_management": "Color grading",
 		"grade_warmth": "Warmth",
+		"grade_lift": "Lift",
+		"grade_gamma": "Grade gamma",
+		"grade_gain": "Gain",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",
@@ -6526,6 +6529,7 @@
 		"emissive_tip": "Brightens the object independently of scene lighting.",
 		"metallic": "Metallic",
 		"roughness": "Roughness",
+		"shader_nodes": "Shader nodes",
 		"normal_strength": "Normal strength",
 		"color": "Color properties",
 		"surface": "Surface properties",

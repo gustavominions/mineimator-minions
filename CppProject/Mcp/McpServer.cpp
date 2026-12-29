@@ -2705,7 +2705,15 @@ namespace CppProject
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))
-			global::_app->project_tempo = std::max(1.0, args["tempo"].toDouble());
+		{
+			const RealType tempo = std::max(1.0, args["tempo"].toDouble());
+			if (global::_app->project_tempo.ToReal() != tempo)
+			{
+				QScopedValueRollback<BoolType> separate(global::history_separate, true);
+				action_project_tempo(ScopeAny(global::_app->id), tempo, false);
+				global::_app->project_changed = true;
+			}
+		}
 		if (args.contains("playing"))
 		{
 			bool wantPlay = args["playing"].toBool();

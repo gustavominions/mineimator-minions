@@ -8,8 +8,6 @@
 
 #include "Scripts.hpp"
 #include "../Render/RenderPassProfile.hpp"
-#include "../AppHandler.hpp"
-#include "../Render/VertexBufferRenderer.hpp"
 
 namespace CppProject
 {
@@ -147,14 +145,11 @@ namespace CppProject
 		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Clouds);
 		if (!(sVar(env_sky_clouds_show) > 0) || !global::render_background)
 			return IntType(0);
-		VertexBufferRenderer::CloudBatchScope cloudBatch(*VB,
-			(global::render_mode == e_render_mode_COLOR || global::render_mode == e_render_mode_SCENE_TEST ||
-			global::render_mode == e_render_mode_G_BUFFERS || global::render_mode == e_render_mode_AUXILIARY) ? (IntType)(sVar(env_sky_clouds_vbuffer)) : IntType(0));
 		if (global::render_mode == e_render_mode_SCENE_TEST || global::render_mode == e_render_mode_COLOR)
 			render_set_uniform_color(e_uniform_REPLACE_COLOR, c_black, IntType(1));
 		world_raycast_set_tl(noone);
 		{
-			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudFlush);
+			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPreFlush);
 			submit_batch();
 		}
 		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(global::mc_res, block_colors_fast)) : ArrType(idArr(global::mc_res, block_colors)));
@@ -162,7 +157,7 @@ namespace CppProject
 		{
 			RealType result = render_world_sky_clouds_fast(self);
 			{
-				RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudFlush);
+				RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPostFlush);
 				submit_batch();
 			}
 			return result;
@@ -224,7 +219,7 @@ namespace CppProject
 			gpu_set_zwriteenable(true);
 		}
 		{
-			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudFlush);
+			RenderPassProfile::EnvironmentClock flushClock(RenderPassProfile::CloudPostFlush);
 			submit_batch();
 		}
 		render_set_uniform_int(e_uniform_IS_SKY, IntType(0));

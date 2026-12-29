@@ -82,14 +82,18 @@ namespace CppProject
 		std::array<std::uint64_t, DrawCount> gbufferDraws{};
 		std::uint64_t gbufferCalls = 0, gbufferCacheHits = 0, gbufferExplicitClears = 0;
 
-		enum EnvironmentStage : std::size_t { Environment, Ground, Clouds, Reset, CloudFlush, EnvironmentCount };
-		static constexpr const char* environmentNames[EnvironmentCount] = {"environment", "ground", "clouds", "reset", "cloud_flush"};
+		enum EnvironmentStage : std::size_t { Environment, Ground, Clouds, Reset, CloudPreFlush, CloudPostFlush, EnvironmentCount };
+		static constexpr const char* environmentNames[EnvironmentCount] = {"environment", "ground", "clouds", "reset", "cloud_pre_flush", "cloud_post_flush"};
 
+		struct EnvironmentDrawStats
+		{
+			std::uint64_t requests = 0, rejected = 0, drawCalls = 0, triangles = 0;
+			std::int64_t buffer = 0;
+		};
 		struct WorldStats
 		{
 			std::uint64_t lists = 0, scanned = 0, eligible = 0, replayed = 0, shapes = 0, groundDraws = 0, cloudDraws = 0;
-			std::uint64_t cloudNativeRequests = 0, cloudNativeRejected = 0, cloudNativeDraws = 0;
-			std::uint64_t cloudNativeTriangles = 0, cloudNativeMerged = 0, cloudNativeInstanced = 0;
+			EnvironmentDrawStats ground, cloud;
 			std::array<std::int64_t, EnvironmentCount> environmentNs{};
 			std::array<std::uint64_t, EnvironmentCount> environmentCalls{};
 			std::int64_t listNs = 0, timelineNs = 0, worldNs = 0;
@@ -125,6 +129,23 @@ namespace CppProject
 			static std::int64_t Elapsed(std::chrono::steady_clock::time_point start)
 			{
 				return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+			}
+			static void EnvironmentBuffers(std::int64_t ground, std::int64_t cloud)
+			{
+				if (auto* stats = Current())
+				{
+					stats->ground.buffer = ground;
+					stats->cloud.buffer = cloud;
+				}
+			}
+			static EnvironmentDrawStats* EnvironmentBuffer(std::int64_t id)
+			{
+				if (auto* stats = Current())
+				{
+					if (id > 0 && id == stats->ground.buffer) return &stats->ground;
+					if (id > 0 && id == stats->cloud.buffer) return &stats->cloud;
+				}
+				return nullptr;
 			}
 			static void Shape()
 			{

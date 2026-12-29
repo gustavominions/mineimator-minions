@@ -35,6 +35,8 @@ namespace CppProject
 		RenderPassProfile::EnvironmentClock environmentClock(RenderPassProfile::Environment);
 		if (global::render_mode == e_render_mode_CLICK || global::render_mode == e_render_mode_SELECT || global::render_mode == e_render_mode_PLACE_SELECT || (global::render_depth_pass && global::render_mode != e_render_mode_DEPTH))
 			return IntType(0);
+		if (RenderPassProfile::WorldClock::Current())
+			RenderPassProfile::WorldClock::EnvironmentBuffers((IntType)(sVar(env_ground_vbuffer)), (IntType)(sVar(env_sky_clouds_vbuffer)));
 		render_world_tl_reset();
 		render_world_ground(self);
 		render_world_sky_clouds(self);

@@ -84,7 +84,7 @@ def render(camera, renderer, width, height, profile, state):
         assert 0 <= item["shape_texture_arrays"] <= item["eligible"] + item["replayed"]
         assert 0 <= item["timeline_ms"] <= item["list_ms"] <= item["world_ms"] <= split[mode] + 1e-6, meta
         assert 0 <= item["ground_ms"] + item["clouds_ms"] <= item["environment_ms"] + 1e-6, meta
-        assert 0 <= item["cloud_flush_ms"] <= item["clouds_ms"] + 1e-6, meta
+        assert 0 <= item["cloud_pre_flush_ms"] + item["cloud_post_flush_ms"] <= item["clouds_ms"] + 1e-6, meta
         assert 0 <= item["environment_ms"] + item["list_ms"] <= item["world_ms"] + 1e-6, meta
         assert 0 <= item["reset_ms"] <= item["world_ms"] + 1e-6, meta
         if draws[mode]:
@@ -113,37 +113,36 @@ def measure(camera, renderer, width, height, state, objects, reports, condition)
 
 assert call("get_app_state")["assets_ready"]
 reports = []
-with tempfile.TemporaryDirectory(prefix="minions-gbuffer-profile-") as tmp:
-    for objects in (32, 128):
-        path = Path(tmp) / str(objects)
-        call("project_action", action="new", name=f"gbuffer-{objects}", folder=str(path))
-        camera = call("create_object", type="camera", name="camera")["save_id"]
-        for start in range(0, objects, 16):
-            batch([("create_object", {"type": "cube", "name": f"cube {i}", "values": {
-                "POS_X": ((i % 8) - 3.5) * 22, "POS_Y": (i // 8) * 22, "POS_Z": 8,
-                "RGB_MUL": ("#C04040", "#4080C0", "#40A060")[i % 3]}})
-                for i in range(start, min(start + 16, objects))])
-        depth = (objects - 1) // 8 * 22
-        call("camera_look_at", save_id=camera, pos=[0, -270, 180], target=[0, depth / 2, 10])
-        call("set_playback", marker=0, playing=False)
-        call("project_action", action="save")
-        state = call("get_app_state")
-        for width, height in (((320,180), (960,540)) if objects == 32 else ((320,180),)):
-            for renderer in ("standard", "realistic"):
-                measure(camera, renderer, width, height, state, objects, reports, "default")
-        if objects == 32:
-            for renderer, conditions in (("standard", (True, False)), ("realistic", (False, True))):
-                for enabled in conditions:
-                    call("set_environment", ground_show=enabled, sky_clouds_show=enabled)
-                    call("project_action", action="save")
-                    state = call("get_app_state")
-                    measure(camera, renderer, 960, 540, state, objects, reports, "on" if enabled else "off")
-                    latest = reports[-1]
-                    for sample in latest["samples"]:
-                        entries = sample["gbuffer_world_profile"].values()
-                        assert (sum(item["ground_draw_requests"] for item in entries) > 0) == enabled, latest
-                        assert (sum(item["cloud_draw_requests"] for item in entries) > 0) == enabled, latest
-assert len(reports) == 10
+with tempfile.TemporaryDirectory(prefix="minions-env-independent-") as tmp:
+    call("project_action", action="new", name="env-independent", folder=str(Path(tmp) / "scene"))
+    camera = call("create_object", type="camera", name="camera")["save_id"]
+    for start in range(0, 32, 16):
+        batch([("create_object", {"type": "cube", "name": f"cube {i}", "values": {
+            "POS_X": ((i % 8) - 3.5) * 22, "POS_Y": (i // 8) * 22, "POS_Z": 8,
+            "RGB_MUL": ("#C04040", "#4080C0", "#40A060")[i % 3]}})
+            for i in range(start, start + 16)])
+    call("camera_look_at", save_id=camera, pos=[0, -270, 180], target=[0, 33, 10])
+    call("set_playback", marker=0, playing=False)
+    conditions = ((True, True), (True, False), (False, True), (False, False))
+    for renderer, order in (("standard", conditions), ("realistic", tuple(reversed(conditions)))):
+        for ground, clouds in order:
+            call("set_environment", ground_show=ground, sky_clouds_show=clouds)
+            call("project_action", action="save")
+            state = call("get_app_state")
+            name = ("ground-on" if ground else "ground-off") + "/" + ("cloud-on" if clouds else "cloud-off")
+            measure(camera, renderer, 960, 540, state, 32, reports, name)
+            latest = reports[-1]
+            for sample in latest["samples"]:
+                entries = sample["gbuffer_world_profile"].values()
+                for prefix, enabled in (("ground", ground), ("cloud", clouds)):
+                    assert (sum(item[prefix + "_native_requests"] for item in entries) > 0) == enabled, latest
+                    for item in entries:
+                        requests, rejected = item[prefix + "_native_requests"], item[prefix + "_native_rejected"]
+                        draws, triangles = item[prefix + "_native_draws"], item[prefix + "_native_triangles"]
+                        assert 0 <= rejected <= requests <= item[prefix + "_draw_requests"], item
+                        assert 0 <= draws <= requests - rejected, item
+                        assert (draws > 0) == (triangles > 0), item
+assert len(reports) == 8
 print(json.dumps({"revision": opts.revision, "graphics": opts.graphics, "system": platform.platform(),
                   "timing": "CPU wall; software GL may defer work, not GPU time or FPS",
                   "samples_per_frame": 2, "warmup": 2, "repeats": 7, "results": reports}, indent=2))

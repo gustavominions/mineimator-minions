@@ -30,6 +30,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Generated/Scripts74.cpp'
       - 'tests/mcp_gbuffer_profile.py'
       - 'tests/mcp_cloud_instance.py'
       - 'tests/mcp_cloud_instance_compare.py'

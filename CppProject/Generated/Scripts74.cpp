@@ -149,7 +149,7 @@ namespace CppProject
 			return IntType(0);
 		VertexBufferRenderer::CloudBatchScope cloudBatch(*VB,
 			(global::render_mode == e_render_mode_COLOR || global::render_mode == e_render_mode_SCENE_TEST ||
-			global::render_mode == e_render_mode_G_BUFFERS || global::render_mode == e_render_mode_AUXILIARY) ? sInt(env_sky_clouds_vbuffer) : IntType(0));
+			global::render_mode == e_render_mode_G_BUFFERS || global::render_mode == e_render_mode_AUXILIARY) ? (IntType)(sVar(env_sky_clouds_vbuffer)) : IntType(0));
 		if (global::render_mode == e_render_mode_SCENE_TEST || global::render_mode == e_render_mode_COLOR)
 			render_set_uniform_color(e_uniform_REPLACE_COLOR, c_black, IntType(1));
 		world_raycast_set_tl(noone);

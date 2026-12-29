@@ -34,11 +34,32 @@ namespace CppProject
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);
 			project_reset(scope);
+			QSet<IntType> previous;
+			if (auto* list = FindList(global::_app->project_timeline_list))
+				for (const auto& item : list->vec)
+					previous.insert(item.value.ToInt());
 			global::_app->bench_tab = e_bench_tab_SHAPE;
 			idVar(global::_app->bench_settings, shape_type) = e_shape_type_CUBE;
 			action_bench_create(scope, e_bench_button_CREATE, false);
-			auto* timeline = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
-			check(MaterialGraph::Supports(timeline), "native cube creation failed");
+			obj_timeline* timeline = nullptr;
+			int created = 0;
+			if (auto* list = FindList(global::_app->project_timeline_list))
+				for (const auto& item : list->vec)
+				{
+					const IntType id = item.value.ToInt();
+					if (previous.contains(id))
+						continue;
+					auto* candidate = ObjTypeOpt(obj_timeline, id);
+					if (candidate && candidate->type == e_tl_type_CUBE)
+					{
+						timeline = candidate;
+						++created;
+					}
+				}
+			check(created == 1 && MaterialGraph::Supports(timeline), QString("native cube creation produced %1 new cubes").arg(created));
+			tl_deselect_all();
+			tl_select(ScopeAny(timeline->id));
+			app_update_tl_edit(scope);
 			const RealType historyBefore = global::_app->history_amount;
 			QPointer<QDialog> dialog = MaterialGraph::OpenEditor(timeline);
 			check(dialog && dialog->isVisible(), "native shader node dialog did not open");

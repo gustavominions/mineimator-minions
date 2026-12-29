@@ -3142,9 +3142,9 @@ namespace CppProject
 		const QByteArray bytes = QJsonDocument(document).toJson(QJsonDocument::Compact);
 		if (!staged.open() || staged.write(bytes) != bytes.size() || !staged.flush())
 			return MakeTextResult("Could not write clip.", true);
-		staged.close();
-		if (!QFile::rename(staged.fileName(), info.absoluteFilePath()))
+		if (!staged.rename(info.absoluteFilePath()))
 			return MakeTextResult("Could not publish clip without replacing an existing file.", true);
+		staged.setAutoRemove(false);
 		return MakeJsonResult(QJsonObject{{"path", info.absoluteFilePath()}, {"keyframes", keys.size()},
 			{"length", frames.lastKey() - first}, {"tempo", tempo}});
 	}

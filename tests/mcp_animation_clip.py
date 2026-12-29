@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-clip-") as tmp:
     assert call("get_app_state") == before and keys(source) == before_source
     call("save_animation_clip", save_id=source, start_frame=4, end_frame=20, output_path=str(clip), error=True)
     assert clip.read_bytes() == payload
+    assert not list(root.glob(".clip-*"))
 
     call("set_playback", tempo=60, playing=False)
     # Existing native file opener, not the new MCP paste route.

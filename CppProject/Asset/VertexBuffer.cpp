@@ -63,6 +63,11 @@ namespace CppProject
 		if (stream.status() != QDataStream::Ok || device == nullptr || numVert < 0 || numInd < 0 || numInd % 3 != 0)
 			return;
 
+		if (numVert > std::numeric_limits<int>::max() / qint64(sizeof(Vertex)) ||
+			numInd > std::numeric_limits<int>::max() / qint64(sizeof(uint32_t)) ||
+			(numInd && !numVert))
+			return;
+
 		qint64 vertexBytes = numVert * sizeof(Vertex);
 		qint64 indexBytes = numInd * sizeof(uint32_t);
 		if (vertexBytes + indexBytes > device->bytesAvailable())

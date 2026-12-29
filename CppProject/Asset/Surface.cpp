@@ -7,6 +7,7 @@
 #include "Render/GraphicsApiHandler.hpp"
 
 #include <QFloat16>
+#include <limits>
 
 namespace CppProject
 {
@@ -25,22 +26,27 @@ namespace CppProject
 	QImage Surface::ToImage()
 	{
 		QImage img(size.width(), size.height(), QImage::Format_RGBA8888);
-		frameBuffer->CopyColorData(img.bits());
+		if (!img.isNull())
+			frameBuffer->CopyColorData(img.bits());
 		return img;
 	}
 
 	QColor Surface::GetColor(QPoint point, BoolType cache)
 	{
+		IntType pixelCount = IntType(size.width()) * size.height();
+		if (size.isEmpty() || pixelCount > std::numeric_limits<int>::max() / 4)
+			return QColor(0, 0, 0);
+
 		point.rx() = std::clamp(point.x(), 0, size.width() - 1);
 		point.ry() = std::clamp(point.y(), 0, size.height() - 1);
 	
 		if (!colorData.size())
-			colorData.resize(size.width() * size.height() * 4);
+			colorData.resize(int(pixelCount * 4));
 
 		if (!cacheColorData)
 			frameBuffer->CopyColorData(colorData.data());
 
-		IntType colorIndex = (point.y() * size.width() + point.x()) * 4;
+		IntType colorIndex = (IntType(point.y()) * size.width() + point.x()) * 4;
 		QColor color = QColor(
 			colorData[colorIndex],
 			colorData[colorIndex + 1],
@@ -62,7 +68,7 @@ namespace CppProject
 
 		IntType channels = 0;
 		BoolType half = false;
-		switch (frameBuffer->format)
+		switch (frameBuffer->depthOnly ? surface_r32float : frameBuffer->format)
 		{
 			case surface_r16float:		channels = 1; half = true; break;
 			case surface_rgba16float:	channels = 4; half = true; break;
@@ -80,13 +86,17 @@ namespace CppProject
 		point.ry() = std::clamp(point.y(), 0, size.height() - 1);
 		
 		IntType pixelSize = frameBuffer->GetPixelSize(true);
+		IntType pixelCount = IntType(size.width()) * size.height();
+		if (pixelSize <= 0 || pixelCount > std::numeric_limits<int>::max() / pixelSize)
+			return { 0, 0, 0, 1 };
+
 		if (colorFloatData.isEmpty())
-			colorFloatData.resize(size.width() * size.height() * pixelSize);
+			colorFloatData.resize(int(pixelCount * pixelSize));
 		
 		if (!cacheColorFloatData)
 			frameBuffer->CopyData(true, colorFloatData.data());
 		
-		const uchar* pixel = colorFloatData.constData() + (point.y() * size.width() + point.x()) * pixelSize;
+		const uchar* pixel = colorFloatData.constData() + (IntType(point.y()) * size.width() + point.x()) * pixelSize;
 		RealType values[4] = { 0, 0, 0, 1 };
 		for (IntType c = 0; c < channels; c++)
 		{
@@ -118,6 +128,10 @@ namespace CppProject
 
 	float Surface::GetDepth(QPoint point, BoolType cache)
 	{
+		IntType pixelCount = IntType(size.width()) * size.height();
+		if (size.isEmpty() || pixelCount > std::numeric_limits<int>::max() / IntType(sizeof(uint32_t)))
+			return 0.0;
+
 		if (!frameBuffer->depthBuffer)
 		{
 			WARNING("GetDepth on non-depth surface");
@@ -128,12 +142,12 @@ namespace CppProject
 		point.ry() = std::clamp(point.y(), 0, size.height() - 1);
 
 		if (!depthStencilData.size())
-			depthStencilData.resize(size.width() * size.height());
+			depthStencilData.resize(int(pixelCount));
 
 		if (!cacheDepthStencilData)
 			frameBuffer->CopyData(false, (uchar*)depthStencilData.data());
 
-		uint32_t packedDepth = depthStencilData.value(point.y() * size.width() + point.x());
+		uint32_t packedDepth = depthStencilData.value(IntType(point.y()) * size.width() + point.x());
 		float depth = 0.f;
 		if (frameBuffer->depthOnly)
 		{
@@ -184,6 +198,7 @@ namespace CppProject
 			Resize(expectedSize);
 		
 		ClearColorCache();
+		ClearDepthCache();
 
 		if (!frameBuffer->BeginUse())
 			return false;

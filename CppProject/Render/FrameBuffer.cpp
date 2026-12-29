@@ -416,15 +416,26 @@ namespace CppProject
 			return;
 		}
 
-		if (!size.width() || !size.height())
+		if (!dst || size.isEmpty())
 			return;
+
+		IntType pixelSize = GetPixelSize(color);
+		if (!pixelSize)
+			return;
+
+		IntType dstStride = IntType(size.width()) * pixelSize;
 
 	#if OS_WINDOWS
 		if (IS_D3D11)
 		{
 			// Create copy of texture for reading
-			ID3D11Texture2D* stagingTex;
+			ID3D11Texture2D* stagingTex = nullptr;
 			ID3D11Texture2D* tex = color ? d3dColorTex : d3dDepthStencilTex;
+			if (!tex)
+			{
+				memset(dst, 0, dstStride * size.height());
+				return;
+			}
 
 			D3D11_TEXTURE2D_DESC texDesc = {};
 			tex->GetDesc(&texDesc);
@@ -440,16 +451,23 @@ namespace CppProject
 			D3DContext->CopyResource(stagingTex, tex);
 
 			D3D11_MAPPED_SUBRESOURCE texRes = {};
-			IntType rowSize = texDesc.Width * GetPixelSize(color);
-			D3DContext->Map(stagingTex, 0, D3D11_MAP_READ, 0, &texRes);
+			HRESULT result = D3DContext->Map(stagingTex, 0, D3D11_MAP_READ, 0, &texRes);
+			if (FAILED(result))
+			{
+				stagingTex->Release();
+				D3DCheckError(result);
+				return;
+			}
 
 			// Size differs, clear destination
 			if (size.width() != texDesc.Width || size.height() != texDesc.Height)
-				memset(dst, 0, rowSize * size.height());
+				memset(dst, 0, dstStride * size.height());
 
 			// Copy rows
-			for (IntType y = 0; y < texDesc.Height; y++)
-				memcpy(dst + y * rowSize,
+			IntType rowSize = std::min<IntType>(size.width(), texDesc.Width) * pixelSize;
+			IntType rows = std::min<IntType>(size.height(), texDesc.Height);
+			for (IntType y = 0; y < rows; y++)
+				memcpy(dst + y * dstStride,
 					(uchar*)texRes.pData + y * texRes.RowPitch,
 					rowSize);
 			
@@ -459,28 +477,24 @@ namespace CppProject
 	#endif
 		if (IS_OPENGL)
 		{
-			IntType rowSize = size.width() * GetPixelSize(color);
+			IntType rowSize = dstStride;
 			uchar* dataFlipped = new uchar[rowSize * size.height()];
 
 			GLint prevFboId;
 			GLint prevPackAlignment;
-			GFX->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFboId);
+			GFX->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevFboId);
 			GFX->glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlignment);
 			GFX->glPixelStorei(GL_PACK_ALIGNMENT, 1);
-			GFX->glBindFramebuffer(GL_FRAMEBUFFER, glFboId);
+			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, glFboId);
 			
 			if (color)
 				GFX->glReadPixels(0, 0, size.width(), size.height(), glFormat, glType, dataFlipped);
 			else if (depthOnly)
 				GFX->glReadPixels(0, 0, size.width(), size.height(), GL_DEPTH_COMPONENT, GL_FLOAT, dataFlipped);
 			else
-			{
-				GFX->glBindRenderbuffer(GL_RENDERBUFFER, glDepthStencilRboId);
 				GFX->glReadPixels(0, 0, size.width(), size.height(), GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, dataFlipped);
-				GFX->glBindRenderbuffer(GL_RENDERBUFFER, 0);
-			}
 			
-			GFX->glBindFramebuffer(GL_FRAMEBUFFER, prevFboId);
+			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFboId);
 			GFX->glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlignment);
 
 			GL_CHECK_ERROR();
@@ -497,12 +511,14 @@ namespace CppProject
 
 	void FrameBuffer::CopyColorData(uchar* dst)
 	{
-		IntType pixelCount = size.width() * size.height();
-		memset(dst, 0, pixelCount * 4);
-		if (!pixelCount)
+		if (!dst || size.isEmpty())
 			return;
 
-		if (format == surface_rgba8unorm)
+		IntType pixelCount = IntType(size.width()) * size.height();
+		memset(dst, 0, pixelCount * 4);
+
+		IntType readFormat = depthOnly ? surface_r32float : format;
+		if (readFormat == surface_rgba8unorm)
 		{
 			CopyData(true, dst);
 			return;
@@ -520,7 +536,7 @@ namespace CppProject
 			dst[index * 4 + 3] = alpha;
 		};
 
-		switch (format)
+		switch (readFormat)
 		{
 			case surface_r8unorm:
 			{
@@ -619,7 +635,7 @@ namespace CppProject
 
 	IntType FrameBuffer::GetPixelSize(BoolType color) const
 	{
-		if (!color) // Depth/stencil data
+		if (!color || depthOnly) // Depth/stencil data
 			return sizeof(uint32_t);
 
 		const IntType byteSize = sizeof(uint8_t);

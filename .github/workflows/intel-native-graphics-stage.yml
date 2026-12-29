@@ -1,0 +1,173 @@
+name: intel native graphics stage
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/intel-native-graphics-stage.yml'
+      - 'tests/native_editor_smoke.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intel-native-graphics-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: prepare pinned openmp header and verify runtime
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          runtime="$GITHUB_WORKSPACE/CppProject/External/Mac/libomp.dylib"
+          test "$(git hash-object "$runtime")" = be69ec0e2547a47111b6b709c6b6098d83a85402
+          test "$(lipo -archs "$runtime")" = x86_64
+          test "$(otool -D "$runtime" | tail -n 1)" = /usr/local/opt/libomp/lib/libomp.dylib
+          otool -L "$runtime"
+          prefix="$RUNNER_TEMP/llvm-openmp-13.0.1"
+          mkdir -p "$prefix/include"
+          curl --fail --location --retry 3 --output "$prefix/omp.h.var" \
+            https://raw.githubusercontent.com/llvm/llvm-project/75e33f71c2dae584b13a7d1186ae0a038ba98838/openmp/runtime/src/include/omp.h.var
+          python3 - "$prefix" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          prefix = Path(sys.argv[1])
+          data = (prefix / "omp.h.var").read_bytes()
+          assert hashlib.sha256(data).hexdigest() == "1150b56507321fa43363212482824759cc309b31a2907853512315333fa3bcc7"
+          for key, value in (
+              (b"LIBOMP_VERSION_MAJOR", b"5"),
+              (b"LIBOMP_VERSION_MINOR", b"0"),
+              (b"LIBOMP_VERSION_BUILD", b"20140926"),
+              (b"LIBOMP_BUILD_DATE", b"No_Timestamp"),
+          ):
+              token = b"@" + key + b"@"
+              assert data.count(token) == 1
+              data = data.replace(token, value)
+          assert hashlib.sha256(data).hexdigest() == "19cb6a79892072bfb5d54492c1b9fdc8ebe3efb0928e3f09f02c09948cacc060"
+          (prefix / "include" / "omp.h").write_bytes(data)
+          PY
+          cat > "$prefix/probe.cpp" <<'CPP'
+          #include <omp.h>
+          int main() {
+              omp_set_dynamic(0);
+              int count = 0, sum = 0;
+          #pragma omp parallel num_threads(2) reduction(+:sum)
+              {
+          #pragma omp single
+                  count = omp_get_num_threads();
+                  sum += omp_get_thread_num() + 1;
+              }
+              return count == 2 && sum == 3 ? 0 : 1;
+          }
+          CPP
+          clang++ -Xpreprocessor -fopenmp -I"$prefix/include" "$prefix/probe.cpp" "$runtime" -o "$prefix/probe"
+          DYLD_LIBRARY_PATH="$(dirname "$runtime")" DYLD_PRINT_LIBRARIES=1 "$prefix/probe" 2>"$prefix/dyld.log"
+          grep -F "$runtime" "$prefix/dyld.log"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+          echo "OPENMP_HEADER_DIR=$prefix/include" >> "$GITHUB_ENV"
+          
+      - name: identify compiler
+        id: compiler
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          hash=$(
+            {
+              printf '%s\n' "$DEV_DIR" "${ImageVersion:-}" "${CC:-}" "${CXX:-}" "${CPPFLAGS:-}" "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}"
+              printf '%s\n' "${QMAKEFLAGS:-}" "${QMAKESPEC:-}" "${PKG_CONFIG_PATH:-}" "${PKG_CONFIG_LIBDIR:-}" "${PKG_CONFIG_SYSROOT_DIR:-}"
+              clang++ --version
+              xcodebuild -version
+              xcrun --show-sdk-version
+              xcrun --show-sdk-build-version
+              sw_vers -buildVersion
+              brew list --formula --versions | LC_ALL=C sort
+              for opt in "$(brew --prefix)"/opt/*; do
+                if [ -L "$opt" ]; then
+                  printf '%s=%s\n' "$opt" "$(readlink "$opt")"
+                fi
+              done | LC_ALL=C sort
+            } | shasum -a 256 | cut -c1-24
+          )
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-macos15-${{ runner.arch }}-${{ env.QT5_COMMIT }}-${{ env.QTBASE_COMMIT }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v2
+
+      - name: extract dependency sources
+        run: sh Setup.sh Sources x86_64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: sh Setup.sh Qt x86_64
+
+      - name: verify static qt
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          set -euo pipefail
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DMINEIMATOR_OPENMP_INCLUDE_DIR="$OPENMP_HEADER_DIR"
+          cmake --build build-editor --parallel "$JOBS"
+          DYLD_LIBRARY_PATH="$GITHUB_WORKSPACE/CppProject/External/Mac" ctest --test-dir build-editor --output-on-failure
+          cmake --install build-editor --prefix "$RUNNER_TEMP/editor-install"
+
+      - name: verify installed editor
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/editor-install/Mine-imator"
+          test -x "$app"
+          otool -L "$app"
+          if otool -L "$app" | grep -E 'Qt(Core|Gui|Widgets|Network)\.framework|libQt5.*\.dylib'; then
+            exit 1
+          fi
+          test "$(lipo -archs "$app")" = x86_64
+          test "$(lipo -archs "$RUNNER_TEMP/editor-install/Data/Libraries/libomp.dylib")" = x86_64
+          cmp "$GITHUB_WORKSPACE/CppProject/External/Mac/libomp.dylib" "$RUNNER_TEMP/editor-install/Data/Libraries/libomp.dylib"
+          otool -L "$app" | grep -F '@executable_path/Data/Libraries/libomp.dylib'
+          if otool -L "$app" | grep -F '/usr/local/opt/libomp/lib/libomp.dylib'; then exit 1; fi
+          DYLD_PRINT_LIBRARIES=1 "$app" --ignore-gamingoverlay 2>"$RUNNER_TEMP/editor-dyld.log"
+          grep -F "$RUNNER_TEMP/editor-install/Data/Libraries/libomp.dylib" "$RUNNER_TEMP/editor-dyld.log"
+          python3 tests/mcp_stdio.py "$app"
+
+      - name: native graphical checks
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          system_profiler SPDisplaysDataType
+          python3 tests/native_editor_smoke.py --disposable-editor "$RUNNER_TEMP/editor-install/Mine-imator" --gfx gl --health-timeout 10

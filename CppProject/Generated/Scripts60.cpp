@@ -274,9 +274,19 @@ namespace CppProject
 		class ProjectLoadIdIndex
 		{
 			QHash<StringType, IntType> ids;
+			int stringQueries = 0;
+			bool indexed = false;
 			const char* label;
-			qint64 buildNs = 0, indexedNs = 0, legacyNs = 0;
+			IntType liveAtDecision = 0;
+			qint64 buildNs = 0, adaptiveNs = 0, legacyNs = 0;
 			qint64 calls = 0, stringCalls = 0;
+
+			static IntType liveCount()
+			{
+				return 1 + Object::GetAll(ID_obj_template).size() + Object::GetAll(ID_obj_timeline).size() +
+					Object::GetAll(ID_obj_resource).size() + Object::GetAll(ID_obj_particle_type).size() +
+					Object::GetAll(ID_obj_marker).size();
+			}
 
 			void add(const VarType& value, IntType id)
 			{
@@ -287,8 +297,7 @@ namespace CppProject
 					ids.insert(key, id);
 			}
 
-		public:
-			explicit ProjectLoadIdIndex(const char* name) : label(name)
+			void build()
 			{
 				QElapsedTimer timer;
 				timer.start();
@@ -304,17 +313,22 @@ namespace CppProject
 					add(self->save_id, self->id);
 				withAll (obj_marker, noone)
 					add(self->save_id, self->id);
+				indexed = true;
 				buildNs = timer.nsecsElapsed();
 			}
 
+		public:
+			explicit ProjectLoadIdIndex(const char* name) : label(name) {}
+
 			~ProjectLoadIdIndex()
 			{
-				qInfo() << "project load save id benchmark" << label << "entries" << ids.size()
-					<< "calls" << calls << "string_calls" << stringCalls << "build_ns" << buildNs
-					<< "index_ns" << indexedNs << "legacy_ns" << legacyNs;
+				qInfo() << "project load adaptive id benchmark" << label << "built" << indexed
+					<< "entries" << ids.size() << "live_at_threshold" << qint64(liveAtDecision)
+					<< "calls" << calls << "string_calls" << stringCalls << "threshold_queries" << stringQueries
+					<< "build_ns" << buildNs << "adaptive_ns" << adaptiveNs << "legacy_ns" << legacyNs;
 			}
 
-			VarType lookup(VarType saveid) const
+			VarType lookup(VarType saveid)
 			{
 				if (saveid == particle_sheet || saveid == particle_template || saveid == project_pack_res)
 					return saveid;
@@ -322,18 +336,25 @@ namespace CppProject
 					return project_pack_res;
 				if (!is_string(saveid) || saveid == /*""*/ STR(0))
 					return null_;
+				if (!indexed)
+				{
+					if (stringQueries < 32 && ++stringQueries == 32 && (liveAtDecision = liveCount()) >= 64)
+						build();
+					else
+						return save_id_find(saveid);
+				}
 				auto entry = ids.constFind(saveid.ToStr());
 				return entry == ids.constEnd() ? VarType(null_) : VarType(entry.value());
 			}
 
 			VarType find(VarType saveid)
 			{
-				VarType indexed, legacy;
+				VarType adaptive, legacy;
 				QElapsedTimer timer;
-				auto measureIndex = [&]() {
+				auto measureAdaptive = [&]() {
 					timer.start();
-					indexed = lookup(saveid);
-					indexedNs += timer.nsecsElapsed();
+					adaptive = lookup(saveid);
+					adaptiveNs += timer.nsecsElapsed();
 				};
 				auto measureLegacy = [&]() {
 					timer.start();
@@ -343,21 +364,21 @@ namespace CppProject
 				if (calls % 2)
 				{
 					measureLegacy();
-					measureIndex();
+					measureAdaptive();
 				}
 				else
 				{
-					measureIndex();
+					measureAdaptive();
 					measureLegacy();
 				}
 				++calls;
 				if (is_string(saveid) && saveid != /*""*/ STR(0) && saveid != /*"default"*/ STR(1527))
 					++stringCalls;
-				if (indexed != legacy)
+				if (adaptive != legacy)
 				{
-					qCritical() << "project load save id mismatch" << label << saveid.ToStr().QStr()
-						<< indexed.ToStr().QStr() << legacy.ToStr().QStr();
-					qFatal("project load save id index mismatch");
+					qCritical() << "project load adaptive id mismatch" << label << saveid.ToStr().QStr()
+						<< adaptive.ToStr().QStr() << legacy.ToStr().QStr();
+					qFatal("project load adaptive id mismatch");
 				}
 				return legacy;
 			}

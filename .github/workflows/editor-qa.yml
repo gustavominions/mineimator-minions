@@ -487,5 +487,5 @@ jobs:
         if: always()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
-            if [ -f "$log" ]; then grep -F 'project load save id benchmark' "$log" || true; fi
+            if [ -f "$log" ]; then grep -F 'project load adaptive id benchmark' "$log" || true; fi
           done

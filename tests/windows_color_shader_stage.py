@@ -38,7 +38,7 @@ source_paths = sorted(path for path in shaders.iterdir() if path.is_file() and p
 source_paths.extend(repo / path for path in (
     "CppProject/Asset/Shader.cpp", "CppProject/Asset/ShaderLoadD3D11.cpp",
     "CppProject/Asset/ShaderLoadPointD3D11.cpp", "CppProject/Asset/Shader.hpp",
-    "CppProject/Generated/Scripts79.cpp", "CppProject/Generated/Scripts80.cpp", "CppProject/Generated/Scripts81.cpp"
+    "CppProject/Generated/Scripts79.cpp", "CppProject/Generated/Scripts80.cpp", "CppProject/Generated/Scripts81.cpp",
     "CppProject/Generated/Scripts.hpp", "CppProject/CMakeLists.txt", "CppProject/Asset/index.qrc",
 ))
 source = {rel(path): digest(path) for path in source_paths}

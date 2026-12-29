@@ -204,7 +204,11 @@ namespace CppProject
 		QThreadData* qThread = GetCurrentQThreadData();
 		qThread->mainTable.Clean();
 
-		for (IntType t = 0; t < omp_get_max_threads(); t++)
+		IntType numThreads = std::min(omp_get_max_threads(), OPENMP_MAX_THREADS);
+		if (omp_get_max_threads() > numThreads)
+			omp_set_num_threads(numThreads);
+
+		for (IntType t = 0; t < numThreads; t++)
 		{
 			Table& table = qThread->ompTable[t];
 
@@ -230,12 +234,14 @@ namespace CppProject
 	{
 		QThreadData* qThread = GetCurrentQThreadData();
 
+		IntType numThreads = std::min(omp_get_max_threads(), OPENMP_MAX_THREADS);
+
 		// Find new max id to avoid duplicates
-		for (IntType t = 0; t < omp_get_max_threads(); t++)
+		for (IntType t = 0; t < numThreads; t++)
 			qThread->mainTable.nextId = std::max(qThread->mainTable.nextId, qThread->ompTable[t].nextId);
 
 		// All newly created TableEntry are moved to the main table and ids remapped for each OpenMP thread
-		for (IntType t = 0; t < omp_get_max_threads(); t++)
+		for (IntType t = 0; t < numThreads; t++)
 		{
 			Table& table = qThread->ompTable[t];
 			table.Clean();

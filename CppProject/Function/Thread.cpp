@@ -4,7 +4,7 @@ namespace CppProject
 {
 	IntType thread_get_number()
 	{
-		return omp_get_max_threads();
+		return std::min(omp_get_max_threads(), OPENMP_MAX_THREADS);
 	}
 
 	IntType thread_get_id()

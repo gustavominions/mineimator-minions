@@ -1,5 +1,7 @@
 #pragma once
 #include "Heap.hpp"
+#include <type_traits>
+#include <functional>
 
 namespace CppProject
 {
@@ -13,20 +15,35 @@ namespace CppProject
 				heap.Alloc(size);
 		}
 
+		FastVector(const FastVector<T>& vec)
+		{
+			*this = vec;
+		}
+
 		inline FastVector<T>& operator=(const FastVector<T>& vec)
 		{
-			if (!size && !vec.size)
+			if (this == &vec || (!size && !vec.size))
 				return *this;
 
-			heap.Copy(vec.heap, vec.size);
+			if constexpr (std::is_trivially_copyable_v<T>)
+				heap.Copy(vec.heap, vec.size);
+			else
+			{
+				DiscardTail(vec.size);
+				Alloc(vec.size);
+				for (IntType i = 0; i < vec.size; i++)
+					heap.data[i] = vec.Value(i);
+			}
 			size = vec.size;
-			
+
 			return *this;
 		}
 
 		inline FastVector<T>& operator=(std::initializer_list<T> list)
 		{
-			heap.Alloc(list.size());
+			DiscardTail(list.size());
+			Alloc(list.size());
+			size = 0;
 			for (const T& value : list)
 				Append(value);
 
@@ -81,10 +98,20 @@ namespace CppProject
 
 		inline IntType Append(const T& value)
 		{
+			const T* source = &value;
 			if (size >= heap.size)
+			{
+				IntType ownIndex = -1;
+				std::less<const T*> less;
+				if (heap.data && !less(source, heap.data) && less(source, heap.data + size))
+					ownIndex = source - heap.data;
+
 				heap.Alloc(std::max(IntType(1), (IntType)ceilf(heap.Size() * 1.25)));
-			
-			heap.data[size] = value;
+				if (ownIndex >= 0)
+					source = heap.data + ownIndex;
+			}
+
+			heap.data[size] = *source;
 			
 			return size++;
 		}
@@ -110,6 +137,16 @@ namespace CppProject
 		{
 			heap.FreeData();
 			size = 0;
+		}
+
+		inline void DiscardTail(IntType count)
+		{
+			for (IntType i = count; i < size; i++)
+			{
+				if constexpr (!std::is_trivially_destructible_v<T>)
+					heap.data[i].~T();
+				heap.Erase(i);
+			}
 		}
 
 		Heap<T> heap;

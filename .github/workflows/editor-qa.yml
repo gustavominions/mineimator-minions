@@ -186,35 +186,48 @@ jobs:
           }
           trap cleanup EXIT
           ready=0
+          seen_live=0
+          started=$SECONDS
           limit=120
           if [ "$ASSET_TESTS" = true ]; then limit=240; fi
-          for ((i=0; i<limit; ++i)); do
+          while ((SECONDS - started < limit)); do
             if ! kill -0 "$wrapper" 2>/dev/null; then
               tail -120 "$smoke/editor.log"
               exit 1
             fi
             if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if python3 - "$smoke/health.json" "$ASSET_TESTS" "$port" <<'PY'
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as f:
               health = json.load(f)
-          valid = health.get("ok") is True and health.get("app") == "Mine-imator"
-          valid = valid and health.get("port") == int(sys.argv[3])
-          if sys.argv[2] == "true":
-              valid = valid and health.get("assets_ready") is True and health.get("window_state") == ""
-          if valid:
-              print(health)
-          sys.exit(0 if valid else 1)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
           PY
-              then
-                ready=1
-                break
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
               fi
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
             tail -120 "$smoke/editor.log"
             exit 1
           fi

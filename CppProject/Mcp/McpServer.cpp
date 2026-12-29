@@ -881,9 +881,17 @@ namespace CppProject
 		if (it != buffers.end())
 			it->timeout->start(RequestTimeout);
 		if (socket->write(resp) < 0 || socket->write(body) < 0)
-			socket->abort();
-		else
-			socket->disconnectFromHost();
+		{
+			if (socket) socket->abort();
+		}
+		else if (socket)
+		{
+			constexpr qint64 immediateLimit = 4 * 1024 * 1024;
+			const qint64 queued = socket->bytesToWrite();
+			if (queued > 0 && queued <= immediateLimit)
+				socket->flush();
+			if (socket) socket->disconnectFromHost();
+		}
 	}
 
 	void McpServer::HandleHttpRequest(QPointer<QTcpSocket> socket, const QByteArray& method, const QByteArray& path, const QByteArray& body)

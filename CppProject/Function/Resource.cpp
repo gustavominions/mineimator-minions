@@ -456,16 +456,24 @@ namespace CppProject
 	{
 		const Sprite* sprite = FindSprite(texture);
 		List* depths = FindList(list);
-		if (!sprite || sprite->frames.isEmpty() || !depths)
+		if (!sprite || sprite->frames.isEmpty() || !depths || tileSize <= 0)
 			return;
 
 		const auto* frame = sprite->frames[0];
 		const auto* location = frame->pageLoc;
-		const QImage& image = (location && location->page) ? location->page->image : frame->image;
-		const QPoint origin = location ? location->rect.topLeft() : QPoint();
-		const IntType tilesWide = sprite->size.width() / tileSize;
+		if (location && !location->page)
+			return;
 
-		for (IntType slot = 0; slot < depths->vec.size(); slot++)
+		const QImage& image = location ? location->page->image : frame->image;
+		const QRect bounds = location ? location->rect : image.rect();
+		if (image.isNull() || image.depth() != 32 || !image.rect().contains(bounds))
+			return;
+
+		const QPoint origin = bounds.topLeft();
+		const IntType tilesWide = bounds.width() / tileSize;
+		const IntType tilesHigh = bounds.height() / tileSize;
+		const IntType tileCount = std::min<IntType>(depths->vec.size(), tilesWide * tilesHigh);
+		for (IntType slot = 0; slot < tileCount; slot++)
 		{
 			VarType& value = (*depths)[slot];
 			IntType depth = value.ToInt();

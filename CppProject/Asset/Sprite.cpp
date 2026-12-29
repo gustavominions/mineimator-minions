@@ -40,6 +40,7 @@ namespace CppProject
 		allSprites.append(this);
 		size = other->size;
 		origin = other->origin;
+		frames.reserve(other->frames.size());
 		
 		for (Frame* frame : other->frames)
 		{
@@ -50,9 +51,8 @@ namespace CppProject
 					copy = frame->pageLoc->page->image.copy(frame->pageLoc->rect);
 			}
 			else
-				copy = frame->image.copy();
+				copy = frame->image;
 
-			
 			frames.append(new Frame(copy, false));
 		}
 	}

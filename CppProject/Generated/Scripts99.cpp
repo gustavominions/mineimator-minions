@@ -249,6 +249,19 @@ namespace CppProject
 		VarType len = IntType(0);
 		withAll (obj_timeline, noone)
 		{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (const auto* track = self->animation_layer_track.get(); track && track->instances)
+			{
+				for (const auto& layer : *track->instances)
+				{
+					if (!layer.enabled || !layer.clip || layer.clip->keys.empty() || !layer.mask || layer.weight == 0)
+						continue;
+					const double end = layer.start + (layer.clip->keys.back().frame * global::_app->project_tempo.ToReal() / layer.clip->tempo) / layer.speed;
+					if (std::isfinite(end))
+						len = max({ len, RealType(std::ceil(end)) });
+				}
+			}
+#endif
 			if (ds_list_size(self->keyframe_list) == IntType(0))
 				continue;
 			if (self->type == e_tl_type_AUDIO_TRACK)
@@ -632,6 +645,30 @@ namespace CppProject
 		for (IntType i = IntType(0); i < matrixorderlength; i++)
 		{
 			VarType curtl = (matrix_order != null_ ? VarType(matrix_order.Value(i)) : VarType(DsList(global::_app->project_timeline_list).Value(start + i)));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			auto* layer_tl = static_cast<obj_timeline*>(Obj(curtl));
+			if (auto* layer_track = layer_tl->animation_layer_track.get())
+			{
+				const auto& v = layer_tl->value;
+				LayerPose base{
+					v.Value(e_value_POS_X).ToReal(), v.Value(e_value_POS_Y).ToReal(), v.Value(e_value_POS_Z).ToReal(),
+					v.Value(e_value_ROT_X).ToReal(), v.Value(e_value_ROT_Y).ToReal(), v.Value(e_value_ROT_Z).ToReal(),
+					v.Value(e_value_SCA_X).ToReal(), v.Value(e_value_SCA_Y).ToReal(), v.Value(e_value_SCA_Z).ToReal()
+				};
+				LayerPose composed{};
+				const bool active = layer_track->instances && !layer_track->instances->empty() &&
+					layer_tl->type == e_tl_type_CUBE && layer_tl->parent == global::_app->id &&
+					!layer_tl->modifier_values_applied && v.Value(e_value_PATH_OBJ) == null_ &&
+					EvaluateAnimationClipInstances(base, *layer_track->instances,
+						global::_app->timeline_marker.ToReal(), global::_app->project_tempo.ToReal(), composed) &&
+					composed != base;
+				if (active != layer_track->active || (active && layer_track->composed != composed))
+					layer_tl->update_matrix = true;
+				layer_track->active = active;
+				if (active)
+					layer_track->composed = composed;
+			}
+#endif
 			if (idVar(curtl, type) == e_tl_type_MODIFIER)
 			{
 				idBool(curtl, update_matrix) = false;

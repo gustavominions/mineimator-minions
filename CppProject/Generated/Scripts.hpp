@@ -8,6 +8,9 @@
 
 #pragma once
 #include "GmlFunc.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "Animation/AnimationClip.hpp"
+#endif
 
 namespace CppProject
 {
@@ -7857,6 +7860,9 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
+#endif
 		VarType save_id;
 		VarType value;
 		ArrType value_inherit;

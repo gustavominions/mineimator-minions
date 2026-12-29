@@ -1646,6 +1646,34 @@ namespace CppProject
 						return MakeTextResult("Cannot modify the scene or start another render while an export is in progress.", true);
 			}
 		}
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (name == "test_animation_layer")
+		{
+			obj_timeline* tl = FindTimelineByArg(args);
+			if (!tl || tl->type != e_tl_type_CUBE || tl->parent != global::_app->id)
+				return MakeTextResult("test requires a root cube", true);
+			if (args["clear"].toBool())
+				tl->animation_layer_track.reset();
+			else
+			{
+				const auto clip = std::make_shared<const AnimationClip>(AnimationClip{30, {
+					{0, {11, 0, 0, 0, 0, 0, 1, 1, 1}},
+					{10, {21, 0, 0, 0, 0, 0, 1, 1, 1}}
+				}});
+				auto instances = std::make_shared<const std::vector<AnimationClipInstance>>(
+					std::vector<AnimationClipInstance>{{clip, 4, 1, 0.5, LayerPosition, true}});
+				tl->animation_layer_track = std::make_unique<AnimationLayerTrack>();
+				tl->animation_layer_track->instances = std::move(instances);
+			}
+			tl->update_matrix = true;
+			tl_update_length();
+			app_update_animate(ScopeAny(global::_app->id), false, null_, true);
+			QJsonObject result;
+			result["x"] = tl->world_pos.Value(X_).ToReal();
+			result["base_x"] = tl->value.Value(e_value_POS_X).ToReal();
+			return MakeJsonResult(result);
+		}
+#endif
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();

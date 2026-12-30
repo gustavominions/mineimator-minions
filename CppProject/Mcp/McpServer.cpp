@@ -2288,11 +2288,12 @@ namespace CppProject
 		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress, terminal status and the next project's path. Project switching is manual.", QJsonObject()));
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry, clear, move or open_next_project; move reorders pending jobs while stopped");
+			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry, clear, move, remove, reorder or open_next_project");
+			p["job_ids"] = MakeArrayProp("string", "For remove: selected records. For reorder: complete pending job order. Queue must be stopped.");
 			p["job_id"] = MakeProp("string", "Queue job ID for cancel, retry or move");
 			p["direction"] = MakeProp("string", "Required for move: up or down among pending jobs");
 			p["project_path"] = MakeProp("string", "Required for open_next_project: exact next_project_path from queue status. Opening a different project resets editor undo history and selection.");
-			tools.append(MakeToolDef("render_queue_control", "Control the saved render queue. Clear removes records, never output files.", p, {"action"}));
+			tools.append(MakeToolDef("render_queue_control", "Control the saved render queue. Remove and clear affect records, never output files.", p, {"action"}));
 		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, e_modifier, and transition names.", QJsonObject()));
 
@@ -7402,6 +7403,58 @@ namespace CppProject
 			}
 			renderQueuePauseReason = "pending jobs reordered; resume explicitly";
 		}
+
+		else if (action == "remove" || action == "reorder")
+		{
+			if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active())
+				return MakeTextResult("Pause the queue and wait for the active render before editing records.", true);
+			const QJsonArray ids = args["job_ids"].toArray();
+			if (args.size() != 2 || !args["job_ids"].isArray() || ids.isEmpty() || ids.size() > RenderQueueMaxJobs)
+				return MakeTextResult("Provide 1 to 64 distinct job_ids.", true);
+			QHash<QString, int> indices;
+			QVector<int> pending;
+			for (int i = 0; i < renderQueue.size(); ++i)
+			{
+				indices.insert(renderQueue[i].id, i);
+				if (renderQueue[i].phase == RenderQueueEntry::Phase::Pending)
+					pending.append(i);
+			}
+			QSet<QString> seen;
+			QVector<int> requested;
+			for (const QJsonValue& value : ids)
+			{
+				const QString id = value.toString();
+				if (!value.isString() || !indices.contains(id) || seen.contains(id))
+					return MakeTextResult("Each job_id must identify a distinct queue record.", true);
+				const int index = indices.value(id);
+				if (renderQueue[index].phase == RenderQueueEntry::Phase::Running ||
+					(action == "reorder" && renderQueue[index].phase != RenderQueueEntry::Phase::Pending))
+					return MakeTextResult("Running records cannot be edited; only pending jobs can be reordered.", true);
+				seen.insert(id);
+				requested.append(index);
+			}
+			auto next = renderQueue;
+			if (action == "reorder")
+			{
+				if (requested.size() != pending.size())
+					return MakeTextResult("Specify the complete pending job order.", true);
+				if (requested == pending)
+					return MakeJsonResult(RenderQueueStatus());
+				for (int i = 0; i < pending.size(); ++i)
+					next[pending[i]] = renderQueue[requested[i]];
+			}
+			else
+				for (int i = next.size() - 1; i >= 0; --i)
+					if (seen.contains(next[i].id))
+						next.removeAt(i);
+			renderQueue.swap(next);
+			if (!PersistRenderQueue())
+			{
+				renderQueue.swap(next);
+				return MakeTextResult(renderQueuePersistenceError, true);
+			}
+			renderQueuePauseReason = action == "reorder" ? "pending jobs reordered; resume explicitly" : "records removed; output files retained";
+		}
 		else if (action == "clear")
 		{
 			if (renderQueueRunning || renderQueueActive >= 0)
@@ -7475,7 +7528,7 @@ namespace CppProject
 			}
 		}
 		else
-			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry, clear, move or open_next_project.", true);
+			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry, clear, move, remove, reorder or open_next_project.", true);
 		return MakeJsonResult(RenderQueueStatus());
 	}
 
@@ -7784,13 +7837,16 @@ namespace CppProject
 		auto* moveDown = new QPushButton("Move down", dialog);
 		moveDown->setObjectName("queueMoveDown");
 		auto* retry = new QPushButton("Retry selected", dialog);
+		auto* remove = new QPushButton("Remove record", dialog);
+		remove->setObjectName("queueRemove");
+		remove->setToolTip("Remove the selected queue record without deleting any output files.");
 		auto* clear = new QPushButton("Clear list", dialog);
 		run->setObjectName("queueRun");
 		pause->setObjectName("queuePause");
 		cancel->setObjectName("queueCancel");
 		retry->setObjectName("queueRetry");
 		clear->setObjectName("queueClear");
-		for (auto* button : {moveUp, moveDown, openNext, run, pause, cancel, retry, clear})
+		for (auto* button : {moveUp, moveDown, openNext, run, pause, cancel, retry, remove, clear})
 			controls->addWidget(button);
 		auto* status = new QLabel(dialog);
 		status->setObjectName("queueStatus");
@@ -7805,7 +7861,7 @@ namespace CppProject
 			const int row = table->currentRow();
 			return row >= 0 && table->item(row, 0) ? table->item(row, 0)->text() : QString();
 		};
-		auto refresh = [this, cameras, table, status, add, sequenceExport, run, openNext, pause, cancel, moveUp, moveDown, retry, clear, selectedId]()
+		auto refresh = [this, cameras, table, status, add, sequenceExport, run, openNext, pause, cancel, moveUp, moveDown, retry, remove, clear, selectedId]()
 		{
 			QVector<QPair<QString, QString>> entries;
 			if (global::_app && IsAssetsReady())
@@ -7877,6 +7933,11 @@ namespace CppProject
 					selectedState = phase;
 				}
 			}
+			if (selectedRow < 0 && !jobs.isEmpty())
+			{
+				selectedRow = std::clamp(table->currentRow(), 0, jobs.size() - 1);
+				selectedState = jobs[selectedRow].toObject()["state"].toString();
+			}
 			if (selectedRow >= 0 && table->currentRow() != selectedRow)
 				table->selectRow(selectedRow);
 			const bool stopped = state != "running" && state != "pausing";
@@ -7892,6 +7953,7 @@ namespace CppProject
 			moveUp->setEnabled(canMove && selectedRow > firstPending);
 			moveDown->setEnabled(canMove && selectedRow < lastPending);
 			retry->setEnabled(stopped && (selectedState == "failed" || selectedState == "cancelled"));
+			remove->setEnabled(persistent && stopped && !lastExport.Active() && selectedRow >= 0 && selectedState != "running");
 			clear->setEnabled(stopped && !jobs.isEmpty());
 			status->setText(state + (current.contains("pause_reason") ? ": " + current["pause_reason"].toString() : QString()) +
 				(current.contains("persistence_error") ? " — " + current["persistence_error"].toString() : QString()));
@@ -7961,6 +8023,11 @@ namespace CppProject
 		QObject::connect(pause, &QPushButton::clicked, dialog, [command]() { command("pause"); });
 		QObject::connect(cancel, &QPushButton::clicked, dialog, [command]() { command("cancel"); });
 		QObject::connect(retry, &QPushButton::clicked, dialog, [command]() { command("retry"); });
+		QObject::connect(remove, &QPushButton::clicked, dialog, [this, selectedId, showResult, refresh]()
+		{
+			showResult(ToolRenderQueueControl(QJsonObject{{"action", "remove"}, {"job_ids", QJsonArray{selectedId()}}}));
+			refresh();
+		});
 		QObject::connect(clear, &QPushButton::clicked, dialog, [command]() { command("clear"); });
 		auto* timer = new QTimer(dialog);
 		QObject::connect(timer, &QTimer::timeout, dialog, refresh);

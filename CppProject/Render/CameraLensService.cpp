@@ -161,7 +161,7 @@ namespace CppProject::CameraLens
 					QString error;
 					if (!focalOk || !sensorOk)
 						status->setText("Enter finite positive lens and sensor values.");
-					else if (!Apply(Target(), frame, mm, gate, result, changed, error))
+					else if (!Apply(Target(), this->frame, mm, gate, result, changed, error))
 						status->setText(error);
 					else
 						status->setText(changed ? "Lens saved to camera keyframe." : "Lens is unchanged.");

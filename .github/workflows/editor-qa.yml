@@ -353,6 +353,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
@@ -407,6 +408,11 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
             grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
+            if [ "$RENDER_TESTS" = true ]; then
+              env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
+              grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
+            fi
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_REACTIVE_FIXTURE="$smoke/audio-reactive-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-reactive-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-reactive.log" 2>&1
             grep -F 'native reactive sound resource removal, undo/redo, static and keyed refs passed' "$smoke/audio-reactive.log"

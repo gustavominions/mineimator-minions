@@ -70,6 +70,7 @@ namespace CppProject
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
+		QJsonObject ToolSetLightTemperature(const QJsonObject& args);
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
@@ -98,6 +99,8 @@ namespace CppProject
 		QJsonObject ToolSetShaderGraph(const QJsonObject& args);
 		QJsonObject ToolGetColorGrading();
 		QJsonObject ToolSetColorGrading(const QJsonObject& args);
+		QJsonObject ToolGetGradePreset(const QJsonObject& args);
+		QJsonObject ToolApplyGradePreset(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);

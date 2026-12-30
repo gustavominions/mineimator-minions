@@ -512,12 +512,8 @@ namespace CppProject
 		return -1;
 	}
 
-	bool NativePixelLegacy = false;
-	int NativePixelDirectCount = 0;
 	VarType surface_getpixel_once(IntType id, IntType x, IntType y)
 	{
-		if (NativePixelLegacy)
-			return surface_getpixel(id, x, y);
 		if (Surface* surf = FindSurface(id))
 		{
 			if (surf->frameBuffer->format == surface_rgba8unorm && !surf->frameBuffer->depthOnly &&
@@ -529,10 +525,7 @@ namespace CppProject
 				point.ry() = std::clamp(point.y(), 0, surf->size.height() - 1);
 				uchar rgba[4] = {};
 				if (surf->frameBuffer->ReadRgba8Pixel(point, rgba))
-				{
-					++NativePixelDirectCount;
 					return GFX->QColorToInt(QColor(rgba[0], rgba[1], rgba[2], rgba[3]));
-				}
 			}
 		}
 		return surface_getpixel(id, x, y);

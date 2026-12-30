@@ -461,7 +461,7 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar || ChannelExtract(node->op))
+				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op))
 					return Type::Scalar;
 				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb)
 					return Type::Color;
@@ -476,7 +476,7 @@ namespace CppProject::MaterialGraph
 					return {};
 				if (node->op == Op::Gradient || ChannelExtract(node->op))
 					return Type::Color;
-				if (node->op == Op::CombineRgb)
+				if (node->op == Op::CombineRgb || RangeMath(node->op))
 					return Type::Scalar;
 				if (node->op == Op::ScaleColor)
 					return index == 0 ? Type::Color : Type::Scalar;
@@ -614,6 +614,7 @@ namespace CppProject::MaterialGraph
 					{
 						const QString inputName = node.op == Op::CombineRgb ? QString("rgb").mid(k, 1) :
 							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
+							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";

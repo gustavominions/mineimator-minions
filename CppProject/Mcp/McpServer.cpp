@@ -1384,6 +1384,14 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")}, {"shadows", MakeProp("boolean", "Enable native light shadow casting")}}},
+				{"required", QJsonArray{"save_id", "shadows"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_shadows", "Toggle native shadow casting for up to 256 explicit point, spot or area lights in one undo step. Not recursive; no animation or selection changes.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Area light timeline save_id");
 			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
 			shape["enum"] = QJsonArray{"rectangle", "disk"};
@@ -1647,7 +1655,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 5 may also include a single checker or gradient under the same spatial restrictions. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, version 6 scalar range graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 6 requires at least one of remap01 or smoothstep (scalar value, low, high), or step (scalar value, edge). remap01 clamps the normalized position from low to high, including reversed ranges; smoothstep applies t*t*(3-2*t). Equal bounds are rejected. step returns zero below edge and one otherwise. Versions 5 and 6 may include a single checker or gradient under the same spatial restrictions. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
@@ -1814,6 +1822,12 @@ namespace CppProject
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["offset"] = MakeProp("integer", "Nonnegative offset into sorted authored frames; default 0");
+			p["limit"] = MakeProp("integer", "Page size 1 to 32; default 32");
+			tools.append(MakeToolDef("get_camera_cut_sheet", "List sorted authored camera keyframe positions, missing aligned keys, exclusive or ambiguous visibility, and native selection override at aligned frames. Read-only, no interpolation or evaluated cut ranges.", p));
 		}
 		{
 			QJsonObject p;
@@ -2176,6 +2190,7 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2183,6 +2198,7 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "get_camera_cut_sheet") return ToolCameraCutSheet(args);
 		if (name == "get_camera_cut") return ToolCameraCut(args, false);
 		if (name == "set_camera_cut") return ToolCameraCut(args, true);
 		if (name == "get_camera_focus_target") return ToolCameraFocusTarget(args, false);
@@ -2613,6 +2629,8 @@ namespace CppProject
 	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
+		if (type_is_light(tl->type))
+			o["casts_shadows"] = bool(tl->shadows > 0);
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3318,6 +3336,64 @@ namespace CppProject
 		return result();
 	}
 
+	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Expected 1 to 256 explicit light shadow targets.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing ||
+			global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the active editor operation first.", true);
+
+		struct Target
+		{
+			obj_timeline* light;
+			bool shadows;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 ||
+				!item["shadows"].isBool())
+				return MakeTextResult("Each target requires save_id and a boolean shadows.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool shadows = item["shadows"].toBool();
+			const bool differs = bool(light->shadows > 0) != shadows;
+			targets.push_back({light, shadows, differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_shadows, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.shadows;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->shadows, value);
+				target.light->shadows = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray results;
+		for (const auto& target : targets)
+			results.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"casts_shadows", target.shadows}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
+	}
+
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
 	{
 		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() || !args["shape"].isString())
@@ -3511,6 +3587,22 @@ namespace CppProject
 		QJsonObject out = CameraLens::Json(reading);
 		out["camera_save_id"] = camera->save_id.ToStr().QStr();
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolCameraCutSheet(const QJsonObject& args)
+	{
+		for (auto it = args.begin(); it != args.end(); ++it)
+			if (it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown cut sheet field.", true);
+		const auto offset = args.value("offset").isUndefined() ? QJsonValue(0) : args.value("offset");
+		const auto limit = args.value("limit").isUndefined() ? QJsonValue(32) : args.value("limit");
+		const double o = offset.toDouble(-1), l = limit.toDouble(-1);
+		if (!offset.isDouble() || !ValidKeyframeFrame(o) || o > 32768 ||
+			!limit.isDouble() || !ValidKeyframeFrame(l) || l < 1 || l > 32)
+			return MakeTextResult("offset must be an integer from 0 to 32768 and limit from 1 to 32.", true);
+		QJsonObject result;
+		QString error;
+		return CameraLens::ReadCutSheet(int(o), int(l), result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolCameraCut(const QJsonObject& args, bool apply)

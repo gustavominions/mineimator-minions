@@ -189,4 +189,25 @@ int main()
 	assert(OutputJson(compiled)["tint"].toObject()["high"].toArray()==QJsonArray({0.0,0.0,1.0}));
 	const auto channelGradient=Canonical(compiled);
 	assert(ReadGraph(Parse(channelGradient),roundtrip,error) && Canonical(roundtrip)==channelGradient);
+	assert(ReadGraph(Parse(R"({"version":6,"nodes":[{"id":1,"op":"scalar","value":0.25},{"id":2,"op":"scalar","value":0},
+		{"id":3,"op":"scalar","value":1},{"id":4,"op":"remap01","inputs":[1,2,3]},{"id":5,"op":"smoothstep","inputs":[1,3,2]},
+		{"id":6,"op":"step","inputs":[1,1]}],"outputs":{"roughness":4,"metallic":5,"emissive":6}})"),compiled,error));
+	assert(GraphJson(compiled)["version"].toInt()==6 && OutputJson(compiled)["roughness"].toDouble()==.25 &&
+		OutputJson(compiled)["metallic"].toDouble()==.84375 && OutputJson(compiled)["emissive"].toDouble()==1);
+	const auto rangeJson=Canonical(compiled);
+	assert(ReadGraph(Parse(rangeJson),roundtrip,error) && Canonical(roundtrip)==rangeJson);
+	auto badRange=[&](const char* source) {
+		assert(!ReadGraph(Parse(source),roundtrip,error));
+		assert(!error.isEmpty() && Canonical(roundtrip)==rangeJson);
+	};
+	badRange(R"({"version":6,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badRange(R"({"version":5,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"step","inputs":[1,1]}],"outputs":{"roughness":2}})");
+	badRange(R"({"version":6,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"remap01","inputs":[1,1,1]}],"outputs":{"roughness":2}})");
+	badRange(R"({"version":6,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"step","inputs":[1,1]}],"outputs":{"roughness":2}})");
+	assert(ReadGraph(Parse(R"({"version":6,"nodes":[{"id":1,"op":"uv_checker","cells":3},{"id":2,"op":"scalar","value":0.5},
+		{"id":3,"op":"step","inputs":[1,2]},{"id":4,"op":"one_minus","inputs":[3]},
+		{"id":5,"op":"combine_rgb","inputs":[3,4,3]}],"outputs":{"tint":5}})"),compiled,error));
+	assert(compiled.checker && compiled.checker->spatial && GraphJson(compiled)["version"].toInt()==6);
+	assert(OutputJson(compiled)["tint"].toObject()["low"].toArray()==QJsonArray({0.0,1.0,0.0}));
+	assert(OutputJson(compiled)["tint"].toObject()["high"].toArray()==QJsonArray({1.0,0.0,1.0}));
 }

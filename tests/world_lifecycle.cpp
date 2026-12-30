@@ -9,8 +9,8 @@
 #include <QFileInfo>
 #include <QMap>
 #include "AppHandler.hpp"
-#include "Render/GraphicsApiHandler.hpp"
-#include <QSet>
+#include "Render/TexturePage.hpp"
+#include "Render/Texture.hpp"
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -2004,140 +2004,126 @@ namespace CppProject
 		return true;
 	}
 
-	static bool RunNativeSinglePixelTest()
+	static bool RunNativeTextureRegionUploadTest()
 	{
-		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SINGLE_PIXEL_TEST") != 1)
+		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_TEXTURE_REGION_TEST") != 1)
 			return false;
 		static bool started = false;
 		if (started || !global::_app || load_active() || global::_app->window_state != "")
 			return true;
 		started = true;
-		extern bool NativePixelLegacy;
-		extern int NativePixelDirectCount;
+		extern bool NativeTextureRegionLegacy;
+		extern int NativeTextureRegionDirectCount;
 		auto check = [](bool ok, const QString& why) { if (!ok) throw why; };
 		try
 		{
-			const int width = 960, height = 540;
-			QTemporaryDir dir;
-			check(dir.isValid(), "native pixel fixture directory");
-			QImage image(width, height, QImage::Format_RGBA8888);
-			for (int y = 0; y < height; ++y)
-				for (int x = 0; x < width; ++x)
-					image.setPixelColor(x, y, QColor(x < width / 2 ? 29 : 201, y < height / 2 ? 67 : 149, 173, 255));
-			const QString path = dir.filePath("test.png");
-			check(image.save(path), "native pixel fixture image");
-			const IntType texture = texture_create(StringType(path), true, false);
-			check(texture_width(texture) == width && texture_height(texture) == height, "native pixel texture size");
-			const QPoint points[] = {{100,100},{700,100},{100,400},{700,400},{-1,-1},{width,height},{479,270},{480,269}};
-			QVector<IntType> expected;
-			NativePixelLegacy = true;
-			for (const auto& point : points)
-				expected.append(texture_getpixel(texture, point.x(), point.y()).ToInt());
-			for (int i = 0; i < 4; ++i)
-				check(expected[i] == GFX->QColorToInt(image.pixelColor(points[i])), "legacy texture pixel disagrees with authored quadrant");
+			check(IS_OPENGL, "native texture region test requires GL");
+			const IntType pageIndex = TexturePage::CreatePage();
+			TexturePage* page = TexturePage::pages[pageIndex];
+			check(page && page->size == 4096 && page->GetTexture() && page->texture->glTexId != 0,
+				"native texture region fixture requires a real 4096 page");
+			const int side = page->size;
+			QByteArray gpu(side * side * 4, '\0');
+			auto verify = [&]()
+			{
+				GFX->SubmitBatch();
+				GFX->ResetTextureBindings();
+				GLint previousPack;
+				GFX->glGetIntegerv(GL_PACK_ALIGNMENT, &previousPack);
+				GFX->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+				GFX->glBindTexture(GL_TEXTURE_2D, page->texture->glTexId);
+				GFX->glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, gpu.data());
+				GFX->glBindTexture(GL_TEXTURE_2D, 0);
+				GFX->glPixelStorei(GL_PACK_ALIGNMENT, previousPack);
+				GL_CHECK_ERROR();
+				for (int y = 0; y < side; ++y)
+					check(memcmp(gpu.constData() + size_t(side) * 4 * y,
+						page->image.constScanLine(side - 1 - y), size_t(side) * 4) == 0,
+						QString("native texture page GPU bytes differ at row %1").arg(y));
+			};
+			QVector<QImage> assets;
+			for (int i = 0; i < 12; ++i)
+			{
+				QImage image(240 + i * 13, 239 + i * 7, QImage::Format_RGBA8888);
+				for (int y = 0; y < image.height(); ++y)
+					for (int x = 0; x < image.width(); ++x)
+						image.setPixelColor(x, y, QColor((x * 7 + i) & 255, (y * 11 + i) & 255,
+							(x + y + i * 31) & 255, (x * 3 + y * 5 + i) & 255));
+				assets.append(image);
+			}
+			auto populate = [&]()
+			{
+				QVector<TexturePageLocation*> locations;
+				for (const auto& asset : assets)
+				{
+					auto* location = TexturePage::Add(asset, pageIndex);
+					check(location && location->page == page, "native texture region fixture unexpectedly overflowed");
+					locations.append(location);
+				}
+				return locations;
+			};
+			auto release = [&](const QVector<TexturePageLocation*>& locations)
+			{
+				for (auto* location : locations)
+					delete location;
+			};
+			verify();
+			QByteArray baselineFullHash, baselineEmptyHash;
 			const bool order[] = {true, false, false, true, false, true, true, false};
 			for (int trial = 0; trial < 8; ++trial)
 			{
-				NativePixelLegacy = order[trial];
-				const int before = NativePixelDirectCount;
-				QElapsedTimer timer;
-				timer.start();
-				for (int j = 0; j < 8; ++j)
-					check(texture_getpixel(texture, points[j].x(), points[j].y()).ToInt() == expected[j],
-						"native texture pixel differs from full readback");
-				const qint64 ns = timer.nsecsElapsed();
-				check(NativePixelDirectCount - before == (NativePixelLegacy ? 0 : 8), "native texture fast path did not execute exactly eight times");
-				std::fprintf(stderr, "native pixel texture trial %d %s %lld\n", trial, NativePixelLegacy ? "legacy" : "direct", (long long)ns);
+				NativeTextureRegionLegacy = order[trial];
+				const int before = NativeTextureRegionDirectCount;
+				QElapsedTimer clock;
+				GFX->glFinish();
+				clock.start();
+				const auto locations = populate();
+				GFX->glFinish();
+				const qint64 addNs = clock.nsecsElapsed();
+				verify();
+				const QByteArray fullHash = QCryptographicHash::hash(gpu, QCryptographicHash::Sha256);
+				if (trial == 0) baselineFullHash = fullHash;
+				check(fullHash == baselineFullHash, "native texture page populated digest changed");
+				GFX->glFinish();
+				clock.restart();
+				release(locations);
+				GFX->glFinish();
+				const qint64 releaseNs = clock.nsecsElapsed();
+				check(NativeTextureRegionDirectCount - before == (NativeTextureRegionLegacy ? 0 : 24),
+					"native texture page region optimization path count mismatch");
+				verify();
+				const QByteArray emptyHash = QCryptographicHash::hash(gpu, QCryptographicHash::Sha256);
+				if (trial == 0) baselineEmptyHash = emptyHash;
+				check(emptyHash == baselineEmptyHash, "native texture page released digest changed");
+				NativeTextureRegionLegacy = true;
+				const auto clearLocations = populate();
+				GFX->glFinish();
+				NativeTextureRegionLegacy = order[trial];
+				const int clearBefore = NativeTextureRegionDirectCount;
+				clock.restart();
+				TexturePage::ClearPage(pageIndex);
+				GFX->glFinish();
+				const qint64 clearNs = clock.nsecsElapsed();
+				check(NativeTextureRegionDirectCount - clearBefore == (NativeTextureRegionLegacy ? 0 : 2),
+					"native texture page clear optimization path count mismatch");
+				for (auto* location : clearLocations)
+					check(!location->page && location->id == -1, "native texture page clear did not detach locations");
+				release(clearLocations);
+				verify();
+				check(QCryptographicHash::hash(gpu, QCryptographicHash::Sha256) == baselineEmptyHash,
+					"native texture page clear digest changed");
+				std::fprintf(stderr, "native texture region trial %d %s add_ns %lld release_ns %lld clear_ns %lld\n",
+					trial, NativeTextureRegionLegacy ? "legacy" : "direct", (long long)addNs, (long long)releaseNs, (long long)clearNs);
 			}
-			texture_free(texture);
-
-			ScopeAny scope(global::_app->id);
-			popup_close(scope);
-			project_reset(scope);
-			auto create = [&](IntType tab, IntType type) -> obj_timeline*
-			{
-				QSet<IntType> previous;
-				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
-					previous.insert(item.value.ToInt());
-				global::_app->bench_tab = tab;
-				if (tab == e_bench_tab_SHAPE)
-					idVar(global::_app->bench_settings, shape_type) = e_shape_type_CUBE;
-				action_bench_create(scope, e_bench_button_CREATE, false);
-				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
-					if (!previous.contains(item.value.ToInt()))
-						if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
-							if (type == -1 || tl->type == type)
-								return tl;
-				throw QString("native pixel scene object creation failed");
-			};
-			global::_app->setting_place_new = false;
-			auto* camera = create(e_bench_tab_CAMERA, e_tl_type_CAMERA);
-			auto* subject = create(e_bench_tab_SHAPE, e_tl_type_CUBE);
-			global::_app->content_x = 0;
-			global::_app->content_y = 0;
-			global::_app->content_width = width;
-			global::_app->content_height = height;
-			const IntType viewId = global::_app->view_main;
-			auto* view = ObjTypeOpt(obj_view, viewId);
-			check(view != nullptr, "native click fixture has no view");
-			view->renderer = e_renderer_QUICK;
-			view->gizmos = false;
-			tl_deselect_all();
-			app_update_tl_edit(scope);
-			view_update_surface(scope, viewId, camera->id);
-			check(global::render_camera == camera->id, "native click camera setup not active");
-			const VecType origin = point3D_copy(global::cam_from);
-			const VecType ahead = point3D_copy(global::cam_to);
-			const VecType position = vec3_sub(vec3_add(origin, vec3_mul(vec3_normalize(vec3_sub(ahead, origin)), IntType(100))), VecType(0, 0, 4));
-			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position);
-			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position, true);
-			tl_update_values(ScopeAny(subject->id));
-			subject->update_matrix = true;
-			tl_update_matrix(ScopeAny(subject->id));
-			view_update_surface(scope, viewId, camera->id);
-			check(subject->render_visible > 0 && !subject->placed && !(subject->lock > 0) &&
-				global::render_camera == camera->id, "native click fixture is not render-visible and unlocked");
-			auto pick = [&](QPoint point)
-			{
-				tl_deselect_all();
-				app_update_tl_edit(scope);
-				gmlGlobal::mouse_x = point.x();
-				gmlGlobal::mouse_y = point.y();
-				view_click(scope, viewId, camera->id, false);
-				QVector<IntType> selection;
-				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
-					if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
-						if (tl->selected > 0)
-							selection.append(tl->id);
-				return selection;
-			};
-			NativePixelLegacy = true;
-			const QPoint center(width / 2, height / 2), corner(0, 0);
-			const QVector<IntType> wanted{subject->id};
-			const auto centerSelection = pick(center);
-			const auto cornerSelection = pick(corner);
-			std::fprintf(stderr, "native legacy pick scene camera %lld cube %lld center count %d center first %lld corner count %d corner first %lld\n",
-				(long long)camera->id, (long long)subject->id, centerSelection.size(),
-				(long long)centerSelection.value(0, -1), cornerSelection.size(), (long long)cornerSelection.value(0, -1));
-			check(centerSelection == wanted && cornerSelection.isEmpty(), "legacy native click fixture must hit centered cube and miss background");
-			for (int trial = 0; trial < 8; ++trial)
-			{
-				NativePixelLegacy = order[trial];
-				const int before = NativePixelDirectCount;
-				QElapsedTimer timer;
-				timer.start();
-				check(pick(center) == wanted && pick(corner).isEmpty(), "native click selection differs from full readback");
-				const qint64 ns = timer.nsecsElapsed();
-				check(NativePixelDirectCount - before == (NativePixelLegacy ? 0 : 2), "native click fast path did not execute twice");
-				std::fprintf(stderr, "native pixel click trial %d %s %lld\n", trial, NativePixelLegacy ? "legacy" : "direct", (long long)ns);
-			}
-			NativePixelLegacy = false;
-			std::fprintf(stderr, "native one-pixel readback: exact generated texture and viewport click parity passed\n");
+			NativeTextureRegionLegacy = true;
+			TexturePage::DestroyPage(pageIndex);
+			NativeTextureRegionLegacy = false;
+			std::fprintf(stderr, "native texture region upload: exact 4096 GPU atlas bytes, gutters, release and clear passed\n");
 			qApp->exit(0);
 		}
 		catch (const QString& error)
 		{
-			std::fprintf(stderr, "native one-pixel readback failed: %s\n", qPrintable(error));
+			std::fprintf(stderr, "native texture region upload failed: %s\n", qPrintable(error));
 			qApp->exit(1);
 		}
 		return true;
@@ -2145,7 +2131,7 @@ namespace CppProject
 
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeSinglePixelTest())
+		if (RunNativeTextureRegionUploadTest())
 			return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;

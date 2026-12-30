@@ -3,6 +3,8 @@
 #include "PoseLibraryRuntime.hpp"
 #include "NativeTimelineEdit.hpp"
 #include <QHash>
+#include <QScopedValueRollback>
+#include <array>
 #include <QUuid>
 
 namespace CppProject
@@ -102,7 +104,7 @@ namespace CppProject
 	}
 
 
-	PoseActionResult ApplyNativePose(obj_timeline* root, const QJsonObject& pose, RealType frame)
+	PoseActionResult ApplyNativePose(obj_timeline* root, const QJsonObject& pose, RealType frame, bool grouped)
 	{
 		if (global::frame_inline_target != null_)
 			return PoseError("Finish the active inline edit first.");
@@ -134,6 +136,100 @@ namespace CppProject
 			for (const QJsonValue& value : rotation.toArray())
 				if (!std::isfinite(value.toDouble()))
 					return PoseError("Nonfinite rotation in pose part: " + it.key());
+		}
+
+		if (grouped)
+		{
+			if (!PoseLibraryEditorIdle() || items.size() > int(MaxKeyframeBatch))
+				return PoseError("Pause playback and finish the current editor operation before grouped pose apply.");
+			struct Target
+			{
+				obj_timeline* timeline;
+				IntType index;
+				std::array<VarType, 3> before, after;
+				bool changed = false;
+			};
+			QVector<Target> targets;
+			std::array<bool, 3> channels{};
+			QJsonArray completed;
+			int changed = 0;
+			for (auto it = items.constBegin(); it != items.constEnd(); ++it)
+			{
+				auto* part = parts.value(it.key());
+				if (!part->animated || !part->value_type.IntValue(e_value_type_TRANSFORM_ROT))
+					return PoseError("Grouped pose requires existing animated rotation keys: " + it.key());
+				auto* key = FindKeyframe(part, frame);
+				if (!key)
+					return PoseError("Grouped pose requires an existing key at the destination frame: " + it.key());
+				const IntType index = ds_list_find_index(part->keyframe_list, key->id);
+				if (index < 0)
+					return PoseError("Pose key is not in the native timeline list: " + it.key());
+				Target target{part, index, {}, {}, false};
+				const auto rotations = it.value().toObject()["rotation"].toArray();
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					const IntType channel = e_value_ROT_X + axis;
+					const RealType value = rotations[axis].toDouble();
+					if (tl_value_clamp_constraint(ScopeAny(part->id), channel,
+						tl_value_clamp(channel, value)).ToReal() != value)
+						return PoseError("Pose rotation is outside native limits: " + it.key());
+					target.before[axis] = key->value.Value(channel);
+					target.after[axis] = target.before[axis];
+					if (target.before[axis].ToReal() != value)
+					{
+						target.after[axis] = value;
+						target.changed = true;
+						channels[axis] = true;
+					}
+				}
+				changed += target.changed;
+				targets.append(std::move(target));
+				completed.append(it.key());
+			}
+			if (changed)
+			{
+				ScopeAny app(global::_app->id);
+				QScopedValueRollback<BoolType> separate(global::history_separate, true);
+				const IntType historyId = history_set(app, ID_tl_value_set);
+				auto* history = static_cast<obj_history*>(Obj(historyId));
+				history->par_script = ID_tl_value_set;
+				history->tl_set_amount = 0;
+				history->kf_add_amount = 0;
+				history->kf_set_amount = changed;
+				ArrType vids;
+				for (int axis = 0; axis < 3; ++axis)
+					if (channels[axis])
+						vids.Append(e_value_ROT_X + axis);
+				history->value = vids;
+				history->par_set_amount = vids.Size();
+				history->par_set_n = vids.Size();
+				for (const auto& target : targets)
+				{
+					if (!target.changed)
+						continue;
+					history->kf_set_tl_save_id.Append(save_id_get(target.timeline->id));
+					history->kf_set_index.Append(target.index);
+					history->kf_set_created.Append(false);
+					ArrType previous, next;
+					for (int axis = 0; axis < 3; ++axis)
+						if (channels[axis])
+						{
+							previous.Append(target.before[axis]);
+							next.Append(target.after[axis]);
+						}
+					history->kf_set_old_value.Append(previous);
+					history->kf_set_new_value.Append(next);
+				}
+				global::history_data = historyId;
+				{
+					QScopedValueRollback<BoolType> redo(global::history_redo, true);
+					tl_value_set(app);
+				}
+				global::_app->project_changed = true;
+				view_changed();
+			}
+			return PoseSuccess(QJsonObject{{"save_id", root->save_id.ToStr().QStr()}, {"frame", frame},
+				{"completed", completed}, {"undo_grouped", true}, {"changed_parts", changed}});
 		}
 
 		QJsonArray completed;
@@ -288,7 +384,10 @@ namespace CppProject
 			RealType frame;
 			if (!ReadFrame(args, frame))
 				return PoseError("frame must be a nonnegative integer.");
-			return ApplyNativePose(FindPoseTarget(args["save_id"].toString()), poses[index].toObject()["pose"].toObject(), frame);
+			if (args.contains("grouped") && !args["grouped"].isBool())
+				return PoseError("grouped must be a boolean.");
+			return ApplyNativePose(FindPoseTarget(args["save_id"].toString()), poses[index].toObject()["pose"].toObject(),
+				frame, args["grouped"].toBool(false));
 		}
 		if (!PoseLibraryEditorIdle())
 			return PoseError("Finish the current editor operation first.");

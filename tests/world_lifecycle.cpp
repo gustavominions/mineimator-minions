@@ -589,6 +589,254 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+
+	static void CheckNativeKeyframeCut(ScopeAny appScope)
+	{
+		struct Key
+		{
+			IntType id, frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		auto* tc = ObjTypeOpt(obj_timeline, c);
+		if (!ta || !tb || !tc)
+			throw QString("native cut fixture timeline creation failed");
+		ta->animated = true;
+		tb->animated = true;
+		tc->animated = true;
+		auto capture = [](obj_keyframe* key) {
+			Key record{key->id, key->position.ToInt(), {}};
+			record.values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+			return record;
+		};
+		auto create = [&](IntType tl, const QVector<IntType>& frames, IntType offset) {
+			QVector<Key> result;
+			for (int n = 0; n < frames.size(); ++n)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[n]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key)
+					throw QString("native cut fixture key creation failed");
+				key->value[e_value_POS_X] = offset + n * 7;
+				key->value[e_value_ROT_Z] = offset + n * 3;
+				ChannelCurves::Set curves{};
+				curves[0] = ChannelCurves::Bezier{.25, double(n) / 4.0, .75, double(n) / 4.0};
+				key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+				result.append(capture(key));
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0,4,8,12}, 10);
+		const QVector<Key> originalB = create(b, {0,6,10}, 40);
+		const QVector<Key> originalC = create(c, {0,3,9}, 70);
+		const QVector<IntType> cutIds{originalA[1].id, originalA[2].id, originalB[1].id};
+		const QVector<Key> remainingA{originalA[0], originalA[3]}, remainingB{originalB[0], originalB[2]};
+		auto restoredA = originalA;
+		auto restoredB = originalB;
+		restoredA[1].id = restoredA[2].id = restoredB[1].id = null_;
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_values(ScopeAny(c));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		auto check = [&](obj_timeline* tl, const QVector<Key>& expected, const char* phase, const char* name) {
+			List* list = FindList(tl->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+				throw QString("%1: track %2 expected %3 keys got %4").arg(phase).arg(name)
+					.arg(expected.size()).arg(list ? list->vec.size() : -1);
+			QVector<IntType> found;
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& wanted = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != wanted.frame ||
+					(wanted.id != null_ && wanted.id != id) ||
+					(wanted.id == null_ && cutIds.contains(id)))
+					throw QString("%1: track %2 native cut identity or frame mismatch").arg(phase).arg(name);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != wanted.values[v])
+						throw QString("%1: track %2 native cut authored value %3 mismatch").arg(phase).arg(name).arg(qint64(v));
+				found.append(id);
+			}
+			return found;
+		};
+		auto verify = [&](bool cut, const char* phase) {
+			const QVector<IntType> idsA = check(ta, cut ? remainingA : restoredA, phase, "a");
+			const QVector<IntType> idsB = check(tb, cut ? remainingB : restoredB, phase, "b");
+			check(tc, originalC, phase, "c");
+			if (!cut)
+				return QVector<IntType>{idsA[1], idsA[2], idsB[1]};
+			return QVector<IntType>{};
+		};
+		auto deleted = [&](const QVector<IntType>& ids) {
+			for (IntType id : ids)
+				if (instance_exists(id))
+					throw QString("native cut redo left removed key object alive");
+		};
+		auto clipboard = [&]() {
+			QVector<VarType> values;
+			values.append(global::_app->copy_kf_amount);
+			for (IntType k = 0; k < global::_app->copy_kf_amount; ++k)
+			{
+				values.append(global::_app->copy_kf_tl_save_id.Value(k));
+				values.append(global::_app->copy_kf_pos.Value(k));
+				for (IntType v = 0; v < e_value_amount; ++v)
+					values.append(global::_app->copy_kf_value.Value(k).Value(v));
+			}
+			return values;
+		};
+		tl_deselect_all();
+		tl_keyframe_select(originalA[1].id);
+		tl_keyframe_select(originalA[2].id);
+		tl_keyframe_select(originalB[1].id);
+		app_update_tl_edit(appScope);
+		action_tl_keyframes_cut(appScope);
+		verify(true, "native initial cut");
+		deleted({originalA[1].id, originalA[2].id, originalB[1].id});
+		if (global::_app->copy_kf_amount != 3)
+			throw QString("native initial cut clipboard count mismatch");
+		action_toolbar_undo(appScope);
+		auto restored = verify(false, "native cut undo");
+		tl_deselect_all();
+		tl_keyframe_select(originalC[1].id);
+		app_update_tl_edit(appScope);
+		tl_keyframes_copy(appScope);
+		const auto otherClipboard = clipboard();
+		if (global::_app->copy_kf_amount != 1)
+			throw QString("native unrelated clipboard count mismatch");
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo unrelated selection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		restored = verify(false, "native cut repeated undo");
+		tl_deselect_all();
+		app_update_tl_edit(appScope);
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo after deselection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut second redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		verify(false, "native cut final undo");
+		std::fprintf(stderr, "native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeTimelineRemoveHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_FOLDER);
+		const IntType child = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		if (!ObjTypeOpt(obj_timeline, a) || !ObjTypeOpt(obj_timeline, child) ||
+			!ObjTypeOpt(obj_timeline, b) || !ObjTypeOpt(obj_timeline, c))
+			throw QString("native remove fixture creation failed");
+		tl_set_parent(ScopeAny(child), a);
+		const QVector<IntType> ids{a, child, b, c};
+		QVector<VarType> saves;
+		QVector<QVector<VarType>> values;
+		QVector<IntType> keyIds;
+		for (int i = 0; i < ids.size(); ++i)
+		{
+			auto* tl = ObjTypeOpt(obj_timeline, ids[i]);
+			tl->name = StringType(QString("remove fixture %1").arg(i));
+			tl->animated = true;
+			const IntType keyId = tl_keyframe_add(ScopeAny(ids[i]), 5);
+			auto* key = ObjTypeOpt(obj_keyframe, keyId);
+			if (!key)
+				throw QString("native remove fixture key creation failed");
+			key->value[e_value_POS_X] = 16 + i * 4;
+			key->value[e_value_ROT_Z] = 30 + i * 10;
+			ChannelCurves::Set curves{};
+			curves[0] = ChannelCurves::Bezier{.25, double(i) / 4.0, .75, double(i) / 4.0};
+			key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+			QVector<VarType> authored;
+			for (IntType v = 0; v < e_value_amount; ++v)
+				authored.append(tl_value_get_save_id(v, key->value.Value(v)));
+			saves.append(tl->save_id);
+			values.append(authored);
+			keyIds.append(keyId);
+		}
+		tl_update_list(appScope);
+		tl_update_length();
+		tl_update_matrix(appScope);
+		auto select = [&](const QVector<int>& rows) {
+			tl_deselect_all();
+			for (int i : rows)
+				tl_select(ScopeAny(save_id_find(saves[i])));
+			app_update_tl_edit(appScope);
+		};
+		auto verify = [&](const QVector<int>& removed, const char* phase) {
+			for (int i = 0; i < saves.size(); ++i)
+			{
+				const IntType id = save_id_find(saves[i]);
+				if (removed.contains(i))
+				{
+					if (id != null_)
+						throw QString("native timeline remove %1: expected target %2 removed").arg(phase).arg(i);
+					continue;
+				}
+				auto* tl = ObjTypeOpt(obj_timeline, id);
+				if (!tl || (i == 3 && id != ids[i]) ||
+					tl->name.ToStr().QStr() != QString("remove fixture %1").arg(i) ||
+					(i == 1 && tl->parent != save_id_find(saves[0])))
+					throw QString("native timeline remove %1: surviving target %2 or parent changed").arg(phase).arg(i);
+				List* list = FindList(tl->keyframe_list);
+				if (!list || list->vec.size() != 1)
+					throw QString("native timeline remove %1: key count changed").arg(phase);
+				const IntType kid = list->vec[0].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, kid);
+				if (!key || key->position.ToReal() != 5 || (i == 3 && kid != keyIds[i]))
+					throw QString("native timeline remove %1: key identity or frame changed").arg(phase);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != values[i][v])
+						throw QString("native timeline remove %1: authored value changed").arg(phase);
+			}
+		};
+		global::list_item_value = null_;
+		select({0, 2});
+		action_tl_remove(appScope);
+		verify({0,1,2}, "initial group");
+		action_toolbar_undo(appScope);
+		verify({}, "group undo");
+		std::fprintf(stderr, "native timeline remove initial group and exact subtree undo verified\n");
+		std::fflush(stderr);
+		select({3});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after unrelated selection");
+		action_toolbar_undo(appScope);
+		verify({}, "group second undo");
+		select({});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after deselection");
+		action_toolbar_undo(appScope);
+		verify({}, "group final undo");
+		select({3});
+		global::list_item_value = save_id_find(saves[0]);
+		action_tl_remove(appScope);
+		global::list_item_value = null_;
+		verify({0,1}, "initial unselected context target");
+		action_toolbar_undo(appScope);
+		verify({}, "context undo");
+		select({0,3});
+		action_toolbar_redo(appScope);
+		verify({0,1}, "context redo changed selection");
+		action_toolbar_undo(appScope);
+		verify({}, "context final undo");
+		std::fprintf(stderr, "native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -620,6 +868,10 @@ namespace CppProject
 			popup_close(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
+			project_reset(scope);
+			CheckNativeKeyframeCut(scope);
+			project_reset(scope);
+			CheckNativeTimelineRemoveHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

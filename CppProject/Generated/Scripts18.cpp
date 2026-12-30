@@ -686,6 +686,9 @@ namespace CppProject
 				
 				tl_keyframes_copy(self);
 			}
+			else
+				withOne (Object, global::history_data, self->id)
+					history_restore_tl_select(self);
 			tl_keyframes_remove();
 		}
 		

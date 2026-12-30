@@ -12,6 +12,13 @@
 #include <QPointer>
 #include <QTimer>
 #include <QVector>
+#include <QLockFile>
+#include <QElapsedTimer>
+#include <QStringList>
+#include <memory>
+
+class QDialog;
+class QWidget;
 
 namespace CppProject
 {
@@ -28,6 +35,8 @@ namespace CppProject
 		bool IsRunning() const { return server != nullptr && server->isListening(); }
 		quint16 Port() const { return listenPort; }
 		void PumpRenderQueue();
+		void InitializeRenderQueuePersistence();
+		void ShowRenderQueue(QWidget* parent);
 
 		// Standalone stdio <-> HTTP JSON-RPC bridge for CLI MCP clients (--mcp-stdio)
 		static int RunStdioBridge(quint16 port = DefaultPort);
@@ -57,6 +66,7 @@ namespace CppProject
 		QJsonObject ToolDuplicateTimeline(const QJsonObject& args);
 		QJsonObject ToolSelectTimelines(const QJsonObject& args);
 		QJsonObject ToolRenameTimeline(const QJsonObject& args);
+		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
@@ -65,10 +75,12 @@ namespace CppProject
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);
 		QJsonObject ToolApplyAnimationClip(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframes(const QJsonObject& args);
+		QJsonObject ToolAnimationLayers(const QString& name, const QJsonObject& args);
 		QJsonObject ToolSetPlayback(const QJsonObject& args);
 		QJsonObject ToolAddCameraEffect(const QJsonObject& args);
 		QJsonObject ToolListCameraEffects(const QJsonObject& args);
@@ -102,6 +114,7 @@ namespace CppProject
 		struct RenderQueueEntry
 		{
 			QString id, projectPath, outputPath, temporaryPath, error;
+			QStringList retainedTemporaryPaths;
 			QByteArray projectDigest;
 			QJsonObject options;
 			enum class Phase { Pending, Running, Succeeded, Failed, Cancelled };
@@ -114,6 +127,12 @@ namespace CppProject
 		int renderQueueActive = -1;
 		bool renderQueueRunning = false;
 		QString renderQueuePauseReason;
+		QString renderQueueManifestPath, renderQueuePersistenceError;
+		bool renderQueuePersistenceBlocked = false;
+		std::unique_ptr<QLockFile> renderQueueManifestLock;
+		QElapsedTimer renderQueueCheckpoint;
+		bool PersistRenderQueue();
+		QPointer<QDialog> renderQueueDialog;
 		QJsonObject ToolListEnums();
 
 		QTcpServer* server = nullptr;

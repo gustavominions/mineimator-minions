@@ -39,6 +39,12 @@ namespace CppProject
 		view_changed();
 	}
 	
+	BoolType project_grade_color_active(IntType color)
+	{
+		const IntType red = color & 255;
+		return red != ((color >> 8) & 255) || red != ((color >> 16) & 255);
+	}
+	
 	VarType render_fx(VarType finalsurf, BoolType scenefx, BoolType postfx, BoolType hdr)
 	{
 		BoolType earlyfx = (hdr || global::renderer_current == e_renderer_QUICK);
@@ -62,7 +68,7 @@ namespace CppProject
 		if (global::render_camera_distort > 0 && postfx && !hdr)
 			finalsurf = render_fx_distort(finalsurf);
 		render_fx_update();
-		if (global::render_camera_cc > 0 && postfx && !hdr)
+		if ((global::render_camera_cc > 0 || ((global::_app->project_grade_warmth != 0.0 || global::_app->project_grade_lift != 0.0 || global::_app->project_grade_gamma != 1.0 || global::_app->project_grade_gain != 1.0 || project_grade_color_active(global::_app->project_grade_lift_color) || project_grade_color_active(global::_app->project_grade_gamma_color) || project_grade_color_active(global::_app->project_grade_gain_color) || global::_app->project_grade_contrast != 1.0) && global::renderer_current != e_renderer_QUICK && global::render_pass == e_render_pass_COMBINED)) && postfx && !hdr)
 			finalsurf = render_fx_cc(finalsurf);
 		render_fx_update();
 		if (global::render_camera_grain > 0 && postfx && !hdr)

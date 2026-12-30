@@ -221,12 +221,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 
-      - name: verify native audio left resize baseline
+      - name: verify native audio left resize history
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-audio-resize-baseline"
+          $root = "$env:RUNNER_TEMP\native-audio-resize-history"
           if (Test-Path -LiteralPath $root) { throw "isolated audio resize test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
@@ -252,12 +252,12 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native audio resize baseline timed out"
+              throw "native audio resize history timed out"
             }
-            if ($proc.ExitCode -ne 1) { throw "expected native audio resize baseline failure, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 0) { throw "native audio resize history failed, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native audio preview phase failed: resize undo with unrelated timeline selected: native audio resize lost keys (expected 5)')) { throw "wrong native audio resize baseline failure" }
-            Write-Host "native baseline audio left resize history failure reproduced"
+            if (!$log.Contains('native audio left resize undo redo, collision, trim-only and unrelated selection verified') -or !$log.Contains('native preview audio seek, skipped markers, exclusive end and reverse scrub passed')) { throw "missing native audio resize history evidence" }
+            Write-Host "native audio left resize history passed"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE -ErrorAction SilentlyContinue

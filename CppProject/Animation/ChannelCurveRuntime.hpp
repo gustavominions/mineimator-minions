@@ -35,6 +35,30 @@ namespace CppProject
 			VecType(override->outX, override->outY), VecType(1.0, 1.0), t);
 	}
 
+	inline bool CommitChannelCurveValue(obj_timeline* tl, obj_keyframe* key, const StringType& encoded)
+	{
+		if (!tl || !key || !tl->animated || global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::tl_edit != tl->id || global::tl_edit_amount != IntType(1) || !tl->selected ||
+			key->timeline != tl->id || key->position != global::_app->timeline_marker ||
+			tl->keyframe_select_amount > IntType(1) ||
+			(tl->keyframe_select_amount == IntType(1) && tl->keyframe_select != key->id))
+			return false;
+		if (key->value.Value(e_value_CHANNEL_CURVES) == encoded)
+			return true;
+		tl->keyframe_current = key->id;
+		ScopeAny app(global::_app->id);
+		tl_value_set_start(app, null_, false);
+		tl_value_set(app, e_value_CHANNEL_CURVES, encoded, false);
+		const VarType record = global::_app->timeline_record_keyframes;
+		global::_app->timeline_record_keyframes = false;
+		tl_value_set_done();
+		global::_app->timeline_record_keyframes = record;
+		tl_update_values(ScopeAny(tl->id));
+		tl_update_matrix(ScopeAny(tl->id));
+		tl_update_length();
+		return key->value.Value(e_value_CHANNEL_CURVES) == encoded;
+	}
+
 	inline bool HasChannelCurves()
 	{
 		withAll (obj_keyframe, noone)

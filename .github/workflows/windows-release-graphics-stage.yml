@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/keyframe-bulk-integration'
     env:
-      MODE: ${{ inputs.mode || 'regenerate' }}
+      MODE: ${{ inputs.mode || 'release' }}
     steps:
       - uses: actions/checkout@v4
 

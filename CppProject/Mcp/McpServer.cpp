@@ -21,6 +21,9 @@
 #include "Render/RenderScopes.hpp"
 #include "Render/SelectiveColorGrade.hpp"
 #include "Animation/AnimationClipTransition.hpp"
+#include "Animation/MotionQuality.hpp"
+#include <QPainter>
+#include <QDateTime>
 #include "Render/GradePresetFile.hpp"
 #include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
@@ -2014,6 +2017,39 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_ids"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 32}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Timeline save_ids to sample in world space (including parented objects and rig bones)"}};
+			p["frames"] = QJsonObject{{"type", "array"}, {"minItems", 2}, {"maxItems", 128}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Explicit sorted frames to sample (alternative to start_frame/end_frame/step)"}};
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["step"] = QJsonObject{{"type", "number"}, {"minimum", 0.25}, {"default", 1}};
+			p["speed_spike_threshold"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"default", 200}};
+			p["jerk_spike_threshold"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"default", 5000}};
+			p["check_foot_slide"] = QJsonObject{{"type", "boolean"}, {"default", false}};
+			p["ground_z"] = QJsonObject{{"type", "number"}, {"default", 0}};
+			p["contact_tolerance"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"default", 0.5}};
+			p["foot_slide_threshold"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"default", 0.25}};
+			tools.append(MakeToolDef("sample_timeline_motion", "Read-only multiframe world-space evaluator returning trajectories, speed/acceleration/jerk metrics, discontinuity spikes, and foot-sliding diagnostics without changing marker or project state.", p, {"save_ids"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Optional default camera save_id");
+			p["frames"] = QJsonObject{{"type", "array"}, {"minItems", 2}, {"maxItems", 16}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Timeline frames to render into the contact sheet grid"}};
+			p["columns"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 8}, {"default", 4}};
+			p["tile_width"] = QJsonObject{{"type", "integer"}, {"minimum", 64}, {"maximum", 640}, {"default", 240}};
+			p["tile_height"] = QJsonObject{{"type", "integer"}, {"minimum", 64}, {"maximum", 360}, {"default", 135}};
+			p["renderer"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"quick", "standard", "realistic"}}, {"default", "standard"}};
+			p["samples"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 64}, {"default", 2}};
+			p["save_path"] = MakeProp("string", "Optional absolute PNG path to save the stitched contact sheet");
+			tools.append(MakeToolDef("render_contact_sheet", "Render multiple frames into a stitched PNG contact sheet grid with per-tile SHA-256, mean luma, and frame-to-frame motion delta.", p, {"frames"}));
+		}
+		{
+			QJsonObject p;
+			p["action"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"save", "list", "restore", "delete"}}};
+			p["name"] = MakeProp("string", "Checkpoint name (1-64 chars, letters/digits/underscore/hyphen) for save, restore, or delete");
+			tools.append(MakeToolDef("project_checkpoint", "Save, list, restore, or delete verified named project checkpoints under <project_folder>/.checkpoints without overwriting the active project on save.", p, {"action"}));
+		}
+		{
+			QJsonObject p;
 			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
 			p["name"] = MakeProp("string", "Optional project name for new or save_as");
@@ -2611,7 +2647,7 @@ namespace CppProject
 			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
 				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" && name != "get_asset_diagnostics" && name != "get_audio_waveform" &&
 				name != "list_material_presets" && name != "list_grade_presets" && name != "get_lens_presets" && name != "render_preflight" &&
-				name != "introspect_capabilities" && name != "get_scene_snapshot" &&
+				name != "introspect_capabilities" && name != "get_scene_snapshot" && name != "sample_timeline_motion" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
 			{
@@ -2722,6 +2758,9 @@ namespace CppProject
 		if (name == "configure_hdri_environment") return ToolConfigureHdriEnvironment(args);
 		if (name == "retarget_pose") return ToolRetargetPose(args);
 		if (name == "smooth_keyframes") return ToolSmoothKeyframes(args);
+		if (name == "sample_timeline_motion") return ToolSampleTimelineMotion(args);
+		if (name == "render_contact_sheet") return ToolRenderContactSheet(args);
+		if (name == "project_checkpoint") return ToolProjectCheckpoint(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -11951,6 +11990,329 @@ namespace CppProject
 			}
 		}
 		return MakeJsonResult(QJsonObject{{"save_id", args["save_id"].toString()}, {"transition", transition}, {"updated", frames.size()}, {"frames", frames}});
+	}
+
+	QJsonObject McpServer::ToolSampleTimelineMotion(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image" ||
+			global::_app->timeline_playing)
+			return MakeTextResult("Pause playback and finish active exports before sampling motion.", true);
+		const QJsonArray idArr = args["save_ids"].toArray();
+		if (idArr.isEmpty() || idArr.size() > 32)
+			return MakeTextResult("save_ids must contain 1 to 32 timeline IDs.", true);
+		QVector<obj_timeline*> timelines;
+		QVector<QString> saveIds;
+		for (const auto& v : idArr)
+		{
+			const QString sid = v.toString().trimmed();
+			obj_timeline* tl = FindTimelineBySaveId(sid);
+			if (!tl) return MakeTextResult("Timeline not found: " + sid, true);
+			timelines.push_back(tl);
+			saveIds.push_back(sid);
+		}
+		QVector<double> frames;
+		if (args.contains("frames") && args["frames"].isArray())
+		{
+			for (const auto& fv : args["frames"].toArray())
+			{
+				const double f = fv.toDouble(-1.0);
+				if (!fv.isDouble() || !std::isfinite(f) || f < 0.0)
+					return MakeTextResult("All frames must be nonnegative numbers.", true);
+				frames.push_back(f);
+			}
+		}
+		else if (args.contains("start_frame") && args.contains("end_frame"))
+		{
+			const double sf = args["start_frame"].toDouble(-1.0);
+			const double ef = args["end_frame"].toDouble(-1.0);
+			const double step = std::max(0.25, args["step"].toDouble(1.0));
+			if (!std::isfinite(sf) || !std::isfinite(ef) || sf < 0.0 || ef <= sf)
+				return MakeTextResult("Provide valid start_frame < end_frame.", true);
+			for (double f = sf; f <= ef + 1e-6 && frames.size() < 128; f += step)
+				frames.push_back(f);
+		}
+		if (frames.size() < 2 || frames.size() > 128)
+			return MakeTextResult("Provide 2 to 128 frames to sample.", true);
+		for (int i = 1; i < frames.size(); ++i)
+			if (frames[i] <= frames[i - 1])
+				return MakeTextResult("Frames must be strictly increasing.", true);
+
+		auto* app = global::_app;
+		const VarType prevMarker = app->timeline_marker;
+		const VarType prevMarkerPrev = app->timeline_marker_previous;
+		const VarType prevChanged = app->project_changed;
+		VarType savedEnv = null_;
+		auto restore = qScopeGuard([&]() {
+			app->timeline_marker = prevMarker;
+			app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+			app->timeline_marker_previous = prevMarkerPrev;
+			app->project_changed = prevChanged;
+		});
+
+		QVector<std::vector<Animation::MotionSample>> allSamples(timelines.size());
+		for (int fi = 0; fi < frames.size(); ++fi)
+		{
+			app->timeline_marker = frames[fi];
+			VarType env = app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+			if (fi == 0) savedEnv = env;
+			for (int ti = 0; ti < timelines.size(); ++ti)
+			{
+				obj_timeline* tl = timelines[ti];
+				Animation::MotionSample s;
+				s.frame = frames[fi];
+				s.worldPos = { tl->world_pos.Value(X_).ToReal(), tl->world_pos.Value(Y_).ToReal(), tl->world_pos.Value(Z_).ToReal() };
+				s.rot = { tl->value.Value(e_value_ROT_X).ToReal(), tl->value.Value(e_value_ROT_Y).ToReal(), tl->value.Value(e_value_ROT_Z).ToReal() };
+				allSamples[ti].push_back(s);
+			}
+		}
+
+		Animation::MotionQualityConfig cfg;
+		cfg.fps = std::max(1.0, app->project_tempo.ToReal());
+		cfg.speedSpikeThreshold = std::max(0.0, args["speed_spike_threshold"].toDouble(200.0));
+		cfg.jerkSpikeThreshold = std::max(0.0, args["jerk_spike_threshold"].toDouble(5000.0));
+		cfg.checkFootSlide = args["check_foot_slide"].toBool(false);
+		cfg.groundZ = args["ground_z"].toDouble(0.0);
+		cfg.contactTolerance = std::max(0.0, args["contact_tolerance"].toDouble(0.5));
+		cfg.footSlideThreshold = std::max(0.0, args["foot_slide_threshold"].toDouble(0.25));
+
+		auto anomalyArr = [](const std::vector<Animation::MotionAnomaly>& list) {
+			QJsonArray arr;
+			for (const auto& a : list)
+				arr.append(QJsonObject{{"frame", a.frame}, {"value", a.value}, {"threshold", a.threshold}});
+			return arr;
+		};
+
+		QJsonArray timelineReports;
+		for (int ti = 0; ti < timelines.size(); ++ti)
+		{
+			const auto rep = Animation::AnalyzeMotion(allSamples[ti], cfg);
+			QJsonArray sampleArr;
+			for (const auto& s : allSamples[ti])
+				sampleArr.append(QJsonObject{
+					{"frame", s.frame},
+					{"world_pos", QJsonArray{s.worldPos[0], s.worldPos[1], s.worldPos[2]}},
+					{"rot", QJsonArray{s.rot[0], s.rot[1], s.rot[2]}}
+				});
+			timelineReports.append(QJsonObject{
+				{"save_id", saveIds[ti]},
+				{"arc_length", rep.arcLength},
+				{"max_speed", rep.maxSpeed},
+				{"max_acceleration", rep.maxAcceleration},
+				{"max_jerk", rep.maxJerk},
+				{"speed_spikes", anomalyArr(rep.speedSpikes)},
+				{"jerk_spikes", anomalyArr(rep.jerkSpikes)},
+				{"foot_slides", anomalyArr(rep.footSlides)},
+				{"samples", sampleArr}
+			});
+		}
+		return MakeJsonResult(QJsonObject{
+			{"fps", cfg.fps},
+			{"frame_count", frames.size()},
+			{"timelines", timelineReports}
+		});
+	}
+
+	QJsonObject McpServer::ToolRenderContactSheet(const QJsonObject& args)
+	{
+		const QJsonArray frameArr = args["frames"].toArray();
+		if (frameArr.size() < 2 || frameArr.size() > 16)
+			return MakeTextResult("frames must contain 2 to 16 frame numbers.", true);
+		const int cols = std::clamp(args["columns"].toInt(4), 1, 8);
+		const int tileW = std::clamp(args["tile_width"].toInt(240), 64, 640);
+		const int tileH = std::clamp(args["tile_height"].toInt(135), 64, 360);
+		const QString renderer = args["renderer"].toString("standard").toLower();
+		const int samples = std::clamp(args["samples"].toInt(2), 1, 64);
+		const int rows = (frameArr.size() + cols - 1) / cols;
+
+		QImage sheet(cols * tileW, rows * tileH, QImage::Format_RGBA8888);
+		sheet.fill(QColor(18, 18, 22, 255));
+		QPainter painter(&sheet);
+
+		QJsonArray tilesMeta;
+		QImage prevTile;
+		for (int i = 0; i < frameArr.size(); ++i)
+		{
+			const double frame = frameArr[i].toDouble(-1.0);
+			if (!frameArr[i].isDouble() || !std::isfinite(frame) || frame < 0.0)
+				return MakeTextResult("All frames must be nonnegative numbers.", true);
+			QJsonObject rArgs{{"frame", frame}, {"width", tileW}, {"height", tileH}, {"renderer", renderer}, {"samples", samples}, {"fast_png", true}};
+			if (args.contains("camera_save_id") && !args["camera_save_id"].toString().isEmpty())
+				rArgs["camera_save_id"] = args["camera_save_id"].toString();
+			QJsonObject rRes = ToolRenderCameraFrame(rArgs);
+			if (rRes["isError"].toBool())
+				return rRes;
+			const QJsonArray content = rRes["content"].toArray();
+			const QByteArray pngData = QByteArray::fromBase64(content[1].toObject()["data"].toString().toLatin1());
+			QImage tile;
+			if (!tile.loadFromData(pngData, "PNG"))
+				return MakeTextResult("Failed to decode contact sheet tile PNG.", true);
+			tile = tile.convertToFormat(QImage::Format_RGBA8888);
+
+			const QString digest = QString::fromLatin1(QCryptographicHash::hash(pngData, QCryptographicHash::Sha256).toHex());
+			double lumaSum = 0.0;
+			double diffSum = 0.0;
+			const int pxCount = tile.width() * tile.height();
+			for (int y = 0; y < tile.height(); ++y)
+			{
+				const uchar* row = tile.constScanLine(y);
+				const uchar* prow = prevTile.isNull() ? nullptr : prevTile.constScanLine(y);
+				for (int x = 0; x < tile.width(); ++x, row += 4)
+				{
+					lumaSum += (0.2126 * row[0] + 0.7152 * row[1] + 0.0722 * row[2]) / 255.0;
+					if (prow)
+					{
+						diffSum += (std::abs(int(row[0]) - int(prow[0])) + std::abs(int(row[1]) - int(prow[1])) + std::abs(int(row[2]) - int(prow[2]))) / (3.0 * 255.0);
+						prow += 4;
+					}
+				}
+			}
+			const int col = i % cols, rowIdx = i / cols;
+			const int ox = col * tileW, oy = rowIdx * tileH;
+			painter.drawImage(ox, oy, tile);
+			painter.fillRect(ox, oy, 76, 18, QColor(0, 0, 0, 170));
+			painter.setPen(Qt::white);
+			painter.drawText(ox + 5, oy + 13, QString("f%1").arg(frame, 0, 'f', frame == std::floor(frame) ? 0 : 1));
+
+			QJsonObject tm{
+				{"index", i}, {"frame", frame},
+				{"rect", QJsonArray{ox, oy, tileW, tileH}},
+				{"sha256", digest},
+				{"mean_luma", pxCount > 0 ? lumaSum / pxCount : 0.0}
+			};
+			if (!prevTile.isNull() && pxCount > 0)
+				tm["delta_from_prev_tile"] = diffSum / pxCount;
+			tilesMeta.append(tm);
+			prevTile = tile;
+		}
+		painter.end();
+
+		QByteArray outPng;
+		QBuffer buf(&outPng);
+		if (!buf.open(QIODevice::WriteOnly) || !sheet.save(&buf, "png", 95))
+			return MakeTextResult("Failed to encode contact sheet PNG.", true);
+		const QString savePath = args["save_path"].toString().trimmed();
+		if (!savePath.isEmpty())
+		{
+			if (!QDir().mkpath(QFileInfo(savePath).absolutePath()))
+				return MakeTextResult("Failed to create contact sheet output directory.", true);
+			QSaveFile f(savePath);
+			if (!f.open(QIODevice::WriteOnly) || f.write(outPng) != outPng.size() || !f.commit())
+				return MakeTextResult("Failed to save contact sheet PNG: " + savePath, true);
+		}
+		QJsonObject meta{
+			{"width", sheet.width()}, {"height", sheet.height()},
+			{"columns", cols}, {"rows", rows},
+			{"tile_width", tileW}, {"tile_height", tileH},
+			{"tiles", tilesMeta}, {"bytes", outPng.size()}
+		};
+		if (!savePath.isEmpty()) meta["saved_path"] = savePath;
+		QJsonArray outContent;
+		outContent.append(QJsonObject{{"type", "text"}, {"text", QString::fromUtf8(QJsonDocument(meta).toJson(QJsonDocument::Compact))}});
+		outContent.append(QJsonObject{{"type", "image"}, {"mimeType", "image/png"}, {"data", QString::fromLatin1(outPng.toBase64())}});
+		return QJsonObject{{"content", outContent}, {"isError", false}};
+	}
+
+	QJsonObject McpServer::ToolProjectCheckpoint(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString().trimmed().toLower();
+		const QString projFolder = global::_app->project_folder.QStr();
+		if (projFolder.isEmpty() || !QDir(projFolder).exists())
+			return MakeTextResult("Open or create a saved project before using project_checkpoint.", true);
+		const QDir cpDir(QDir(projFolder).filePath(".checkpoints"));
+		auto validName = [](const QString& n) {
+			if (n.isEmpty() || n.size() > 64) return false;
+			for (QChar ch : n)
+				if (!ch.isLetterOrNumber() && ch != '_' && ch != '-') return false;
+			return true;
+		};
+		if (action == "list")
+		{
+			QJsonArray items;
+			if (cpDir.exists())
+			{
+				for (const QFileInfo& fi : cpDir.entryInfoList(QStringList{"*.miproject"}, QDir::Files, QDir::Name))
+				{
+					QJsonObject entry{{"name", fi.completeBaseName()}, {"path", fi.absoluteFilePath()}, {"bytes", fi.size()}};
+					QFile mf(cpDir.filePath(fi.completeBaseName() + ".meta.json"));
+					if (mf.open(QIODevice::ReadOnly))
+					{
+						const QJsonObject m = QJsonDocument::fromJson(mf.readAll()).object();
+						for (auto it = m.constBegin(); it != m.constEnd(); ++it)
+							entry[it.key()] = it.value();
+					}
+					items.append(entry);
+				}
+			}
+			return MakeJsonResult(QJsonObject{{"checkpoints", items}});
+		}
+		const QString name = args["name"].toString().trimmed();
+		if (!validName(name))
+			return MakeTextResult("Checkpoint name must be 1-64 alphanumeric, underscore, or hyphen characters.", true);
+		const QString cpPath = cpDir.filePath(name + ".miproject");
+		const QString metaPath = cpDir.filePath(name + ".meta.json");
+
+		if (action == "save")
+		{
+			if (!QDir().mkpath(cpDir.absolutePath()))
+				return MakeTextResult("Could not create .checkpoints directory.", true);
+			const auto prevChanged = global::_app->project_changed;
+			const auto prevRecent = global::_app->recent_add_wait;
+			const BoolType saved = project_save(ScopeAny(global::_app->id), StringType(cpPath));
+			global::_app->project_changed = prevChanged;
+			global::_app->recent_add_wait = prevRecent;
+			if (!saved)
+				return MakeTextResult("Failed to save checkpoint: " + name, true);
+			QFile f(cpPath);
+			if (!f.open(QIODevice::ReadOnly))
+				return MakeTextResult("Could not read back saved checkpoint.", true);
+			const QByteArray bytes = f.readAll();
+			const QString sha = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+			int tlCount = 0;
+			if (List* tls = FindList(global::_app->project_timeline_list))
+				tlCount = int(tls->vec.size());
+			QJsonObject meta{
+				{"name", name}, {"path", cpPath}, {"bytes", bytes.size()},
+				{"sha256", sha}, {"timeline_count", tlCount},
+				{"timeline_marker", global::_app->timeline_marker.ToReal()},
+				{"created_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}
+			};
+			QSaveFile mf(metaPath);
+			if (mf.open(QIODevice::WriteOnly))
+			{
+				mf.write(QJsonDocument(meta).toJson(QJsonDocument::Compact));
+				mf.commit();
+			}
+			return MakeJsonResult(meta);
+		}
+		if (action == "restore")
+		{
+			if (!QFileInfo::exists(cpPath))
+				return MakeTextResult("Checkpoint not found: " + name, true);
+			QFile f(cpPath);
+			if (!f.open(QIODevice::ReadOnly))
+				return MakeTextResult("Could not open checkpoint: " + name, true);
+			const QString actualSha = QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex());
+			QFile mf(metaPath);
+			if (mf.open(QIODevice::ReadOnly))
+			{
+				const QString expectedSha = QJsonDocument::fromJson(mf.readAll()).object()["sha256"].toString();
+				if (!expectedSha.isEmpty() && expectedSha != actualSha)
+					return MakeTextResult("Checkpoint integrity mismatch (SHA-256 verification failed).", true);
+			}
+			const BoolType ok = project_load(ScopeAny(global::_app->id), StringType(cpPath));
+			if (!ok)
+				return MakeTextResult("Failed to load checkpoint: " + name, true);
+			return MakeJsonResult(QJsonObject{{"restored", true}, {"name", name}, {"sha256", actualSha}});
+		}
+		if (action == "delete")
+		{
+			if (!QFileInfo::exists(cpPath))
+				return MakeTextResult("Checkpoint not found: " + name, true);
+			QFile::remove(cpPath);
+			QFile::remove(metaPath);
+			return MakeJsonResult(QJsonObject{{"deleted", true}, {"name", name}});
+		}
+		return MakeTextResult("Unknown project_checkpoint action: " + action, true);
 	}
 
 	QJsonObject McpServer::ToolListEnums()

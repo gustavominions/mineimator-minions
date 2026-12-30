@@ -151,6 +151,9 @@ namespace CppProject
 		QJsonObject ToolConfigureHdriEnvironment(const QJsonObject& args);
 		QJsonObject ToolRetargetPose(const QJsonObject& args);
 		QJsonObject ToolSmoothKeyframes(const QJsonObject& args);
+		QJsonObject ToolSampleTimelineMotion(const QJsonObject& args);
+		QJsonObject ToolRenderContactSheet(const QJsonObject& args);
+		QJsonObject ToolProjectCheckpoint(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);

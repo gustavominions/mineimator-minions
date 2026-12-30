@@ -1502,6 +1502,20 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Point, spot or area light save_id")},
+				{"frame", MakeProp("integer", "Existing light keyframe")},
+				{"strength", MakeProp("number", "Native nonnegative light strength, 1 is default")},
+				{"volume_strength", MakeProp("number", "Native nonnegative volumetric strength")},
+				{"specular_strength", MakeProp("number", "Native nonnegative specular strength")},
+				{"color", MakeProp("string", "RGB color #RRGGBB")},
+				{"kelvin", MakeProp("number", "Approximate native artistic Kelvin conversion, 1000 to 20000, instead of color")}}},
+				{"required", QJsonArray{"save_id", "frame"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_output_keys", "Author native light strength, volume, specular and RGB or Kelvin color across existing light keyframes in one undo action. Other key channels, selection and marker are unchanged.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Nonnegative frame position");
@@ -2343,6 +2357,7 @@ namespace CppProject
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
+		if (name == "set_light_output_keys") return ToolSetLightOutputKeys(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
@@ -3750,6 +3765,145 @@ namespace CppProject
 		if (!unknown.isEmpty())
 			out["unknown"] = unknown;
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetLightOutputKeys(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Finish the active editor operation first.", true);
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing light keyframes.", true);
+		const IntType channels[]{e_value_LIGHT_STRENGTH, e_value_LIGHT_VOLUME_STRENGTH, e_value_LIGHT_SPECULAR_STRENGTH, e_value_LIGHT_COLOR};
+		const char* fields[]{"strength", "volume_strength", "specular_strength", "color"};
+		struct Target
+		{
+			obj_timeline* light;
+			obj_keyframe* key;
+			IntType index;
+			std::array<VarType, 4> before, after;
+			bool changed = false;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		std::array<bool, 4> changedChannels{};
+		int changed = 0;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			RealType frame;
+			if (!value.isObject() || item.size() < 3 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 ||
+				!ReadFrame(item, frame, true) || (item.contains("color") && item.contains("kelvin")))
+				return MakeTextResult("Each target requires save_id, frame and at least one output value; choose RGB or Kelvin.", true);
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "save_id" && it.key() != "frame" && it.key() != "strength" &&
+					it.key() != "volume_strength" && it.key() != "specular_strength" && it.key() != "color" && it.key() != "kelvin")
+					return MakeTextResult("Unknown light output field.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || !light->animated || light->lock)
+				return MakeTextResult("Choose unlocked animated point, spot or area lights.", true);
+			auto* key = FindKeyframe(light, frame);
+			if (!key || seen.contains(key->id))
+				return MakeTextResult("Light keyframe is missing or duplicated.", true);
+			const IntType index = ds_list_find_index(light->keyframe_list, key->id);
+			if (index < 0)
+				return MakeTextResult("Light keyframe not in native list.", true);
+			seen.insert(key->id);
+			Target target{light, key, index, {}, {}, false};
+			for (int n = 0; n < 4; ++n)
+			{
+				target.before[n] = key->value.Value(channels[n]);
+				target.after[n] = target.before[n];
+				if (!item.contains(fields[n]) && !(n == 3 && item.contains("kelvin")))
+					continue;
+				if (n == 3)
+				{
+					IntType color;
+					if (item.contains("kelvin"))
+					{
+						if (!item["kelvin"].isDouble() || !light_temperature_rgb(item["kelvin"].toDouble(), color))
+							return MakeTextResult("Kelvin must be between 1000 and 20000.", true);
+					}
+					else
+					{
+						const QString hex = item["color"].toString();
+						if (!item["color"].isString() || hex.size() != 7 || !hex.startsWith('#') ||
+							(color = ParseColorValue(item["color"], -1)) < 0)
+							return MakeTextResult("Color must be #RRGGBB.", true);
+					}
+					target.after[n] = color;
+				}
+				else
+				{
+					const double number = item[fields[n]].toDouble(-1);
+					if (!item[fields[n]].isDouble() || !std::isfinite(number) || number < 0)
+						return MakeTextResult("Light strengths must be finite nonnegative numbers.", true);
+					target.after[n] = RealType(number);
+				}
+				if (tl_value_clamp_constraint(ScopeAny(light->id), channels[n],
+					tl_value_clamp(channels[n], target.after[n])) != target.after[n])
+					return MakeTextResult("Light output is outside native value limits.", true);
+				if (target.before[n] != target.after[n])
+				{
+					target.changed = true;
+					changedChannels[n] = true;
+				}
+			}
+			changed += target.changed;
+			targets.push_back(std::move(target));
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			ArrType vids;
+			for (int n = 0; n < 4; ++n)
+				if (changedChannels[n])
+					vids.Append(channels[n]);
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.light->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				ArrType previous, next;
+				for (int n = 0; n < 4; ++n)
+					if (changedChannels[n])
+					{
+						previous.Append(target.before[n]);
+						next.Append(target.after[n]);
+					}
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+			rows.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()}, {"frame", target.key->position.ToReal()},
+				{"changed", target.changed}, {"strength", target.key->value.Value(channels[0]).ToReal()},
+				{"volume_strength", target.key->value.Value(channels[1]).ToReal()},
+				{"specular_strength", target.key->value.Value(channels[2]).ToReal()},
+				{"color", ColorToHex(target.key->value.Value(channels[3]).ToInt())}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", rows}});
 	}
 
 	QJsonObject McpServer::ToolSetLightTemperature(const QJsonObject& args)

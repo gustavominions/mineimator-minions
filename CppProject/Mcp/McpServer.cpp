@@ -1970,6 +1970,20 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct depth-of-field effect keyframe");
+			p["depth"] = MakeProp("number", "Native focus depth in scene units");
+			p["range"] = MakeProp("number", "Native nonnegative focus range");
+			p["fade_size"] = MakeProp("number", "Native nonnegative focus transition size");
+			p["blur_size"] = MakeProp("number", "Native blur fraction 0 to 0.1");
+			p["blur_ratio"] = MakeProp("number", "Native signed blur ratio -1 to 1");
+			p["blades"] = MakeProp("integer", "Native blade count 0 to 16; 0 circular");
+			p["blade_angle"] = MakeProp("number", "Native blade rotation in degrees");
+			p["blade_stretch"] = MakeProp("number", "Native blade stretch -1 to 1");
+			tools.append(MakeToolDef("configure_camera_dof", "Read or edit authored native focus depth, range, blur and bokeh aperture properties on one direct depth-of-field camera effect keyframe. One undo action for changes; no physical f-stop claim.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2202,12 +2216,13 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete or apply");
+			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete, apply, export_file or import_file");
 			p["pose_id"] = MakeProp("string", "Saved pose identifier");
-			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename; optional new name for imported file");
+			p["path"] = MakeProp("string", "Absolute .mipose path for export_file (new) or import_file (existing, up to 1 MiB)");
 			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
-			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename and delete use native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename, delete and import_file use native undoable catalog changes; apply uses native pose keyframes. export_file writes a reusable version 1 pose without changing scene or history. import_file adds a fresh catalog ID but does not apply rotations.", p, {"action"}));
 		}
 		{
 			QJsonObject p;
@@ -2405,6 +2420,7 @@ namespace CppProject
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
+		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -4396,6 +4412,20 @@ namespace CppProject
 		}
 		result["changed"] = changed;
 		return MakeJsonResult(result);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraDof(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing depth-of-field effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolCameraExposure(const QJsonObject& args, bool apply)

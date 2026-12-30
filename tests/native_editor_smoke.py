@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--light-falloff-checks", action="store_true")
+    parser.add_argument("--camera-checks", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,8 +103,13 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.light_falloff_checks:
-                    checks.append(("mcp_light_temperature.py", ()))
+                if opts.camera_checks:
+                    checks.extend([
+                        ("mcp_camera_lens.py", ()),
+                        ("mcp_camera_focus.py", ()),
+                        ("mcp_camera_cut.py", ()),
+                        ("mcp_composition_guide.py", ()),
+                    ])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -121,7 +126,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=600 if filename == "mcp_light_temperature.py" else 240,
+                        env=env, check=True, timeout=420 if filename in ("mcp_camera_lens.py", "mcp_camera_focus.py") else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

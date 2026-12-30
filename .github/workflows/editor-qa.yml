@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: full
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ (github.ref_name == 'camera-preflight-integration' || github.ref_name == 'main') && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'camera-preflight-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db

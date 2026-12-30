@@ -178,5 +178,29 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-cut-") as tmp:
         call("get_camera_cut_sheet",error=True,**invalid)
     assert call("get_app_state")==state
     assert {sid:call("get_timeline",save_id=sid) for sid in (a,b)}==before
+    assert all(call("list_modifiers",save_id=sid)["count"]==0 for sid in (a,b))
+    mod=call("add_modifier",save_id=b,modifier="frameskip",
+             values={"MODIFIER_FRAMESKIP":True,"MODIFIER_FRAMESKIP_VALUE":7})["modifier_save_id"]
+    assert [entry["save_id"] for entry in call("list_modifiers",save_id=b)["modifiers"]]==[mod]
+    def blocked_cuts():
+        call("select_timelines",save_ids=[a])
+        assert call("project_action",action="save")["saved"]
+        state=call("get_app_state")
+        before={sid:call("get_timeline",save_id=sid) for sid in (a,b)}
+        call("get_camera_cut_sheet",error=True)
+        call("get_camera_cut",frame=10,error=True)
+        call("set_camera_cut",camera_save_id=a,frame=10,error=True)
+        assert call("get_app_state")==state
+        assert {sid:call("get_timeline",save_id=sid) for sid in (a,b)}==before
+    blocked_cuts()
+    call("set_timeline_flags",save_id=mod,hide=True)
+    blocked_cuts()
+    call("delete_timeline",save_id=mod)
+    call("select_timelines",save_ids=[a])
+    call("set_playback",marker=40,playing=False)
+    assert call("list_modifiers",save_id=b)["count"]==0
+    assert call("get_camera_cut_sheet")["frames"]==rows
+    assert cut(10)["visible_camera_save_ids"]==[b]
+    print("native cut eligibility ignores transient modifier dirty flags and rejects authored frame skip, including hidden modifiers",flush=True)
 print("native aligned camera cut, preview selection policy, one history action, exact renders and reopen passed",flush=True)
 print("native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed",flush=True)

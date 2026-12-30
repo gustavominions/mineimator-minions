@@ -223,6 +223,18 @@ namespace CppProject::CameraLens
 			return true;
 		}
 
+		bool CutHasModifiers(const obj_timeline* camera)
+		{
+			if (camera->value.Value(e_value_MODIFIER_FRAMESKIP) > 0)
+				return true;
+			if (const List* children = FindList(camera->tree_list))
+				for (const auto& entry : children->vec)
+					if (const auto* child = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+						child && child->type == e_tl_type_MODIFIER && child->parent == camera->id)
+						return true;
+			return false;
+		}
+
 		bool CutTargets(double frame, QVector<Selection::Target>& targets, QString& error, bool edit)
 		{
 			if (!global::_app || !ValidKeyframeFrame(frame))
@@ -243,10 +255,10 @@ namespace CppProject::CameraLens
 					continue;
 				auto* key = Keyframe(camera, frame);
 				if (camera->parent != global::_app->id || camera->hide > 0 ||
-					!camera->animated || camera->lock || camera->modifier_values_applied || !key ||
+					!camera->animated || camera->lock || CutHasModifiers(camera) || !key ||
 					(edit && !Editable(camera, frame)))
 				{
-					error = "Every scene camera needs an unlocked animated root timeline, no hide flag or applied modifiers, and an existing keyframe at this frame; pause playback before editing.";
+					error = "Every scene camera needs an unlocked animated root timeline, no hide flag or authored modifiers, and an existing keyframe at this frame; pause playback before editing.";
 					return false;
 				}
 				targets.push_back({camera, key});
@@ -662,12 +674,12 @@ namespace CppProject::CameraLens
 			if (!Supports(camera))
 				continue;
 			if (camera->parent != global::_app->id || camera->hide > 0 || !camera->animated ||
-				camera->lock || camera->modifier_values_applied || cameras.size() >= MaxKeyframeBatch)
+				camera->lock || CutHasModifiers(camera) || cameras.size() >= MaxKeyframeBatch)
 			{
-				error = QString("Cut sheet camera %1: root=%2 animated=%3 hidden=%4 locked=%5 applied_modifiers=%6 count=%7.")
+				error = QString("Cut sheet camera %1: root=%2 animated=%3 hidden=%4 locked=%5 authored_or_effective_modifiers=%6 count=%7.")
 					.arg(camera->save_id.ToStr().QStr()).arg(int(camera->parent == global::_app->id))
 					.arg(int(bool(camera->animated))).arg(int(camera->hide > 0)).arg(int(bool(camera->lock)))
-					.arg(int(bool(camera->modifier_values_applied))).arg(cameras.size());
+					.arg(int(CutHasModifiers(camera))).arg(cameras.size());
 				return false;
 			}
 			cameras.push_back(camera);

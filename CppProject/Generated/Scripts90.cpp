@@ -8,8 +8,6 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
-#include "Animation/PoseLibraryDialog.hpp"
-#include "Animation/PoseLibraryService.hpp"
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 #include "Animation/AnimationLayerService.hpp"
 #include "AppHandler.hpp"
@@ -714,37 +712,6 @@ namespace CppProject
 			}
 #endif
 			QueueAnimationLayerDialog();
-		}
-		buttonsx += IntType(24) + IntType(4);
-		tip_set(self, StringType("Pose library"), buttonsx, buttonsy, IntType(24), IntType(24));
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		static QElapsedTimer poseQaTrace;
-		if (qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA") && App && AppWin &&
-			(!poseQaTrace.isValid() || poseQaTrace.elapsed() >= 200))
-		{
-			poseQaTrace.start();
-			std::fprintf(stderr, "POSE_LIBRARY_BUTTON wid=%llu x=%.0f y=%.0f\n",
-				static_cast<unsigned long long>(AppWin->winId()), (buttonsx.ToReal()+12)*App->scale, (buttonsy.ToReal()+12)*App->scale);
-			std::fprintf(stderr, "POSE_LIBRARY_ACTION_READY idle=%d\n", PoseLibraryEditorIdle() ? 1 : 0);
-			if (sBool(content_mouseon) && app_mouse_box(self, buttonsx, buttonsy, IntType(24), IntType(24)))
-			{
-				std::fprintf(stderr, "POSE_LIBRARY_BUTTON_HOVER\n");
-				if (sBool(mouse_left))
-					std::fprintf(stderr, "POSE_LIBRARY_BUTTON_DOWN\n");
-			}
-			std::fflush(stderr);
-		}
-#endif
-		if (draw_button_icon(self, StringType("timeline/pose_library"), buttonsx, buttonsy, IntType(24), IntType(24), false, icons_PERSON))
-		{
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			if (qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA"))
-			{
-				std::fprintf(stderr, "POSE_LIBRARY_BUTTON_OPEN\n");
-				std::fflush(stderr);
-			}
-#endif
-			QueuePoseLibraryDialog();
 		}
 		buttonsx += IntType(24) + IntType(4);
 		draw_divide_vertical(buttonsx, buttonsy + IntType(2), IntType(20));

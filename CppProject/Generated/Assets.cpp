@@ -3245,6 +3245,9 @@ namespace CppProject
 			AddScript(action_project_grade_gain_color, { action_project_grade_gain_color(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_project_grade_contrast, { action_project_grade_contrast(ScopeAny(s, o), a[0], a[1]); return VarType(); })
 			AddScript(action_project_grade_pivot, { action_project_grade_pivot(ScopeAny(s, o), a[0], a[1]); return VarType(); })
+			AddScript(action_project_grade_apply, { return action_project_grade_apply(ScopeAny(s, o), a[0]); })
+			AddScript(action_project_grade_copy, { action_project_grade_copy(ScopeAny(s, o)); return VarType(); })
+			AddScript(action_project_grade_paste, { action_project_grade_paste(ScopeAny(s, o)); return VarType(); })
 			AddScript(action_tl_material_graph, { action_tl_material_graph(ScopeAny(s, o), a[0]); return VarType(); })
 		};
 		

@@ -105,6 +105,7 @@ def main():
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
+                        ("mcp_asset_diagnostics.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
                         ("mcp_playback_tempo.py", ()),
                         ("mcp_keyframe_delete_redo.py", ()),

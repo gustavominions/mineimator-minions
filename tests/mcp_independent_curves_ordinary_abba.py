@@ -21,7 +21,7 @@ url = f"http://127.0.0.1:{args.port}"
 rid = 0
 
 
-def rpc(name, **parameters):
+def rpc(name, /, **parameters):
     global rid
     rid += 1
     body = json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call",
@@ -36,7 +36,7 @@ def rpc(name, **parameters):
     return result
 
 
-def call(name, **parameters):
+def call(name, /, **parameters):
     return json.loads(rpc(name, **parameters)["content"][0]["text"])
 
 
@@ -88,10 +88,13 @@ def seed():
     source=next(t for t in root["timelines"] if t["id"]==cube)
     assert len(source["keyframes"])==6
     root["timelines"]=[t for t in root["timelines"] if t["id"]!=cube]
+    next(t for t in root["timelines"] if t["id"]==camera)["name"]="ordinary camera"
+    start_index=max((t.get("parent_tree_index",-1) for t in root["timelines"]),default=-1)+1
     for i in range(1024):
         t=copy.deepcopy(source)
         t["id"]=f"ordinary-cube-{i:04d}"
         t["name"]=f"ordinary cube {i:04d}"
+        t["parent_tree_index"]=start_index+i
         for frame, values in t["keyframes"].items():
             f=int(frame)
             values["POS_X"]=(i%32-15.5)*22
@@ -140,7 +143,8 @@ def run():
         saved=Path(call("project_action",action="save")["path"])
         ready()
         save=(time.perf_counter()-t)*1000
-        actual=json.loads(saved.read_bytes())
+        saved_bytes=saved.read_bytes()
+        actual=json.loads(saved_bytes)
         check_ordinary(actual)
         png=folder/"preview.png"
         rpc("render_camera_frame",camera_save_id=camera,frame=25.25,width=128,height=128,
@@ -150,7 +154,7 @@ def run():
         assert len(pixels)>1024
         assert sha(args.fixture.read_bytes())==sha(source)
         result={"trial":trial,"load_ms":load,"save_ms":save,"seek_ms":wall,
-            "semantic_sha":sha(canonical(actual)),"png_sha":sha(pixels),"samples_sha":sha(canonical(samples))}
+            "semantic_sha":sha(canonical(actual)),"png_sha":sha(pixels),"samples_sha":sha(canonical(samples)),"saved_bytes_sha":sha(saved_bytes)}
         results.append(result)
         print(json.dumps(result),flush=True)
     report={"round":args.round,"fixture_sha":sha(source),"trials":results[1:],"warmup":results[0]}
@@ -163,8 +167,9 @@ def compare():
     assert len({r["fixture_sha"] for r in rounds})==1
     trials=[t for r in rounds for t in r["trials"]]
     assert len(trials)==12 and all(len(t["seek_ms"])==12 for t in trials)
-    for key in ("semantic_sha","png_sha","samples_sha"):
-        assert len({t[key] for t in trials})==1,(key,[t[key] for t in trials])
+    all_trials=trials+[r["warmup"] for r in rounds]
+    for key in ("semantic_sha","png_sha","samples_sha","saved_bytes_sha"):
+        assert len({t[key] for t in all_trials})==1,(key,[t[key] for t in all_trials])
     def median(group,key):
         if key=="seek_ms":
             return statistics.median(x for r in group for t in r["trials"] for x in t[key])

@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_independent_curves_ordinary_abba.py'
 
 permissions:
   contents: read

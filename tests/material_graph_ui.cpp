@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
+#include <QWheelEvent>
 #include <QSpinBox>
 #include <QJsonDocument>
 #include <cstdio>
@@ -591,6 +592,60 @@ namespace CppProject
 			check(status->text().contains("Load graph:") && timeline->materialGraph->serialized == savedDraft->serialized &&
 				global::_app->history_amount == reuseHistory + 3, "invalid snapshot changed native graph or history");
 			std::fprintf(stderr, "native shader graph snapshot file dialog and draft checks passed\n");
+
+			const auto layoutText = timeline->materialGraph->serialized;
+			const auto layoutHistory = global::_app->history_amount;
+			const auto& layoutGraph = timeline->materialGraph->compiled->graph;
+			item(1, "node")->setPos(-700, 400);
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			button("shaderArrangeGraph");
+			QHash<MaterialGraph::NodeId, QPointF> arranged;
+			for (const auto& node : layoutGraph.nodes)
+			{
+				auto* card = item(node.id, "node");
+				arranged[node.id] = card->pos();
+				for (const auto input : node.inputs)
+					if (input)
+						check(item(input, "node")->pos().x() < card->pos().x(), "arrange did not order dependencies");
+				check(card->pos().x() < item(0, "node")->pos().x(), "material output not after nodes");
+			}
+			arranged[0] = item(0, "node")->pos();
+			check(item(1, "node")->isSelected(), "arrange lost selected node");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				for (auto c = arranged.cbegin(); c != arranged.cend(); ++c)
+					if (a.key() != c.key())
+						check(!item(a.key(), "node")->sceneBoundingRect().intersects(item(c.key(), "node")->sceneBoundingRect()),
+							"arrange produced overlapping nodes");
+			item(1, "node")->setPos(900, -400);
+			button("shaderArrangeGraph");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				check(item(a.key(), "node")->pos() == a.value(), "arrange is not repeatable");
+			button("shaderFitGraph");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				check(view->viewport()->rect().adjusted(-1, -1, 1, 1).contains(
+					view->mapFromScene(item(a.key(), "node")->sceneBoundingRect()).boundingRect()), "fit left a node offscreen");
+			view->setTransform(QTransform::fromScale(.1, .1));
+			const QPoint center = view->viewport()->rect().center();
+			QWheelEvent zoom(QPointF(center), QPointF(view->viewport()->mapToGlobal(center)), QPoint(),
+				QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+			qApp->sendEvent(view->viewport(), &zoom);
+			check(view->transform().m11() > .1, "wheel cannot zoom back in after fitting large graph");
+			button("shaderFitGraph");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "view-only actions modified graph or history");
+			add(MaterialGraph::Op::Add);
+			const auto incompleteStatus = status->text();
+			button("shaderArrangeGraph");
+			button("shaderFitGraph");
+			check(status->text() == incompleteStatus && timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "arrange/fit altered incomplete draft or history");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "incomplete arranged draft applied");
+			button("shaderReloadGraph");
+			std::fprintf(stderr, "native shader graph arrange and fit checks passed\n");
 
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));

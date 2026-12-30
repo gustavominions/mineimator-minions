@@ -1,5 +1,6 @@
 #include "Render/MaterialGraphEditor.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/MaterialGraphLayout.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -53,10 +54,16 @@ namespace CppProject::MaterialGraph
 		protected:
 			void wheelEvent(QWheelEvent* event) override
 			{
+				if (!event->angleDelta().y())
+				{
+					QGraphicsView::wheelEvent(event);
+					return;
+				}
+				const qreal current = transform().m11();
 				const qreal factor = event->angleDelta().y() > 0 ? 1.12 : 1.0 / 1.12;
-				const qreal next = transform().m11() * factor;
-				if (next >= .25 && next <= 3.0)
-					scale(factor, factor);
+				const qreal next = std::clamp(current * factor, std::min<qreal>(.25, current), qreal(3));
+				if (next != current)
+					scale(next / current, next / current);
 				event->accept();
 			}
 		};
@@ -221,7 +228,13 @@ namespace CppProject::MaterialGraph
 				saveButton = button("Save draft...", "shaderSaveGraphFile");
 				form->addRow(loadButton);
 				form->addRow(saveButton);
-				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
+				auto* arrange = button("Arrange nodes", "shaderArrangeGraph");
+				auto* fit = button("Fit graph", "shaderFitGraph");
+				form->addRow(arrange);
+				form->addRow(fit);
+				connect(arrange, &QPushButton::clicked, this, [this] { Arrange(); });
+				connect(fit, &QPushButton::clicked, this, [this] { Fit(); });
+				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom. Arrange nodes and Fit graph only change the canvas.");
 				help->setWordWrap(true);
 				form->addRow(help);
 				content->addWidget(inspector);
@@ -656,6 +669,35 @@ namespace CppProject::MaterialGraph
 				rebuilding = false;
 				RefreshWires();
 				Inspector();
+				scene->setSceneRect(scene->itemsBoundingRect().adjusted(-180, -120, 180, 120));
+			}
+			void Fit()
+			{
+				const QRectF bounds = scene->itemsBoundingRect();
+				if (bounds.isEmpty())
+					return;
+				scene->setSceneRect(bounds.adjusted(-180, -120, 180, 120));
+				view->fitInView(bounds.adjusted(-24, -24, 24, 24), Qt::KeepAspectRatio);
+				const qreal scale = view->transform().m11();
+				if (scale > 3)
+					view->scale(3 / scale, 3 / scale);
+				view->centerOn(bounds.center());
+			}
+			void Arrange()
+			{
+				const auto layout = ArrangeGraph(draft);
+				if (layout.empty())
+					return;
+				rebuilding = true;
+				for (const auto& slot : layout)
+					if (auto* card = cards.value(slot.id, nullptr))
+					{
+						const QPointF pos(qreal(slot.column) * 240, qreal(slot.row) * 170);
+						card->setPos(pos);
+						positions[slot.id] = pos;
+					}
+				rebuilding = false;
+				RefreshWires();
 				scene->setSceneRect(scene->itemsBoundingRect().adjusted(-180, -120, 180, 120));
 			}
 			void RefreshWires()

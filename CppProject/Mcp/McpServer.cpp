@@ -1960,6 +1960,16 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Audio track save_id")},
+					{"frame", MakeProp("integer", "Existing audio clip start")},
+					{"new_frame", MakeProp("integer", "New audio clip start")}}},
+					{"required", QJsonArray{"save_id", "frame", "new_frame"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("move_audio_clips", "Move existing audio clips within their tracks in one native undo action. Reject occupied start positions; clip overlap is allowed.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
 			p["frame"] = MakeProp("integer", "Existing audio keyframe");
 			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
@@ -2279,6 +2289,7 @@ namespace CppProject
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
 		if (name == "set_audio_clip_ranges") return ToolSetAudioClipRanges(args);
+		if (name == "move_audio_clips") return ToolMoveAudioClips(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
@@ -8670,6 +8681,124 @@ namespace CppProject
 				{"duration_frames", length}, {"duration_seconds", length / tempo},
 				{"end_frame", target.key->position.ToReal() + length}});
 		}
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
+	}
+
+
+	QJsonObject McpServer::ToolMoveAudioClips(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing audio clips.", true);
+		struct Target
+		{
+			obj_timeline* track;
+			obj_keyframe* key;
+			RealType from, to;
+			IntType oldIndex = -1, newIndex = -1;
+		};
+		QVector<Target> targets;
+		QHash<IntType, int> byKey;
+		QSet<IntType> trackIds;
+		for (const QJsonValue& input : inputs)
+		{
+			const QJsonObject item = input.toObject();
+			RealType from;
+			const double to = item["new_frame"].toDouble(-1);
+			if (!input.isObject() || item.size() != 3 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || !ReadFrame(item, from, true) ||
+				!item["new_frame"].isDouble() || !ValidKeyframeFrame(to))
+				return MakeTextResult("Each target requires save_id, frame and valid new_frame.", true);
+			obj_timeline* track = FindTimelineByArg(item);
+			if (!track || track->type != e_tl_type_AUDIO_TRACK || !track->animated || track->lock)
+				return MakeTextResult("An unlocked animated audio track is required.", true);
+			obj_keyframe* key = FindKeyframe(track, from);
+			if (!key || byKey.contains(key->id))
+				return MakeTextResult("Audio keyframe is missing or duplicated.", true);
+			const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+			obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
+			if (!source || source->type != e_res_type_SOUND || !source->ready || !(source->sound_samples > 0))
+				return MakeTextResult("Each clip requires a ready sound resource.", true);
+			byKey.insert(key->id, targets.size());
+			trackIds.insert(track->id);
+			targets.push_back({track, key, from, to});
+		}
+		for (IntType id : trackIds)
+		{
+			auto* track = ObjTypeOpt(obj_timeline, id);
+			List* keys = FindList(track->keyframe_list);
+			if (!keys)
+				return MakeTextResult("Audio track has no native keyframe list.", true);
+			QVector<QPair<RealType, IntType>> order;
+			order.reserve(keys->vec.size());
+			for (IntType n = 0; n < keys->vec.size(); ++n)
+			{
+				auto* key = ObjTypeOpt(obj_keyframe, keys->vec[n].value.ToInt());
+				if (!key || !std::isfinite(key->position.ToReal()))
+					return MakeTextResult("Invalid native audio keyframe.", true);
+				const auto found = byKey.constFind(key->id);
+				if (found != byKey.constEnd())
+				{
+					Target& target = targets[found.value()];
+					target.oldIndex = n;
+					order.append(qMakePair(target.to, key->id));
+				}
+				else
+					order.append(qMakePair(key->position.ToReal(), key->id));
+			}
+			std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			for (IntType n = 0; n < order.size(); ++n)
+			{
+				if (n > 0 && order[n - 1].first == order[n].first)
+					return MakeTextResult("Audio clip destination is occupied or duplicated.", true);
+				const auto found = byKey.constFind(order[n].second);
+				if (found != byKey.constEnd())
+					targets[found.value()].newIndex = n;
+			}
+		}
+		int changed = 0;
+		for (const Target& target : targets)
+		{
+			if (target.oldIndex < 0 || target.newIndex < 0)
+				return MakeTextResult("Audio keyframe is not in the native timeline list.", true);
+			changed += target.from != target.to;
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_action_tl_keyframes_move_done);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->kf_move_amount = changed;
+			for (const Target& target : targets)
+			{
+				if (target.from == target.to)
+					continue;
+				history->kf_move_tl_save_id.Append(save_id_get(target.track->id));
+				history->kf_move_old_index.Append(target.oldIndex);
+				history->kf_move_new_index.Append(target.newIndex);
+				history->kf_move_old_pos.Append(target.from);
+				history->kf_move_new_pos.Append(target.to);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				action_tl_keyframes_move_done(app);
+			}
+			for (IntType id : trackIds)
+				tl_update_values(ScopeAny(id));
+			tl_update_matrix(app);
+			app_update_tl_edit(app);
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray results;
+		for (const Target& target : targets)
+			results.append(QJsonObject{{"save_id", target.track->save_id.ToStr().QStr()},
+				{"frame", target.from}, {"new_frame", target.key->position.ToReal()},
+				{"changed", target.from != target.to}});
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 

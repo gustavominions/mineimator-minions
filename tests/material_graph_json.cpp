@@ -226,4 +226,20 @@ int main()
 	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1.1,0,0]},{"id":2,"op":"scalar","value":1},{"id":3,"op":"hue_shift","inputs":[1,2]}],"outputs":{"tint":3}})");
 	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"scalar","value":-1},{"id":3,"op":"hsv_saturation","inputs":[1,2]}],"outputs":{"tint":3}})");
 	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"hue_shift","inputs":[1,1]}],"outputs":{"tint":2}})");
+	assert(ReadGraph(Parse(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},
+		{"id":2,"op":"color","value":[0,1,1]},{"id":3,"op":"uv_stripes","axis":"v","cells":64,"inputs":[1,2]}],"outputs":{"tint":3}})"),compiled,error));
+	assert(compiled.gradient && compiled.gradient->pattern==GradientPattern::Stripes &&
+		GraphJson(compiled)["version"].toInt()==8 && OutputJson(compiled)["tint"].toObject()["cells"].toInt()==64);
+	const auto stripeJson=Canonical(compiled);
+	assert(ReadGraph(Parse(stripeJson),roundtrip,error) && Canonical(roundtrip)==stripeJson);
+	auto badStripe=[&](const char* source) {
+		assert(!ReadGraph(Parse(source),roundtrip,error));
+		assert(!error.isEmpty() && Canonical(roundtrip)==stripeJson);
+	};
+	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badStripe(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":1,"inputs":[1,1]}],"outputs":{"tint":2}})");
+	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":0,"inputs":[1,1]}],"outputs":{"tint":2}})");
+	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":65,"inputs":[1,1]}],"outputs":{"tint":2}})");
+	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":1,"inputs":[1,1]},
+		{"id":3,"op":"red","inputs":[2]}],"outputs":{"roughness":3,"tint":2}})");
 }

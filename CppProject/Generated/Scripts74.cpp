@@ -813,7 +813,7 @@ namespace CppProject
 					const MaterialGraph::GradientTintBinding* gradient = graph && graph->compiled &&
 						graph->compiled->gradient && graph->compiled->gradient->spatial ? &*graph->compiled->gradient : nullptr;
 					const IntType spatialMode = checker ? IntType(checker->cells) :
-						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps)) : IntType(0);
+						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps, gradient->pattern)) : IntType(0);
 					const auto uniform = spatialMode ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
 					if (spatialMode && !is_undefined(uniform) && uniform > -IntType(1))
 					{

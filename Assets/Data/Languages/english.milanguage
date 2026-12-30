@@ -4793,6 +4793,9 @@
 		"grade_lift": "Lift",
 		"grade_gamma": "Grade gamma",
 		"grade_gain": "Gain",
+		"grade_lift_color": "Lift color",
+		"grade_gamma_color": "Midtone color",
+		"grade_gain_color": "Gain color",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",

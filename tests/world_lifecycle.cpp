@@ -1252,8 +1252,161 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeLegacyPackSaveAsTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_LEGACY_PACK_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int index = 0, step = 0;
+		static QByteArray sourceProject;
+		if (index < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message)
+		{
+			if (!condition)
+				throw message;
+		};
+		auto digest = [](const QString& path)
+		{
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot open fixture file: ") + path;
+			QCryptographicHash hash(QCryptographicHash::Sha256);
+			if (!hash.addData(&file) || file.error() != QFile::NoError)
+				throw QString("cannot hash fixture file: ") + path;
+			return hash.result();
+		};
+		try
+		{
+			check(deadline.elapsed() < 180000, QString("native pack Save As timeout at %1/%2").arg(index).arg(step));
+			if (!global::_app || load_active() || global::_app->window_state != "" || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			const QDir fixture(root);
+			QFile namesFile(fixture.filePath("names.txt"));
+			check(namesFile.open(QIODevice::ReadOnly), "missing native pack names");
+			const QString name = QString::fromUtf8(namesFile.readLine()).trimmed();
+			const QString largeName = QString::fromUtf8(namesFile.readLine()).trimmed();
+			check(!name.isEmpty() && !largeName.isEmpty(), "missing fixture filenames");
+			struct Case { const char* source; const char* target; const char* expected; bool local; bool largeCache; };
+			const Case cases[] = {
+				{"legacy-local", "local-copy", "expected-local.zip", true, false},
+				{"legacy-large", "large-copy", "expected-large.zip", true, false},
+				{"large-cache", "large-cache-copy", "expected-large.zip", false, true},
+			};
+			const Case& item = cases[index];
+			const QString filename = item.largeCache ? largeName : name;
+			const QString source = fixture.filePath(QString(item.source) + "/scene.miproject");
+			const QString target = fixture.filePath(item.target);
+			const QString copied = QDir(target).filePath("copy.miproject");
+			const QString sourceLocal = QFileInfo(source).dir().filePath(filename);
+			const QString targetLocal = QDir(target).filePath(filename);
+			const QString expected = fixture.filePath(item.expected);
+			const QString shared = QDir(packs_directory_get().QStr()).filePath(name);
+			const QString sharedLarge = QDir(packs_directory_get().QStr()).filePath(largeName);
+			ScopeAny scope(global::_app->id);
+			auto open = [&](const QString& fn)
+			{
+				check(project_load(scope, StringType(fn), true), "native project open failed: " + fn);
+			};
+			auto ready = [&](const QString& fn, const QString& pack) -> bool
+			{
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(fn).canonicalFilePath())
+					return false;
+				obj_resource* resource = nullptr;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					obj_resource* candidate = ObjTypeOpt(obj_resource, id);
+					if (candidate && candidate->type == e_res_type_PACK && candidate->filename.ToStr().QStr() == pack)
+						resource = candidate;
+				}
+				if (!resource || !resource->ready)
+					return false;
+				bool bound = false;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* block = ObjTypeOpt(obj_timeline, id);
+					if (block && block->type == e_tl_type_BLOCK && !block->has_temp &&
+						block->part_of == null_ && block->block_tex == resource->id)
+						bound = true;
+				}
+				check(bound, "native block lost resource pack binding");
+				return true;
+			};
+			auto checkShared = [&]
+			{
+				check(digest(shared) == digest(fixture.filePath("expected-shared.zip")), "another project's shared pack was changed");
+				check(digest(sharedLarge) == digest(fixture.filePath("expected-large.zip")), "large shared pack was changed");
+			};
+			if (step == 0)
+			{
+				checkShared();
+				sourceProject = digest(source);
+				open(source);
+				step = 1;
+			}
+			else if (step == 1 && ready(source, filename))
+			{
+				check(!QFileInfo::exists(target) && QDir().mkpath(target), "native Save As target must be new");
+				check(project_save_as_to(scope, StringType(target), StringType("copy"),
+					global::_app->project_author, global::_app->project_description, false), "native nonstrict Save As failed");
+				checkShared();
+				check(digest(source) == sourceProject, "original project was changed");
+				if (item.local)
+				{
+					check(digest(sourceLocal) == digest(expected), "original local pack was changed");
+					check(digest(targetLocal) == digest(expected), "copied local pack differs from source");
+				}
+				else
+					check(!QFileInfo::exists(sourceLocal) && !QFileInfo::exists(targetLocal), "large cached pack unnecessarily copied locally");
+				open(copied);
+				step = 2;
+			}
+			else if (step == 2 && ready(copied, filename))
+			{
+				checkShared();
+				if (item.local)
+					check(digest(targetLocal) == digest(expected), "reopened native copy lost local pack");
+				else
+					check(!QFileInfo::exists(targetLocal), "reopened large cached pack unexpectedly local");
+				open(fixture.filePath("legacy-cache/scene.miproject"));
+				step = 3;
+			}
+			else if (step == 3 && ready(fixture.filePath("legacy-cache/scene.miproject"), name))
+			{
+				checkShared();
+				std::fprintf(stderr, "native legacy pack Save As verified case %d\n", index);
+				std::fflush(stderr);
+				step = 0;
+				if (++index == 3)
+				{
+					project_reset(scope);
+					std::fprintf(stderr, "native legacy pack Save As and large cache isolation passed\n");
+					std::fflush(stderr);
+					index = -1;
+					qApp->exit(0);
+				}
+			}
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native legacy pack Save As failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			index = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeLegacyPackSaveAsTest())
+			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())

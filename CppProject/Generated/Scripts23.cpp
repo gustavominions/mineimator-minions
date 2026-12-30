@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Library/ProjectBackup.hpp"
 
@@ -739,6 +740,8 @@ namespace CppProject
 		app_update_window();
 		if (window_mouse_is_active(window_get_current()))
 			app_update_mouse();
+		if (window_get_current() == e_window_MAIN)
+			UpdateChannelCurveDrag(window_mouse_is_active(window_get_current()));
 		if (window_get_current() == e_window_MAIN || (window_get_current() != e_window_MAIN && gmlGlobal::debug_mode && !is_cpp()))
 		{
 			sStr(textbox_input) = gmlGlobal::keyboard_string;

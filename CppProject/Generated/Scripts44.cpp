@@ -282,6 +282,7 @@ namespace CppProject
 				return false;
 			}
 			sReal(export_sample)++;
+			lastExport.ObserveRenderIterations(uint64_t(sReal(export_sample)));
 			if (global::renderer_current == e_renderer_REALISTIC)
 			{
 				sInt(export_sample_rate_count)++;

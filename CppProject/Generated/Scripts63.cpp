@@ -73,6 +73,8 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType disk = DsMap(map).Value(StringType("area_disk"));
+			self->area_disk = self->type == e_tl_type_AREA_LIGHT && global::load_format == IntType(AreaDiskProjectFormat) && disk.IsBool() && BoolType(disk);
 			if (self->type == e_tl_type_MODIFIER)
 				self->modifier_type = clamp(value_get_real(DsMap(map).Value(/*"modifier_type"*/ STR(3409)), e_modifier_PATH), IntType(0), e_modifier_amount - IntType(1));
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
@@ -697,7 +699,9 @@ namespace CppProject
 			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
-				if (tl_value_is_bool(index))
+				if (index == e_value_MODIFIER_AUDIO_SOURCE && !DsMap(map).Value(key).IsString())
+					arr.Arr()[index] = null_;
+				else if (tl_value_is_bool(index))
 					arr.Arr()[index] = value_get_real(DsMap(map).Value(key), arr.Value(index));
 				else
 					if (tl_value_is_color(index))

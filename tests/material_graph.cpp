@@ -228,4 +228,33 @@ int main()
 	graph = ranges; graph.nodes[3].inputs[1] = 8; Reject(graph, Error::Cycle);
 	graph = ranges; graph.nodes[5].inputs[1] = 3;
 	auto stepped = Compile(graph); assert(stepped && stepped.outputs[3]->data[0] == 0);
+	Graph hsv;
+	hsv.nodes = {{1, Op::Color, {}, {1,0,0}}, {2, Op::Scalar, {}, {.25,0,0}},
+		{3, Op::HueShift, {1,2,0}, {}}, {4, Op::Scalar, {}, {.5,0,0}},
+		{5, Op::HsvSaturation, {3,4,0}, {}}};
+	hsv.outputs = {5,0,0,0};
+	const auto adjusted = Compile(hsv);
+	assert(adjusted && (adjusted.outputs[0]->data == std::array<double,3>{.75,1,.5}));
+	graph = hsv; graph.nodes[0].constant[0] = 1.1; Reject(graph, Error::InvalidHsv);
+	graph = hsv; graph.nodes[0].constant[1] = -.1; Reject(graph, Error::InvalidHsv);
+	graph = hsv; graph.nodes[3].constant[0] = -.5; Reject(graph, Error::InvalidHsv);
+	graph = hsv; graph.nodes[2].inputs[0] = 2; Reject(graph, Error::TypeMismatch);
+	graph = hsv; graph.nodes[4].inputs[1] = 1; Reject(graph, Error::TypeMismatch);
+	const std::array<double,3> red{1,0,0}, cyan{0,1,1}, gray{.25,.25,.25}, pink{1,.5,.5};
+	assert(AdjustHsv(Op::HueShift, red, .5) == cyan);
+	assert(AdjustHsv(Op::HueShift, red, -.5) == cyan);
+	assert(AdjustHsv(Op::HueShift, pink, -2.0) == pink);
+	assert(AdjustHsv(Op::HueShift, gray, .125) == gray);
+	assert(AdjustHsv(Op::HsvSaturation, pink, 2) == red);
+	assert(AdjustHsv(Op::HsvSaturation, pink, 1) == pink);
+	assert((AdjustHsv(Op::HsvSaturation, pink, 0) == std::array<double,3>{1,1,1}));
+	const std::array<std::array<double,3>,6> rainbow{{{1,0,0},{1,1,0},{0,1,0},{0,1,1},{0,0,1},{1,0,1}}};
+	for (std::size_t i = 0; i < rainbow.size(); ++i)
+	{
+		const auto shifted = AdjustHsv(Op::HueShift, red, double(i)/6.0);
+		for (std::size_t channel = 0; channel < 3; ++channel)
+			assert(std::abs(shifted[channel] - rainbow[i][channel]) < 1e-12);
+	}
+	const auto tiny = AdjustHsv(Op::HueShift, {1,0,std::numeric_limits<double>::denorm_min()}, 0.5);
+	assert(std::all_of(tiny.begin(), tiny.end(), [](double x) { return x >= 0 && x <= 1; }));
 }

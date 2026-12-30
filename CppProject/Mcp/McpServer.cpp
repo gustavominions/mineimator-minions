@@ -3911,198 +3911,26 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetKeyframePositions(const QJsonObject& args)
 	{
-		if (global::frame_inline_target != null_ || global::_app->timeline_playing)
-			return MakeTextResult("Pause playback and finish the active inline edit first.", true);
-		if (!args["targets"].isArray())
-			return MakeTextResult("targets must be an array.", true);
-		const QJsonArray inputs = args["targets"].toArray();
-		if (inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
-			return MakeTextResult("Invalid number of targets.", true);
-
-		struct Target
-		{
-			obj_timeline* timeline;
-			obj_keyframe* keyframe;
-			QJsonArray position;
-			bool changed;
-		};
-		QVector<Target> targets;
-		QSet<IntType> seen;
-		for (const QJsonValue& input : inputs)
-		{
-			if (!input.isObject())
-				return MakeTextResult("Each target must be an object.", true);
-			const QJsonObject item = input.toObject();
-			if (item.size() != 3 || !item["save_id"].isString() || item["save_id"].toString().isEmpty())
-				return MakeTextResult("Each target requires save_id, frame and position.", true);
-			RealType frame;
-			if (!ReadFrame(item, frame, true) || !IsNumericPoint(item["position"], 3))
-				return MakeTextResult("Invalid target frame or position.", true);
-			const QJsonArray position = item["position"].toArray();
-			for (const QJsonValue& component : position)
-				if (!std::isfinite(component.toDouble()))
-					return MakeTextResult("Position components must be finite.", true);
-			const VarType found = save_id_find(StringType(item["save_id"].toString()));
-			obj_timeline* tl = found == null_ ? nullptr : ObjTypeOpt(obj_timeline, found.ToInt());
-			if (!tl || !tl->animated || tl->lock || tl->parent != global::_app->id ||
-				!idArr(tl->id, value_type).IntValue(e_value_type_TRANSFORM_POS))
-				return MakeTextResult("Target requires an unlocked, animated root timeline with position channels.", true);
-			if (List* children = FindList(tl->tree_list))
-				if (children->vec.size() != 0)
-					return MakeTextResult("Target timeline must have no children.", true);
-			obj_keyframe* kf = FindKeyframe(tl, frame);
-			if (!kf || seen.contains(kf->id))
-				return MakeTextResult("Target keyframe is missing or duplicated.", true);
-			seen.insert(kf->id);
-			bool changed = false;
-			for (int axis = 0; axis < 3; axis++)
-			{
-				const IntType vid = e_value_POS_X + axis;
-				const RealType requested = position[axis].toDouble();
-				if (tl_value_clamp_constraint(ScopeAny(tl->id), vid, tl_value_clamp(vid, requested)).ToReal() != requested)
-					return MakeTextResult("Position is outside the timeline's native value limits.", true);
-				if (kf->value.Value(vid).ToReal() != requested)
-					changed = true;
-			}
-			targets.push_back({tl, kf, position, changed});
-		}
-
-		QSet<IntType> changedTimelines;
-		int changed = 0;
-		for (const Target& target : targets)
-			if (target.changed)
-			{
-				changedTimelines.insert(target.timeline->id);
-				changed++;
-			}
-		if (changed)
-		{
-			struct TargetMaps
-			{
-				IntType ids[3]{null_, null_, null_};
-				~TargetMaps()
-				{
-					for (IntType id : ids)
-						if (id != null_)
-							ds_map_destroy(id);
-				}
-			} maps;
-			for (int axis = 0; axis < 3; axis++)
-			{
-				maps.ids[axis] = ds_map_create();
-				for (const Target& target : targets)
-				{
-					if (!target.changed)
-						continue;
-					const IntType value = e_value_POS_X + axis;
-					DsMap(maps.ids[axis])[target.timeline->id] = target.timeline->value.Value(value);
-					DsMap(maps.ids[axis])[target.keyframe->id] = RealType(target.position[axis].toDouble());
-				}
-			}
-
-			struct TimelineSelection
-			{
-				obj_timeline* timeline;
-				BoolType selected;
-				VarType keyframe;
-				VarType count;
-			};
-			struct KeySelection { obj_keyframe* keyframe; BoolType selected; };
-			struct Selection
-			{
-				QVector<TimelineSelection> timelines;
-				QVector<KeySelection> keys;
-				VarType marker;
-				bool restored = false;
-				void restore()
-				{
-					if (restored)
-						return;
-					for (const TimelineSelection& entry : timelines)
-					{
-						entry.timeline->selected = entry.selected;
-						entry.timeline->keyframe_select = entry.keyframe;
-						entry.timeline->keyframe_select_amount = entry.count;
-					}
-					for (const KeySelection& entry : keys)
-						entry.keyframe->selected = entry.selected;
-					global::_app->timeline_marker = marker;
-					restored = true;
-				}
-				~Selection() { restore(); }
-			} selection;
-			selection.marker = global::_app->timeline_marker;
-			withAll (obj_timeline, global::_app->id)
-			{
-				if (self->selected || changedTimelines.contains(self->id))
-					selection.timelines.push_back({ObjTypeOpt(obj_timeline, self->id),
-						BoolType(self->selected), self->keyframe_select, self->keyframe_select_amount});
-			}
-			withAll (obj_keyframe, global::_app->id)
-			{
-				if (self->selected || seen.contains(self->id))
-					selection.keys.push_back({ObjTypeOpt(obj_keyframe, self->id), BoolType(self->selected)});
-			}
-
-			for (const TimelineSelection& entry : selection.timelines)
-			{
-				entry.timeline->selected = false;
-				entry.timeline->keyframe_select = null_;
-				entry.timeline->keyframe_select_amount = IntType(0);
-			}
-			for (const KeySelection& entry : selection.keys)
-				entry.keyframe->selected = false;
-			for (const Target& target : targets)
-			{
-				if (!target.changed)
-					continue;
-				target.timeline->selected = true;
-				target.timeline->keyframe_select = target.keyframe->id;
-				target.timeline->keyframe_select_amount++;
-				target.keyframe->selected = true;
-			}
-
-			ScopeAny app(global::_app->id);
-			tl_value_set_start(app, null_, false);
-			for (int axis = 0; axis < 3; axis++)
-				tl_value_set(app, e_value_POS_X + axis, IntType(0), false, false, maps.ids[axis]);
-			{
-				QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
-					record(global::_app->timeline_record_keyframes, false);
-				tl_value_set_done();
-			}
-			selection.restore();
-			for (const IntType timeline : changedTimelines)
-			{
-				tl_update_values(ScopeAny(timeline));
-				tl_update_matrix(ScopeAny(timeline));
-			}
-			tl_update_matrix(app);
-			app_update_tl_edit(app);
-			global::_app->project_changed = true;
-			view_changed();
-		}
-
-		QJsonArray results;
-		for (const Target& target : targets)
-		{
-			QJsonArray position;
-			for (int axis = 0; axis < 3; axis++)
-				position.append(target.keyframe->value.Value(e_value_POS_X + axis).ToReal());
-			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
-				{"frame", target.keyframe->position.ToReal()}, {"position", position},
-				{"changed", target.changed}});
-		}
-		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
+		return ToolEditExistingTransformKeys(args, true);
 	}
 
 	QJsonObject McpServer::ToolSetKeyframeTransforms(const QJsonObject& args)
 	{
+		return ToolEditExistingTransformKeys(args, false);
+	}
+
+	QJsonObject McpServer::ToolEditExistingTransformKeys(const QJsonObject& args, bool positionsOnly)
+	{
 		if (!ClipEditorIdle())
-			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+			return MakeTextResult(positionsOnly ? "Pause playback and finish the active inline edit first." :
+				"Pause playback and finish the current editor operation first.", true);
+		if (positionsOnly && !args["targets"].isArray())
+			return MakeTextResult("targets must be an array.", true);
 		const QJsonArray inputs = args["targets"].toArray();
-		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
-			return MakeTextResult("Provide 1 to 256 existing transform keyframes.", true);
+		if ((!positionsOnly && args.size() != 1) || !args["targets"].isArray() ||
+			inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult(positionsOnly ? "Invalid number of targets." :
+				"Provide 1 to 256 existing transform keyframes.", true);
 
 		const char* names[]{"position", "rotation", "scale"};
 		const IntType channels[]{e_value_POS_X, e_value_ROT_X, e_value_SCA_X};
@@ -4122,6 +3950,11 @@ namespace CppProject
 		for (const QJsonValue& input : inputs)
 		{
 			const QJsonObject item = input.toObject();
+			if (positionsOnly && !input.isObject())
+				return MakeTextResult("Each target must be an object.", true);
+			if (positionsOnly && (item.size() != 3 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty()))
+				return MakeTextResult("Each target requires save_id, frame and position.", true);
 			if (!input.isObject() || !item["save_id"].isString() || item["save_id"].toString().isEmpty())
 				return MakeTextResult("Each target requires a timeline save_id, frame and transform group.", true);
 			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
@@ -4129,9 +3962,19 @@ namespace CppProject
 					it.key() != "rotation" && it.key() != "scale")
 					return MakeTextResult("Unknown transform target property: " + it.key(), true);
 			RealType frame;
-			if (!ReadFrame(item, frame, true))
-				return MakeTextResult("Invalid existing keyframe position.", true);
+			if (!ReadFrame(item, frame, true) || (positionsOnly && !IsNumericPoint(item["position"], 3)))
+				return MakeTextResult(positionsOnly ? "Invalid target frame or position." :
+					"Invalid existing keyframe position.", true);
 			obj_timeline* tl = FindTimelineByArg(item);
+			if (positionsOnly)
+			{
+				if (!tl || !tl->animated || tl->lock || tl->parent != global::_app->id ||
+					!tl->value_type.IntValue(e_value_type_TRANSFORM_POS))
+					return MakeTextResult("Target requires an unlocked, animated root timeline with position channels.", true);
+				if (List* children = FindList(tl->tree_list))
+					if (!children->vec.isEmpty())
+						return MakeTextResult("Target timeline must have no children.", true);
+			}
 			if (!tl || !tl->animated || tl->lock || tl->type == e_tl_type_MODIFIER)
 				return MakeTextResult("Target requires an unlocked animated transform timeline.", true);
 			obj_keyframe* key = FindKeyframe(tl, frame);
@@ -4161,9 +4004,13 @@ namespace CppProject
 					if (!edit)
 						continue;
 					const RealType value = values[axis].toDouble();
-					if (!std::isfinite(value) || tl_value_clamp_constraint(ScopeAny(tl->id), vid,
+					if (!std::isfinite(value))
+						return MakeTextResult(positionsOnly ? QString("Position components must be finite.") :
+							QString("Local ") + names[group] + " is outside native value limits.", true);
+					if (tl_value_clamp_constraint(ScopeAny(tl->id), vid,
 						tl_value_clamp(vid, value)).ToReal() != value)
-						return MakeTextResult(QString("Local ") + names[group] + " is outside native value limits.", true);
+						return MakeTextResult(positionsOnly ? QString("Position is outside the timeline's native value limits.") :
+							QString("Local ") + names[group] + " is outside native value limits.", true);
 					if (target.oldValues[n].ToReal() != value)
 					{
 						target.newValues[n] = value;

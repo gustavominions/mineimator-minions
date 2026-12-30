@@ -47,7 +47,10 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-context-") as tmp:
     call("set_playback", marker=12, playing=False)
     dirty = call("get_shot_context", camera_save_id=cam_a)
     assert not dirty["queue_preconditions"]["saved_project_present"]
-    call("project_action", action="save")
+    cue_start = call("timeline_markers", action="create", frame=2, name="in cue", color_index=0)["marker_save_id"]
+    cue_end = call("timeline_markers", action="create", frame=17, name="out cue", color_index=0)["marker_save_id"]
+    cue_equal = call("timeline_markers", action="create", frame=2, name="same frame", color_index=0)["marker_save_id"]
+    saved_path = call("project_action", action="save")["path"]
     scene = call("list_timelines")["timelines"]
     before = call("get_app_state")
     cameras = [r for r in scene if r["type_id"] == next(x["type_id"] for x in scene if x["save_id"]==cam_a)]
@@ -77,6 +80,28 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-context-") as tmp:
     assert v["output_frames"] == math.ceil((17.5-2.25)/before["project_tempo"]*24)
     assert v["seconds"] == (17.5-2.25)/before["project_tempo"] and v["queue_range_valid"]
     assert not call("get_shot_context", end_frame=10000000, fps=240)["video_range"]["queue_range_valid"]
+    assert result["range_source"] == "frames" and default["range_source"] == "full"
+    assert result["timeline_region"] is None
+    cues = call("get_shot_context", camera_save_id=cam_a, start_marker_save_id=cue_start, end_marker_save_id=cue_end, fps=24)
+    assert cues["range_source"] == "markers"
+    assert cues["cue_markers"] == {
+        "start": {"marker_save_id": cue_start, "name": "in cue", "frame": 2},
+        "end": {"marker_save_id": cue_end, "name": "out cue", "frame": 17},
+    }
+    cue_range = cues["video_range"]
+    numeric = call("get_shot_context", camera_save_id=cam_a, start_frame=2, end_frame=17, fps=24)
+    assert cue_range == numeric["video_range"] and cue_range["seconds"] == 15 / before["project_tempo"]
+    for invalid in (
+        {"start_marker_save_id": cue_start}, {"end_marker_save_id": cue_end},
+        {"start_marker_save_id": cue_end, "end_marker_save_id": cue_start},
+        {"start_marker_save_id": cue_start, "end_marker_save_id": cue_equal},
+        {"start_marker_save_id": cube, "end_marker_save_id": cue_end},
+        {"start_marker_save_id": cue_start, "end_marker_save_id": "missing"},
+        {"start_marker_save_id": cue_start, "end_marker_save_id": cue_end, "start_frame": 2},
+        {"start_marker_save_id": cue_start, "end_marker_save_id": cue_end, "use_timeline_region": True},
+        {"use_timeline_region": True}, {"use_timeline_region": "yes"},
+    ):
+        call("get_shot_context", error=True, **invalid)
     for invalid in (
         {"camera_save_id":cube}, {"camera_save_id":"missing-camera-3125"}, {"camera_save_id":None},
         {"camera_save_id":""}, {"start_frame":-1}, {"start_frame":"1"}, {"end_frame":True},
@@ -101,4 +126,30 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-context-") as tmp:
     call("render_queue_control", action="clear")
     assert not call("render_queue_status")["jobs"]
     assert not Path(job["output_path"]).exists()
+    cue_job = dict(job, output_path=str(Path(tmp) / "cue.mp4"),
+                   start_frame=cue_range["start_frame"], end_frame=cue_range["end_frame"])
+    queued = call("render_queue_add", jobs=[cue_job])
+    assert queued["jobs"][0]["total_frames"] == cue_range["output_frames"]
+    call("render_queue_control", action="clear")
+    assert not Path(cue_job["output_path"]).exists()
+
+    document = json.loads(Path(saved_path).read_text(encoding="utf-8"))
+    document["project"]["timeline"]["region_start"] = 3
+    document["project"]["timeline"]["region_end"] = 18
+    region_path = Path(tmp) / "region.miproject"
+    region_path.write_text(json.dumps(document), encoding="utf-8")
+    assert call("project_action", action="open", path=str(region_path))["loaded"]
+    region_state = call("get_app_state")
+    region_scene = call("list_timelines")["timelines"]
+    selected = call("get_shot_context", use_timeline_region=True, fps=24)
+    assert selected["range_source"] == "timeline_region"
+    assert selected["timeline_region"] == {"start_frame": 3, "end_frame": 18}
+    assert selected["video_range"] == call("get_shot_context", start_frame=3, end_frame=18, fps=24)["video_range"]
+    full = call("get_shot_context")
+    assert full["range_source"] == "full" and full["video_range"]["start_frame"] == 0
+    assert full["video_range"]["end_frame"] == region_state["timeline_length"]
+    assert full["timeline_region"] == selected["timeline_region"]
+    call("get_shot_context", use_timeline_region=True, start_frame=3, error=True)
+    assert call("get_app_state") == region_state and call("list_timelines")["timelines"] == region_scene
 print("shot context camera selection, lens, native preview, queue estimate and read-only state passed")
+print("native authored cue-pair and selected timeline range resolution verified")

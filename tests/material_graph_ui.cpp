@@ -439,6 +439,48 @@ namespace CppProject
 				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 5 &&
 				global::_app->history_amount == channelHistory + 2, "V5 reload/edit lost type, result or history");
 			std::fprintf(stderr, "native V5 shader channel pins and graph checks passed\n");
+			add(MaterialGraph::Op::Remap01);
+			pin(1, "output");
+			pin(8, "input", 2);
+			check(status->text().contains("types do not match"), "RGB entered scalar range bound");
+			pin(4, "output");
+			pin(8, "input", 0);
+			pin(3, "output");
+			pin(8, "input", 1);
+			pin(5, "output");
+			pin(8, "input", 2);
+			pin(8, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			add(MaterialGraph::Op::Smoothstep);
+			pin(5, "output");
+			pin(9, "input", 0);
+			pin(3, "output");
+			pin(9, "input", 1);
+			pin(5, "output");
+			pin(9, "input", 2);
+			pin(9, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Metallic));
+			add(MaterialGraph::Op::Step);
+			pin(3, "output");
+			pin(10, "input", 0);
+			pin(4, "output");
+			pin(10, "input", 1);
+			pin(10, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(status->text().contains("types do not match"), "scalar range output entered tint");
+			pin(0, "input", int(MaterialGraph::Socket::Emissive));
+			check(global::_app->history_amount == channelHistory + 2, "V6 draft mutated history");
+			button("shaderApplyGraph");
+			const auto rangeOutputs = timeline->materialGraph->compiled->outputs;
+			check(rangeOutputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0 &&
+				rangeOutputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == 1 &&
+				rangeOutputs[std::size_t(MaterialGraph::Socket::Emissive)]->data[0] == 1 &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 6 &&
+				global::_app->history_amount == channelHistory + 3, "V6 native range graph Apply failed");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == channelHistory + 3, "V6 reload/no-op added history");
+			std::fprintf(stderr, "native V6 shader range pins and graph checks passed\n");
 
 			QTemporaryDir reuseFolder;
 			check(reuseFolder.isValid(), "could not create native graph reuse fixture");

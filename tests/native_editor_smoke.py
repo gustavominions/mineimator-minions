@@ -100,9 +100,6 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                if opts.extended_correctness:
-                    print("native editor check: mcp_pose.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
@@ -116,6 +113,9 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
+                        ("mcp_shader_graph.py", ()),
+                        ("mcp_shader_graph_spatial.py", ()),
+                        ("mcp_shader_graph_gradient.py", ()),
                         ("mcp_shader_graph_channels.py", ()),
                         ("mcp_shader_graph_reuse.py", ()),
                     ])

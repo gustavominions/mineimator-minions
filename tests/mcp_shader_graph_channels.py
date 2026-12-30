@@ -225,4 +225,43 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     call("history_action",action="redo")
     assert call("get_shader_graph",save_id=duplicate)==cleared
     assert call("get_shader_graph",save_id=shape)==g5
+    uniform6=graph(6,[scalar(1,.25),scalar(2,0),scalar(3,1),node(4,"remap01",[1,2,3]),
+        node(5,"smoothstep",[1,2,3]),node(6,"step",[1,1]),node(7,"remap01",[1,3,2]),
+        node(8,"combine_rgb",[4,5,7])],{"tint":8,"roughness":4,"metallic":5,"emissive":6})
+    u6=call("set_shader_graph",save_id=shape,graph=uniform6)
+    assert u6["graph"]==uniform6 and u6["outputs"]=={
+        "tint":[.25,.15625,.75],"roughness":.25,"metallic":.15625,"emissive":1}
+    uniform1=graph(1,[color(1,[.25,.15625,.75]),scalar(2,.25),scalar(3,.15625),scalar(4,1)],
+        {"tint":1,"roughness":2,"metallic":3,"emissive":4})
+    u6_images={mode:render(camera,mode) for mode in modes}
+    call("set_shader_graph",save_id=shape,graph=uniform1)
+    assert {mode:render(camera,mode) for mode in modes}==u6_images
+
+    checker6=graph(6,[{"id":1,"op":"uv_checker","cells":3},scalar(2,.5),node(3,"step",[1,2]),
+        node(4,"one_minus",[3]),node(5,"combine_rgb",[3,4,3])],{"tint":5})
+    c6=call("set_shader_graph",save_id=shape,graph=checker6)
+    assert c6["graph"]==checker6 and c6["outputs"]==c2["outputs"]
+    assert {mode:render(camera,mode) for mode in modes}==checker_images
+
+    gradient6=graph(6,[color(1,[1,0,0]),scalar(2,.25),scalar(3,1),scalar(4,0),
+        node(5,"step",[2,3]),node(6,"smoothstep",[3,4,3]),node(7,"combine_rgb",[5,5,6]),
+        {"id":8,"op":"uv_gradient","axis":"v","steps":8,"inputs":[1,7]}],{"tint":8,"metallic":5})
+    g6=call("set_shader_graph",save_id=shape,graph=gradient6)
+    assert g6["graph"]==gradient6 and g6["outputs"]==g4["outputs"]
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=shape)==c6
+    call("history_action",action="redo")
+    assert call("get_shader_graph",save_id=shape)==g6
+    saved=call("project_action",action="save")
+    for invalid in (dict(uniform6,version=5),dict(uniform1,version=6),
+        graph(6,[scalar(1,.5),node(2,"smoothstep",[1,1,1])],{"roughness":2}),
+        graph(6,[color(1,[1,0,0]),node(2,"step",[1,1])],{"metallic":2}),
+        dict(checker6,outputs={"tint":5,"roughness":3})):
+        call("set_shader_graph",save_id=shape,graph=invalid,error=True)
+        assert call("get_shader_graph",save_id=shape)==g6 and not call("get_app_state")["project_changed"]
+    call("project_action",action="open",path=saved["path"])
+    assert call("get_shader_graph",save_id=shape)==g6
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+print("scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed")
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")

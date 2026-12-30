@@ -907,8 +907,7 @@ namespace CppProject
 			}
 			else
 			{
-				if (idVar(idVar(sVar(tab), camera), video_template) == null_)
-					idVar(idVar(sVar(tab), camera), video_template) = find_videotemplate(idVar(global::tl_edit, value).Value(e_value_CAM_WIDTH), idVar(global::tl_edit, value).Value(e_value_CAM_HEIGHT));
+				idVar(idVar(sVar(tab), camera), video_template) = find_videotemplate(idVar(global::tl_edit, value).Value(e_value_CAM_WIDTH), idVar(global::tl_edit, value).Value(e_value_CAM_HEIGHT));
 				if (idVar(idVar(sVar(tab), camera), video_template) > IntType(0))
 					sVar(content_text) = text_get({ /*"project/video_size_template/"*/ STR(2258) + idVar(idVar(idVar(sVar(tab), camera), video_template), name) }) + /*" ("*/ STR(1654) + string(idVar(idVar(idVar(sVar(tab), camera), video_template), width)) + /*"x"*/ STR(371) + string(idVar(idVar(idVar(sVar(tab), camera), video_template), height)) + /*")"*/ STR(1655);
 				else

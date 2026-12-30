@@ -1763,6 +1763,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Optional audio track timeline save_id");
+			p["start_frame"] = MakeProp("number", "Start of half-open query interval, paired with end_frame");
+			p["end_frame"] = MakeProp("number", "Exclusive end of query interval");
+			p["offset"] = MakeProp("integer", "First matching clip, default 0");
+			p["limit"] = MakeProp("integer", "Clip page size, 1 to 256, default 128");
+			tools.append(MakeToolDef("list_audio_clips", "Read native audio keyframes across tracks or within one track, including clip timing, source readiness and gain. Range returns resolved overlapping clips and unresolved starts in the interval. Pages follow native track and keyframe order.", p));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
 			p["frame"] = MakeProp("integer", "Existing audio keyframe");
 			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
@@ -2042,6 +2051,7 @@ namespace CppProject
 		if (name == "bind_resource") return ToolBindResource(args);
 		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
+		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "get_asset_diagnostics") return ToolGetAssetDiagnostics(args);
 		if (name == "history_action") return ToolHistoryAction(args);
@@ -7016,6 +7026,97 @@ namespace CppProject
 			{"next_offset", end < count ? QJsonValue(qint64(end)) : QJsonValue(QJsonValue::Null)},
 			{"peaks", peaks}
 		});
+	}
+
+	QJsonObject McpServer::ToolListAudioClips(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "start_frame" && it.key() != "end_frame" &&
+				it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown audio clip query argument.", true);
+		obj_timeline* selected = nullptr;
+		if (args.contains("save_id"))
+		{
+			if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+				return MakeTextResult("Invalid audio track save_id.", true);
+			selected = FindTimelineByArg(args);
+			if (!selected || selected->type != e_tl_type_AUDIO_TRACK)
+				return MakeTextResult("Audio track not found.", true);
+		}
+		const bool ranged = args.contains("start_frame") || args.contains("end_frame");
+		const double start = args["start_frame"].toDouble(-1);
+		const double end = args["end_frame"].toDouble(-1);
+		if (ranged && (!args["start_frame"].isDouble() || !args["end_frame"].isDouble() ||
+			!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start))
+			return MakeTextResult("Provide a finite nonnegative half-open frame interval.", true);
+		int offset = 0, limit = 128;
+		auto readPage = [&](const char* key, int minimum, int maximum, int& value) {
+			if (!args.contains(key))
+				return true;
+			const double n = args[key].toDouble(-1);
+			if (!args[key].isDouble() || !std::isfinite(n) || n != std::floor(n) || n < minimum || n > maximum)
+				return false;
+			value = int(n);
+			return true;
+		};
+		if (!readPage("offset", 0, std::numeric_limits<int>::max(), offset) || !readPage("limit", 1, 256, limit))
+			return MakeTextResult("offset must be nonnegative and limit must be 1 to 256.", true);
+		const double tempo = global::_app->project_tempo.ToReal();
+		if (!(tempo > 0) || !std::isfinite(tempo))
+			return MakeTextResult("Project tempo is unavailable.", true);
+		QJsonArray clips;
+		qint64 total = 0;
+		auto visit = [&](obj_timeline* track) {
+			if (!track || track->type != e_tl_type_AUDIO_TRACK || !track->animated)
+				return;
+			List* keys = FindList(track->keyframe_list);
+			if (!keys)
+				return;
+			for (const auto& entry : keys->vec)
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (!key)
+					continue;
+				const double frame = key->position.ToReal();
+				const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+				obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
+				if (source && source->type != e_res_type_SOUND)
+					source = nullptr;
+				const bool ready = source && source->ready && source->sound_samples > 0;
+				const double length = ready ? tl_keyframe_length(key->id) : 0;
+				const bool resolved = ready && std::isfinite(length) && length > 0 && std::isfinite(frame + length);
+				if (ranged && (frame >= end || (resolved ? frame + length <= start : frame < start)))
+					continue;
+				if (total++ < offset || clips.size() >= limit)
+					continue;
+				QJsonObject row{
+					{"save_id", track->save_id.ToStr().QStr()}, {"track_name", track->name.ToStr().QStr()},
+					{"frame", frame}, {"hidden", bool(track->hide)}, {"locked", bool(track->lock)},
+					{"source_ready", ready}, {"timing_resolved", resolved},
+					{"resource_save_id", source ? QJsonValue(source->save_id.ToStr().QStr()) : QJsonValue(QJsonValue::Null)},
+					{"filename", source ? QJsonValue(source->filename.ToStr().QStr()) : QJsonValue(QJsonValue::Null)},
+					{"volume", key->value.Value(e_value_SOUND_VOLUME).ToReal()},
+					{"pitch", key->value.Value(e_value_SOUND_PITCH).ToReal()},
+					{"trim_start_seconds", key->value.Value(e_value_SOUND_START).ToReal()},
+					{"tail_adjustment_seconds", key->value.Value(e_value_SOUND_END).ToReal()},
+					{"loop", key->value.Value(e_value_SOUND_END) > IntType(0)},
+					{"source_duration_seconds", ready ? QJsonValue(double(source->sound_samples) / sample_rate_) : QJsonValue(QJsonValue::Null)},
+					{"duration_frames", resolved ? QJsonValue(length) : QJsonValue(QJsonValue::Null)},
+					{"duration_seconds", resolved ? QJsonValue(length / tempo) : QJsonValue(QJsonValue::Null)},
+					{"end_frame", resolved ? QJsonValue(frame + length) : QJsonValue(QJsonValue::Null)}
+				};
+				clips.append(row);
+			}
+		};
+		if (selected)
+			visit(selected);
+		else if (List* timelines = FindList(global::_app->project_timeline_list))
+			for (const auto& entry : timelines->vec)
+				visit(ObjTypeOpt(obj_timeline, entry.value.ToInt()));
+		const qint64 next = qint64(offset) + clips.size();
+		return MakeJsonResult(QJsonObject{{"clips", clips}, {"count", clips.size()}, {"project_tempo", tempo},
+			{"page", QJsonObject{{"offset", offset}, {"limit", limit}, {"total", total},
+				{"next_offset", next < total ? QJsonValue(next) : QJsonValue(QJsonValue::Null)}}}});
 	}
 
 	QJsonObject McpServer::ToolConfigureAudioClip(const QJsonObject& args)

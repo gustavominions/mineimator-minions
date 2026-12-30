@@ -322,6 +322,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port" | tee "$smoke/video-template-mcp.log"
             grep -F 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' "$smoke/video-template-mcp.log"
             grep -F 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' "$smoke/video-template-mcp.log"
+            grep -F 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' "$smoke/video-template-mcp.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
@@ -367,6 +368,7 @@ jobs:
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_track_meter.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_reactive.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-reactive-fixture"
@@ -514,6 +516,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
             grep -F 'native shared cinematic video template menu catalog and project action passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera selected lens keys panel and grouped history passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

@@ -82,6 +82,7 @@ namespace CppProject
 		QJsonObject ToolSetVideoTemplate(const QJsonObject& args);
 		QJsonObject ToolGetCameraLens(const QJsonObject& args);
 		QJsonObject ToolSetCameraLens(const QJsonObject& args);
+		QJsonObject ToolSetCameraLensKeys(const QJsonObject& args);
 		QJsonObject ToolCameraCutSheet(const QJsonObject& args);
 		QJsonObject ToolCameraCut(const QJsonObject& args, bool apply);
 		QJsonObject ToolCameraFocusTarget(const QJsonObject& args, bool apply);
@@ -136,6 +137,7 @@ namespace CppProject
 		QJsonObject ToolListAudioClips(const QJsonObject& args);
 		QJsonObject ToolTimelineMarkers(const QJsonObject& args);
 		QJsonObject ToolGetAudioTrackMeter(const QJsonObject& args);
+		QJsonObject ToolAudioSpatial(const QJsonObject& args, bool apply);
 		QJsonObject ToolListResources();
 		QJsonObject ToolGetAssetDiagnostics(const QJsonObject& args);
 		QJsonObject ToolHistoryAction(const QJsonObject& args);

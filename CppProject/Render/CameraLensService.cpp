@@ -344,6 +344,30 @@ namespace CppProject::CameraLens
 				status->setWordWrap(true);
 				status->setObjectName("cameraLensStatus");
 				layout->addWidget(status);
+				auto* applyKeys = new QPushButton("Apply lens to selected camera keys");
+				applyKeys->setObjectName("cameraLensApplyKeys");
+				layout->addWidget(applyKeys);
+				connect(applyKeys, &QPushButton::clicked, this, [this] {
+					bool focalOk = false, sensorOk = false;
+					const double mm = focal->text().toDouble(&focalOk), gate = sensor->text().toDouble(&sensorOk);
+					auto* camera = Target();
+					if (!camera || !focalOk || !sensorOk)
+					{
+						status->setText("Enter finite positive lens and sensor values.");
+						return;
+					}
+					QVector<LensTarget> targets;
+					if (const auto* keys = FindList(camera->keyframe_list))
+						for (const auto& entry : keys->vec)
+							if (auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()); key && key->selected)
+								targets.push_back({camera, key->position.ToReal(), mm, gate});
+					QJsonObject result;
+					QString error;
+					if (!ApplyLenses(targets, result, error))
+						status->setText(error);
+					else
+						status->setText(QString("Lens saved to selected keys (%1 changed).").arg(result["changed"].toInt()));
+				});
 				auto* focusLabel = new QLabel("Focus at current marker (target pivot)");
 				layout->addWidget(focusLabel);
 				focusTarget = new QComboBox;
@@ -532,6 +556,111 @@ namespace CppProject::CameraLens
 		candidate.focal = *focal;
 		candidate.horizontalFov = *horizontal;
 		out = candidate;
+		error.clear();
+		return true;
+	}
+
+	bool ApplyLenses(const QVector<LensTarget>& inputs, QJsonObject& out, QString& error)
+	{
+		if (inputs.isEmpty() || inputs.size() > MaxKeyframeBatch || load_active())
+		{
+			error = "Choose 1 to 256 existing camera keyframes in an idle editor.";
+			return false;
+		}
+		struct Target
+		{
+			obj_timeline* camera;
+			obj_keyframe* key;
+			IntType index;
+			Reading reading;
+			double requested, previous;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& input : inputs)
+		{
+			const auto fov = VerticalFov(input.focal, input.sensorHeight);
+			if (!fov || !Editable(input.camera, input.frame))
+			{
+				error = "Choose unlocked existing camera keyframes and valid native lenses.";
+				return false;
+			}
+			auto* key = Keyframe(input.camera, input.frame);
+			const IntType index = ds_list_find_index(input.camera->keyframe_list, key->id);
+			if (index < 0 || seen.contains(key->id))
+			{
+				error = "Camera keyframe is missing or duplicated.";
+				return false;
+			}
+			seen.insert(key->id);
+			Reading reading;
+			if (!Read(input.camera, input.sensorHeight, input.frame, reading, error))
+				return false;
+			if (tl_value_clamp_constraint(ScopeAny(input.camera->id), e_value_CAM_FOV,
+				tl_value_clamp(e_value_CAM_FOV, RealType(*fov))).ToReal() != *fov)
+			{
+				error = "Lens is outside the camera's native value limits.";
+				return false;
+			}
+			const double previous = reading.verticalFov;
+			const auto focal = EquivalentFocal(*fov, input.sensorHeight);
+			const auto horizontal = HorizontalFov(*fov, reading.width / reading.height);
+			if (!focal || !horizontal)
+			{
+				error = "Invalid camera lens or framing.";
+				return false;
+			}
+			reading.verticalFov = *fov;
+			reading.focal = *focal;
+			reading.horizontalFov = *horizontal;
+			const bool differs = previous != *fov;
+			targets.push_back({input.camera, key, index, reading, input.focal, previous, differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			history->value = ArrType::From({ IntType(e_value_CAM_FOV) });
+			history->par_set_amount = 1;
+			history->par_set_n = 1;
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.camera->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(ArrType::From({ RealType(target.previous) }));
+				history->kf_set_new_value.Append(ArrType::From({ RealType(target.reading.verticalFov) }));
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+		{
+			QJsonObject row = Json(target.reading);
+			row["camera_save_id"] = target.camera->save_id.ToStr().QStr();
+			row["requested_focal_length_mm"] = target.requested;
+			row["changed"] = target.changed;
+			rows.append(row);
+		}
+		out = QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", rows}};
 		error.clear();
 		return true;
 	}

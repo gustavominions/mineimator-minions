@@ -70,13 +70,15 @@ with tempfile.TemporaryDirectory(prefix="minions-keyframes-") as tmp:
     before_parent = keys(parent)
     call("select_timelines", save_ids=[child])
 
-    result = call("set_keyframes", save_id=parent, keyframes=[
+    result = call("set_keyframes", save_id=parent, include_values=True, keyframes=[
         {"frame": 0, "values": {"POS_X": 7}},
         {"frame": 10, "values": {"POS_Z": 44}},
         {"frame": 20, "values": {"ROT_Z": 55}},
     ])
     assert result["completed"] == 3 and result["undo_grouped"] is False, result
     actual = keys(parent)
+    assert [item["created"] for item in result["keyframes"]] == [False, True, False]
+    assert {item["frame"]: item["values"] for item in result["keyframes"]} == actual
     assert sorted(actual) == [0, 10, 20], actual
     assert actual[0]["POS_X"] == 7
     assert actual[0]["POS_Y"] == before_parent[0]["POS_Y"] == 9
@@ -105,4 +107,54 @@ with tempfile.TemporaryDirectory(prefix="minions-keyframes-") as tmp:
         {"frame": 0, "values": {"POS_Y": 1}},
     ])
     assert keys(parent) == before
-    print("batch application, inherited selection isolation, prevalidation and individual undo verified")
+    call("set_keyframes", save_id=parent, error=True, keyframes=[
+        {"frame": 0, "values": {"POS_X": 99}},
+        {"frame": 30, "values": {"POS_X": 4, "pos_x": 5}},
+    ])
+    call("set_keyframes", save_id=parent, error=True, include_values="yes", keyframes=[
+        {"frame": 0, "values": {"POS_X": 99}},
+    ])
+    assert keys(parent) == before and keys(child) == before_child
+    assert call("get_app_state") == before_app
+
+    compact = call("set_keyframes", save_id=parent, keyframes=[
+        {"frame": 20, "values": {"ROT_Z": 29, "pos_x": 81}},
+    ])
+    assert compact["completed"] == 1
+    assert set(compact) == {"completed", "save_id", "undo_grouped", "keyframes"}
+    assert set(compact["keyframes"][0]) == {"frame", "keyframe_id"}
+    assert keys(parent)[20]["ROT_Z"] == 29 and keys(parent)[20]["POS_X"] == 81
+    before_query = call("get_app_state")
+    full = call("get_timeline", save_id=parent)
+    assert "keyframe_page" not in full
+    pages = []
+    for offset in range(0, 3, 2):
+        item = call("get_timeline", save_id=parent, keyframe_offset=offset, keyframe_limit=2)
+        assert item["keyframe_page"] == {
+            "offset": offset, "limit": 2, "total": 3,
+            "next_offset": 2 if offset == 0 else None,
+        }, item
+        pages.extend(item["keyframes"])
+        assert {k: v for k, v in item.items() if k not in ("keyframes", "keyframe_page")} == \
+            {k: v for k, v in full.items() if k != "keyframes"}
+    assert pages == full["keyframes"]
+    end = call("get_timeline", save_id=parent, keyframe_offset=3)
+    assert end["keyframes"] == [] and end["keyframe_page"] == {
+        "offset": 3, "limit": 128, "total": 3, "next_offset": None,
+    }, end
+    distant = call("get_timeline", save_id=parent, keyframe_offset=2147483647, keyframe_limit=256)
+    assert distant["keyframes"] == [] and distant["keyframe_page"]["next_offset"] is None
+    zero = call("get_timeline", save_id=parent, keyframe_offset=0)
+    assert zero["keyframes"] == full["keyframes"] and zero["keyframe_page"]["next_offset"] is None
+    snapshot = call("get_timelines", save_ids=[parent, child], include_children=True,
+                    keyframe_limit=1)
+    assert snapshot["timelines"] == [
+        call("get_timeline", save_id=sid, keyframe_limit=1) for sid in (parent, child)
+    ]
+    for invalid in ({"keyframe_offset": -1}, {"keyframe_offset": 0.5}, {"keyframe_offset": 2147483648},
+                    {"keyframe_limit": 0}, {"keyframe_limit": 257}, {"keyframe_limit": "2"}):
+        call("get_timeline", save_id=parent, error=True, **invalid)
+    call("get_timelines", save_ids=[parent], include_keyframes=False, keyframe_limit=1, error=True)
+    assert call("get_app_state") == before_query
+    assert call("get_timeline", save_id=parent) == full
+    print("batch results, inherited selection isolation, undo and read-only pagination verified")

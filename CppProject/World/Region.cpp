@@ -590,12 +590,12 @@ namespace CppProject
 		// Find section
 		uint16_t sectionIndex = ((pos.y >> 4) - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ + (pos.z >> 4) * REGION_SIZE_CHUNKS + (pos.x >> 4);
 		Section* section = loadedSections[sectionIndex];
-		if (!section) // Not loaded
+		if (!section || section->chunk->error)
 			return { true, true, false, 0 }; // Solid
 
 		// Find style in section
 		uint16_t blockIndex = (pos.y & SECTION_SIZEM1) * SECTION_SIZE2 + (pos.z & SECTION_SIZEM1) * SECTION_SIZE + (pos.x & SECTION_SIZEM1); // YZX order
-		if (section->preview.blockStyleIndices.Size())
+		if (section->preview.states.Size())
 			return section->preview.states.Value(blockIndex);
 		else
 			return section->preview.singleState;

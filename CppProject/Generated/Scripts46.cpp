@@ -7,6 +7,10 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/Buffer.hpp"
+
+#include <cstring>
+#include <limits>
 
 namespace CppProject
 {
@@ -984,7 +988,21 @@ namespace CppProject
 	
 	void json_save_indent()
 	{
-		for (IntType _it = 0, _it_max = global::json_indent; _it < _it_max; _it++)
+		const IntType count = global::json_indent;
+		if (count <= 0)
+			return;
+		if (Buffer* buf = FindBuffer(global::buffer_current); buf && buf->grow && buf->align == 1 &&
+			buf->pos >= 0 && buf->pos <= std::numeric_limits<IntType>::max() - count)
+		{
+			const IntType end = buf->pos + count;
+			if (buf->EnsureWritable(end))
+			{
+				std::memset(buf->data.data + buf->pos, static_cast<unsigned char>(e_json_char_TAB), size_t(count));
+				buf->pos = end;
+				return;
+			}
+		}
+		for (IntType i = 0; i < count; ++i)
 			buffer_write_byte(e_json_char_TAB);
 	}
 	

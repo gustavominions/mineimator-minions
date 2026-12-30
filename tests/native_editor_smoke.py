@@ -37,8 +37,8 @@ def create_project(opener, url, folder):
     assert Path(state["project_folder"]).resolve() == folder.resolve(), state
 
 
-def wait_ready(proc, opener, url, port):
-    deadline = time.monotonic() + 240
+def wait_ready(proc, opener, url, port, timeout=240):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"editor exited with code {proc.returncode}")
@@ -52,14 +52,18 @@ def wait_ready(proc, opener, url, port):
         if state["assets_ready"] is True and state["window_state"] == "":
             return
         time.sleep(1)
-    raise TimeoutError("native editor did not reach assets_ready")
+    raise TimeoutError(f"native editor did not reach assets_ready within {timeout} seconds")
 
 
 def main():
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
+    parser.add_argument("--startup-timeout", type=int, default=240)
+    parser.add_argument("--extended-correctness", action="store_true")
     opts = parser.parse_args()
+    if opts.startup_timeout <= 0:
+        parser.error("--startup-timeout must be positive")
     app = opts.disposable_editor.resolve(strict=True)
     assert app.is_file()
     tests = Path(__file__).resolve().parent
@@ -75,9 +79,18 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
-            folder = root / var.lower()
-            folder.mkdir()
+        user_dirs = {var: root / var.lower() for var in (
+            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+        )}
+        if os.name == "nt":
+            profile = user_dirs["USERPROFILE"]
+            user_dirs["HOME"] = profile
+            user_dirs["APPDATA"] = profile / "AppData" / "Roaming"
+            user_dirs["LOCALAPPDATA"] = profile / "AppData" / "Local"
+            env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(str(profile))
+        for var, folder in user_dirs.items():
+            folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
         log = root / "editor.log"
         with log.open("wb") as output:
@@ -86,11 +99,28 @@ def main():
                 cwd=app.parent, env=env, stdout=output, stderr=subprocess.STDOUT,
             )
             try:
-                wait_ready(proc, opener, url, port)
+                wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    print("native editor check: mcp_pose.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                for filename in ("mcp_scene.py", "mcp_save_preview.py"):
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.extended_correctness:
+                    checks.extend([
+                        ("mcp_resource_persistence.py", ()),
+                        ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
+                        ("mcp_playback_tempo.py", ()),
+                        ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_delete_keyframes_bulk.py", ()),
+                        ("mcp_world_export.py", ()),
+                        ("mcp_mode_visible.py", ()),
+                        ("mcp_light_mode_visible.py", ()),
+                        ("mcp_transport_backpressure.py", ()),
+                    ])
+                for filename, extra in checks:
+                    print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
-                        [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
+                        [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
                 assert proc.poll() is None, proc.returncode

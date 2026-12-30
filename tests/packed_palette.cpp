@@ -1,5 +1,6 @@
 #include "../CppProject/World/PackedPalette.hpp"
 #include "../CppProject/World/LegacyChunk.hpp"
+#include <algorithm>
 #include <cassert>
 #include <random>
 #include <vector>
@@ -44,6 +45,26 @@ int main()
 				const auto data = Encode(input, bits, padded);
 				assert(DecodePaletteIndices(data.data(), data.size(), decoded.data(), count, paletteSize, minBits, padded));
 				assert(input == decoded);
+				std::vector<uint16_t> mapped(count);
+				std::vector<uint8_t> states(count);
+				size_t seen = 0;
+				bool transparent = false;
+				assert(ForEachPaletteIndex(data.data(), data.size(), count, paletteSize, minBits, padded,
+					[&](size_t b, uint16_t index) {
+						assert(b == seen++);
+						mapped[b] = uint16_t(index * 97u + 31u);
+						states[b] = uint8_t(((index & 7) << 4) | std::min(size_t(15), b % 31));
+						transparent |= bool(index & 1);
+					}));
+				assert(seen == count);
+				bool expectedTransparent = false;
+				for (size_t b = 0; b < count; ++b)
+				{
+					assert(mapped[b] == uint16_t(input[b] * 97u + 31u));
+					assert(states[b] == uint8_t(((input[b] & 7) << 4) | std::min(size_t(15), b % 31)));
+					expectedTransparent |= bool(input[b] & 1);
+				}
+				assert(transparent == expectedTransparent);
 				assert(!DecodePaletteIndices(data.data(), data.size() - 1, decoded.data(), count, paletteSize, minBits, padded));
 				assert(!DecodePaletteIndices(data.data(), data.size() + 1, decoded.data(), count, paletteSize, minBits, padded));
 			}

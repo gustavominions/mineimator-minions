@@ -4798,6 +4798,11 @@
 		"grade_gain_color": "Gain color",
 		"grade_contrast": "Contrast",
 		"grade_pivot": "Contrast pivot",
+		"grade_copy": "Copy grade",
+		"grade_paste": "Paste grade",
+		"grade_reset": "Reset creative grade",
+		"grade_copied": "Creative grade copied.",
+		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",
@@ -6227,6 +6232,14 @@
 		"light": "LIGHT",
 		"light/": {
 			"color": "Color",
+			"temperature": "Set color from temperature",
+			"temperature/": {
+				"2700": "2700 K",
+				"3200": "3200 K",
+				"5600": "5600 K",
+				"6500": "6500 K",
+				"8000": "8000 K"
+			},
 			"strength": "Strength",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",

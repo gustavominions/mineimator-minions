@@ -323,6 +323,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
           fi
           if [ "$RENDER_BENCH" = true ]; then

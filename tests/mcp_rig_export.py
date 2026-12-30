@@ -173,4 +173,56 @@ with tempfile.TemporaryDirectory(prefix="minions-rig-") as tmp:
     assert call("project_action", action="open", path=str(scene))["loaded"]
     assert call("project_action", action="save")["saved"]
     check_package()
-    print("rig native export, import remap, dependency rejection, texture package and save/reopen passed")
+    call("project_action", action="new", name="model-source", folder=str(directory / "model-project"))
+    model_dir = directory / "model-input"
+    model_dir.mkdir()
+    model_file = model_dir / "fixture.mimodel"
+    model = {
+        "name": "fixture",
+        "texture": "model-diffuse.png",
+        "texture_normal": "model-normal.png",
+        "texture_size": [16, 16],
+        "parts": [{"name": "body", "position": [0, 0, 0],
+                   "shapes": [{"type": "block", "from": [0, 0, 0], "to": [4, 4, 4], "uv": [0, 0]}]}],
+    }
+    model_file.write_text(json.dumps(model), encoding="utf-8")
+    for name in ("model-diffuse.png", "model-normal.png", "unrelated.png"):
+        (model_dir / name).write_bytes(texture())
+    result = call("import_asset_to_scene", path=str(model_file))
+    assert result["created_count"] >= 2, result
+    model_root = next(t["save_id"] for t in result["created_timelines"] if "parent_save_id" not in t)
+    saved = call("project_action", action="save")
+    model_project = Path(saved["path"]).parent
+    expected_files = {name: (model_project / name).read_bytes()
+                      for name in ("fixture.mimodel", "model-diffuse.png", "model-normal.png")}
+    model_package = directory / "model-package" / "rig.miobject"
+    result = call("export_rig", save_id=model_root, output_path=str(model_package), include_resources=True)
+    assert result["saved"] and result["resource_count"] == 1, result
+    assert {p.name for p in model_package.parent.iterdir()} == {"rig.miobject", *expected_files}
+    for name, data in expected_files.items():
+        assert (model_package.parent / name).read_bytes() == data
+    local_normal = model_project / "model-normal.png"
+    aside = directory / "held-normal.png"
+    local_normal.rename(aside)
+    try:
+        rejected_model = directory / "missing-model-dependency" / "rig.miobject"
+        call("export_rig", save_id=model_root, output_path=str(rejected_model), include_resources=True, error=True)
+        assert not rejected_model.parent.exists()
+    finally:
+        aside.rename(local_normal)
+
+    call("project_action", action="new", name="model-import", folder=str(directory / "model-imported"))
+    result = call("import_asset_to_scene", path=str(model_package))
+    assert result["created_count"] >= 2, result
+    imported_root = next(t["save_id"] for t in result["created_timelines"] if "parent_save_id" not in t)
+    saved = call("project_action", action="save")
+    scene = Path(saved["path"])
+    document = json.loads(scene.read_bytes())
+    timeline = next(t for t in document["timelines"] if t["id"] == imported_root)
+    template = next(t for t in document["templates"] if t["id"] == timeline["temp"])
+    model_resource = next(r for r in document["resources"] if r["id"] == template["model"])
+    assert (scene.parent / model_resource["filename"]).read_bytes() == expected_files["fixture.mimodel"]
+    assert all((scene.parent / name).is_file() for name in ("model-diffuse.png", "model-normal.png"))
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    assert call("get_timeline", save_id=imported_root)["save_id"] == imported_root
+    print("rig native export, import remap, dependency rejection, texture/model package and save/reopen passed")

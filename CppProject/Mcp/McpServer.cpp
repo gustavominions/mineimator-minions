@@ -1533,6 +1533,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["new_name"] = MakeProp("string", "New clip name (1 to 256 characters after trimming)");
+			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1931,7 +1937,8 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);

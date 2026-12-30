@@ -1,4 +1,5 @@
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialPresetLibrary.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphLayout.hpp"
 #include "Render/MaterialGraphEdit.hpp"
@@ -47,6 +48,7 @@ namespace CppProject::MaterialGraph
 		constexpr qreal Width = 180;
 		constexpr qreal PinSize = 12;
 		constexpr int CheckerPalette = int(OpNames.size());
+		constexpr int StripePalette = CheckerPalette + 1;
 
 		class Canvas : public QGraphicsView
 		{
@@ -134,6 +136,7 @@ namespace CppProject::MaterialGraph
 				for (std::size_t i = 0; i < OpNames.size(); ++i)
 					opBox->addItem(QString::fromLatin1(OpNames[i]), int(i));
 				opBox->addItem("uv_checker", CheckerPalette);
+				opBox->addItem("uv_stripes", StripePalette);
 				tools->addWidget(opBox);
 				auto button = [](const QString& label, const QString& name) {
 					auto* item = new QPushButton(label);
@@ -143,6 +146,37 @@ namespace CppProject::MaterialGraph
 				auto* add = addButton = button("Add node", "shaderAddNode");
 				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
 				auto* duplicate = duplicateButton = button("Duplicate selected", "shaderDuplicateNodes");
+				auto* searchBox = new QLineEdit;
+				searchBox->setObjectName("shaderNodeSearch");
+				searchBox->setPlaceholderText("Filter nodes...");
+				searchBox->setMaximumWidth(140);
+				connect(searchBox, &QLineEdit::textChanged, this, [this](const QString& query) {
+					const QString q = query.trimmed().toLower();
+					for (auto it = cards.constBegin(); it != cards.constEnd(); ++it)
+					{
+						const Node* n = Find(it.key());
+						const bool match = q.isEmpty() || (n && NodeName(*n).toLower().contains(q));
+						it.value()->setOpacity(match ? 1.0 : 0.25);
+					}
+				});
+				auto* presetCombo = new QComboBox;
+				presetCombo->setObjectName("shaderPresetCombo");
+				for (const auto& p : BuiltinMaterialPresets())
+					presetCombo->addItem(QString::fromLatin1(p.name), QString::fromLatin1(p.id));
+				auto* loadPreset = button("Load preset", "shaderLoadPreset");
+				connect(loadPreset, &QPushButton::clicked, this, [this, presetCombo] {
+					if (unavailable) return;
+					const auto* p = FindMaterialPreset(presetCombo->currentData().toString());
+					if (!p) return;
+					auto doc = LoadDocument(QString::fromLatin1(p->graphJson));
+					if (!doc || !doc->compiled) return;
+					UseDocument(doc);
+					pending = 0;
+					clearRequested = false;
+					dirty = doc->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
 				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
@@ -150,6 +184,9 @@ namespace CppProject::MaterialGraph
 				tools->addWidget(add);
 				tools->addWidget(remove);
 				tools->addWidget(duplicate);
+				tools->addWidget(searchBox);
+				tools->addWidget(presetCombo);
+				tools->addWidget(loadPreset);
 				tools->addStretch();
 				tools->addWidget(clear);
 				tools->addWidget(reload);
@@ -337,7 +374,7 @@ namespace CppProject::MaterialGraph
 			{
 				Compiled result;
 				QString error;
-				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error, gradientNode, gradientAxis, gradientSteps))
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
 					Status("Draft: " + error);
 				else
 					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
@@ -357,6 +394,7 @@ namespace CppProject::MaterialGraph
 					gradientNode = document->compiled->gradient->node;
 					gradientAxis = document->compiled->gradient->axis;
 					gradientSteps = document->compiled->gradient->steps;
+					gradientPattern = document->compiled->gradient->pattern;
 				}
 			}
 			void Reload()
@@ -396,7 +434,7 @@ namespace CppProject::MaterialGraph
 					return nullptr;
 				}
 				Compiled compiled;
-				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps))
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
 					return nullptr;
 				return MakeDocument(std::move(compiled));
 			}
@@ -479,9 +517,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op))
+				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op) || NoiseMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op))
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op) || node->op == Op::ColorTemperature || BlendMath(node->op))
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -492,9 +530,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
-				if (node->op == Op::Gradient || ChannelExtract(node->op))
+				if (node->op == Op::Gradient || ChannelExtract(node->op) || BlendMath(node->op))
 					return Type::Color;
-				if (node->op == Op::CombineRgb || RangeMath(node->op))
+				if (node->op == Op::CombineRgb || RangeMath(node->op) || node->op == Op::ColorTemperature || NoiseMath(node->op))
 					return Type::Scalar;
 				if (node->op == Op::ScaleColor || HsvMath(node->op))
 					return index == 0 ? Type::Color : Type::Scalar;
@@ -587,7 +625,9 @@ namespace CppProject::MaterialGraph
 			}
 			QString NodeName(const Node& node) const
 			{
-				return node.id == checkerMask ? QString("uv_checker") : QString::fromLatin1(OpNames[std::size_t(node.op)]);
+				return node.id == checkerMask ? QString("uv_checker") :
+					node.id == gradientNode && gradientPattern == GradientPattern::Stripes ? QString("uv_stripes") :
+					QString::fromLatin1(OpNames[std::size_t(node.op)]);
 			}
 			QString ConstantText(const Node& node) const
 			{
@@ -634,6 +674,9 @@ namespace CppProject::MaterialGraph
 							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
 							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
 							HsvMath(node.op) ? (k == 0 ? "rgb" : node.op == Op::HueShift ? "turns" : "factor") :
+							node.op == Op::ColorTemperature ? "kelvin" :
+							NoiseMath(node.op) ? (k == 0 ? "x" : k == 1 ? "y" : node.op == Op::ValueNoise ? "seed" : "lacunarity") :
+							node.op == Op::Power ? (k == 0 ? "base" : "exp") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
@@ -755,7 +798,7 @@ namespace CppProject::MaterialGraph
 					return;
 				}
 				if ((chosen == CheckerPalette && gradientNode) ||
-					(chosen == int(Op::Gradient) && (checkerMask || gradientNode)))
+					((chosen == int(Op::Gradient) || chosen == StripePalette) && (checkerMask || gradientNode)))
 				{
 					Status("Only one spatial node is supported per graph.");
 					return;
@@ -769,7 +812,7 @@ namespace CppProject::MaterialGraph
 				node.id = 1;
 				while (Find(node.id))
 					++node.id;
-				node.op = chosen == CheckerPalette ? Op::Scalar : static_cast<Op>(chosen);
+				node.op = chosen == CheckerPalette ? Op::Scalar : chosen == StripePalette ? Op::Gradient : static_cast<Op>(chosen);
 				if (chosen == CheckerPalette)
 				{
 					checkerMask = node.id;
@@ -779,7 +822,8 @@ namespace CppProject::MaterialGraph
 				{
 					gradientNode = node.id;
 					gradientAxis = GradientAxis::U;
-					gradientSteps = MaxGradientSteps;
+					gradientPattern = chosen == StripePalette ? GradientPattern::Stripes : GradientPattern::Ramp;
+					gradientSteps = chosen == StripePalette ? 4 : MaxGradientSteps;
 				}
 				else if (node.op == Op::Scalar)
 					node.constant[0] = .5;
@@ -827,7 +871,7 @@ namespace CppProject::MaterialGraph
 				}
 				Compiled validated;
 				QString error;
-				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, validated, error, gradientNode, gradientAxis, gradientSteps))
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, validated, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
 				{
 					Status("Duplicate: " + error);
 					return;
@@ -911,6 +955,9 @@ namespace CppProject::MaterialGraph
 				{
 					const QSignalBlocker axisBlock(gradientAxisBox), stepsBlock(gradientStepsBox);
 					gradientAxisBox->setCurrentIndex(gradientAxisBox->findData(int(gradientAxis)));
+					const bool stripes = gradientPattern == GradientPattern::Stripes;
+					gradientStepsLabel->setText(stripes ? "Repeats" : "Steps");
+					gradientStepsBox->setRange(stripes ? 1 : 2, stripes ? int(MaxStripeCells) : int(MaxGradientSteps));
 					gradientStepsBox->setValue(int(gradientSteps));
 				}
 				for (int i = 0; i < 3; ++i)
@@ -1022,6 +1069,7 @@ namespace CppProject::MaterialGraph
 			bool dirty = false, clearRequested = false, rebuilding = false, forced = false, unavailable = false;
 			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0, gradientNode = 0, gradientSteps = 0;
 			GradientAxis gradientAxis = GradientAxis::U;
+			GradientPattern gradientPattern = GradientPattern::Ramp;
 			QGraphicsScene* scene = nullptr;
 			Canvas* view = nullptr;
 			QComboBox* opBox = nullptr;

@@ -6,8 +6,8 @@ on:
     branches: [native-view-timing-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_resource_count_stage.py'
+      - 'tests/mcp_export_image_sequence.py'
+      - 'CppProject/Generated/Scripts44.cpp'
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused render-export audio mixer
+      - name: native focused PNG resume
         timeout-minutes: 25
         shell: pwsh
         run: |
@@ -109,13 +109,13 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "resource-count.log"
+          $proof = Join-Path $env:RUNNER_TEMP "png-resume.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --resource-count | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused resource counts failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --png-resume | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused PNG resume failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native resource counts: exact all resource/template counts, 6000+ keys, maps on/off, canonical save, PNG and history passed') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native PNG resume baseline reproduced: accepted wrong dimensions 96x65 in 97x65 export') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

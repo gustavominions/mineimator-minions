@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--resource-count", action="store_true")
+    parser.add_argument("--png-resume", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -115,13 +115,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.resource_count:
-                    checks.extend([("mcp_resource_persistence.py", ()), ("mcp_resource_count_stage.py", ())])
+                if opts.png_resume:
+                    checks.append(("mcp_export_image_sequence.py", ()))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=900 if filename == "mcp_resource_count_stage.py" else 240,
+                        env=env, check=True, timeout=900 if filename == "mcp_export_image_sequence.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

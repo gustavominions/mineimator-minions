@@ -971,6 +971,122 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticlePathHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_PATH);
+		const IntType b = new_tl(e_tl_type_PATH);
+		auto* first = ObjTypeOpt(obj_timeline, a);
+		auto* second = ObjTypeOpt(obj_timeline, b);
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!first || !second || !particle || first->type != e_tl_type_PATH || second->type != e_tl_type_PATH ||
+			save_id_find(first->save_id) != a || save_id_find(second->save_id) != b ||
+			save_id_find(spawner->save_id) != spawner->id || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle path fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		global::ptype_edit = ptype;
+		spawner->pc_spawn_region_path = null_;
+		const VarType particleTemplate = particle->temp;
+		if (particleTemplate == null_)
+			throw QString("native particle path fixture missing particle template");
+		const VarType spriteTex = particle->sprite_tex;
+		const VarType firstSave = first->save_id, secondSave = second->save_id;
+		auto verify = [&](IntType expected, const char* phase) {
+			if (spawner->pc_spawn_region_path != expected || particle->temp != particleTemplate ||
+				particle->sprite_tex != spriteTex || global::ptype_edit != ptype ||
+				ObjTypeOpt(obj_particle_type, ptype) != particle || particle->creator != spawner->id ||
+				save_id_find(firstSave) != a || save_id_find(secondSave) != b)
+				throw QString("native particle path history: %1").arg(phase);
+		};
+		action_lib_pc_spawn_region_path(appScope, a);
+		verify(a, "initial path selection failed");
+		action_lib_pc_spawn_region_path(appScope, b);
+		verify(b, "second path selection failed");
+		std::fprintf(stderr, "native particle spawn paths A and B authored before history verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(a, "undo did not restore path without changing particle template");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo first path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_lib_pc_spawn_region_path(appScope, null_);
+		verify(null_, "clear path failed");
+		action_toolbar_undo(appScope);
+		verify(b, "undo clear path failed");
+		action_toolbar_undo(appScope);
+		verify(a, "undo second path failed");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo initial path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_toolbar_redo(appScope);
+		verify(null_, "redo clear path failed");
+		std::fprintf(stderr, "native particle spawn path undo redo preserves path selection, clear and separate particle template\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticleTypeHistory(ScopeAny appScope)
+	{
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType a = temp_particles_type_add(ScopeAny(spawner->id));
+		const IntType b = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* first = ObjTypeOpt(obj_particle_type, a);
+		auto* second = ObjTypeOpt(obj_particle_type, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native particle type fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		first->scale = 1;
+		second->scale = 4;
+		first->sprite_angle = 15;
+		second->sprite_angle = 45;
+		const VarType firstSprite = first->temp, secondSprite = second->temp;
+		auto verify = [&](RealType expectedA, RealType expectedB, const char* phase) {
+			if (first->scale.ToReal() != expectedA || second->scale.ToReal() != expectedB ||
+				first->sprite_angle != 15 || second->sprite_angle != 45 ||
+				first->temp != firstSprite || second->temp != secondSprite ||
+				ObjTypeOpt(obj_particle_type, a) != first || ObjTypeOpt(obj_particle_type, b) != second ||
+				first->creator != spawner->id || second->creator != spawner->id)
+				throw QString("native particle type history: %1").arg(phase);
+		};
+		global::ptype_edit = a;
+		action_lib_pc_type_scale(appScope, 2, false);
+		action_lib_pc_type_scale(appScope, 3, false);
+		verify(3, 4, "first emitter scale edits failed");
+		global::ptype_edit = b;
+		action_lib_pc_type_scale(appScope, 5, false);
+		action_lib_pc_type_scale(appScope, 6, false);
+		verify(3, 6, "second emitter scale edits failed");
+		std::fprintf(stderr, "native two particle types authored independently before history verified\n");
+		std::fflush(stderr);
+		global::ptype_edit = a;
+		action_toolbar_undo(appScope);
+		verify(3, 4, "undo merged separate particle types");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: undo restored wrong selection");
+		action_toolbar_undo(appScope);
+		verify(1, 4, "first emitter undo failed");
+		if (global::ptype_edit != a)
+			throw QString("native particle type history: first undo restored wrong selection");
+		action_toolbar_redo(appScope);
+		verify(3, 4, "first emitter redo failed");
+		action_toolbar_redo(appScope);
+		verify(3, 6, "second emitter redo failed");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: second redo restored wrong selection");
+		std::fprintf(stderr, "native particle type history coalesces same emitter edits but preserves independent emitter undo redo\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1009,7 +1125,11 @@ namespace CppProject
 			project_reset(scope);
 			CheckNativeDistortionHistory(scope);
 			project_reset(scope);
+			CheckNativeParticlePathHistory(scope);
+			project_reset(scope);
 			CheckNativeParticleSpriteHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleTypeHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

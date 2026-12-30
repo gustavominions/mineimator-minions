@@ -287,3 +287,18 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     restored()
     assert realistic_reference() == (default_samples, default_image)
     print("Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts", flush=True)
+
+    wrong = call("render_camera_frame", raw=True, camera_save_id=camera, renderer="quick",
+                 width=96, height=65, frame=2, remove_background=True)
+    wrong_size = base64.b64decode(wrong["content"][1]["data"], validate=True)
+    assert struct.unpack(">II", wrong_size[16:24]) == (96,65)
+    wrong_dir = root / "resume-baseline"
+    wrong_dir.mkdir()
+    occupied = wrong_dir / names[0]
+    occupied.write_bytes(wrong_size)
+    done = terminal(call("export_image_sequence", output_directory=str(wrong_dir), resume_existing=True, **base)["job_id"])
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["skipped_frames"] == 1, done
+    assert occupied.read_bytes() == wrong_size
+    assert struct.unpack(">II", png(wrong_dir/names[1])[16:24]) == (97,65)
+    restored()
+    print("native PNG resume baseline reproduced: accepted wrong dimensions 96x65 in 97x65 export", flush=True)

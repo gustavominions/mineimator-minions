@@ -7,9 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QElapsedTimer>
-#include <QJsonArray>
-#include <QJsonObject>
 #include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
@@ -104,214 +101,8 @@ namespace CppProject
 		sInt(project_path_update_id) = null_;
 	}
 	
-	bool NativeResourceCountMeasure = false, NativeResourceCountLegacy = false, NativeResourceCountOracle = false;
-	qint64 NativeResourceCountNs = 0, NativeResourceCountCalls = 0, NativeResourceCountArrays = 0;
-	qint64 NativeResourceCountRefs = 0, NativeResourceCountKeys = 0, NativeResourceCountMismatch = 0;
-
-	void NativeResourceCountBegin(bool measure, bool legacy, bool oracle)
-	{
-		NativeResourceCountMeasure = measure;
-		NativeResourceCountLegacy = legacy;
-		NativeResourceCountOracle = oracle;
-		NativeResourceCountNs = NativeResourceCountCalls = NativeResourceCountArrays = 0;
-		NativeResourceCountRefs = NativeResourceCountKeys = NativeResourceCountMismatch = 0;
-	}
-
-	static QJsonArray NativeResourceCountSnapshot()
-	{
-		QJsonArray rows;
-		withAll (obj_resource, noone)
-			rows.append(QJsonArray{qint64(self->id), self->save_id.ToStr().QStr(), qint64(self->count.ToInt())});
-		withAll (obj_template, noone)
-			rows.append(QJsonArray{qint64(self->id), self->save_id.ToStr().QStr(), qint64(self->count.ToInt())});
-		return rows;
-	}
-
-	QJsonObject NativeResourceCountMetrics()
-	{
-		return QJsonObject{{"ms", NativeResourceCountNs / 1000000.0},
-			{"calls", NativeResourceCountCalls}, {"arrays", NativeResourceCountArrays},
-			{"refs", NativeResourceCountRefs}, {"keys", NativeResourceCountKeys}, {"mismatch", NativeResourceCountMismatch},
-			{"counts", NativeResourceCountSnapshot()}, {"material_maps", bool(global::_app->project_render_material_maps > IntType(0))}};
-	}
-
-	static void NativeResourceCountLegacyImpl()
-	{
-		withAll (obj_template, noone)
-			self->count = IntType(0);
-		
-		withAll (obj_resource, noone)
-			self->count = IntType(0);
-		
-		debug_timer_start();
-		withAll (obj_template, noone)
-		{
-			if (self->creator == global::_app->bench_settings)
-				continue;
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refs = ArrType::From({ self->model, self->model_tex, self->item_tex, self->block_tex, self->scenery, self->shape_tex, self->text_font });
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
-			if (global::_app->project_render_material_maps > IntType(0))
-			{
-				array_add(VarType::CreateRef(refs), self->model_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->model_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->item_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->item_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->block_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->block_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->shape_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->shape_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
-		}
-		
-		withAll (obj_particle_type, noone)
-		{
-			if (self->creator != null_ && instance_exists(self->creator) && idVar(self->creator, creator) == global::_app->bench_settings)
-				continue;
-			if (self->temp > IntType(0) && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template)
-				idVar(self->temp, count)++;
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refs = ArrType::From({ self->sprite_tex, self->sprite_template_tex });
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
-		}
-		
-		withAll (obj_timeline, noone)
-		{
-			if (self->type == e_tl_type_MODIFIER && self->modifier_type == e_modifier_AUDIO_REACTIVE)
-				CountAudioReactiveSoundReferences(self->id);
-			if (self->temp != null_ && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template && self->part_of == null_)
-				idVar(self->temp, count)++;
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refs = ArrType::From({ self->glint_tex });
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
-			if (self->has_block_tex && self->part_of == null_)
-			{
-				array_add(VarType::CreateRef(refs), self->block_tex);
-				refchannels.Append(e_texture_channel_DIFFUSE);
-				if (global::_app->project_render_material_maps > IntType(0))
-				{
-					array_add(VarType::CreateRef(refs), self->block_tex_material);
-					refchannels.Append(e_texture_channel_MATERIAL);
-					array_add(VarType::CreateRef(refs), self->block_tex_normal);
-					refchannels.Append(e_texture_channel_NORMAL);
-				}
-			}
-			else
-				if (self->has_model_tex && self->part_of == null_)
-				{
-					array_add(VarType::CreateRef(refs), self->model_tex);
-					refchannels.Append(e_texture_channel_DIFFUSE);
-					if (global::_app->project_render_material_maps > IntType(0))
-					{
-						array_add(VarType::CreateRef(refs), self->model_tex_material);
-						refchannels.Append(e_texture_channel_MATERIAL);
-						array_add(VarType::CreateRef(refs), self->model_tex_normal);
-						refchannels.Append(e_texture_channel_NORMAL);
-					}
-				}
-				else
-					if (self->type == e_tl_type_TEXT && self->part_of == null_ && !(self->has_temp > 0))
-					{
-						array_add(VarType::CreateRef(refs), self->text_font);
-						refchannels.Append(e_texture_channel_DIFFUSE);
-					}
-			
-			
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
-		}
-		
-		withAll (obj_keyframe, noone)
-		{
-			if (NativeResourceCountMeasure) ++NativeResourceCountKeys;
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refs = ArrType::From({ self->value.Value(e_value_TEXTURE_OBJ), self->value.Value(e_value_SOUND_OBJ), self->value.Value(e_value_TEXT_FONT) });
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
-			if (global::_app->project_render_material_maps > IntType(0))
-			{
-				array_add(VarType::CreateRef(refs), self->value.Value(e_value_TEXTURE_MATERIAL_OBJ));
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->value.Value(e_value_TEXTURE_NORMAL_OBJ));
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
-		}
-		
-		withOne (app, global::_app->id, noone)
-		{
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refs = ArrType::From({ global::_app->env_background_image, global::_app->env_sky_sun_tex, global::_app->env_sky_moon_tex, global::_app->env_sky_clouds_tex, global::_app->env_ground_tex });
-			if (NativeResourceCountMeasure) NativeResourceCountArrays += 1;
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
-			if (global::_app->project_render_material_maps > IntType(0))
-			{
-				array_add(VarType::CreateRef(refs), global::_app->env_ground_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), global::_app->env_ground_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
-		}
-		
-		idVar(res_eval(project_pack_res), count) = -IntType(1);
-		idVar(res_eval(project_pack_res, e_texture_channel_MATERIAL), count) = -IntType(1);
-		idVar(res_eval(project_pack_res, e_texture_channel_NORMAL), count) = -IntType(1);
-	}
-	
 	static void project_count_resource(VarType ref, IntType channel = e_texture_channel_DIFFUSE)
 	{
-		if (NativeResourceCountMeasure) ++NativeResourceCountRefs;
 		if (ref == null_)
 			return;
 		VarType res = res_eval(ref, channel);
@@ -319,7 +110,7 @@ namespace CppProject
 			idVar(res, count)++;
 	}
 
-	static void NativeResourceCountDirectImpl()
+	void project_update_counts()
 	{
 		withAll (obj_template, noone)
 			self->count = IntType(0);
@@ -393,7 +184,6 @@ namespace CppProject
 		
 		withAll (obj_keyframe, noone)
 		{
-			if (NativeResourceCountMeasure) ++NativeResourceCountKeys;
 			project_count_resource(self->value.Value(e_value_TEXTURE_OBJ));
 			project_count_resource(self->value.Value(e_value_SOUND_OBJ));
 			project_count_resource(self->value.Value(e_value_TEXT_FONT));
@@ -421,35 +211,6 @@ namespace CppProject
 		idVar(res_eval(project_pack_res), count) = -IntType(1);
 		idVar(res_eval(project_pack_res, e_texture_channel_MATERIAL), count) = -IntType(1);
 		idVar(res_eval(project_pack_res, e_texture_channel_NORMAL), count) = -IntType(1);
-	}
-	
-	void project_update_counts()
-	{
-		if (!NativeResourceCountMeasure)
-		{
-			NativeResourceCountDirectImpl();
-			return;
-		}
-		QElapsedTimer timer;
-		timer.start();
-		if (NativeResourceCountLegacy)
-			NativeResourceCountLegacyImpl();
-		else
-			NativeResourceCountDirectImpl();
-		NativeResourceCountNs += timer.nsecsElapsed();
-		++NativeResourceCountCalls;
-		if (NativeResourceCountOracle)
-		{
-			const QJsonArray selected = NativeResourceCountSnapshot();
-			NativeResourceCountMeasure = false;
-			if (NativeResourceCountLegacy)
-				NativeResourceCountDirectImpl();
-			else
-				NativeResourceCountLegacyImpl();
-			NativeResourceCountMeasure = true;
-			if (selected != NativeResourceCountSnapshot())
-				++NativeResourceCountMismatch;
-		}
 	}
 	
 	void ptype_copy(ScopeAny self, IntType to)

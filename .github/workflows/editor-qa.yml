@@ -33,8 +33,8 @@ on:
         default: false
   push:
     paths:
-      - 'tests/mcp_resource_count_stage.py'
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_export_image_sequence.py'
 
 permissions:
   contents: read
@@ -49,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ (github.ref_name == 'main' || github.ref_name == 'native-view-timing-integration') && (github.ref_name == 'main' && 'full' || 'render-export') || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'native-view-timing-integration' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: ${{ github.ref_name == 'native-view-timing-integration' && 'render-export' || github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'native-view-timing-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -395,7 +395,6 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_resource_count_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
@@ -405,8 +404,47 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
+          cleanup
+          trap - EXIT
+
+      - name: native restart and isolated editor checks
+        if: env.QA_NATIVE_TESTS == 'true'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|project-io|render-export|smoke) ;; *) exit 1;; esac
+          smoke="$RUNNER_TEMP/editor-smoke"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1; fi
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          wrapper=""
+          cleanup() {
+            if [ -n "$wrapper" ]; then
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then
+                  kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else
+                  kill "$wrapper" 2>/dev/null || true
+                fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              wrapper=""
+            fi
+          }
+          trap cleanup EXIT
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
-            cleanup
             queue_fixture="$smoke/render-queue-restart"
             queue_home="$queue_fixture/home"
             mkdir -p "$queue_home"
@@ -490,6 +528,7 @@ jobs:
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
+            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -519,6 +558,7 @@ jobs:
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V8 shader UV stripes pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Generated/Scripts26.cpp'
       - 'tests/mcp_area_disk.py'
 
 permissions:

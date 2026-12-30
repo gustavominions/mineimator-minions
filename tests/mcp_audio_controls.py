@@ -237,4 +237,69 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     track2 = call("get_timeline", name="gain-audio")["save_id"]
     assert snapshot() == expected
     print("native grouped audio gain edit, rejection, selection, undo/redo and persistence verified")
+    ranges = [
+        {"save_id": audio, "frame": 2, "trim_start_seconds": 0.002, "duration_seconds": 0.09},
+        {"save_id": audio, "frame": 4, "tail_adjustment_seconds": -0.01},
+        {"save_id": track2, "frame": 5, "trim_start_seconds": 0.009},
+        {"save_id": track2, "frame": 7, "trim_start_seconds": 0.015},
+    ]
+    def meters():
+        return [call("get_audio_track_meter", save_id=track, frame=frame, samples=2048)
+                for track, frame in ((audio, 2), (audio, 4), (track2, 5), (track2, 7))]
+    initial = snapshot()
+    initial_meter = meters()
+    call("project_action", action="save")
+    for item in ranges:
+        call("configure_audio_clip", **item)
+    serial = snapshot()
+    serial_meter = meters()
+    assert serial[:3] != initial[:3] and all(a != b for a, b in zip(serial[:3], initial[:3]))
+    assert serial[3] == initial[3] and serial_meter != initial_meter
+    assert call("project_action", action="open", path=saved)["loaded"]
+    ready(second["filename"])
+    audio = call("get_timeline", name="typed-audio")["save_id"]
+    track2 = call("get_timeline", name="gain-audio")["save_id"]
+    cube = call("get_timeline", name="gain-control")["save_id"]
+    assert snapshot() == initial and meters() == initial_meter
+    call("select_timelines", save_ids=[cube])
+    call("set_playback", marker=5)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    for bad in (
+        ranges[:1] + [ranges[0]],
+        ranges[:1] + [dict(ranges[1], frame=777)],
+        ranges[:1] + [dict(ranges[1], tail_adjustment_seconds=-100)],
+        ranges[:1] + [dict(ranges[1], duration_seconds=0.1)],
+        ranges[:1] + [dict(ranges[1], trim_start_seconds=-0.1)],
+        ranges[:1] + [dict(ranges[1], trim_start_seconds="0.01")],
+        ranges[:1] + [{"save_id": work, "frame": 10, "duration_seconds": 0.05}],
+        ranges[:1] + [{"save_id": cube, "frame": 0, "duration_seconds": 0.05}],
+    ):
+        call("set_audio_clip_ranges", targets=bad, error=True)
+        assert snapshot() == initial and meters() == initial_meter
+        assert not call("get_app_state")["project_changed"]
+    result = call("set_audio_clip_ranges", targets=ranges)
+    assert result["changed"] == 3 and result["undo_grouped"], result
+    assert [row["changed"] for row in result["targets"]] == [True, True, True, False]
+    for actual, reference in zip(result["targets"], serial):
+        for field in ("save_id", "frame", "trim_start_seconds", "tail_adjustment_seconds",
+                      "duration_frames", "duration_seconds", "end_frame"):
+            assert actual[field] == reference[field], (field, actual, reference)
+    assert snapshot() == serial and meters() == serial_meter
+    for field in ("timeline_marker", "selected_save_ids"):
+        assert call("get_app_state")[field] == state[field]
+    assert call("set_audio_clip_ranges", targets=ranges)["changed"] == 0
+    call("select_timelines", save_ids=[track2])
+    call("history_action", action="undo")
+    assert snapshot() == initial and meters() == initial_meter
+    call("history_action", action="redo")
+    assert snapshot() == serial and meters() == serial_meter
+    saved = call("project_action", action="save")["path"]
+    assert call("project_action", action="open", path=saved)["loaded"]
+    ready(second["filename"])
+    audio = call("get_timeline", name="typed-audio")["save_id"]
+    track2 = call("get_timeline", name="gain-audio")["save_id"]
+    assert snapshot() == serial and meters() == serial_meter
+    print("native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence")
+
     print("native audio clip interval query, pagination, metadata and read-only scene state verified")

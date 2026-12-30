@@ -205,6 +205,57 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     def show(sid):
         for item in lights:
             call("set_timeline_flags", save_id=item, hide=item != sid)
+    def shadow_targets(values):
+        return [{"save_id":sid,"shadows":enabled} for sid,enabled in values]
+    def shadow_state():
+        return {sid:call("get_timeline",save_id=sid)["casts_shadows"] for sid in lights}
+    show(point)
+    call("set_light_shadows",targets=shadow_targets([(sid,True) for sid in lights]))
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    original={sid:call("get_timeline",save_id=sid) for sid in lights}
+    assert all(shadow_state().values())
+    for invalid in (
+        [], [{"save_id":point,"shadows":0}], [{"save_id":point,"shadows":False},{"save_id":cube,"shadows":False}],
+        [{"save_id":point,"shadows":False},{"save_id":point,"shadows":True}],
+        [{"save_id":"missing","shadows":False}], [{"save_id":point,"shadows":False,"extra":True}],
+    ):
+        call_raw("set_light_shadows", {"targets":invalid}, error=True)
+        assert call("get_app_state")==clean and {sid:call("get_timeline",save_id=sid) for sid in lights}==original
+    call("set_timeline_flags",save_id=spot,lock=True)
+    call("project_action",action="save")
+    locked=call("get_app_state")
+    call_raw("set_light_shadows",{"targets":shadow_targets([(point,False),(spot,False)])},error=True)
+    assert call("get_app_state")==locked and all(shadow_state().values())
+    call("set_timeline_flags",save_id=spot,lock=False)
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    baseline=render(camera)
+    target=shadow_targets([(point,False),(spot,False),(area,True)])
+    changed=call("set_light_shadows",targets=target)
+    assert changed["changed"]==2 and changed["targets"]==[
+        {"save_id":point,"casts_shadows":False,"changed":True},
+        {"save_id":spot,"casts_shadows":False,"changed":True},
+        {"save_id":area,"casts_shadows":True,"changed":False}]
+    assert shadow_state()=={point:False,spot:False,area:True}
+    state=call("get_app_state")
+    assert state["project_changed"] and state["selected_save_ids"]==clean["selected_save_ids"] and state["timeline_marker"]==clean["timeline_marker"]
+    shadowless=render(camera)
+    assert baseline["realistic"]!=shadowless["realistic"], (baseline,shadowless)
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_light_shadows",targets=target)["changed"]==0 and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert all(shadow_state().values()) and render(camera)==baseline
+    call("history_action",action="redo")
+    assert shadow_state()=={point:False,spot:False,area:True} and render(camera)==shadowless
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert shadow_state()=={point:False,spot:False,area:True} and render(camera)==shadowless
+    call("set_light_shadows",targets=shadow_targets([(sid,True) for sid in lights]))
+    assert all(shadow_state().values()) and render(camera)==baseline
+    print("native grouped light shadow casting: explicit point/spot/area flags, atomic rejection, one history action, selection, realistic render and reopen passed",flush=True)
     for sid in lights:
         show(sid)
         call("set_timeline_values", save_id=sid, values={"LIGHT_COLOR": "#FFFFFF"})

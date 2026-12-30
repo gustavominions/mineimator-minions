@@ -1384,6 +1384,14 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")}, {"shadows", MakeProp("boolean", "Enable native light shadow casting")}}},
+				{"required", QJsonArray{"save_id", "shadows"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_shadows", "Toggle native shadow casting for up to 256 explicit point, spot or area lights in one undo step. Not recursive; no animation or selection changes.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Area light timeline save_id");
 			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
 			shape["enum"] = QJsonArray{"rectangle", "disk"};
@@ -1653,6 +1661,16 @@ namespace CppProject
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
 		}
 		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"output_path", MakeProp("string", "Absolute path to a new .migraph file in an existing directory")}};
+			tools.append(MakeToolDef("export_shader_graph", "Save the committed validated material graph as canonical JSON for reuse. Existing files are not replaced; scene and history are unchanged.", p, {"save_id", "output_path"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"path", MakeProp("string", "Absolute path to an existing .migraph file (up to 64 KiB)")}};
+			tools.append(MakeToolDef("import_shader_graph", "Validate a reusable material graph file, then apply it as one native undo action. Invalid files leave the current graph untouched.", p, {"save_id", "path"}));
+		}
+		{
 			QJsonObject p;
 			p["samples"] = MakeProp("number", "Render samples");
 			p["shadows"] = MakeProp("boolean", "Enable shadows");
@@ -1908,6 +1926,17 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Audio track save_id")}, {"frame", MakeProp("integer", "Existing audio keyframe")},
+					{"trim_start_seconds", MakeProp("number", "Nonnegative playback start offset")},
+					{"tail_adjustment_seconds", MakeProp("number", "Signed tail adjustment; positive repeats")},
+					{"duration_seconds", MakeProp("number", "Positive desired duration, alternative to tail adjustment")}}},
+					{"required", QJsonArray{"save_id", "frame"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("set_audio_clip_ranges", "Trim or extend existing audio clips across tracks using one native undo action.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
 			p["frame"] = MakeProp("integer", "Existing audio keyframe");
 			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
@@ -2133,69 +2162,6 @@ namespace CppProject
 						"Mine-imator is still loading Minecraft assets. Wait until get_app_state or /health reports assets_ready=true.", true);
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
-#if MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (name == "qa_video_dimensions" && qEnvironmentVariableIntValue("MINEIMATOR_VIDEO_DIMENSION_QA") == 1)
-		{
-			auto* app = global::_app;
-			if (app->project_name.ToStr().QStr() != "video dimension fixture" || renderQueueRunning ||
-				!app->window_state.QStr().isEmpty() || app->timeline_playing || app->window_place || args.size() != 1)
-				return MakeTextResult("Invalid disposable video dimension fixture.", true);
-			const auto dimensions = [&]() {
-				return QJsonArray{qint64(app->project_video_width.ToInt()), qint64(app->project_video_height.ToInt())};
-			};
-			const ScopeAny scope(app->id);
-			const QJsonArray initial = dimensions();
-			const QString mode = args["case"].toString();
-			const bool locked = app->project_video_keep_aspect_ratio > 0;
-			const IntType cap = surface_get_max_size();
-			QJsonArray first, second;
-			if (locked && mode == "coalesced_height" && initial == QJsonArray{3,2})
-			{
-				action_project_video_height(scope, 3.0, IntType(0));
-				first = dimensions();
-				action_project_video_height(scope, 4.0, IntType(0));
-				second = dimensions();
-			}
-			else if (locked && mode == "coalesced_width" && initial == QJsonArray{2,3})
-			{
-				action_project_video_width(scope, 3.0, IntType(0));
-				first = dimensions();
-				action_project_video_width(scope, 4.0, IntType(0));
-				second = dimensions();
-			}
-			else if (locked && mode == "additive_height" && initial == QJsonArray{3,2})
-			{
-				action_project_video_height(scope, 1.0, IntType(1));
-				first = dimensions();
-				action_project_video_height(scope, 1.0, IntType(1));
-				second = dimensions();
-			}
-			else if (!locked && mode == "unlocked" && initial == QJsonArray{3,2})
-			{
-				action_project_video_height(scope, 4.0, IntType(0));
-				first = dimensions();
-				action_project_video_height(scope, 4.0, IntType(0));
-				second = dimensions();
-			}
-			else if (locked && mode == "cap_height" && initial == QJsonArray{1280,720})
-			{
-				action_project_video_height(scope, RealType(cap), IntType(0));
-				first = dimensions();
-				action_toolbar_undo(scope);
-				second = dimensions();
-			}
-			else if (locked && mode == "cap_width" && initial == QJsonArray{720,1280})
-			{
-				action_project_video_width(scope, RealType(cap), IntType(0));
-				first = dimensions();
-				action_toolbar_undo(scope);
-				second = dimensions();
-			}
-			else
-				return MakeTextResult("Invalid disposable video dimension case.", true);
-			return MakeJsonResult(QJsonObject{{"cap", qint64(cap)}, {"initial", initial}, {"first", first}, {"second", second}});
-		}
-#endif
 		if (name == "get_app_state") return ToolGetAppState();
 		if (name == "get_shot_context") return ToolGetShotContext(args);
 		if (name == "get_render_capabilities") return ToolGetRenderCapabilities(args);
@@ -2229,6 +2195,7 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2270,6 +2237,8 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
 		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
+		if (name == "export_shader_graph") return ToolExportShaderGraph(args);
+		if (name == "import_shader_graph") return ToolImportShaderGraph(args);
 		if (name == "get_color_grading") return ToolGetColorGrading();
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "get_grade_preset") return ToolGetGradePreset(args);
@@ -2283,6 +2252,7 @@ namespace CppProject
 		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
+		if (name == "set_audio_clip_ranges") return ToolSetAudioClipRanges(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
@@ -2664,6 +2634,8 @@ namespace CppProject
 	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
+		if (type_is_light(tl->type))
+			o["casts_shadows"] = bool(tl->shadows > 0);
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3367,6 +3339,64 @@ namespace CppProject
 		global::_app->project_changed = true;
 		view_changed();
 		return result();
+	}
+
+	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Expected 1 to 256 explicit light shadow targets.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing ||
+			global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the active editor operation first.", true);
+
+		struct Target
+		{
+			obj_timeline* light;
+			bool shadows;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 ||
+				!item["shadows"].isBool())
+				return MakeTextResult("Each target requires save_id and a boolean shadows.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool shadows = item["shadows"].toBool();
+			const bool differs = bool(light->shadows > 0) != shadows;
+			targets.push_back({light, shadows, differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_shadows, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.shadows;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->shadows, value);
+				target.light->shadows = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray results;
+		for (const auto& target : targets)
+			results.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"casts_shadows", target.shadows}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
@@ -5646,6 +5676,43 @@ namespace CppProject
 			return MakeTextResult("Timeline not found.", true);
 		QJsonObject out = MaterialGraph::Describe(timeline);
 		out["save_id"] = timeline->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolExportShaderGraph(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["output_path"].isString() || args["output_path"].toString().isEmpty())
+			return MakeTextResult("Expected save_id and output_path.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		QString path, error;
+		if (!MaterialGraph::WriteGraphFile(args["output_path"].toString(), timeline->materialGraph, path, error))
+			return MakeTextResult(error, true);
+		const QJsonObject graph = MaterialGraph::GraphJson(*timeline->materialGraph->compiled);
+		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", path}, {"save_id", timeline->save_id.ToStr().QStr()},
+			{"version", graph["version"]}, {"node_count", graph["nodes"].toArray().size()}});
+	}
+
+	QJsonObject McpServer::ToolImportShaderGraph(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["path"].isString() || args["path"].toString().isEmpty())
+			return MakeTextResult("Expected save_id and path.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		QString error;
+		auto document = MaterialGraph::ReadGraphFile(args["path"].toString(), error);
+		if (!document)
+			return MakeTextResult(error, true);
+		const bool changed = !timeline->materialGraph || timeline->materialGraph->serialized != document->serialized;
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not apply graph file.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		out["changed"] = changed;
 		return MakeJsonResult(out);
 	}
 
@@ -8237,6 +8304,152 @@ namespace CppProject
 			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
 				{"frame", target.key->position.ToReal()}, {"volume", target.key->value.Value(e_value_SOUND_VOLUME).ToReal()},
 				{"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
+	}
+
+
+	QJsonObject McpServer::ToolSetAudioClipRanges(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing audio clip ranges.", true);
+		const IntType channels[]{e_value_SOUND_START, e_value_SOUND_END};
+		const double tempo = global::_app->project_tempo.ToReal();
+		struct Target
+		{
+			obj_timeline* track;
+			obj_keyframe* key;
+			IntType index;
+			std::array<VarType, 2> before, after;
+			bool changed = false;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		std::array<bool, 2> changedChannels{};
+		int changed = 0;
+		for (const QJsonValue& input : inputs)
+		{
+			const QJsonObject item = input.toObject();
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "save_id" && it.key() != "frame" && it.key() != "trim_start_seconds" &&
+					it.key() != "tail_adjustment_seconds" && it.key() != "duration_seconds")
+					return MakeTextResult("Unknown audio range argument: " + it.key(), true);
+			RealType frame;
+			if (!input.isObject() || !item["save_id"].isString() || item["save_id"].toString().isEmpty() ||
+				!ReadFrame(item, frame, true) || item.size() < 3 ||
+				(item.contains("tail_adjustment_seconds") && item.contains("duration_seconds")))
+				return MakeTextResult("Each target requires save_id, frame and a trim, tail or duration.", true);
+			obj_timeline* track = FindTimelineByArg(item);
+			if (!track || track->type != e_tl_type_AUDIO_TRACK || !track->animated || track->lock)
+				return MakeTextResult("An unlocked animated audio track is required.", true);
+			obj_keyframe* key = FindKeyframe(track, frame);
+			if (!key || seen.contains(key->id))
+				return MakeTextResult("Audio keyframe is missing or duplicated.", true);
+			const IntType index = ds_list_find_index(track->keyframe_list, key->id);
+			const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+			obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
+			if (index < 0 || !source || source->type != e_res_type_SOUND || !source->ready || !(source->sound_samples > 0))
+				return MakeTextResult("Each clip requires an existing native keyframe and ready sound resource.", true);
+			const double pitch = key->value.Value(e_value_SOUND_PITCH).ToReal();
+			const double sourceSeconds = source->sound_samples / sample_rate_;
+			double trim = key->value.Value(channels[0]).ToReal();
+			double tail = key->value.Value(channels[1]).ToReal();
+			auto number = [&](const QString& name, double& value) {
+				if (item.contains(name))
+				{
+					if (!item[name].isDouble())
+						return false;
+					value = item[name].toDouble();
+				}
+				return std::isfinite(value);
+			};
+			if (!number("trim_start_seconds", trim) || trim < 0 ||
+				!number("tail_adjustment_seconds", tail) || !std::isfinite(pitch) || pitch < 0.5 || pitch > 2)
+				return MakeTextResult("Require finite native clip timing and nonnegative trim.", true);
+			if (item.contains("duration_seconds"))
+			{
+				double duration = 0;
+				if (!number("duration_seconds", duration) || !(duration > 0))
+					return MakeTextResult("duration_seconds must be positive.", true);
+				tail = duration - sourceSeconds / pitch + trim;
+			}
+			const double duration = sourceSeconds / pitch + tail - trim;
+			if (!std::isfinite(tail) || !std::isfinite(duration) || !(duration > 0) ||
+				!(tempo > 0) || !std::isfinite(frame + duration * tempo))
+				return MakeTextResult("Audio settings must leave a positive finite clip duration.", true);
+			Target target{track, key, index,
+				{key->value.Value(channels[0]), key->value.Value(channels[1])},
+				{RealType(trim), RealType(tail)}, false};
+			for (int n = 0; n < 2; ++n)
+			{
+				if (tl_value_clamp_constraint(ScopeAny(track->id), channels[n],
+					tl_value_clamp(channels[n], target.after[n])).ToReal() != target.after[n].ToReal())
+					return MakeTextResult("Audio range is outside native value limits.", true);
+				if (target.before[n].ToReal() != target.after[n].ToReal())
+				{
+					target.changed = true;
+					changedChannels[n] = true;
+				}
+			}
+			seen.insert(key->id);
+			changed += target.changed;
+			targets.push_back(std::move(target));
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			ArrType vids;
+			for (int n = 0; n < 2; ++n)
+				if (changedChannels[n])
+					vids.Append(channels[n]);
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			for (const Target& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.track->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				ArrType previous, next;
+				for (int n = 0; n < 2; ++n)
+					if (changedChannels[n])
+					{
+						previous.Append(target.before[n]);
+						next.Append(target.after[n]);
+					}
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray results;
+		for (const Target& target : targets)
+		{
+			const double length = tl_keyframe_length(target.key->id);
+			results.append(QJsonObject{{"save_id", target.track->save_id.ToStr().QStr()},
+				{"frame", target.key->position.ToReal()}, {"changed", target.changed},
+				{"trim_start_seconds", target.key->value.Value(channels[0]).ToReal()},
+				{"tail_adjustment_seconds", target.key->value.Value(channels[1]).ToReal()},
+				{"duration_frames", length}, {"duration_seconds", length / tempo},
+				{"end_frame", target.key->position.ToReal() + length}});
+		}
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 

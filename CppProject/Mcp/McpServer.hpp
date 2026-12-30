@@ -70,6 +70,7 @@ namespace CppProject
 		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
+		QJsonObject ToolSetLightShadows(const QJsonObject& args);
 		QJsonObject ToolSetAreaLightShape(const QJsonObject& args);
 		QJsonObject ToolSetRotationPivot(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
@@ -109,6 +110,8 @@ namespace CppProject
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolGetShaderGraph(const QJsonObject& args);
 		QJsonObject ToolSetShaderGraph(const QJsonObject& args);
+		QJsonObject ToolExportShaderGraph(const QJsonObject& args);
+		QJsonObject ToolImportShaderGraph(const QJsonObject& args);
 		QJsonObject ToolGetColorGrading();
 		QJsonObject ToolSetColorGrading(const QJsonObject& args);
 		QJsonObject ToolGetGradePreset(const QJsonObject& args);
@@ -122,6 +125,7 @@ namespace CppProject
 		QJsonObject ToolGetAudioWaveform(const QJsonObject& args);
 		QJsonObject ToolConfigureAudioClip(const QJsonObject& args);
 		QJsonObject ToolSetAudioClipGains(const QJsonObject& args);
+		QJsonObject ToolSetAudioClipRanges(const QJsonObject& args);
 		QJsonObject ToolListAudioClips(const QJsonObject& args);
 		QJsonObject ToolTimelineMarkers(const QJsonObject& args);
 		QJsonObject ToolGetAudioTrackMeter(const QJsonObject& args);

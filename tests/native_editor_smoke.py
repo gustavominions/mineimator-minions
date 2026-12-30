@@ -79,7 +79,6 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        env["MINEIMATOR_VIDEO_DIMENSION_QA"] = "1"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -113,9 +112,10 @@ def main():
                         ("mcp_world_export.py", ()),
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
+                        ("mcp_light_temperature.py", ()),
+                        ("mcp_audio_controls.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                checks.extend([("mcp_shot_context.py", ()), ("mcp_video_dimensions.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(

@@ -749,6 +749,8 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeShaderGraphUiTest();
+
 
 	static bool RunNativeRenderQueueDialogTest()
 	{
@@ -939,6 +941,8 @@ namespace CppProject
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeShaderGraphUiTest())
+			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
@@ -963,31 +967,8 @@ namespace CppProject
 		};
 		if (!deadline.isValid())
 			deadline.start();
-		auto reportStartup = [&]()
-		{
-			const bool appReady = global::_app != nullptr;
-			const bool loaderReady = Region::loader != nullptr;
-			const bool previewReady = World::preview != nullptr;
-			const obj_resource* resource = global::mc_res == null_ ? nullptr :
-				ObjTypeOpt(obj_resource, global::mc_res.ToInt());
-			std::fprintf(stderr,
-				"world lifecycle startup: elapsed=%lld app=%d loader=%d preview=%d load_active=%d resource=%d ready=%d state=%s asset_stage=%s\n",
-				static_cast<long long>(deadline.elapsed()), int(appReady), int(loaderReady),
-				int(previewReady), int(appReady && load_active()), int(resource != nullptr),
-				int(resource && resource->ready > 0),
-				appReady ? qPrintable(global::_app->window_state.QStr()) : "-",
-				qPrintable(StringType(global::load_assets_stage).QStr()));
-			std::fflush(stderr);
-		};
-		static qint64 nextStartupReport = 0;
-		if (phase == 0 && deadline.elapsed() >= nextStartupReport)
-		{
-			reportStartup();
-			nextStartupReport = deadline.elapsed() + 5000;
-		}
 		if (deadline.elapsed() > 90000)
 		{
-			reportStartup();
 			if (global::_app && Region::loader)
 				std::fprintf(stderr, "state=%s active=%d pending=%d regions=%d path=%s\n",
 					qPrintable(global::_app->window_state.QStr()), int(Region::loader->IsActive()),

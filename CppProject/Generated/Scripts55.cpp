@@ -7,12 +7,11 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include <QFileInfo>
 #include "AppHandler.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
-#include <QCryptographicHash>
-#include <cstdio>
 
 namespace CppProject
 {
@@ -401,20 +400,6 @@ namespace CppProject
 			}
 		}
 		map = texture_page_add_res((new Sprite(image, QPoint()))->id, true);
-		if (Sprite* sprite = FindSprite(map))
-		{
-			QImage actual(128, 128, QImage::Format_RGBA8888);
-			for (int y = 0; y < 128; y++)
-				for (int x = 0; x < 128; x++)
-					actual.setPixelColor(x, y, sprite->GetPixel(0, QPoint(x, y)));
-			auto digest = [](const QImage& img) {
-				return QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(img.constBits()), 128 * 128 * 4), QCryptographicHash::Sha256).toHex();
-			};
-			const QByteArray filename = fn.QStr().toUtf8(), actualSha = digest(actual), imageSha = digest(image);
-			std::fprintf(stderr, "minecraft map cpu sprite sha256 %s %s image %s match %d\n",
-				filename.constData(), actualSha.constData(), imageSha.constData(), int(actual == image));
-			std::fflush(stderr);
-		}
 		ds_map_destroy(rootmap);
 		return map;
 	}
@@ -790,6 +775,11 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasLiveAnimationTracks())
+		{
+			error(StringType("Object export is unavailable while the project contains animation layers. Save the project instead."));
+			return IntType(0);
+		}
 		VarType fn = file_dialog_save_object(filename_get_valid(global::list_item_value != null_ ? VarType(idVar(global::list_item_value, display_name)) : VarType(idVar(global::tl_edit, display_name))));
 		if (fn == /*""*/ STR(0))
 			return IntType(0);

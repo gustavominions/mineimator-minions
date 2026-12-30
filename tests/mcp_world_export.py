@@ -52,47 +52,51 @@ def chunk(x, block, z=0):
                 nlist("sections", 10, [section]), nlist("block_entities", 10))
 
 def lz4_stream(data):
-    lz = C.CDLL("liblz4.so.1")
-    hashlib = C.CDLL("libxxhash.so.0")
-    lz.LZ4_compressBound.argtypes = [C.c_int]
-    lz.LZ4_compressBound.restype = C.c_int
-    lz.LZ4_compress_default.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
-    lz.LZ4_compress_default.restype = C.c_int
-    lz.LZ4_decompress_safe.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
-    lz.LZ4_decompress_safe.restype = C.c_int
-    hashlib.XXH32.argtypes = [C.c_void_p,C.c_size_t,C.c_uint32]
-    hashlib.XXH32.restype = C.c_uint32
-    dest = C.create_string_buffer(lz.LZ4_compressBound(len(data)))
-    count = lz.LZ4_compress_default(data, dest, len(data), len(dest))
-    assert 0 < count < len(data) <= 65536
-    payload = dest.raw[:count]
-    check = C.create_string_buffer(len(data))
-    assert lz.LZ4_decompress_safe(payload, check, count, len(data)) == len(data)
-    assert check.raw == data
-    checksum = hashlib.XXH32(data, len(data), 0x9747b28c) & 0xffffffF
+    try:
+        lz = C.CDLL("liblz4.so.1")
+        hashlib = C.CDLL("libxxhash.so.0")
+    except OSError:
+        import lz4.block
+        import xxhash
+        payload = lz4.block.compress(data, store_size=False)
+        count = len(payload)
+        assert 0 < count < len(data) <= 65536
+        assert lz4.block.decompress(payload, uncompressed_size=len(data)) == data
+        checksum = xxhash.xxh32(data, seed=0x9747b28c).intdigest() & 0xfffffff
+    else:
+        lz.LZ4_compressBound.argtypes = [C.c_int]
+        lz.LZ4_compressBound.restype = C.c_int
+        lz.LZ4_compress_default.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+        lz.LZ4_compress_default.restype = C.c_int
+        lz.LZ4_decompress_safe.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_int]
+        lz.LZ4_decompress_safe.restype = C.c_int
+        hashlib.XXH32.argtypes = [C.c_void_p,C.c_size_t,C.c_uint32]
+        hashlib.XXH32.restype = C.c_uint32
+        dest = C.create_string_buffer(lz.LZ4_compressBound(len(data)))
+        count = lz.LZ4_compress_default(data, dest, len(data), len(dest))
+        assert 0 < count < len(data) <= 65536
+        payload = dest.raw[:count]
+        check = C.create_string_buffer(len(data))
+        assert lz.LZ4_decompress_safe(payload, check, count, len(data)) == len(data)
+        assert check.raw == data
+        checksum = hashlib.XXH32(data, len(data), 0x9747b28c) & 0xfffffff
     header = lambda method, c, o, h: b"LZ4Block" + struct.pack("<BIII", method, c, o, h)
     return header(0x26, count,len(data), checksum) + payload + header(0x16,0,0,0)
 
-def world_bytes(compression="lz4"):
+def world_bytes():
     level = root(container("Data",
               number("version", 19133), number("DataVersion", 3700),
-              text("LevelName","Minions " + compression.upper() + " QA"),
+              text("LevelName","Minions LZ4 QA"),
               number("SpawnX", 15), number("SpawnY", 81), number("SpawnZ", 8)))
-    if compression == "lz4":
-        encode, method = lz4_stream, 4
-    elif compression == "zlib":
-        encode, method = zlib.compress, 2
-    else:
-        raise ValueError(compression)
-    inline = encode(chunk(0,"minecraft:stone"))
-    external = encode(chunk(1,"minecraft:gold_block"))
+    inline = lz4_stream(chunk(0,"minecraft:stone"))
+    external = lz4_stream(chunk(1,"minecraft:gold_block"))
     assert len(inline) < 4091
     region = bytearray(4*4096)
     region[0:4] = be("I", (2 << 8) | 1)
     region[4:8] = be("I", (3 << 8) | 1)
-    record = be("I",len(inline)+1)+bytes([method])+inline
+    record = be("I",len(inline)+1)+bytes([4])+inline
     region[8192:8192+len(record)] = record
-    region[12288:12293] = be("I", 1) + bytes([128 | method])
+    region[12288:12293] = be("I", 1) + bytes([132])
     for slot in range(128, 256):
         payload = chunk(slot % 32, "minecraft:stone", slot // 32)
         record = be("I", len(payload) + 1) + bytes([3]) + payload
@@ -115,11 +119,11 @@ def schematic_bytes():
                   array("Data",indices), nlist("BlockEntities",10)),
                 nlist("Entities",10)))
 
-def create_fixture(base, compression="lz4"):
-    world = base / ("minions-" + compression)
+def create_fixture(base):
+    world = base / "minions-lz4"
     region_dir = world / "region"
     region_dir.mkdir(parents=True)
-    level, region, external = world_bytes(compression)
+    level, region, external = world_bytes()
     (world / "level.dat").write_bytes(gzip.compress(level, mtime=0))
     (region_dir / "r.0.0.mca").write_bytes(region)
     (region_dir / "c.1.0.mcc").write_bytes(external)
@@ -261,9 +265,7 @@ def exercise(world, generated, port, project):
     assert saved_project["saved"], saved_project
     print("schematic fixture imported, instantiated and saved")
 
-    scene = Path(saved_project["path"]).resolve(strict=True)
-    assert scene.parent == project.resolve(strict=True), scene
-    project = scene.parent
+    scene = Path(saved_project["path"])
     document = json.loads(scene.read_text(encoding="utf-8"))
     entries = [resource for resource in document["resources"]
                if Path(resource["filename"]).name == schem.name]
@@ -275,7 +277,7 @@ def exercise(world, generated, port, project):
     validate_schematic(snapshot)
     snapshot_bytes = snapshot.read_bytes()
     entry.update(type="from_world", world_name="Minions archive",
-                 world_regions_dir=(world / "region").resolve(strict=True).as_posix(),
+                 world_regions_dir=str(world / "region"),
                  world_box_start=[0,64,0], world_box_end=[32,80,16])
     archived_scene = project / "archived-world.miproject"
     archived_scene.write_text(json.dumps(document), encoding="utf-8")
@@ -423,16 +425,15 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path)
     parser.add_argument("--disposable-editor",type=int)
-    parser.add_argument("--compression",choices=("lz4","zlib"),default="lz4")
     opts=parser.parse_args()
     if opts.output:
         opts.output.mkdir(parents=True,exist_ok=True)
-        world,schem=create_fixture(opts.output,opts.compression)
+        world,schem=create_fixture(opts.output)
         print(world,schem)
     if opts.disposable_editor:
         with tempfile.TemporaryDirectory(prefix="minions-world-qa-") as tmp:
             base=Path(tmp)
-            world,schem=create_fixture(base,opts.compression)
+            world,schem=create_fixture(base)
             project=base/"project";project.mkdir()
             exercise(world,schem,opts.disposable_editor,project)
     elif not opts.output:

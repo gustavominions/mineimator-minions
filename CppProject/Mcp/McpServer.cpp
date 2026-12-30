@@ -1817,6 +1817,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["offset"] = MakeProp("integer", "Nonnegative offset into sorted authored frames; default 0");
+			p["limit"] = MakeProp("integer", "Page size 1 to 32; default 32");
+			tools.append(MakeToolDef("get_camera_cut_sheet", "List sorted authored camera keyframe positions, missing aligned keys, exclusive or ambiguous visibility, and native selection override at aligned frames. Read-only, no interpolation or evaluated cut ranges.", p));
+		}
+		{
+			QJsonObject p;
 			p["frame"] = MakeProp("integer", "Aligned existing camera keyframe");
 			tools.append(MakeToolDef("get_camera_cut", "Inspect authored visibility at aligned existing keyframes of all root cameras and the native camera choice under current selection.", p, {"frame"}));
 			p["camera_save_id"] = MakeProp("string", "Camera to make exclusively visible at the aligned keyframe");
@@ -2183,6 +2189,7 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "get_camera_cut_sheet") return ToolCameraCutSheet(args);
 		if (name == "get_camera_cut") return ToolCameraCut(args, false);
 		if (name == "set_camera_cut") return ToolCameraCut(args, true);
 		if (name == "get_camera_focus_target") return ToolCameraFocusTarget(args, false);
@@ -3511,6 +3518,22 @@ namespace CppProject
 		QJsonObject out = CameraLens::Json(reading);
 		out["camera_save_id"] = camera->save_id.ToStr().QStr();
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolCameraCutSheet(const QJsonObject& args)
+	{
+		for (auto it = args.begin(); it != args.end(); ++it)
+			if (it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown cut sheet field.", true);
+		const auto offset = args.value("offset").isUndefined() ? QJsonValue(0) : args.value("offset");
+		const auto limit = args.value("limit").isUndefined() ? QJsonValue(32) : args.value("limit");
+		const double o = offset.toDouble(-1), l = limit.toDouble(-1);
+		if (!offset.isDouble() || !ValidKeyframeFrame(o) || o > 32768 ||
+			!limit.isDouble() || !ValidKeyframeFrame(l) || l < 1 || l > 32)
+			return MakeTextResult("offset must be an integer from 0 to 32768 and limit from 1 to 32.", true);
+		QJsonObject result;
+		QString error;
+		return CameraLens::ReadCutSheet(int(o), int(l), result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolCameraCut(const QJsonObject& args, bool apply)

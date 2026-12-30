@@ -147,4 +147,45 @@ with tempfile.TemporaryDirectory(prefix="minions-autonomous-short-") as tmp:
         assert png_dims(p.read_bytes()) == (128, 72)
     print(f"6. async PNG sequence export ({len(pngs)} frames decoded and verified) passed", flush=True)
 
+    # 8. Walk/Run/Turn/Reach motion library + Visibility/Occlusion + 180-deg Continuity + Manifest + Shader IR + EXR
+    mp = call("list_motion_presets")
+    ids = {p["id"] for p in mp["presets"]}
+    assert {"walk", "run", "idle", "turn", "reach", "jump"}.issubset(ids), ids
+    walk_res = call("apply_motion_preset", save_id=hero, preset_id="walk", start_frame=0, cycles=2, apply_root_stride=True)
+    assert walk_res["keyframes_authored"] >= 12, walk_res
+    co_star = call("create_object", type="character", name="co_star", values={"POS_X": 30, "POS_Y": 0, "POS_Z": 0})["save_id"]
+    run_res = call("apply_motion_preset", save_id=co_star, preset_id="run", start_frame=0, cycles=1)
+    assert run_res["keyframes_authored"] >= 10, run_res
+
+    # Occlusion negative & positive controls
+    vis_clear = call("check_camera_visibility", camera_save_id=cam, target_save_id=co_star)
+    assert not vis_clear["occluded"] and vis_clear["visibility_fraction"] > 0.5, vis_clear
+    blocker = call("create_object", type="cube", name="cam_blocker",
+                   values={"POS_X": 30, "POS_Y": -60, "POS_Z": 16, "SCA_X": 6, "SCA_Y": 0.5, "SCA_Z": 6})["save_id"]
+    vis_blocked = call("check_camera_visibility", camera_save_id=cam, target_save_id=co_star)
+    assert vis_blocked["visibility_fraction"] < vis_clear["visibility_fraction"] or vis_blocked["occluded"], vis_blocked
+    call("delete_timeline", save_id=blocker)
+
+    # 180-degree continuity check
+    cam_opposite = call("create_object", type="camera", name="cam_opposite", values={"POS_X": 0, "POS_Y": 130, "POS_Z": 32})["save_id"]
+    cont = call("check_shot_continuity", subject_a_save_id=hero, subject_b_save_id=co_star,
+                camera_a_save_id=cam, camera_b_save_id=cam_opposite)
+    assert cont["crossed_180_axis"] is True, cont
+
+    # Production manifest
+    call("production_manifest", action="add_shot", shot={"id": "shot_01", "frame_start": 0, "frame_end": 30, "camera_id": cam, "review_status": "draft"})
+    call("production_manifest", action="update_shot_status", shot_id="shot_01", review_status="approved")
+    mf = call("production_manifest", action="get")["manifest"]
+    assert mf["shots"][0]["review_status"] == "approved"
+
+    # Shader IR GLSL + HLSL compilation
+    ir = call("compile_shader_graph_ir", save_id=lantern, target="both")
+    assert "eval_material_graph" in ir["glsl"] and "eval_material_graph" in ir["hlsl"]
+
+    # Linear Float32 OpenEXR export
+    exr_file = root / "hero_linear.exr"
+    exr_raw = call("render_camera_frame", raw=True, camera_save_id=cam, renderer="standard", width=128, height=72, frame=0, exr_path=str(exr_file))
+    assert exr_file.is_file() and exr_file.read_bytes()[:4] == b"\x76\x2f\x31\x01"
+    print("7. walk/run motion library, occlusion, 180-deg continuity, manifest, shader IR, and OpenEXR passed", flush=True)
+
 print("AUTONOMOUS SHORT PRODUCTION BENCHMARK PASSED 100%!", flush=True)

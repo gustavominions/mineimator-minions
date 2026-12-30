@@ -351,7 +351,11 @@ jobs:
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
@@ -362,7 +366,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port" | tee "$smoke/color-lgg-histogram.log"
             grep -F 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' "$smoke/color-lgg-histogram.log"
             grep -F 'project LGG: independent swatch math, alpha, neutral and Quick parity' "$smoke/color-lgg-histogram.log"
-            grep -F 'native 3d cube LUT baseline rejects BOM and truncates quoted title' "$smoke/color-lgg-histogram.log"
+            grep -F 'native 3d cube LUT BOM and quoted title preserve exact swapped RGB pixels, alpha and neutral preview' "$smoke/color-lgg-histogram.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_contrast.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
@@ -543,6 +547,8 @@ jobs:
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

@@ -909,6 +909,12 @@ namespace CppProject
 			{
 				fn = idVar(global::history_data, filename);
 				type = idVar(global::history_data, type);
+				if (type == e_res_type_TEXTURE && idVar(global::history_data, fn) != /*""*/ STR(0))
+				{
+					const StringType local = global::_app->project_folder + /*"/"*/ STR(17) + idVar(global::history_data, fn);
+					if (file_exists_lib(local))
+						fn = local;
+				}
 				if (type == e_res_type_ITEM_SHEET)
 					itemsheetsize = idVar(global::history_data, item_sheet_size);
 			}
@@ -940,6 +946,9 @@ namespace CppProject
 				{
 					self->filename = fn;
 					self->type = type;
+					self->fn = /*""*/ STR(0);
+					if (type == e_res_type_TEXTURE && !static_cast<obj_resource*>(Obj(res))->copied)
+						self->fn = static_cast<obj_resource*>(Obj(res))->filename;
 					self->item_sheet_size = static_cast<obj_resource*>(Obj(res))->item_sheet_size;
 					history_save_loaded(ScopeAny(self));
 				}

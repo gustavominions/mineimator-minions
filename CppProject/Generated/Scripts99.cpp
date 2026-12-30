@@ -530,6 +530,35 @@ namespace CppProject
 			}
 		if (!hasmatrixtarget)
 			return null_;
+		if (global::_app->project_matrix_order_key.IsArray())
+		{
+			const ArrType& key = global::_app->project_matrix_order_key.Arr();
+			IntType index = 0;
+			bool matches = true;
+			auto match = [&](const VarType& value) {
+				return index < key.Size() && !(key.ValueRef(index++) != value);
+			};
+			for (IntType i = 0; i < tlamount; ++i)
+			{
+				const VarType curtl = DsList(global::_app->project_timeline_list).Value(i);
+				const ArrType targets = tl_constraint_matrix_targets(curtl);
+				if (!match(curtl) || !match(idVar(curtl, parent)) || !match(VarType(targets.Size())))
+				{
+					matches = false;
+					break;
+				}
+				for (IntType j = 0; j < targets.Size(); ++j)
+					if (!match(targets.ValueRef(j)))
+					{
+						matches = false;
+						break;
+					}
+				if (!matches)
+					break;
+			}
+			if (matches && index == key.Size())
+				return global::_app->project_matrix_order_cache;
+		}
 		orderkey = ArrType::From({});
 		matrixtargets = ArrType::From({});
 		for (IntType i = IntType(0); i < tlamount; i++)

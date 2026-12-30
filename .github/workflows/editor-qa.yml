@@ -35,6 +35,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'CppProject/Asset/Sprite.cpp'
+      - 'CppProject/Mcp/McpServer.cpp'
 
 permissions:
   contents: read

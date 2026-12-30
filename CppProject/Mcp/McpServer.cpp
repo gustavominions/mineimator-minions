@@ -72,6 +72,9 @@
 
 namespace CppProject
 {
+	extern bool NativeVideoTextureLegacy, NativeVideoTextureMeasure;
+	extern qint64 NativeVideoTextureAllocations, NativeVideoTextureReuses, NativeVideoTextureNs, NativeVideoTextureMipUses;
+
 	namespace
 	{
 		constexpr int MaxConnections = 16;
@@ -9963,8 +9966,6 @@ namespace CppProject
 		if (sampleOverride)
 			app->project_render_samples = sampleOverride;
 
-		extern bool NativeVideoTextureLegacy, NativeVideoTextureMeasure;
-		extern qint64 NativeVideoTextureAllocations, NativeVideoTextureReuses, NativeVideoTextureNs, NativeVideoTextureMipUses;
 		const bool measureVideo = args.contains("native_video_texture_legacy");
 		NativeVideoTextureLegacy = measureVideo && args["native_video_texture_legacy"].toBool();
 		NativeVideoTextureMeasure = measureVideo;

@@ -1851,6 +1851,9 @@ namespace CppProject
 		e_uniform_GRAPH_CHECKER_CELLS,
 		e_uniform_GRAPH_TINT_LOW,
 		e_uniform_GRAPH_TINT_HIGH,
+		e_uniform_GRADE_LIFT_COLOR,
+		e_uniform_GRADE_GAMMA_COLOR,
+		e_uniform_GRADE_GAIN_COLOR,
 		e_uniform_amount
 	};
 	
@@ -3727,6 +3730,9 @@ namespace CppProject
 		RealType project_grade_lift = 0.0;
 		RealType project_grade_gamma = 1.0;
 		RealType project_grade_gain = 1.0;
+		IntType project_grade_lift_color = c_white;
+		IntType project_grade_gamma_color = c_white;
+		IntType project_grade_gain_color = c_white;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -8877,6 +8883,11 @@ namespace CppProject
 	void action_project_grade_lift(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_gamma(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_gain(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_lift_color(ScopeAny self, VarType color);
+	void action_project_grade_gamma_color(ScopeAny self, VarType color);
+	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	BoolType project_grade_color_active(IntType color);
+	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_strength(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glow(ScopeAny self, VarType enabled);
@@ -14841,6 +14852,9 @@ namespace CppProject
 	#define ID_action_project_grade_lift IntType(3297)
 	#define ID_action_project_grade_gamma IntType(3298)
 	#define ID_action_project_grade_gain IntType(3299)
+	#define ID_action_project_grade_lift_color IntType(3300)
+	#define ID_action_project_grade_gamma_color IntType(3301)
+	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18529,5 +18543,8 @@ namespace CppProject
 	#define M_tbx_grade_lift IntType(3690)
 	#define M_tbx_grade_gamma IntType(3691)
 	#define M_tbx_grade_gain IntType(3692)
+	#define M_project_grade_lift_color IntType(3693)
+	#define M_project_grade_gamma_color IntType(3694)
+	#define M_project_grade_gain_color IntType(3695)
 	
 }

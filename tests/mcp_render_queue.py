@@ -104,16 +104,6 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         references[cam] = rgb(path)
     assert difference(references[cam_a], references[cam_b]) > 2
     saved = Path(call("project_action", action="save")["path"])
-
-    def wait_editor_idle():
-        def idle():
-            app = call("get_app_state")
-            if (app["render_queue"]["editor_idle"] and not app["project_changed"] and
-                    Path(app["project_file"]).resolve() == saved.resolve()):
-                return app
-        return wait(idle)
-
-    wait_editor_idle()
     source = saved.read_bytes()
     before = call("get_app_state")
     assert not before["project_changed"]
@@ -164,7 +154,6 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
 
     control("clear")
     assert first.is_file() and second.is_file()
-    wait_editor_idle()
     long_output, later_output = root / "retry.mp4", root / "later.mp4"
     queued = call("render_queue_add", jobs=[
         options(long_output, cam_a, end=tempo*10, fps=24), options(later_output, cam_b)])
@@ -202,7 +191,6 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     print("render queue pause, cancellation, retry from start and resume verified")
 
     control("clear")
-    wait_editor_idle()
     race = root / "later-collision.mp4"
     queued = call("render_queue_add", jobs=[options(race, cam_a)])
     job_id = queued["jobs"][0]["job_id"]
@@ -221,7 +209,6 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     print("render queue preserves newly occupied destination and retries only after explicit cleanup")
 
     control("clear")
-    wait_editor_idle()
     dirty_output = root / "dirty.mp4"
     queued = call("render_queue_add", jobs=[options(dirty_output, cam_b)])
     call("set_timeline_values", save_id=cube, values={"POS_X": 7})

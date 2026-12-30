@@ -79,6 +79,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        if opts.extended_correctness:
+            env["MINEIMATOR_ANIMATION_LAYERS_QA"] = "1"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -100,6 +102,10 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    for filename, extra in (("mcp_rename_timelines.py", ()), ("mcp_animation_layer_children.py", ("--trace", str(log)))):
+                        print(f"native editor check: {filename}", flush=True)
+                        subprocess.run([sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

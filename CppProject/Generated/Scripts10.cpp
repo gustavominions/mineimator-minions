@@ -888,6 +888,34 @@ namespace CppProject
 		project_grade_set(self, sReal(project_grade_gain), ID_action_project_grade_gain, value, add, 0.0, 4.0);
 	}
 	
+	static void project_grade_color_set(ScopeAny self, IntType& control, IntType action, VarType color)
+	{
+		const IntType next = color.ToInt();
+		if (next < 0 || next > 0xffffff || next == control)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, action, control, next, true);
+		control = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+	}
+	
+	void action_project_grade_lift_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_lift_color), ID_action_project_grade_lift_color, color);
+	}
+	
+	void action_project_grade_gamma_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gamma_color), ID_action_project_grade_gamma_color, color);
+	}
+	
+	void action_project_grade_gain_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gain_color), ID_action_project_grade_gain_color, color);
+	}
+	
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add)
 	{
 		if (!global::history_undo && !global::history_redo)

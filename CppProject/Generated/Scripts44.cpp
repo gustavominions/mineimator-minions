@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QTemporaryDir>
 
 namespace CppProject
@@ -36,7 +37,14 @@ namespace CppProject
 		if (!file.seek(info.size() - 12))
 			return false;
 		const QByteArray tail = file.read(12);
-		return tail == QByteArray::fromHex("0000000049454e44ae426082");
+		if (tail != QByteArray::fromHex("0000000049454e44ae426082") || !lastExport.plan || !file.seek(0))
+			return false;
+		const QSize expected(int(lastExport.plan->width), int(lastExport.plan->height));
+		QImageReader reader(&file, "png");
+		if (reader.size() != expected)
+			return false;
+		const QImage image = reader.read();
+		return !image.isNull() && image.size() == expected;
 	}
 
 	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)

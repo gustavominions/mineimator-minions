@@ -319,7 +319,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
@@ -528,13 +529,13 @@ jobs:
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/resource-format-history-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/resource-format-history.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/resource-format-history.log" 2>&1
             cat "$smoke/resource-format-history.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/resource-format-history.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/resource-format-history.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/resource-format-history.log"
@@ -543,8 +544,7 @@ jobs:
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/resource-format-history.log"
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/resource-format-history.log"
             grep -F 'native texture resources and independent material formats authored before history verified' "$smoke/resource-format-history.log"
-            grep -F 'native keyframe paste failed: native resource format history: undo merged separate texture resources' "$smoke/resource-format-history.log"
-            echo 'native baseline resource format history failure reproduced'
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/resource-format-history.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

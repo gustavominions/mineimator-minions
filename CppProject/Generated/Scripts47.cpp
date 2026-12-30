@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -19,13 +20,40 @@ namespace CppProject
 		global::buffer_current = buffer_create(IntType(8), buffer_grow, IntType(1));
 	}
 	
+	namespace
+	{
+		StringType json_number_string(VarType value)
+		{
+			if (floor(value) == value)
+				return string(floor(value));
+
+			QString text = QString::asprintf("%.5f", value.ToReal());
+			while (text.length() < 7)
+				text = " " + text;
+			int p = text.length();
+			while (p > 0)
+			{
+				const QChar c = text.at(p - 1);
+				if (c == QLatin1Char('.'))
+				{
+					--p;
+					break;
+				}
+				if (c != QLatin1Char('0'))
+					break;
+				--p;
+			}
+			return StringType(text.left(p));
+		}
+	}
+
 	void json_save_value(VarType value)
 	{
 		if (is_bool(value))
 			buffer_write_string((value > 0) ? StringType(/*"true"*/ STR(30)) : StringType(/*"false"*/ STR(38)));
 		else
 			if (is_real(value) || is_int32(value) || is_int64(value))
-				buffer_write_string(string_decimals(value));
+				buffer_write_string(json_number_string(value));
 			else
 				if (is_array(value))
 					json_save_array(value, array_length(VarType::CreateRef(value)));
@@ -377,6 +405,11 @@ namespace CppProject
 	
 	RealType keyframes_save(ScopeAny self)
 	{
+		if (HasChannelCurves())
+		{
+			error(StringType("Keyframe export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		BoolType ismodel;
 		VarType tllast;
 		ismodel = false;

@@ -335,7 +335,7 @@ namespace CppProject
 		{
 			NbtStream stream(bytesRaw, QHash<NbtType, QVector<StringType>>({
 				{ TAG_INT, { "version", "DataVersion", "Id", "SpawnX", "SpawnY", "SpawnZ", "Dimension" }},
-				{ TAG_STRING, { "LevelName", "Dimension" }},
+				{ TAG_STRING, { "LevelName", "Dimension", "dimension" }},
 				{ TAG_LIST, { "Pos", "Rotation" }},
 				{ TAG_COMPOUND, { "Data", "Player", "spawn" }},
 				{ TAG_INT_ARRAY, { "pos" }}
@@ -375,6 +375,8 @@ namespace CppProject
 				if (spawnPos.Size() != 3)
 					throw QString("Invalid world spawn position");
 				info.spawnPos = { (RealType)spawnPos[0], (RealType)spawnPos[1], (RealType)spawnPos[2] };
+				if (spawn->GetType("dimension") == TAG_STRING)
+					info.spawnDim = spawn->String("dimension").Replaced("minecraft:", "");
 			}
 			else if ((data->GetType("SpawnX") == TAG_INT))
 				info.spawnPos = { (RealType)data->Int("SpawnX"), (RealType)data->Int("SpawnY"), (RealType)data->Int("SpawnZ") };

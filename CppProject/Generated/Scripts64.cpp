@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
@@ -153,13 +156,28 @@ namespace CppProject
 		global::load_folder = sStr(project_folder);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
+		AnimationLayerDocument animationLayers;
+		if (!CollectAnimationLayerDocument(animationLayers))
+			return false;
 		debug_timer_start();
-		project_save_start(fn, true);
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
 		project_save_objects(self);
 		project_save_markers(self);
+		if (!animationLayers.clips.isEmpty())
+			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -632,6 +650,15 @@ namespace CppProject
 	void project_save_render(ScopeAny self)
 	{
 		json_save_object_start(/*"render"*/ STR(3031));
+		json_save_var(StringType("grade_warmth"), sReal(project_grade_warmth));
+		json_save_var(StringType("grade_lift"), sReal(project_grade_lift));
+		json_save_var(StringType("grade_gamma"), sReal(project_grade_gamma));
+		json_save_var(StringType("grade_gain"), sReal(project_grade_gain));
+		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
+		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
+		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -772,11 +799,11 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
-	void project_save_start(VarType fn, BoolType saveall)
+	void project_save_start(VarType fn, BoolType saveall, IntType format)
 	{
 		json_save_start(fn);
 		json_save_object_start();
-		json_save_var(/*"format"*/ STR(143), project_format);
+		json_save_var(/*"format"*/ STR(143), format);
 		json_save_var(/*"created_in"*/ STR(3542), version_get());
 		withAll (obj_template, noone)
 			self->save = saveall;

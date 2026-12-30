@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
 #include "Library/ProjectBackup.hpp"
 
 namespace CppProject
@@ -99,6 +100,8 @@ namespace CppProject
 			
 			case 2378: // timeline/list
 			{
+				list_item_add(StringType("Animation layers and clips..."), null_, /*""*/ STR(0), null_, icons_LIBRARY, null_, null_, true);
+				static_cast<obj_list_item*>(Obj(global::list_item_last))->animation_layers_action = true;
 				list_item_add(text_get({ /*"context_menu/tl/add_folder"*/ STR(2379) }), null_, text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_CREATE_FOLDER)))->keybind), null_, icons_FOLDER, null_, ID_action_tl_folder, true);
 				list_item_add(text_get({ /*"context_menu/tl/select_keyframes"*/ STR(2380) }), sVar(context_menu_value), /*""*/ STR(0), null_, icons_KEYFRAME, null_, ID_action_tl_select_keyframes);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled = sVar(context_menu_value) == null_;
@@ -126,6 +129,8 @@ namespace CppProject
 			
 			case 96: // timeline
 			{
+				list_item_add(StringType("Animation layers and clips..."), null_, /*""*/ STR(0), null_, icons_LIBRARY, null_, null_, true);
+				static_cast<obj_list_item*>(Obj(global::list_item_last))->animation_layers_action = true;
 				list_item_add(text_get({ /*"context_menu/tl/keyframes/transition"*/ STR(2391) }), null_, /*""*/ STR(0), null_, icons_EASE_IN_OUT, icons_CHEVRON_RIGHT_TINY, null_, true);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled = !sBool(timeline_settings_keyframes);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->context_menu_script = ID_menu_transitions;
@@ -204,9 +209,8 @@ namespace CppProject
 				list_item_add(text_get({ /*"toolbar/file/open"*/ STR(2416) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_OPEN)))->keybind), null_, icons_FOLDER, null_, ID_action_toolbar_open);
 				list_item_add(text_get({ /*"toolbar/file/recent"*/ STR(2417) }), VarType(), /*""*/ STR(0), null_, icons_FOLDER_RECENTS, null_, ID_action_toolbar_open_recent);
 				list_item_add(text_get({ /*"toolbar/file/last_backup"*/ STR(2418) }), VarType(), /*""*/ STR(0), null_, icons_RECENTS, null_, ID_action_toolbar_open_last_backup);
-				StringType backupBase = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled =
-					sStr(project_folder) == /*""*/ STR(0) || LatestProjectBackup(backupBase.QStr()).isEmpty();
+					LatestProjectBackup(ProjectBackupBase(sVar(project_file).ToStr().QStr())).isEmpty();
 				list_item_add(text_get({ /*"toolbar/file/save"*/ STR(2419) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_SAVE)))->keybind), null_, icons_SAVE, null_, ID_action_toolbar_save, true);
 				list_item_add(text_get({ /*"toolbar/file/save_as"*/ STR(2420) }), VarType(), text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_PROJECT_SAVE_AS)))->keybind), null_, icons_SAVE_AS, null_, ID_action_toolbar_save_as);
 				if (sStr(window_state) == /*""*/ STR(0))
@@ -624,6 +628,11 @@ namespace CppProject
 		static_cast<obj_list_item*>(Obj(item))->hover = hover;
 		if (hover && static_cast<obj_list_item*>(Obj(item))->interact)
 			sInt(mouse_cursor) = cr_handpoint;
+		if (static_cast<obj_list_item*>(Obj(item))->animation_layers_action && hover && sBool(mouse_left_released))
+		{
+			QueueAnimationLayerDialog();
+			return true;
+		}
 		if (static_cast<obj_list_item*>(Obj(item))->script > 0 && hover && sBool(mouse_left_released))
 		{
 			global::list_item_script = static_cast<obj_list_item*>(Obj(item))->script;

@@ -4,6 +4,7 @@
 #include "AppWindow.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Mcp/KeyframeBatch.hpp"
+#include <QColor>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QMap>
@@ -125,7 +126,7 @@ namespace CppProject::CameraLens
 			return nullptr;
 		}
 
-		obj_timeline* ExposureEffect(obj_timeline* camera)
+		obj_timeline* DirectCameraEffect(obj_timeline* camera, IntType effectType)
 		{
 			if (!Supports(camera))
 				return nullptr;
@@ -134,7 +135,7 @@ namespace CppProject::CameraLens
 				for (const auto& item : children->vec)
 					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
 						child && child->parent == camera->id && child->type == e_tl_type_CAMERA_EFFECT &&
-						child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+						child->camera_effect_type == effectType)
 					{
 						if (effect)
 							return nullptr;
@@ -450,6 +451,42 @@ namespace CppProject::CameraLens
 						focusStatus->setText(QString("Depth %1 at frame %2 (%3)")
 							.arg(focus.depth).arg(focus.frame).arg(changed ? "saved" : "unchanged"));
 				});
+				auto* bokeh = new QComboBox;
+				bokeh->setObjectName("cameraBokehShape");
+				bokeh->addItem("Custom", -1);
+				bokeh->addItem("Circular", 0);
+				bokeh->addItem("Pentagon", 5);
+				bokeh->addItem("Hexagon", 6);
+				bokeh->addItem("Octagon", 8);
+				QJsonObject dofReading;
+				QString dofError;
+				if (ConfigureDof(camera, frame, {}, dofReading, dofError))
+				{
+					const int index = bokeh->findData(dofReading["blades"].toInt());
+					if (index >= 0)
+						bokeh->setCurrentIndex(index);
+				}
+				auto* bokehForm = new QFormLayout;
+				bokehForm->addRow("Bokeh shape", bokeh);
+				layout->addLayout(bokehForm);
+				auto* bokehApply = new QPushButton("Apply bokeh shape");
+				bokehApply->setObjectName("cameraBokehApply");
+				layout->addWidget(bokehApply);
+				auto* bokehStatus = new QLabel("Requires an existing depth-of-field effect keyframe.");
+				bokehStatus->setObjectName("cameraBokehStatus");
+				bokehStatus->setWordWrap(true);
+				layout->addWidget(bokehStatus);
+				connect(bokehApply, &QPushButton::clicked, this, [this, bokeh, bokehStatus] {
+					const int blades = bokeh->currentData().toInt();
+					QJsonObject result;
+					QString error;
+					if (blades < 0)
+						bokehStatus->setText("Choose a bokeh shape preset.");
+					else if (!ConfigureDof(Target(), this->frame, QJsonObject{{"blades", blades}}, result, error))
+						bokehStatus->setText(error);
+					else
+						bokehStatus->setText(result["changed"].toBool() ? "Bokeh shape saved." : "Bokeh shape is unchanged.");
+				});
 				auto* cut = new QPushButton("Show only this camera at keyframe");
 				cut->setObjectName("cameraCutApply");
 				layout->addWidget(cut);
@@ -606,9 +643,164 @@ namespace CppProject::CameraLens
 		return true;
 	}
 
+	struct EffectField
+	{
+		const char* name;
+		IntType channel;
+		double minimum, maximum;
+		bool integer;
+		bool color = false;
+	};
+
+	static bool ConfigureEffectFields(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out,
+		QString& error, IntType type, const QString& label, const EffectField* fields, int fieldCount)
+	{
+		auto* effect = DirectCameraEffect(camera, type);
+		auto* key = effect ? FindKeyframe(effect, frame) : nullptr;
+		if (!key)
+		{
+			error = "Choose an existing keyframe on one direct " + label + " camera effect.";
+			return false;
+		}
+		if (!edits.isEmpty() && (!global::_app || load_active() || camera->lock || effect->lock || !effect->animated ||
+			global::frame_inline_target != null_ || global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::history_undo || global::history_redo))
+		{
+			error = "Choose an unlocked effect keyframe in an idle editor.";
+			return false;
+		}
+		ArrType vids, previous, next;
+		int accepted = 0;
+		for (int n = 0; n < fieldCount; ++n)
+		{
+			const auto& field = fields[n];
+			if (!edits.contains(field.name))
+				continue;
+			++accepted;
+			const QJsonValue input = edits[field.name];
+			VarType value;
+			if (field.color)
+			{
+				const QString hex = input.toString();
+				const QColor color(hex);
+				if (!input.isString() || hex.size() != 7 || !hex.startsWith('#') || !color.isValid())
+				{
+					error = "Invalid native effect color: " + QString(field.name);
+					return false;
+				}
+				value = IntType(color.red() | (color.green() << 8) | (color.blue() << 16));
+			}
+			else
+			{
+				const double number = input.toDouble();
+				if (!input.isDouble() || !std::isfinite(number) || number < field.minimum || number > field.maximum ||
+					(field.integer && number != std::floor(number)))
+				{
+					error = "Invalid native " + label + " value: " + QString(field.name);
+					return false;
+				}
+				value = RealType(std::round(number * 100000.0) / 100000.0);
+			}
+			if (tl_value_clamp_constraint(ScopeAny(effect->id), field.channel,
+				tl_value_clamp(field.channel, value)).ToReal() != value.ToReal())
+			{
+				error = "Camera effect value is outside native limits.";
+				return false;
+			}
+			if (key->value.Value(field.channel).ToReal() != value.ToReal())
+			{
+				vids.Append(field.channel);
+				previous.Append(key->value.Value(field.channel));
+				next.Append(value);
+			}
+		}
+		if (accepted != edits.size())
+		{
+			error = "Unknown " + label + " field.";
+			return false;
+		}
+		const bool changed = vids.Size() > 0;
+		if (changed)
+		{
+			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
+			if (index < 0)
+			{
+				error = "Camera effect keyframe is missing from native list.";
+				return false;
+			}
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = 1;
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			history->kf_set_tl_save_id.Append(save_id_get(effect->id));
+			history->kf_set_index.Append(index);
+			history->kf_set_created.Append(false);
+			history->kf_set_old_value.Append(previous);
+			history->kf_set_new_value.Append(next);
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		out = QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()}, {"effect_save_id", effect->save_id.ToStr().QStr()},
+			{"frame", frame}, {"changed", changed}};
+		for (int n = 0; n < fieldCount; ++n)
+		{
+			const auto& field = fields[n];
+			const VarType value = key->value.Value(field.channel);
+			if (field.color)
+			{
+				const IntType bgr = value.ToInt();
+				out[field.name] = QColor(bgr & 255, (bgr >> 8) & 255, (bgr >> 16) & 255).name().toUpper();
+			}
+			else
+				out[field.name] = value.ToReal();
+		}
+		error.clear();
+		return true;
+	}
+
+	bool ConfigureDof(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"depth", e_value_CAM_FX_DOF_DEPTH, 0, global::_app ? global::_app->project_render_distance.ToReal() : 0, false},
+			{"range", e_value_CAM_FX_DOF_RANGE, 0, no_limit, false},
+			{"fade_size", e_value_CAM_FX_DOF_FADE_SIZE, 0, no_limit, false},
+			{"blur_size", e_value_CAM_FX_DOF_BLUR_SIZE, 0, 0.1, false},
+			{"blur_ratio", e_value_CAM_FX_DOF_BLUR_RATIO, -1, 1, false},
+			{"blades", e_value_CAM_FX_BLADE_AMOUNT, 0, 16, true},
+			{"blade_angle", e_value_CAM_FX_BLADE_ANGLE, -no_limit, no_limit, false},
+			{"blade_stretch", e_value_CAM_FX_BLADE_STRETCH, -1, 1, false}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_DOF, "depth-of-field", fields, sizeof fields / sizeof fields[0]);
+	}
+
+	bool ConfigureBloom(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"radius", e_value_CAM_FX_BLOOM_RADIUS, 0, no_limit / 100.0, false},
+			{"intensity", e_value_CAM_FX_BLOOM_INTENSITY, 0, no_limit / 100.0, false},
+			{"threshold", e_value_CAM_FX_BLOOM_THRESHOLD, 0, no_limit, false},
+			{"transition", e_value_CAM_FX_BLOOM_TRANSITION, 0, no_limit, false},
+			{"ratio", e_value_CAM_FX_BLOOM_RATIO, 0, 1, false},
+			{"tint", e_value_CAM_FX_BLOOM_BLEND, 0, 0, false, true}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_BLOOM, "bloom", fields, sizeof fields / sizeof fields[0]);
+	}
+
 	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error)
 	{
-		auto* effect = ExposureEffect(camera);
+		auto* effect = DirectCameraEffect(camera, e_cam_fx_LIGHT_MANAGEMENT);
 		auto* key = effect ? FindKeyframe(effect, frame) : nullptr;
 		if (!key)
 		{
@@ -649,7 +841,7 @@ namespace CppProject::CameraLens
 		int changed = 0;
 		for (const auto& input : inputs)
 		{
-			auto* effect = ExposureEffect(input.camera);
+			auto* effect = DirectCameraEffect(input.camera, e_cam_fx_LIGHT_MANAGEMENT);
 			auto* key = effect ? FindKeyframe(effect, input.frame) : nullptr;
 			if (!key || input.camera->lock || effect->lock || !effect->animated ||
 				seen.contains(key->id) || !std::isfinite(input.stops) || input.stops < -8 || input.stops > 8)

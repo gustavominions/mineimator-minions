@@ -206,6 +206,45 @@ namespace CppProject
 		const QString target = tl->save_id.ToStr().QStr();
 		const auto previous = document.tracks.value(target);
 		StoredAnimationTrack track = previous ? *previous : StoredAnimationTrack();
+		if (name == "set_animation_layer_active_set")
+		{
+			if (args.size() != 2 || !args["layer_ids"].isArray() || track.isEmpty() ||
+				args["layer_ids"].toArray().size() > track.size())
+				return LayerError("Specify the complete enabled layer id set for an existing track.");
+			if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets(tl->id).contains(tl->id))
+				return LayerError("Live layers require an unconstrained cube within a cube/folder hierarchy.");
+			QSet<QString> active;
+			for (const auto& value : args["layer_ids"].toArray())
+			{
+				if (!value.isString() || active.contains(value.toString()))
+					return LayerError("Expected distinct existing layer ids.");
+				active.insert(value.toString());
+			}
+			int changed = 0;
+			QJsonArray ordered;
+			for (auto& layer : track)
+			{
+				const bool enabled = active.remove(layer.id);
+				if (enabled)
+					ordered.append(layer.id);
+				if (layer.sample.enabled != enabled)
+				{
+					layer.sample.enabled = enabled;
+					++changed;
+				}
+			}
+			if (!active.isEmpty())
+				return LayerError("Layer id is not in this track.");
+			if (changed)
+			{
+				const auto next = std::make_shared<const StoredAnimationTrack>(std::move(track));
+				document.tracks.insert(target, next);
+				if (!validate())
+					return LayerError("Invalid animation layer state.");
+				CommitAnimationLayerHistory(target, catalog(), next);
+			}
+			return LayerSuccess(QJsonObject{{"target", target}, {"layer_ids", ordered}, {"changed", changed}});
+		}
 		const QString suppliedId = args["layer_id"].toString();
 		int index = -1;
 		for (int i = 0; i < track.size(); ++i)

@@ -410,6 +410,43 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     click_control(dialog, "apply")
     call("set_playback", marker=12, playing=False)
     assert call("capture_pose", save_id=target)["pose"] == recipe
+    neutral_rig=call("create_object",type="character",name="neutral")["save_id"]
+    assert call("capture_pose",save_id=neutral_rig)["pose"]==original
+    neutral=call("pose_library",action="capture",save_id=neutral_rig,name="neutralgroup")
+    offset=opts.trace.stat().st_size
+    row=trace(r"POSE_LIBRARY_ROW "+re.escape(neutral["id"])+r" wid=(\d+) x=(-?\d+) y=(-?\d+)",offset)
+    assert row[0]==str(dialog)
+    state_pattern=r"POSE_LIBRARY_STATE target=(\S+) selected=(\S+) frame=([0-9a-f]*) grouped=(\d+) idle=(\d+)"
+    offset=opts.trace.stat().st_size
+    click(dialog,int(row[1]),int(row[2]))
+    trace(state_pattern,offset,lambda row: row[0]==target and row[1]==neutral["id"] and row[3]=="0")
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"grouped")
+    trace(state_pattern,offset,lambda row: row[0]==target and row[1]==neutral["id"] and row[3]=="1")
+    set_text(dialog,"frame","12")
+    call("set_playback",marker=12,playing=False)
+    call("select_timelines",save_ids=[neutral_rig])
+    state=call("get_app_state")
+    selection=state["selected_save_ids"]
+    assert state["timeline_marker"]==12 and call("capture_pose",save_id=target)["pose"]==recipe
+    offset=opts.trace.stat().st_size
+    trace(state_pattern,offset,lambda row: row==(target,neutral["id"],"3132","1","1"))
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"apply")
+    applied=trace(r"POSE_LIBRARY_APPLY target=(\S+) pose=(\S+) frame=(\d+) grouped=(\d+) ok=(\d+) undo_grouped=(\d+) error=([0-9a-f]*)",offset)
+    assert applied==(target,neutral["id"],"12","1","1","1",""),applied
+    actual=call("capture_pose",save_id=target)["pose"]
+    assert actual==original,(actual,original)
+    assert call("get_app_state")["selected_save_ids"]==selection
+    call("history_action",action="undo")
+    assert call("capture_pose",save_id=target)["pose"]==recipe
+    call("history_action",action="redo")
+    assert call("capture_pose",save_id=target)["pose"]==original
+    call("history_action",action="undo")
+    assert call("capture_pose",save_id=target)["pose"]==recipe
+    click_control(dialog,"grouped")
+    call("pose_library",action="delete",pose_id=neutral["id"])
+    print("native pose library panel one undo existing keys and selected target isolation passed",flush=True)
     capture(dialog, opts.screenshot)
     saved = call("project_action", action="save")
     assert saved["saved"]

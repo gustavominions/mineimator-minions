@@ -2853,7 +2853,7 @@ namespace CppProject
 		auto check = [](bool ok, const QString& message) { if (!ok) throw message; };
 		try
 		{
-			check(deadline.elapsed() < 210000, "native audio fade GUI fixture timed out");
+			check(deadline.elapsed() < 210000, QString("native audio fade GUI fixture timed out phase=%1 job=%2 busy=%3 popup=%4").arg(phase).arg(jobIndex).arg(global::_app ? global::_app->window_busy.ToStr().QStr() : QString("no app")).arg(global::_app ? qlonglong(global::_app->popup_current.ToInt()) : qlonglong(-1)));
 			if (!global::_app || load_active() || global::mc_res == null_ || lastExport.Active()) return true;
 			const auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
 			if (!mc || !mc->ready || global::_app->window_state != "") return true;
@@ -2951,7 +2951,7 @@ namespace CppProject
 			}
 			if (phase==4)
 			{
-				if (global::_app->window_busy != "") return true;
+				if (global::_app->window_busy != "" || global::_app->popup_current != null_ || global::_app->popup_ani_type != "") return true;
 				if (jobIndex==int(sizeof(jobs)/sizeof(jobs[0])))
 				{
 					check(ApplyAudioTrackFade(track->id,0,0,1) && project_save(scope),"native neutral restore/save failed");
@@ -3015,6 +3015,12 @@ namespace CppProject
 				phase=6; return true;
 			}
 			check(lastExport.phase==ExportPhase::Succeeded && lastExport.frames==20 && global::_app->timeline_marker==IntType(7) && bytes()==activeBytes,"native GUI fade movie failed or changed saved project");
+			std::fprintf(stderr,"native audio fade job %s completed; popup=%lld busy=%s\n",jobs[jobIndex].label,(long long)global::_app->popup_current.ToInt(),qPrintable(global::_app->window_busy.ToStr().QStr()));
+			if (global::_app->popup_current != null_)
+			{
+				check(global::_app->popup_current == global::_app->popup_exportmovie,"unexpected popup after native movie");
+				popup_close(scope);
+			}
 			++jobIndex;
 			phase=4;
 		}

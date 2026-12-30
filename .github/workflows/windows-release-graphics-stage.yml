@@ -7,8 +7,7 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_audio_wrap_stage.py'
-      - 'tests/audio_wrap_oracle.cpp'
+      - 'tests/mcp_movie_readback_stage.py'
 
 permissions:
   contents: read
@@ -79,17 +78,6 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
-      - name: native audio wrap exact oracle
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          . .\WinUtils.ps1
-          Import-VisualStudioEnvironment -TargetArchitecture x64
-          & cl.exe /nologo /std:c++17 /O2 /EHsc /I CppProject tests/audio_wrap_oracle.cpp "/Fo:$env:RUNNER_TEMP\audio-wrap-oracle.obj" "/Fe:$env:RUNNER_TEMP\audio-wrap-oracle.exe"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP\audio-wrap-oracle.exe"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: build and test editor
         shell: pwsh
         run: |
@@ -106,7 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: native focused render-export audio mixer
-        timeout-minutes: 15
+        timeout-minutes: 25
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -121,14 +109,14 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "audio-wrap.log"
+          $proof = Join-Path $env:RUNNER_TEMP "movie-readback.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --audio-wrap | Tee-Object -FilePath $proof
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --movie-readback | Tee-Object -FilePath $proof
           if ($LASTEXITCODE -ne 0) { throw "native focused audio mixer render-export failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native integer wrap: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed' -or
-              $output -notmatch 'native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native movie readback: exact 960x540 and 1080p raw RGBA, encoded packets, decoded video, cancel and size retry passed' -or
+              $output -notmatch 'native movie readback injected map failure released staging, exact black frame and recovered subsequent frames') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

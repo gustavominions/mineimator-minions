@@ -77,6 +77,7 @@ namespace CppProject
 
 			videoStream = audioStream = nullptr;
 			videoFrameData.reset();
+			videoReadback.Reset();
 			movieSounds.clear();
 			return result;
 		}
@@ -91,33 +92,34 @@ namespace CppProject
 		AVFrame* audioFrame = nullptr;
 		AVPacket* packet = nullptr;
 		std::unique_ptr<uchar[]> videoFrameData;
+		FrameBuffer::ReadbackScratch videoReadback;
 		QVector<MovieSound> movieSounds;
 		IntType videoFrameNum = 0, audioFrameNum = 0;
 		AVRational audioTimeBase = { 0, 1 };
 	};
 
 	static std::unique_ptr<MovieSession> movie;
+	static QCryptographicHash NativeMovieReadbackHash(QCryptographicHash::Sha256);
+	static qint64 NativeMovieReadbackNs = 0, NativeMovieReadbackBlack = 0;
 
-	static bool NativeMixerMeasure = false, NativeMixerLegacy = false;
-	static QCryptographicHash NativeMixerHash(QCryptographicHash::Sha256);
-	static qint64 NativeMixerNs = 0, NativeMixerFrames = 0, NativeMixerPairs = 0, NativeMixerSaturated = 0, NativeMixerPlaneFrames = 0;
-
-	void NativeMixerBegin(bool measure, bool legacy)
+	void NativeMovieReadbackBegin(bool measure, bool legacy, bool inject)
 	{
-		NativeMixerMeasure = measure;
-		NativeMixerLegacy = legacy;
-		NativeMixerHash.reset();
-		NativeMixerNs = NativeMixerFrames = NativeMixerPairs = NativeMixerSaturated = NativeMixerPlaneFrames = 0;
-		NativeAudioWrapInteger = NativeAudioWrapFloat = 0;
+		NativeMovieReadbackMeasure = measure;
+		NativeMovieReadbackLegacy = legacy;
+		NativeMovieReadbackInject = inject;
+		NativeMovieReadbackInCall = false;
+		NativeMovieReadbackAlloc = NativeMovieReadbackReuse = NativeMovieReadbackRelease = 0;
+		NativeMovieReadbackFrames = NativeMovieReadbackFailures = NativeMovieReadbackNs = NativeMovieReadbackBlack = 0;
+		NativeMovieReadbackHash.reset();
 	}
 
-	QJsonObject NativeMixerMetrics()
+	QJsonObject NativeMovieReadbackMetrics()
 	{
-		return QJsonObject{{"mix_ms", NativeMixerNs / 1000000.0},
-			{"frames", NativeMixerFrames}, {"pairs", NativeMixerPairs},
-			{"saturated", NativeMixerSaturated}, {"plane_frames", NativeMixerPlaneFrames},
-			{"pcm_sha256", QString::fromLatin1(NativeMixerHash.result().toHex())},
-			{"integer_wraps", qint64(NativeAudioWrapInteger)}, {"float_wraps", qint64(NativeAudioWrapFloat)}};
+		return QJsonObject{{"d3d", bool(IS_D3D11)}, {"readback_ms", NativeMovieReadbackNs / 1000000.0},
+			{"frames", NativeMovieReadbackFrames}, {"allocations", NativeMovieReadbackAlloc},
+			{"reuses", NativeMovieReadbackReuse}, {"releases", NativeMovieReadbackRelease},
+			{"failures", NativeMovieReadbackFailures}, {"black_frames", NativeMovieReadbackBlack},
+			{"rgba_sha256", QString::fromLatin1(NativeMovieReadbackHash.result().toHex())}};
 	}
 
 	static AVFrame* PrepareVideoFrame(MovieSession& session)
@@ -445,7 +447,25 @@ namespace CppProject
 			videoFrame->pts = session.videoFrameNum++;
 
 			// Convert surface into frame
-			surface->frameBuffer->CopyColorData(session.videoFrameData.get());
+			QElapsedTimer readbackTimer;
+			if (NativeMovieReadbackMeasure)
+			{
+				readbackTimer.start();
+				NativeMovieReadbackInCall = true;
+			}
+			surface->frameBuffer->CopyColorData(session.videoFrameData.get(),
+				NativeMovieReadbackLegacy ? nullptr : &session.videoReadback);
+			if (NativeMovieReadbackMeasure)
+			{
+				NativeMovieReadbackNs += readbackTimer.nsecsElapsed();
+				NativeMovieReadbackInCall = false;
+				++NativeMovieReadbackFrames;
+				const uchar* raw = session.videoFrameData.get();
+				const int bytes = int(videoWidth * videoHeight * 4);
+				if (std::all_of(raw, raw + bytes, [](uchar value) { return value == 0; }))
+					++NativeMovieReadbackBlack;
+				NativeMovieReadbackHash.addData(reinterpret_cast<const char*>(raw), bytes);
+			}
 			uint8_t* inData[1] = { session.videoFrameData.get() }; // RGBA have one plane
 			int inLinesize[1] = { 4 * (int)videoWidth }; // RGBA stride
 			if (sws_scale(session.videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize) != videoHeight)
@@ -528,11 +548,6 @@ namespace CppProject
 					frameSounds.append(entry);
 				}
 
-				QElapsedTimer mixerTimer;
-				NativeAudioWrapLegacy = NativeMixerLegacy;
-				NativeAudioWrapMeasure = NativeMixerMeasure;
-				if (NativeMixerMeasure)
-					mixerTimer.start();
 				float* left = (float*)audioFrame->data[0];
 				float* right = (float*)audioFrame->data[1];
 				for (IntType s = 0; s < frameSize; s++)
@@ -576,21 +591,6 @@ namespace CppProject
 					left[s] = dstLeft;
 					right[s] = dstRight;
 				}
-
-				if (NativeMixerMeasure)
-				{
-					NativeMixerNs += mixerTimer.nsecsElapsed();
-					++NativeMixerFrames;
-					if (hasPlane) ++NativeMixerPlaneFrames;
-					NativeMixerPairs += qint64(frameSounds.size()) * frameSize;
-					const float* outLeft = (const float*)audioFrame->data[0];
-					const float* outRight = (const float*)audioFrame->data[1];
-					for (IntType s = 0; s < frameSize; ++s)
-						NativeMixerSaturated += (std::abs(outLeft[s]) == 1.f) + (std::abs(outRight[s]) == 1.f);
-					NativeMixerHash.addData(reinterpret_cast<const char*>(outLeft), int(frameSize * sizeof(float)));
-					NativeMixerHash.addData(reinterpret_cast<const char*>(outRight), int(frameSize * sizeof(float)));
-				}
-				NativeAudioWrapMeasure = NativeAudioWrapLegacy = false;
 
 				audioFrame->pts = av_rescale_q(session.audioFrameNum++, session.audioTimeBase, session.audioCodecContext->time_base);
 

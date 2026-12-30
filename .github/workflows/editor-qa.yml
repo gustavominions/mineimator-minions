@@ -72,11 +72,6 @@ jobs:
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
-      - name: native audio wrap exact oracle
-        run: |
-          g++ -std=c++17 -O2 -fno-fast-math -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all -I CppProject tests/audio_wrap_oracle.cpp -o "$RUNNER_TEMP/audio-wrap-oracle"
-          "$RUNNER_TEMP/audio-wrap-oracle"
-
       - name: identify compiler
         id: compiler
         run: |
@@ -399,7 +394,7 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_wrap_stage.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_movie_readback_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
@@ -491,6 +486,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

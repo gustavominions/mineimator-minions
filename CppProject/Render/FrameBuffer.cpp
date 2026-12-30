@@ -416,7 +416,16 @@ namespace CppProject
 		}
 	}
 
-	void FrameBuffer::CopyData(BoolType color, uchar* dst)
+	void FrameBuffer::ReadbackScratch::Reset()
+	{
+	#if OS_WINDOWS
+		if (NativeMovieReadbackMeasure && staging) ++NativeMovieReadbackRelease;
+		releaseAndReset(staging);
+		desc = {};
+	#endif
+	}
+
+	void FrameBuffer::CopyData(BoolType color, uchar* dst, ReadbackScratch* scratch)
 	{
 		if (depthOnly)
 			color = false;
@@ -454,19 +463,58 @@ namespace CppProject
 			texDesc.Usage = D3D11_USAGE_STAGING;
 			texDesc.BindFlags = 0;
 			texDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-			D3DCheckError(D3DDevice->CreateTexture2D(&texDesc, nullptr, &stagingTex));
-			
+			if (scratch && scratch->staging)
+			{
+				const auto& prev = scratch->desc;
+				if (prev.Width != texDesc.Width || prev.Height != texDesc.Height ||
+					prev.MipLevels != texDesc.MipLevels || prev.ArraySize != texDesc.ArraySize ||
+					prev.Format != texDesc.Format || prev.SampleDesc.Count != texDesc.SampleDesc.Count ||
+					prev.SampleDesc.Quality != texDesc.SampleDesc.Quality || prev.Usage != texDesc.Usage ||
+					prev.BindFlags != texDesc.BindFlags || prev.CPUAccessFlags != texDesc.CPUAccessFlags ||
+					prev.MiscFlags != texDesc.MiscFlags)
+				{
+					if (NativeMovieReadbackInCall) ++NativeMovieReadbackRelease;
+					releaseAndReset(scratch->staging);
+				}
+				else
+				{
+					stagingTex = scratch->staging;
+					if (NativeMovieReadbackInCall) ++NativeMovieReadbackReuse;
+				}
+			}
+			if (!stagingTex)
+			{
+				D3DCheckError(D3DDevice->CreateTexture2D(&texDesc, nullptr, &stagingTex));
+				if (NativeMovieReadbackInCall && stagingTex) ++NativeMovieReadbackAlloc;
+				if (scratch && stagingTex)
+				{
+					scratch->staging = stagingTex;
+					scratch->desc = texDesc;
+				}
+			}
+
 			if (!stagingTex)
 				return;
 
 			D3DContext->CopyResource(stagingTex, tex);
 
 			D3D11_MAPPED_SUBRESOURCE texRes = {};
-			HRESULT result = D3DContext->Map(stagingTex, 0, D3D11_MAP_READ, 0, &texRes);
+			const bool injected = NativeMovieReadbackInCall && NativeMovieReadbackInject && NativeMovieReadbackFrames == 2;
+			HRESULT result = injected ? E_FAIL : D3DContext->Map(stagingTex, 0, D3D11_MAP_READ, 0, &texRes);
 			if (FAILED(result))
 			{
-				stagingTex->Release();
-				D3DCheckError(result);
+				if (scratch)
+				{
+					releaseAndReset(scratch->staging);
+				}
+				else
+					stagingTex->Release();
+				if (NativeMovieReadbackInCall)
+				{
+					++NativeMovieReadbackRelease;
+					++NativeMovieReadbackFailures;
+				}
+				if (!injected) D3DCheckError(result);
 				return;
 			}
 
@@ -483,7 +531,11 @@ namespace CppProject
 					rowSize);
 			
 			D3DContext->Unmap(stagingTex, 0);
-			stagingTex->Release();
+			if (!scratch)
+			{
+				stagingTex->Release();
+				if (NativeMovieReadbackInCall) ++NativeMovieReadbackRelease;
+			}
 		}
 	#endif
 		if (IS_OPENGL)
@@ -576,7 +628,7 @@ namespace CppProject
 		return false;
 	}
 
-	void FrameBuffer::CopyColorData(uchar* dst)
+	void FrameBuffer::CopyColorData(uchar* dst, ReadbackScratch* scratch)
 	{
 		if (!dst || size.isEmpty())
 			return;
@@ -587,13 +639,13 @@ namespace CppProject
 		IntType readFormat = depthOnly ? surface_r32float : format;
 		if (readFormat == surface_rgba8unorm)
 		{
-			CopyData(true, dst);
+			CopyData(true, dst, scratch);
 			return;
 		}
 
 		IntType pixelSize = GetPixelSize(true);
 		uchar* data = new uchar[pixelCount * pixelSize]();
-		CopyData(true, data);
+		CopyData(true, data, scratch);
 
 		auto setPixel = [dst](IntType index, uchar red, uchar green, uchar blue, uchar alpha)
 		{

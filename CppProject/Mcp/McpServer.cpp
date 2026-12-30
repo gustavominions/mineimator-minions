@@ -72,8 +72,8 @@
 
 namespace CppProject
 {
-	void NativeMixerBegin(bool measure, bool legacy);
-	QJsonObject NativeMixerMetrics();
+	void NativeMovieReadbackBegin(bool measure, bool legacy, bool inject);
+	QJsonObject NativeMovieReadbackMetrics();
 
 	namespace
 	{
@@ -1724,6 +1724,16 @@ namespace CppProject
 			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
 		}
 		{
+			QJsonObject p{{"clip_id", MakeProp("string", "Reusable live animation clip id")},
+				{"path", MakeProp("string", "Absolute path to a new .miclip file in an existing directory")}};
+			tools.append(MakeToolDef("export_animation_layer_clip", "Save a reusable linear TRS live-layer clip with original source tempo. Does not change project, layer instances or base keys.", p, {"clip_id", "path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .miclip file (up to 128 KiB)")},
+				{"name", MakeProp("string", "Optional new clip name")}};
+			tools.append(MakeToolDef("import_animation_layer_clip", "Validate and import a live-layer clip as one library undo action. Source tempo and keys are preserved. Does not attach a layer or change base keys.", p, {"path"}));
+		}
+		{
 			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
@@ -1997,6 +2007,18 @@ namespace CppProject
 			p["blade_angle"] = MakeProp("number", "Native blade rotation in degrees");
 			p["blade_stretch"] = MakeProp("number", "Native blade stretch -1 to 1");
 			tools.append(MakeToolDef("configure_camera_dof", "Read or edit authored native focus depth, range, blur and bokeh aperture properties on one direct depth-of-field camera effect keyframe. One undo action for changes; no physical f-stop claim.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct bloom effect keyframe");
+			p["radius"] = MakeProp("number", "Native bloom radius multiplier");
+			p["intensity"] = MakeProp("number", "Native bloom intensity multiplier");
+			p["threshold"] = MakeProp("number", "Native highlight threshold");
+			p["transition"] = MakeProp("number", "Native highlight threshold transition");
+			p["ratio"] = MakeProp("number", "Native bloom ratio 0 to 1");
+			p["tint"] = MakeProp("string", "Native RGB bloom blend color #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_bloom", "Read or edit native highlight bloom radius, intensity, threshold, transition, ratio and tint on one direct camera bloom keyframe, as one undo action.", p, {"camera_save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -2372,7 +2394,7 @@ namespace CppProject
 				args["job_id"].toString() != QString::number(qulonglong(lastExport.id))))
 				return MakeTextResult("Export job not found. Only the latest job is retained.", true);
 			QJsonObject result = SerializeExportStatus();
-			if (args["native_mixer_probe"].toBool()) result["native_mixer"] = NativeMixerMetrics();
+			if (args["native_readback_probe"].toBool()) result["native_readback"] = NativeMovieReadbackMetrics();
 			return MakeJsonResult(result);
 		}
 		if (name == "cancel_export")
@@ -2444,6 +2466,7 @@ namespace CppProject
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
+		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -2465,7 +2488,8 @@ namespace CppProject
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
 			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
-			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
+			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -4523,6 +4547,20 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraBloom(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing bloom effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
@@ -8557,7 +8595,7 @@ namespace CppProject
 			bool(includeAudio), false, bool(watermark)};
 		lastExport.SetSampleOverride(samples);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
-		NativeMixerBegin(args.contains("native_mixer_legacy"), args["native_mixer_legacy"].toBool());
+		NativeMovieReadbackBegin(args.contains("native_readback_legacy"), args["native_readback_legacy"].toBool(), args["native_readback_inject"].toBool());
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
 		VarType err = movie_start(StringType(outPath), StringType(fmt));
 		if (err.ToInt() < 0)

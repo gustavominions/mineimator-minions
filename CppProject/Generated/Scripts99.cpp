@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -249,6 +251,18 @@ namespace CppProject
 		VarType len = IntType(0);
 		withAll (obj_timeline, noone)
 		{
+			if (const auto* track = self->animation_layer_track.get(); track && track->instances)
+			{
+				for (const auto& stored : *track->instances)
+				{
+					const auto& layer = stored.sample;
+					if (!layer.enabled || !layer.clip || layer.clip->keys.empty() || !layer.mask || layer.weight == 0)
+						continue;
+					const double end = layer.start + (layer.clip->keys.back().frame * global::_app->project_tempo.ToReal() / layer.clip->tempo) / layer.speed;
+					if (std::isfinite(end))
+						len = max({ len, RealType(std::ceil(end)) });
+				}
+			}
 			if (ds_list_size(self->keyframe_list) == IntType(0))
 				continue;
 			if (self->type == e_tl_type_AUDIO_TRACK)
@@ -628,10 +642,32 @@ namespace CppProject
 		if (start == -IntType(1))
 			return IntType(0);
 		matrix_order = tl_update_matrix_order(tlamount);
+		const auto animationLayerBlocked = AnimationLayerBlockedTargets();
 		matrixorderlength = (matrix_order != null_ ? RealType(array_length(VarType::CreateRef(matrix_order))) : RealType(tlamount - start));
 		for (IntType i = IntType(0); i < matrixorderlength; i++)
 		{
 			VarType curtl = (matrix_order != null_ ? VarType(matrix_order.Value(i)) : VarType(DsList(global::_app->project_timeline_list).Value(start + i)));
+			auto* layer_tl = static_cast<obj_timeline*>(Obj(curtl));
+			if (auto* layer_track = layer_tl->animation_layer_track.get())
+			{
+				const auto& v = layer_tl->value;
+				LayerPose base{
+					v.Value(e_value_POS_X).ToReal(), v.Value(e_value_POS_Y).ToReal(), v.Value(e_value_POS_Z).ToReal(),
+					v.Value(e_value_ROT_X).ToReal(), v.Value(e_value_ROT_Y).ToReal(), v.Value(e_value_ROT_Z).ToReal(),
+					v.Value(e_value_SCA_X).ToReal(), v.Value(e_value_SCA_Y).ToReal(), v.Value(e_value_SCA_Z).ToReal()
+				};
+				LayerPose composed{};
+				const bool active = layer_track->instances && !layer_track->instances->isEmpty() &&
+					AnimationLayerTimelineSupported(layer_tl) && !animationLayerBlocked.contains(layer_tl->id) &&
+					EvaluateStoredAnimationTrack(base, *layer_track->instances,
+						global::_app->timeline_marker.ToReal(), global::_app->project_tempo.ToReal(), composed) &&
+					composed != base;
+				if (active != layer_track->active || (active && layer_track->composed != composed))
+					layer_tl->update_matrix = true;
+				layer_track->active = active;
+				if (active)
+					layer_track->composed = composed;
+			}
 			if (idVar(curtl, type) == e_tl_type_MODIFIER)
 			{
 				idBool(curtl, update_matrix) = false;
@@ -1080,6 +1116,9 @@ namespace CppProject
 				
 				if (appearanceupdate)
 				{
+					auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
+					if (timeline->materialGraph)
+						MaterialGraph::Apply(timeline);
 					if (lastalpha != sArr(value_inherit).ValueRef(e_value_ALPHA))
 						global::render_list_default_update = true;
 					sBool(colors_ext) = (sArr(value_inherit).ValueRef(e_value_ALPHA) < IntType(1) || sArr(value_inherit).ValueRef(e_value_RGB_ADD) - sArr(value_inherit).ValueRef(e_value_RGB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_ADD) - sArr(value_inherit).ValueRef(e_value_HSB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_MUL) < c_white || sArr(value_inherit).ValueRef(e_value_MIX_PERCENT) > IntType(0) || sBool(part_mixing_shapes));

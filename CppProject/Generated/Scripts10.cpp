@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -837,6 +838,82 @@ namespace CppProject
 			history_set_var(self, ID_action_project_render_exposure, sVar(project_render_exposure), sVar(project_render_exposure) * add + value, true);
 		sVar(project_render_exposure) = sVar(project_render_exposure) * add + value;
 		global::render_samples = -IntType(1);
+	}
+	
+	void action_project_grade_warmth(ScopeAny self, RealType value, VarType add)
+	{
+		const RealType previous = sReal(project_grade_warmth);
+		const RealType requested = previous * add.ToReal() + value;
+		if (!std::isfinite(requested))
+			return;
+		const RealType next = clamp(requested, -1.0, 1.0);
+		if (next == previous)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, ID_action_project_grade_warmth, previous, next, true);
+		sReal(project_grade_warmth) = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+	}
+	
+	static void project_grade_set(ScopeAny self, RealType& control, IntType action, RealType value, VarType add, RealType minimum, RealType maximum)
+	{
+		const RealType requested = control * add.ToReal() + value;
+		if (!std::isfinite(requested))
+			return;
+		const RealType next = clamp(requested, minimum, maximum);
+		if (next == control)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, action, control, next, true);
+		control = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+	}
+	
+	void action_project_grade_lift(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_lift), ID_action_project_grade_lift, value, add, -1.0, 1.0);
+	}
+	
+	void action_project_grade_gamma(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_gamma), ID_action_project_grade_gamma, value, add, 0.1, 4.0);
+	}
+	
+	void action_project_grade_gain(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_gain), ID_action_project_grade_gain, value, add, 0.0, 4.0);
+	}
+	
+	static void project_grade_color_set(ScopeAny self, IntType& control, IntType action, VarType color)
+	{
+		const IntType next = color.ToInt();
+		if (next < 0 || next > 0xffffff || next == control)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, action, control, next, true);
+		control = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+	}
+	
+	void action_project_grade_lift_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_lift_color), ID_action_project_grade_lift_color, color);
+	}
+	
+	void action_project_grade_gamma_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gamma_color), ID_action_project_grade_gamma_color, color);
+	}
+	
+	void action_project_grade_gain_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gain_color), ID_action_project_grade_gain_color, color);
 	}
 	
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add)

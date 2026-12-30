@@ -10,14 +10,6 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
-#include <QElapsedTimer>
-#include <QFile>
-#include <QFileInfo>
-#include <QDir>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QCryptographicHash>
-#include <QMap>
 
 namespace CppProject
 {
@@ -310,99 +302,10 @@ namespace CppProject
 		global::_app->timeline_length = len;
 	}
 	
-	static bool NativeIndentMeasure = false, NativeIndentLegacy = false, NativeIndentOracleOk = false, NativeIndentOracleRan = false;
-	static qint64 NativeIndentCalls = 0, NativeIndentRejects = 0, NativeIndentComparisons = 0, NativeIndentNs = 0;
-	static qint64 NativeIndentRoots = 0, NativeIndentRootNs = 0;
-	static QElapsedTimer NativeIndentRootTimer;
-	static QString NativeIndentDir, NativeIndentNonce;
-	static bool NativeIndentOracle();
-
-	static void NativeIndentBegin()
-	{
-		NativeIndentMeasure = false;
-		NativeIndentLegacy = false;
-		NativeIndentDir = qEnvironmentVariable("MINEIMATOR_NATIVE_INDENT_DIR");
-		if (NativeIndentDir.isEmpty()) return;
-		QFile control(QDir(NativeIndentDir).filePath("control"));
-		if (!control.open(QIODevice::ReadOnly)) return;
-		const auto rows = control.readAll().split('\n');
-		if (rows.size() != 4 || !rows[3].isEmpty() || (rows[0] != "legacy" && rows[0] != "direct"))
-			return;
-		const QString target = QFileInfo(QString::fromUtf8(rows[1])).canonicalFilePath();
-		const QString active = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
-		if (target.isEmpty() || active.isEmpty() || target != active)
-			return;
-		if (!NativeIndentOracleRan) { NativeIndentOracleOk = NativeIndentOracle(); NativeIndentOracleRan = true; }
-		const QString nonce = QString::fromUtf8(rows[2]);
-		if (nonce != NativeIndentNonce)
-		{
-			NativeIndentNonce = nonce;
-			NativeIndentCalls = NativeIndentRejects = NativeIndentComparisons = NativeIndentNs = 0;
-			NativeIndentRoots = NativeIndentRootNs = 0;
-		}
-		NativeIndentLegacy = rows[0] == "legacy";
-		NativeIndentMeasure = true;
-		NativeIndentRootTimer.start();
-	}
-
-	static void NativeIndentDone()
-	{
-		if (!NativeIndentMeasure) return;
-		NativeIndentRootNs += NativeIndentRootTimer.nsecsElapsed();
-		++NativeIndentRoots;
-		NativeIndentMeasure = false;
-		QCryptographicHash hash(QCryptographicHash::Sha256);
-		auto append = [&](const QByteArray& value) { hash.addData(value); hash.addData("\0", 1); };
-		auto identity = [&](IntType id) {
-			if (auto* timeline = ObjTypeOpt(obj_timeline, id)) return timeline->save_id.ToStr().QStr().toUtf8();
-			return QByteArray::number(qlonglong(id));
-		};
-		auto list = [&](IntType id) {
-			const List* l = FindList(id);
-			append(QByteArray::number(l ? l->vec.size() : 0));
-			if (l) for (const auto& item : l->vec) append(identity(item.value.ToInt()));
-		};
-		auto array = [&](const ArrType& value) {
-			append(QByteArray::number(qlonglong(value.Size())));
-			for (IntType i = 0; i < value.Size(); ++i)
-			{
-				const VarType v = value.Value(i);
-				append(QByteArray::number(int(v.GetType())));
-				if (v.IsAnyReal()) append(QByteArray::number(v.ToReal(), 'g', 17));
-				else if (v.IsString()) append(v.ToStr().QStr().toUtf8());
-			}
-		};
-		list(global::_app->tree_visible_list);
-		list(global::_app->project_timeline_list);
-		list(global::_app->tree_list_filter);
-		QMap<QString,obj_timeline*> timelines;
-		for (IntType id : Object::GetAll(ID_obj_timeline))
-			if (auto* timeline = ObjTypeOpt(obj_timeline, id)) timelines[timeline->save_id.ToStr().QStr()] = timeline;
-		for (auto it = timelines.cbegin(); it != timelines.cend(); ++it)
-		{
-			const auto* tl = it.value();
-			append(it.key().toUtf8());
-			append(QByteArray::number(qlonglong(tl->level)));
-			append(QByteArray::number(tl->indent_level, 'g', 17));
-			append(identity(tl->parent_filter));
-			array(tl->level_display);
-			array(tl->tree_contents);
-			list(tl->tree_list_filter);
-		}
-		QFile result(QDir(NativeIndentDir).filePath("result.json"));
-		if (result.open(QIODevice::WriteOnly | QIODevice::Truncate))
-			result.write(QJsonDocument(QJsonObject{{"nonce",NativeIndentNonce},{"legacy",NativeIndentLegacy},{"oracle",NativeIndentOracleOk},
-				{"calls",NativeIndentCalls},{"rejects",NativeIndentRejects},{"comparisons",NativeIndentComparisons},
-				{"prefix_ms",NativeIndentNs/1e6},{"root_ms",NativeIndentRootNs/1e6},{"roots",NativeIndentRoots},
-				{"digest",QString::fromLatin1(hash.result().toHex())}}).toJson(QJsonDocument::Compact));
-		NativeIndentLegacy = false;
-	}
-
 	void tl_update_list(ScopeAny self, BoolType root, IntType tllevel, BoolType collapsed)
 	{
 		if (root)
 		{
-			NativeIndentBegin();
 			for (IntType t = IntType(0); t < ds_list_size(sInt(tree_list)); t++)
 				withOne (Object, DsList(sInt(tree_list)).Value(t), self->id)
 					tl_update_child_is_animated(self);
@@ -472,7 +375,6 @@ namespace CppProject
 				
 			}
 		}
-		if (root) NativeIndentDone();
 	}
 	
 	BoolType tl_update_list_filter(VarType tl)
@@ -492,63 +394,12 @@ namespace CppProject
 	
 	static bool tl_filter_last(IntType listId, VarType value)
 	{
-		QElapsedTimer timer;
-		if (NativeIndentMeasure) { ++NativeIndentCalls; timer.start(); }
 		const List* list = FindList(listId);
-		const IntType size = list ? IntType(list->vec.size()) : 0;
-		bool result;
-		if (NativeIndentLegacy)
-		{
-			const IntType index = ds_list_find_index(listId, value);
-			if (NativeIndentMeasure) NativeIndentComparisons += index < 0 ? size : index + 1;
-			result = index == size - 1;
-		}
-		else if (!size) result = true;
-		else
-		{
-			if (NativeIndentMeasure) ++NativeIndentComparisons;
-			if (!(list->vec.back().value == value))
-			{
-				if (NativeIndentMeasure) ++NativeIndentRejects;
-				result = false;
-			}
-			else
-			{
-				const IntType index = ds_list_find_index(listId, value);
-				if (NativeIndentMeasure) NativeIndentComparisons += index < 0 ? size : index + 1;
-				result = index == size - 1;
-			}
-		}
-		if (NativeIndentMeasure) NativeIndentNs += timer.nsecsElapsed();
-		return result;
-	}
-
-	static bool NativeIndentOracle()
-	{
-		const IntType empty = ds_list_create();
-		const IntType duplicate = ds_list_create();
-		const IntType mixed = ds_list_create();
-		for (IntType i = 0; i < 128; ++i)
-			ds_list_add({duplicate, i});
-		ds_list_add({duplicate, IntType(5)});
-		ds_list_add({mixed, IntType(1), RealType(1), StringType("1"), true, null_, RealType(1)});
-		const bool old = NativeIndentLegacy;
-		bool equal = true;
-		for (IntType id : {empty, duplicate, mixed, IntType(null_)})
-		{
-			QVector<VarType> values{VarType(null_), VarType(true), VarType(StringType("1")), VarType(RealType(1)), VarType(IntType(900))};
-			for (IntType i = -1; i < 130; ++i) values.append(VarType(i));
-			for (const VarType& value : values)
-			{
-				NativeIndentLegacy = true;
-				const bool a = tl_filter_last(id, value);
-				NativeIndentLegacy = false;
-				equal = equal && (a == tl_filter_last(id, value));
-			}
-		}
-		ds_list_destroy(empty); ds_list_destroy(duplicate); ds_list_destroy(mixed);
-		NativeIndentLegacy = old;
-		return equal;
+		if (!list || list->vec.empty())
+			return true;
+		if (!(list->vec.back().value == value))
+			return false;
+		return ds_list_find_index(listId, value) == IntType(list->vec.size() - 1);
 	}
 
 	void tl_update_list_indent(ScopeAny self, RealType tllevel)

@@ -286,6 +286,8 @@ namespace CppProject
 		double mask = layer.sample.mask, cycles = layer.sample.cycles, order = index < 0 ? track.size() : index;
 		if (!args["start_frame"].isDouble() || !readNumber("start_frame", layer.sample.start) ||
 			!readNumber("speed", layer.sample.speed) || !readNumber("weight", layer.sample.weight) ||
+			!readNumber("fade_in", layer.sample.fadeIn) || !readNumber("fade_out", layer.sample.fadeOut) ||
+			(args.contains("fade_curve") && !AnimationLayerJson::DecodeFadeCurve(args["fade_curve"], layer.sample.fadeCurve)) ||
 			!readNumber("mask", mask) || mask < 0 || mask > LayerAll || std::floor(mask) != mask ||
 			!readNumber("cycles", cycles) || cycles < 1 || cycles > 256 || std::floor(cycles) != cycles ||
 			!readNumber("order", order) || order < 0 || std::floor(order) != order ||
@@ -293,6 +295,8 @@ namespace CppProject
 			return LayerError("Invalid animation layer parameters.");
 		layer.sample.mask = uint16_t(mask);
 		layer.sample.cycles = uint16_t(cycles);
+		if (!HasAnimationClipFade(layer.sample))
+			layer.sample.fadeCurve = Animation::TransitionCurve::Smoothstep;
 		if (args.contains("enabled"))
 			layer.sample.enabled = args["enabled"].toBool();
 		if (!ValidateAnimationClipInstance(layer.sample) || !AnimationClipEnd(layer.sample, global::_app->project_tempo.ToReal()))
@@ -304,7 +308,8 @@ namespace CppProject
 			const auto& b = layer.sample;
 			if (old.clipId == layer.clipId && a.clip == b.clip && a.start == b.start &&
 				a.speed == b.speed && a.weight == b.weight && a.mask == b.mask &&
-				a.enabled == b.enabled && a.cycles == b.cycles)
+				a.enabled == b.enabled && a.cycles == b.cycles && a.fadeIn == b.fadeIn &&
+				a.fadeOut == b.fadeOut && a.fadeCurve == b.fadeCurve)
 				return LayerSuccess(QJsonObject{{"layer_id", layer.id}, {"clip_id", clipId},
 					{"target", target}, {"order", index}, {"cycles", int(b.cycles)}, {"changed", false}});
 		}

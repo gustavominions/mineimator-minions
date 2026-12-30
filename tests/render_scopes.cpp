@@ -48,5 +48,14 @@ int main()
 	int total = 0;
 	for (auto count : vector.density) total += int(count);
 	assert(total == vector.vectorscope.visiblePixels && total == 3);
+	assert(vector.rgbRange.empty());
+	const auto parade = AnalyzeRgbaScopes(swatches,4,1,2,0,true);
+	assert(parade.rgbRange.size() == 2);
+	assert((parade.rgbRange[0].minimum == std::array<double,3>{0,0,0}));
+	assert((parade.rgbRange[0].maximum == std::array<double,3>{1,0,1}));
+	assert(std::abs(parade.waveform[0].meanR - 0.5) < 1e-9 && std::abs(parade.waveform[0].meanB - 0.5) < 1e-9);
+	assert(parade.waveform[1].visiblePixels == 1);
+	for (int c = 0; c < 3; ++c)
+		assert(parade.rgbRange[1].minimum[c] == 128.0/255 && parade.rgbRange[1].maximum[c] == 128.0/255);
 	return 0;
 }

@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -38,6 +40,7 @@ namespace CppProject
 		BoolType legacy;
 		AnimationLayerDocument animationLayers;
 		bool hasLayers = false;
+		PoseCatalog poses;
 		ext = filename_ext(fn);
 		if (ext == /*".miproject"*/ STR(1106) || string_contains(ext, /*".backup"*/ STR(54)))
 		{
@@ -49,8 +52,40 @@ namespace CppProject
 				global::load_format = previousFormat;
 				return false;
 			}
-			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat);
-			if (hasLayers && !LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers))
+			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
+			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses))
+			{
+				ds_map_destroy(rootmap);
+				global::load_format = previousFormat;
+				log({ StringType("Invalid pose library project"), fn });
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
+				((channelCurves || poseLibrary) && ds_map_exists(rootmap, StringType("animation_layers")));
+			bool validLayers = true;
+			if (hasLayers && (channelCurves || poseLibrary))
+			{
+				QFile file(fn.ToStr().QStr());
+				QJsonParseError parseError;
+				validLayers = file.open(QIODevice::ReadOnly);
+				if (validLayers)
+				{
+					const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+					validLayers = parseError.error == QJsonParseError::NoError && document.isObject();
+					if (validLayers)
+					{
+						QJsonObject layerInput = document.object();
+						layerInput["format"] = AnimationLayerProjectFormat;
+						validLayers = AnimationLayerJson::DecodeProject(layerInput, animationLayers);
+					}
+				}
+			}
+			else if (hasLayers)
+				validLayers = LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers);
+			if (!validLayers)
 			{
 				ds_map_destroy(rootmap);
 				global::load_format = previousFormat;
@@ -114,6 +149,8 @@ namespace CppProject
 				error(/*"error/file_corrupted"*/ STR(3158));
 			return false;
 		}
+		if (!poses.isEmpty())
+			global::_app->pose_library = std::make_shared<const PoseCatalog>(std::move(poses));
 		project_load_update(self);
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });

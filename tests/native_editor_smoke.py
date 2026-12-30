@@ -101,7 +101,7 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ()), ("mcp_camera_lens.py", ()), ("mcp_shot_context.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

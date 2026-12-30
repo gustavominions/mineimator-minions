@@ -10,6 +10,7 @@
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -900,12 +901,14 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		MaterialGraph::CloseEditor();
+		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);
 		project_reset_backup(self);
 		history_clear(self);
 		global::_app->animation_clip_catalog.reset();
+		global::_app->pose_library.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;
@@ -936,6 +939,11 @@ namespace CppProject
 		sReal(project_grade_lift) = 0.0;
 		sReal(project_grade_gamma) = 1.0;
 		sReal(project_grade_gain) = 1.0;
+		sInt(project_grade_lift_color) = c_white;
+		sInt(project_grade_gamma_color) = c_white;
+		sInt(project_grade_gain_color) = c_white;
+		sReal(project_grade_contrast) = 1.0;
+		sReal(project_grade_pivot) = 0.5;
 		sVar(project_grid_columns) = IntType(3);
 		sVar(project_grid_rows) = IntType(3);
 		sVar(project_composition_guide) = e_composition_guide_RULE_OF_THIRDS;

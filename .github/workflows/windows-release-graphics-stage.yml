@@ -499,6 +499,7 @@ jobs:
                 $evidence -notmatch 'native shader graph snapshot file dialog and draft checks passed' -or
                 $evidence -notmatch 'native shader graph arrange and fit checks passed' -or
                 $evidence -notmatch 'native shader graph duplicate node group checks passed' -or
+                $evidence -notmatch 'native V7 shader HSV pins and graph checks passed' -or
                 $evidence -notmatch 'native shader graph UI checks passed') {
               throw "missing native shader layout or UI evidence"
             }

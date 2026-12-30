@@ -350,5 +350,87 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     assert observed_meter == serial_reopened_meter, ("persisted clip meter", observed_meter, serial_reopened_meter)
     assert all_audio_keys() == serial_reopened_keys, ("reopened authored keys", all_audio_keys(), serial_reopened_keys)
     print("native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence")
+    move_a = call("create_object", type="audio_track", name="move-a")["save_id"]
+    move_b = call("create_object", type="audio_track", name="move-b")["save_id"]
+    source = ready(second["filename"])
+    for track, frame, gain, pitch, start, tail in (
+        (move_a, 20, 0.25, 1.0, 0.01, 0.02),
+        (move_a, 40, 0.7, 1.25, 0.003, -0.01),
+        (move_a, 56, 0.5, 1.0, 0.0, 0.0),
+        (move_b, 64, 0.6, 0.75, 0.005, 0.01),
+        (move_b, 88, 0.2, 1.0, 0.002, 0.0),
+    ):
+        call("add_keyframe", save_id=track, frame=frame, values={
+            "sound_obj": source, "sound_volume": gain, "sound_pitch": pitch,
+            "sound_start": start, "sound_end": tail,
+        })
+    moves = [
+        {"save_id": move_a, "frame": 40, "new_frame": 20},
+        {"save_id": move_b, "frame": 64, "new_frame": 80},
+        {"save_id": move_a, "frame": 20, "new_frame": 40},
+        {"save_id": move_b, "frame": 88, "new_frame": 88},
+    ]
+    def movement_keys(runtime=True):
+        return [[{k: v for k, v in row.items() if k != "selected" and (runtime or k != "id")}
+                 for row in call("get_timeline", save_id=track)["keyframes"]]
+                for track in (move_a, move_b)]
+    def clip_at(track, frame):
+        return call("configure_audio_clip", save_id=track, frame=frame)
+    def meter_at(track, frame):
+        value = call("get_audio_track_meter", save_id=track, frame=frame, samples=1024)
+        return {k: v for k, v in value.items() if k not in ("frame", "first_sample")}
+    old_points = [(move_a, 20), (move_a, 40), (move_b, 64), (move_b, 88)]
+    new_points = [(move_a, 40), (move_a, 20), (move_b, 80), (move_b, 88)]
+    saved = call("project_action", action="save")["path"]
+    assert call("project_action", action="open", path=saved)["loaded"]
+    ready(second["filename"])
+    call("select_timelines", save_ids=[call("get_timeline", name="gain-control")["save_id"]])
+    call("set_playback", marker=5)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    move_baseline = movement_keys()
+    original_clips = [clip_at(track, frame) for track, frame in old_points]
+    original_meters = [meter_at(track, frame) for track, frame in old_points]
+    assert all(value["active_clips"] == 1 and max(value["peak"]) > 0 for value in original_meters)
+    for bad in (
+        [moves[0], moves[0]],
+        [moves[0], dict(moves[2], new_frame=56)],
+        [dict(moves[0], new_frame=44), dict(moves[2], new_frame=44)],
+        [dict(moves[0], new_frame=-1)],
+        [dict(moves[0], new_frame=1.5)],
+        [dict(moves[0], frame=777)],
+        [{"save_id": work, "frame": 10, "new_frame": 12}],
+    ):
+        call("move_audio_clips", targets=bad, error=True)
+        assert movement_keys() == move_baseline
+        assert not call("get_app_state")["project_changed"]
+    move_result = call("move_audio_clips", targets=moves)
+    assert move_result == {"changed": 3, "undo_grouped": True, "targets": [
+        dict(item, changed=item["frame"] != item["new_frame"]) for item in moves]}, move_result
+    expected_keys = []
+    for track, keys in zip((move_a, move_b), move_baseline):
+        frame_map = {item["frame"]: item["new_frame"] for item in moves if item["save_id"] == track}
+        expected_keys.append(sorted((dict(row, frame=frame_map.get(row["frame"], row["frame"])) for row in keys),
+                                    key=lambda row: row["frame"]))
+    assert movement_keys() == expected_keys, ("native move keys", movement_keys(), expected_keys)
+    for old, (track, new_frame), expected_meter in zip(original_clips, new_points, original_meters):
+        new = clip_at(track, new_frame)
+        assert new == dict(old, frame=new_frame, end_frame=new_frame + old["duration_frames"]), (old, new)
+        assert meter_at(track, new_frame) == expected_meter
+    for field in ("timeline_marker", "selected_save_ids"):
+        assert call("get_app_state")[field] == state[field]
+    assert call("move_audio_clips", targets=[{"save_id": move_b, "frame": 80, "new_frame": 80}])["changed"] == 0
+    call("select_timelines", save_ids=[move_b])
+    call("history_action", action="undo")
+    assert movement_keys() == move_baseline and [meter_at(*point) for point in old_points] == original_meters
+    call("history_action", action="redo")
+    assert movement_keys() == expected_keys and [meter_at(*point) for point in new_points] == original_meters
+    saved = call("project_action", action="save")["path"]
+    assert call("project_action", action="open", path=saved)["loaded"]
+    ready(second["filename"])
+    assert movement_keys(False) == [[{k: v for k, v in row.items() if k != "id"} for row in keys] for keys in expected_keys]
+    assert [meter_at(*point) for point in new_points] == original_meters
+    print("native audio clip moves preserve exact authored keys, clip timing, translated meters, one-action undo/redo and persistence")
+
 
     print("native audio clip interval query, pagination, metadata and read-only scene state verified")

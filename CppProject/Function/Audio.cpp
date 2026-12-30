@@ -3,6 +3,7 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/SpatialAudio.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Sprite.hpp"
 #include "Asset/Video.hpp"
 #include "AppHandler.hpp"
@@ -195,6 +196,46 @@ namespace CppProject
 			return sound->IsReady();
 		
 		return false;
+	}
+
+	double AudioClipSourcePosition(int64_t keyframe, double marker)
+	{
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		if (!key || !global::_app || !(global::_app->project_tempo > 0) ||
+			marker < key->position.ToReal() || marker >= key->position.ToReal() + tl_keyframe_length(key->id))
+			return -1;
+		const VarType soundId = key->value.Value(e_value_SOUND_OBJ);
+		obj_resource* resource = soundId == null_ ? nullptr : ObjTypeOpt(obj_resource, soundId.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || !(resource->sound_samples > 0))
+			return -1;
+		const int64_t sample = AudioClipSourceSampleAt(IntType(resource->sound_samples), int(sample_rate_),
+			key->value.Value(e_value_SOUND_START).ToReal(), key->value.Value(e_value_SOUND_END).ToReal(),
+			key->value.Value(e_value_SOUND_PITCH).ToReal(),
+			(marker - key->position.ToReal()) / global::_app->project_tempo.ToReal());
+		return sample < 0 ? -1.0 : double(sample) / sample_rate_;
+	}
+
+	int64_t StartAudioClipPlayback(int64_t keyframe, double marker)
+	{
+		const double position = AudioClipSourcePosition(keyframe, marker);
+		if (position < 0)
+			return null_;
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		obj_timeline* timeline = key ? ObjTypeOpt(obj_timeline, key->timeline.ToInt()) : nullptr;
+		if (!timeline)
+			return null_;
+		const VarType sound = key->value.Value(e_value_SOUND_OBJ);
+		const IntType instance = audio_play_sound(idInt(sound, sound_index), 0, key->value.Value(e_value_SOUND_END) > IntType(0));
+		if (instance < 0)
+			return null_;
+		audio_pause_sound(instance);
+		audio_sound_pitch(instance, key->value.Value(e_value_SOUND_PITCH).ToReal());
+		audio_sound_set_track_position(instance, position);
+		const RealType volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+		audio_sound_gain(instance, volume, 0.0);
+		tl_audio_spatial_update(Scope<obj_timeline>(timeline->id), instance, volume);
+		audio_resume_sound(instance);
+		return instance;
 	}
 
 	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)

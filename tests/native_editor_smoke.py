@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--renderer-visibility", action="store_true")
+    parser.add_argument("--preview-png-memory", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,9 +103,7 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.renderer_visibility:
-                    checks = [("mcp_mode_visible.py", ()), ("mcp_light_mode_visible.py", ())]
-                elif opts.extended_correctness:
+                if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
@@ -116,6 +114,12 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
+                    ])
+                if opts.preview_png_memory:
+                    checks.extend([
+                        ("mcp_preview_png_memory_stage.py", ()),
+                        ("mcp_export_status.py", ()),
+                        ("mcp_export_image_sequence.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

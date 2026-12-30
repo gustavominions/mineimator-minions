@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: render-export
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.ref_name == 'windows-correctness-integration' && 'render-export' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'windows-correctness-integration' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -393,6 +393,7 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_preview_png_memory_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -505,6 +506,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1

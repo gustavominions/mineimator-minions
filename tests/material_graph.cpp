@@ -1,4 +1,5 @@
 #include "Render/MaterialGraph.hpp"
+#include "Render/MaterialGraphLayout.hpp"
 
 #include <cassert>
 #include <limits>
@@ -38,6 +39,41 @@ static void Reject(Graph graph, Error error)
 
 int main()
 {
+	Graph layoutGraph;
+	layoutGraph.nodes = {
+		{4, Op::Add, {5,1,0}, {}},
+		{2, Op::Add, {1,1,0}, {}},
+		{6, Op::Clamp01, {4,0,0}, {}},
+		{1, Op::Scalar, {}, {.25,0,0}},
+		{3, Op::Clamp01, {999,0,0}, {}},
+		{5, Op::Clamp01, {4,0,0}, {}}
+	};
+	const auto layout = ArrangeGraph(layoutGraph);
+	assert(layout.size() == 7);
+	const std::array<LayoutSlot,7> expected{{
+		{1,0,0},{2,1,0},{3,0,1},{4,2,0},{5,2,1},{6,2,2},{0,3,0}
+	}};
+	auto checkLayout = [&](const std::vector<LayoutSlot>& actual) {
+		assert(actual.size() == expected.size());
+		for (std::size_t i = 0; i < actual.size(); ++i)
+			assert(actual[i].id == expected[i].id && actual[i].column == expected[i].column &&
+				actual[i].row == expected[i].row);
+	};
+	checkLayout(layout);
+	std::reverse(layoutGraph.nodes.begin(), layoutGraph.nodes.end());
+	checkLayout(ArrangeGraph(layoutGraph));
+	layoutGraph.nodes.clear();
+	for (NodeId id = 1; id <= MaxNodes; ++id)
+		layoutGraph.nodes.push_back(id == 1 ? Node{id, Op::Scalar, {}, {.25,0,0}} :
+			Node{id, Op::Clamp01, {id - 1, 0, 0}, {}});
+	const auto chain = ArrangeGraph(layoutGraph);
+	assert(chain.size() == MaxNodes + 1);
+	for (std::size_t i = 0; i < chain.size(); ++i)
+		assert(chain[i].column == i && chain[i].row == 0);
+	layoutGraph.nodes.push_back({NodeId(MaxNodes + 1), Op::Scalar, {}, {}});
+	assert(ArrangeGraph(layoutGraph).empty());
+	const auto emptyLayout = ArrangeGraph(Graph{});
+	assert(emptyLayout.size() == 1 && emptyLayout[0].id == 0 && emptyLayout[0].column == 0);
 	const auto empty = Compile({});
 	assert(empty && empty.graph.nodes.empty());
 	for (const auto& slot : empty.outputs)

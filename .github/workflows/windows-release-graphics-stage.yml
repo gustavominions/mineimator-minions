@@ -6,8 +6,8 @@ on:
     branches: [windows-correctness-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Render/FrameBuffer.cpp'
-      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Mcp/McpServer.cpp'
+      - 'tests/mcp_preview_png_memory_stage.py'
 
 permissions:
   contents: read
@@ -93,18 +93,28 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native renderer visibility
+      - name: native focused render-export preview memory
         timeout-minutes: 15
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
           if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
-          $proof = Join-Path $env:RUNNER_TEMP "renderer-visibility.log"
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --renderer-visibility | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native renderer visibility failed" }
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "ffmpeg install failed" }
+          }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
+          $proof = Join-Path $env:RUNNER_TEMP "preview-png-memory.log"
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --preview-png-memory | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused preview memory render-export failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native renderer visibility grouped explicit masks, independent renderer undo, exact direct-file render parity and reopen passed' -or
-              $output -notmatch 'native renderer visibility light masks preserve exact images and shadow pass counts') { throw "missing native renderer visibility evidence" }
+          if ($output -notmatch 'native preview PNG memory: exact quick standard realistic alpha previews and saved files, native timings and restoration passed' -or
+              $output -notmatch 'async export status and output verified' -or
+              $output -notmatch 'Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

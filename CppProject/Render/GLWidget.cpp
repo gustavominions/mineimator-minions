@@ -10,10 +10,6 @@
 #include "VertexBufferRenderer.hpp"
 
 #include <QDesktopWidget>
-#include <QFile>
-#include <QDir>
-#include <QImage>
-#include "AppWindow.hpp"
 
 namespace CppProject
 {
@@ -71,26 +67,5 @@ namespace CppProject
 
 		if (!App->blocked)
 			GFX->shader->EndUse();
-
-		const QString captureDir = qEnvironmentVariable("MINEIMATOR_CURVE_CAPTURE_DIR");
-		if (!captureDir.isEmpty() && App->mainWindow && this == App->mainWindow->glWidget &&
-			global::_app && global::_app->timeline_marker == IntType(10))
-		{
-			for (const QString name : { QStringLiteral("curve-workspace"), QStringLiteral("curve-workspace-edited"), QStringLiteral("value-0"), QStringLiteral("value-1"), QStringLiteral("value-2") })
-			{
-				const QString base = QDir(captureDir).filePath(name);
-				const QString request = base + QStringLiteral(".request");
-				if (!QFile::exists(request))
-					continue;
-				QImage frame(qRound(width() * scale), qRound(height() * scale), QImage::Format_RGBA8888);
-				if (!frame.isNull())
-				{
-					GFX->glReadPixels(0, 0, frame.width(), frame.height(), GL_RGBA, GL_UNSIGNED_BYTE, frame.bits());
-					const QString temp = base + QStringLiteral(".tmp");
-					if (frame.mirrored().save(temp, "PNG") && QFile::rename(temp, base + QStringLiteral(".png")))
-						QFile::remove(request);
-				}
-			}
-		}
 	}
 }

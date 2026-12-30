@@ -9,9 +9,6 @@
 #include "Scripts.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include "../AppHandler.hpp"
-#include "../AppWindow.hpp"
 
 namespace CppProject
 {
@@ -782,31 +779,11 @@ namespace CppProject
 		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
 		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && !expanded)
-		{
-			static IntType last = -1000;
-			const IntType now = App->GetMsec();
-			if (now - last >= 500)
-			{
-				last = now;
-				std::fprintf(stderr, "VALUE_CONTROL id=3 wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
-					(unsigned long long)AppWin->winId(), (double)((hx + width/2) * App->scale), (double)((hy + 11) * App->scale),
-					(double)((RealType)sVar(content_y) * App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-				std::fflush(stderr);
-			}
-		}
 		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
 			if (sBool(mouse_left_pressed))
-			{
 				expanded = !expanded;
-				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-				{
-					std::fprintf(stderr, "VALUE_EXPANDED %d\n", int(expanded));
-					std::fflush(stderr);
-				}
-			}
 		}
 		tab_next(self);
 		if (!expanded)
@@ -822,33 +799,12 @@ namespace CppProject
 			draw_outline(cx, y, chipWidth, 22, 1, i == group ? global::c_accent : global::c_border, 1, true);
 			draw_label(self, string_limit(text_get({ names[i] }), chipWidth - 4.0), cx + chipWidth / 2.0, y + 11.0,
 				fa_center, fa_middle, global::c_text_secondary, available[i] ? 1.0 : .35, sInt(font_label));
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && available[i])
-			{
-				static IntType last[3]{-1000,-1000,-1000};
-				const IntType now = App->GetMsec();
-				if (now - last[i] >= 500)
-				{
-					last[i] = now;
-					std::fprintf(stderr, "VALUE_CONTROL id=%lld wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
-						(long long)i, (unsigned long long)AppWin->winId(), (double)((cx + chipWidth/2)*App->scale),
-						(double)((y+11)*App->scale), (double)((RealType)sVar(content_y)*App->scale),
-						(double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-					std::fflush(stderr);
-				}
-			}
 			if (available[i] && sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
 				app_mouse_box(self, cx, y, chipWidth, 22))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
 				if (sBool(mouse_left_pressed))
-				{
 					group = i;
-					if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-					{
-						std::fprintf(stderr, "VALUE_GROUP_PICK %lld\n", (long long)group);
-						std::fflush(stderr);
-					}
-				}
 			}
 		}
 		draw_label(self, StringType("local values"), x, y + 25.0, fa_left, fa_top,
@@ -959,29 +915,6 @@ namespace CppProject
 			}
 		}
 		clip_end();
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin)
-		{
-			static IntType last[3]{-1000,-1000,-1000};
-			const IntType now = App->GetMsec();
-			if (now - last[group] >= 500)
-			{
-				last[group] = now;
-				for (IntType seg = 0; seg < count; ++seg)
-					if (frames[seg] == 10.0 && frames[seg+1] == 20.0)
-					{
-						std::fprintf(stderr, "VALUE_MID group=%lld x=%.17g y=%.17g z=%.17g\n",
-							(long long)group, samples[seg][12][0], samples[seg][12][1], samples[seg][12][2]);
-						const RealType pointX = gx + gw * ((frames[seg] - frames[0]) / timeSpan);
-						const RealType pointY = valueY(samples[seg][0][0]);
-						std::fprintf(stderr, "VALUE_POINT group=%lld wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
-							(long long)group, (unsigned long long)AppWin->winId(), (double)(pointX*App->scale), (double)(pointY*App->scale),
-							(double)(gw*App->scale), (double)(gh*App->scale), (long long)color_get_red(colors[0]),
-							(long long)color_get_green(colors[0]), (long long)color_get_blue(colors[0]),
-							(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-						std::fflush(stderr);
-					}
-			}
-		}
 		draw_label(self, string(frames[0]), gx, gy + gh + 3.0, fa_left, fa_top,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
 		draw_label(self, string(frames[count]), gx + gw, gy + gh + 3.0, fa_right, fa_top,
@@ -1077,30 +1010,10 @@ namespace CppProject
 				draw_image(ID_spr_handle, 0, graphX + graphW, graphY + graphH * 5.0 / 6.0, .75,
 					graphH * 2.0 / 3.0, selected ? global::c_accent : global::c_text_secondary, 1, 0);
 
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin)
-			{
-				static IntType loggedAt[3]{-1000,-1000,-1000};
-				const IntType now = App->GetMsec();
-				if (now - loggedAt[i] >= 500)
-				{
-					loggedAt[i] = now;
-					std::fprintf(stderr, "CURVE_CARD frame=%.0f wid=%llu x=%.1f y=%.1f\n",
-						(double)(RealType)a->position, (unsigned long long)AppWin->winId(),
-						(double)((x + cardWidth / 2.0) * App->scale),
-						(double)((y + cardHeight / 2.0) * App->scale));
-					std::fflush(stderr);
-				}
-			}
-
 			if (app_mouse_box(self, x, y, cardWidth, cardHeight) && sBool(content_mouseon) &&
 				sVar(window_busy) == STR(0))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
-				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && (RealType)a->position == 10.0)
-				{
-					std::fprintf(stderr, "CURVE_CARD_HOVER frame=10\n");
-					std::fflush(stderr);
-				}
 				if (sBool(mouse_left_pressed) && (tl->keyframe_select != from || global::_app->timeline_marker != a->position))
 					chosen = from;
 			}
@@ -1111,11 +1024,6 @@ namespace CppProject
 		{
 			action_tl_keyframe_select_single(self, timeline, chosen);
 			global::_app->timeline_marker = static_cast<obj_keyframe*>(Obj(chosen))->position;
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-			{
-				std::fprintf(stderr, "CURVE_PICK frame=%.0f\n", (double)(RealType)global::_app->timeline_marker);
-				std::fflush(stderr);
-			}
 		}
 	}
 

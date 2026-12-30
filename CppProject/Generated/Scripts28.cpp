@@ -30,17 +30,7 @@ namespace CppProject
 			tab_close(self, sInt(timeline_editor));
 		
 		if (showkf)
-		{
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-			{
-				sVar(setting_advanced_mode) = true;
-				obj_tab* tab = static_cast<obj_tab*>(Obj(sInt(frame_editor)));
-				idVar(tab->transform, show) = false;
-				idVar(tab->material, show) = false;
-				idVar(tab->keyframe, show) = true;
-			}
 			tab_show(self, sInt(frame_editor));
-		}
 		else
 			tab_close(self, sInt(frame_editor));
 		

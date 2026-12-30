@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include <cmath>
 
@@ -631,6 +632,10 @@ namespace CppProject
 		if (is_string(gain_color))
 			project_grade_parse_color(gain_color.ToStr(), gain_parsed);
 		sInt(project_grade_gain_color) = gain_parsed;
+		const RealType contrast = value_get_real(DsMap(map).Value(StringType("grade_contrast")), 1.0).ToReal();
+		sReal(project_grade_contrast) = std::isfinite(contrast) ? clamp(contrast, 0.0, 4.0) : 1.0;
+		const RealType pivot = value_get_real(DsMap(map).Value(StringType("grade_pivot")), 0.5).ToReal();
+		sReal(project_grade_pivot) = std::isfinite(pivot) ? clamp(pivot, 0.0, 1.0) : 0.5;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)
@@ -810,6 +815,58 @@ namespace CppProject
 		}
 	}
 	
+	static bool project_validate_channel_curves(IntType map, bool extended)
+	{
+		const StringType field(ChannelCurves::StorageName);
+		bool found = false;
+		const VarType timelines = DsMap(map).Value(STR(3112));
+		if (ds_list_valid(timelines))
+			for (IntType i = 0; i < ds_list_size((IntType)timelines); ++i)
+			{
+				const VarType timeline = DsList(timelines).Value(i);
+				if (!ds_map_valid(timeline))
+					continue;
+				for (const auto name : { STR(3455), STR(3456) })
+				{
+					const VarType values = DsMap(timeline).Value(name);
+					if (ds_map_valid(values) && ds_map_exists(values, field))
+						return false;
+				}
+				const VarType frames = DsMap(timeline).Value(STR(88));
+				if (!ds_map_valid(frames))
+					continue;
+				VarType key = ds_map_find_first((IntType)frames);
+				while (!is_undefined(key))
+				{
+					const VarType values = DsMap(frames).Value(key);
+					if (ds_map_valid(values) && ds_map_exists(values, field))
+					{
+						if (!extended)
+							return false;
+						const VarType encoded = DsMap(values).Value(field);
+						ChannelCurves::Set curves{};
+						if (!encoded.IsString() || encoded == STR(0) ||
+							!ChannelCurves::Decode(value_get_string(encoded).ToStr().QStr(), curves))
+							return false;
+						found = true;
+					}
+					key = ds_map_find_next((IntType)frames, key);
+				}
+			}
+		const VarType exported = DsMap(map).Value(STR(88));
+		if (ds_list_valid(exported))
+			for (IntType i = 0; i < ds_list_size((IntType)exported); ++i)
+			{
+				const VarType frame = DsList(exported).Value(i);
+				if (!ds_map_valid(frame))
+					continue;
+				const VarType values = DsMap(frame).Value(STR(92));
+				if (ds_map_valid(values) && ds_map_exists(values, field))
+					return false;
+			}
+		return extended == found;
+	}
+
 	IntType project_load_start(VarType fn, BoolType allowlayers, BoolType quiet)
 	{
 		IntType map = json_load({ fn });
@@ -829,7 +886,9 @@ namespace CppProject
 			return null_;
 		}
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
-		if (global::load_format > project_format && !(allowlayers && global::load_format == IntType(AnimationLayerProjectFormat)))
+		const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+		if (global::load_format > project_format && !(allowlayers &&
+			(global::load_format == IntType(AnimationLayerProjectFormat) || channelCurves)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
 			if (!quiet)
@@ -847,7 +906,9 @@ namespace CppProject
 				return null_;
 			}
 		
-		if (global::load_format != IntType(AnimationLayerProjectFormat) && ds_map_exists(map, StringType("animation_layers")))
+		if ((global::load_format != IntType(AnimationLayerProjectFormat) && !channelCurves &&
+			ds_map_exists(map, StringType("animation_layers"))) ||
+			!project_validate_channel_curves(map, channelCurves))
 		{
 			if (!quiet)
 				error(/*"error/file_corrupted"*/ STR(3158));

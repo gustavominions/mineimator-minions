@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
@@ -158,7 +159,8 @@ namespace CppProject
 		if (!CollectAnimationLayerDocument(animationLayers))
 			return false;
 		debug_timer_start();
-		project_save_start(fn, true, animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat));
+		project_save_start(fn, true, HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
@@ -645,6 +647,8 @@ namespace CppProject
 		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
 		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
 		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);

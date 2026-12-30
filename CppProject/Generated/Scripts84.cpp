@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -814,7 +815,7 @@ namespace CppProject
 				y + 25.0, fa_left, fa_top, colors[axis], 1, sInt(font_label));
 
 		RealType frames[4]{}, samples[3][25][3]{};
-		BoolType hold[3]{};
+		BoolType hold[3]{}, independent[3][3]{};
 		RealType low = 0.0, high = 0.0;
 		for (IntType seg = 0; seg < count; ++seg)
 		{
@@ -829,6 +830,9 @@ namespace CppProject
 			frames[seg + 1] = (RealType)b->position;
 			VarType transition = a->value.Value(e_value_TRANSITION);
 			hold[seg] = transition == STR(968);
+			if (const auto* curves = CachedChannelCurves(a->value.Value(e_value_CHANNEL_CURVES)))
+				for (IntType axis = 0; axis < 3; ++axis)
+					independent[seg][axis] = bool((*curves)[channels[group] + axis - e_value_POS_X]);
 			for (IntType step = 0; step <= 24; ++step)
 			{
 				const RealType t = RealType(step) / 24.0;
@@ -850,7 +854,8 @@ namespace CppProject
 					const IntType vid = channels[group] + axis;
 					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
 					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
-						(av == bv ? av.ToReal() : tl_value_interpolate(vid, eased, av, bv).ToReal());
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, ChannelCurveProgress(
+							a->value.Value(e_value_CHANNEL_CURVES), vid, t, eased), av, bv).ToReal());
 					if (!std::isfinite(value))
 					{
 						tab_next(self);
@@ -900,7 +905,7 @@ namespace CppProject
 			const RealType right = gx + gw * ((frames[seg + 1] - frames[0]) / timeSpan);
 			for (IntType axis = 0; axis < 3; ++axis)
 			{
-				if (hold[seg])
+				if (hold[seg] && !independent[seg][axis])
 				{
 					const RealType start = valueY(samples[seg][0][axis]), end = valueY(samples[seg][24][axis]);
 					drawSegment(left, start, right, start, colors[axis]);
@@ -1122,6 +1127,28 @@ namespace CppProject
 		tab_control_color(self);
 		draw_button_color(self, /*"frame_editor/light/color"*/ STR(4615), sVar(dx), sVar(dy), sVar(dw), idVar(global::tl_edit, value).Value(e_value_LIGHT_COLOR), c_white, false, ID_action_tl_frame_light_color);
 		tab_next(self);
+		tab_control(self, IntType(18));
+		draw_label(self, text_get({ StringType("frame_editor/light/temperature") }), sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+		tab_next(self);
+		static constexpr IntType temperatures[] = { 2700, 3200, 5600, 6500, 8000 };
+		static const char* const temperatureLabels[] = { "2700", "3200", "5600", "6500", "8000" };
+		for (IntType row = 0; row < 5; row += 2)
+		{
+			tab_control_button_label(self);
+			const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+			for (IntType column = 0; column < 2 && row + column < 5; ++column)
+			{
+				const IntType index = row + column;
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/") + StringType(temperatureLabels[index]),
+					sVar(dx) + column * (width + 8.0), sVar(dy), width, null_, e_button_NORMAL))
+				{
+					IntType color;
+					if (light_temperature_rgb(temperatures[index], color))
+						action_tl_frame_light_color(self, color);
+				}
+			}
+			tab_next(self);
+		}
 		if (!static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->has_area_light)
 		{
 			tab_control_dragger(self);

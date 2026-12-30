@@ -689,7 +689,7 @@ namespace CppProject
 			return resId;
 		}
 
-		QJsonObject SerializeTimelineSummary(obj_timeline* tl)
+		QJsonObject SerializeTimelineIdentity(obj_timeline* tl)
 		{
 			QJsonObject o;
 			o["id"] = qint64(tl->id);
@@ -706,6 +706,12 @@ namespace CppProject
 			o["hide"] = bool(tl->hide);
 			o["lock"] = bool(tl->lock);
 			o["ghost"] = bool(tl->ghost);
+			return o;
+		}
+
+		QJsonObject SerializeTimelineSummary(obj_timeline* tl)
+		{
+			QJsonObject o = SerializeTimelineIdentity(tl);
 			o["planar_mirror"] = bool(tl->planar_mirror);
 			o["smoke_sim_enabled"] = bool(tl->smoke_sim_enabled);
 
@@ -1295,7 +1301,20 @@ namespace CppProject
 	{
 		QJsonArray tools;
 		tools.append(MakeToolDef("get_app_state", "Get live Mine-imator project, playback, renderer, and selection state.", QJsonObject()));
-		tools.append(MakeToolDef("list_timelines", "List all timelines in the current scene graph with IDs, hierarchy, transforms, and flags.", QJsonObject()));
+		{
+			QJsonObject p;
+			p["offset"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}, {"description", "Skip matching timelines in native list order"}};
+			p["limit"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "Return at most this many matching timelines; default 128 for queries"}};
+			p["type_ids"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 32}, {"uniqueItems", true},
+				{"items", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}}},
+				{"description", "Match any native numeric type_id; see e_tl_type in list_enums"}};
+			p["parent_save_id"] = QJsonObject{{"anyOf", QJsonArray{QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}, QJsonObject{{"type", "null"}}}},
+				{"description", "Exact direct parent save_id, or null for root timelines"}};
+			p["name_contains"] = QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256}, {"description", "Case-insensitive substring of display name"}};
+			p["selected"] = MakeProp("boolean", "Match local timeline selection");
+			p["compact"] = MakeProp("boolean", "Return identity, hierarchy and local selection/visibility/lock flags without transforms or keyframe counts");
+			tools.append(MakeToolDef("list_timelines", "List scene timelines; optional filters and pagination bound query results. With no arguments returns the legacy full list. Page offsets are relative to the filtered native order and may change after scene edits.", p));
+		}
 
 		{
 			QJsonObject p;
@@ -1914,7 +1933,7 @@ namespace CppProject
 
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
-		if (name == "list_timelines") return ToolListTimelines();
+		if (name == "list_timelines") return ToolListTimelines(args);
 		if (name == "get_timeline") return ToolGetTimeline(args);
 		if (name == "get_timelines") return ToolGetTimelines(args);
 		if (name == "create_object") return ToolCreateObject(args);
@@ -2169,20 +2188,91 @@ namespace CppProject
 		return ToolGetEnvironment();
 	}
 
-	QJsonObject McpServer::ToolListTimelines()
+	QJsonObject McpServer::ToolListTimelines(const QJsonObject& args)
 	{
+		const bool query = args.contains("offset") || args.contains("limit") || args.contains("type_ids") ||
+			args.contains("parent_save_id") || args.contains("name_contains") || args.contains("selected") || args.contains("compact");
+		int offset = 0, limit = 128;
+		auto readInt = [](const QJsonValue& v, int minimum, int maximum, int& target) {
+			const double value = v.toDouble(-1);
+			if (!v.isDouble() || !std::isfinite(value) || value != std::floor(value) || value < minimum || value > maximum)
+				return false;
+			target = int(value);
+			return true;
+		};
+		if ((args.contains("offset") && !readInt(args["offset"], 0, std::numeric_limits<int>::max(), offset)) ||
+			(args.contains("limit") && !readInt(args["limit"], 1, 256, limit)))
+			return MakeTextResult("offset must be a nonnegative integer and limit must be 1 to 256.", true);
+
+		QSet<IntType> types;
+		if (args.contains("type_ids"))
+		{
+			const QJsonArray ids = args["type_ids"].toArray();
+			if (!args["type_ids"].isArray() || ids.isEmpty() || ids.size() > 32)
+				return MakeTextResult("type_ids must contain 1 to 32 distinct nonnegative integers.", true);
+			for (const QJsonValue& v : ids)
+			{
+				int id;
+				if (!readInt(v, 0, std::numeric_limits<int>::max(), id) || types.contains(IntType(id)))
+					return MakeTextResult("type_ids must contain 1 to 32 distinct nonnegative integers.", true);
+				types.insert(IntType(id));
+			}
+		}
+		const bool hasParent = args.contains("parent_save_id");
+		const QJsonValue parent = args["parent_save_id"];
+		if (hasParent && !parent.isNull() && (!parent.isString() || parent.toString().isEmpty() || parent.toString().size() > 256))
+			return MakeTextResult("parent_save_id must be a nonempty string of at most 256 characters or null.", true);
+		const QString parentId = parent.toString();
+		const QString name = args["name_contains"].toString();
+		if (args.contains("name_contains") && (!args["name_contains"].isString() || name.isEmpty() || name.size() > 256))
+			return MakeTextResult("name_contains must be a nonempty string of at most 256 characters.", true);
+		if ((args.contains("selected") && !args["selected"].isBool()) || (args.contains("compact") && !args["compact"].isBool()))
+			return MakeTextResult("selected and compact must be booleans.", true);
+		const bool hasSelection = args.contains("selected");
+		const bool selected = args["selected"].toBool();
+		const bool compact = args["compact"].toBool();
 		QJsonArray arr;
+		qint64 total = 0;
 		if (List* tls = FindList(global::_app->project_timeline_list))
 		{
 			for (IntType i = 0; i < tls->vec.size(); i++)
 			{
-				if (obj_timeline* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt()))
-					arr.append(SerializeTimelineSummary(tl));
+				auto* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt());
+				if (!tl || (!types.isEmpty() && !types.contains(tl->type.ToInt())) ||
+					(hasSelection && bool(tl->selected) != selected) ||
+					(!name.isEmpty() && !tl->display_name.ToStr().QStr().contains(name, Qt::CaseInsensitive)))
+					continue;
+				if (hasParent)
+				{
+					if (parent.isNull())
+					{
+						if (tl->parent != global::_app->id)
+							continue;
+					}
+					else
+					{
+						if (tl->parent == global::_app->id)
+							continue;
+						auto* p = ObjTypeOpt(obj_timeline, tl->parent.ToInt());
+						if (!p || p->save_id.ToStr().QStr() != parentId)
+							continue;
+					}
+				}
+				if (total++ < offset || (query && arr.size() >= limit))
+					continue;
+				arr.append(compact ? SerializeTimelineIdentity(tl) : SerializeTimelineSummary(tl));
 			}
 		}
 		QJsonObject out;
 		out["count"] = arr.size();
 		out["timelines"] = arr;
+		if (query)
+		{
+			const qint64 next = qint64(offset) + arr.size();
+			QJsonObject page{{"offset", offset}, {"limit", limit}, {"total", total}};
+			page["next_offset"] = next < total ? QJsonValue(next) : QJsonValue(QJsonValue::Null);
+			out["page"] = page;
+		}
 		return MakeJsonResult(out);
 	}
 

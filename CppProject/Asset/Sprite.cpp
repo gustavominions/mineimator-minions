@@ -233,11 +233,9 @@ namespace CppProject
 
 		const IntType id = texture->GetId();
 		if (measureVideo)
-		{
 			NativeVideoTextureNs += videoTimer.nsecsElapsed();
-			if (GFX->mipMap && Texture::hasMipMaps.value(id, false))
-				++NativeVideoTextureMipUses;
-		}
+		if (NativeVideoTextureMeasure && nativeVideoFrame && id > 0 && GFX->mipMap && Texture::hasMipMaps.value(id, false))
+			++NativeVideoTextureMipUses;
 		if (id > 0 && freeCpuData && !image.isNull())
 			image = QImage();
 

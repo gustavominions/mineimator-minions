@@ -45,7 +45,7 @@ def objects(node,sid):
         for value in node:
             yield from objects(value,sid)
 
-with tempfile.TemporaryDirectory(prefix="native-video-texture-") as tmp:
+with tempfile.TemporaryDirectory(prefix="native-video-texture-",ignore_cleanup_errors=True) as tmp:
     root=Path(tmp)
     clip=root/"visual.mp4"
     subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i","testsrc2=size=1280x720:rate=30:duration=2",

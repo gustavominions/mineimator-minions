@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -19,13 +20,73 @@ namespace CppProject
 		global::buffer_current = buffer_create(IntType(8), buffer_grow, IntType(1));
 	}
 	
+	int project_save_number_mode();
+	void project_save_number_fraction();
+
+	namespace
+	{
+		StringType json_number_string(VarType value)
+		{
+			if (floor(value) == value)
+				return string(floor(value));
+
+			QString text = QString::asprintf("%.5f", value.ToReal());
+			while (text.length() < 7)
+				text = " " + text;
+			int p = text.length();
+			while (p > 0)
+			{
+				const QChar c = text.at(p - 1);
+				if (c == QLatin1Char('.'))
+				{
+					--p;
+					break;
+				}
+				if (c != QLatin1Char('0'))
+					break;
+				--p;
+			}
+			return StringType(text.left(p));
+		}
+	}
+
+	void project_save_number_oracle()
+	{
+		const VarType values[] = {
+			IntType(0), IntType(-1), IntType(123456), IntType(-123456), IntType(9007199254740991LL),
+			RealType(0), RealType(-0.0), RealType(0.000001), RealType(-0.000001),
+			RealType(0.000006), RealType(-0.000006), RealType(1.999999), RealType(-1.999999),
+			RealType(1.234565), RealType(-1.234565), RealType(8.125), RealType(-8.125),
+			RealType(1.2), RealType(-1.2), RealType(1.23456), RealType(-1.23456), RealType(1e12)
+		};
+		for (const VarType& v : values)
+			if (string_decimals(v).QStr() != json_number_string(v).QStr())
+				qFatal("numeric JSON synthetic oracle mismatch");
+	}
+
 	void json_save_value(VarType value)
 	{
 		if (is_bool(value))
 			buffer_write_string((value > 0) ? StringType(/*"true"*/ STR(30)) : StringType(/*"false"*/ STR(38)));
 		else
 			if (is_real(value) || is_int32(value) || is_int64(value))
-				buffer_write_string(string_decimals(value));
+				{
+				const int mode = project_save_number_mode();
+				if (mode == 0)
+					buffer_write_string(string_decimals(value));
+				else if (mode == 1)
+					buffer_write_string(json_number_string(value));
+				else
+				{
+					const StringType legacy = string_decimals(value);
+					const StringType direct = json_number_string(value);
+					if (legacy.QStr() != direct.QStr())
+						qFatal("numeric JSON live oracle mismatch");
+					if (floor(value) != value)
+						project_save_number_fraction();
+					buffer_write_string(legacy);
+				}
+			}
 			else
 				if (is_array(value))
 					json_save_array(value, array_length(VarType::CreateRef(value)));
@@ -377,6 +438,11 @@ namespace CppProject
 	
 	RealType keyframes_save(ScopeAny self)
 	{
+		if (HasChannelCurves())
+		{
+			error(StringType("Keyframe export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		BoolType ismodel;
 		VarType tllast;
 		ismodel = false;

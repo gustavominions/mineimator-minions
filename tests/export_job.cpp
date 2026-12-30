@@ -67,4 +67,36 @@ int main()
 	job.Frame();
 	job.Complete();
 	assert(job.phase == ExportPhase::Failed && job.error == "incomplete export");
+
+	job.Begin("video", "manual.mp4", 1);
+	job.SetSampleOverride(4);
+	assert(job.sampleOverride == 0 && job.EffectiveSamples(24.5) == 24.5);
+	job.Start();
+	job.Frame(24);
+	job.Complete();
+	assert(job.completedSamples == 0 && job.lastFrameSamples == 0);
+
+	job.Begin("image_sequence", "frames", 2, true);
+	job.SetSampleOverride(0);
+	job.SetSampleOverride(257);
+	assert(job.sampleOverride == 0);
+	job.SetSampleOverride(4);
+	assert(job.EffectiveSamples(24.5) == 4.0);
+	job.Start();
+	job.SetSampleOverride(8);
+	assert(job.sampleOverride == 4 && job.EffectiveSamples(24) == 4);
+	job.Frame(4);
+	job.Frame(4);
+	job.Complete();
+	assert(job.phase == ExportPhase::Succeeded && job.completedSamples == 8 && job.lastFrameSamples == 4);
+	assert(job.EffectiveSamples(24.5) == 24.5);
+
+	job.Begin("video", "retry.mp4", 3, true);
+	assert(job.sampleOverride == 0 && job.completedSamples == 0 && job.lastFrameSamples == 0);
+	job.SetSampleOverride(2);
+	job.Start();
+	job.Frame(2);
+	assert(job.RequestCancel());
+	job.Cancel();
+	assert(job.completedSamples == 2 && job.lastFrameSamples == 2 && job.EffectiveSamples(24) == 24);
 }

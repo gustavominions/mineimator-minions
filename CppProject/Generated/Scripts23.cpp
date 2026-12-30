@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "Library/ProjectBackup.hpp"
 
 namespace CppProject
@@ -133,10 +135,7 @@ namespace CppProject
 	
 	RealType action_toolbar_open_last_backup(ScopeAny self)
 	{
-		if (sStr(project_folder) == /*""*/ STR(0))
-			return IntType(0);
-		StringType base = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
-		QString backup = LatestProjectBackup(base.QStr());
+		QString backup = LatestProjectBackup(ProjectBackupBase(sVar(project_file).ToStr().QStr()));
 		if (backup.isEmpty())
 			return IntType(0);
 		action_toolbar_open(self, StringType(backup));
@@ -152,6 +151,9 @@ namespace CppProject
 	{
 		if (sReal(history_pos) == IntType(0))
 			return IntType(0);
+		const auto layerHistory = static_cast<obj_history*>(Obj(sArr(history).ValueRef(sReal(history_pos) - IntType(1))))->animation_layer_history;
+		if (layerHistory && !CanReplayAnimationLayerHistory(*layerHistory))
+			return IntType(0);
 		action_tl_play_break(self);
 		sReal(history_pos)--;
 		global::history_data = sArr(history).ValueRef(sReal(history_pos));
@@ -165,12 +167,26 @@ namespace CppProject
 		global::renderer_edit = idVar(global::history_data, save_renderer_edit);
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
-		log({ /*"Redo"*/ STR(129), script_get_name(idInt(global::history_data, script)) });
 		global::history_redo = true;
-		if (idBool(global::history_data, save_set_var))
-			script_execute(self, { idInt(global::history_data, script), idVar(global::history_data, new_value), false });
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Redo"*/ STR(129), StringType("pose library") });
+			global::_app->pose_library = poseHistory->after;
+		}
+		else if (layerHistory)
+		{
+			log({ /*"Redo"*/ STR(129), StringType("animation layer") });
+			ReplayAnimationLayerHistory(*layerHistory, true);
+		}
 		else
-			script_execute(self, { idInt(global::history_data, script) });
+		{
+			log({ /*"Redo"*/ STR(129), script_get_name(idInt(global::history_data, script)) });
+			if (idBool(global::history_data, save_set_var))
+				script_execute(self, { idInt(global::history_data, script), idVar(global::history_data, new_value), false });
+			else
+				script_execute(self, { idInt(global::history_data, script) });
+		}
 		
 		if (global::obj_edit == null_)
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
@@ -201,6 +217,9 @@ namespace CppProject
 	{
 		if (sReal(history_pos) == sReal(history_amount))
 			return IntType(0);
+		const auto layerHistory = static_cast<obj_history*>(Obj(sArr(history).ValueRef(sReal(history_pos))))->animation_layer_history;
+		if (layerHistory && !CanReplayAnimationLayerHistory(*layerHistory))
+			return IntType(0);
 		action_tl_play_break(self);
 		global::history_data = sArr(history).ValueRef(sReal(history_pos));
 		global::temp_edit = save_id_find(idVar(global::history_data, save_temp_edit));
@@ -213,12 +232,26 @@ namespace CppProject
 		global::renderer_edit = idVar(global::history_data, save_renderer_edit);
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
-		log({ /*"Undo"*/ STR(132), script_get_name(idInt(global::history_data, script)) });
 		global::history_undo = true;
-		if (idBool(global::history_data, save_set_var))
-			script_execute(self, { idInt(global::history_data, script), idVar(global::history_data, old_value), false });
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Undo"*/ STR(132), StringType("pose library") });
+			global::_app->pose_library = poseHistory->before;
+		}
+		else if (layerHistory)
+		{
+			log({ /*"Undo"*/ STR(132), StringType("animation layer") });
+			ReplayAnimationLayerHistory(*layerHistory, false);
+		}
 		else
-			script_execute(self, { idInt(global::history_data, script) });
+		{
+			log({ /*"Undo"*/ STR(132), script_get_name(idInt(global::history_data, script)) });
+			if (idBool(global::history_data, save_set_var))
+				script_execute(self, { idInt(global::history_data, script), idVar(global::history_data, old_value), false });
+			else
+				script_execute(self, { idInt(global::history_data, script) });
+		}
 		
 		if (global::obj_edit == null_)
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
@@ -707,6 +740,8 @@ namespace CppProject
 		app_update_window();
 		if (window_mouse_is_active(window_get_current()))
 			app_update_mouse();
+		if (window_get_current() == e_window_MAIN)
+			UpdateChannelCurveDrag(window_mouse_is_active(window_get_current()));
 		if (window_get_current() == e_window_MAIN || (window_get_current() != e_window_MAIN && gmlGlobal::debug_mode && !is_cpp()))
 		{
 			sStr(textbox_input) = gmlGlobal::keyboard_string;

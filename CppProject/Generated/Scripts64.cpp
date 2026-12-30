@@ -7,6 +7,15 @@
 */
 
 #include "Scripts.hpp"
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QFile>
+#include <ctime>
+#include <cstdio>
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
@@ -143,8 +152,81 @@ namespace CppProject
 		sBool(loaded) = false;
 	}
 	
+	namespace
+	{
+		struct ProjectSaveNumberBenchmark
+		{
+			bool enabled = false;
+			int mode = 1;
+			QByteArray phase;
+			qint64 calls = 0, fractions = 0;
+			ProjectSaveNumberBenchmark* previous = nullptr;
+			QElapsedTimer timer;
+			std::clock_t cpuStart = 0;
+
+			ProjectSaveNumberBenchmark();
+			~ProjectSaveNumberBenchmark();
+		};
+		thread_local ProjectSaveNumberBenchmark* activeNumberBenchmark = nullptr;
+
+		ProjectSaveNumberBenchmark::ProjectSaveNumberBenchmark()
+		{
+			const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL");
+			if (path.isEmpty())
+				return;
+			QFile file(QString::fromUtf8(path));
+			if (!file.open(QIODevice::ReadOnly))
+				qFatal("project save number control missing");
+			const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
+			if (fields.size() != 2 || (fields[0] != "legacy" && fields[0] != "adaptive" && fields[0] != "oracle"))
+				qFatal("project save number control invalid");
+			mode = fields[0] == "legacy" ? 0 : fields[0] == "adaptive" ? 1 : 2;
+			phase = fields[1];
+			previous = activeNumberBenchmark;
+			activeNumberBenchmark = this;
+			enabled = true;
+			timer.start();
+			cpuStart = std::clock();
+		}
+
+		ProjectSaveNumberBenchmark::~ProjectSaveNumberBenchmark()
+		{
+			if (!enabled)
+				return;
+			const qint64 wallNs = timer.nsecsElapsed();
+			const std::clock_t cpuEnd = std::clock();
+			const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
+				? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
+			activeNumberBenchmark = previous;
+			std::fprintf(stderr, "native project save number benchmark %s %s wall_ns %lld process_cpu_ns %lld calls %lld fractions %lld\n",
+				mode == 0 ? "legacy" : mode == 1 ? "adaptive" : "oracle", phase.constData(),
+				static_cast<long long>(wallNs), static_cast<long long>(cpuNs),
+				static_cast<long long>(calls), static_cast<long long>(fractions));
+			std::fflush(stderr);
+		}
+	}
+
+	int project_save_number_mode()
+	{
+		if (!activeNumberBenchmark)
+			return 1;
+		++activeNumberBenchmark->calls;
+		return activeNumberBenchmark->mode;
+	}
+
+	void project_save_number_fraction()
+	{
+		if (activeNumberBenchmark)
+			++activeNumberBenchmark->fractions;
+	}
+
+	void project_save_number_oracle();
+
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
+		ProjectSaveNumberBenchmark benchmark;
+		if (benchmark.mode == 2)
+			project_save_number_oracle();
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });
@@ -152,13 +234,28 @@ namespace CppProject
 		global::load_folder = sStr(project_folder);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
+		AnimationLayerDocument animationLayers;
+		if (!CollectAnimationLayerDocument(animationLayers))
+			return false;
 		debug_timer_start();
-		project_save_start(fn, true);
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
 		project_save_objects(self);
 		project_save_markers(self);
+		if (!animationLayers.clips.isEmpty())
+			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -631,6 +728,15 @@ namespace CppProject
 	void project_save_render(ScopeAny self)
 	{
 		json_save_object_start(/*"render"*/ STR(3031));
+		json_save_var(StringType("grade_warmth"), sReal(project_grade_warmth));
+		json_save_var(StringType("grade_lift"), sReal(project_grade_lift));
+		json_save_var(StringType("grade_gamma"), sReal(project_grade_gamma));
+		json_save_var(StringType("grade_gain"), sReal(project_grade_gain));
+		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
+		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
+		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -771,11 +877,11 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
-	void project_save_start(VarType fn, BoolType saveall)
+	void project_save_start(VarType fn, BoolType saveall, IntType format)
 	{
 		json_save_start(fn);
 		json_save_object_start();
-		json_save_var(/*"format"*/ STR(143), project_format);
+		json_save_var(/*"format"*/ STR(143), format);
 		json_save_var(/*"created_in"*/ STR(3542), version_get());
 		withAll (obj_template, noone)
 			self->save = saveall;
@@ -966,6 +1072,7 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
+		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));

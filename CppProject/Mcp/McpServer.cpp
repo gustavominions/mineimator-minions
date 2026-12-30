@@ -1932,6 +1932,17 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Audio track save_id")}, {"frame", MakeProp("integer", "Existing audio keyframe")},
+					{"trim_start_seconds", MakeProp("number", "Nonnegative playback start offset")},
+					{"tail_adjustment_seconds", MakeProp("number", "Signed tail adjustment; positive repeats")},
+					{"duration_seconds", MakeProp("number", "Positive desired duration, alternative to tail adjustment")}}},
+					{"required", QJsonArray{"save_id", "frame"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("set_audio_clip_ranges", "Trim or extend existing audio clips across tracks using one native undo action.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
 			p["frame"] = MakeProp("integer", "Existing audio keyframe");
 			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
@@ -2248,6 +2259,7 @@ namespace CppProject
 		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
+		if (name == "set_audio_clip_ranges") return ToolSetAudioClipRanges(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
@@ -8315,6 +8327,152 @@ namespace CppProject
 			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
 				{"frame", target.key->position.ToReal()}, {"volume", target.key->value.Value(e_value_SOUND_VOLUME).ToReal()},
 				{"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
+	}
+
+
+	QJsonObject McpServer::ToolSetAudioClipRanges(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing audio clip ranges.", true);
+		const IntType channels[]{e_value_SOUND_START, e_value_SOUND_END};
+		const double tempo = global::_app->project_tempo.ToReal();
+		struct Target
+		{
+			obj_timeline* track;
+			obj_keyframe* key;
+			IntType index;
+			std::array<VarType, 2> before, after;
+			bool changed = false;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		std::array<bool, 2> changedChannels{};
+		int changed = 0;
+		for (const QJsonValue& input : inputs)
+		{
+			const QJsonObject item = input.toObject();
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "save_id" && it.key() != "frame" && it.key() != "trim_start_seconds" &&
+					it.key() != "tail_adjustment_seconds" && it.key() != "duration_seconds")
+					return MakeTextResult("Unknown audio range argument: " + it.key(), true);
+			RealType frame;
+			if (!input.isObject() || !item["save_id"].isString() || item["save_id"].toString().isEmpty() ||
+				!ReadFrame(item, frame, true) || item.size() < 3 ||
+				(item.contains("tail_adjustment_seconds") && item.contains("duration_seconds")))
+				return MakeTextResult("Each target requires save_id, frame and a trim, tail or duration.", true);
+			obj_timeline* track = FindTimelineByArg(item);
+			if (!track || track->type != e_tl_type_AUDIO_TRACK || !track->animated || track->lock)
+				return MakeTextResult("An unlocked animated audio track is required.", true);
+			obj_keyframe* key = FindKeyframe(track, frame);
+			if (!key || seen.contains(key->id))
+				return MakeTextResult("Audio keyframe is missing or duplicated.", true);
+			const IntType index = ds_list_find_index(track->keyframe_list, key->id);
+			const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+			obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
+			if (index < 0 || !source || source->type != e_res_type_SOUND || !source->ready || !(source->sound_samples > 0))
+				return MakeTextResult("Each clip requires an existing native keyframe and ready sound resource.", true);
+			const double pitch = key->value.Value(e_value_SOUND_PITCH).ToReal();
+			const double sourceSeconds = source->sound_samples / sample_rate_;
+			double trim = key->value.Value(channels[0]).ToReal();
+			double tail = key->value.Value(channels[1]).ToReal();
+			auto number = [&](const QString& name, double& value) {
+				if (item.contains(name))
+				{
+					if (!item[name].isDouble())
+						return false;
+					value = item[name].toDouble();
+				}
+				return std::isfinite(value);
+			};
+			if (!number("trim_start_seconds", trim) || trim < 0 ||
+				!number("tail_adjustment_seconds", tail) || !std::isfinite(pitch) || pitch < 0.5 || pitch > 2)
+				return MakeTextResult("Require finite native clip timing and nonnegative trim.", true);
+			if (item.contains("duration_seconds"))
+			{
+				double duration = 0;
+				if (!number("duration_seconds", duration) || !(duration > 0))
+					return MakeTextResult("duration_seconds must be positive.", true);
+				tail = duration - sourceSeconds / pitch + trim;
+			}
+			const double duration = sourceSeconds / pitch + tail - trim;
+			if (!std::isfinite(tail) || !std::isfinite(duration) || !(duration > 0) ||
+				!(tempo > 0) || !std::isfinite(frame + duration * tempo))
+				return MakeTextResult("Audio settings must leave a positive finite clip duration.", true);
+			Target target{track, key, index,
+				{key->value.Value(channels[0]), key->value.Value(channels[1])},
+				{RealType(trim), RealType(tail)}, false};
+			for (int n = 0; n < 2; ++n)
+			{
+				if (tl_value_clamp_constraint(ScopeAny(track->id), channels[n],
+					tl_value_clamp(channels[n], target.after[n])).ToReal() != target.after[n].ToReal())
+					return MakeTextResult("Audio range is outside native value limits.", true);
+				if (target.before[n].ToReal() != target.after[n].ToReal())
+				{
+					target.changed = true;
+					changedChannels[n] = true;
+				}
+			}
+			seen.insert(key->id);
+			changed += target.changed;
+			targets.push_back(std::move(target));
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			ArrType vids;
+			for (int n = 0; n < 2; ++n)
+				if (changedChannels[n])
+					vids.Append(channels[n]);
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			for (const Target& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.track->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				ArrType previous, next;
+				for (int n = 0; n < 2; ++n)
+					if (changedChannels[n])
+					{
+						previous.Append(target.before[n]);
+						next.Append(target.after[n]);
+					}
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray results;
+		for (const Target& target : targets)
+		{
+			const double length = tl_keyframe_length(target.key->id);
+			results.append(QJsonObject{{"save_id", target.track->save_id.ToStr().QStr()},
+				{"frame", target.key->position.ToReal()}, {"changed", target.changed},
+				{"trim_start_seconds", target.key->value.Value(channels[0]).ToReal()},
+				{"tail_adjustment_seconds", target.key->value.Value(channels[1]).ToReal()},
+				{"duration_frames", length}, {"duration_seconds", length / tempo},
+				{"end_frame", target.key->position.ToReal() + length}});
+		}
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 

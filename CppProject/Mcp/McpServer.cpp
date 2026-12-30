@@ -1732,6 +1732,16 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			tools.append(MakeToolDef("get_composition_guide", "Read the project's viewport-only composition guide and both editor view grid toggles.", p));
+			QJsonObject mode = MakeProp("string", "Shared project composition guide mode");
+			mode["enum"] = QJsonArray{"ruleofthirds", "radial", "triangle", "circular", "center", "safe_area", "cinema"};
+			p["mode"] = mode;
+			p["main_enabled"] = MakeProp("boolean", "Show the guide in the main editor view");
+			p["second_enabled"] = MakeProp("boolean", "Show the guide in the second editor view");
+			tools.append(MakeToolDef("set_composition_guide", "Set viewport-only guides; safe_area draws 90 and 80 percent frames, cinema fits 2.39:1. Mode is saved in the project; visibility follows existing editor preferences. Exports are unchanged.", p));
+		}
+		{
+			QJsonObject p;
 			tools.append(MakeToolDef("get_environment", "Get all environment/sky/lighting/fog/ground/godray/wind settings.", p));
 		}
 		{
@@ -2131,6 +2141,8 @@ namespace CppProject
 			}
 		}
 
+		if (name == "get_composition_guide") return ToolCompositionGuide(args, false);
+		if (name == "set_composition_guide") return ToolCompositionGuide(args, true);
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines(args);
@@ -2319,6 +2331,59 @@ namespace CppProject
 		}
 		o["selected_save_ids"] = selIds;
 		return MakeJsonResult(o);
+	}
+
+	QJsonObject McpServer::ToolCompositionGuide(const QJsonObject& args, bool apply)
+	{
+		auto* a = global::_app;
+		auto* mainView = ObjTypeOpt(obj_view, a->view_main);
+		auto* secondView = ObjTypeOpt(obj_view, a->view_second);
+		const List* modes = FindList(global::composition_guide_list);
+		if (!mainView || !secondView || !modes)
+			return MakeTextResult("Editor views are not initialized.", true);
+		const IntType previous = a->project_composition_guide;
+		bool changed = false;
+		if (apply)
+		{
+			IntType mode = previous;
+			if (args.contains("mode"))
+			{
+				if (!args["mode"].isString())
+					return MakeTextResult("mode must be a composition guide name.", true);
+				mode = -IntType(1);
+				for (IntType i = 0; i < modes->vec.size(); ++i)
+					if (modes->vec[i].value.ToStr().QStr() == args["mode"].toString())
+					{
+						mode = i;
+						break;
+					}
+				if (mode < 0)
+					return MakeTextResult("Unknown composition guide mode.", true);
+			}
+			if ((args.contains("main_enabled") && !args["main_enabled"].isBool()) ||
+				(args.contains("second_enabled") && !args["second_enabled"].isBool()))
+				return MakeTextResult("View visibility must be boolean.", true);
+			if (mode != previous)
+			{
+				action_project_composition_guide(ScopeAny(a->id), mode);
+				changed = true;
+			}
+			if (args.contains("main_enabled") && bool(mainView->grid) != args["main_enabled"].toBool())
+			{
+				mainView->grid = args["main_enabled"].toBool();
+				changed = true;
+			}
+			if (args.contains("second_enabled") && bool(secondView->grid) != args["second_enabled"].toBool())
+			{
+				secondView->grid = args["second_enabled"].toBool();
+				changed = true;
+			}
+		}
+		const IntType mode = a->project_composition_guide;
+		QJsonObject out{{"mode", mode >= 0 && mode < modes->vec.size() ? modes->vec[mode].value.ToStr().QStr() : QString()},
+			{"main_enabled", bool(mainView->grid)}, {"second_enabled", bool(secondView->grid)},
+			{"changed", changed}};
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolGetEnvironment()

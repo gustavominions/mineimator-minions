@@ -56,6 +56,7 @@ namespace CppProject
 
 		// Tool executors
 		QJsonObject ToolGetAppState();
+		QJsonObject ToolCompositionGuide(const QJsonObject& args, bool apply);
 		QJsonObject ToolGetEnvironment();
 		QJsonObject ToolSetEnvironment(const QJsonObject& args);
 		QJsonObject ToolListTimelines(const QJsonObject& args = {});

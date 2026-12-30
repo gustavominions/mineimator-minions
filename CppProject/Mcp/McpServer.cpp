@@ -4478,6 +4478,8 @@ namespace CppProject
 
 		QVector<QList<QPair<IntType, VarType>>> edits;
 		edits.reserve(frames.size());
+		QHash<QString, IntType> propertyIds;
+		const bool reusePropertyIds = frames.size() > 1;
 		for (int i = 0; i < frames.size(); i++)
 		{
 			QList<QPair<IntType, VarType>> frameEdits;
@@ -4485,7 +4487,20 @@ namespace CppProject
 			const QJsonObject& values = frames[i].values;
 			for (auto it = values.begin(); it != values.end(); ++it)
 			{
-				IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				IntType vid;
+				if (reusePropertyIds)
+				{
+					const auto found = propertyIds.constFind(it.key());
+					if (found != propertyIds.constEnd())
+						vid = found.value();
+					else
+					{
+						vid = FindListIndexCI(global::value_name_list, it.key());
+						propertyIds.insert(it.key(), vid);
+					}
+				}
+				else
+					vid = FindListIndexCI(global::value_name_list, it.key());
 				if (vid < 0)
 					return MakeTextResult(QString("keyframes[%1]: unknown value: %2").arg(i).arg(it.key()), true);
 				if (properties.contains(vid))

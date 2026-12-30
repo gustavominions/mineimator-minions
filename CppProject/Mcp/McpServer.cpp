@@ -1824,11 +1824,17 @@ namespace CppProject
 			p["ik_target_save_id"] = MakeProp("string", "Target timeline save_id for Inverse Kinematics (or 'none' to clear)");
 			p["ik_blend"] = MakeProp("number", "IK blend strength (0..1)");
 			p["ik_target_angle_save_id"] = MakeProp("string", "Optional pole/angle target timeline save_id (or 'none')");
+			p["ik_pole_save_id"] = MakeProp("string", "Pole target save_id (alias of ik_target_angle_save_id)");
+			p["ik_target_position"] = MakeArrayProp("number", "Create a non-rendering endpoint controller at local XYZ under controller_parent_save_id", 3);
+			p["ik_pole_position"] = MakeArrayProp("number", "Create a non-rendering pole controller at local XYZ under controller_parent_save_id", 3);
+			p["controller_parent_save_id"] = MakeProp("string", "Optional independent folder to contain new controls; default root");
+			p["ik_target_name"] = MakeProp("string", "Optional new endpoint controller name");
+			p["ik_pole_name"] = MakeProp("string", "Optional new pole controller name");
 			p["ik_angle_offset"] = MakeProp("number", "IK angle offset in degrees");
 			p["bend_ik_target_save_id"] = MakeProp("string", "Optional Bend-IK target timeline save_id (or 'none')");
 			p["bend_ik_influence"] = MakeProp("number", "Bend-IK influence (0..1)");
 			p["frame"] = MakeProp("number", "Optional frame to keyframe IK settings");
-			tools.append(MakeToolDef("configure_ik", "Query IK support or configure native IK and Bend-IK modifiers on a model part. Existing modifiers are reused.", p, {"save_id"}));
+			tools.append(MakeToolDef("configure_ik", "Inspect native IK/Bend-IK support, targets and solved joints; edit existing modifiers or create endpoint and pole controllers. Controller creation and editing use separate native undo actions.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -4379,6 +4385,38 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	static bool LookAtTargetDependsOn(obj_timeline* target, IntType owner);
+
+	static void AppendNativeIKState(obj_timeline* tl, QJsonObject& out)
+	{
+		auto id = [&](IntType channel) -> QJsonValue {
+			const VarType target = tl->value.Value(channel);
+			return target == null_ ? QJsonValue(QJsonValue::Null) : QJsonValue(save_id_get(target).ToStr().QStr());
+		};
+		out["ik_target_save_id"] = id(e_value_IK_TARGET);
+		out["ik_pole_save_id"] = id(e_value_IK_TARGET_ANGLE);
+		out["ik_blend"] = tl->value.Value(e_value_IK_BLEND).ToReal();
+		out["ik_angle_offset"] = tl->value.Value(e_value_IK_ANGLE_OFFSET).ToReal();
+		out["bend_ik_target_save_id"] = id(e_value_BEND_IK_TARGET);
+		out["bend_ik_influence"] = tl->value.Value(e_value_BEND_IK_INFLUENCE).ToReal();
+		QJsonArray joints;
+		if (tl->value.Value(e_value_IK_TARGET) != null_ && tl->part_joints_pos.Size() == 3)
+		{
+			for (IntType i = 0; i < 3; ++i)
+			{
+				VecType world = point3D_mul_matrix(tl->part_joints_pos.Value(i), tl->matrix_parent_pre_ik);
+				const double x = world.Real(X_), y = world.Real(Y_), z = world.Real(Z_);
+				if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+				{
+					joints = QJsonArray{};
+					break;
+				}
+				joints.append(QJsonArray{x, y, z});
+			}
+		}
+		out["ik_solved_joints_world"] = joints;
+	}
+
 	QJsonObject McpServer::ToolConfigureIK(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
@@ -4404,15 +4442,33 @@ namespace CppProject
 				(blend && (input.toDouble() < 0 || input.toDouble() > 1))))
 				return false;
 			VarType value;
-			if (!JsonToGmlVar(vid, input, value) || (target && value == tl->id))
+			if (!JsonToGmlVar(vid, input, value))
 				return false;
+			if (target && value != null_)
+			{
+				obj_timeline* control = ObjTypeOpt(obj_timeline, value.ToInt());
+				if (!control || !control->value_type.IntValue(e_value_type_TRANSFORM_POS) ||
+					LookAtTargetDependsOn(control, tl->id))
+					return false;
+			}
 			edit.values.append(qMakePair(vid, value));
 			applied.append(DsList(global::value_name_list).Value(vid).ToStr().QStr().toLower());
 			return true;
 		};
+
+		const bool createTarget = args.contains("ik_target_position");
+		const bool createPole = args.contains("ik_pole_position");
+		const bool legacyPole = args.contains("ik_target_angle_save_id");
+		const bool namedPole = args.contains("ik_pole_save_id");
+		if ((createTarget && args.contains("ik_target_save_id")) ||
+			(createPole && (legacyPole || namedPole)) || (legacyPole && namedPole) ||
+			(args.contains("controller_parent_save_id") && !createTarget && !createPole) ||
+			(args.contains("ik_target_name") && !createTarget) || (args.contains("ik_pole_name") && !createPole))
+			return MakeTextResult("Specify one source for each IK control and use names or parent only when creating controls.", true);
 		if (!read(ik, "ik_target_save_id", e_value_IK_TARGET, true, false) ||
 			!read(ik, "ik_blend", e_value_IK_BLEND, false, true) ||
 			!read(ik, "ik_target_angle_save_id", e_value_IK_TARGET_ANGLE, true, false) ||
+			!read(ik, "ik_pole_save_id", e_value_IK_TARGET_ANGLE, true, false) ||
 			!read(ik, "ik_angle_offset", e_value_IK_ANGLE_OFFSET, false, false) ||
 			!read(bend, "bend_ik_target_save_id", e_value_BEND_IK_TARGET, true, false) ||
 			!read(bend, "bend_ik_influence", e_value_BEND_IK_INFLUENCE, false, true))
@@ -4424,17 +4480,99 @@ namespace CppProject
 			out[edit->supportedKey] = supported;
 			const VarType id = tl_modifier_find(tl->id, edit->type);
 			out[edit->idKey] = id == null_ ? QJsonValue(QJsonValue::Null) : QJsonValue(save_id_get(id).ToStr().QStr());
-			if (!edit->values.isEmpty() && !supported)
+			if ((!edit->values.isEmpty() || (edit == &ik && (createTarget || createPole))) && !supported)
 				return MakeTextResult(QString(edit->supportedKey) + " is false for this bodypart.", true);
+			if (!edit->values.isEmpty() || (edit == &ik && (createTarget || createPole)))
+				if (obj_timeline* modifier = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+					modifier && (modifier->lock || modifier->hide > 0))
+					return MakeTextResult("Unlock and show the existing IK modifier before editing.", true);
 		}
-		if (applied.isEmpty())
+		out["undo_grouped"] = false;
+		if (applied.isEmpty() && !createTarget && !createPole)
+		{
+			AppendNativeIKState(tl, out);
 			return MakeJsonResult(out);
-		if (global::frame_inline_target != null_)
-			return MakeTextResult("Finish the active inline edit first.", true);
+		}
+		if (tl->lock || global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing || global::history_undo || global::history_redo)
+			return MakeTextResult("Bodypart must be unlocked and the editor must be idle.", true);
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
 
+		struct Control {
+			const char* positionKey;
+			const char* nameKey;
+			const char* defaultName;
+			IntType channel;
+			QJsonArray position;
+			QString name;
+		};
+		Control controls[]{
+			{"ik_target_position", "ik_target_name", "IK target", e_value_IK_TARGET, {}, {}},
+			{"ik_pole_position", "ik_pole_name", "IK pole", e_value_IK_TARGET_ANGLE, {}, {}}
+		};
+		VarType parent = global::_app->id;
+		if (args.contains("controller_parent_save_id"))
+		{
+			const QJsonValue input = args["controller_parent_save_id"];
+			if (!input.isString() || input.toString().isEmpty())
+				return MakeTextResult("controller_parent_save_id must identify an independent folder or root.", true);
+			if (input.toString() != "root")
+			{
+				parent = save_id_find(StringType(input.toString()));
+				obj_timeline* folder = parent == null_ ? nullptr : ObjTypeOpt(obj_timeline, parent.ToInt());
+				if (!folder || folder->type != e_tl_type_FOLDER || folder->lock || LookAtTargetDependsOn(folder, tl->id))
+					return MakeTextResult("controller_parent_save_id must identify an unlocked independent folder.", true);
+			}
+		}
+		for (Control& control : controls)
+		{
+			if (!args.contains(control.positionKey))
+				continue;
+			if (!IsNumericPoint(args[control.positionKey], 3))
+				return MakeTextResult("IK control position requires three native coordinates.", true);
+			control.position = args[control.positionKey].toArray();
+			for (const QJsonValue& component : control.position)
+				if (!std::isfinite(component.toDouble()) || std::abs(component.toDouble()) > no_limit)
+					return MakeTextResult("IK control position is outside the native range.", true);
+			control.name = args.contains(control.nameKey) ? args[control.nameKey].toString().trimmed() : QString(control.defaultName);
+			if ((args.contains(control.nameKey) && !args[control.nameKey].isString()) ||
+				control.name.isEmpty() || control.name.size() > 128)
+				return MakeTextResult("IK control name must contain 1 to 128 characters.", true);
+		}
+
+		QScopedValueRollback<BoolType> separate(global::history_separate, true);
+		QJsonArray createdControllers;
+		for (const Control& control : controls)
+		{
+			if (control.position.isEmpty())
+				continue;
+			const QSet<IntType> previous = TimelineIds();
+			action_tl_folder(ScopeAny(global::_app->id), parent, StringType(control.name));
+			obj_timeline* created = global::tl_edit == null_ || previous.contains(global::tl_edit.ToInt()) ?
+				nullptr : ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+			if (!created)
+			{
+				out["created_controllers"] = createdControllers;
+				out["error"] = "Failed to create IK controller.";
+				return MakeJsonResult(out, true);
+			}
+			createdControllers.append(QJsonObject{{"save_id", created->save_id.ToStr().QStr()},
+				{"role", control.channel == e_value_IK_TARGET ? "target" : "pole"}});
+			QList<QPair<IntType, VarType>> edits;
+			for (IntType axis = 0; axis < 3; ++axis)
+				edits.append(qMakePair(IntType(e_value_POS_X + axis), VarType(control.position[int(axis)].toDouble())));
+			if (!ApplyTimelineEdits(created, 0, true, edits))
+			{
+				out["created_controllers"] = createdControllers;
+				out["error"] = "Created IK controller but failed to position it.";
+				return MakeJsonResult(out, true);
+			}
+			ik.values.append(qMakePair(control.channel, VarType(created->id)));
+			applied.append(DsList(global::value_name_list).Value(control.channel).ToStr().QStr().toLower());
+		}
+		out["created_controllers"] = createdControllers;
 		QJsonArray completed;
 		for (ModifierEdit* edit : {&ik, &bend})
 		{
@@ -4464,6 +4602,7 @@ namespace CppProject
 		out["frame"] = frame;
 		out["applied"] = applied;
 		out["completed_modifiers"] = completed;
+		AppendNativeIKState(tl, out);
 		return MakeJsonResult(out);
 	}
 

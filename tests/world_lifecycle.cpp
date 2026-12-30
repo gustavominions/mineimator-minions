@@ -1,4 +1,5 @@
 #include "World/World.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Compress.hpp"
@@ -6,6 +7,21 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMap>
+#include "AppHandler.hpp"
+#include "Mcp/McpServer.hpp"
+#include <QApplication>
+#include <QDialog>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QCheckBox>
+#include <QImage>
+#include "ExportJob.hpp"
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QFile>
 #include <cstdio>
 #include <exception>
 
@@ -431,6 +447,13 @@ namespace CppProject
 					throw QString("native paste fixture insertion failed");
 				key->value[e_value_POS_X] = offset + i * 10;
 				key->value[e_value_POS_Z] = offset - i * 7;
+				if (timeline == a && (i == 1 || i == 2))
+				{
+					ChannelCurves::Set curves{};
+					curves[0] = ChannelCurves::Bezier{.25, double(i - 1), .75, double(i - 1)};
+					curves[5] = ChannelCurves::Bezier{.1, .2, .9, .8};
+					key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+				}
 				keys.append(snapshot(key));
 				originals.append(id);
 			}
@@ -534,6 +557,27 @@ namespace CppProject
 		const QVector<IntType> redoIds = verify(pasted, "redo after deselection");
 		if (redoIds.size() != 2)
 			throw QString("native paste redo expected two new keyframes");
+
+		ChannelCurves::Set editedCurves{};
+		if (!ChannelCurves::Decode(ObjTypeOpt(obj_keyframe, redoIds[0])->value.Value(e_value_CHANNEL_CURVES).ToStr().QStr(), editedCurves))
+			throw QString("native pasted independent curve decode failed");
+		editedCurves[0] = ChannelCurves::Bezier{.25, .4, .75, .4};
+		const StringType editedValue(ChannelCurves::Encode(editedCurves));
+		QVector<Key> edited = pasted;
+		edited[2].values[e_value_CHANNEL_CURVES] = editedValue;
+
+		select(b, redoIds[0]);
+		global::_app->timeline_marker = pasted[2].position;
+		tl_value_set_start(appScope, null_, false);
+		tl_value_set(appScope, e_value_CHANNEL_CURVES, editedValue, false);
+		tl_value_set_done();
+		if (verify(edited, "native independent curve edit on pasted key") != redoIds)
+			throw QString("native pasted curve edit replaced destination keyframes");
+
+		select(c);
+		action_toolbar_undo(appScope);
+		if (verify(pasted, "native undo independent pasted curve edit") != redoIds)
+			throw QString("native pasted curve undo replaced destination keyframes");
 
 		select(c, cf[1].id);
 		action_toolbar_undo(appScope);
@@ -737,16 +781,803 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeShaderGraphUiTest();
+	bool RunNativeCameraLensUiTest();
+
+
+	static bool RunNativeRenderQueueDialogTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QString first, second, third, cameraSaveId, projectA, projectB;
+		static QByteArray digestA, digestB;
+		static IntType cameraInstance = null_;
+		if (!enabled)
+			return false;
+		static QTemporaryDir directory;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native render queue UI failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout in phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mainWindow || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native window, queue or disposable directory");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		auto dialog = []
+		{
+			for (QWidget* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "renderQueueDialog")
+					return qobject_cast<QDialog*>(widget);
+			return static_cast<QDialog*>(nullptr);
+		};
+		auto projectDigest = [](const QString& path)
+		{
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("could not read saved queue UI project");
+			return QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+		};
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create project");
+				global::_app->project_name = StringType("queue-ui");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("queue-ui.miproject"));
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				obj_timeline* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("could not create camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				cameraInstance = id;
+				projectA = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				digestA = projectDigest(projectA);
+				phase = 10;
+			}
+			else if (phase == 10)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				popup_show(scope, global::_app->popup_exportmovie);
+				script_execute(scope, {ID_action_show_render_queue});
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue action did not show its dialog");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				if (!add || !run || global::_app->popup_current == null_ || add->isEnabled() || run->isEnabled())
+					throw QString("queue controls enabled before native popup finished closing");
+				phase = 11;
+			}
+			else if (phase == 11)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue dialog disappeared");
+				auto* cameras = window->findChild<QComboBox*>("queueCamera");
+				auto* output = window->findChild<QLineEdit*>("queueOutput");
+				auto* width = window->findChild<QSpinBox*>("queueWidth");
+				auto* height = window->findChild<QSpinBox*>("queueHeight");
+				auto* fps = window->findChild<QSpinBox*>("queueFps");
+				auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !run || !table)
+					throw QString("native render queue controls missing");
+				if (!add->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
+				if (cameraIndex < 0)
+					throw QString("saved camera missing from queue list");
+				cameras->setCurrentIndex(cameraIndex);
+				width->setValue(96);
+				height->setValue(64);
+				fps->setValue(10);
+				end->setValue(12);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				first = QDir(directory.path()).filePath("first.mp4");
+				second = QDir(directory.path()).filePath("second.mp4");
+				for (const QString& path : {first, second})
+				{
+					output->setText(path);
+					add->click();
+				}
+				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
+					table->item(1, 3)->text() != "pending" || !run->isEnabled())
+					throw QString("native queue jobs were not added through controls");
+				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
+				if (!openNext || !openNext->isEnabled())
+					throw QString("explicit next project control missing");
+				openNext->click();
+				const auto* existingCamera = ObjTypeOpt(obj_timeline, cameraInstance);
+				if (!existingCamera || existingCamera->save_id.ToStr().QStr() != cameraSaveId ||
+					table->item(0, 3)->text() != "pending" || table->item(1, 3)->text() != "pending" ||
+					QFileInfo::exists(first) || QFileInfo::exists(second) || projectDigest(projectA) != digestA)
+					throw QString("opening active queued project changed the scene or started rendering");
+				run->click();
+				window->close();
+				phase = 1;
+				std::fprintf(stderr, "native render queue UI added jobs and closed while running\n");
+				std::fflush(stderr);
+			}
+			else if (phase == 1)
+			{
+				if (!QFileInfo(first).isFile() || !QFileInfo(second).isFile())
+					return true;
+				for (const QString& path : {first, second})
+				{
+					QFile file(path);
+					if (!file.open(QIODevice::ReadOnly) || file.size() <= 16 || file.read(8).mid(4, 4) != "ftyp")
+						throw QString("native queue UI render file invalid");
+				}
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 2;
+			}
+			else if (phase == 2)
+			{
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("native queue dialog did not reopen");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				auto* clear = window->findChild<QPushButton*>("queueClear");
+				if (!table || !clear || table->rowCount() != 2)
+					throw QString("native queue dialog lost session jobs");
+				if (table->item(0, 3)->text() != "succeeded" || table->item(1, 3)->text() != "succeeded")
+					return true;
+				if (!clear->isEnabled())
+					throw QString("finished queue cannot be cleared");
+				clear->click();
+				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
+					throw QString("clearing native queue changed render files");
+				if (global::_app->project_changed || projectDigest(projectA) != digestA)
+					throw QString("first queue project changed");
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("second-project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create second queue project");
+				global::_app->project_name = StringType("queue-ui-second");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("queue-ui-second.miproject"));
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("could not create second project's camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("could not save second queue project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				projectB = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				digestB = projectDigest(projectB);
+				third = QDir(directory.path()).filePath("third.mp4");
+				phase = 3;
+			}
+			else if (phase == 3)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost while switching saved projects");
+				auto* cameras = window->findChild<QComboBox*>("queueCamera");
+				auto* output = window->findChild<QLineEdit*>("queueOutput");
+				auto* width = window->findChild<QSpinBox*>("queueWidth");
+				auto* height = window->findChild<QSpinBox*>("queueHeight");
+				auto* fps = window->findChild<QSpinBox*>("queueFps");
+				auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !table)
+					throw QString("second project queue controls missing");
+				if (!add->isEnabled() || cameras->findData(cameraSaveId) < 0)
+					return true;
+				cameras->setCurrentIndex(cameras->findData(cameraSaveId));
+				width->setValue(96);
+				height->setValue(64);
+				fps->setValue(10);
+				end->setValue(12);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				output->setText(third);
+				add->click();
+				if (table->rowCount() != 1 || table->item(0, 3)->text() != "pending")
+					throw QString("second project job was not added through UI");
+				if (!project_load(scope, StringType(projectA)))
+					throw QString("could not reopen first project manually");
+				phase = 4;
+			}
+			else if (phase == 4)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost before explicit open");
+				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!openNext || !table || table->rowCount() != 1)
+					throw QString("explicit next project controls missing");
+				if (!openNext->isEnabled())
+					return true;
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != projectA ||
+					QFileInfo::exists(third))
+					throw QString("queue switched or rendered without explicit action");
+				openNext->click();
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != projectB ||
+					table->item(0, 3)->text() != "pending" || QFileInfo::exists(third) ||
+					projectDigest(projectA) != digestA || projectDigest(projectB) != digestB)
+					throw QString("explicit next project action did not open matching snapshot without rendering");
+				phase = 5;
+			}
+			else if (phase == 5)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost after explicit open");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!run || !table || table->rowCount() != 1 || table->item(0, 3)->text() != "pending" ||
+					QFileInfo::exists(third))
+					throw QString("opening the next project auto-started queue");
+				if (!run->isEnabled())
+					return true;
+				run->click();
+				phase = 6;
+			}
+			else if (phase == 6)
+			{
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost during second project render");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				auto* clear = window->findChild<QPushButton*>("queueClear");
+				if (!table || !clear || table->rowCount() != 1)
+					throw QString("second project queue state missing");
+				if (table->item(0, 3)->text() != "succeeded")
+					return true;
+				QFile video(third);
+				if (!video.open(QIODevice::ReadOnly) || video.size() <= 16 || video.read(8).mid(4, 4) != "ftyp" ||
+					!QFileInfo(first).isFile() || !QFileInfo(second).isFile() ||
+					projectDigest(projectA) != digestA || projectDigest(projectB) != digestB || !clear->isEnabled())
+					throw QString("second project video or original project files changed");
+				video.close();
+				clear->click();
+				if (table->rowCount() || !QFileInfo(third).isFile())
+					throw QString("clearing next project queue changed render files");
+				window->close();
+				project_reset(scope);
+				std::fprintf(stderr, "native render queue explicit project open and resume verified\n");
+				std::fprintf(stderr, "native render queue UI controls, shared autonomous state and files passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
+	static bool RunNativeProjectBackupOwnershipTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native backup ownership failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail("timeout waiting for native editor");
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready || global::_app->window_state != "")
+			return true;
+		ScopeAny scope(global::_app->id);
+		if (global::_app->popup_current != null_)
+		{
+			popup_close(scope);
+			return true;
+		}
+		QTemporaryDir directory;
+		try
+		{
+			if (!directory.isValid())
+				throw QString("cannot create disposable project directory");
+			const QString folder = directory.path();
+			const QString a = directory.filePath("scene.a.miproject");
+			const QString b = directory.filePath("scene.b.miproject");
+			const QString abase = directory.filePath("scene.a");
+			const QString bbase = directory.filePath("scene.b");
+			const QString legacy = QDir(folder).filePath(QFileInfo(folder).fileName() + ".backup1");
+			const QByteArray legacyBytes("unassociated legacy backup");
+			QFile old(legacy);
+			if (!old.open(QIODevice::WriteOnly) || old.write(legacyBytes) != legacyBytes.size())
+				throw QString("cannot create disposable legacy backup");
+			old.close();
+			auto read = [](const QString& path)
+			{
+				QFile file(path);
+				if (!file.open(QIODevice::ReadOnly))
+					throw QString("cannot read " + path);
+				return file.readAll();
+			};
+			auto makeProject = [&](const QString& file, const QString& name)
+			{
+				project_reset(scope);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(file);
+				global::_app->project_name = StringType(name);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create backup camera");
+				camera->name = StringType(name);
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("cannot save original fixture project");
+				return read(file);
+			};
+			auto findCamera = [](const QString& name) -> obj_timeline*
+			{
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CAMERA &&
+						tl->name.ToStr().QStr() == name)
+						return tl;
+				return nullptr;
+			};
+			auto backup = [&](const QString& original, const QString& from, const QString& to, const QString& expectedPath)
+			{
+				if (!project_load(scope, StringType(original)) || global::_app->project_changed)
+					throw QString("cannot load original clean project");
+				auto* camera = findCamera(from);
+				if (!camera)
+					throw QString("cannot find original project camera");
+				camera->name = StringType(to);
+				global::_app->project_changed = true;
+				if (!project_backup(scope) || !global::_app->project_changed)
+					throw QString("native backup failed or cleared dirty state");
+				if (!QFileInfo(expectedPath).isFile())
+					throw QString("backup not stored under active project filename");
+				return read(expectedPath);
+			};
+			const QByteArray originalA = makeProject(a, "original A");
+			const QByteArray originalB = makeProject(b, "original B");
+			const VarType previousAmount = global::_app->setting_backup_amount;
+			global::_app->setting_backup_amount = IntType(2);
+			const QByteArray a1 = backup(a, "original A", "A backup one", abase + ".backup1");
+			const QByteArray b1 = backup(b, "original B", "B backup one", bbase + ".backup1");
+			if (read(abase + ".backup1") != a1)
+				throw QString("another project overwrote first backup");
+			const QByteArray a2 = backup(a, "original A", "A backup two", abase + ".backup1");
+			const QByteArray b2 = backup(b, "original B", "B backup two", bbase + ".backup1");
+			if (a1 == a2 || b1 == b2 || a2 == b2 || read(abase + ".backup2") != a1 ||
+				read(bbase + ".backup2") != b1 || read(abase + ".backup1") != a2 ||
+				read(bbase + ".backup1") != b2 || read(legacy) != legacyBytes ||
+				read(a) != originalA || read(b) != originalB)
+				throw QString("backup rotation or original project bytes changed");
+			for (const auto& entry : {qMakePair(a, QString("A backup two")), qMakePair(b, QString("B backup two"))})
+			{
+				if (!project_load(scope, StringType(entry.first)) || global::_app->project_changed)
+					throw QString("cannot open original before recovery");
+				action_toolbar_open_last_backup(scope);
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() !=
+					QFileInfo(entry.first).canonicalFilePath() || !findCamera(entry.second))
+					throw QString("open last backup recovered wrong project or filename");
+				if (read(a) != originalA || read(b) != originalB || read(legacy) != legacyBytes ||
+					read(abase + ".backup1") != a2 || read(abase + ".backup2") != a1 ||
+					read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
+					throw QString("opening backup altered authored files");
+			}
+			global::_app->setting_backup_amount = previousAmount;
+			project_reset(scope);
+			std::fprintf(stderr, "native per-project backup ownership rotation and recovery passed\n");
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
+	static bool RunNativeLegacyPackSaveAsTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_LEGACY_PACK_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int index = 0, step = 0;
+		static QByteArray sourceProject;
+		if (index < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message)
+		{
+			if (!condition)
+				throw message;
+		};
+		auto digest = [](const QString& path)
+		{
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot open fixture file: ") + path;
+			QCryptographicHash hash(QCryptographicHash::Sha256);
+			if (!hash.addData(&file) || file.error() != QFile::NoError)
+				throw QString("cannot hash fixture file: ") + path;
+			return hash.result();
+		};
+		try
+		{
+			check(deadline.elapsed() < 180000, QString("native pack Save As timeout at %1/%2").arg(index).arg(step));
+			if (!global::_app || load_active() || global::_app->window_state != "" || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			const QDir fixture(root);
+			QFile namesFile(fixture.filePath("names.txt"));
+			check(namesFile.open(QIODevice::ReadOnly), "missing native pack names");
+			const QString name = QString::fromUtf8(namesFile.readLine()).trimmed();
+			const QString largeName = QString::fromUtf8(namesFile.readLine()).trimmed();
+			check(!name.isEmpty() && !largeName.isEmpty(), "missing fixture filenames");
+			struct Case { const char* source; const char* target; const char* expected; bool local; bool largeCache; };
+			const Case cases[] = {
+				{"legacy-local", "local-copy", "expected-local.zip", true, false},
+				{"legacy-large", "large-copy", "expected-large.zip", true, false},
+				{"large-cache", "large-cache-copy", "expected-large.zip", false, true},
+			};
+			const Case& item = cases[index];
+			const QString filename = item.largeCache ? largeName : name;
+			const QString source = fixture.filePath(QString(item.source) + "/scene.miproject");
+			const QString target = fixture.filePath(item.target);
+			const QString copied = QDir(target).filePath("copy.miproject");
+			const QString sourceLocal = QFileInfo(source).dir().filePath(filename);
+			const QString targetLocal = QDir(target).filePath(filename);
+			const QString expected = fixture.filePath(item.expected);
+			const QString shared = QDir(packs_directory_get().QStr()).filePath(name);
+			const QString sharedLarge = QDir(packs_directory_get().QStr()).filePath(largeName);
+			ScopeAny scope(global::_app->id);
+			auto open = [&](const QString& fn)
+			{
+				check(project_load(scope, StringType(fn), true), "native project open failed: " + fn);
+			};
+			auto ready = [&](const QString& fn, const QString& pack) -> bool
+			{
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(fn).canonicalFilePath())
+					return false;
+				obj_resource* resource = nullptr;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					obj_resource* candidate = ObjTypeOpt(obj_resource, id);
+					if (candidate && candidate->type == e_res_type_PACK && candidate->filename.ToStr().QStr() == pack)
+						resource = candidate;
+				}
+				if (!resource || !resource->ready)
+					return false;
+				bool bound = false;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* block = ObjTypeOpt(obj_timeline, id);
+					if (block && block->type == e_tl_type_BLOCK && !block->has_temp &&
+						block->part_of == null_ && block->block_tex == resource->id)
+						bound = true;
+				}
+				check(bound, "native block lost resource pack binding");
+				return true;
+			};
+			auto checkShared = [&]
+			{
+				check(digest(shared) == digest(fixture.filePath("expected-shared.zip")), "another project's shared pack was changed");
+				check(digest(sharedLarge) == digest(fixture.filePath("expected-large.zip")), "large shared pack was changed");
+			};
+			if (step == 0)
+			{
+				checkShared();
+				sourceProject = digest(source);
+				open(source);
+				step = 1;
+			}
+			else if (step == 1 && ready(source, filename))
+			{
+				check(!QFileInfo::exists(target) && QDir().mkpath(target), "native Save As target must be new");
+				check(project_save_as_to(scope, StringType(target), StringType("copy"),
+					global::_app->project_author, global::_app->project_description, false), "native nonstrict Save As failed");
+				checkShared();
+				check(digest(source) == sourceProject, "original project was changed");
+				if (item.local)
+				{
+					check(digest(sourceLocal) == digest(expected), "original local pack was changed");
+					check(digest(targetLocal) == digest(expected), "copied local pack differs from source");
+				}
+				else
+					check(!QFileInfo::exists(sourceLocal) && !QFileInfo::exists(targetLocal), "large cached pack unnecessarily copied locally");
+				open(copied);
+				step = 2;
+			}
+			else if (step == 2 && ready(copied, filename))
+			{
+				checkShared();
+				if (item.local)
+					check(digest(targetLocal) == digest(expected), "reopened native copy lost local pack");
+				else
+					check(!QFileInfo::exists(targetLocal), "reopened large cached pack unexpectedly local");
+				open(fixture.filePath("legacy-cache/scene.miproject"));
+				step = 3;
+			}
+			else if (step == 3 && ready(fixture.filePath("legacy-cache/scene.miproject"), name))
+			{
+				checkShared();
+				std::fprintf(stderr, "native legacy pack Save As verified case %d\n", index);
+				std::fflush(stderr);
+				step = 0;
+				if (++index == 3)
+				{
+					project_reset(scope);
+					std::fprintf(stderr, "native legacy pack Save As and large cache isolation passed\n");
+					std::fflush(stderr);
+					index = -1;
+					qApp->exit(0);
+				}
+			}
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native legacy pack Save As failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			index = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static bool RunNativeImageSequenceUiTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QTemporaryDir directory;
+		static QString cameraSaveId, destination, project;
+		static QByteArray projectBytes;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native PNG sequence UI failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout in phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native editor or temporary fixture");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = directory.filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("cannot create PNG sequence project");
+				project = QDir(folder).filePath("sequence.miproject");
+				destination = directory.filePath("frames");
+				global::_app->project_name = StringType("sequence");
+				global::_app->project_file = StringType(project);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_tempo = IntType(30);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create PNG sequence camera");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				global::_app->timeline_marker = IntType(7);
+				if (!project_save(scope))
+					throw QString("cannot save PNG sequence project");
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly))
+					throw QString("cannot read original PNG sequence project");
+				projectBytes = source.readAll();
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 1;
+			}
+			else if (phase == 1)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* dialog = nullptr;
+				for (auto* widget : QApplication::topLevelWidgets())
+					if (widget->objectName() == "renderQueueDialog")
+						dialog = qobject_cast<QDialog*>(widget);
+				if (!dialog || !dialog->isVisible())
+					throw QString("native PNG sequence controls are not visible");
+				auto* cameras = dialog->findChild<QComboBox*>("queueCamera");
+				auto* width = dialog->findChild<QSpinBox*>("queueWidth");
+				auto* height = dialog->findChild<QSpinBox*>("queueHeight");
+				auto* fps = dialog->findChild<QSpinBox*>("queueFps");
+				auto* start = dialog->findChild<QDoubleSpinBox*>("queueStartFrame");
+				auto* end = dialog->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = dialog->findChild<QComboBox*>("queueRenderer");
+				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
+				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !folder || !alpha || !run)
+					throw QString("native PNG sequence controls missing");
+				if (!run->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
+				if (cameraIndex < 0)
+					throw QString("PNG sequence camera missing");
+				cameras->setCurrentIndex(cameraIndex);
+				width->setValue(97);
+				height->setValue(65);
+				fps->setValue(30);
+				start->setValue(2);
+				end->setValue(5);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				folder->setText(destination);
+				alpha->setChecked(true);
+				run->click();
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3)
+					throw QString("native PNG sequence did not start exact frame interval");
+				phase = 2;
+			}
+			else if (phase == 2)
+			{
+				if (lastExport.Active() || global::_app->window_state == "export_movie")
+					return true;
+				const QDir output(destination);
+				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
+					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
+					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+					throw QString("native PNG sequence output count or status differs");
+				for (const QString& name : output.entryList(QDir::Files))
+				{
+					const QImage image(output.filePath(name));
+					if (image.isNull() || image.width() != 97 || image.height() != 65 || !image.hasAlphaChannel())
+						throw QString("PNG sequence dimensions or alpha differ");
+				}
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly) || source.readAll() != projectBytes ||
+					global::_app->project_changed || global::_app->timeline_marker.ToReal() != 7)
+					throw QString("PNG sequence changed authored project or marker");
+				source.close();
+				project_reset(scope);
+				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest())
+		if (RunNativeImageSequenceUiTest())
+			return;
+		if (RunNativeLegacyPackSaveAsTest())
+			return;
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
+			return;
+		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");
 		static QElapsedTimer deadline;
 		static int phase = 0;
 		static IntType resourceCount = 0;
-		if (root.isEmpty() || phase < 0 || phase >= 7)
+		if (root.isEmpty() || phase < 0 || phase >= 13)
 			return;
 		auto fail = [&](const QString& message)
 		{
@@ -818,14 +1649,16 @@ namespace CppProject
 					global::_app->project_name = StringType("world-lifecycle");
 					global::_app->project_folder = StringType(folder);
 					global::_app->project_file = StringType(QDir(folder).filePath("world-lifecycle.miproject"));
-					begin("overworld");
-					advance("requested overworld");
+					begin("");
+					advance("requested default legacy overworld");
 					break;
 				}
 
 				case 1:
 					if (ready("region"))
 					{
+						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 64, 8)))
+							{ fail("legacy default spawn changed"); return; }
 						Region* region = World::regions.first();
 						Section* stone = region->loadedSections[(64 / SECTION_SIZE - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
 						if (!stone || stone->preview.blockStyleIndices.Size() || stone->preview.states.Size() != SECTION_SIZE3)
@@ -945,6 +1778,72 @@ namespace CppProject
 				case 6:
 					if (Region::loader->IsActive() && World::currentRegionsDir.absolutePath() == QDir(root).filePath("region"))
 					{
+						world_import_cancel();
+						advance("legacy lifecycle verified; close before 1.21.9 spawn check");
+					}
+					break;
+
+				case 7:
+					if (closed())
+					{
+						world_import_begin(scope, true, null_);
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-nether")), StringType(""), false);
+						if (global::_app->world_import_dimension != "the_nether")
+							{ fail("1.21.9 no-player world did not select its Nether spawn dimension"); return; }
+						advance("requested default Nether spawn dimension");
+					}
+					break;
+
+				case 8:
+					if (ready("spawn-nether/DIM-1/region"))
+					{
+						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
+							{ fail("Nether spawn preview did not use actual spawn origin"); return; }
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-nether")), StringType("overworld"), false);
+						advance("Nether spawn preview verified; explicit overworld requested");
+					}
+					break;
+
+				case 9:
+					if (ready("spawn-nether/region"))
+					{
+						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(0, 80, 0)))
+							{ fail("explicit overworld incorrectly reused Nether spawn"); return; }
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-player")), StringType(""), false);
+						if (global::_app->world_import_dimension != "overworld")
+							{ fail("player dimension did not retain precedence over Nether spawn"); return; }
+						advance("explicit overworld fallback verified; player world requested");
+					}
+					break;
+
+				case 10:
+					if (ready("spawn-player/region"))
+					{
+						if (!World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(6, 82, 7)))
+							{ fail("embedded player preview did not retain camera origin"); return; }
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-player")), StringType("the_nether"), false);
+						advance("player precedence verified; explicit spawn dimension requested");
+					}
+					break;
+
+				case 11:
+					if (ready("spawn-player/DIM-1/region"))
+					{
+						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
+							{ fail("explicit Nether preview with overworld player did not use Nether spawn"); return; }
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-unknown")), StringType(""), false);
+						if (global::_app->world_import_dimension != "overworld")
+							{ fail("unavailable spawn dimension did not fall back to overworld"); return; }
+						advance("explicit Nether spawn origin verified; unsupported spawn fallback requested");
+					}
+					break;
+
+				case 12:
+					if (ready("spawn-unknown/region"))
+					{
+						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(0, 80, 0)))
+							{ fail("unavailable spawn dimension incorrectly reused coordinates"); return; }
+						std::fprintf(stderr, "1.21.9 spawn dimension, player precedence, explicit selection and unavailable fallback verified\n");
 						std::fprintf(stderr, "world lifecycle checks passed\n");
 						std::fflush(stderr);
 						advance("exit with active world loader");

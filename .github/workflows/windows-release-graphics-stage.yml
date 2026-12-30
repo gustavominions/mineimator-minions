@@ -1,0 +1,171 @@
+name: windows area disk shader stage
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Baseline old rect, regenerate disk source shaders, or verify committed Release binaries
+        type: choice
+        options:
+          - baseline
+          - regenerate
+          - release
+        default: baseline
+  push:
+    branches:
+      - animated-light-integration
+    paths:
+      - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Asset/Shaders/shader_high_light_spot.fsh'
+      - 'CppProject/Asset/Shaders/shader_volumetric_fog.fsh'
+      - 'CppProject/Asset/Shaders/Compiled/shader_high_light_spot.vsh.d3d'
+      - 'CppProject/Asset/Shaders/Compiled/shader_high_light_spot.fsh.d3d'
+      - 'CppProject/Asset/Shaders/Compiled/shader_high_light_spot_opaque.fsh.d3d'
+      - 'CppProject/Asset/Shaders/Compiled/shader_volumetric_fog.vsh.d3d'
+      - 'CppProject/Asset/Shaders/Compiled/shader_volumetric_fog.fsh.d3d'
+      - 'tests/windows_area_disk_shader_stage.py'
+      - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_area_disk.py'
+      - 'tests/area_disk_d3d_reference.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-graphics-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/animated-light-integration'
+    env:
+      MODE: ${{ inputs.mode || 'baseline' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $config = if ($env:MODE -eq "regenerate") { "RelWithDebInfo" } else { "Release" }
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config $config --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C $config --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config $config --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: verify native editor and shader inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          $imports = dumpbin /dependents $app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $imports
+          if ($imports -match 'Qt5(Core|Gui|Widgets|Network).*\.dll') { throw "dynamic qt dependency" }
+          if ($env:MODE -ne "regenerate" -and $imports -match 'd3dcompiler.*\.dll') { throw "release imports shader compiler" }
+          [xml]$resources = Get-Content -Raw build-editor/index.qrc
+          foreach ($name in @("shader_high_light_spot.vsh", "shader_high_light_spot.fsh",
+                              "shader_high_light_spot_opaque.fsh", "shader_volumetric_fog.vsh",
+                              "shader_volumetric_fog.fsh")) {
+            $path = "CppProject/Asset/Shaders/Compiled/$name.d3d"
+            $alias = "Shaders/Compiled/$name.d3d"
+            $entries = @($resources.SelectNodes("//file[@alias='$alias']"))
+            if ($entries.Count -ne 1) { throw "missing or duplicate resource: $alias" }
+            if ((Resolve-Path $entries[0].InnerText).Path -ne (Resolve-Path $path).Path) {
+              throw "incorrect resource path: $alias"
+            }
+            if ($name -notmatch '_opaque\.fsh$' -and @($resources.SelectNodes("//file[@alias='Shaders/$name']")).Count -ne 1) {
+              throw "missing shader source: $name"
+            }
+          }
+          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
+
+      - name: native area disk shader stage
+        timeout-minutes: 22
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $stageArgs = @("tests/windows_area_disk_shader_stage.py", "--repo", $env:GITHUB_WORKSPACE,
+                         "--app", $app, "--mode", $env:MODE, "--output", "$env:RUNNER_TEMP\area-disk-shader-evidence")
+          if ($env:MODE -ne "baseline") {
+            $reference = "$env:GITHUB_WORKSPACE\tests\area_disk_d3d_reference.json"
+            if (!(Test-Path -LiteralPath $reference -PathType Leaf)) { throw "D3D baseline fixture missing" }
+            $stageArgs += @("--reference", $reference)
+          }
+          python @stageArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: save shader evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: area-disk-shader-${{ env.MODE }}
+          path: ${{ runner.temp }}/area-disk-shader-evidence
+          if-no-files-found: error

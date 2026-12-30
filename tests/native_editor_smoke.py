@@ -61,7 +61,11 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--area-disk-neutral-output", type=Path)
+    parser.add_argument("--area-disk-reference", type=Path)
     opts = parser.parse_args()
+    if opts.area_disk_reference and not opts.area_disk_neutral_output:
+        parser.error("--area-disk-reference requires --area-disk-neutral-output")
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
     app = opts.disposable_editor.resolve(strict=True)
@@ -79,6 +83,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        if opts.area_disk_neutral_output:
+            env["QT_HASH_SEED"] = "0"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -102,13 +108,18 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.area_disk_neutral_output:
+                    args = ("--neutral-output", str(opts.area_disk_neutral_output.resolve()))
+                    args += ("--reference", str(opts.area_disk_reference.resolve(strict=True))) if opts.area_disk_reference else ("--baseline",)
+                    checks = [("mcp_area_disk.py", args)]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
+                        ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
                         ("mcp_playback_tempo.py", ()),
                         ("mcp_keyframe_delete_redo.py", ()),
                         ("mcp_delete_keyframes_bulk.py", ()),
-                        ("mcp_world_export.py", ("--compression", "zlib")),
+                        ("mcp_world_export.py", ()),
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
@@ -117,7 +128,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=600 if filename == "mcp_area_disk.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

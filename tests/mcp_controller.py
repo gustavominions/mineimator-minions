@@ -47,7 +47,9 @@ with tempfile.TemporaryDirectory(prefix="minions-controller-") as tmp:
     call("select_timelines", save_ids=[unrelated])
     created = call("create_object", type="controller", name="nested-controller", parent_save_id=parent)
     nested = created["save_id"]
-    assert created["type"] == "folder" and created["parent_save_id"] == parent
+    parent_details = call("get_timeline", save_id=parent)
+    assert created["type_id"] == parent_details["type_id"] and created["type"] == parent_details["type"], (created, parent_details)
+    assert created.get("parent_save_id") == parent, (created, parent, timelines())
     assert created["name"] == "nested-controller"
     assert "parent_save_id" not in timelines()[unrelated]
     call("history_action", action="undo")
@@ -102,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix="minions-controller-") as tmp:
     saved = call("project_action", action="save")
     scene = Path(saved["path"])
     document = json.loads(scene.read_bytes())
+    nested_native = next(t for t in document["timelines"] if t["id"] == nested)
+    assert nested_native["type"] == "folder" and nested_native["parent"] == parent, nested_native
     assert next(t for t in document["timelines"] if t["id"] == modifier)["keyframes"]["0"]["POS_TARGET"] == target
     assert call("project_action", action="open", path=str(scene))["loaded"]
     call("set_playback", marker=10)

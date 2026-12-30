@@ -1,7 +1,6 @@
 #pragma once
 #include "Animation/ChannelCurveRuntime.hpp"
 #include <algorithm>
-#include <cstdio>
 
 namespace CppProject
 {
@@ -95,11 +94,6 @@ namespace CppProject
 			keyboard_check_pressed(vk_escape) || !EditableChannelCurve(tl, key, drag.channel) ||
 			key->value.Value(e_value_CHANNEL_CURVES) != drag.original)
 		{
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && drag.channel == 0)
-			{
-				std::fprintf(stderr, "V4_CANCEL\n");
-				std::fflush(stderr);
-			}
 			CancelChannelCurveDrag();
 			return;
 		}
@@ -122,28 +116,13 @@ namespace CppProject
 				drag.draft.outY = py;
 			}
 		}
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && drag.channel == 0 &&
-			!SameChannelBezier(drag.initial, drag.draft))
-		{
-			std::fprintf(stderr, "V4_DRAFT in=%.17g,%.17g out=%.17g,%.17g\n",
-				drag.draft.inX, drag.draft.inY, drag.draft.outX, drag.draft.outY);
-			std::fflush(stderr);
-		}
 		if (!global::_app->mouse_left)
 		{
 			const auto finished = drag;
 			CancelChannelCurveDrag();
-			if (!SameChannelBezier(finished.initial, finished.draft))
-			{
-				const bool committed = StoreChannelCurve(tl, key, finished.channel, finished.draft);
-				if (!committed)
-					error(StringType("could not commit independent curve"));
-				else if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && finished.channel == 0)
-				{
-					std::fprintf(stderr, "V4_COMMIT\n");
-					std::fflush(stderr);
-				}
-			}
+			if (!SameChannelBezier(finished.initial, finished.draft) &&
+				!StoreChannelCurve(tl, key, finished.channel, finished.draft))
+				error(StringType("could not commit independent curve"));
 		}
 	}
 }

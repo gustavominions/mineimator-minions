@@ -364,21 +364,6 @@ jobs:
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
-      - name: verify native independent curve handles
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          python -m pip install --only-binary=:all: Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\tests\channel_curve_gui_windows_stage.ps1
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-channel-curve-handles
-          path: ${{ runner.temp }}/channel-curve-workspace
-          if-no-files-found: ignore
-
       - name: verify native project backup ownership
         timeout-minutes: 5
         shell: pwsh

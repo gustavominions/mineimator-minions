@@ -16,6 +16,9 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QCheckBox>
+#include <QImage>
+#include "ExportJob.hpp"
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QFile>
@@ -779,6 +782,7 @@ namespace CppProject
 	}
 
 	bool RunNativeShaderGraphUiTest();
+	bool RunNativeCameraLensUiTest();
 
 
 	static bool RunNativeRenderQueueDialogTest()
@@ -1403,11 +1407,168 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeImageSequenceUiTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QTemporaryDir directory;
+		static QString cameraSaveId, destination, project;
+		static QByteArray projectBytes;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native PNG sequence UI failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout in phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native editor or temporary fixture");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = directory.filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("cannot create PNG sequence project");
+				project = QDir(folder).filePath("sequence.miproject");
+				destination = directory.filePath("frames");
+				global::_app->project_name = StringType("sequence");
+				global::_app->project_file = StringType(project);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_tempo = IntType(30);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create PNG sequence camera");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				global::_app->timeline_marker = IntType(7);
+				if (!project_save(scope))
+					throw QString("cannot save PNG sequence project");
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly))
+					throw QString("cannot read original PNG sequence project");
+				projectBytes = source.readAll();
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 1;
+			}
+			else if (phase == 1)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* dialog = nullptr;
+				for (auto* widget : QApplication::topLevelWidgets())
+					if (widget->objectName() == "renderQueueDialog")
+						dialog = qobject_cast<QDialog*>(widget);
+				if (!dialog || !dialog->isVisible())
+					throw QString("native PNG sequence controls are not visible");
+				auto* cameras = dialog->findChild<QComboBox*>("queueCamera");
+				auto* width = dialog->findChild<QSpinBox*>("queueWidth");
+				auto* height = dialog->findChild<QSpinBox*>("queueHeight");
+				auto* fps = dialog->findChild<QSpinBox*>("queueFps");
+				auto* start = dialog->findChild<QDoubleSpinBox*>("queueStartFrame");
+				auto* end = dialog->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = dialog->findChild<QComboBox*>("queueRenderer");
+				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
+				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !folder || !alpha || !run)
+					throw QString("native PNG sequence controls missing");
+				if (!run->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
+				if (cameraIndex < 0)
+					throw QString("PNG sequence camera missing");
+				cameras->setCurrentIndex(cameraIndex);
+				width->setValue(97);
+				height->setValue(65);
+				fps->setValue(30);
+				start->setValue(2);
+				end->setValue(5);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				folder->setText(destination);
+				alpha->setChecked(true);
+				run->click();
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3)
+					throw QString("native PNG sequence did not start exact frame interval");
+				phase = 2;
+			}
+			else if (phase == 2)
+			{
+				if (lastExport.Active() || global::_app->window_state == "export_movie")
+					return true;
+				const QDir output(destination);
+				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
+					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
+					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+					throw QString("native PNG sequence output count or status differs");
+				for (const QString& name : output.entryList(QDir::Files))
+				{
+					const QImage image(output.filePath(name));
+					if (image.isNull() || image.width() != 97 || image.height() != 65 || !image.hasAlphaChannel())
+						throw QString("PNG sequence dimensions or alpha differ");
+				}
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly) || source.readAll() != projectBytes ||
+					global::_app->project_changed || global::_app->timeline_marker.ToReal() != 7)
+					throw QString("PNG sequence changed authored project or marker");
+				source.close();
+				project_reset(scope);
+				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeImageSequenceUiTest())
+			return;
 		if (RunNativeLegacyPackSaveAsTest())
 			return;
-		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

@@ -9,7 +9,10 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDocument.hpp"
 #include <memory>
+
+class QJsonObject;
 
 namespace CppProject
 {
@@ -2979,6 +2982,7 @@ namespace CppProject
 	struct app: Object
 	{
 		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
+		std::shared_ptr<const PoseCatalog> pose_library;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -5161,6 +5165,7 @@ namespace CppProject
 	struct obj_history: Object
 	{
 		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
+		std::shared_ptr<const PoseLibraryHistory> pose_library_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -5400,6 +5405,7 @@ namespace CppProject
 		IntType new_index;
 		BoolType first;
 		BoolType folder_shift;
+		BoolType folder_explicit = false;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -8895,6 +8901,12 @@ namespace CppProject
 	void action_project_grade_gain_color(ScopeAny self, VarType color);
 	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
+	QJsonObject project_grade_preset();
+	ArrType project_grade_default();
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values);
+	BoolType action_project_grade_apply(ScopeAny self, VarType values);
+	void action_project_grade_copy(ScopeAny self);
+	void action_project_grade_paste(ScopeAny self);
 	BoolType project_grade_color_active(IntType color);
 	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
@@ -9088,7 +9100,7 @@ namespace CppProject
 	void action_tl_extend_children_tree(VarType tl, BoolType nval, VarType hobj);
 	void action_tl_fog(ScopeAny self, VarType enabled);
 	void action_tl_fog_tree(VarType tl, VarType nval, VarType hobj);
-	void action_tl_folder(ScopeAny self);
+	void action_tl_folder(ScopeAny self, VarType explicitParent = null_, VarType explicitName = null_);
 	void action_tl_frame_alpha(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_attractor(ScopeAny self, VarType attractor);
 	void action_tl_frame_bend_angle(ScopeAny self, RealType value, BoolType add);
@@ -9336,6 +9348,7 @@ namespace CppProject
 	void action_tl_frame_item_slot(ScopeAny self, VarType slot, BoolType add = false);
 	void action_tl_frame_light_area_size(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_color(ScopeAny self, VarType color);
+	BoolType light_temperature_rgb(RealType kelvin, IntType& color);
 	void action_tl_frame_light_fade_size(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_light_range(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_size(ScopeAny self, VarType value, VarType add);
@@ -14869,6 +14882,9 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_project_grade_apply IntType(3305)
+	#define ID_action_project_grade_copy IntType(3306)
+	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)

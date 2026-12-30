@@ -168,7 +168,9 @@ with tempfile.TemporaryDirectory(prefix="minions-roadmap-suite-") as tmp:
     # PNG sequence resume without overwriting existing valid frame_1.png
     seq_dir = root / "resume-seq"
     seq_dir.mkdir()
-    sentinel_png = Path(ep["exported"][0]["path"]).read_bytes()
+    still = call("render_camera_frame", raw=True, camera_save_id=cam, renderer="quick", width=96, height=64, frame=0)
+    sentinel_png = base64.b64decode(still["content"][1]["data"], validate=True)
+    assert png_size(sentinel_png) == (96,64)
     (seq_dir / "frame_1.png").write_bytes(sentinel_png)
     job = call("export_image_sequence", camera_save_id=cam, output_directory=str(seq_dir),
                start_frame=0, end_frame=2, fps=30, width=96, height=64, renderer="quick", resume_existing=True)
@@ -180,6 +182,33 @@ with tempfile.TemporaryDirectory(prefix="minions-roadmap-suite-") as tmp:
         time.sleep(0.2)
     assert st["success"] and st["skipped_frames"] >= 1, st
     assert (seq_dir / "frame_1.png").read_bytes() == sentinel_png
+    wrong_size = Path(ep["exported"][0]["path"]).read_bytes()
+    assert png_size(wrong_size) == (128,72)
+    broken = bytearray(sentinel_png)
+    offset = 8
+    while offset + 12 <= len(broken):
+        length = int.from_bytes(broken[offset:offset+4], "big")
+        if broken[offset+4:offset+8] == b"IDAT" and length:
+            broken[offset+8] ^= 0xff
+            break
+        offset += 12 + length
+    else:
+        raise AssertionError("native PNG lacks IDAT")
+    assert bytes(broken[:8]) == sentinel_png[:8] and bytes(broken[-12:]) == sentinel_png[-12:]
+    for label, frame in (("wrong-size",wrong_size),("bad-idat",bytes(broken))):
+        rejected = root / label
+        rejected.mkdir()
+        occupied = rejected / "frame_1.png"
+        occupied.write_bytes(frame)
+        job = call("export_image_sequence", camera_save_id=cam, output_directory=str(rejected),
+                   start_frame=0, end_frame=2, fps=30, width=96, height=64, renderer="quick", resume_existing=True)
+        for _ in range(120):
+            st = call("get_export_status", job_id=job["job_id"])
+            if st["terminal"]:
+                break
+            time.sleep(0.2)
+        assert st["state"] == "failed" and st["skipped_frames"] == 0, st
+        assert occupied.read_bytes() == frame and not (rejected/"frame_2.png").exists()
     print("7. render passes, selective HSL, denoiser, HDRI, retarget_pose, smooth_keyframes, and PNG resume passed", flush=True)
 
     # 8. Real GPU Benchmark (1080p & 4K)

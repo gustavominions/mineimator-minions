@@ -22,6 +22,7 @@
 #include "Render/VertexBufferRenderer.hpp"
 #include "Render/GLWidget.hpp"
 #include "Asset/Surface.hpp"
+#include "Library/AudioTrackMeter.hpp"
 #include <QOpenGLContext>
 
 #include <QBuffer>
@@ -1805,6 +1806,13 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Audio track timeline save_id");
+			p["frame"] = MakeProp("number", "Nonnegative start frame, default current marker");
+			p["samples"] = MakeProp("integer", "Output samples to meter, 1 to 4096, default 1024");
+			tools.append(MakeToolDef("get_audio_track_meter", "Measure stereo peak and RMS levels of overlapping native audio clips over an output sample window, after clip gains and mixer clamp, before spatial processing. No playback, decoding or scene edits.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Optional audio track timeline save_id");
 			p["start_frame"] = MakeProp("number", "Start of half-open query interval, paired with end_frame");
 			p["end_frame"] = MakeProp("number", "Exclusive end of query interval");
@@ -2122,6 +2130,7 @@ namespace CppProject
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
+		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "get_asset_diagnostics") return ToolGetAssetDiagnostics(args);
 		if (name == "history_action") return ToolHistoryAction(args);
@@ -7575,6 +7584,33 @@ namespace CppProject
 			{"next_offset", end < count ? QJsonValue(qint64(end)) : QJsonValue(QJsonValue::Null)},
 			{"peaks", peaks}
 		});
+	}
+
+	QJsonObject McpServer::ToolGetAudioTrackMeter(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "samples")
+				return MakeTextResult("Unknown audio meter argument.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Provide an audio track save_id.", true);
+		obj_timeline* track = FindTimelineByArg(args);
+		if (!track || track->type != e_tl_type_AUDIO_TRACK)
+			return MakeTextResult("Audio track not found.", true);
+		const double frame = args.contains("frame") ? args["frame"].toDouble(-1) : global::_app->timeline_marker.ToReal();
+		const double samples = args.contains("samples") ? args["samples"].toDouble(-1) : 1024;
+		if ((args.contains("frame") && !args["frame"].isDouble()) || !std::isfinite(frame) || frame < 0 ||
+			(args.contains("samples") && !args["samples"].isDouble()) || !std::isfinite(samples) ||
+			samples != std::floor(samples) || samples < 1 || samples > 4096)
+			return MakeTextResult("Require nonnegative frame and 1 to 4096 output samples.", true);
+		AudioTrackMeter meter;
+		if (!MeasureAudioTrack(track->id, frame, int(samples), meter))
+			return MakeTextResult("Audio meter window could not be evaluated (maximum 128 overlapping clips).", true);
+		return MakeJsonResult(QJsonObject{{"save_id", track->save_id.ToStr().QStr()}, {"frame", frame},
+			{"first_sample", qint64(meter.firstSample)}, {"samples", int(samples)}, {"sample_rate", qint64(sample_rate_)},
+			{"hidden", bool(track->hide)}, {"spatial", bool(track->audio_spatial)}, {"stage", "pre_spatial"},
+			{"active_clips", meter.activeClips}, {"unresolved_clips", meter.unresolvedClips},
+			{"clipping_events", meter.clippingEvents},
+			{"peak", QJsonArray{meter.peak[0], meter.peak[1]}}, {"rms", QJsonArray{meter.rms[0], meter.rms[1]}}});
 	}
 
 	QJsonObject McpServer::ToolListAudioClips(const QJsonObject& args)

@@ -118,6 +118,7 @@ namespace CppProject
 		QJsonObject ToolConfigureAudioClip(const QJsonObject& args);
 		QJsonObject ToolSetAudioClipGains(const QJsonObject& args);
 		QJsonObject ToolListAudioClips(const QJsonObject& args);
+		QJsonObject ToolGetAudioTrackMeter(const QJsonObject& args);
 		QJsonObject ToolListResources();
 		QJsonObject ToolGetAssetDiagnostics(const QJsonObject& args);
 		QJsonObject ToolHistoryAction(const QJsonObject& args);

@@ -42,8 +42,25 @@ namespace CppProject
 				if (!second->show)
 					action_setting_secondary_view(app);
 				check(main->show && second->show, "Native second view not visible");
+				global::_app->project_video_width = IntType(640);
+				global::_app->project_video_height = IntType(640);
+				global::_app->env_ground_show = false;
+				global::_app->env_sky_clouds_show = false;
+				global::_app->env_fog_show = false;
+				global::_app->env_sky_color = make_color_rgb(IntType(64), IntType(96), IntType(128));
+				main->camera = view_camera_active;
+				second->camera = view_camera_active;
+				main->aspect_ratio = true;
+				second->aspect_ratio = true;
+				main->gizmos = false;
+				second->gizmos = false;
+				main->transparent_background = false;
+				second->transparent_background = false;
 				main->grid = true;
 				second->grid = true;
+				app_update_animate(app, false, null_, true);
+				render_world_changed();
+				view_changed();
 				action_project_composition_guide(app, e_composition_guide_CENTER);
 				std::fprintf(stderr, "composition native start center, both views shown\n");
 				std::fflush(stderr);

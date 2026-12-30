@@ -90,6 +90,9 @@ def observe(mode):
         assert meta["view"] == view and meta["mode"] == mode_id and meta["alpha"] > 0
         lines, scale = expected(meta)
         tolerance = max(2, math.ceil(max(scale)) + 1)
+        assert abs(meta["w"] - meta["h"]) <= 1, ("square camera gate expected", meta)
+        for x1,y1,x2,y2 in lines:
+            assert min(x1,x2,y1,y2) >= tolerance and max(x1,x2) <= width-tolerance and max(y1,y2) <= height-tolerance, ("guide must be inside native window", meta, lines)
         coverage = [[False]*4 for _ in lines]
         visible = 0
         changed = 0

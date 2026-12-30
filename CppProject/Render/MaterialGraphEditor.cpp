@@ -25,6 +25,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -41,6 +43,7 @@ namespace CppProject::MaterialGraph
 		const QColor UnknownColor(154, 161, 177);
 		constexpr qreal Width = 180;
 		constexpr qreal PinSize = 12;
+		constexpr int CheckerPalette = int(OpNames.size());
 
 		class Canvas : public QGraphicsView
 		{
@@ -121,18 +124,19 @@ namespace CppProject::MaterialGraph
 				opBox->setObjectName("shaderNodeType");
 				for (std::size_t i = 0; i < OpNames.size(); ++i)
 					opBox->addItem(QString::fromLatin1(OpNames[i]), int(i));
+				opBox->addItem("uv_checker", CheckerPalette);
 				tools->addWidget(opBox);
 				auto button = [](const QString& label, const QString& name) {
 					auto* item = new QPushButton(label);
 					item->setObjectName(name);
 					return item;
 				};
-				auto* add = button("Add node", "shaderAddNode");
-				auto* remove = button("Delete selected", "shaderDeleteNode");
-				auto* clear = button("Clear graph", "shaderClearGraph");
+				auto* add = addButton = button("Add node", "shaderAddNode");
+				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
+				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
-				auto* apply = button("Apply", "shaderApplyGraph");
+				auto* apply = applyButton = button("Apply", "shaderApplyGraph");
 				tools->addWidget(add);
 				tools->addWidget(remove);
 				tools->addStretch();
@@ -165,6 +169,21 @@ namespace CppProject::MaterialGraph
 					connect(fields[i], &QLineEdit::textEdited, this, [this, i] { EditConstant(i, false); });
 					connect(fields[i], &QLineEdit::editingFinished, this, [this, i] { EditConstant(i, true); });
 				}
+				checkerCellsLabel = new QLabel("Cells");
+				checkerCellsBox = new QSpinBox;
+				checkerCellsBox->setObjectName("shaderCheckerCells");
+				checkerCellsBox->setRange(1, int(MaxCheckerCells));
+				form->addRow(checkerCellsLabel, checkerCellsBox);
+				connect(checkerCellsBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+					if (unavailable || !checkerMask || inspected != checkerMask || checkerCells == NodeId(value))
+						return;
+					checkerCells = NodeId(value);
+					if (auto* node = Find(checkerMask))
+						RefreshConstant(*node);
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				});
 				colorButton = button("Choose color", "shaderChooseColor");
 				form->addRow(colorButton);
 				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
@@ -180,7 +199,10 @@ namespace CppProject::MaterialGraph
 				connect(add, &QPushButton::clicked, this, [this] { AddNode(); });
 				connect(remove, &QPushButton::clicked, this, [this] { RemoveSelected(); });
 				connect(clear, &QPushButton::clicked, this, [this] {
+					if (unavailable)
+						return;
 					draft = Graph{};
+					checkerMask = checkerCells = 0;
 					pending = 0;
 					clearRequested = true;
 					dirty = true;
@@ -258,9 +280,10 @@ namespace CppProject::MaterialGraph
 			}
 			void Validation()
 			{
-				auto result = Compile(draft);
-				if (!result)
-					Status(QString("Draft: node %1: %2").arg(result.errorNode).arg(ErrorName(result.error)));
+				Compiled result;
+				QString error;
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error))
+					Status("Draft: " + error);
 				else
 					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
 			}
@@ -273,15 +296,26 @@ namespace CppProject::MaterialGraph
 					return;
 				}
 				base = CurrentText(timeline);
-				draft = timeline->materialGraph && timeline->materialGraph->compiled ?
-					timeline->materialGraph->compiled->graph : Graph{};
+				const auto& document = timeline->materialGraph;
+				unavailable = document && !document->compiled;
+				draft = document && document->compiled ? document->compiled->graph : Graph{};
+				checkerMask = checkerCells = 0;
+				if (document && document->compiled && document->compiled->checker)
+				{
+					checkerMask = document->compiled->checker->mask;
+					checkerCells = document->compiled->checker->cells;
+				}
+				addButton->setEnabled(!unavailable);
+				removeButton->setEnabled(!unavailable);
+				clearButton->setEnabled(!unavailable);
+				applyButton->setEnabled(!unavailable);
 				positions.clear();
 				pending = 0;
 				dirty = false;
 				clearRequested = false;
 				Rebuild();
 				if (timeline->materialGraph && !timeline->materialGraph->compiled)
-					Status("Saved graph unavailable: " + timeline->materialGraph->error + ". It will be preserved until you apply a replacement.");
+					Status("Saved graph unavailable: " + timeline->materialGraph->error + ". This editor cannot modify the saved graph.");
 				else
 					Validation();
 			}
@@ -389,8 +423,14 @@ namespace CppProject::MaterialGraph
 				label->setAcceptedMouseButtons(Qt::NoButton);
 				return label;
 			}
+			QString NodeName(const Node& node) const
+			{
+				return node.id == checkerMask ? QString("uv_checker") : QString::fromLatin1(OpNames[std::size_t(node.op)]);
+			}
 			QString ConstantText(const Node& node) const
 			{
+				if (node.id == checkerMask)
+					return QString("%1 cells").arg(checkerCells);
 				if (node.op == Op::Scalar)
 					return QString::number(node.constant[0], 'g', 6);
 				return QString("%1, %2, %3").arg(node.constant[0], 0, 'g', 4).arg(node.constant[1], 0, 'g', 4).arg(node.constant[2], 0, 'g', 4);
@@ -420,7 +460,7 @@ namespace CppProject::MaterialGraph
 					cards[node.id] = card;
 					card->setPos(positions.value(node.id, QPointF((i % 3) * 240, (i / 3) * 150)));
 					++i;
-					Label(card, QString("%1  #%2").arg(OpNames[std::size_t(node.op)]).arg(node.id), 10, 8);
+					Label(card, QString("%1  #%2").arg(NodeName(node)).arg(node.id), 10, 8);
 					for (int k = 0; k < arity; ++k)
 					{
 						const QString inputName = node.op == Op::Mix && k == 2 ? "factor" :
@@ -506,6 +546,14 @@ namespace CppProject::MaterialGraph
 			}
 			void AddNode()
 			{
+				if (unavailable)
+					return;
+				const int chosen = opBox->currentData().toInt();
+				if (chosen == CheckerPalette && checkerMask)
+				{
+					Status("Only one UV checker is supported per graph.");
+					return;
+				}
 				if (draft.nodes.size() >= MaxNodes)
 				{
 					Status("Graph node limit reached.");
@@ -515,8 +563,13 @@ namespace CppProject::MaterialGraph
 				node.id = 1;
 				while (Find(node.id))
 					++node.id;
-				node.op = static_cast<Op>(opBox->currentData().toInt());
-				if (node.op == Op::Scalar)
+				node.op = chosen == CheckerPalette ? Op::Scalar : static_cast<Op>(chosen);
+				if (chosen == CheckerPalette)
+				{
+					checkerMask = node.id;
+					checkerCells = 3;
+				}
+				else if (node.op == Op::Scalar)
 					node.constant[0] = .5;
 				else if (node.op == Op::Color)
 					node.constant = {1, 1, 1};
@@ -542,6 +595,8 @@ namespace CppProject::MaterialGraph
 			}
 			void RemoveSelected()
 			{
+				if (unavailable)
+					return;
 				QSet<NodeId> removed;
 				for (auto* item : scene->selectedItems())
 				{
@@ -551,6 +606,8 @@ namespace CppProject::MaterialGraph
 				}
 				if (removed.isEmpty())
 					return;
+				if (removed.contains(checkerMask))
+					checkerMask = checkerCells = 0;
 				draft.nodes.erase(std::remove_if(draft.nodes.begin(), draft.nodes.end(),
 					[&](const Node& node) { return removed.contains(node.id); }), draft.nodes.end());
 				for (Node& node : draft.nodes)
@@ -572,9 +629,17 @@ namespace CppProject::MaterialGraph
 			{
 				const Node* node = Selected();
 				inspected = node ? node->id : 0;
-				selectedLabel->setText(node ? QString("Node %1: %2").arg(node->id).arg(OpNames[std::size_t(node->op)]) : "No node selected");
+				selectedLabel->setText(node ? QString("Node %1: %2").arg(node->id).arg(NodeName(*node)) : "No node selected");
+				const bool checker = node && node->id == checkerMask;
 				const bool color = node && node->op == Op::Color;
-				const bool scalar = node && node->op == Op::Scalar;
+				const bool scalar = node && node->op == Op::Scalar && !checker;
+				checkerCellsLabel->setVisible(checker);
+				checkerCellsBox->setVisible(checker);
+				if (checker)
+				{
+					const QSignalBlocker block(checkerCellsBox);
+					checkerCellsBox->setValue(int(checkerCells));
+				}
 				for (int i = 0; i < 3; ++i)
 				{
 					const bool show = color || (scalar && i == 0);
@@ -591,7 +656,8 @@ namespace CppProject::MaterialGraph
 			void EditConstant(int index, bool final)
 			{
 				Node* node = Find(inspected);
-				if (!node || (node->op != Op::Color && (node->op != Op::Scalar || index != 0)))
+				if (unavailable || !node || node->id == checkerMask ||
+					(node->op != Op::Color && (node->op != Op::Scalar || index != 0)))
 					return;
 				bool ok = false;
 				const double value = fields[index]->text().toDouble(&ok);
@@ -637,7 +703,7 @@ namespace CppProject::MaterialGraph
 			}
 			void ApplyDraft()
 			{
-				if (!dirty)
+				if (unavailable || !dirty)
 					return;
 				auto* timeline = Target();
 				if (!timeline)
@@ -658,10 +724,11 @@ namespace CppProject::MaterialGraph
 				std::shared_ptr<const Document> document;
 				if (!clearRequested)
 				{
-					auto compiled = Compile(draft);
-					if (!compiled)
+					Compiled compiled;
+					QString error;
+					if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error))
 					{
-						Validation();
+						Status("Draft: " + error);
 						return;
 					}
 					document = MakeDocument(std::move(compiled));
@@ -680,14 +747,20 @@ namespace CppProject::MaterialGraph
 			IntType targetId;
 			QString targetSaveId, base;
 			Graph draft;
-			bool dirty = false, clearRequested = false, rebuilding = false, forced = false;
-			NodeId pending = 0, inspected = 0;
+			bool dirty = false, clearRequested = false, rebuilding = false, forced = false, unavailable = false;
+			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0;
 			QGraphicsScene* scene = nullptr;
 			Canvas* view = nullptr;
 			QComboBox* opBox = nullptr;
 			QLabel* selectedLabel = nullptr;
 			QLabel* status = nullptr;
 			QPushButton* colorButton = nullptr;
+			QPushButton* addButton = nullptr;
+			QPushButton* removeButton = nullptr;
+			QPushButton* clearButton = nullptr;
+			QPushButton* applyButton = nullptr;
+			QSpinBox* checkerCellsBox = nullptr;
+			QLabel* checkerCellsLabel = nullptr;
 			std::array<QLineEdit*, 3> fields{};
 			std::array<QLabel*, 3> fieldLabels{};
 			QHash<NodeId, QPointF> positions;

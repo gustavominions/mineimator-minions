@@ -124,6 +124,8 @@ namespace CppProject
 		QJsonObject ToolSetColorGrading(const QJsonObject& args);
 		QJsonObject ToolGetGradePreset(const QJsonObject& args);
 		QJsonObject ToolApplyGradePreset(const QJsonObject& args);
+		QJsonObject ToolExportGradePreset(const QJsonObject& args);
+		QJsonObject ToolImportGradePreset(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);

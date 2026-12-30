@@ -12,6 +12,7 @@
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/GradePresetFile.hpp"
 #include "Render/CameraLensService.hpp"
 
 namespace CppProject
@@ -909,6 +910,7 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		ClosePoseLibraryDialog();
+		GradePresetFile::CloseDialog();
 		MaterialGraph::CloseEditor();
 		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });

@@ -16,6 +16,7 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/GradePresetFile.hpp"
 #include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
@@ -1822,6 +1823,14 @@ namespace CppProject
 			tools.append(MakeToolDef("apply_grade_preset", "Apply or reset the creative project grade as one native undo action, without changing technical or camera controls.", p, {"preset"}));
 		}
 		{
+			QJsonObject p{{"output_path", MakeProp("string", "Absolute path to a new .migrade file in an existing directory")}};
+			tools.append(MakeToolDef("export_grade_preset", "Save the current creative grade as a canonical reusable file, without changing scene, history, technical or camera controls. Existing files are not replaced.", p, {"output_path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .migrade file (up to 4096 bytes)")}};
+			tools.append(MakeToolDef("import_grade_preset", "Validate a creative grade file and apply it as one native undo action. Invalid files leave the project unchanged; technical and camera controls are preserved.", p, {"path"}));
+		}
+		{
 			QJsonObject p;
 			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
@@ -2407,6 +2416,8 @@ namespace CppProject
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "get_grade_preset") return ToolGetGradePreset(args);
 		if (name == "apply_grade_preset") return ToolApplyGradePreset(args);
+		if (name == "export_grade_preset") return ToolExportGradePreset(args);
+		if (name == "import_grade_preset") return ToolImportGradePreset(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -6146,6 +6157,31 @@ namespace CppProject
 			values = project_grade_default();
 		else if (!preset.isObject() || !project_grade_parse_preset(preset.toObject(), values))
 			return MakeTextResult("Invalid version 1 creative grade preset.", true);
+		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
+	}
+
+	QJsonObject McpServer::ToolExportGradePreset(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["output_path"].isString() || args["output_path"].toString().isEmpty())
+			return MakeTextResult("Expected output_path.", true);
+		const QJsonObject preset = project_grade_preset();
+		QString written, error;
+		if (!GradePresetFile::Write(args["output_path"].toString(), preset, written, error))
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", written}, {"preset", preset}});
+	}
+
+	QJsonObject McpServer::ToolImportGradePreset(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		if (args.size() != 1 || !args["path"].isString() || args["path"].toString().isEmpty())
+			return MakeTextResult("Expected path.", true);
+		ArrType values;
+		QString error;
+		if (!GradePresetFile::Read(args["path"].toString(), values, error))
+			return MakeTextResult(error, true);
 		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
 	}

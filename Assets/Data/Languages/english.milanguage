@@ -4811,6 +4811,8 @@
 		"grade_pivot": "Contrast pivot",
 		"grade_copy": "Copy grade",
 		"grade_paste": "Paste grade",
+		"grade_file_save": "Save grade...",
+		"grade_file_load": "Load grade...",
 		"grade_reset": "Reset creative grade",
 		"grade_copied": "Creative grade copied.",
 		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",

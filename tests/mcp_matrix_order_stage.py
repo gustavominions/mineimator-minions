@@ -43,7 +43,7 @@ def near(a,b):
 def idsafe(old):
     return uuid.uuid4().hex[:len(old)]
 
-with tempfile.TemporaryDirectory(prefix="native-matrix-order-") as tmp:
+with tempfile.TemporaryDirectory(prefix="native-matrix-order-",ignore_cleanup_errors=True) as tmp:
     root=Path(tmp)
     call("project_action",action="new",name="matrix order",folder=str(root/"project"))
     a=call("create_object",type="controller",name="target a")["save_id"]
@@ -85,8 +85,9 @@ with tempfile.TemporaryDirectory(prefix="native-matrix-order-") as tmp:
             t["name"]="matrix "+str(n)+" "+str(sid)
             if t.get("parent") in remap: t["parent"]=remap[t["parent"]]
             if sid==cube:
-                t["keyframes"]["0"]["POS_X"]=(n%18-9)*12
-                t["keyframes"]["0"]["POS_Z"]=(n//18)*10
+                assert not t["keyframes"],t
+                t.setdefault("current_values",{})["POS_X"]=(n%18-9)*12
+                t["current_values"]["POS_Z"]=(n//18)*10
             clones.append(t)
     doc["timelines"].extend(clones)
     path.write_text(json.dumps(doc),encoding="utf-8")
@@ -94,6 +95,10 @@ with tempfile.TemporaryDirectory(prefix="native-matrix-order-") as tmp:
     assert call("project_action",action="open",path=str(path))["loaded"]
     idle()
     assert call("list_timelines",compact=True,limit=1)["page"]["total"]>=540
+    call("set_playback",marker=0,playing=False)
+    near(call("get_timeline",save_id=clones[1]["id"])["world_pos"],[-123,0,2])
+    call("set_playback",marker=20,playing=False)
+    near(call("get_timeline",save_id=clones[1]["id"])["world_pos"],[-73,0,2])
     call("set_playback",marker=0,playing=False)
     assert path.read_bytes()==source
     order=(True,False,False,True,False,True,True,False)

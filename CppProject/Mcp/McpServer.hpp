@@ -90,6 +90,7 @@ namespace CppProject
 		QJsonObject ToolAddModifier(const QJsonObject& args);
 		QJsonObject ToolListModifiers(const QJsonObject& args);
 		QJsonObject ToolConfigureIK(const QJsonObject& args);
+		QJsonObject ToolConfigureLookAt(const QJsonObject& args);
 		QJsonObject ToolCapturePose(const QJsonObject& args);
 		QJsonObject ToolApplyPose(const QJsonObject& args);
 		QJsonObject ToolPoseLibrary(const QJsonObject& args);

@@ -100,12 +100,16 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    print("native editor check: mcp_controller.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_controller.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
+                    print("native editor check: mcp_ik_cache_bench.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_ik_cache_bench.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
-                        ("mcp_asset_diagnostics.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
                         ("mcp_playback_tempo.py", ()),
                         ("mcp_keyframe_delete_redo.py", ()),

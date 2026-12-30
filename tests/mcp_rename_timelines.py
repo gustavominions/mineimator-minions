@@ -119,8 +119,20 @@ with tempfile.TemporaryDirectory(prefix="minions-grouped-rename-") as folder:
     persistent = snapshot(ids, persistent=True)
     saved = call("project_action", action="save")
     assert saved["saved"]
+    after_save = snapshot(ids, persistent=True)
+    assert after_save == persistent, ("save changed live scene", after_save, persistent)
     call("project_action", action="open", path=saved["path"])
-    assert snapshot(ids, persistent=True) == persistent
+    reopened = snapshot(ids, persistent=True)
+    for sid in ids:
+        for key in sorted(set(persistent[sid]) | set(reopened[sid])):
+            if persistent[sid].get(key) != reopened[sid].get(key):
+                print("rename reopen diff", sid, key, "before", persistent[sid].get(key),
+                      "after", reopened[sid].get(key), flush=True)
+    if reopened != persistent:
+        call("set_playback", marker=0, playing=False)
+        refreshed = snapshot(ids, persistent=True)
+        print("rename reopen marker refresh exact", refreshed == persistent, flush=True)
+    assert reopened == persistent, "reopen changed persisted timeline data"
     native = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     records = {item["id"]: item for item in native["timelines"]}
     assert records[a].get("name") == records[b].get("name") == "same name"

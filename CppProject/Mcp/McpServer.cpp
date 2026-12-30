@@ -16,6 +16,7 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
@@ -1671,6 +1672,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"node_ids", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}, {"minimum", 1}}},
+					{"minItems", 1}, {"maxItems", int(MaterialGraph::MaxNodes)}, {"uniqueItems", true}}}};
+			tools.append(MakeToolDef("duplicate_shader_graph_nodes", "Duplicate distinct existing graph nodes as one native undo action. Return original and new IDs; remap only cloned internal inputs, keep external inputs and material outputs unchanged. The sole spatial node cannot be duplicated.", p, {"save_id", "node_ids"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
 				{"output_path", MakeProp("string", "Absolute path to a new .migraph file in an existing directory")}};
 			tools.append(MakeToolDef("export_shader_graph", "Save the committed validated material graph as canonical JSON for reuse. Existing files are not replaced; scene and history are unchanged.", p, {"save_id", "output_path"}));
 		}
@@ -2273,6 +2280,7 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
 		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
+		if (name == "duplicate_shader_graph_nodes") return ToolDuplicateShaderGraphNodes(args);
 		if (name == "export_shader_graph") return ToolExportShaderGraph(args);
 		if (name == "import_shader_graph") return ToolImportShaderGraph(args);
 		if (name == "get_color_grading") return ToolGetColorGrading();
@@ -5944,6 +5952,52 @@ namespace CppProject
 		QJsonObject out = MaterialGraph::Describe(timeline);
 		out["save_id"] = timeline->save_id.ToStr().QStr();
 		out["changed"] = changed;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolDuplicateShaderGraphNodes(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["node_ids"].isArray())
+			return MakeTextResult("Expected save_id and node_ids.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline) || !timeline->materialGraph || !timeline->materialGraph->compiled)
+			return MakeTextResult("A valid existing shape material graph is required.", true);
+		const auto ids = args["node_ids"].toArray();
+		if (ids.isEmpty() || ids.size() > int(MaterialGraph::MaxNodes))
+			return MakeTextResult("Expected 1 to 128 node ids.", true);
+		std::vector<MaterialGraph::NodeId> selected;
+		selected.reserve(ids.size());
+		for (const auto& value : ids)
+		{
+			MaterialGraph::NodeId id;
+			if (!MaterialGraph::ReadId(value, id))
+				return MakeTextResult("Expected positive integer node ids.", true);
+			selected.push_back(id);
+		}
+		const auto& current = *timeline->materialGraph->compiled;
+		const auto mask = current.checker ? current.checker->mask : 0;
+		const auto cells = current.checker ? current.checker->cells : 0;
+		const auto gradient = current.gradient ? current.gradient->node : 0;
+		const auto axis = current.gradient ? current.gradient->axis : MaterialGraph::GradientAxis::U;
+		const auto steps = current.gradient ? current.gradient->steps : 0;
+		auto graph = current.graph;
+		const auto duplicated = MaterialGraph::DuplicateNodes(graph, std::move(selected), mask ? mask : gradient);
+		if (!duplicated)
+			return MakeTextResult(QString::fromLatin1(MaterialGraph::DuplicateMessage(duplicated.error)), true);
+		MaterialGraph::Compiled compiled;
+		QString error;
+		if (!MaterialGraph::CompileDocumentGraph(std::move(graph), mask, cells, compiled, error, gradient, axis, steps))
+			return MakeTextResult(error, true);
+		auto document = MaterialGraph::MakeDocument(std::move(compiled));
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not duplicate graph nodes.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		QJsonArray mapping;
+		for (const auto& pair : duplicated.ids)
+			mapping.append(QJsonObject{{"from", double(pair.first)}, {"to", double(pair.second)}});
+		out["duplicated"] = mapping;
 		return MakeJsonResult(out);
 	}
 

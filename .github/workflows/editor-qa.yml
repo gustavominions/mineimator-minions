@@ -485,18 +485,16 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/distortion-history-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/distortion-history.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/distortion-history.log" 2>&1
             cat "$smoke/distortion-history.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/distortion-history.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/distortion-history.log"
             grep -F 'native distortion amount and zoom authored before history verified' "$smoke/distortion-history.log"
-            grep -F 'native keyframe paste failed: native distortion history: zoom undo changed the wrong history value' "$smoke/distortion-history.log"
-            echo 'native baseline distortion history failure reproduced'
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/distortion-history.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

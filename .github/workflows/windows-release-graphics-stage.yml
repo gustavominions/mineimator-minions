@@ -171,12 +171,12 @@ jobs:
           }
 
 
-      - name: verify native distortion history baseline
+      - name: verify native distortion history
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-distortion-history-baseline"
+          $root = "$env:RUNNER_TEMP\native-distortion-history"
           if (Test-Path -LiteralPath $root) { throw "isolated distortion history test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
@@ -201,12 +201,12 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native distortion history baseline timed out"
+              throw "native distortion history timed out"
             }
-            if ($proc.ExitCode -ne 1) { throw "expected native distortion history baseline failure, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 0) { throw "native distortion history failed, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native distortion amount and zoom authored before history verified') -or !$log.Contains('native keyframe paste failed: native distortion history: zoom undo changed the wrong history value')) { throw "wrong native distortion history baseline evidence" }
-            Write-Host "native baseline distortion history failure reproduced"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native distortion amount and zoom authored before history verified') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera')) { throw "missing native distortion history evidence" }
+            Write-Host "native distortion history passed"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue

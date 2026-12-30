@@ -346,6 +346,35 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     wait_for(lambda: len(library()) == 1, "real Delete mirrored pose widget")
     assert entry(first["id"])["pose"] == recipe
 
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"exportFile")
+    file_dialog,_,_,_=trace(r"POSE_LIBRARY_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+    assert file_dialog!=dialog
+    set_text(file_dialog,"fileName","poseasset.mipose")
+    click_control(file_dialog,"fileAccept")
+    pose_file=wait_for(lambda: next(iter(Path(tmp).rglob("poseasset.mipose")),None),"native saved pose file")
+    wait_for(lambda: not visible(file_dialog),"native save chooser closed")
+    file_bytes=pose_file.read_bytes()
+    assert json.loads(file_bytes)=={"format":"mineimator-pose","version":1,"name":"pose1","pose":recipe}
+    assert len(library())==1
+    set_text(dialog,"name","importedpose")
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"importFile")
+    file_dialog,_,_,_=trace(r"POSE_LIBRARY_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+    set_text(file_dialog,"fileName","poseasset.mipose")
+    click_control(file_dialog,"fileAccept")
+    imported=wait_for(lambda: has_name("importedpose"),"native imported pose")
+    wait_for(lambda: not visible(file_dialog),"native import chooser closed")
+    assert imported["id"]!=first["id"] and entry(imported["id"])["pose"]==recipe
+    assert call("capture_pose",save_id=target)["pose"]==original and pose_file.read_bytes()==file_bytes
+    call("history_action",action="undo")
+    wait_for(lambda: len(library())==1,"native import undo")
+    call("history_action",action="redo")
+    wait_for(lambda: has_name("importedpose"),"native import redo")
+    call("history_action",action="undo")
+    wait_for(lambda: len(library())==1,"native imported pose removed")
+    print("native pose library panel file save/load, recipe and undo passed",flush=True)
+
     call("select_timelines", save_ids=[target])
     set_text(dialog, "frame", "10")
     click_control(dialog, "apply")

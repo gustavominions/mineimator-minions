@@ -675,8 +675,23 @@ namespace CppProject
 	
 	IntType tl_modifier_supported(VarType target, IntType modifiertype)
 	{
-		if (target == null_ || !instance_exists(target) || idVar(target, type) == e_tl_type_MODIFIER || idVar(target, type) == e_tl_type_PATH || idVar(target, type) == e_tl_type_PATH_POINT || idVar(target, type) == e_tl_type_FOLDER)
+		if (target == null_ || !instance_exists(target) || idVar(target, type) == e_tl_type_MODIFIER || idVar(target, type) == e_tl_type_PATH || idVar(target, type) == e_tl_type_PATH_POINT)
 			return false;
+		if (idVar(target, type) == e_tl_type_FOLDER)
+			switch (modifiertype)
+			{
+				case e_modifier_PATH:
+				case e_modifier_LOOK_AT:
+				case e_modifier_COPY_POS:
+				case e_modifier_COPY_ROT:
+				case e_modifier_COPY_SCALE:
+				case e_modifier_LIMIT_POS:
+				case e_modifier_LIMIT_ROT:
+				case e_modifier_LIMIT_SCALE:
+					break;
+				default:
+					return false;
+			}
 		switch ((IntType)(modifiertype))
 		{
 			case e_modifier_PATH:

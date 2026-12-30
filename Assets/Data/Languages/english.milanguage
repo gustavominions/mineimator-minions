@@ -6232,6 +6232,14 @@
 		"light": "LIGHT",
 		"light/": {
 			"color": "Color",
+			"temperature": "Set color from temperature",
+			"temperature/": {
+				"2700": "2700 K",
+				"3200": "3200 K",
+				"5600": "5600 K",
+				"6500": "6500 K",
+				"8000": "8000 K"
+			},
 			"strength": "Strength",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
@@ -6541,6 +6549,7 @@
 		"metallic": "Metallic",
 		"roughness": "Roughness",
 		"shader_nodes": "Shader nodes",
+		"camera_lens": "Lens and framing",
 		"normal_strength": "Normal strength",
 		"color": "Color properties",
 		"surface": "Surface properties",

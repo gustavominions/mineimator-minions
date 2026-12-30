@@ -8,8 +8,10 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -899,13 +901,16 @@ namespace CppProject
 	void project_reset(ScopeAny self)
 	{
 		CloseAnimationLayerDialog();
+		ClosePoseLibraryDialog();
 		MaterialGraph::CloseEditor();
+		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);
 		project_reset_backup(self);
 		history_clear(self);
 		global::_app->animation_clip_catalog.reset();
+		global::_app->pose_library.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;

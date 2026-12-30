@@ -193,17 +193,26 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
         bad.write_bytes(data)
         call("import_animation_layer_clip",path=str(bad),error=True)
         assert call("get_app_state")==stable and document()==expected
+    previous_track=track(target)
+    assert [item["id"] for item in previous_track]==[layer]
+    previous_keys=persistent_keys(call("get_timeline",save_id=target))
+    assert previous_keys==persistent_keys(baseline)
     imported=call("import_animation_layer_clip",path=str(clip_file),name="imported walk")
     imported_id=imported["clip_id"]
     assert imported_id not in (clip,unused) and imported["tempo"]==original_content["tempo"]
     assert next(item for item in document()["clips"] if item["id"]==imported_id)==dict(original_content,id=imported_id,name="imported walk")
-    assert track(target)==[layer] and persistent_keys(call("get_timeline",save_id=target))==persistent_keys(baseline)
+    expected_imported=json.loads(json.dumps(expected))
+    expected_imported["clips"].append(dict(original_content,id=imported_id,name="imported walk"))
+    expected_imported["clips"].sort(key=lambda item:item["id"])
+    assert document()==expected_imported, (document(),expected_imported)
+    assert track(target)==previous_track and persistent_keys(call("get_timeline",save_id=target))==previous_keys
     call("history_action",action="undo")
-    assert document()==expected
+    assert document()==expected and persistent_keys(call("get_timeline",save_id=target))==previous_keys
     call("history_action",action="redo")
-    assert any(item["id"]==imported_id for item in document()["clips"]) and track(target)==[layer]
+    assert document()==expected_imported and track(target)==previous_track
+    assert persistent_keys(call("get_timeline",save_id=target))==previous_keys
     call("history_action",action="undo")
-    assert document()==expected
+    assert document()==expected and persistent_keys(call("get_timeline",save_id=target))==previous_keys
 
     call("remove_animation_layer", save_id=target, layer_id=layer)
     call("delete_animation_layer_clip", clip_id=clip)

@@ -89,10 +89,24 @@ def measure(camera, phase, active, resource_count, groups):
     frames = [0, 10, 0, 10]
     call("set_playback", marker=5, playing=False)
     state = call("get_app_state")
+    assert state["assets_ready"] and not state["window_state"] and not state["placing"], state
+    assert state["timeline_marker"] == 5 and not state["timeline_playing"], state
+    def require_state(where):
+        actual = call("get_app_state")
+        if actual != state:
+            diff = {key: {"expected": state.get(key), "actual": actual.get(key)}
+                    for key in sorted(set(state) | set(actual)) if key not in state or key not in actual or state[key] != actual[key]}
+            print("PACK_INDEX_STATE_DIFF", phase, where, json.dumps(diff, sort_keys=True), flush=True)
+            resources = call("list_resources")["resources"]
+            print("PACK_INDEX_STATE_RESOURCES", len(resources),
+                  [{"filename": r["filename"], "ready": r["ready"]} for r in resources if not r["ready"]],
+                  flush=True)
+        assert actual == state, (phase, where, state, actual)
     for renderer in ("quick", "standard", "realistic"):
         for group in range(groups + 1):
             records = []
             for frame in frames:
+                require_state((renderer, group, frame, "before"))
                 start = time.perf_counter()
                 result = call("render_camera_frame", raw=True, renderer=renderer, camera_save_id=camera,
                               frame=frame, width=320, height=180, samples=2, profile=True)
@@ -116,7 +130,7 @@ def measure(camera, phase, active, resource_count, groups):
                 records.append({"frame": frame, "png_sha256": digest, "pack_texture": stats,
                                 "wall_ms": wall, "render_ms": meta["timing_ms"]["render"],
                                 "preview_ms": meta["timing_ms"]["total"]})
-                assert call("get_app_state") == state
+                require_state((renderer, group, frame, "after"))
             assert records[0]["png_sha256"] == records[2]["png_sha256"]
             assert records[1]["png_sha256"] == records[3]["png_sha256"]
             assert records[0]["png_sha256"] != records[1]["png_sha256"], (phase, renderer, records)

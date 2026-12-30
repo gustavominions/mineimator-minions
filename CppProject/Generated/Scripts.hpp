@@ -5406,6 +5406,12 @@ namespace CppProject
 		BoolType first;
 		BoolType folder_shift;
 		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -9506,6 +9512,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);

@@ -1322,7 +1322,8 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Child timeline save_id");
 			p["parent_save_id"] = MakeProp("string", "New parent timeline save_id, or 'root'");
-			tools.append(MakeToolDef("set_timeline_parent", "Reparent a timeline in the scene hierarchy.", p, {"save_id", "parent_save_id"}));
+			p["space"] = MakeProp("string", "local (keep authored channels) or world (preserve transforms under static translation-only root controllers)");
+			tools.append(MakeToolDef("set_timeline_parent", "Reparent a timeline in one native undo action without changing selection. Local links keep authored channels; world links compensate all position keys under static translation-only root controllers.", p, {"save_id", "parent_save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -2838,25 +2839,155 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 
+	static bool HasTransformModifiers(const obj_timeline* tl)
+	{
+		if (List* list = FindList(tl->tree_list))
+			for (const auto& entry : list->vec)
+				if (obj_timeline* child = ObjTypeOpt(obj_timeline, entry.value.ToInt()); child && child->type == e_tl_type_MODIFIER)
+					return true;
+		return false;
+	}
+
+	static bool ReparentCreatesDependency(obj_timeline* tl, IntType owner)
+	{
+		QSet<IntType> seen;
+		QVector<IntType> pending{tl->id};
+		const IntType channels[]{e_value_POS_TARGET, e_value_ROT_TARGET, e_value_SCALE_TARGET,
+			e_value_LOOK_AT_TARGET, e_value_PATH_OBJ, e_value_BEND_IK_TARGET, e_value_IK_TARGET, e_value_IK_TARGET_ANGLE,
+			e_value_COPY_BEND_TARGET};
+		auto collect = [&](const auto& values) {
+			for (const IntType channel : channels)
+			{
+				const VarType value = values.Value(channel);
+				if (value != null_ && ObjTypeOpt(obj_timeline, value.ToInt()))
+					pending.append(value.ToInt());
+			}
+		};
+		for (int i = 0; i < pending.size(); ++i)
+		{
+			const IntType id = pending[i];
+			if (id == owner)
+				return true;
+			if (seen.contains(id))
+				continue;
+			seen.insert(id);
+			obj_timeline* item = ObjTypeOpt(obj_timeline, id);
+			if (!item)
+				continue;
+			if (item->parent != null_ && item->parent != global::_app->id)
+				pending.append(item->parent.ToInt());
+			collect(item->value);
+			collect(item->value_default);
+			if (List* children = FindList(item->tree_list))
+				for (const auto& entry : children->vec)
+				{
+					obj_timeline* modifier = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+					if (!modifier || modifier->type != e_tl_type_MODIFIER)
+						continue;
+					collect(modifier->value);
+					collect(modifier->value_default);
+					if (List* keys = FindList(modifier->keyframe_list))
+						for (const auto& key : keys->vec)
+							if (obj_keyframe* kf = ObjTypeOpt(obj_keyframe, key.value.ToInt()))
+								collect(kf->value);
+				}
+		}
+		return false;
+	}
+
+	static bool ReparentTranslation(VarType parent, double (&offset)[3])
+	{
+		if (parent == global::_app->id)
+			return true;
+		obj_timeline* tl = ObjTypeOpt(obj_timeline, parent.ToInt());
+		if (!tl || tl->type != e_tl_type_FOLDER || tl->parent != global::_app->id ||
+			tl->animation_layer_track || HasTransformModifiers(tl) ||
+			(tl->animated && ds_list_size(tl->keyframe_list) > 1))
+			return false;
+		if (tl->animated && ds_list_size(tl->keyframe_list) == 1)
+		{
+			obj_keyframe* key = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(0).ToInt());
+			if (!key || key->position != 0)
+				return false;
+		}
+		for (IntType axis = 0; axis < 3; ++axis)
+		{
+			if (tl->value.Value(e_value_ROT_X + axis) != 0 ||
+				tl->value.Value(e_value_SCA_X + axis) != 1 ||
+				tl->rot_point_render.Value(axis) != 0)
+				return false;
+			offset[axis] = tl->world_pos.Value(axis).ToReal();
+			if (!std::isfinite(offset[axis]))
+				return false;
+		}
+		return true;
+	}
+
 	QJsonObject McpServer::ToolSetTimelineParent(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Timeline not found.", true);
-		QString psid = args["parent_save_id"].toString();
+		if (!args["parent_save_id"].isString() || (args.contains("space") && !args["space"].isString()))
+			return MakeTextResult("Specify a parent save_id or 'root' and optional space.", true);
+		const QString psid = args["parent_save_id"].toString();
+		const QString space = args["space"].toString("local");
+		if (space != "local" && space != "world")
+			return MakeTextResult("space must be local or world.", true);
 		VarType newParent = (psid == "root" || psid.isEmpty()) ? VarType(global::_app->id) : save_id_find(StringType(psid));
-		if (newParent != global::_app->id && (newParent == null_ || !ObjTypeOpt(obj_timeline, newParent.ToInt())))
-			return MakeTextResult("Parent timeline not found: " + psid, true);
-		if (tl->id == newParent || tl_has_child(ScopeAny(tl->id), newParent))
-			return MakeTextResult("A timeline cannot be parented to itself or its descendants.", true);
-		if (tl->type == e_tl_type_MODIFIER && tl->modifier_parent != null_ && newParent != tl->modifier_parent)
-			return MakeTextResult("Modifiers must remain attached to their target timeline.", true);
-		if (tl->part_of != null_)
-			return MakeTextResult("Model parts cannot be reparented individually.", true);
-		tl_set_parent(ScopeAny(tl->id), newParent);
+		obj_timeline* parent = newParent == global::_app->id || newParent == null_ ? nullptr :
+			ObjTypeOpt(obj_timeline, newParent.ToInt());
+		if (newParent != global::_app->id && (!parent || parent->type == e_tl_type_MODIFIER ||
+			!parent->value_type.IntValue(e_value_type_HIERARCHY)))
+			return MakeTextResult("Parent must be a timeline that supports hierarchy.", true);
+		if (tl->parent == newParent)
+			return MakeJsonResult(SerializeTimelineSummary(tl));
+		if (tl->lock || tl->type == e_tl_type_MODIFIER || tl->type == e_tl_type_CAMERA_EFFECT ||
+			tl->part_of != null_ || global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing || global::history_undo || global::history_redo)
+			return MakeTextResult("Timeline must be unlocked, independently parentable, and the editor must be idle.", true);
+		if (tl->id == newParent || tl_has_child(ScopeAny(tl->id), newParent) ||
+			(parent && ReparentCreatesDependency(parent, tl->id)))
+			return MakeTextResult("Reparenting would create a hierarchy or constraint dependency cycle.", true);
+		const VarType placement = tl_get_parent_action(ScopeAny(tl->id), newParent);
+		if (!args.contains("space") && is_array(placement) &&
+			(placement.Arr().Size() > 1 || placement.Value(0) != newParent))
+			return MakeTextResult("This parent uses automatic Minecraft placement. Use native placement UI or explicitly choose local to retain authored transforms.", true);
+
+		ArrType positions;
+		if (space == "world")
+		{
+			double oldOffset[3]{}, newOffset[3]{};
+			if ((tl->type != e_tl_type_FOLDER && !type_is_shape(tl->type)) ||
+				tl->animation_layer_track || HasTransformModifiers(tl) || !(tl->inherit_position > 0) ||
+				!ReparentTranslation(tl->parent, oldOffset) || !ReparentTranslation(newParent, newOffset))
+				return MakeTextResult("World preservation requires a shape or controller without modifiers or layers and root or static translation-only controller parents.", true);
+			auto shifted = [&](const VarType& values) {
+				double xyz[3];
+				for (IntType axis = 0; axis < 3; ++axis)
+				{
+					xyz[axis] = values.Value(e_value_POS_X + axis).ToReal() + oldOffset[axis] - newOffset[axis];
+					if (!std::isfinite(xyz[axis]) || std::abs(xyz[axis]) > no_limit)
+						return false;
+				}
+				positions.Append(point3D(xyz[0], xyz[1], xyz[2]));
+				return true;
+			};
+			if (!shifted(tl->value) || !shifted(tl->value_default))
+				return MakeTextResult("World-preserving position exceeds the native range.", true);
+			if (List* keys = FindList(tl->keyframe_list))
+				for (const auto& key : keys->vec)
+				{
+					obj_keyframe* kf = ObjTypeOpt(obj_keyframe, key.value.ToInt());
+					if (!kf || !shifted(kf->value))
+						return MakeTextResult("Invalid or out-of-range position key.", true);
+				}
+		}
+
+		QScopedValueRollback<BoolType> separate(global::history_separate, true);
+		if (!action_tl_parent_explicit(ScopeAny(global::_app->id), tl->id, newParent, positions))
+			return MakeTextResult("Failed to link native timeline.", true);
 		global::_app->project_changed = true;
-		tl_update_list(ScopeAny(global::_app->id));
-		tl_update_matrix(ScopeAny(tl->id));
 		return MakeJsonResult(SerializeTimelineSummary(tl));
 	}
 

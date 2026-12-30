@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Mcp/RigPackage.hpp"
 
 namespace CppProject
 {
@@ -327,6 +328,16 @@ namespace CppProject
 			}
 		}
 		
+		if (ext == /*".miobject"*/ STR(1105))
+		{
+			const QString packageError = RigPackage::Validate(fn.ToStr().QStr(), sStr(project_folder).QStr());
+			if (!packageError.isEmpty())
+			{
+				log({ StringType(packageError) });
+				show_message(StringType(packageError));
+				return false;
+			}
+		}
 		IntType hobj = null_;
 		if (!global::history_redo)
 			hobj = history_set(self, ID_asset_load);

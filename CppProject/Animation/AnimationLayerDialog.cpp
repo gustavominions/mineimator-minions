@@ -370,13 +370,6 @@ namespace CppProject
 			{
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
-				{
-					std::fprintf(stderr, "ANIM_LAYER_PANEL_READY idle=%d clips=%d layers=%d target=%s\n",
-						AnimationLayerEditorIdle() ? 1 : 0, clips->count(), layers->count(),
-						targetLabel->text().toUtf8().constData());
-					std::fflush(stderr);
-				}
-				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
 					{
 						QPoint localCenter = widget->rect().center();
@@ -389,9 +382,7 @@ namespace CppProject
 							option.iconSize = mute->iconSize();
 							option.state |= mute->isChecked() ? QStyle::State_On : QStyle::State_Off;
 							const QRect hit = mute->style()->subElementRect(QStyle::SE_CheckBoxClickRect, &option, mute);
-							std::fprintf(stderr, "ANIM_LAYER_MUTE checked=%d old_center_hits=%d hit=%d,%d,%d,%d\n",
-								mute->isChecked() ? 1 : 0, hit.contains(localCenter) ? 1 : 0,
-								hit.x(), hit.y(), hit.width(), hit.height());
+							std::fprintf(stderr, "ANIM_LAYER_MUTE checked=%d\n", mute->isChecked() ? 1 : 0);
 							localCenter = hit.center();
 						}
 						const QPoint center = widget->mapToGlobal(localCenter);

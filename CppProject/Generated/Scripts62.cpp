@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -591,6 +592,14 @@ namespace CppProject
 	{
 		if (!ds_map_valid(map))
 			return IntType(0);
+		const RealType warmth = value_get_real(DsMap(map).Value(StringType("grade_warmth")), 0.0).ToReal();
+		sReal(project_grade_warmth) = std::isfinite(warmth) ? clamp(warmth, -1.0, 1.0) : 0.0;
+		const RealType grade_lift = value_get_real(DsMap(map).Value(StringType("grade_lift")), 0.0).ToReal();
+		sReal(project_grade_lift) = std::isfinite(grade_lift) ? clamp(grade_lift, -1.0, 1.0) : 0.0;
+		const RealType grade_gamma = value_get_real(DsMap(map).Value(StringType("grade_gamma")), 1.0).ToReal();
+		sReal(project_grade_gamma) = std::isfinite(grade_gamma) ? clamp(grade_gamma, 0.1, 4.0) : 1.0;
+		const RealType grade_gain = value_get_real(DsMap(map).Value(StringType("grade_gain")), 1.0).ToReal();
+		sReal(project_grade_gain) = std::isfinite(grade_gain) ? clamp(grade_gain, 0.0, 4.0) : 1.0;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)

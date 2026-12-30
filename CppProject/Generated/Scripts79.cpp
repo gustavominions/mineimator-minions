@@ -803,6 +803,17 @@ namespace CppProject
 	
 	void shader_color_correction_set()
 	{
+		const bool camera = global::render_camera_cc > 0;
+		const RealType warmth = global::renderer_current != e_renderer_QUICK && global::render_pass == e_render_pass_COMBINED ?
+			global::_app->project_grade_warmth : 0.0;
+		render_set_uniform(e_uniform_GRADE_WARMTH, warmth);
+		render_set_uniform_int(e_uniform_GRADE_CAMERA, camera);
+		const bool project = global::renderer_current != e_renderer_QUICK && global::render_pass == e_render_pass_COMBINED;
+		render_set_uniform(e_uniform_GRADE_LIFT, project ? global::_app->project_grade_lift : 0.0);
+		render_set_uniform(e_uniform_GRADE_GAMMA, project ? global::_app->project_grade_gamma : 1.0);
+		render_set_uniform(e_uniform_GRADE_GAIN, project ? global::_app->project_grade_gain : 1.0);
+		if (!camera)
+			return;
 		render_set_uniform(e_uniform_CONTRAST, global::render_camera_effects.Value(e_value_CAM_FX_CONTRAST) + IntType(1));
 		render_set_uniform(e_uniform_BRIGHTNESS, global::render_camera_effects.Value(e_value_CAM_FX_BRIGHTNESS));
 		render_set_uniform(e_uniform_SATURATION, global::render_camera_effects.Value(e_value_CAM_FX_SATURATION));

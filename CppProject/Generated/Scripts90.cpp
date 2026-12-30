@@ -13,6 +13,7 @@
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 #include <cstdio>
+#include <QElapsedTimer>
 #endif
 
 namespace CppProject
@@ -681,8 +682,11 @@ namespace CppProject
 		buttonsx += IntType(24) + IntType(4);
 		tip_set(self, StringType("Animation layers and clips"), buttonsx, buttonsy, IntType(24), IntType(24));
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && App && AppWin)
+		static QElapsedTimer layerQaTrace;
+		if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && App && AppWin &&
+			(!layerQaTrace.isValid() || layerQaTrace.elapsed() >= 200))
 		{
+			layerQaTrace.start();
 			std::fprintf(stderr, "ANIM_LAYER_BUTTON wid=%llu x=%.0f y=%.0f\n",
 				static_cast<unsigned long long>(AppWin->winId()), (buttonsx.ToReal()+12)*App->scale, (buttonsy.ToReal()+12)*App->scale);
 			std::fprintf(stderr, "ANIM_LAYER_ACTION_READY idle=%d window=%d busy=%d inline=%d playing=%d history=%d\n",

@@ -1,8 +1,17 @@
+param(
+  [string]$BuildDir = "build-editor",
+  [string]$Configuration = "Release",
+  [string]$FixtureRoot = "",
+  [int]$Port = 47428
+)
 $ErrorActionPreference = "Stop"
-$root = Join-Path $env:RUNNER_TEMP "animation-layer-panel"
+if ($Port -lt 1024 -or $Port -gt 65535) { throw "invalid fixture port" }
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) { throw "fixture port already in use" }
+$base = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+$root = if ($FixtureRoot) { $FixtureRoot } else { Join-Path $base "animation-layer-panel" }
 if (Test-Path $root) { throw "animation layer fixture directory already exists" }
 New-Item -ItemType Directory -Path "$root\cache", "$root\tmp" -Force | Out-Null
-cmake --install build-editor --config Release --prefix "$root\install"
+cmake --install $BuildDir --config $Configuration --prefix "$root\install"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $app = "$root\install\Mine-imator Minions.exe"
 if (!(Test-Path $app)) { throw "disposable editor missing" }
@@ -14,7 +23,6 @@ $oldTmp = $env:TMP
 $env:TEMP = "$root\tmp"
 $env:TMP = "$root\tmp"
 Remove-Item Env:MINEIMATOR_MCP_TOKEN,Env:MINEIMATOR_WORLD_ATLAS_TEST,Env:MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -ErrorAction SilentlyContinue
-$port = 47428
 $editor = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port") -WorkingDirectory (Split-Path -Parent $app) -RedirectStandardOutput "$root\editor-out.log" -RedirectStandardError "$root\editor.log" -PassThru
 try {
   $ready = $false
@@ -32,7 +40,7 @@ try {
     Start-Sleep -Seconds 1
   }
   if (!$ready) { throw "native animation layer fixture readiness timed out" }
-  $script = (Resolve-Path "tests/mcp_animation_layer_panel_windows_stage.py").Path
+  $script = Join-Path $PSScriptRoot "mcp_animation_layer_panel.py"
   $arguments = @("`"$script`"", "--disposable-editor", "$port", "--editor-pid", "$($editor.Id)", "--trace", "`"$root\editor.log`"", "--screenshot", "`"$root\animation-layer-panel.png`"")
   $test = Start-Process -FilePath (Get-Command python).Source -ArgumentList $arguments -RedirectStandardOutput "$root\fixture-out.log" -RedirectStandardError "$root\fixture-error.log" -PassThru
   try {

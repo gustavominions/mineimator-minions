@@ -1,5 +1,6 @@
 #include "McpServer.hpp"
 #include "KeyframeBatch.hpp"
+#include "RigPackage.hpp"
 
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
@@ -5361,13 +5362,6 @@ namespace CppProject
 			resource->type == e_res_type_DOWNLOADED_SKIN);
 	}
 
-	static bool RigModelImage(const QString& name)
-	{
-		const QString suffix = QFileInfo(name).suffix().toLower();
-		return !name.isEmpty() && name == QFileInfo(name).fileName() &&
-			!name.contains('/') && !name.contains('\\') && !name.contains(':') &&
-			(suffix == "png" || suffix == "jpg" || suffix == "jpeg");
-	}
 
 	static bool RigModelDependencies(obj_resource* resource, QSet<QString>& files)
 	{
@@ -5383,7 +5377,8 @@ namespace CppProject
 			for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
 			{
 				const QString name = key.ToStr().QStr();
-				if (!RigModelImage(name) || DsMap(map).Value(key) == null_ || files.size() >= 64)
+				if (!RigPackage::ImageName(name) || DsMap(map).Value(key) == null_ ||
+					(!files.contains(name) && files.size() >= 64))
 					return false;
 				files.insert(name);
 			}
@@ -5391,37 +5386,6 @@ namespace CppProject
 		return !files.isEmpty();
 	}
 
-	static bool RigModelDeclaredImages(const QJsonValue& value, QSet<QString>& files, int depth = 0)
-	{
-		if (depth > 64)
-			return false;
-		if (value.isObject())
-		{
-			const QJsonObject object = value.toObject();
-			for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-			{
-				if (it.key() == "texture" || it.key() == "texture_material" || it.key() == "texture_normal")
-				{
-					if (!it.value().isString())
-						return false;
-					const QString name = it.value().toString();
-					if (!name.isEmpty())
-					{
-						if (!RigModelImage(name) || files.size() >= 64)
-							return false;
-						files.insert(name);
-					}
-				}
-				else if (!RigModelDeclaredImages(it.value(), files, depth + 1))
-					return false;
-			}
-		}
-		else if (value.isArray())
-			for (const QJsonValue& item : value.toArray())
-				if (!RigModelDeclaredImages(item, files, depth + 1))
-					return false;
-		return true;
-	}
 
 	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids, bool includeResources,
 		QSet<IntType>& resources)
@@ -5579,9 +5543,7 @@ namespace CppProject
 					else if (!RigImageResource(ObjTypeOpt(obj_resource, self->id)))
 						return MakeTextResult("Rig requires an unsupported external resource.", true);
 					const QString name = self->filename.ToStr().QStr();
-					if (key.isEmpty() || packageResources.contains(key) || name.isEmpty() ||
-						name != QFileInfo(name).fileName() || name.contains('/') || name.contains('\\') ||
-						name.contains(':') || name == "." || name == "..")
+					if (key.isEmpty() || packageResources.contains(key) || !RigPackage::FlatName(name))
 						return MakeTextResult("Rig contains an invalid resource filename.", true);
 					packageResources.insert(key, name);
 				}
@@ -5616,8 +5578,10 @@ namespace CppProject
 			const QString folded = name.toCaseFolded();
 			if (filenames.contains(folded))
 			{
-				if (filenames.value(folded) != name || contents)
+				if (filenames.value(folded) != name)
 					return "Rig resource filenames conflict: " + name;
+				if (contents && !RigPackage::Read(stage.filePath(name), 16 * 1024 * 1024, *contents))
+					return "Could not read staged rig model: " + name;
 				return QString();
 			}
 			if (filenames.size() > 128)
@@ -5661,7 +5625,7 @@ namespace CppProject
 			{
 				const QJsonDocument source = QJsonDocument::fromJson(contents);
 				QSet<QString> declared;
-				if (!source.isObject() || !RigModelDeclaredImages(source.object(), declared) || declared != modelDependencies.take(id))
+				if (!source.isObject() || !RigPackage::ModelImages(source.object(), declared) || declared != modelDependencies.take(id))
 					return MakeTextResult("Model texture declarations do not match loaded dependencies.", true);
 				for (const QString& dependency : declared)
 				{
@@ -5677,6 +5641,9 @@ namespace CppProject
 			return MakeTextResult("Rig resource metadata is incomplete.", true);
 		if (includeResources)
 		{
+			const QString error = RigPackage::Write(staged);
+			if (!error.isEmpty())
+				return MakeTextResult(error, true);
 			if (QFileInfo::exists(package.absoluteFilePath()) || !stageParent.rename(stage.path(), package.absoluteFilePath()))
 				return MakeTextResult("Could not publish rig package without overwriting an existing directory.", true);
 			stage.setAutoRemove(false);
@@ -5692,6 +5659,9 @@ namespace CppProject
 		QString path = args["path"].toString().trimmed();
 		if (path.isEmpty() || !QFileInfo::exists(path))
 			return MakeTextResult("Asset file does not exist: " + path, true);
+		const QString packageError = RigPackage::Validate(path, global::_app->project_folder.QStr());
+		if (!packageError.isEmpty())
+			return MakeTextResult(packageError, true);
 
 		QSet<IntType> previous = TimelineIds();
 

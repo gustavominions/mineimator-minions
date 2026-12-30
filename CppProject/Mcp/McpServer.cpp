@@ -1842,6 +1842,14 @@ namespace CppProject
 			tools.append(MakeToolDef("get_camera_framing", "Project evaluated world pivots into the camera's unshaken perspective at the current paused marker. Returns top-left normalized coordinates, optical depth, clip/frame status and 90/80 percent safe areas. Optional export aspect; no render, occlusion or post-effect prediction.", p, {"camera_save_id", "target_save_ids"}));
 		}
 		{
+			tools.append(MakeToolDef("get_video_templates", "List native resolution templates shared by project and camera menus, with MCP export dimension support.", QJsonObject{}));
+			QJsonObject p;
+			p["preset"] = MakeProp("string", "Native template id from get_video_templates; use_project is camera-only");
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id; omit for project resolution");
+			p["frame"] = MakeProp("integer", "Required existing camera keyframe when camera_save_id is provided");
+			tools.append(MakeToolDef("set_video_template", "Apply a native project or camera resolution template in one undo action. Camera use_project preserves stored custom dimensions; selection and other key values are unchanged.", p, {"preset"}));
+		}
+		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
@@ -2270,6 +2278,8 @@ namespace CppProject
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
+		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
+		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
 		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
@@ -3821,6 +3831,124 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()},
 			{"frame", lens.frame}, {"width", lens.width}, {"height", lens.height}, {"vertical_fov", lens.verticalFov},
 			{"near_clip", nearDepth}, {"far_clip", farDepth}, {"projection", "unshaken_perspective"}, {"targets", targets}});
+	}
+
+	QJsonObject McpServer::ToolGetVideoTemplates(const QJsonObject& args)
+	{
+		if (!args.isEmpty())
+			return MakeTextResult("Video template listing takes no arguments.", true);
+		QJsonArray presets;
+		if (const auto* list = FindList(global::videotemplate_list))
+			for (const auto& entry : list->vec)
+				if (const auto* preset = ObjTypeOpt(obj_videotemplate, entry.value.ToInt()))
+				{
+					const double w = preset->width.ToReal(), h = preset->height.ToReal();
+					if (w <= 0 || h <= 0)
+						continue;
+					presets.append(QJsonObject{{"id", preset->name.ToStr().QStr()}, {"width", w}, {"height", h},
+						{"aspect", w / h}, {"mcp_export_dimensions_supported", w >= RenderMinSide &&
+						w <= RenderMaxWidth && h >= RenderMinSide && h <= RenderMaxHeight}});
+				}
+		return MakeJsonResult(QJsonObject{{"presets", presets}});
+	}
+
+	QJsonObject McpServer::ToolSetVideoTemplate(const QJsonObject& args)
+	{
+		const bool cameraEdit = args.contains("camera_save_id");
+		if (args.size() != (cameraEdit ? 3 : 1) || !args["preset"].isString() ||
+			(cameraEdit && (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))))
+			return MakeTextResult("Specify a native template and optionally a camera save_id and existing integer frame.", true);
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Finish the active editor operation first.", true);
+		const QString name = args["preset"].toString();
+		const bool useProject = name == "use_project";
+		obj_videotemplate* preset = nullptr;
+		if (!useProject)
+			if (const auto* list = FindList(global::videotemplate_list))
+				for (const auto& entry : list->vec)
+					if (auto* candidate = ObjTypeOpt(obj_videotemplate, entry.value.ToInt());
+						candidate && candidate->name.ToStr().QStr() == name)
+					{
+						preset = candidate;
+						break;
+					}
+		if ((!preset && !useProject) || (useProject && !cameraEdit))
+			return MakeTextResult("Unknown video template.", true);
+		const double w = useProject ? global::_app->project_video_width.ToReal() : preset->width.ToReal();
+		const double h = useProject ? global::_app->project_video_height.ToReal() : preset->height.ToReal();
+		if (!(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h) ||
+			(!useProject && (w > surface_get_max_size() || h > surface_get_max_size())))
+			return MakeTextResult("Video template exceeds native surface limits.", true);
+		ScopeAny app(global::_app->id);
+		bool changed = false;
+		QJsonObject result{{"preset", name}, {"width", w}, {"height", h}, {"use_project", useProject}};
+		if (!cameraEdit)
+		{
+			changed = global::_app->project_video_width.ToReal() != w || global::_app->project_video_height.ToReal() != h;
+			if (changed)
+				action_project_video_template(app, preset->id);
+		}
+		else
+		{
+			auto* camera = FindCameraByArg(args);
+			const double frame = args["frame"].toDouble();
+			auto* key = camera ? FindKeyframe(camera, frame) : nullptr;
+			if (!camera || !camera->animated || camera->lock || !key)
+				return MakeTextResult("Choose an existing unlocked animated camera keyframe.", true);
+			const IntType index = ds_list_find_index(camera->keyframe_list, key->id);
+			if (index < 0)
+				return MakeTextResult("Camera keyframe not in native list.", true);
+			const IntType channels[]{e_value_CAM_SIZE_USE_PROJECT, e_value_CAM_WIDTH, e_value_CAM_HEIGHT};
+			const VarType values[]{BoolType(useProject), RealType(w), RealType(h)};
+			ArrType vids, previous, next;
+			for (int n = 0; n < (useProject ? 1 : 3); ++n)
+			{
+				if (tl_value_clamp_constraint(ScopeAny(camera->id), channels[n],
+					tl_value_clamp(channels[n], values[n])) != values[n])
+					return MakeTextResult("Template is outside native camera limits.", true);
+				if (key->value.Value(channels[n]) != values[n])
+				{
+					vids.Append(channels[n]);
+					previous.Append(key->value.Value(channels[n]));
+					next.Append(values[n]);
+				}
+			}
+			changed = vids.Size() > 0;
+			if (changed)
+			{
+				QScopedValueRollback<BoolType> separate(global::history_separate, true);
+				const IntType historyId = history_set(app, ID_tl_value_set);
+				auto* history = static_cast<obj_history*>(Obj(historyId));
+				history->par_script = ID_tl_value_set;
+				history->tl_set_amount = 0;
+				history->kf_add_amount = 0;
+				history->kf_set_amount = 1;
+				history->value = vids;
+				history->par_set_amount = vids.Size();
+				history->par_set_n = vids.Size();
+				history->kf_set_tl_save_id.Append(save_id_get(camera->id));
+				history->kf_set_index.Append(index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+				global::history_data = historyId;
+				{
+					QScopedValueRollback<BoolType> redo(global::history_redo, true);
+					tl_value_set(app);
+				}
+			}
+			result["camera_save_id"] = camera->save_id.ToStr().QStr();
+			result["frame"] = frame;
+		}
+		if (changed)
+		{
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		result["changed"] = changed;
+		return MakeJsonResult(result);
 	}
 
 	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)

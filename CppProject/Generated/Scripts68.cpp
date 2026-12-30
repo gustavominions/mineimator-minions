@@ -10,6 +10,7 @@
 #include "Render/RenderPassProfile.hpp"
 #include "Asset/Surface.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "AppHandler.hpp"
 
 namespace CppProject
 {

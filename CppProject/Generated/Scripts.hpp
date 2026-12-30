@@ -9,7 +9,10 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDocument.hpp"
 #include <memory>
+
+class QJsonObject;
 
 namespace CppProject
 {
@@ -821,6 +824,7 @@ namespace CppProject
 		e_value_COPY_BEND_OFFSET_X,
 		e_value_COPY_BEND_OFFSET_Y,
 		e_value_COPY_BEND_OFFSET_Z,
+		e_value_CHANNEL_CURVES,
 		e_value_amount
 	};
 	
@@ -1854,6 +1858,8 @@ namespace CppProject
 		e_uniform_GRADE_LIFT_COLOR,
 		e_uniform_GRADE_GAMMA_COLOR,
 		e_uniform_GRADE_GAIN_COLOR,
+		e_uniform_GRADE_CONTRAST,
+		e_uniform_GRADE_PIVOT,
 		e_uniform_amount
 	};
 	
@@ -2976,6 +2982,7 @@ namespace CppProject
 	struct app: Object
 	{
 		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
+		std::shared_ptr<const PoseCatalog> pose_library;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -3733,6 +3740,8 @@ namespace CppProject
 		IntType project_grade_lift_color = c_white;
 		IntType project_grade_gamma_color = c_white;
 		IntType project_grade_gain_color = c_white;
+		RealType project_grade_contrast = 1.0;
+		RealType project_grade_pivot = 0.5;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -5156,6 +5165,7 @@ namespace CppProject
 	struct obj_history: Object
 	{
 		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
+		std::shared_ptr<const PoseLibraryHistory> pose_library_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -5395,6 +5405,13 @@ namespace CppProject
 		IntType new_index;
 		BoolType first;
 		BoolType folder_shift;
+		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -5610,6 +5627,14 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		VarType area_disk{false};
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
@@ -7528,6 +7553,8 @@ namespace CppProject
 		IntType tbx_grade_lift;
 		IntType tbx_grade_gamma;
 		IntType tbx_grade_gain;
+		IntType tbx_grade_contrast;
+		IntType tbx_grade_pivot;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -7887,6 +7914,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
@@ -8192,6 +8220,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -8886,6 +8920,14 @@ namespace CppProject
 	void action_project_grade_lift_color(ScopeAny self, VarType color);
 	void action_project_grade_gamma_color(ScopeAny self, VarType color);
 	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
+	QJsonObject project_grade_preset();
+	ArrType project_grade_default();
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values);
+	BoolType action_project_grade_apply(ScopeAny self, VarType values);
+	void action_project_grade_copy(ScopeAny self);
+	void action_project_grade_paste(ScopeAny self);
 	BoolType project_grade_color_active(IntType color);
 	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
@@ -9079,7 +9121,7 @@ namespace CppProject
 	void action_tl_extend_children_tree(VarType tl, BoolType nval, VarType hobj);
 	void action_tl_fog(ScopeAny self, VarType enabled);
 	void action_tl_fog_tree(VarType tl, VarType nval, VarType hobj);
-	void action_tl_folder(ScopeAny self);
+	void action_tl_folder(ScopeAny self, VarType explicitParent = null_, VarType explicitName = null_);
 	void action_tl_frame_alpha(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_attractor(ScopeAny self, VarType attractor);
 	void action_tl_frame_bend_angle(ScopeAny self, RealType value, BoolType add);
@@ -9327,6 +9369,7 @@ namespace CppProject
 	void action_tl_frame_item_slot(ScopeAny self, VarType slot, BoolType add = false);
 	void action_tl_frame_light_area_size(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_color(ScopeAny self, VarType color);
+	BoolType light_temperature_rgb(RealType kelvin, IntType& color);
 	void action_tl_frame_light_fade_size(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_light_range(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_size(ScopeAny self, VarType value, VarType add);
@@ -9470,9 +9513,9 @@ namespace CppProject
 	void action_tl_lock_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_marker_color(ScopeAny self, VarType color);
 	void action_tl_marker_delete(ScopeAny self);
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color);
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate = false);
 	void action_tl_marker_editor(ScopeAny self, IntType marker);
-	void action_tl_marker_new(ScopeAny self);
+	IntType action_tl_marker_new(ScopeAny self, VarType pos = null_, VarType name = null_, VarType color = null_, BoolType showeditor = true);
 	void action_tl_marker_pos(ScopeAny self);
 	void action_tl_mode_visible(ScopeAny self, VarType enabled, VarType tl = null_, VarType hobj = null_);
 	BoolType action_tl_modifier_add(ScopeAny self, IntType modifiertype = e_modifier_PATH);
@@ -9484,6 +9527,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);
@@ -9500,6 +9544,10 @@ namespace CppProject
 	void action_tl_path_smooth(ScopeAny self, VarType enabled);
 	void action_tl_path_smooth_tree(VarType tl, VarType nval, VarType hobj);
 	BoolType action_tl_place(ScopeAny self, BoolType restore = false);
+	inline constexpr int AreaDiskProjectFormat = 42;
+	bool HasDiskAreaLights();
+	bool area_disk_apply(obj_timeline* tl, BoolType enable);
+	void action_tl_area_disk(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add);
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add);
@@ -9572,6 +9620,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	RealType StartNativeMovieExport(ScopeAny self, StringType fn);
 	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
@@ -10791,6 +10840,7 @@ namespace CppProject
 	void res_load_skulls(ScopeAny self);
 	void res_load_start(ScopeAny self);
 	void res_remove_lists(ScopeAny self);
+	bool PackImportSameFile(const QString& source, const QString& target);
 	RealType res_save(ScopeAny self);
 	void res_save_block_cache(Scope<obj_resource>, StringType);
 	void res_save_pack_cache(Scope<obj_resource>, StringType);
@@ -11214,6 +11264,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);
@@ -14855,6 +14907,12 @@ namespace CppProject
 	#define ID_action_project_grade_lift_color IntType(3300)
 	#define ID_action_project_grade_gamma_color IntType(3301)
 	#define ID_action_project_grade_gain_color IntType(3302)
+	#define ID_action_project_grade_contrast IntType(3303)
+	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_tl_area_disk IntType(3308)
+	#define ID_action_project_grade_apply IntType(3305)
+	#define ID_action_project_grade_copy IntType(3306)
+	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18546,5 +18604,10 @@ namespace CppProject
 	#define M_project_grade_lift_color IntType(3693)
 	#define M_project_grade_gamma_color IntType(3694)
 	#define M_project_grade_gain_color IntType(3695)
+	#define M_project_grade_contrast IntType(3696)
+	#define M_project_grade_pivot IntType(3697)
+	#define M_area_disk IntType(3700)
+	#define M_tbx_grade_contrast IntType(3698)
+	#define M_tbx_grade_pivot IntType(3699)
 	
 }

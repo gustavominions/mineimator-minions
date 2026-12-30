@@ -101,6 +101,7 @@ namespace CppProject
 					if (frame < start || frame > end)
 						continue;
 					if (!ValidKeyframeFrame(frame) || clip.keys.size() >= 256 ||
+						key->value.Value(e_value_CHANNEL_CURVES) != STR(0) ||
 						key->value.Value(e_value_TRANSITION).ToStr().QStr() != "linear")
 						return LayerError("Only up to 256 linear keyframes are supported.");
 					AnimationClipKey stored;

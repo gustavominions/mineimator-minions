@@ -19,6 +19,12 @@ namespace CppProject::Render
 		std::int64_t visiblePixels = 0;
 	};
 
+	struct RgbRange
+	{
+		std::array<double,3> minimum{1,1,1};
+		std::array<double,3> maximum{};
+	};
+
 	struct VectorscopeSummary
 	{
 		std::int64_t visiblePixels = 0;
@@ -36,15 +42,18 @@ namespace CppProject::Render
 		VectorscopeSummary vectorscope;
 		int densitySide = 0;
 		std::vector<std::int64_t> density;
+		std::vector<RgbRange> rgbRange;
 	};
 
-	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0)
+	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false)
 	{
 		RenderScopes scopes;
 		if (!rgba || width <= 0 || height <= 0)
 			return scopes;
 		const int cols = std::clamp(waveformColumns, 1, std::min(width, 256));
 		scopes.waveform.resize(static_cast<std::size_t>(cols));
+		if (rgbParade)
+			scopes.rgbRange.resize(std::size_t(cols));
 		if (densitySide > 0)
 		{
 			scopes.densitySide = std::clamp(densitySide, 3, 257);
@@ -84,6 +93,16 @@ namespace CppProject::Render
 				wc.meanG += g;
 				wc.meanB += b;
 				++wc.visiblePixels;
+				if (rgbParade)
+				{
+					auto& range = scopes.rgbRange[std::size_t(col)];
+					const double channels[]{r,g,b};
+					for (int c = 0; c < 3; ++c)
+					{
+						range.minimum[c] = std::min(range.minimum[c], channels[c]);
+						range.maximum[c] = std::max(range.maximum[c], channels[c]);
+					}
+				}
 
 				if (scopes.densitySide)
 				{

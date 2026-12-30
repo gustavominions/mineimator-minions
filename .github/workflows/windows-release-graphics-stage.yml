@@ -5,7 +5,6 @@ on:
   push:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'tests/camera_lens_ui.cpp'
       - 'CppProject/Function/World.cpp'
       - 'tests/world_lifecycle_fixture.py'
       - 'CppProject/Generated/Scripts64.cpp'
@@ -270,6 +269,8 @@ jobs:
             if ($log -notmatch 'native viewport scope snapshot exact source waveform and read-only dialog passed') { throw "missing native viewport scope evidence" }
             if ($log -notmatch 'native viewport vectorscope exact chroma density and alpha coverage passed') { throw "missing native vectorscope density evidence" }
             if ($log -notmatch 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed') { throw "missing native cut sheet panel evidence" }
+            if ($log -notmatch 'native viewport RGB parade exact channel ranges and means passed') { throw "missing native RGB parade evidence" }
+            if ($log -notmatch 'native camera cut sheet navigation moves paused marker without changing authored keys or selection') { throw "missing native shot navigation evidence" }
             if ($log -notmatch 'native camera selected lens keys panel and grouped history passed') { throw "missing native grouped lens panel evidence" }
           }
           finally {

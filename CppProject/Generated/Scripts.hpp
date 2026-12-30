@@ -6065,6 +6065,7 @@ namespace CppProject
 	
 	struct obj_list_item: Object
 	{
+		bool animation_layers_action = false;
 		IntType actions_left;
 		IntType actions_right;
 		VarType name;

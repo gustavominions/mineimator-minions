@@ -1,0 +1,749 @@
+#include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialGraphScene.hpp"
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+
+#include <QCloseEvent>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDialog>
+#include <QFormLayout>
+#include <QGraphicsEllipseItem>
+#include <QGraphicsPathItem>
+#include <QGraphicsRectItem>
+#include <QGraphicsScene>
+#include <QGraphicsSceneMouseEvent>
+#include <QGraphicsSimpleTextItem>
+#include <QGraphicsView>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QKeySequence>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+#include <QPointer>
+#include <QPushButton>
+#include <QShortcut>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+
+namespace CppProject::MaterialGraph
+{
+	namespace
+	{
+		const QColor Background(29, 31, 36);
+		const QColor Card(48, 52, 61);
+		const QColor TextColor(230, 233, 240);
+		const QColor ScalarColor(120, 192, 221);
+		const QColor RgbColor(227, 174, 83);
+		const QColor UnknownColor(154, 161, 177);
+		constexpr qreal Width = 180;
+		constexpr qreal PinSize = 12;
+
+		class Canvas : public QGraphicsView
+		{
+		public:
+			using QGraphicsView::QGraphicsView;
+		protected:
+			void wheelEvent(QWheelEvent* event) override
+			{
+				const qreal factor = event->angleDelta().y() > 0 ? 1.12 : 1.0 / 1.12;
+				const qreal next = transform().m11() * factor;
+				if (next >= .25 && next <= 3.0)
+					scale(factor, factor);
+				event->accept();
+			}
+		};
+
+		class NodeCard : public QGraphicsRectItem
+		{
+		public:
+			NodeCard(NodeId id, const QRectF& rect) : QGraphicsRectItem(rect)
+			{
+				setData(0, quint32(id));
+				setData(1, "node");
+				setBrush(Card);
+				setPen(QPen(QColor(83, 91, 108), 1.2));
+				setFlags(ItemIsMovable | ItemIsSelectable | ItemSendsGeometryChanges);
+			}
+			std::function<void()> moved;
+		protected:
+			QVariant itemChange(GraphicsItemChange change, const QVariant& value) override
+			{
+				if (change == ItemPositionHasChanged && moved)
+					moved();
+				return QGraphicsRectItem::itemChange(change, value);
+			}
+		};
+
+		class Pin : public QGraphicsEllipseItem
+		{
+		public:
+			Pin(NodeCard* parent, NodeId id, int index, bool output, QPointF pos, QColor color)
+				: QGraphicsEllipseItem(-PinSize / 2, -PinSize / 2, PinSize, PinSize, parent)
+			{
+				setData(0, quint32(id));
+				setData(1, output ? "output" : "input");
+				setData(2, index);
+				setPos(pos);
+				setBrush(color);
+				setPen(QPen(Background, 1.2));
+				setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+				setCursor(Qt::PointingHandCursor);
+				setZValue(2);
+			}
+			std::function<void(Qt::MouseButton)> clicked;
+		protected:
+			void mousePressEvent(QGraphicsSceneMouseEvent* event) override
+			{
+				if (clicked)
+					clicked(event->button());
+				event->accept();
+			}
+		};
+
+		class Editor : public QDialog
+		{
+		public:
+			Editor(obj_timeline* timeline, QWidget* parent)
+				: QDialog(parent), targetId(timeline->id), targetSaveId(timeline->save_id.ToStr().QStr())
+			{
+				setWindowTitle("Shader nodes: " + timeline->display_name.ToStr().QStr());
+				setAttribute(Qt::WA_DeleteOnClose);
+				setModal(false);
+				resize(920, 620);
+
+				auto* layout = new QVBoxLayout(this);
+				auto* tools = new QHBoxLayout;
+				opBox = new QComboBox;
+				opBox->setObjectName("shaderNodeType");
+				for (std::size_t i = 0; i < OpNames.size(); ++i)
+					opBox->addItem(QString::fromLatin1(OpNames[i]), int(i));
+				tools->addWidget(opBox);
+				auto button = [](const QString& label, const QString& name) {
+					auto* item = new QPushButton(label);
+					item->setObjectName(name);
+					return item;
+				};
+				auto* add = button("Add node", "shaderAddNode");
+				auto* remove = button("Delete selected", "shaderDeleteNode");
+				auto* clear = button("Clear graph", "shaderClearGraph");
+				auto* reload = button("Discard / reload", "shaderReloadGraph");
+				auto* discard = button("Discard / close", "shaderDiscardGraph");
+				auto* apply = button("Apply", "shaderApplyGraph");
+				tools->addWidget(add);
+				tools->addWidget(remove);
+				tools->addStretch();
+				tools->addWidget(clear);
+				tools->addWidget(reload);
+				tools->addWidget(discard);
+				tools->addWidget(apply);
+				layout->addLayout(tools);
+
+				scene = new QGraphicsScene(this);
+				scene->setBackgroundBrush(Background);
+				view = new Canvas(scene);
+				view->setObjectName("shaderCanvas");
+				view->setRenderHint(QPainter::Antialiasing);
+				view->setDragMode(QGraphicsView::ScrollHandDrag);
+				view->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+				auto* content = new QHBoxLayout;
+				content->addWidget(view, 1);
+				auto* inspector = new QWidget;
+				inspector->setMinimumWidth(180);
+				auto* form = new QFormLayout(inspector);
+				selectedLabel = new QLabel("No node selected");
+				form->addRow(selectedLabel);
+				for (int i = 0; i < 3; ++i)
+				{
+					fields[i] = new QLineEdit;
+					fields[i]->setObjectName(QString("shaderValue%1").arg(i));
+					fieldLabels[i] = new QLabel;
+					form->addRow(fieldLabels[i], fields[i]);
+					connect(fields[i], &QLineEdit::textEdited, this, [this, i] { EditConstant(i, false); });
+					connect(fields[i], &QLineEdit::editingFinished, this, [this, i] { EditConstant(i, true); });
+				}
+				colorButton = button("Choose color", "shaderChooseColor");
+				form->addRow(colorButton);
+				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
+				help->setWordWrap(true);
+				form->addRow(help);
+				content->addWidget(inspector);
+				layout->addLayout(content, 1);
+				status = new QLabel;
+				status->setObjectName("shaderGraphStatus");
+				status->setWordWrap(true);
+				layout->addWidget(status);
+
+				connect(add, &QPushButton::clicked, this, [this] { AddNode(); });
+				connect(remove, &QPushButton::clicked, this, [this] { RemoveSelected(); });
+				connect(clear, &QPushButton::clicked, this, [this] {
+					draft = Graph{};
+					pending = 0;
+					clearRequested = true;
+					dirty = true;
+					Rebuild();
+					Status("Apply to remove the material graph.");
+				});
+				connect(reload, &QPushButton::clicked, this, [this] { Reload(); });
+				connect(discard, &QPushButton::clicked, this, [this] { ForceClose(); });
+				connect(apply, &QPushButton::clicked, this, [this] { ApplyDraft(); });
+				connect(colorButton, &QPushButton::clicked, this, [this] { ChooseColor(); });
+				connect(scene, &QGraphicsScene::selectionChanged, this, [this] {
+					if (!rebuilding)
+						Inspector();
+				});
+				auto* shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), view);
+				shortcut->setContext(Qt::WidgetShortcut);
+				connect(shortcut, &QShortcut::activated, this, [this] { RemoveSelected(); });
+				Reload();
+			}
+
+			~Editor() override
+			{
+				rebuilding = true;
+				disconnect(scene, nullptr, this, nullptr);
+				scene->clear();
+			}
+
+			IntType TargetId() const { return targetId; }
+			void ForceClose() { forced = true; close(); }
+
+		protected:
+			void closeEvent(QCloseEvent* event) override
+			{
+				if (forced || !dirty)
+					event->accept();
+				else
+				{
+					Status("Apply or choose Discard / close before closing.");
+					event->ignore();
+				}
+			}
+
+		private:
+			struct Ports
+			{
+				std::array<Pin*, 4> inputs{};
+				Pin* output = nullptr;
+			};
+
+			obj_timeline* Target() const
+			{
+				auto* timeline = ObjTypeOpt(obj_timeline, targetId);
+				return timeline && timeline->save_id.ToStr().QStr() == targetSaveId && Supports(timeline) ? timeline : nullptr;
+			}
+			QString CurrentText(const obj_timeline* timeline) const
+			{
+				return timeline->materialGraph ? timeline->materialGraph->serialized : QString();
+			}
+			Node* Find(NodeId id)
+			{
+				auto it = std::find_if(draft.nodes.begin(), draft.nodes.end(), [id](const Node& node) { return node.id == id; });
+				return it == draft.nodes.end() ? nullptr : &*it;
+			}
+			Node* Selected()
+			{
+				for (auto* item : scene->selectedItems())
+					if (item->data(1).toString() == "node")
+						if (auto* node = Find(item->data(0).toUInt()))
+							return node;
+				return nullptr;
+			}
+			void Status(const QString& text)
+			{
+				status->setText(text);
+			}
+			void Validation()
+			{
+				auto result = Compile(draft);
+				if (!result)
+					Status(QString("Draft: node %1: %2").arg(result.errorNode).arg(ErrorName(result.error)));
+				else
+					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
+			}
+			void Reload()
+			{
+				auto* timeline = Target();
+				if (!timeline)
+				{
+					Status("The target shape no longer exists.");
+					return;
+				}
+				base = CurrentText(timeline);
+				draft = timeline->materialGraph && timeline->materialGraph->compiled ?
+					timeline->materialGraph->compiled->graph : Graph{};
+				positions.clear();
+				pending = 0;
+				dirty = false;
+				clearRequested = false;
+				Rebuild();
+				if (timeline->materialGraph && !timeline->materialGraph->compiled)
+					Status("Saved graph unavailable: " + timeline->materialGraph->error + ". It will be preserved until you apply a replacement.");
+				else
+					Validation();
+			}
+			std::optional<Type> OutputType(NodeId id, unsigned depth = 0)
+			{
+				if (depth >= MaxNodes)
+					return {};
+				const Node* node = Find(id);
+				if (!node)
+					return {};
+				if (node->op == Op::Scalar)
+					return Type::Scalar;
+				if (node->op == Op::Color || node->op == Op::ScaleColor)
+					return Type::Color;
+				return OutputType(node->inputs[0], depth + 1);
+			}
+			std::optional<Type> Expected(NodeId target, int index)
+			{
+				if (!target)
+					return index == int(Socket::Tint) ? Type::Color : Type::Scalar;
+				const Node* node = Find(target);
+				if (!node)
+					return {};
+				if (node->op == Op::ScaleColor)
+					return index == 0 ? Type::Color : Type::Scalar;
+				if (node->op == Op::Mix && index == 2)
+					return Type::Scalar;
+				if (node->op == Op::Clamp01)
+					return {};
+				return OutputType(node->inputs[index == 0 ? 1 : 0]);
+			}
+			QColor PinColor(std::optional<Type> type)
+			{
+				return !type ? UnknownColor : *type == Type::Color ? RgbColor : ScalarColor;
+			}
+			bool Depends(NodeId source, NodeId target, QSet<NodeId>& visited)
+			{
+				if (source == target)
+					return true;
+				if (!source || visited.contains(source))
+					return false;
+				visited.insert(source);
+				const Node* node = Find(source);
+				if (!node)
+					return false;
+				for (int i = 0; i < Arity(node->op); ++i)
+					if (Depends(node->inputs[i], target, visited))
+						return true;
+				return false;
+			}
+			void ConnectInput(NodeId target, int index, Qt::MouseButton button)
+			{
+				NodeId* destination = nullptr;
+				if (!target)
+					destination = &draft.outputs[std::size_t(index)];
+				else if (auto* node = Find(target))
+					destination = &node->inputs[std::size_t(index)];
+				if (!destination)
+					return;
+				if (button == Qt::RightButton)
+				{
+					if (*destination)
+					{
+						*destination = 0;
+						dirty = true;
+						clearRequested = false;
+						RefreshWires();
+						Validation();
+					}
+					return;
+				}
+				if (!pending)
+				{
+					Status("Choose an output pin first.");
+					return;
+				}
+				QSet<NodeId> visited;
+				if (target && Depends(pending, target, visited))
+				{
+					Status("This connection would create a cycle.");
+					return;
+				}
+				const auto actual = OutputType(pending);
+				const auto expected = Expected(target, index);
+				if (actual && expected && *actual != *expected)
+				{
+					Status("Socket types do not match.");
+					return;
+				}
+				if (*destination != pending)
+				{
+					*destination = pending;
+					dirty = true;
+					clearRequested = false;
+				}
+				pending = 0;
+				RefreshWires();
+				Validation();
+			}
+			QGraphicsSimpleTextItem* Label(NodeCard* card, const QString& text, qreal x, qreal y)
+			{
+				auto* label = new QGraphicsSimpleTextItem(text, card);
+				label->setPos(x, y);
+				label->setBrush(TextColor);
+				label->setAcceptedMouseButtons(Qt::NoButton);
+				return label;
+			}
+			QString ConstantText(const Node& node) const
+			{
+				if (node.op == Op::Scalar)
+					return QString::number(node.constant[0], 'g', 6);
+				return QString("%1, %2, %3").arg(node.constant[0], 0, 'g', 4).arg(node.constant[1], 0, 'g', 4).arg(node.constant[2], 0, 'g', 4);
+			}
+			void RefreshConstant(const Node& node)
+			{
+				if (auto* label = constantLabels.value(node.id, nullptr))
+					label->setText(ConstantText(node));
+			}
+			void Rebuild()
+			{
+				rebuilding = true;
+				for (auto it = cards.begin(); it != cards.end(); ++it)
+					positions[it.key()] = it.value()->pos();
+				scene->clear();
+				cards.clear();
+				ports.clear();
+				constantLabels.clear();
+				wires.clear();
+
+				int i = 0;
+				for (const Node& node : draft.nodes)
+				{
+					const int arity = Arity(node.op);
+					auto* card = new NodeCard(node.id, QRectF(0, 0, Width, 68 + qMax(0, arity - 1) * 24));
+					scene->addItem(card);
+					cards[node.id] = card;
+					card->setPos(positions.value(node.id, QPointF((i % 3) * 240, (i / 3) * 150)));
+					++i;
+					Label(card, QString("%1  #%2").arg(OpNames[std::size_t(node.op)]).arg(node.id), 10, 8);
+					for (int k = 0; k < arity; ++k)
+					{
+						const QString inputName = node.op == Op::Mix && k == 2 ? "factor" :
+							node.op == Op::ScaleColor && k == 1 ? "factor" :
+							node.op == Op::Clamp01 ? "value" : k == 0 ? "a" : "b";
+						Label(card, inputName, 13, 37 + k * 24);
+						auto* pin = new Pin(card, node.id, k, false, QPointF(0, 45 + k * 24), PinColor(Expected(node.id, k)));
+						pin->clicked = [this, id = node.id, k](Qt::MouseButton button) { ConnectInput(id, k, button); };
+						ports[node.id].inputs[k] = pin;
+					}
+					if (!arity)
+						constantLabels[node.id] = Label(card, ConstantText(node), 10, 37);
+					Label(card, "out", Width - 38, 37);
+					auto* out = new Pin(card, node.id, 0, true, QPointF(Width, 45), PinColor(OutputType(node.id)));
+					out->clicked = [this, id = node.id](Qt::MouseButton button) {
+						if (button == Qt::LeftButton)
+						{
+							pending = id;
+							Status(QString("Connect output of node %1 to an input.").arg(id));
+							RefreshWires();
+						}
+					};
+					ports[node.id].output = out;
+					card->moved = [this] { if (!rebuilding) RefreshWires(); };
+				}
+
+				auto* output = new NodeCard(0, QRectF(0, 0, Width, 150));
+				output->setFlag(QGraphicsItem::ItemIsSelectable, false);
+				scene->addItem(output);
+				cards[0] = output;
+				output->setPos(positions.value(0, QPointF(760, 0)));
+				Label(output, "Material output", 10, 8);
+				for (int k = 0; k < int(SocketCount); ++k)
+				{
+					Label(output, QString::fromLatin1(SocketNames[std::size_t(k)]), 13, 37 + k * 24);
+					auto* pin = new Pin(output, 0, k, false, QPointF(0, 45 + k * 24), PinColor(Expected(0, k)));
+					pin->clicked = [this, k](Qt::MouseButton button) { ConnectInput(0, k, button); };
+					ports[0].inputs[k] = pin;
+				}
+				output->moved = [this] { if (!rebuilding) RefreshWires(); };
+				rebuilding = false;
+				RefreshWires();
+				Inspector();
+				scene->setSceneRect(scene->itemsBoundingRect().adjusted(-180, -120, 180, 120));
+			}
+			void RefreshWires()
+			{
+				for (auto* wire : wires)
+					delete wire;
+				wires.clear();
+				auto line = [&](NodeId source, NodeId target, int index) {
+					if (!source || !ports.contains(source) || !ports.contains(target))
+						return;
+					auto* from = ports[source].output;
+					auto* to = ports[target].inputs[index];
+					if (!from || !to)
+						return;
+					const QPointF a = from->scenePos(), b = to->scenePos();
+					const qreal d = qMax<qreal>(45, std::abs(b.x() - a.x()) * .55);
+					QPainterPath path(a);
+					path.cubicTo(a + QPointF(d, 0), b - QPointF(d, 0), b);
+					auto* item = scene->addPath(path, QPen(PinColor(OutputType(source)), 2.0));
+					item->setZValue(-1);
+					item->setAcceptedMouseButtons(Qt::NoButton);
+					wires.append(item);
+				};
+				for (const Node& node : draft.nodes)
+				{
+					if (ports.contains(node.id))
+					{
+						auto& pins = ports[node.id];
+						pins.output->setBrush(PinColor(OutputType(node.id)));
+						pins.output->setPen(QPen(pending == node.id ? QColor(Qt::white) : Background, pending == node.id ? 2.0 : 1.2));
+						for (int i = 0; i < Arity(node.op); ++i)
+						{
+							pins.inputs[i]->setBrush(PinColor(Expected(node.id, i)));
+							line(node.inputs[i], node.id, i);
+						}
+					}
+				}
+				for (int i = 0; i < int(SocketCount); ++i)
+					line(draft.outputs[std::size_t(i)], 0, i);
+			}
+			void AddNode()
+			{
+				if (draft.nodes.size() >= MaxNodes)
+				{
+					Status("Graph node limit reached.");
+					return;
+				}
+				Node node;
+				node.id = 1;
+				while (Find(node.id))
+					++node.id;
+				node.op = static_cast<Op>(opBox->currentData().toInt());
+				if (node.op == Op::Scalar)
+					node.constant[0] = .5;
+				else if (node.op == Op::Color)
+					node.constant = {1, 1, 1};
+				draft.nodes.push_back(node);
+				QPointF position = view->mapToScene(view->viewport()->rect().center()) + QPointF(20, 20);
+				for (std::size_t attempt = 0; attempt <= MaxNodes; ++attempt)
+				{
+					const QRectF proposed(position, QSizeF(Width + 20, 140));
+					bool overlap = false;
+					for (auto* card : cards)
+						overlap = overlap || proposed.intersects(card->sceneBoundingRect().adjusted(-10, -10, 10, 10));
+					if (!overlap)
+						break;
+					position += QPointF(Width + 40, 0);
+				}
+				positions[node.id] = position;
+				dirty = true;
+				clearRequested = false;
+				Rebuild();
+				cards[node.id]->setSelected(true);
+				view->ensureVisible(cards[node.id]);
+				Validation();
+			}
+			void RemoveSelected()
+			{
+				QSet<NodeId> removed;
+				for (auto* item : scene->selectedItems())
+				{
+					const NodeId id = item->data(0).toUInt();
+					if (id && item->data(1).toString() == "node")
+						removed.insert(id);
+				}
+				if (removed.isEmpty())
+					return;
+				draft.nodes.erase(std::remove_if(draft.nodes.begin(), draft.nodes.end(),
+					[&](const Node& node) { return removed.contains(node.id); }), draft.nodes.end());
+				for (Node& node : draft.nodes)
+					for (NodeId& input : node.inputs)
+						if (removed.contains(input))
+							input = 0;
+				for (NodeId& output : draft.outputs)
+					if (removed.contains(output))
+						output = 0;
+				pending = 0;
+				dirty = true;
+				clearRequested = false;
+				Rebuild();
+				for (NodeId id : removed)
+					positions.remove(id);
+				Validation();
+			}
+			void Inspector()
+			{
+				const Node* node = Selected();
+				inspected = node ? node->id : 0;
+				selectedLabel->setText(node ? QString("Node %1: %2").arg(node->id).arg(OpNames[std::size_t(node->op)]) : "No node selected");
+				const bool color = node && node->op == Op::Color;
+				const bool scalar = node && node->op == Op::Scalar;
+				for (int i = 0; i < 3; ++i)
+				{
+					const bool show = color || (scalar && i == 0);
+					fields[i]->setVisible(show);
+					fieldLabels[i]->setVisible(show);
+					if (show)
+					{
+						fieldLabels[i]->setText(color ? QString("RGB").mid(i, 1) : "Value");
+						fields[i]->setText(QString::number(node->constant[i], 'g', 17));
+					}
+				}
+				colorButton->setVisible(color);
+			}
+			void EditConstant(int index, bool final)
+			{
+				Node* node = Find(inspected);
+				if (!node || (node->op != Op::Color && (node->op != Op::Scalar || index != 0)))
+					return;
+				bool ok = false;
+				const double value = fields[index]->text().toDouble(&ok);
+				if (!ok || !Numeric(value))
+				{
+					if (final)
+						fields[index]->setText(QString::number(node->constant[index], 'g', 17));
+					Status("Enter a finite numeric value.");
+					return;
+				}
+				if (node->constant[index] != value)
+				{
+					node->constant[index] = value;
+					RefreshConstant(*node);
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				}
+			}
+			void ChooseColor()
+			{
+				Node* node = Selected();
+				if (!node || node->op != Op::Color)
+					return;
+				const NodeId id = node->id;
+				const QColor initial = QColor::fromRgbF(std::clamp(node->constant[0], 0.0, 1.0),
+					std::clamp(node->constant[1], 0.0, 1.0), std::clamp(node->constant[2], 0.0, 1.0));
+				auto* dialog = new QColorDialog(initial, this);
+				dialog->setAttribute(Qt::WA_DeleteOnClose);
+				connect(dialog, &QColorDialog::colorSelected, this, [this, id](const QColor& chosen) {
+					auto* current = Find(id);
+					if (!current || !chosen.isValid())
+						return;
+					current->constant = {chosen.redF(), chosen.greenF(), chosen.blueF()};
+					RefreshConstant(*current);
+					dirty = true;
+					clearRequested = false;
+					Inspector();
+					Validation();
+				});
+				dialog->setModal(false);
+				dialog->show();
+			}
+			void ApplyDraft()
+			{
+				if (!dirty)
+					return;
+				auto* timeline = Target();
+				if (!timeline)
+				{
+					Status("The target shape no longer exists.");
+					return;
+				}
+				if (!global::_app->window_state.QStr().isEmpty() || global::_app->window_place)
+				{
+					Status("Finish the active editor operation before applying.");
+					return;
+				}
+				if (CurrentText(timeline) != base)
+				{
+					Status("Material changed elsewhere. Reload before applying.");
+					return;
+				}
+				std::shared_ptr<const Document> document;
+				if (!clearRequested)
+				{
+					auto compiled = Compile(draft);
+					if (!compiled)
+					{
+						Validation();
+						return;
+					}
+					document = MakeDocument(std::move(compiled));
+				}
+				if (!SetDocument(timeline, std::move(document)))
+				{
+					Status("Unable to apply graph.");
+					return;
+				}
+				base = CurrentText(timeline);
+				dirty = false;
+				clearRequested = false;
+				Status("Applied.");
+			}
+
+			IntType targetId;
+			QString targetSaveId, base;
+			Graph draft;
+			bool dirty = false, clearRequested = false, rebuilding = false, forced = false;
+			NodeId pending = 0, inspected = 0;
+			QGraphicsScene* scene = nullptr;
+			Canvas* view = nullptr;
+			QComboBox* opBox = nullptr;
+			QLabel* selectedLabel = nullptr;
+			QLabel* status = nullptr;
+			QPushButton* colorButton = nullptr;
+			std::array<QLineEdit*, 3> fields{};
+			std::array<QLabel*, 3> fieldLabels{};
+			QHash<NodeId, QPointF> positions;
+			QHash<NodeId, NodeCard*> cards;
+			QHash<NodeId, Ports> ports;
+			QHash<NodeId, QGraphicsSimpleTextItem*> constantLabels;
+			QVector<QGraphicsPathItem*> wires;
+		};
+
+		QPointer<Editor> editor;
+		quint64 editorGeneration = 0;
+	}
+
+	QDialog* OpenEditor(obj_timeline* timeline)
+	{
+		if (!Supports(timeline) || !App || !App->mainWindow)
+			return nullptr;
+		if (editor)
+		{
+			if (editor->TargetId() == timeline->id)
+			{
+				editor->show();
+				editor->raise();
+				editor->activateWindow();
+				return editor;
+			}
+			if (!editor->close())
+				return nullptr;
+		}
+		editor = new Editor(timeline, App->mainWindow);
+		editor->show();
+		editor->raise();
+		return editor;
+	}
+
+	void RequestEditor(obj_timeline* timeline)
+	{
+		if (!Supports(timeline) || !App || !App->mainWindow)
+			return;
+		const IntType id = timeline->id;
+		const QString saveId = timeline->save_id.ToStr().QStr();
+		const quint64 generation = editorGeneration;
+		QTimer::singleShot(0, App->mainWindow, [id, saveId, generation] {
+			auto* current = ObjTypeOpt(obj_timeline, id);
+			if (generation == editorGeneration && current && current->save_id.ToStr().QStr() == saveId)
+				OpenEditor(current);
+		});
+	}
+
+	void CloseEditor()
+	{
+		++editorGeneration;
+		if (editor)
+		{
+			editor->ForceClose();
+			editor.clear();
+		}
+	}
+}

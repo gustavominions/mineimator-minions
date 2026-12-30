@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/animated-light-integration'
     env:
-      MODE: ${{ inputs.mode || 'regenerate' }}
+      MODE: ${{ inputs.mode || 'release' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -169,3 +169,19 @@ jobs:
           name: area-disk-shader-${{ env.MODE }}
           path: ${{ runner.temp }}/area-disk-shader-evidence
           if-no-files-found: error
+
+      - name: verify physical native area light controls
+        if: env.MODE == 'release'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\area_disk_panel_windows.ps1 -FixtureRoot "$env:RUNNER_TEMP\native-area-disk-panel"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && env.MODE == 'release'
+        with:
+          name: native-area-disk-panel
+          path: ${{ runner.temp }}/native-area-disk-panel/area-disk-panel.png
+          if-no-files-found: ignore

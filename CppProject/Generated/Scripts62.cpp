@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -586,10 +588,49 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	BoolType project_grade_parse_color(const StringType& text, IntType& color)
+	{
+		const QString hex = text.QStr();
+		if (hex.size() != 7 || !hex.startsWith('#'))
+			return false;
+		for (QChar ch : hex.mid(1))
+			if (!QStringLiteral("0123456789abcdefABCDEF").contains(ch))
+				return false;
+		bool ok = false;
+		const uint rgb = hex.mid(1).toUInt(&ok, 16);
+		if (!ok)
+			return false;
+		color = make_color_rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+		return true;
+	}
+	
 	RealType project_load_render(ScopeAny self, VarType map)
 	{
 		if (!ds_map_valid(map))
 			return IntType(0);
+		const RealType warmth = value_get_real(DsMap(map).Value(StringType("grade_warmth")), 0.0).ToReal();
+		sReal(project_grade_warmth) = std::isfinite(warmth) ? clamp(warmth, -1.0, 1.0) : 0.0;
+		const RealType grade_lift = value_get_real(DsMap(map).Value(StringType("grade_lift")), 0.0).ToReal();
+		sReal(project_grade_lift) = std::isfinite(grade_lift) ? clamp(grade_lift, -1.0, 1.0) : 0.0;
+		const RealType grade_gamma = value_get_real(DsMap(map).Value(StringType("grade_gamma")), 1.0).ToReal();
+		sReal(project_grade_gamma) = std::isfinite(grade_gamma) ? clamp(grade_gamma, 0.1, 4.0) : 1.0;
+		const RealType grade_gain = value_get_real(DsMap(map).Value(StringType("grade_gain")), 1.0).ToReal();
+		sReal(project_grade_gain) = std::isfinite(grade_gain) ? clamp(grade_gain, 0.0, 4.0) : 1.0;
+		const VarType lift_color = DsMap(map).Value(StringType("grade_lift_color"));
+		IntType lift_parsed = c_white;
+		if (is_string(lift_color))
+			project_grade_parse_color(lift_color.ToStr(), lift_parsed);
+		sInt(project_grade_lift_color) = lift_parsed;
+		const VarType gamma_color = DsMap(map).Value(StringType("grade_gamma_color"));
+		IntType gamma_parsed = c_white;
+		if (is_string(gamma_color))
+			project_grade_parse_color(gamma_color.ToStr(), gamma_parsed);
+		sInt(project_grade_gamma_color) = gamma_parsed;
+		const VarType gain_color = DsMap(map).Value(StringType("grade_gain_color"));
+		IntType gain_parsed = c_white;
+		if (is_string(gain_color))
+			project_grade_parse_color(gain_color.ToStr(), gain_parsed);
+		sInt(project_grade_gain_color) = gain_parsed;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)
@@ -769,27 +810,30 @@ namespace CppProject
 		}
 	}
 	
-	IntType project_load_start(VarType fn)
+	IntType project_load_start(VarType fn, BoolType allowlayers, BoolType quiet)
 	{
 		IntType map = json_load({ fn });
 		if (!ds_map_valid(map))
 		{
 			log({ /*"Could not parse JSON file"*/ STR(3357), fn });
-			error(/*"error/file_corrupted"*/ STR(3158));
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
 			return null_;
 		}
 		if (!is_real(DsMap(map).Value(/*"format"*/ STR(143))))
 		{
 			log({ /*"Missing parameter \"format\""*/ STR(3358) });
-			error(/*"error/file_corrupted"*/ STR(3158));
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
 			ds_map_destroy(map);
 			return null_;
 		}
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
-		if (global::load_format > project_format)
+		if (global::load_format > project_format && !(allowlayers && global::load_format == IntType(AnimationLayerProjectFormat)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
-			error(/*"error/open_project_newer"*/ STR(3360));
+			if (!quiet)
+				error(/*"error/open_project_newer"*/ STR(3360));
 			ds_map_destroy(map);
 			return null_;
 		}
@@ -797,11 +841,19 @@ namespace CppProject
 			if (global::load_format < e_project_FORMAT_110_PRE_1)
 			{
 				log({ /*"Invalid format"*/ STR(3157), global::load_format });
-				error(/*"error/file_corrupted"*/ STR(3158));
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
 				ds_map_destroy(map);
 				return null_;
 			}
 		
+		if (global::load_format != IntType(AnimationLayerProjectFormat) && ds_map_exists(map, StringType("animation_layers")))
+		{
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
+			ds_map_destroy(map);
+			return null_;
+		}
 		log({ /*"load_format"*/ STR(1976), global::load_format });
 		return map;
 	}

@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
 namespace CppProject
@@ -152,13 +154,18 @@ namespace CppProject
 		global::load_folder = sStr(project_folder);
 		log({ /*"save_folder"*/ STR(1134), global::save_folder });
 		log({ /*"load_folder"*/ STR(1135), global::load_folder });
+		AnimationLayerDocument animationLayers;
+		if (!CollectAnimationLayerDocument(animationLayers))
+			return false;
 		debug_timer_start();
-		project_save_start(fn, true);
+		project_save_start(fn, true, animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
 		project_save_objects(self);
 		project_save_markers(self);
+		if (!animationLayers.clips.isEmpty())
+			SaveAnimationLayerDocument(animationLayers);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -631,6 +638,13 @@ namespace CppProject
 	void project_save_render(ScopeAny self)
 	{
 		json_save_object_start(/*"render"*/ STR(3031));
+		json_save_var(StringType("grade_warmth"), sReal(project_grade_warmth));
+		json_save_var(StringType("grade_lift"), sReal(project_grade_lift));
+		json_save_var(StringType("grade_gamma"), sReal(project_grade_gamma));
+		json_save_var(StringType("grade_gain"), sReal(project_grade_gain));
+		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
+		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
+		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -771,11 +785,11 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
-	void project_save_start(VarType fn, BoolType saveall)
+	void project_save_start(VarType fn, BoolType saveall, IntType format)
 	{
 		json_save_start(fn);
 		json_save_object_start();
-		json_save_var(/*"format"*/ STR(143), project_format);
+		json_save_var(/*"format"*/ STR(143), format);
 		json_save_var(/*"created_in"*/ STR(3542), version_get());
 		withAll (obj_template, noone)
 			self->save = saveall;
@@ -955,6 +969,8 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr);
+
 	void project_save_timeline(ScopeAny self)
 	{
 		VarType partof = sVar(part_of);
@@ -964,6 +980,7 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
+		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));
@@ -1165,7 +1182,7 @@ namespace CppProject
 			withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 			{
 				keyframe_update_item_name(self);
-				project_save_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
+				project_save_keyframe_values(string(self->position), self->value, static_cast<obj_timeline*>(Obj(self.otherId))->value_default);
 			}
 			
 		}

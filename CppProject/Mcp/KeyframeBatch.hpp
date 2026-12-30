@@ -63,4 +63,28 @@ namespace CppProject
 		out = std::move(plan);
 		return {};
 	}
+
+	inline QString ReadKeyframeDeleteBatch(const QJsonValue& input, QVector<double>& out)
+	{
+		if (!input.isArray() || input.toArray().size() > MaxKeyframeBatch)
+			return QString("frames must contain 0 to %1 entries.").arg(MaxKeyframeBatch);
+
+		QVector<double> plan;
+		QSet<qint64> seen;
+		const QJsonArray values = input.toArray();
+		plan.reserve(values.size());
+		for (const QJsonValue& value : values)
+		{
+			const QString prefix = QString("frames[%1]: ").arg(plan.size());
+			if (!value.isDouble() || !ValidKeyframeFrame(value.toDouble()))
+				return prefix + "frame must be a nonnegative integer.";
+			const double frame = value.toDouble();
+			if (seen.contains(qint64(frame)))
+				return prefix + "duplicate frame.";
+			seen.insert(qint64(frame));
+			plan.append(frame);
+		}
+		out = std::move(plan);
+		return {};
+	}
 }

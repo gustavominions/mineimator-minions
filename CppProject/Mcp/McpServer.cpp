@@ -1495,6 +1495,20 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Point, spot or area light timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing animated keyframe; omit for static lights or evaluated read");
+			p["range"] = MakeProp("number", "Native nonnegative light range");
+			p["size"] = MakeProp("number", "Native source size for point or spot lights");
+			p["width"] = MakeProp("number", "Projected rectangular area light X size");
+			p["height"] = MakeProp("number", "Projected rectangular area light Z size");
+			p["diameter"] = MakeProp("number", "Projected disk diameter; stored Z size is preserved");
+			p["fade"] = MakeProp("number", "Legacy distance fade, 0 to 1");
+			p["spot_radius"] = MakeProp("number", "Native spotlight cone radius, 1 to 150");
+			p["spot_sharpness"] = MakeProp("number", "Native spotlight sharpness, 0 to 1");
+			tools.append(MakeToolDef("configure_light_beam", "Read or edit native light beam geometry, range and falloff edge as one undo action. Existing animated keys only. Applicable fields depend on light type, projected shape and falloff mode.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["position"] = MakeArrayProp("number", "Authored native XYZ rotation pivot in local geometry coordinates", 3);
 			p["enabled"] = MakeProp("boolean", "Override the native template pivot; defaults to true when position is provided");
@@ -2413,6 +2427,7 @@ namespace CppProject
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
+		if (name == "configure_light_beam") return ToolConfigureLightBeam(args);
 		if (name == "configure_light_gobo") return ToolConfigureLightGobo(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -3753,6 +3768,120 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
 	}
 
+	static bool ApplyLightChannels(obj_timeline* light, obj_keyframe* key, ArrType vids, ArrType previous, ArrType next)
+	{
+		const bool changed = vids.Size() > 0;
+		if (changed)
+		{
+			const IntType index = key ? ds_list_find_index(light->keyframe_list, key->id) : -1;
+			if (key && index < 0)
+				return false;
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = key ? 0 : 1;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = key ? 1 : 0;
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			if (key)
+			{
+				history->kf_set_tl_save_id.Append(save_id_get(light->id));
+				history->kf_set_index.Append(index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			else
+			{
+				history->tl_set_save_id.Append(save_id_get(light->id));
+				history->tl_set_animated.Append(false);
+				history->tl_set_old_value.Append(previous);
+				history->tl_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			project_update_counts();
+			render_world_changed();
+			view_changed();
+		}
+		return true;
+	}
+
+	QJsonObject McpServer::ToolConfigureLightBeam(const QJsonObject& args)
+	{
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Specify a point, spot or area light.", true);
+		auto* light = FindTimelineByArg(args);
+		if (!light || !type_is_light(light->type))
+			return MakeTextResult("Choose a point, spot or area light.", true);
+		RealType frame = global::_app->timeline_marker.ToReal();
+		obj_keyframe* key = nullptr;
+		if (args.contains("frame") && (!light->animated || !ReadFrame(args, frame, true) || !(key = FindKeyframe(light, frame))))
+			return MakeTextResult("Choose an existing animated light keyframe.", true);
+
+		const bool area = light->type == e_tl_type_AREA_LIGHT;
+		const bool disk = area && light->area_disk > 0;
+		const bool spot = light->type == e_tl_type_SPOT_LIGHT;
+		struct Field { const char* name; IntType channel; bool enabled; double minimum, maximum; };
+		const Field fields[]{
+			{"range", e_value_LIGHT_RANGE, true, 0, no_limit},
+			{"size", e_value_LIGHT_SIZE, !area, 0, no_limit},
+			{"width", e_value_LIGHT_AREA_SIZE_X, area && !disk, 0, no_limit},
+			{"height", e_value_LIGHT_AREA_SIZE_Z, area && !disk, 0, no_limit},
+			{"diameter", e_value_LIGHT_AREA_SIZE_X, disk, 0, no_limit},
+			{"fade", e_value_LIGHT_FADE_SIZE, light->realistic_falloff <= 0, 0, 1},
+			{"spot_radius", e_value_LIGHT_SPOT_RADIUS, spot, 1, 150},
+			{"spot_sharpness", e_value_LIGHT_SPOT_SHARPNESS, spot, 0, 1}};
+		const auto& current = key ? key->value : light->value;
+		ArrType vids, previous, next;
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+		{
+			if (it.key() == "save_id" || it.key() == "frame")
+				continue;
+			const Field* field = nullptr;
+			for (const auto& candidate : fields)
+				if (candidate.enabled && it.key() == candidate.name)
+				{
+					field = &candidate;
+					break;
+				}
+			if (!field)
+				return MakeTextResult("Beam field unavailable for this light type, shape or falloff: " + it.key(), true);
+			if (!ClipEditorIdle() || load_active() || light->lock || (light->animated && !key))
+				return MakeTextResult("Choose an unlocked static light or an existing animated keyframe in an idle editor.", true);
+			const double value = it.value().toDouble();
+			if (!it.value().isDouble() || !std::isfinite(value) || value < field->minimum || value > field->maximum)
+				return MakeTextResult("Beam value outside supported range: " + it.key(), true);
+			const VarType nextValue = RealType(std::round(value * 100000.0) / 100000.0);
+			if (tl_value_clamp_constraint(ScopeAny(light->id), field->channel, tl_value_clamp(field->channel, nextValue)) != nextValue)
+				return MakeTextResult("Beam value outside native limits: " + it.key(), true);
+			if (nextValue != current.Value(field->channel))
+			{
+				vids.Append(field->channel);
+				previous.Append(current.Value(field->channel));
+				next.Append(nextValue);
+			}
+		}
+		const bool changed = vids.Size() > 0;
+		if (!ApplyLightChannels(light, key, vids, previous, next))
+			return MakeTextResult("Light keyframe missing from native list.", true);
+		const auto& result = key ? key->value : light->value;
+		QJsonObject beam;
+		for (const auto& field : fields)
+			if (field.enabled)
+				beam[field.name] = result.Value(field.channel).ToReal();
+		return MakeJsonResult(QJsonObject{{"save_id", light->save_id.ToStr().QStr()}, {"frame", frame},
+			{"existing_keyframe", key != nullptr}, {"changed", changed}, {"beam", beam}});
+	}
+
 	QJsonObject McpServer::ToolConfigureLightGobo(const QJsonObject& args)
 	{
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
@@ -3824,47 +3953,8 @@ namespace CppProject
 				next.Append(tl_value_get_save_id(channels[n], values[n]));
 			}
 		const bool changed = vids.Size() > 0;
-		if (changed)
-		{
-			const IntType index = key ? ds_list_find_index(light->keyframe_list, key->id) : -1;
-			if (key && index < 0)
-				return MakeTextResult("Light keyframe missing from native list.", true);
-			ScopeAny app(global::_app->id);
-			QScopedValueRollback<BoolType> separate(global::history_separate, true);
-			const IntType historyId = history_set(app, ID_tl_value_set);
-			auto* history = static_cast<obj_history*>(Obj(historyId));
-			history->par_script = ID_tl_value_set;
-			history->tl_set_amount = key ? 0 : 1;
-			history->kf_add_amount = 0;
-			history->kf_set_amount = key ? 1 : 0;
-			history->value = vids;
-			history->par_set_amount = vids.Size();
-			history->par_set_n = vids.Size();
-			if (key)
-			{
-				history->kf_set_tl_save_id.Append(save_id_get(light->id));
-				history->kf_set_index.Append(index);
-				history->kf_set_created.Append(false);
-				history->kf_set_old_value.Append(previous);
-				history->kf_set_new_value.Append(next);
-			}
-			else
-			{
-				history->tl_set_save_id.Append(save_id_get(light->id));
-				history->tl_set_animated.Append(false);
-				history->tl_set_old_value.Append(previous);
-				history->tl_set_new_value.Append(next);
-			}
-			global::history_data = historyId;
-			{
-				QScopedValueRollback<BoolType> redo(global::history_redo, true);
-				tl_value_set(app);
-			}
-			global::_app->project_changed = true;
-			project_update_counts();
-			render_world_changed();
-			view_changed();
-		}
+		if (!ApplyLightChannels(light, key, vids, previous, next))
+			return MakeTextResult("Light keyframe missing from native list.", true);
 		const auto& result = key ? key->value : light->value;
 		const VarType texture = result.Value(channels[0]);
 		const auto* resource = texture == null_ ? nullptr : ObjTypeOpt(obj_resource, texture.ToInt());

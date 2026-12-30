@@ -786,7 +786,9 @@ namespace CppProject
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
 		static QElapsedTimer deadline;
 		static int phase = 0;
-		static QString first, second, cameraSaveId;
+		static QString first, second, third, cameraSaveId, projectA, projectB;
+		static QByteArray digestA, digestB;
+		static IntType cameraInstance = null_;
 		if (!enabled)
 			return false;
 		static QTemporaryDir directory;
@@ -824,6 +826,13 @@ namespace CppProject
 					return qobject_cast<QDialog*>(widget);
 			return static_cast<QDialog*>(nullptr);
 		};
+		auto projectDigest = [](const QString& path)
+		{
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("could not read saved queue UI project");
+			return QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+		};
 		try
 		{
 			if (phase == 0)
@@ -852,6 +861,9 @@ namespace CppProject
 				if (!project_save(scope))
 					throw QString("could not save project");
 				cameraSaveId = camera->save_id.ToStr().QStr();
+				cameraInstance = id;
+				projectA = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				digestA = projectDigest(projectA);
 				phase = 10;
 			}
 			else if (phase == 10)
@@ -914,6 +926,15 @@ namespace CppProject
 				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
 					table->item(1, 3)->text() != "pending" || !run->isEnabled())
 					throw QString("native queue jobs were not added through controls");
+				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
+				if (!openNext || !openNext->isEnabled())
+					throw QString("explicit next project control missing");
+				openNext->click();
+				const auto* existingCamera = ObjTypeOpt(obj_timeline, cameraInstance);
+				if (!existingCamera || existingCamera->save_id.ToStr().QStr() != cameraSaveId ||
+					table->item(0, 3)->text() != "pending" || table->item(1, 3)->text() != "pending" ||
+					QFileInfo::exists(first) || QFileInfo::exists(second) || projectDigest(projectA) != digestA)
+					throw QString("opening active queued project changed the scene or started rendering");
 				run->click();
 				window->close();
 				phase = 1;
@@ -949,8 +970,127 @@ namespace CppProject
 				clear->click();
 				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
 					throw QString("clearing native queue changed render files");
+				if (global::_app->project_changed || projectDigest(projectA) != digestA)
+					throw QString("first queue project changed");
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("second-project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create second queue project");
+				global::_app->project_name = StringType("queue-ui-second");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("queue-ui-second.miproject"));
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("could not create second project's camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("could not save second queue project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				projectB = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				digestB = projectDigest(projectB);
+				third = QDir(directory.path()).filePath("third.mp4");
+				phase = 3;
+			}
+			else if (phase == 3)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost while switching saved projects");
+				auto* cameras = window->findChild<QComboBox*>("queueCamera");
+				auto* output = window->findChild<QLineEdit*>("queueOutput");
+				auto* width = window->findChild<QSpinBox*>("queueWidth");
+				auto* height = window->findChild<QSpinBox*>("queueHeight");
+				auto* fps = window->findChild<QSpinBox*>("queueFps");
+				auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !table)
+					throw QString("second project queue controls missing");
+				if (!add->isEnabled() || cameras->findData(cameraSaveId) < 0)
+					return true;
+				cameras->setCurrentIndex(cameras->findData(cameraSaveId));
+				width->setValue(96);
+				height->setValue(64);
+				fps->setValue(10);
+				end->setValue(12);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				output->setText(third);
+				add->click();
+				if (table->rowCount() != 1 || table->item(0, 3)->text() != "pending")
+					throw QString("second project job was not added through UI");
+				if (!project_load(scope, StringType(projectA)))
+					throw QString("could not reopen first project manually");
+				phase = 4;
+			}
+			else if (phase == 4)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost before explicit open");
+				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!openNext || !table || table->rowCount() != 1)
+					throw QString("explicit next project controls missing");
+				if (!openNext->isEnabled())
+					return true;
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != projectA ||
+					QFileInfo::exists(third))
+					throw QString("queue switched or rendered without explicit action");
+				openNext->click();
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != projectB ||
+					table->item(0, 3)->text() != "pending" || QFileInfo::exists(third) ||
+					projectDigest(projectA) != digestA || projectDigest(projectB) != digestB)
+					throw QString("explicit next project action did not open matching snapshot without rendering");
+				phase = 5;
+			}
+			else if (phase == 5)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost after explicit open");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!run || !table || table->rowCount() != 1 || table->item(0, 3)->text() != "pending" ||
+					QFileInfo::exists(third))
+					throw QString("opening the next project auto-started queue");
+				if (!run->isEnabled())
+					return true;
+				run->click();
+				phase = 6;
+			}
+			else if (phase == 6)
+			{
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("queue dialog lost during second project render");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				auto* clear = window->findChild<QPushButton*>("queueClear");
+				if (!table || !clear || table->rowCount() != 1)
+					throw QString("second project queue state missing");
+				if (table->item(0, 3)->text() != "succeeded")
+					return true;
+				QFile video(third);
+				if (!video.open(QIODevice::ReadOnly) || video.size() <= 16 || video.read(8).mid(4, 4) != "ftyp" ||
+					!QFileInfo(first).isFile() || !QFileInfo(second).isFile() ||
+					projectDigest(projectA) != digestA || projectDigest(projectB) != digestB || !clear->isEnabled())
+					throw QString("second project video or original project files changed");
+				video.close();
+				clear->click();
+				if (table->rowCount() || !QFileInfo(third).isFile())
+					throw QString("clearing next project queue changed render files");
 				window->close();
 				project_reset(scope);
+				std::fprintf(stderr, "native render queue explicit project open and resume verified\n");
 				std::fprintf(stderr, "native render queue UI controls, shared autonomous state and files passed\n");
 				std::fflush(stderr);
 				phase = -1;

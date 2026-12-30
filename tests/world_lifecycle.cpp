@@ -732,6 +732,76 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeDistortionHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		auto* camera = ObjTypeOpt(obj_timeline, a);
+		auto* other = ObjTypeOpt(obj_timeline, b);
+		if (!camera || !other)
+			throw QString("native distortion fixture timeline creation failed");
+		camera->animated = true;
+		other->animated = true;
+		const IntType id = tl_keyframe_add(ScopeAny(a), 4);
+		const IntType otherId = tl_keyframe_add(ScopeAny(b), 4);
+		auto* key = ObjTypeOpt(obj_keyframe, id);
+		auto* otherKey = ObjTypeOpt(obj_keyframe, otherId);
+		if (!key || !otherKey)
+			throw QString("native distortion fixture key creation failed");
+		key->value[e_value_CAM_FX_DISTORT_AMOUNT] = .125;
+		key->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.0;
+		otherKey->value[e_value_CAM_FX_DISTORT_AMOUNT] = .375;
+		otherKey->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 2.0;
+		tl_update_list(appScope);
+		global::_app->timeline_marker = 4;
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		tl_deselect_all();
+		tl_keyframe_select(id);
+		app_update_tl_edit(appScope);
+		auto capture = [](obj_keyframe* k) {
+			QVector<VarType> values;
+			values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				values.append(tl_value_get_save_id(v, k->value.Value(v)));
+			return values;
+		};
+		const auto initial = capture(key);
+		const auto unrelated = capture(otherKey);
+		auto amount = initial;
+		amount[e_value_CAM_FX_DISTORT_AMOUNT] = .5;
+		auto final = amount;
+		final[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.5;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_keyframe, id) != key || ObjTypeOpt(obj_keyframe, otherId) != otherKey ||
+				key->position.ToReal() != 4 || otherKey->position.ToReal() != 4 ||
+				capture(key) != expected || capture(otherKey) != unrelated)
+				throw QString("native distortion history: %1").arg(phase);
+		};
+		action_tl_frame_cam_fx_distort_amount(appScope, 25, false);
+		action_tl_frame_cam_fx_distort_amount(appScope, 50, false);
+		verify(amount, "distortion amount edit mismatch");
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 125, false);
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 150, false);
+		verify(final, "distortion zoom edit mismatch");
+		std::fprintf(stderr, "native distortion amount and zoom authored before history verified\n");
+		std::fflush(stderr);
+		tl_deselect_all();
+		tl_keyframe_select(otherId);
+		app_update_tl_edit(appScope);
+		action_toolbar_undo(appScope);
+		verify(amount, "zoom undo changed the wrong history value");
+		action_toolbar_undo(appScope);
+		verify(initial, "amount undo failed");
+		action_toolbar_redo(appScope);
+		verify(amount, "amount redo failed");
+		action_toolbar_redo(appScope);
+		verify(final, "zoom redo failed");
+		std::fprintf(stderr, "native distortion amount and zoom undo redo preserve independent channels and unrelated camera\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -765,6 +835,8 @@ namespace CppProject
 			CheckNativeKeyframePaste(scope);
 			project_reset(scope);
 			CheckNativeKeyframeCut(scope);
+			project_reset(scope);
+			CheckNativeDistortionHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -1772,6 +1844,138 @@ namespace CppProject
 		return true;
 	}
 
+
+	static void CheckNativeSoundResize(ScopeAny appScope, IntType source)
+	{
+		struct Key
+		{
+			IntType id;
+			RealType frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_AUDIO_TRACK);
+		const IntType b = new_tl(e_tl_type_AUDIO_TRACK);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		if (!ta || !tb)
+			throw QString("native audio resize fixture track creation failed");
+		ta->animated = tb->animated = true;
+		auto create = [&](IntType tl, const QVector<IntType>& frames) {
+			QVector<Key> result;
+			for (int i = 0; i < frames.size(); ++i)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[i]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				key->value[e_value_SOUND_OBJ] = source;
+				key->value[e_value_SOUND_START] = RealType(.125 + .0625 * i);
+				key->value[e_value_SOUND_END] = RealType(.25);
+				key->value[e_value_SOUND_VOLUME] = RealType(.125 * (i + 1));
+				key->value[e_value_SOUND_PITCH] = RealType(1 + .125 * i);
+				Key record{id, key->position.ToReal(), {}};
+				for (IntType v = 0; v < e_value_amount; ++v)
+					record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+				result.append(record);
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0, 3, 4, 8, 12});
+		const QVector<Key> originalB = create(b, {0, 2, 6});
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+		auto verifyTrack = [&](obj_timeline* track, const QVector<Key>& expected, const char* phase) {
+			List* list = FindList(track->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+			{
+				for (const Key& key : expected)
+					if (ObjTypeOpt(obj_keyframe, key.id) && ds_list_find_index(track->keyframe_list, key.id) < 0)
+						tl_keyframe_add(ScopeAny(track->id), key.frame, key.id);
+				throw QString("%1: native audio resize lost keys (expected %2)").arg(phase).arg(expected.size());
+			}
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& want = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || id != want.id || key->position.ToReal() != want.frame)
+					throw QString("%1: audio resize native key identity or position mismatch at %2").arg(phase).arg(n);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != want.values[v])
+						throw QString("%1: audio resize key %2 value %3 differs").arg(phase).arg(n).arg(qint64(v));
+			}
+		};
+		auto verify = [&](const QVector<Key>& expected, const char* phase) {
+			verifyTrack(ta, expected, phase);
+			verifyTrack(tb, originalB, phase);
+		};
+		auto selection = [&](bool choose, bool keyframe) {
+			tl_deselect_all();
+			if (choose && keyframe)
+				tl_keyframe_select(originalB[1].id);
+			else if (choose)
+				tl_select(ScopeAny(b));
+			app_update_tl_edit(appScope);
+		};
+		auto checkSelection = [&](bool choose, bool keyframe) {
+			if (ta->selected || bool(tb->selected) != choose)
+				throw QString("native audio resize replay changed timeline selection");
+			for (const Key& key : originalA)
+				if (ObjTypeOpt(obj_keyframe, key.id)->selected)
+					throw QString("native audio resize replay selected target key");
+			for (const Key& key : originalB)
+				if (bool(ObjTypeOpt(obj_keyframe, key.id)->selected) != (keyframe && key.id == originalB[1].id))
+					throw QString("native audio resize replay changed unrelated selection");
+		};
+		auto resize = [&](IntType delta, bool both, const QVector<IntType>& order, const QVector<IntType>& frames) {
+			QVector<Key> changed;
+			for (int n = 0; n < order.size(); ++n)
+			{
+				Key k = originalA[order[n]];
+				k.frame = frames[n];
+				if (order[n] == 2 || (both && order[n] == 3))
+					k.values[e_value_SOUND_START] = k.values[e_value_SOUND_START].ToReal() +
+						RealType(delta) / global::_app->project_tempo.ToReal();
+				changed.append(k);
+			}
+			tl_deselect_all();
+			tl_keyframe_select(originalA[2].id);
+			if (both)
+				tl_keyframe_select(originalA[3].id);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+			action_tl_keyframes_sound_resize_start(appScope);
+			global::_app->timeline_mouse_pos = IntType(4) + delta;
+			action_tl_keyframes_sound_resize(appScope);
+			action_tl_keyframes_sound_resize_done(appScope);
+			verify(changed, "native resize");
+			selection(true, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize undo with unrelated timeline selected");
+			checkSelection(true, false);
+			selection(true, true);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize redo with unrelated key selected");
+			checkSelection(true, true);
+			selection(false, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize repeated undo after deselection");
+			checkSelection(false, false);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize repeated redo after deselection");
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize restored for next case");
+		};
+		verify(originalA, "initial resize fixture");
+		resize(2, true, {0,1,2,3,4}, {0,3,6,10,12});
+		resize(4, true, {0,1,2,4,3}, {0,3,8,12,13});
+		resize(-1, false, {0,1,2,3,4}, {0,3,4,8,12});
+		std::fprintf(stderr, "native audio left resize undo redo, collision, trim-only and unrelated selection verified\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeAudioPreviewPhaseTest()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE");
@@ -1889,6 +2093,7 @@ namespace CppProject
 					"reverse scrub envelope or offset changed");
 			}
 			tl_audio_scrub_end(scope, true);
+			CheckNativeSoundResize(scope, resource->id);
 			project_reset(scope);
 			std::fprintf(stderr, "native preview audio seek, skipped markers, exclusive end and reverse scrub passed\n");
 			std::fflush(stderr);

@@ -118,11 +118,11 @@ namespace CppProject
 		}
 	}
 
-	void Texture::UpdateRegion(const QImage& image, QRect rect)
+	bool Texture::UpdateRegion(const QImage& image, QRect rect)
 	{
 		rect = rect.intersected(image.rect());
 		if (rect.isEmpty())
-			return;
+			return false;
 
 		// Submit geometry using the old pixels before modifying the texture
 		GFX->SubmitBatch();
@@ -154,6 +154,7 @@ namespace CppProject
 			const uchar* pixels = source->constScanLine(rect.y()) + rect.x() * 4;
 			D3DContext->UpdateSubresource(d3dTex, 0, &box, pixels, source->bytesPerLine(), 0);
 			hasMipMaps.remove(d3dSRVId);
+			return true;
 		}
 	#endif
 		if (IS_OPENGL && glTexId)
@@ -164,7 +165,7 @@ namespace CppProject
 			{
 				pixels = QImage(rect.size(), QImage::Format_RGBA8888);
 				if (pixels.isNull())
-					return;
+					return false;
 				const size_t rowBytes = size_t(rect.width()) * 4;
 				for (int y = 0; y < rect.height(); y++)
 					memcpy(pixels.scanLine(y), image.constScanLine(rect.bottom() - y) + size_t(rect.x()) * 4, rowBytes);
@@ -182,7 +183,9 @@ namespace CppProject
 			hasMipMaps.remove(glTexId);
 
 			GL_CHECK_ERROR();
+			return true;
 		}
+		return false;
 	}
 
 	IntType Texture::GetId()

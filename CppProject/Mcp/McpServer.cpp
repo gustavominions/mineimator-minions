@@ -1486,6 +1486,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Spot or area light timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing animated keyframe; omit for static lights or evaluated read");
+			p["texture_save_id"] = QJsonObject{{"type", QJsonArray{"string", "null"}}, {"description", "Imported ready texture save_id or null to clear"}};
+			p["offset"] = MakeArrayProp("number", "Native horizontal and vertical projected offsets", 2);
+			p["repeat"] = MakeArrayProp("number", "Native nonnegative horizontal and vertical repeats", 2);
+			tools.append(MakeToolDef("configure_light_gobo", "Read or edit the native projected gobo texture, offsets and repeats on a spot or area light. One undo action for changed properties; existing animated keys only. Null texture clears while preserving offset and repeat unless supplied.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["position"] = MakeArrayProp("number", "Authored native XYZ rotation pivot in local geometry coordinates", 3);
 			p["enabled"] = MakeProp("boolean", "Override the native template pivot; defaults to true when position is provided");
@@ -1961,6 +1970,20 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct depth-of-field effect keyframe");
+			p["depth"] = MakeProp("number", "Native focus depth in scene units");
+			p["range"] = MakeProp("number", "Native nonnegative focus range");
+			p["fade_size"] = MakeProp("number", "Native nonnegative focus transition size");
+			p["blur_size"] = MakeProp("number", "Native blur fraction 0 to 0.1");
+			p["blur_ratio"] = MakeProp("number", "Native signed blur ratio -1 to 1");
+			p["blades"] = MakeProp("integer", "Native blade count 0 to 16; 0 circular");
+			p["blade_angle"] = MakeProp("number", "Native blade rotation in degrees");
+			p["blade_stretch"] = MakeProp("number", "Native blade stretch -1 to 1");
+			tools.append(MakeToolDef("configure_camera_dof", "Read or edit authored native focus depth, range, blur and bokeh aperture properties on one direct depth-of-field camera effect keyframe. One undo action for changes; no physical f-stop claim.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2181,7 +2204,8 @@ namespace CppProject
 			p["save_id"] = MakeProp("string", "Compatible model root timeline save_id");
 			p["pose"] = MakeProp("object", "Pose object returned by capture_pose");
 			p["frame"] = MakeProp("number", "Destination frame (default current frame)");
-			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match; native undo actions are separate.", p, {"save_id", "pose"}));
+			p["grouped"] = MakeProp("boolean", "Apply as one undo on aligned existing animated part keys; reject missing keys (default false)");
+			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match. Grouped mode edits aligned existing keys without changing selection; default creates keys with separate undo actions.", p, {"save_id", "pose"}));
 		}
 		{
 			QJsonObject p;
@@ -2189,16 +2213,19 @@ namespace CppProject
 			p["pose"] = MakeProp("object", "Optional captured pose; omit to mirror current authored rotations");
 			p["apply"] = MakeProp("boolean", "Apply the mirrored rotation recipe to the model (default false)");
 			p["frame"] = MakeProp("number", "Destination frame when applying (default current frame)");
-			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Apply uses separate native keyframe undo actions.", p, {"save_id"}));
+			p["grouped"] = MakeProp("boolean", "When applying, use one undo on aligned existing animated part keys (default false)");
+			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Grouped apply edits aligned existing keys; default uses separate native keyframe undo actions.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete or apply");
+			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete, apply, export_file or import_file");
 			p["pose_id"] = MakeProp("string", "Saved pose identifier");
-			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename; optional new name for imported file");
+			p["path"] = MakeProp("string", "Absolute .mipose path for export_file (new) or import_file (existing, up to 1 MiB)");
 			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
-			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename and delete use native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+			p["grouped"] = MakeProp("boolean", "For apply, one native undo on aligned existing animated part keys (default false)");
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename, delete and import_file use native undoable catalog changes; apply uses native pose keyframes. export_file writes a reusable version 1 pose without changing scene or history. import_file adds a fresh catalog ID but does not apply rotations.", p, {"action"}));
 		}
 		{
 			QJsonObject p;
@@ -2386,6 +2413,7 @@ namespace CppProject
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
+		if (name == "configure_light_gobo") return ToolConfigureLightGobo(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
@@ -2395,6 +2423,7 @@ namespace CppProject
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
+		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -3724,6 +3753,129 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
 	}
 
+	QJsonObject McpServer::ToolConfigureLightGobo(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "texture_save_id" &&
+				it.key() != "offset" && it.key() != "repeat")
+				return MakeTextResult("Unknown projected gobo field.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Specify a spot or area light.", true);
+		auto* light = FindTimelineByArg(args);
+		if (!light || (light->type != e_tl_type_SPOT_LIGHT && light->type != e_tl_type_AREA_LIGHT))
+			return MakeTextResult("Goboes require a spot or area light.", true);
+		const bool edit = args.contains("texture_save_id") || args.contains("offset") || args.contains("repeat");
+		RealType frame = global::_app->timeline_marker.ToReal();
+		obj_keyframe* key = nullptr;
+		if (args.contains("frame"))
+		{
+			if (!light->animated || !ReadFrame(args, frame, true) || !(key = FindKeyframe(light, frame)))
+				return MakeTextResult("Choose an existing animated light keyframe.", true);
+		}
+		if (edit && (!ClipEditorIdle() || load_active() || light->lock || (light->animated && !key)))
+			return MakeTextResult("Choose an unlocked static light or an existing animated keyframe in an idle editor.", true);
+
+		const IntType channels[]{e_value_TEXTURE_OBJ, e_value_LIGHT_SPOT_GOBO_H_OFFSET, e_value_LIGHT_SPOT_GOBO_V_OFFSET,
+			e_value_LIGHT_SPOT_GOBO_H_REPEAT, e_value_LIGHT_SPOT_GOBO_V_REPEAT};
+		const auto& current = key ? key->value : light->value;
+		std::array<VarType, 5> values;
+		for (int n = 0; n < 5; ++n)
+			values[n] = current.Value(channels[n]);
+		if (args.contains("texture_save_id"))
+		{
+			if (args["texture_save_id"].isNull())
+				values[0] = null_;
+			else
+			{
+				if (!args["texture_save_id"].isString() || args["texture_save_id"].toString().isEmpty())
+					return MakeTextResult("Choose a ready texture save_id or null.", true);
+				const auto found = save_id_find(StringType(args["texture_save_id"].toString()));
+				auto* resource = found == null_ ? nullptr : ObjTypeOpt(obj_resource, found.ToInt());
+				if (!resource || resource->type != e_res_type_TEXTURE || !resource->ready || resource->texture <= 0)
+					return MakeTextResult("A ready imported texture is required.", true);
+				values[0] = resource->id;
+			}
+		}
+		const char* fields[]{"offset", "repeat"};
+		for (int group = 0; group < 2; ++group)
+		{
+			if (!args.contains(fields[group]))
+				continue;
+			const auto pair = args[fields[group]].toArray();
+			if (!IsNumericPoint(args[fields[group]], 2))
+				return MakeTextResult("Provide two numeric offset or repeat values.", true);
+			for (int axis = 0; axis < 2; ++axis)
+			{
+				const double value = pair[axis].toDouble();
+				if (!std::isfinite(value) || (group == 1 && value < 0))
+					return MakeTextResult("Offsets must be finite and repeats finite nonnegative.", true);
+				values[1 + group * 2 + axis] = RealType(value);
+			}
+		}
+
+		ArrType vids, previous, next;
+		for (int n = 0; n < 5; ++n)
+			if (values[n] != current.Value(channels[n]))
+			{
+				if (tl_value_clamp_constraint(ScopeAny(light->id), channels[n], tl_value_clamp(channels[n], values[n])) != values[n])
+					return MakeTextResult("Gobo value is outside native limits.", true);
+				vids.Append(channels[n]);
+				previous.Append(tl_value_get_save_id(channels[n], current.Value(channels[n])));
+				next.Append(tl_value_get_save_id(channels[n], values[n]));
+			}
+		const bool changed = vids.Size() > 0;
+		if (changed)
+		{
+			const IntType index = key ? ds_list_find_index(light->keyframe_list, key->id) : -1;
+			if (key && index < 0)
+				return MakeTextResult("Light keyframe missing from native list.", true);
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = key ? 0 : 1;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = key ? 1 : 0;
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			if (key)
+			{
+				history->kf_set_tl_save_id.Append(save_id_get(light->id));
+				history->kf_set_index.Append(index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			else
+			{
+				history->tl_set_save_id.Append(save_id_get(light->id));
+				history->tl_set_animated.Append(false);
+				history->tl_set_old_value.Append(previous);
+				history->tl_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			project_update_counts();
+			render_world_changed();
+			view_changed();
+		}
+		const auto& result = key ? key->value : light->value;
+		const VarType texture = result.Value(channels[0]);
+		const auto* resource = texture == null_ ? nullptr : ObjTypeOpt(obj_resource, texture.ToInt());
+		return MakeJsonResult(QJsonObject{{"save_id", light->save_id.ToStr().QStr()}, {"frame", frame},
+			{"existing_keyframe", key != nullptr}, {"changed", changed},
+			{"texture_save_id", resource ? QJsonValue(resource->save_id.ToStr().QStr()) : QJsonValue(QJsonValue::Null)},
+			{"texture_ready", resource && resource->ready && resource->texture > 0},
+			{"offset", QJsonArray{result.Value(channels[1]).ToReal(), result.Value(channels[2]).ToReal()}},
+			{"repeat", QJsonArray{result.Value(channels[3]).ToReal(), result.Value(channels[4]).ToReal()}}});
+	}
+
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
 	{
 		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() || !args["shape"].isString())
@@ -4263,6 +4415,20 @@ namespace CppProject
 		}
 		result["changed"] = changed;
 		return MakeJsonResult(result);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraDof(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing depth-of-field effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolCameraExposure(const QJsonObject& args, bool apply)
@@ -5862,7 +6028,9 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame);
+		if (args.contains("grouped") && !args["grouped"].isBool())
+			return MakeTextResult("grouped must be a boolean.", true);
+		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame, args["grouped"].toBool(false));
 		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
 			MakeTextResult(result.error, true);
 	}
@@ -5871,7 +6039,8 @@ namespace CppProject
 	{
 		const bool apply = args["apply"].toBool(false);
 		if ((args.contains("apply") && !args["apply"].isBool()) ||
-			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply))
+			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply) ||
+			(args.contains("grouped") && (!apply || !args["grouped"].isBool())))
 			return MakeTextResult("Provide a pose object and optional apply flag; frame requires apply.", true);
 		RealType frame;
 		if (apply && !ReadFrame(args, frame))
@@ -5890,7 +6059,7 @@ namespace CppProject
 			return MakeTextResult(result.error, true);
 		if (apply)
 		{
-			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame);
+			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame, args["grouped"].toBool(false));
 			if (!applied.error.isEmpty())
 			{
 				result.value["applied"] = applied.value;

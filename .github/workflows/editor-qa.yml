@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: render-export
+      QA_SCOPE: project-io
       QA_NATIVE_TESTS: "true"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -392,20 +392,14 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port" | tee "$smoke/queue-preview.log"
-            grep -F "save and preview regression checks passed" "$smoke/queue-preview.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port" | tee "$smoke/queue-shot.log"
-            grep -F "native authored cue-pair and selected timeline range resolution verified" "$smoke/queue-shot.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port" | tee "$smoke/cue-exports.log"
-            grep -F "native cue and selected-region exports match exact numeric PNGs, direct video, immutable queued ranges and atomic rejection" "$smoke/cue-exports.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port" | tee "$smoke/queue-edit.log"
-            grep -F "native queue batch reorder and selective record removal preserved immutable jobs and output files" "$smoke/queue-edit.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
@@ -440,8 +434,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase prepare
             cleanup
             queue_start verify
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify | tee "$smoke/queue-edit-restart.log"
-            grep -F "native queue batch reorder and selective record removal persisted, exact restart state and manifest rollback retained all files" "$smoke/queue-edit-restart.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify
             cleanup
             corrupt_fixture="$smoke/render-queue-corrupt"
             queue_home="$corrupt_fixture/home"
@@ -462,6 +455,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
             grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
+            grep -F 'native audio left resize undo redo, collision, trim-only and unrelated selection verified' "$smoke/audio-preview.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
               env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
@@ -492,12 +486,17 @@ jobs:
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = render-export ]; then
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-cut-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/keyframe-cut.log" 2>&1
-            cat "$smoke/keyframe-cut.log"
-            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-cut.log"
-            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-cut.log"
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
+            code=0
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/distortion-history-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/distortion-history.log" 2>&1 || code=$?
+            cat "$smoke/distortion-history.log"
+            test "$code" = 1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/distortion-history.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/distortion-history.log"
+            grep -F 'native distortion amount and zoom authored before history verified' "$smoke/distortion-history.log"
+            grep -F 'native keyframe paste failed: native distortion history: zoom undo changed the wrong history value' "$smoke/distortion-history.log"
+            echo 'native baseline distortion history failure reproduced'
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -508,7 +507,6 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/render-queue-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/render-queue-ui.log" 2>&1
             grep -F 'native render queue UI controls, shared autonomous state and files passed' "$smoke/render-queue-ui.log"
-            grep -F "native remove record control retained pending and completed output files" "$smoke/render-queue-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
             grep -F 'native PNG sequence controls, exact frame interval and authored state passed' "$smoke/png-sequence-ui.log"

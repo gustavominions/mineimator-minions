@@ -171,13 +171,13 @@ jobs:
           }
 
 
-      - name: verify native keyframe cut history
+      - name: verify native distortion history baseline
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-keyframe-cut-history"
-          if (Test-Path -LiteralPath $root) { throw "isolated keyframe cut test root already exists" }
+          $root = "$env:RUNNER_TEMP\native-distortion-history-baseline"
+          if (Test-Path -LiteralPath $root) { throw "isolated distortion history test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
           cmake --install build-editor --config Release --prefix $install
@@ -201,12 +201,12 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native keyframe cut history timed out"
+              throw "native distortion history baseline timed out"
             }
-            if ($proc.ExitCode -ne 0) { throw "native keyframe cut history failed, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 1) { throw "expected native distortion history baseline failure, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard')) { throw "missing native keyframe cut history evidence" }
-            Write-Host "native keyframe cut history passed"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native distortion amount and zoom authored before history verified') -or !$log.Contains('native keyframe paste failed: native distortion history: zoom undo changed the wrong history value')) { throw "wrong native distortion history baseline evidence" }
+            Write-Host "native baseline distortion history failure reproduced"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue

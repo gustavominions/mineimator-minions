@@ -6,6 +6,7 @@ on:
     branches: [native-view-timing-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Asset/Sprite.cpp'
       - 'CppProject/Mcp/McpServer.cpp'
       - 'tests/mcp_video_texture_reuse_stage.py'
 

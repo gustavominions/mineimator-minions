@@ -34,6 +34,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Asset/Sprite.cpp'
 
 permissions:
   contents: read

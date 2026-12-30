@@ -1,5 +1,6 @@
 #include "Sprite.hpp"
 
+#include "AppHandler.hpp"
 #include "Render/Texture.hpp"
 #include "Render/TexturePage.hpp"
 #include "Shader.hpp"

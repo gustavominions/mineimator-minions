@@ -11,9 +11,6 @@
 #include <QClipboard>
 #include <QJsonDocument>
 #include <QJsonObject>
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include <cstdio>
-#endif
 
 namespace CppProject
 {
@@ -1041,14 +1038,6 @@ namespace CppProject
 	void action_project_grade_copy(ScopeAny self)
 	{
 		QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(project_grade_preset()).toJson(QJsonDocument::Compact)));
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (qEnvironmentVariableIntValue("MINEIMATOR_GRADE_UI_QA") == 1 &&
-			global::_app->project_name.ToStr().QStr() == QStringLiteral("grade ui fixture"))
-		{
-			std::fprintf(stderr, "GRADE_UI_ACTION copy changed=0\n");
-			std::fflush(stderr);
-		}
-#endif
 		toast_new(self, e_toast_POSITIVE, text_get({ StringType("render/grade_copied") }));
 	}
 
@@ -1062,26 +1051,10 @@ namespace CppProject
 			const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &error);
 			if (error.error == QJsonParseError::NoError && doc.isObject() && project_grade_parse_preset(doc.object(), values))
 			{
-				const BoolType changed = action_project_grade_apply(self, values);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-				if (qEnvironmentVariableIntValue("MINEIMATOR_GRADE_UI_QA") == 1 &&
-					global::_app->project_name.ToStr().QStr() == QStringLiteral("grade ui fixture"))
-				{
-					std::fprintf(stderr, "GRADE_UI_ACTION paste changed=%d\n", changed ? 1 : 0);
-					std::fflush(stderr);
-				}
-#endif
+				action_project_grade_apply(self, values);
 				return;
 			}
 		}
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (qEnvironmentVariableIntValue("MINEIMATOR_GRADE_UI_QA") == 1 &&
-			global::_app->project_name.ToStr().QStr() == QStringLiteral("grade ui fixture"))
-		{
-			std::fprintf(stderr, "GRADE_UI_ACTION rejected changed=0\n");
-			std::fflush(stderr);
-		}
-#endif
 		toast_new(self, e_toast_WARNING, text_get({ StringType("render/grade_invalid_clipboard") }));
 	}
 

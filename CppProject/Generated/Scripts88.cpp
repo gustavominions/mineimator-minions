@@ -7,12 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include "AppHandler.hpp"
-#include "AppWindow.hpp"
-#include <QElapsedTimer>
-#include <cstdio>
-#endif
 
 namespace CppProject
 {
@@ -609,33 +603,6 @@ namespace CppProject
 	{
 		RealType dividew = sVar(content_width) - floor(static_cast<obj_scrollbar*>(Obj(idInt(sVar(tab), scroll)))->needed * IntType(12));
 		global::renderer_edit = idVar(sVar(tab), renderer);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		static QElapsedTimer gradeQaTimer;
-		const bool gradeQa = qEnvironmentVariableIntValue("MINEIMATOR_GRADE_UI_QA") == 1 && App && AppWin &&
-			global::_app->project_name.ToStr().QStr() == QStringLiteral("grade ui fixture") &&
-			(!gradeQaTimer.isValid() || gradeQaTimer.elapsed() >= 200);
-		if (gradeQa)
-		{
-			gradeQaTimer.start();
-			std::fprintf(stderr, "GRADE_UI_PANEL wid=%llu x=%.0f y=%.0f w=%.0f h=%.0f\n",
-				static_cast<unsigned long long>(AppWin->winId()), sVar(content_x).ToReal() * App->scale,
-				sVar(content_y).ToReal() * App->scale, sVar(content_width).ToReal() * App->scale,
-				sVar(content_height).ToReal() * App->scale);
-			std::fflush(stderr);
-		}
-		auto gradeQaControl = [&](const char* name) {
-			if (!gradeQa)
-				return;
-			const RealType x = sVar(dx).ToReal() + sVar(dw).ToReal() / 2.0;
-			const RealType y = sVar(dy).ToReal() + 17.0;
-			const RealType top = sVar(content_y).ToReal(), bottom = top + sVar(content_height).ToReal();
-			const RealType left = sVar(content_x).ToReal(), right = left + sVar(content_width).ToReal();
-			const bool visible = y - 17.0 >= top && y + 17.0 < bottom && x >= left && x < right;
-			std::fprintf(stderr, "GRADE_UI_CONTROL %s wid=%llu x=%.0f y=%.0f visible=%d\n",
-				name, static_cast<unsigned long long>(AppWin->winId()), x * App->scale, y * App->scale, visible ? 1 : 0);
-			std::fflush(stderr);
-		};
-#endif
 		draw_tooltip_label(self, /*"render/renderer/tip"*/ STR(5148), icons_INFO, e_toast_INFO);
 		tab_control_togglebutton(self);
 		togglebutton_add(self, /*"render/renderer/standard"*/ STR(2297), idBool(sVar(setting_theme), dark) ? IntType(icons_SPHERE_SHADING_DARK) : IntType(icons_SPHERE_SHADING), e_renderer_STANDARD, global::renderer_edit == e_renderer_STANDARD, ID_action_project_renderer);
@@ -933,33 +900,14 @@ namespace CppProject
 			draw_dragger(self, StringType("render/grade_pivot"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_pivot), 0.01, 0.0, 1.0, 0.5, 0.01, idInt(sVar(tab), tbx_grade_pivot), ID_action_project_grade_pivot);
 			tab_next(self);
 			tab_control_button_label(self);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			gradeQaControl("copy");
-#endif
 			draw_button_label(self, StringType("render/grade_copy"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_copy);
 			tab_next(self);
 			tab_control_button_label(self);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			gradeQaControl("paste");
-#endif
 			draw_button_label(self, StringType("render/grade_paste"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_paste);
 			tab_next(self);
 			tab_control_button_label(self);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			gradeQaControl("reset");
-#endif
 			if (draw_button_label(self, StringType("render/grade_reset"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
-			{
-				const BoolType changed = action_project_grade_apply(self, project_grade_default());
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-				if (qEnvironmentVariableIntValue("MINEIMATOR_GRADE_UI_QA") == 1 &&
-					global::_app->project_name.ToStr().QStr() == QStringLiteral("grade ui fixture"))
-				{
-					std::fprintf(stderr, "GRADE_UI_ACTION reset changed=%d\n", changed ? 1 : 0);
-					std::fflush(stderr);
-				}
-#endif
-			}
+				action_project_grade_apply(self, project_grade_default());
 			tab_next(self);
 			tab_collapse_end(self);
 		}

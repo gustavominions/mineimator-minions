@@ -76,4 +76,84 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     assert call("project_action", action="open", path=saved["path"])["loaded"]
     call("set_playback", marker=12)
     assert capture(target) == actual
-    print("pose transfer and save/reopen passed")
+    call("pose_library", action="capture", save_id=cube, name="invalid", error=True)
+    entry = call("pose_library", action="capture", save_id=source, name="standing")
+    pose_id = entry["id"]
+    assert entry["pose"] == actual
+    assert call("pose_library", action="get", pose_id=pose_id) == entry
+    assert call("pose_library", action="list")["poses"] == [
+        {"id": pose_id, "name": "standing", "model": actual["model"], "parts": len(actual["parts"])}
+    ]
+    call("pose_library", action="clone", pose_id=pose_id, name="STANDING", error=True)
+    clone = call("pose_library", action="clone", pose_id=pose_id, name="duplicate")
+    clone_id = clone["id"]
+    assert clone_id != pose_id and clone["pose"] == actual
+    renamed = call("pose_library", action="rename", pose_id=clone_id, name="alternative")
+    assert renamed["id"] == clone_id and renamed["pose"] == actual
+    call("history_action", action="undo")
+    assert call("pose_library", action="get", pose_id=clone_id) == clone
+    call("history_action", action="redo")
+    assert call("pose_library", action="get", pose_id=clone_id) == renamed
+    call("pose_library", action="delete", pose_id=clone_id)
+    call("pose_library", action="get", pose_id=clone_id, error=True)
+    call("history_action", action="undo")
+    assert call("pose_library", action="get", pose_id=clone_id) == renamed
+    call("history_action", action="redo")
+    call("pose_library", action="get", pose_id=clone_id, error=True)
+
+    call("apply_pose", save_id=target, pose=original, frame=20)
+    call("set_playback", marker=20)
+    assert capture(target) == original
+    result = call("pose_library", action="apply", pose_id=pose_id, save_id=target, frame=20)
+    assert set(result["completed"]) == actual["parts"].keys(), result
+    call("set_playback", marker=20)
+    assert capture(target) == actual
+
+    saved = call("project_action", action="save")
+    project_path = Path(saved["path"])
+    document = json.loads(project_path.read_bytes())
+    assert document["format"] == 41 and document["pose_library"] == {"version": 1, "poses": [entry]}
+    assert "animation_layers" not in document
+    assert call("project_action", action="open", path=saved["path"])["loaded"]
+    assert call("pose_library", action="get", pose_id=pose_id) == entry
+    call("set_playback", marker=20)
+    assert capture(target) == actual
+
+    invalid = copy.deepcopy(document)
+    invalid["pose_library"]["poses"].append(copy.deepcopy(entry))
+    invalid_path = project_path.parent / "invalid-pose.miproject"
+    invalid_path.write_text(json.dumps(invalid), encoding="utf-8")
+    call("project_action", action="open", path=str(invalid_path), error=True)
+    assert call("pose_library", action="get", pose_id=pose_id) == entry
+    assert capture(target) == actual
+
+    call("add_keyframe", save_id=cube, frame=0, values={"POS_X": 0})
+    call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 10})
+    call("set_keyframe_channel_curve", save_id=cube, frame=0, channel="POS_X",
+         ease_in=[0.2, 0.8], ease_out=[0.7, 0.1])
+    layer_cube = call("create_object", type="cube", name="layer-source")["save_id"]
+    call("add_keyframe", save_id=layer_cube, frame=0, values={"POS_X": 1})
+    call("add_keyframe", save_id=layer_cube, frame=10, values={"POS_X": 4})
+    call("create_animation_layer_clip", save_id=layer_cube, name="layer", start_frame=0, end_frame=10)
+    layers_before = call("list_animation_layers", include_keys=True)
+    curve_before = call("get_timeline", save_id=cube)["keyframes"]
+    saved = call("project_action", action="save")
+    document = json.loads(Path(saved["path"]).read_bytes())
+    assert document["format"] == 41 and document["pose_library"]["poses"] == [entry]
+    assert document["animation_layers"]["clips"]
+    encoded_curve = next(t for t in document["timelines"] if t["id"] == cube)["keyframes"]["0"]["CHANNEL_CURVES"]
+    assert json.loads(encoded_curve)["POS_X"] == [[0.2, 0.8], [0.7, 0.1]]
+    assert call("project_action", action="open", path=saved["path"])["loaded"]
+    assert call("pose_library", action="get", pose_id=pose_id) == entry
+    assert call("list_animation_layers", include_keys=True) == layers_before
+    curves_after = call("get_timeline", save_id=cube)["keyframes"]
+    assert [(x["frame"], x["values"]) for x in curves_after] == [(x["frame"], x["values"]) for x in curve_before]
+    call("pose_library", action="delete", pose_id=pose_id)
+    saved = call("project_action", action="save")
+    document = json.loads(Path(saved["path"]).read_bytes())
+    assert document["format"] == 40 and "pose_library" not in document
+    assert next(t for t in document["timelines"] if t["id"] == cube)["keyframes"]["0"]["CHANNEL_CURVES"] == encoded_curve
+    assert call("project_action", action="open", path=saved["path"])["loaded"]
+    assert call("pose_library", action="list")["poses"] == []
+    assert call("list_animation_layers", include_keys=True) == layers_before
+    print("pose transfer, catalog history, combined persistence and save/reopen passed")

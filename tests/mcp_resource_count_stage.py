@@ -33,14 +33,18 @@ def call(name,/,*,raw=False,**arguments):
     assert not result.get("isError"),(name,arguments,result)
     return result if raw else json.loads(result["content"][0]["text"])
 
-def ready(resources=()):
+def ready(resources=(),project_file=None):
     end=time.monotonic()+120
     while time.monotonic()<end:
-        if call("render_queue_status")["editor_idle"]:
-            entries={r["save_id"]:r for r in call("list_resources")["resources"]}
+        app=call("get_app_state")
+        entries={r["save_id"]:r for r in call("list_resources")["resources"]}
+        queue=call("render_queue_status")
+        same_project=project_file is None or Path(app["project_file"]).resolve()==project_file.resolve()
+        if app["assets_ready"] and not app["window_state"] and same_project and queue["editor_idle"]:
             if all(sid in entries and entries[sid]["ready"] for sid in resources): return
-        time.sleep(.1)
-    raise AssertionError("resources not ready")
+        time.sleep(.25)
+    missing={sid:entries.get(sid) for sid in resources if sid not in entries or not entries[sid]["ready"]}
+    raise AssertionError(("resources not ready",missing,entries,app,queue))
 
 def png(path,rgb):
     def chunk(kind,data):
@@ -60,7 +64,7 @@ def registry():
     return loaded
 
 def preview(camera):
-    result=call("render_camera_frame",raw=True,camera_save_id=camera,renderer="quick",
+    result=call("render_camera_frame",raw=True,camera_save_id=camera,renderer="standard",
                 width=960,height=540,frame=0,remove_background=True)
     meta=json.loads(result["content"][0]["text"])
     image=base64.b64decode(result["content"][1]["data"],validate=True)
@@ -101,23 +105,25 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         textures.append(sid)
         ready(textures)
     a,b,mat,norm=textures
-    font_file=Path(__file__).resolve().parents[1]/"Assets/Data/Fonts/notomono_regular.ttf"
+    font_file=root/"count-fixture.ttf"
+    font_file.write_bytes((Path(__file__).resolve().parents[1]/"Assets/Data/Fonts/notomono_regular.ttf").read_bytes())
     font=call("import_asset",type="font",path=str(font_file))["save_id"]
     ready((*textures,font))
     noise=root/"noise.wav"
     rng=random.Random(7261)
     with wave.open(str(noise),"wb") as out:
-        out.setnchannels(2)
+        out.setnchannels(1)
         out.setsampwidth(2)
-        out.setframerate(44100)
-        out.writeframes(b"".join(struct.pack("<hh",rng.randrange(-10000,10001),rng.randrange(-10000,10001)) for _ in range(2205)))
+        out.setframerate(16000)
+        out.writeframes(b"".join(struct.pack("<h",rng.randrange(-2048,2048)) for _ in range(8000)))
     sound=call("import_asset",type="sound",path=str(noise))["save_id"]
     resources=(*textures,font,sound)
     ready(resources)
     camera=call("create_object",type="camera",name="count camera")["save_id"]
-    call("camera_look_at",save_id=camera,pos=[0,-220,80],target=[0,0,30])
+    call("camera_look_at",save_id=camera,pos=[0,-180,50],target=[0,0,20])
     call("set_environment",sky_clouds_show=False,ground_show=False)
-    cube=call("create_object",type="cube",name="animated texture seed")["save_id"]
+    cube=call("create_object",type="cube",name="animated texture seed",
+                values={"SCA_X":5,"SCA_Y":5,"SCA_Z":5,"RGB_MUL":"#FFFFFF"})["save_id"]
     call("bind_resource",save_id=cube,resource_save_id=a,slot="texture")
     call("bind_resource",save_id=cube,resource_save_id=mat,slot="material")
     call("bind_resource",save_id=cube,resource_save_id=norm,slot="normal")
@@ -127,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
             "TEXTURE_MATERIAL_OBJ":mat,"TEXTURE_NORMAL_OBJ":norm,"TRANSITION":"linear"})
     text=call("create_object",type="text",name="text reference")["save_id"]
     call("bind_resource",save_id=text,resource_save_id=font,slot="font")
-    call("add_keyframe",save_id=text,frame=0,values={"TEXT":"asset fixture","TEXT_FONT":font})
+    call("add_keyframe",save_id=text,frame=0,values={"TEXT":"asset fixture","TEXT_FONT":font,"POS_X":200})
     audio=call("create_object",type="audio_track",name="noise reference")["save_id"]
     call("add_keyframe",save_id=audio,frame=0,values={"SOUND_OBJ":sound,"SOUND_VOLUME":.5})
     call("set_playback",marker=0,playing=False)
@@ -150,8 +156,10 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         t["parent_tree_index"]=root_index+n
         t["hide"]=int(n>=64)
         for key in t["keyframes"].values():
-            key["POS_X"]=key.get("POS_X",0)+(n%16-8)*10
-            key["POS_Z"]=key.get("POS_Z",0)+(n//16)*10
+            key["SCA_X"]=key["SCA_Y"]=key["SCA_Z"]=1
+            key["POS_X"]=key.get("POS_X",0)+(n%16-8)*18
+            key["POS_Y"]=220+(n//16)*18
+            key["POS_Z"]=key.get("POS_Z",0)+(n%4)*18
         clones.append(t)
     doc["timelines"].extend(clones)
     order=(True,False,False,True,False,True,True,False)
@@ -161,13 +169,16 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         path.write_text(json.dumps(case),encoding="utf-8")
         opened=call("project_action",action="open",path=str(path),native_count_legacy=False,native_count_oracle=True)
         assert opened["loaded"] and opened["native_counts"]["mismatch"]==0,opened
-        ready(resources)
+        print("native count reopen",maps,flush=True)
+        ready(resources,path)
         loaded=registry()
         assert not (occupied-set(loaded)),(len(occupied),len(loaded))
         call("set_playback",marker=0,playing=False)
         canonical=save()
         original_png=preview(camera)
         assert values(cube,0)["TEXTURE_OBJ"]==a
+        visible=call("get_timeline",save_id=cube)
+        print("native count visible target",visible["save_id"],values(cube,0),flush=True)
         metrics,_=edit(cube,b,False,oracle=True)
         assert metrics["material_maps"]==maps,metrics
         count_by_sid={row[1]:row[2] for row in metrics["counts"]}
@@ -208,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         restored=save()
         assert preview(camera)==original_png
         assert call("project_action",action="open",path=str(path))["loaded"]
-        ready(resources)
+        ready(resources,path)
         assert preview(camera)==original_png
         assert save()==restored
         assert not (occupied-set(registry()))

@@ -469,18 +469,14 @@ namespace CppProject
 		newfn = global::save_folder + /*"/"*/ STR(17) + sVar(filename);
 		if (sVar(type) == e_res_type_PACK || sVar(type) == e_res_type_PACK_UNZIPPED)
 		{
-			if (!file_exists_lib(fn))
-				fn = packs_directory_get() + sVar(filename);
-			directory_create_lib(packs_directory_get());
 			packfn = packs_directory_get() + sVar(filename);
-			if (fn != packfn && !file_copy_lib(fn, packfn))
+			if (!file_exists_lib(fn))
+				fn = packfn;
+			directory_create_lib(packs_directory_get());
+			const bool cached = fn == packfn || QFile::copy(fn.QStr(), packfn.QStr());
+			if (file_get_size(fn) > pack_copy_threshold &&
+				(cached || PackImportSameFile(fn.QStr(), packfn.QStr())))
 				return IntType(0);
-			if (file_get_size(fn) > pack_copy_threshold)
-			{
-				if (fn != newfn && file_exists_lib(newfn))
-					file_delete_lib(newfn);
-				return IntType(0);
-			}
 		}
 		if (fn != newfn)
 			file_copy_lib(fn, newfn);

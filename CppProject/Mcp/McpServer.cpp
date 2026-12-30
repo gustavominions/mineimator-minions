@@ -10,6 +10,7 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerService.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -1303,6 +1304,15 @@ namespace CppProject
 		tools.append(MakeToolDef("get_app_state", "Get live Mine-imator project, playback, renderer, and selection state.", QJsonObject()));
 		{
 			QJsonObject p;
+			p["camera_save_id"] = QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256},
+				{"description", "Inspect this camera instead of the current default preview camera"}};
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Planned video start; default 0"}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Exclusive planned video end; default timeline length"}};
+			p["fps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 240}, {"description", "Planned output FPS; default 30"}};
+			tools.append(MakeToolDef("get_shot_context", "Read the exact default preview camera or an explicit camera, its current local lens settings and authored keyframe span, scene camera/light counts and a non-rendering video range estimate. Readiness fields describe current editor gates, not guaranteed GPU or output-file success.", p));
+		}
+		{
+			QJsonObject p;
 			p["offset"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}, {"description", "Skip matching timelines in native list order"}};
 			p["limit"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "Return at most this many matching timelines; default 128 for queries"}};
 			p["type_ids"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 32}, {"uniqueItems", true},
@@ -1552,6 +1562,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["new_name"] = MakeProp("string", "New clip name (1 to 256 characters after trimming)");
+			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1608,7 +1624,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
@@ -1640,6 +1656,8 @@ namespace CppProject
 			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
 			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
 			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
+			p["contrast"] = MakeProp("number", "Creative project contrast factor from 0 to 4; one is neutral");
+			p["contrast_pivot"] = MakeProp("number", "Display-referred contrast center from 0 to 1; default 0.5");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -1795,6 +1813,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["action"] = MakeProp("string", "list, capture, get, clone, rename, delete or apply");
+			p["pose_id"] = MakeProp("string", "Saved pose identifier");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone or rename");
+			p["save_id"] = MakeProp("string", "Model root for capture or apply");
+			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, rename and delete are native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Particle spawner timeline save_id");
 			p["spawn_constant"] = MakeProp("boolean", "Continuously spawn particles");
 			p["spawn_amount"] = MakeProp("number", "Particles per minute when continuous, or per burst");
@@ -1857,8 +1884,9 @@ namespace CppProject
 		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress, terminal status and the next project's path. Project switching is manual.", QJsonObject()));
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry or clear; pause finishes the current render, retry restarts a failed or cancelled job");
+			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry, clear or open_next_project; opening explicitly switches the saved project without starting renders");
 			p["job_id"] = MakeProp("string", "Queue job ID for cancel or retry");
+			p["project_path"] = MakeProp("string", "Required for open_next_project: exact next_project_path from queue status. Opening a different project resets editor undo history and selection.");
 			tools.append(MakeToolDef("render_queue_control", "Control the saved render queue. Clear removes records, never output files.", p, {"action"}));
 		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, e_modifier, and transition names.", QJsonObject()));
@@ -1907,6 +1935,7 @@ namespace CppProject
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
 		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "get_shot_context") return ToolGetShotContext(args);
 		if (name == "list_enums") return ToolListEnums();
 		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
@@ -1947,7 +1976,8 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -1956,6 +1986,7 @@ namespace CppProject
 		if (name == "configure_ik") return ToolConfigureIK(args);
 		if (name == "capture_pose") return ToolCapturePose(args);
 		if (name == "apply_pose") return ToolApplyPose(args);
+		if (name == "pose_library") return ToolPoseLibrary(args);
 		if (name == "configure_particles") return ToolConfigureParticles(args);
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
@@ -3232,8 +3263,9 @@ namespace CppProject
 		const bool changed = stored != encoded;
 		if (changed)
 		{
-			const QList<QPair<IntType, VarType>> edits{qMakePair(IntType(e_value_CHANNEL_CURVES), VarType(encoded))};
-			if (!ApplyTimelineEdits(tl, frame, true, edits))
+			PrepareTimelineEdit(tl, frame);
+			kf = FindKeyframe(tl, frame);
+			if (!CommitChannelCurveValue(tl, kf, encoded))
 				return MakeTextResult("Failed to edit independent keyframe curve.", true);
 		}
 		const QJsonObject data = ChannelCurves::EncodeObject(set);
@@ -4048,16 +4080,14 @@ namespace CppProject
 		return ObjTypeOpt(obj_timeline, part->parent.ToInt())->model_part_name.ToStr().QStr();
 	}
 
-	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	static QString CapturePoseRecipe(obj_timeline* root, QJsonObject& pose)
 	{
 		if (global::_app->timeline_playing || global::frame_inline_target != null_)
-			return MakeTextResult("Pause playback and finish the active inline edit first.", true);
-		obj_timeline* root = FindTimelineByArg(args);
+			return "Pause playback and finish the active inline edit first.";
 		QString model;
 		QHash<QString, obj_timeline*> parts;
 		if (!ReadPoseRig(root, model, parts))
-			return MakeTextResult("Expected a model with 1 to 256 uniquely named model parts and internal parents.", true);
-
+			return "Expected a model with 1 to 256 uniquely named model parts and internal parents.";
 		QJsonObject items;
 		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
 		{
@@ -4067,13 +4097,23 @@ namespace CppProject
 			{
 				const double value = part->value.Value(vid).ToReal();
 				if (!std::isfinite(value))
-					return MakeTextResult("Nonfinite rotation in model part: " + it.key(), true);
+					return "Nonfinite rotation in model part: " + it.key();
 				rotation.append(value);
 			}
 			items[it.key()] = QJsonObject{{"parent", PosePartParent(root, part)}, {"rotation", rotation}};
 		}
-		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
-			{"pose", QJsonObject{{"version", 1}, {"model", model}, {"parts", items}}}});
+		pose = QJsonObject{{"version", 1}, {"model", model}, {"parts", items}};
+		return QString();
+	}
+
+	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	{
+		obj_timeline* root = FindTimelineByArg(args);
+		QJsonObject pose;
+		const QString error = CapturePoseRecipe(root, pose);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()}, {"pose", pose}});
 	}
 
 	QJsonObject McpServer::ToolApplyPose(const QJsonObject& args)
@@ -4129,6 +4169,94 @@ namespace CppProject
 		}
 		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
 			{"frame", frame}, {"completed", completed}, {"undo_grouped", false}});
+	}
+
+	QJsonObject McpServer::ToolPoseLibrary(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString();
+		PoseCatalog poses = global::_app->pose_library ? *global::_app->pose_library : PoseCatalog();
+		if (action == "list")
+		{
+			QJsonArray summaries;
+			for (const QJsonValue& value : poses)
+			{
+				QJsonObject entry = value.toObject();
+				const QJsonObject recipe = entry.take("pose").toObject();
+				entry["model"] = recipe["model"];
+				entry["parts"] = recipe["parts"].toObject().size();
+				summaries.append(entry);
+			}
+			return MakeJsonResult(QJsonObject{{"poses", summaries}});
+		}
+		int index = -1;
+		if (action != "capture")
+		{
+			const QString id = args["pose_id"].toString();
+			for (int i = 0; i < poses.size(); ++i)
+				if (poses[i].toObject()["id"].toString() == id)
+				{
+					index = i;
+					break;
+				}
+			if (index < 0)
+				return MakeTextResult("Saved pose not found.", true);
+		}
+		if (action == "get")
+			return MakeJsonResult(poses[index].toObject());
+		if (action == "apply")
+		{
+			QJsonObject edit{{"save_id", args["save_id"]}, {"pose", poses[index].toObject()["pose"]}};
+			if (args.contains("frame"))
+				edit["frame"] = args["frame"];
+			return ToolApplyPose(edit);
+		}
+		if (!AnimationLayerEditorIdle())
+			return MakeTextResult("Finish the current editor operation first.", true);
+		QJsonObject entry;
+		if (action == "delete")
+		{
+			entry = poses.takeAt(index).toObject();
+		}
+		else if (action == "capture" || action == "clone" || action == "rename")
+		{
+			const QString name = args["name"].toString().trimmed();
+			if (!PoseLibraryJson::Name(name, 128))
+				return MakeTextResult("Provide a pose name of 1 to 128 characters.", true);
+			for (int i = 0; i < poses.size(); ++i)
+				if ((action != "rename" || i != index) &&
+					poses[i].toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
+					return MakeTextResult("Pose name already exists.", true);
+			if (action == "rename")
+			{
+				entry = poses[index].toObject();
+				if (entry["name"].toString() == name)
+					return MakeJsonResult(entry);
+				entry["name"] = name;
+				poses[index] = entry;
+			}
+			else
+			{
+				QJsonObject recipe;
+				if (action == "capture")
+				{
+					const QString error = CapturePoseRecipe(FindTimelineByArg(args), recipe);
+					if (!error.isEmpty())
+						return MakeTextResult(error, true);
+				}
+				else
+					recipe = poses[index].toObject()["pose"].toObject();
+				entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
+				poses.append(entry);
+			}
+		}
+		else
+			return MakeTextResult("Unknown pose library action.", true);
+
+		PoseCatalog validated;
+		if (!poses.isEmpty() && !PoseLibraryJson::Decode(PoseLibraryJson::Encode(poses), validated))
+			return MakeTextResult("Pose library exceeds limits or contains an invalid recipe.", true);
+		CommitPoseLibrary(std::move(poses));
+		return MakeJsonResult(entry);
 	}
 
 	QJsonObject McpServer::ToolConfigureParticles(const QJsonObject& args)
@@ -4339,6 +4467,8 @@ namespace CppProject
 		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
 		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
 		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
+		out["contrast"] = global::_app->project_grade_contrast;
+		out["contrast_pivot"] = global::_app->project_grade_pivot;
 		return MakeJsonResult(out);
 	}
 
@@ -4359,6 +4489,8 @@ namespace CppProject
 		IntType liftColor = app->project_grade_lift_color;
 		IntType gammaColor = app->project_grade_gamma_color;
 		IntType gainColor = app->project_grade_gain_color;
+		double contrast = app->project_grade_contrast;
+		double contrastPivot = app->project_grade_pivot;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4422,6 +4554,17 @@ namespace CppProject
 				else
 					gainColor = color;
 			}
+			else if (it.key() == "contrast" || it.key() == "contrast_pivot")
+			{
+				const double value = it.value().toDouble();
+				const double maximum = it.key() == "contrast" ? 4.0 : 1.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0.0 || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "contrast")
+					contrast = value;
+				else
+					contrastPivot = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4436,8 +4579,10 @@ namespace CppProject
 		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
 		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
 		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		const bool changeContrast = contrast != app->project_grade_contrast;
+		const bool changeContrastPivot = contrastPivot != app->project_grade_pivot;
 		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
-			changeLiftColor || changeGammaColor || changeGainColor)
+			changeLiftColor || changeGammaColor || changeGainColor || changeContrast || changeContrastPivot)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4460,6 +4605,10 @@ namespace CppProject
 				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
 			if (changeGainColor)
 				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
+			if (changeContrast)
+				action_project_grade_contrast(ScopeAny(app->id), RealType(contrast), IntType(0));
+			if (changeContrastPivot)
+				action_project_grade_pivot(ScopeAny(app->id), RealType(contrastPivot), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}
@@ -4867,11 +5016,9 @@ namespace CppProject
 				!global::_app->place_build && !global::_app->place_selection;
 		}
 
-		bool RenderQueueProjectSnapshot(QString& path, QByteArray& digest)
+		bool RenderQueueFileSnapshot(const QString& input, QString& path, QByteArray& digest)
 		{
-			if (!global::_app || global::_app->project_changed || load_active())
-				return false;
-			QFileInfo info(global::_app->project_file.ToStr().QStr());
+			QFileInfo info(input);
 			path = info.canonicalFilePath();
 			if (path.isEmpty() || !info.isFile() || info.suffix().compare("miproject", Qt::CaseInsensitive) != 0)
 				return false;
@@ -4881,6 +5028,12 @@ namespace CppProject
 				return false;
 			digest = hash.result();
 			return true;
+		}
+
+		bool RenderQueueProjectSnapshot(QString& path, QByteArray& digest)
+		{
+			return global::_app && !global::_app->project_changed && !load_active() &&
+				RenderQueueFileSnapshot(global::_app->project_file.ToStr().QStr(), path, digest);
 		}
 
 		bool RenderQueueOutputPath(const QString& input, QString& output)
@@ -5323,6 +5476,54 @@ namespace CppProject
 			renderQueueRunning = false;
 			renderQueuePauseReason = "paused by user";
 		}
+		else if (action == "open_next_project")
+		{
+			if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
+				return MakeTextResult("Pause the queue and wait for the editor to become idle before opening a project.", true);
+			if (global::_app->project_changed)
+				return MakeTextResult("Save or discard the current project's changes explicitly before opening another project.", true);
+			const RenderQueueEntry* next = nullptr;
+			for (const RenderQueueEntry& entry : renderQueue)
+				if (entry.phase == RenderQueueEntry::Phase::Pending)
+				{
+					next = &entry;
+					break;
+				}
+			if (!next)
+				return MakeTextResult("No pending render queue jobs.", true);
+			const QString target = next->projectPath;
+			const QByteArray expected = next->projectDigest;
+			if (!args["project_path"].isString() || RenderQueuePathKey(args["project_path"].toString()) != RenderQueuePathKey(target))
+				return MakeTextResult("project_path must match the next_project_path from queue status.", true);
+			QString path;
+			QByteArray digest;
+			if (!RenderQueueFileSnapshot(target, path, digest) || RenderQueuePathKey(path) != RenderQueuePathKey(target) ||
+				digest != expected || QFileInfo(path).suffix() != "miproject")
+				return MakeTextResult("The next queued project file changed or is unavailable. The current project was not closed.", true);
+			QString current;
+			QByteArray currentDigest;
+			if (!RenderQueueProjectSnapshot(current, currentDigest))
+				return MakeTextResult("The current project is not safely saved. Open the next project manually after resolving it.", true);
+			if (RenderQueuePathKey(current) == RenderQueuePathKey(path))
+			{
+				if (currentDigest != expected)
+					return MakeTextResult("The active project no longer matches the queued snapshot.", true);
+				renderQueuePauseReason = "queued project already active; resume explicitly";
+				return MakeJsonResult(RenderQueueStatus());
+			}
+			QScopedValueRollback<bool> guard(dispatching, true);
+			if (!project_load(ScopeAny(global::_app->id), StringType(path)))
+				return MakeTextResult("The native editor could not open the next queued project.", true);
+			QString loaded;
+			QByteArray loadedDigest;
+			if (!RenderQueueFileSnapshot(global::_app->project_file.ToStr().QStr(), loaded, loadedDigest) ||
+				RenderQueuePathKey(loaded) != RenderQueuePathKey(target) || loadedDigest != expected)
+			{
+				renderQueuePauseReason = "opened project did not match the queued snapshot";
+				return MakeTextResult(renderQueuePauseReason, true);
+			}
+			renderQueuePauseReason = "queued project opened; wait for assets and resume explicitly";
+		}
 		else if (action == "clear")
 		{
 			if (renderQueueRunning || renderQueueActive >= 0)
@@ -5396,7 +5597,7 @@ namespace CppProject
 			}
 		}
 		else
-			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry or clear.", true);
+			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry, clear or open_next_project.", true);
 		return MakeJsonResult(RenderQueueStatus());
 	}
 
@@ -5586,7 +5787,7 @@ namespace CppProject
 		dialog->setWindowModality(Qt::NonModal);
 		dialog->resize(820, 520);
 		auto* layout = new QVBoxLayout(dialog);
-		auto* description = new QLabel("Saved queue for multiple projects. Add jobs from the active saved project. Open each next project and resume explicitly. Closing this window does not stop rendering. Retry starts the job again.", dialog);
+		auto* description = new QLabel("Saved queue for multiple projects. Add jobs from the active saved project. Open the next project and resume explicitly. Opening another project resets editor undo history and selection. Closing this window does not stop rendering. Retry starts the job again.", dialog);
 		description->setWordWrap(true);
 		layout->addWidget(description);
 		auto* form = new QFormLayout;
@@ -5667,6 +5868,8 @@ namespace CppProject
 		auto* controls = new QHBoxLayout;
 		layout->addLayout(controls);
 		auto* run = new QPushButton("Start / resume", dialog);
+		auto* openNext = new QPushButton("Open next project", dialog);
+		openNext->setObjectName("queueOpenNextProject");
 		auto* pause = new QPushButton("Pause", dialog);
 		auto* cancel = new QPushButton("Cancel selected", dialog);
 		auto* retry = new QPushButton("Retry selected", dialog);
@@ -5676,7 +5879,7 @@ namespace CppProject
 		cancel->setObjectName("queueCancel");
 		retry->setObjectName("queueRetry");
 		clear->setObjectName("queueClear");
-		for (auto* button : {run, pause, cancel, retry, clear})
+		for (auto* button : {openNext, run, pause, cancel, retry, clear})
 			controls->addWidget(button);
 		auto* status = new QLabel(dialog);
 		status->setObjectName("queueStatus");
@@ -5691,7 +5894,7 @@ namespace CppProject
 			const int row = table->currentRow();
 			return row >= 0 && table->item(row, 0) ? table->item(row, 0)->text() : QString();
 		};
-		auto refresh = [this, cameras, table, status, add, run, pause, cancel, retry, clear, selectedId]()
+		auto refresh = [this, cameras, table, status, add, run, openNext, pause, cancel, retry, clear, selectedId]()
 		{
 			QVector<QPair<QString, QString>> entries;
 			if (global::_app && IsAssetsReady())
@@ -5763,6 +5966,7 @@ namespace CppProject
 			const bool persistent = current["persistent"].toBool();
 			add->setEnabled(persistent && stopped && cameras->count() && idle);
 			run->setEnabled(persistent && state != "running" && ((pending && idle) || state == "pausing"));
+			openNext->setEnabled(persistent && stopped && idle && pending && !activeProject.isEmpty() && !global::_app->project_changed);
 			pause->setEnabled(state == "running");
 			cancel->setEnabled(selectedState == "pending" || selectedState == "running");
 			retry->setEnabled(stopped && (selectedState == "failed" || selectedState == "cancelled"));
@@ -5799,6 +6003,12 @@ namespace CppProject
 			showResult(ToolRenderQueueControl(QJsonObject{{"action", action}, {"job_id", selectedId()}}));
 			refresh();
 		};
+		QObject::connect(openNext, &QPushButton::clicked, dialog, [this, showResult, refresh]()
+		{
+			const QJsonObject state = RenderQueueStatus();
+			showResult(ToolRenderQueueControl(QJsonObject{{"action", "open_next_project"}, {"project_path", state["next_project_path"]}}));
+			refresh();
+		});
 		QObject::connect(run, &QPushButton::clicked, dialog, [command]() { command("resume"); });
 		QObject::connect(pause, &QPushButton::clicked, dialog, [command]() { command("pause"); });
 		QObject::connect(cancel, &QPushButton::clicked, dialog, [command]() { command("cancel"); });
@@ -6510,6 +6720,93 @@ namespace CppProject
 			return MakeJsonResult(out);
 		}
 		return MakeTextResult("Unknown history action (use undo or redo): " + act, true);
+	}
+
+	QJsonObject McpServer::ToolGetShotContext(const QJsonObject& args)
+	{
+		const bool explicitCamera = args.contains("camera_save_id");
+		if (explicitCamera && (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			args["camera_save_id"].toString().size() > 256))
+			return MakeTextResult("camera_save_id must be a nonempty string of at most 256 characters.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "camera_save_id" && it.key() != "start_frame" && it.key() != "end_frame" && it.key() != "fps")
+				return MakeTextResult("Unknown shot context property: " + it.key(), true);
+
+		auto* app = global::_app;
+		const double start = args["start_frame"].toDouble(0);
+		const double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
+		const double fps = args["fps"].toDouble(30);
+		if ((args.contains("start_frame") && (!args["start_frame"].isDouble() || !std::isfinite(start) || start < 0)) ||
+			(args.contains("end_frame") && (!args["end_frame"].isDouble() || !std::isfinite(end) || end < 0)) ||
+			(args.contains("fps") && (!args["fps"].isDouble() || !std::isfinite(fps) || fps < 1 || fps > 240 || fps != std::floor(fps))))
+			return MakeTextResult("Frame bounds must be finite nonnegative numbers and fps must be an integer from 1 to 240.", true);
+		if (end <= start && (args.contains("start_frame") || args.contains("end_frame")))
+			return MakeTextResult("end_frame must be greater than start_frame.", true);
+		const double tempo = app->project_tempo.ToReal();
+		const uint64_t frames = start >= 0 && end > start ? ExportJob::FrameCount(start, end, tempo, fps) : 0;
+
+		auto* cam = FindCameraByArg(args);
+		if (explicitCamera && !cam)
+			return MakeTextResult("Camera timeline not found.", true);
+		const char* source = !cam ? "none" : explicitCamera ? "explicit" :
+			(app->timeline_camera == cam->id ? "active" : "first_camera");
+		QJsonValue camera(QJsonValue::Null);
+		if (cam)
+		{
+			QJsonObject c = SerializeTimelineSummary(cam);
+			double first = std::numeric_limits<double>::infinity(), last = -first;
+			qint64 count = 0;
+			if (List* keys = FindList(cam->keyframe_list))
+				for (IntType i = 0; i < keys->vec.size(); ++i)
+					if (auto* key = ObjTypeOpt(obj_keyframe, keys->vec[i].value.ToInt()))
+					{
+						const double frame = key->position.ToReal();
+						if (std::isfinite(frame))
+						{
+							first = std::min(first, frame);
+							last = std::max(last, frame);
+							++count;
+						}
+					}
+			c["keyframes"] = QJsonObject{{"count", count},
+				{"first_frame", count ? QJsonValue(first) : QJsonValue(QJsonValue::Null)},
+				{"last_frame", count ? QJsonValue(last) : QJsonValue(QJsonValue::Null)}};
+			c["local_lens"] = QJsonObject{{"fov_degrees", cam->value.Value(e_value_CAM_FOV).ToReal()},
+				{"use_project_size", bool(cam->value.Value(e_value_CAM_SIZE_USE_PROJECT))},
+				{"keep_aspect_ratio", bool(cam->value.Value(e_value_CAM_SIZE_KEEP_ASPECT_RATIO))},
+				{"width", cam->value.Value(e_value_CAM_WIDTH).ToReal()}, {"height", cam->value.Value(e_value_CAM_HEIGHT).ToReal()}};
+			camera = c;
+		}
+		qint64 cameras = 0, pointLights = 0, spotLights = 0;
+		if (List* tls = FindList(app->project_timeline_list))
+			for (IntType i = 0; i < tls->vec.size(); ++i)
+				if (auto* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt()))
+				{
+					if (tl->type == e_tl_type_CAMERA) ++cameras;
+					else if (tl->type == e_tl_type_POINT_LIGHT) ++pointLights;
+					else if (tl->type == e_tl_type_SPOT_LIGHT) ++spotLights;
+				}
+		const QString state = app->window_state.QStr();
+		const bool exportBlocked = renderQueueRunning || state == "export_movie" || state == "export_image";
+		const bool idle = RenderQueueEditorIdle() && !lastExport.Active();
+		const QFileInfo project(app->project_file.ToStr().QStr());
+		const bool saved = !app->project_changed && project.isFile() &&
+			project.suffix().compare("miproject", Qt::CaseInsensitive) == 0;
+		QJsonObject out{{"camera", camera}, {"camera_source", source}, {"timeline_marker", app->timeline_marker.ToReal()},
+			{"timeline_length", app->timeline_length.ToReal()}, {"project_tempo", tempo},
+			{"timeline_playing", bool(app->timeline_playing)}, {"project_width", app->project_video_width.ToReal()},
+			{"project_height", app->project_video_height.ToReal()},
+			{"scene_counts", QJsonObject{{"cameras", cameras}, {"point_lights", pointLights}, {"spot_lights", spotLights}}},
+			{"preview", QJsonObject{{"dispatch_allowed", !exportBlocked && cam != nullptr},
+				{"renderers", QJsonArray{"realistic", "standard", "quick"}}, {"window_state", state}}},
+			{"video_range", QJsonObject{{"start_frame", start}, {"end_frame", end}, {"fps", fps},
+				{"output_frames", frames ? QJsonValue(qint64(frames)) : QJsonValue(QJsonValue::Null)},
+				{"seconds", frames ? QJsonValue((end - start) / tempo) : QJsonValue(QJsonValue::Null)},
+				{"queue_range_valid", frames > 0 && frames <= 100000}}},
+			{"queue_preconditions", QJsonObject{{"editor_idle", idle}, {"saved_project_present", saved},
+				{"paused", !renderQueueRunning && renderQueueActive < 0}, {"manifest_not_blocked", !renderQueuePersistenceBlocked},
+				{"remaining_slots", qint64(64 - renderQueue.size())}}}};
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolRenderCameraFrame(const QJsonObject& args)

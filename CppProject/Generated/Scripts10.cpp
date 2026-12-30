@@ -916,6 +916,16 @@ namespace CppProject
 		project_grade_color_set(self, sInt(project_grade_gain_color), ID_action_project_grade_gain_color, color);
 	}
 	
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_contrast), ID_action_project_grade_contrast, value, add, 0.0, 4.0);
+	}
+	
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_pivot), ID_action_project_grade_pivot, value, add, 0.0, 1.0);
+	}
+	
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add)
 	{
 		if (!global::history_undo && !global::history_redo)

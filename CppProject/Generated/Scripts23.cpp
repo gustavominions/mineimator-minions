@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Library/ProjectBackup.hpp"
 
@@ -167,7 +168,13 @@ namespace CppProject
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
 		global::history_redo = true;
-		if (layerHistory)
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Redo"*/ STR(129), StringType("pose library") });
+			global::_app->pose_library = poseHistory->after;
+		}
+		else if (layerHistory)
 		{
 			log({ /*"Redo"*/ STR(129), StringType("animation layer") });
 			ReplayAnimationLayerHistory(*layerHistory, true);
@@ -226,7 +233,13 @@ namespace CppProject
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
 		global::history_undo = true;
-		if (layerHistory)
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Undo"*/ STR(132), StringType("pose library") });
+			global::_app->pose_library = poseHistory->before;
+		}
+		else if (layerHistory)
 		{
 			log({ /*"Undo"*/ STR(132), StringType("animation layer") });
 			ReplayAnimationLayerHistory(*layerHistory, false);
@@ -727,6 +740,8 @@ namespace CppProject
 		app_update_window();
 		if (window_mouse_is_active(window_get_current()))
 			app_update_mouse();
+		if (window_get_current() == e_window_MAIN)
+			UpdateChannelCurveDrag(window_mouse_is_active(window_get_current()));
 		if (window_get_current() == e_window_MAIN || (window_get_current() != e_window_MAIN && gmlGlobal::debug_mode && !is_cpp()))
 		{
 			sStr(textbox_input) = gmlGlobal::keyboard_string;

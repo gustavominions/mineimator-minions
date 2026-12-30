@@ -240,7 +240,8 @@ namespace CppProject
 			}
 			if (strict && resource->type == e_res_type_PACK)
 				src = project_save_pack_source(src, resource->filename.ToStr());
-			if (strict)
+			if (strict || (resource->type != e_res_type_MODEL && resource->type != e_res_type_PACK &&
+				resource->type != e_res_type_PACK_UNZIPPED))
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));
 			return true;

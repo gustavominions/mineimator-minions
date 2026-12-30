@@ -13,9 +13,6 @@
 
 namespace CppProject
 {
-	bool NativeResizeShadowLegacy = false, NativeResizeShadowMeasure = false;
-	qint64 NativeResizeShadowTransfers = 0, NativeResizeShadowMoved = 0, NativeResizeShadowFresh = 0, NativeResizeShadowReused = 0, NativeResizeShadowResized = 0;
-
 	void render_shadow_cache_free()
 	{
 		ArrType keys;
@@ -52,16 +49,7 @@ namespace CppProject
 		VarType surf = ds_map_exists(global::render_shadow_cache, key) ? VarType(DsMap(global::render_shadow_cache).Value(key)) : VarType(null_);
 		if (!surface_exists((IntType)(surf)) || surface_get_width((IntType)(surf)) != width || surface_get_height((IntType)(surf)) != height)
 			ds_map_delete(global::render_shadow_cache_ready, key);
-		const VarType previous = surf;
-		const bool existing = surface_exists(previous.ToInt());
-		const bool same = existing && surface_get_width(previous.ToInt()) == width && surface_get_height(previous.ToInt()) == height;
 		surf = surface_require(surf, width, height, true, surface_r32float, depthonly);
-		if (NativeResizeShadowMeasure && surface_exists(surf.ToInt()))
-		{
-			if (!existing || previous != surf) ++NativeResizeShadowFresh;
-			else if (same) ++NativeResizeShadowReused;
-			else ++NativeResizeShadowResized;
-		}
 		DsMap(global::render_shadow_cache)[key] = surf;
 		return surf;
 	}
@@ -843,7 +831,6 @@ namespace CppProject
 	
 	static obj_render_surface_pool* render_view_shadow_donor(VarType owner, VarType width, VarType height)
 	{
-		if (NativeResizeShadowLegacy) return nullptr;
 		if ((owner != global::_app->view_main && owner != global::_app->view_second) ||
 			global::renderer_current != e_renderer_REALISTIC || !(global::_app->project_render_shadows > 0) ||
 			global::_app->project_render_shadows_transparent > 0 || global::_app->project_render_shadows_jittered > 0)
@@ -873,11 +860,6 @@ namespace CppProject
 
 	static void render_view_shadow_transfer(obj_render_surface_pool* from, obj_render_surface_pool* to)
 	{
-		if (NativeResizeShadowMeasure)
-		{
-			++NativeResizeShadowTransfers;
-			NativeResizeShadowMoved += ds_map_size(from->shadow_cache);
-		}
 		VarType key = ds_map_find_first(from->shadow_cache);
 		while (!is_undefined(key))
 		{

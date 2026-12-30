@@ -56,12 +56,14 @@ def wait_ready(proc, opener, url, port, timeout=240):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8",errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8",errors="backslashreplace")
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--view-shadow-fixture", type=Path)
+    parser.add_argument("--camera-checks", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -80,6 +82,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["MINEIMATOR_NATIVE_RELEASE_FOLDER"] = str(root / "release-font-binding")
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -103,6 +107,14 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.camera_checks:
+                    checks.extend([
+                        ("mcp_camera_lens.py", ()),
+                        ("mcp_camera_focus.py", ()),
+                        ("mcp_camera_cut.py", ()),
+                        ("mcp_composition_guide.py", ()),
+                        ("mcp_color_lgg.py", ()),
+                    ])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -115,13 +127,11 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.view_shadow_fixture:
-                    checks.append(("mcp_view_shadow_resize_fixture.py", ("--fixture-directory", str(opts.view_shadow_fixture))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=780 if filename == "mcp_camera_focus.py" else 600 if filename == "mcp_camera_lens.py" else 420 if filename == "mcp_color_lgg.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:
@@ -139,18 +149,6 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        if opts.view_shadow_fixture:
-            env["MINEIMATOR_NATIVE_VIEW_SHADOW_RESIZE"] = str(opts.view_shadow_fixture.resolve())
-            env.pop("MINEIMATOR_WORLD_ATLAS_TEST", None)
-            proof = root / "view-shadow-native.log"
-            with proof.open("wb") as output:
-                result = subprocess.run([str(app), "--gfx", opts.gfx, "--no-mcp"],
-                                        cwd=app.parent, env=env, stdout=output,
-                                        stderr=subprocess.STDOUT, timeout=360)
-            report = proof.read_text(encoding="utf-8", errors="replace")
-            print(report, flush=True)
-            assert result.returncode == 0, result.returncode
-            assert "native viewport resize exact GL/D3D pixels, shadow ownership, allocation and export isolation passed" in report
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

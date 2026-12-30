@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Generated/Scripts106.cpp'
 
 permissions:
   contents: read
@@ -37,7 +38,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 45
     env:
       JOBS: "4"
       QT_REF: v5.15.19-lts-lgpl
@@ -122,7 +123,7 @@ jobs:
       - name: build and test editor
         run: |
           build_type=Debug
-          build_type=RelWithDebInfo
+          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
@@ -143,7 +144,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 35
+        timeout-minutes: 25
         env:
           ASSET_TESTS: "true"
           RENDER_BENCH: ${{ inputs.render_bench }}
@@ -287,7 +288,6 @@ jobs:
             "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_controller.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_ik_cache_bench.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
@@ -296,6 +296,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
@@ -324,7 +325,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
           fi
           if [ "$RENDER_BENCH" = true ]; then
@@ -434,6 +434,10 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            capture="$smoke/composition-ui-captures"
+            mkdir -p "$capture"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_COMPOSITION_GUIDE_TEST=1 MINEIMATOR_COMPOSITION_CAPTURE_DIR="$capture" timeout 240 xvfb-run -a -e "$smoke/composition-ui-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/composition-ui.log" 2>&1
+            python3 "$GITHUB_WORKSPACE/tests/composition_guide_pixel_oracle.py" "$capture"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -608,6 +612,15 @@ jobs:
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-composition-captures
+          path: |
+            ${{ runner.temp }}/editor-smoke/composition-ui-captures
+            ${{ runner.temp }}/editor-smoke/composition-ui.log
+          if-no-files-found: ignore
 
       - name: report diagnostics
         if: failure()

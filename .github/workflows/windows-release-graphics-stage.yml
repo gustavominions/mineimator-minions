@@ -456,3 +456,43 @@ jobs:
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
+      - name: verify native composition guides
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-composition-ui"
+          if (Test-Path -LiteralPath $root) { throw "isolated composition root already exists" }
+          New-Item -ItemType Directory -Path "$root\captures", "$root\tmp" | Out-Null
+          cmake --install build-editor --config Release --prefix "$root\install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = "$root\install\Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          $env:MINEIMATOR_NATIVE_COMPOSITION_GUIDE_TEST = "1"
+          $env:MINEIMATOR_COMPOSITION_CAPTURE_DIR = "$root\captures"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          $env:TEMP = "$root\tmp"
+          $env:TMP = "$root\tmp"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory "$root\install" -RedirectStandardOutput "$root\out.log" -RedirectStandardError "$root\err.log" -PassThru
+          try {
+            if (!$proc.WaitForExit(240000)) { throw "native composition guide test timed out" }
+            if ($proc.ExitCode -ne 0) { throw "native composition guide test failed" }
+            python tests/composition_guide_pixel_oracle.py "$root\captures"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $log = Get-Content -Raw "$root\install\logs\latest.log"
+            if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            Get-Content "$root\err.log" -Tail 200 -ErrorAction SilentlyContinue
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-d3d-composition-captures
+          path: |
+            ${{ runner.temp }}/native-composition-ui/captures
+            ${{ runner.temp }}/native-composition-ui/err.log
+          if-no-files-found: ignore

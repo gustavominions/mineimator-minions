@@ -784,6 +784,7 @@ namespace CppProject
 
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
+	bool RunNativeCompositionGuideUiTest();
 
 
 	static bool RunNativeRenderQueueDialogTest()
@@ -1715,7 +1716,7 @@ namespace CppProject
 			return;
 		if (RunNativeLegacyPackSaveAsTest())
 			return;
-		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeCompositionGuideUiTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

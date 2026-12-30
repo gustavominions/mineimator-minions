@@ -852,7 +852,10 @@ namespace CppProject
 		e_composition_guide_RULE_OF_THIRDS,
 		e_composition_guide_RADIAL,
 		e_composition_guide_TRIANGLE,
-		e_composition_guide_CIRCULAR
+		e_composition_guide_CIRCULAR,
+		e_composition_guide_CENTER,
+		e_composition_guide_SAFE_AREA,
+		e_composition_guide_CINEMA
 	};
 	
 	enum e_bench_tab
@@ -8205,12 +8208,6 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
-		VarType ik_solver_parent_matrix = null_;
-		VarType ik_solver_model_part = null_;
-		IntType ik_solver_bend_part = null_;
-		VarType ik_solver_bend_offset = null_;
-		VarType ik_solver_bend_end_offset = null_;
-		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -11290,10 +11287,6 @@ namespace CppProject
 	void tl_update_display_name(ScopeAny self);
 	RealType tl_update_hide(ScopeAny self);
 	RealType tl_update_ik(const ArrType& ikparts);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-	extern bool ikQaReference, ikQaMeasure;
-	extern qint64 ikQaNs, ikQaCalls, ikQaSolves;
-#endif
 	RealType tl_update_ik_calculate(ScopeAny self);
 	void tl_update_length();
 	void tl_update_list(ScopeAny self, BoolType root = true, IntType tllevel = -IntType(1), BoolType collapsed = false);

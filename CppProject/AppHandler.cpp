@@ -23,6 +23,11 @@
 #include <QDesktopWidget>
 #include <QJsonDocument>
 #include <QJsonObject>
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
+#endif
 #include <QMessageBox>
 #include <QNetworkInterface>
 #include <QSslConfiguration>
@@ -886,6 +891,23 @@ namespace CppProject
 				if (win->mouseUnlock)
 					win->mouseLocked = win->mouseUnlock = false;
 
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+				const QString guideDir = qEnvironmentVariable("MINEIMATOR_COMPOSITION_CAPTURE_DIR");
+				if (!guideDir.isEmpty() && win == mainWindow && global::_app->project_name.ToStr().QStr() == "composition")
+				{
+					const int mode = int(global::_app->project_composition_guide.ToInt());
+					const QString prefix = QDir(guideDir).filePath(QString::number(mode));
+					const QString path = prefix + "-present.png";
+					if (QFileInfo::exists(prefix + "-main.json") && QFileInfo::exists(prefix + "-second.json") &&
+						!QFileInfo::exists(path))
+					{
+						const QImage image = win->GetSurface()->ToImage();
+						QSaveFile file(path);
+						if (!image.isNull() && file.open(QIODevice::WriteOnly) && image.save(&file, "PNG"))
+							file.commit();
+					}
+				}
+#endif
 				win->Present();
 				win->UpdateSize();
 			}

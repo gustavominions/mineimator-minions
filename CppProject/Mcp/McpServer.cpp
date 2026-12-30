@@ -1650,6 +1650,16 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			tools.append(MakeToolDef("get_composition_guide", "Read the project's viewport-only composition guide and both editor view grid toggles.", p));
+			QJsonObject mode = MakeProp("string", "Shared project composition guide mode");
+			mode["enum"] = QJsonArray{"ruleofthirds", "radial", "triangle", "circular", "center", "safe_area", "cinema"};
+			p["mode"] = mode;
+			p["main_enabled"] = MakeProp("boolean", "Show the guide in the main editor view");
+			p["second_enabled"] = MakeProp("boolean", "Show the guide in the second editor view");
+			tools.append(MakeToolDef("set_composition_guide", "Set viewport-only guides; safe_area draws 90 and 80 percent frames, cinema fits 2.39:1. Mode is saved in the project; visibility follows existing editor preferences. Exports are unchanged.", p));
+		}
+		{
+			QJsonObject p;
 			tools.append(MakeToolDef("get_environment", "Get all environment/sky/lighting/fog/ground/godray/wind settings.", p));
 		}
 		{
@@ -1850,13 +1860,6 @@ namespace CppProject
 		tools.append(MakeToolDef("list_resources", "List all imported resources (skins, textures, schematics, models, sounds, packs) in the project.", QJsonObject()));
 		{
 			QJsonObject p;
-			p["offset"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}, {"description", "Start at this index in the native saved-resource list"}};
-			p["limit"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "Scan at most this many assets per page (default 128)"}};
-			p["issues_only"] = MakeProp("boolean", "Return only missing primary files or native resources that are not ready within the scanned page; follow next_offset even when count is zero");
-			tools.append(MakeToolDef("get_asset_diagnostics", "Read project resource readiness and ordinary primary-file presence without loading assets. Cached worlds, packs, unsupported paths and built-in resources are not diagnosed as missing. Native ready is not a guarantee of valid decoded content. Counts are for the scanned page.", p));
-		}
-		{
-			QJsonObject p;
 			p["action"] = MakeProp("string", "History action: undo or redo");
 			tools.append(MakeToolDef("history_action", "Undo or redo the last scene action in Mine-imator.", p, {"action"}));
 		}
@@ -1971,7 +1974,7 @@ namespace CppProject
 		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
 			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
-				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" && name != "get_asset_diagnostics" && name != "get_audio_waveform" &&
+				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" && name != "get_audio_waveform" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
 			{
@@ -1982,6 +1985,8 @@ namespace CppProject
 			}
 		}
 
+		if (name == "get_composition_guide") return ToolCompositionGuide(args, false);
+		if (name == "set_composition_guide") return ToolCompositionGuide(args, true);
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines(args);
@@ -2041,7 +2046,6 @@ namespace CppProject
 		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "list_resources") return ToolListResources();
-		if (name == "get_asset_diagnostics") return ToolGetAssetDiagnostics(args);
 		if (name == "history_action") return ToolHistoryAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
 		if (name == "render_camera_frame") return ToolRenderCameraFrame(args);
@@ -2160,6 +2164,59 @@ namespace CppProject
 		}
 		o["selected_save_ids"] = selIds;
 		return MakeJsonResult(o);
+	}
+
+	QJsonObject McpServer::ToolCompositionGuide(const QJsonObject& args, bool apply)
+	{
+		auto* a = global::_app;
+		auto* mainView = ObjTypeOpt(obj_view, a->view_main);
+		auto* secondView = ObjTypeOpt(obj_view, a->view_second);
+		const List* modes = FindList(global::composition_guide_list);
+		if (!mainView || !secondView || !modes)
+			return MakeTextResult("Editor views are not initialized.", true);
+		const IntType previous = a->project_composition_guide;
+		bool changed = false;
+		if (apply)
+		{
+			IntType mode = previous;
+			if (args.contains("mode"))
+			{
+				if (!args["mode"].isString())
+					return MakeTextResult("mode must be a composition guide name.", true);
+				mode = -IntType(1);
+				for (IntType i = 0; i < modes->vec.size(); ++i)
+					if (modes->vec[i].value.ToStr().QStr() == args["mode"].toString())
+					{
+						mode = i;
+						break;
+					}
+				if (mode < 0)
+					return MakeTextResult("Unknown composition guide mode.", true);
+			}
+			if ((args.contains("main_enabled") && !args["main_enabled"].isBool()) ||
+				(args.contains("second_enabled") && !args["second_enabled"].isBool()))
+				return MakeTextResult("View visibility must be boolean.", true);
+			if (mode != previous)
+			{
+				action_project_composition_guide(ScopeAny(a->id), mode);
+				changed = true;
+			}
+			if (args.contains("main_enabled") && bool(mainView->grid) != args["main_enabled"].toBool())
+			{
+				mainView->grid = args["main_enabled"].toBool();
+				changed = true;
+			}
+			if (args.contains("second_enabled") && bool(secondView->grid) != args["second_enabled"].toBool())
+			{
+				secondView->grid = args["second_enabled"].toBool();
+				changed = true;
+			}
+		}
+		const IntType mode = a->project_composition_guide;
+		QJsonObject out{{"mode", mode >= 0 && mode < modes->vec.size() ? modes->vec[mode].value.ToStr().QStr() : QString()},
+			{"main_enabled", bool(mainView->grid)}, {"second_enabled", bool(secondView->grid)},
+			{"changed", changed}};
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolGetEnvironment()
@@ -3885,44 +3942,6 @@ namespace CppProject
 
 		if (args.contains("tempo") && !AnimationLayersFitTempo(std::max(1.0, args["tempo"].toDouble())))
 			return MakeTextResult("Project tempo would exceed the supported animation layer duration.", true);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		const bool ikQa = args.contains("qa_ik_reference");
-		const int extra = args["qa_ik_extra_matrix_passes"].toInt(0);
-		if (ikQa && (!args["qa_ik_reference"].isBool() || extra < 0 || extra > 64))
-			return MakeTextResult("Invalid IK QA request.", true);
-		QScopedValueRollback<bool> measure(ikQaMeasure, ikQa);
-		std::unique_ptr<QScopedValueRollback<VarType>> geometry;
-		if (ikQa && args.contains("qa_ik_geometry_delta"))
-		{
-			const VarType id = save_id_find(StringType(args["qa_ik_geometry_limb"].toString()));
-			obj_timeline* tl = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
-			auto* part = tl ? ObjTypeOpt(obj_model_part, tl->model_part.ToInt()) : nullptr;
-			const double delta = args["qa_ik_geometry_delta"].toDouble();
-			if (!part || !std::isfinite(delta) || std::abs(delta) > 2)
-				return MakeTextResult("Invalid IK test geometry.", true);
-			geometry = std::make_unique<QScopedValueRollback<VarType>>(
-				part->bend_end_offset, VarType(part->bend_end_offset.ToReal() + delta));
-		}
-		QElapsedTimer ikQaTimer;
-		if (ikQa)
-		{
-			const bool reference = args["qa_ik_reference"].toBool();
-			if (reference != ikQaReference)
-			{
-				ikQaReference = reference;
-				if (List* all = FindList(global::_app->project_timeline_list))
-					for (const auto& entry : all->vec)
-						if (obj_timeline* tl = ObjTypeOpt(obj_timeline, entry.value.ToInt());
-							tl && tl->type == e_tl_type_MODEL_PART)
-						{
-							tl->ik_target_prev = null_;
-							tl->ik_solver_parent_matrix = null_;
-						}
-			}
-			ikQaNs = ikQaCalls = ikQaSolves = 0;
-			ikQaTimer.start();
-		}
-#endif
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))
@@ -3964,50 +3983,6 @@ namespace CppProject
 		if (args.contains("marker"))
 			action_tl_play_jump(ScopeAny(global::_app->id));
 		app_update_animate(ScopeAny(global::_app->id), false, null_, args["marker"].isDouble());
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (ikQa)
-		{
-			for (int i = 0; i < extra; ++i)
-				tl_update_matrix(ScopeAny(global::_app->id));
-			const qint64 nativeNs = ikQaTimer.nsecsElapsed();
-			ikQaMeasure = false;
-			QCryptographicHash hash(QCryptographicHash::Sha256);
-			auto real = [&](RealType value) {
-				hash.addData(reinterpret_cast<const char*>(&value), sizeof(value));
-			};
-			if (List* all = FindList(global::_app->project_timeline_list))
-				for (const auto& entry : all->vec)
-				{
-					obj_timeline* tl = ObjTypeOpt(obj_timeline, entry.value.ToInt());
-					if (!tl)
-						continue;
-					QJsonObject state = SerializeTimelineSummary(tl);
-					state["values"] = SerializeValues(tl->value, tl->value_default);
-					hash.addData(QJsonDocument(state).toJson(QJsonDocument::Compact));
-					for (IntType n = 0; n < 16; ++n)
-					{
-						real(tl->matrix_render.Real(n));
-						real(tl->matrix.Value(n).ToReal());
-					}
-					real(tl->part_joint_bend_angle);
-					for (const auto* joints : {&tl->part_joints_pos, &tl->part_joints_matrix, &tl->part_joints_bone_matrix})
-					{
-						real(RealType(joints->Size()));
-						for (IntType n = 0; n < joints->Size(); ++n)
-						{
-							const VarType joint = joints->Value(n);
-							const IntType components = joint.IsMatrix() ? 16 : joint.IsVec() ? 3 : joint.Arr().Size();
-							real(RealType(components));
-							for (IntType k = 0; k < components; ++k)
-								real(joint.Value(k).ToReal());
-						}
-					}
-				}
-			return MakeJsonResult(QJsonObject{{"native_ns", nativeNs}, {"ik_ns", ikQaNs},
-				{"ik_calls", ikQaCalls}, {"ik_solves", ikQaSolves},
-				{"digest", QString::fromLatin1(hash.result().toHex())}});
-		}
-#endif
 		return ToolGetAppState();
 	}
 
@@ -7248,79 +7223,6 @@ namespace CppProject
 		out["count"] = arr.size();
 		out["resources"] = arr;
 		return MakeJsonResult(out);
-	}
-
-	QJsonObject McpServer::ToolGetAssetDiagnostics(const QJsonObject& args)
-	{
-		int offset = 0, limit = 128;
-		auto readInt = [&](const char* name, int minimum, int maximum, int& target) {
-			if (!args.contains(name))
-				return true;
-			const QJsonValue raw = args[name];
-			const double value = raw.toDouble(-1);
-			if (!raw.isDouble() || !std::isfinite(value) || value != std::floor(value) || value < minimum || value > maximum)
-				return false;
-			target = int(value);
-			return true;
-		};
-		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
-			if (it.key() != "offset" && it.key() != "limit" && it.key() != "issues_only")
-				return MakeTextResult("Unknown asset diagnostic property: " + it.key(), true);
-		if (!readInt("offset", 0, std::numeric_limits<int>::max(), offset) ||
-			!readInt("limit", 1, 256, limit) || (args.contains("issues_only") && !args["issues_only"].isBool()))
-			return MakeTextResult("offset must be nonnegative, limit must be an integer from 1 to 256 and issues_only must be boolean.", true);
-		const bool issuesOnly = args["issues_only"].toBool();
-
-		auto* app = global::_app;
-		QVector<IntType> ids = project_save_resource_ids(ScopeAny(app->id));
-		ids.erase(std::remove_if(ids.begin(), ids.end(), [](IntType id) {
-			auto* res = ObjTypeOpt(obj_resource, id);
-			return !res || !res->save;
-		}), ids.end());
-		const qint64 total = ids.size();
-		const qint64 end = std::min(total, qint64(offset) + limit);
-		const QString folder = app->project_folder.QStr();
-		const QDir projectDir(folder);
-		const bool checkFolder = !folder.isEmpty() && projectDir.isAbsolute() && projectDir.exists();
-
-		QJsonArray rows;
-		int scanned = 0, ready = 0, missing = 0, unchecked = 0, issues = 0;
-		for (qint64 i = offset; i < end; ++i)
-		{
-			auto* res = ObjTypeOpt(obj_resource, ids[int(i)]);
-			if (!res)
-				continue;
-			++scanned;
-			const bool nativeReady = bool(res->ready);
-			if (nativeReady) ++ready;
-			const QString filename = res->filename.ToStr().QStr();
-			QString sourceStatus = "not_checked";
-			const bool ordinaryFile = res->type == e_res_type_TEXTURE || res->type == e_res_type_SOUND ||
-				res->type == e_res_type_FONT || res->type == e_res_type_SKIN || res->type == e_res_type_MODEL;
-			if (ordinaryFile && checkFolder && !filename.isEmpty() && filename != "." && filename != ".." &&
-				!filename.contains('/') && !filename.contains('\\') && !filename.contains(':') && !QDir::isAbsolutePath(filename))
-			{
-				const QFileInfo source(projectDir.filePath(filename));
-				if (!source.isSymLink())
-					sourceStatus = source.isFile() ? "present" : "missing";
-			}
-			if (sourceStatus == "missing") ++missing;
-			if (sourceStatus == "not_checked") ++unchecked;
-			const bool hasIssue = !nativeReady || sourceStatus == "missing";
-			if (hasIssue) ++issues;
-			if (issuesOnly && !hasIssue)
-				continue;
-
-			rows.append(QJsonObject{{"save_id", res->save_id.ToStr().QStr()},
-				{"type_id", qint64(res->type.ToInt())}, {"display_name", res->display_name.ToStr().QStr()},
-				{"filename", filename}, {"native_ready", nativeReady}, {"native_loaded", bool(res->loaded)},
-				{"primary_file_status", sourceStatus}, {"has_issue", hasIssue}});
-		}
-		return MakeJsonResult(QJsonObject{{"assets_ready", IsAssetsReady()}, {"project_loading", bool(load_active())},
-			{"count", rows.size()}, {"resources", rows}, {"page", QJsonObject{{"offset", offset}, {"limit", limit},
-				{"total", total}, {"scanned", scanned}, {"next_offset", end < total ? QJsonValue(end) : QJsonValue(QJsonValue::Null)}}},
-			{"page_counts", QJsonObject{{"ready", ready}, {"not_ready", scanned - ready}, {"missing_primary_file", missing},
-				{"primary_file_not_checked", unchecked}, {"issues", issues}}}});
 	}
 
 	QJsonObject McpServer::ToolHistoryAction(const QJsonObject& args)

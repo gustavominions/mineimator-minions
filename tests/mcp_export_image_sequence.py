@@ -1,9 +1,6 @@
 import argparse
 import base64
-import hashlib
 import json
-import os
-import subprocess
 from pathlib import Path
 import struct
 import tempfile
@@ -248,56 +245,3 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     restored()
     assert realistic_reference() == (default_samples, default_image)
     print("Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts", flush=True)
-
-    profile_path = os.environ.get("MINEIMATOR_EXPORT_IO_PROFILE")
-    if profile_path:
-        jobs = []
-        for width, height in ((96, 64), (1280, 720)):
-            args = dict(camera_save_id=camera, width=width, height=height, fps=30,
-                        renderer="quick", start_frame=0, end_frame=12)
-            reference = call("render_camera_frame", camera_save_id=camera, width=width, height=height,
-                             renderer="quick", frame=0, remove_background=True, raw=True)
-            reference_png = base64.b64decode(reference["content"][1]["data"], validate=True)
-            previous_png = previous_video = None
-            for repeat in range(2):
-                destination = root / f"profile-png-{width}-{repeat}"
-                begin = time.perf_counter()
-                started = call("export_image_sequence", output_directory=str(destination),
-                               remove_background=True, **args)
-                done = terminal(started["job_id"])
-                assert done["state"] == "succeeded" and done["frames_done"] == 12, done
-                elapsed = 1000*(time.perf_counter()-begin)
-                files = sorted(destination.glob("frame_*.png"))
-                assert [p.name for p in files] == [f"frame_{i:02}.png" for i in range(1, 13)]
-                images = [p.read_bytes() for p in files]
-                assert images[0] == reference_png
-                for image in images:
-                    assert struct.unpack(">II", image[16:24]) == (width, height)
-                hashes = [hashlib.sha256(image).hexdigest() for image in images]
-                assert len(set(hashes)) > 1
-                if previous_png is not None:
-                    assert hashes == previous_png
-                previous_png = hashes
-                jobs.append(dict(id=int(started["job_id"]), kind="png", width=width, height=height,
-                                 frames=12, wall_ms=elapsed, hashes=hashes))
-                restored()
-
-                video = root / f"profile-video-{width}-{repeat}.mp4"
-                begin = time.perf_counter()
-                started = call("export_video", output_path=str(video), include_audio=False, **args)
-                done = terminal(started["job_id"])
-                assert done["state"] == "succeeded" and done["frames_done"] == 12, done
-                elapsed = 1000*(time.perf_counter()-begin)
-                decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0",
-                                          "-f", "framemd5", "-"], check=True, capture_output=True, timeout=60).stdout
-                assert len([line for line in decoded.splitlines() if not line.startswith(b"#")]) == 12
-                if previous_video is not None:
-                    assert decoded == previous_video
-                previous_video = decoded
-                jobs.append(dict(id=int(started["job_id"]), kind="video", width=width, height=height,
-                                 frames=12, wall_ms=elapsed,
-                                 decoded_sha256=hashlib.sha256(decoded).hexdigest(),
-                                 file_sha256=hashlib.sha256(video.read_bytes()).hexdigest()))
-                restored()
-        Path(profile_path).write_text(json.dumps(jobs), encoding="utf-8")
-        print("export I/O profile exact repeated PNG bytes and decoded video frames", json.dumps(jobs), flush=True)

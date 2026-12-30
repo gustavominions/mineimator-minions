@@ -181,16 +181,6 @@ jobs:
             }
           }
 
-      - name: install video comparison tool
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
-
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -373,6 +363,21 @@ jobs:
             Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
+
+      - name: verify physical animation clip rename
+        timeout-minutes: 9
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\animation_layer_panel_windows.ps1
+        
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-animation-clip-rename
+          path: ${{ runner.temp }}/animation-layer-panel
+          if-no-files-found: ignore
 
       - name: verify native project backup ownership
         timeout-minutes: 5

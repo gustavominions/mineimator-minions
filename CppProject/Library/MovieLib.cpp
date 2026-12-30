@@ -4,7 +4,6 @@
 #include "Library/AudioClipTiming.hpp"
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
-#include "Render/ExportReadbackProbe.hpp"
 #include <limits>
 #include <memory>
 
@@ -421,18 +420,14 @@ namespace CppProject
 			videoFrame->pts = session.videoFrameNum++;
 
 			// Convert surface into frame
-			ExportIoProbe probe("video", int(videoWidth), int(videoHeight));
 			surface->frameBuffer->CopyColorData(session.videoFrameData.get());
-			probe.Mark(probe.phase1);
 			uint8_t* inData[1] = { session.videoFrameData.get() }; // RGBA have one plane
 			int inLinesize[1] = { 4 * (int)videoWidth }; // RGBA stride
 			if (sws_scale(session.videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize) != videoHeight)
 				throw "sws_scale failed";
-			probe.Mark(probe.phase2);
 			
 			// Submit frame and encode
 			Encode(session, session.videoCodecContext, videoFrame, session.videoStream);
-			probe.Mark(probe.phase3);
 
 			// Write interleaved audio
 			while (audioEnabled && av_compare_ts(session.videoFrameNum, session.videoCodecContext->time_base, session.audioFrameNum, session.audioTimeBase) > 0)
@@ -557,7 +552,6 @@ namespace CppProject
 				// Submit frame and encode
 				Encode(session, session.audioCodecContext, audioFrame, session.audioStream);
 			}
-			probe.Mark(probe.phase4);
 
 			return 0;
 		}

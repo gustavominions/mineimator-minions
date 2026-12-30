@@ -92,9 +92,6 @@ def main():
         for var, folder in user_dirs.items():
             folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
-        if opts.extended_correctness:
-            env["MINEIMATOR_EXPORT_IO_PROFILE"] = str(root / "export-io-jobs.json")
-            env["MINEIMATOR_RENDER_QUEUE_MANIFEST"] = str(root / "export-io-queue.json")
         log = root / "editor.log"
         with log.open("wb") as output:
             proc = subprocess.Popen(
@@ -104,8 +101,10 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 if opts.extended_correctness:
-                    print("native editor check: mcp_pose.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
+                    print("native editor check: mcp_animation_layers.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_animation_layers.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
+                    print("native editor check: mcp_animation_repeat.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_animation_repeat.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
@@ -126,14 +125,6 @@ def main():
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
-                if opts.extended_correctness:
-                    print("native editor check: export I/O profile", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_export_image_sequence.py"),
-                                    "--disposable-editor", str(port)], env=env, check=True, timeout=300)
-                    output.flush()
-                    subprocess.run([sys.executable, str(tests / "export_io_profile_report.py"),
-                                    str(log), env["MINEIMATOR_EXPORT_IO_PROFILE"]],
-                                   env=env, check=True, timeout=30)
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

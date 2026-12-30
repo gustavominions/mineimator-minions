@@ -6,7 +6,6 @@
 #include "Generated/Scripts.hpp"
 #include "GraphicsApiHandler.hpp"
 #include "RenderPassProfile.hpp"
-#include "ExportReadbackProbe.hpp"
 
 #include <QFloat16>
 
@@ -435,22 +434,6 @@ namespace CppProject
 			return;
 
 		IntType dstStride = IntType(size.width()) * pixelSize;
-		ExportIoProbe* probe = activeExportIoProbe;
-		QElapsedTimer readTimer;
-		if (probe)
-		{
-			++probe->reads;
-			probe->bytes += dstStride * size.height();
-			readTimer.start();
-		}
-		auto mark = [&](qint64 ExportIoProbe::*field)
-		{
-			if (probe)
-			{
-				probe->*field += readTimer.nsecsElapsed();
-				readTimer.start();
-			}
-		};
 
 	#if OS_WINDOWS
 		if (IS_D3D11)
@@ -475,7 +458,6 @@ namespace CppProject
 			if (!stagingTex)
 				return;
 
-			mark(&ExportIoProbe::allocation);
 			D3DContext->CopyResource(stagingTex, tex);
 
 			D3D11_MAPPED_SUBRESOURCE texRes = {};
@@ -487,7 +469,6 @@ namespace CppProject
 				return;
 			}
 
-			mark(&ExportIoProbe::transfer);
 			// Size differs, clear destination
 			if (size.width() != texDesc.Width || size.height() != texDesc.Height)
 				memset(dst, 0, dstStride * size.height());
@@ -500,17 +481,14 @@ namespace CppProject
 					(uchar*)texRes.pData + y * texRes.RowPitch,
 					rowSize);
 			
-			mark(&ExportIoProbe::rows);
 			D3DContext->Unmap(stagingTex, 0);
 			stagingTex->Release();
-			mark(&ExportIoProbe::cleanup);
 		}
 	#endif
 		if (IS_OPENGL)
 		{
 			IntType rowSize = dstStride;
 			uchar* dataFlipped = new uchar[rowSize * size.height()];
-			mark(&ExportIoProbe::allocation);
 
 			GLint prevFboId;
 			GLint prevPackAlignment;
@@ -531,16 +509,13 @@ namespace CppProject
 
 			GL_CHECK_ERROR();
 
-			mark(&ExportIoProbe::transfer);
 			// Copy in correct row order
 			for (IntType y = 0; y < size.height(); y++)
 				memcpy(dst + rowSize * y,
 					dataFlipped + rowSize * (size.height() - 1 - y),
 					rowSize);
 
-			mark(&ExportIoProbe::rows);
 			delete[] dataFlipped;
-			mark(&ExportIoProbe::cleanup);
 		}
 	}
 

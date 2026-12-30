@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
@@ -311,6 +313,11 @@ namespace CppProject
 					areasizez = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_Z) });
 					global::render_light_fov = IntType(90);
 					global::render_light_spot_sharpness = -IntType(1);
+					if (static_cast<obj_timeline*>(Obj(tl))->area_disk > 0)
+					{
+						areasizez = areasizex;
+						global::render_light_spot_sharpness = -IntType(2);
+					}
 					global::render_light_size = IntType(0);
 				}
 		
@@ -486,6 +493,8 @@ namespace CppProject
 				{
 					VarType areasizex = max({ IntType(0), sVar(value).Value(e_value_LIGHT_AREA_SIZE_X) });
 					VarType areasizez = max({ IntType(0), sVar(value).Value(e_value_LIGHT_AREA_SIZE_Z) });
+					if (sVar(area_disk) > 0)
+						areasizez = areasizex;
 					if (areasizex <= view_3d_control_size && areasizez <= view_3d_control_size)
 						vbuffer_render(global::render_click_box, sVar(world_pos));
 					else
@@ -798,7 +807,39 @@ namespace CppProject
 					
 					if (sVar(type) == e_tl_type_SURFACE && sInt(video_texture) != null_)
 						tex = sInt(video_texture);
-					render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
+					const auto& graph = static_cast<obj_timeline*>(Obj(self->id))->materialGraph;
+					const MaterialGraph::CheckerTintBinding* checker = graph && graph->compiled &&
+						graph->compiled->checker && graph->compiled->checker->spatial ? &*graph->compiled->checker : nullptr;
+					const MaterialGraph::GradientTintBinding* gradient = graph && graph->compiled &&
+						graph->compiled->gradient && graph->compiled->gradient->spatial ? &*graph->compiled->gradient : nullptr;
+					const IntType spatialMode = checker ? IntType(checker->cells) :
+						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps)) : IntType(0);
+					const auto uniform = spatialMode ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
+					if (spatialMode && !is_undefined(uniform) && uniform > -IntType(1))
+					{
+						GFX->SubmitBatch();
+						render_set_uniform_color(e_uniform_BLEND_COLOR, c_white, global::shader_blend_alpha);
+						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, spatialMode);
+						const auto& tint = checker ? checker->tint : gradient->tint;
+						const auto& low = tint[0];
+						const auto& high = tint[1];
+						if (checker)
+						{
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, low[0] / 255.0, low[1] / 255.0, low[2] / 255.0);
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, high[0] / 255.0, high[1] / 255.0, high[2] / 255.0);
+						}
+						else
+						{
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, IntType(low[0]), IntType(low[1]), IntType(low[2]));
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, IntType(high[0]), IntType(high[1]), IntType(high[2]));
+						}
+						render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
+						GFX->SubmitBatch();
+						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, IntType(0));
+						render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
+					}
+					else
+						render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
 					break;
 				}
 			}

@@ -1,0 +1,155 @@
+#include "Render/MaterialGraphJson.hpp"
+
+#include <QJsonDocument>
+#include <cassert>
+
+using namespace CppProject::MaterialGraph;
+
+static QJsonObject Parse(const QByteArray& json)
+{
+	QJsonParseError error{};
+	const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+	assert(error.error == QJsonParseError::NoError && document.isObject());
+	return document.object();
+}
+
+static QByteArray Canonical(const Compiled& compiled)
+{
+	return QJsonDocument(GraphJson(compiled)).toJson(QJsonDocument::Compact);
+}
+
+int main()
+{
+	Compiled compiled;
+	QString error;
+	assert(ReadGraph(Parse(R"({"version":1,"nodes":[
+		{"id":3,"op":"mix","inputs":[1,2,5]},
+		{"id":1,"op":"color","value":[1,0,0]},
+		{"id":5,"op":"scalar","value":0.25},
+		{"id":2,"op":"color","value":[0,0,1]}],
+		"outputs":{"tint":3,"roughness":5}})"), compiled, error));
+	assert(error.isEmpty());
+	const auto canonical = Canonical(compiled);
+	const QJsonObject outputs = OutputJson(compiled);
+	assert(outputs["tint"].toArray() == QJsonArray({0.75, 0.0, 0.25}));
+	assert(outputs["roughness"].toDouble() == 0.25);
+	assert(!outputs.contains("metallic"));
+
+	Compiled roundtrip;
+	assert(ReadGraph(Parse(canonical), roundtrip, error));
+	assert(Canonical(roundtrip) == canonical);
+
+	QJsonObject reordered = GraphJson(compiled);
+	QJsonArray reversed;
+	const auto nodes = reordered["nodes"].toArray();
+	for (int i = nodes.size() - 1; i >= 0; --i)
+		reversed.append(nodes[i]);
+	reordered["nodes"] = reversed;
+	assert(ReadGraph(reordered, roundtrip, error));
+	assert(Canonical(roundtrip) == canonical);
+
+	auto bad = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty());
+		assert(Canonical(roundtrip) == canonical);
+	};
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1,"source":"x"}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":0,"op":"scalar","value":1}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":0.5,"op":"scalar","value":1}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"color","value":[1,0]}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"color","value":[1,true,0]}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"unknown","value":1}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{"bad":1}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{"roughness":0}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{"tint":1}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"clamp01","inputs":[1]}],"outputs":{}})");
+	bad(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{},"extra":1})");
+	bad(R"({"version":2,"nodes":[],"outputs":{}})");
+	assert(ReadGraph(Parse(R"({"version":1,"nodes":[],"outputs":{}})"), roundtrip, error));
+	assert(OutputJson(roundtrip).isEmpty());
+
+	assert(ReadGraph(Parse(R"({"version":2,"nodes":[
+		{"id":4,"op":"mix","inputs":[1,2,3]},
+		{"id":3,"op":"uv_checker","cells":3},
+		{"id":1,"op":"color","value":[1,0,0]},
+		{"id":2,"op":"color","value":[0,0,1]}],"outputs":{"tint":4}})"), compiled, error));
+	assert(compiled.checker && compiled.checker->spatial && compiled.checker->cells == 3);
+	const auto spatial = Canonical(compiled);
+	assert(GraphJson(compiled)["version"].toInt() == 2);
+	const auto tint = OutputJson(compiled)["tint"].toObject();
+	assert(tint["type"].toString() == "uv_checker" && tint["cells"].toInt() == 3);
+	assert(tint["low"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+	assert(tint["high"].toArray() == QJsonArray({0.0, 0.0, 1.0}));
+	assert(ReadGraph(Parse(spatial), roundtrip, error) && Canonical(roundtrip) == spatial);
+	auto badSpatial = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty() && Canonical(roundtrip) == spatial);
+	};
+	badSpatial(R"({"version":1,"nodes":[{"id":1,"op":"uv_checker","cells":3}],"outputs":{}})");
+	badSpatial(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":0}],"outputs":{}})");
+	badSpatial(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":65}],"outputs":{}})");
+	badSpatial(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":2.5}],"outputs":{}})");
+	badSpatial(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":2},{"id":2,"op":"uv_checker","cells":2}],"outputs":{}})");
+	badSpatial(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":2}],"outputs":{"roughness":1}})");
+	assert(ReadGraph(Parse(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":64},
+		{"id":2,"op":"subtract","inputs":[1,1]}],"outputs":{"metallic":2}})"), roundtrip, error));
+	assert(roundtrip.checker && !roundtrip.checker->spatial && OutputJson(roundtrip)["metallic"].toDouble() == 0);
+	assert(GraphJson(roundtrip)["version"].toInt() == 2);
+
+	assert(ReadGraph(Parse(R"({"version":3,"nodes":[
+		{"id":1,"op":"scalar","value":0.5},{"id":2,"op":"scalar","value":2},
+		{"id":3,"op":"divide","inputs":[1,2]},{"id":4,"op":"one_minus","inputs":[3]}],
+		"outputs":{"roughness":4}})"), compiled, error));
+	assert(GraphJson(compiled)["version"].toInt() == 3 && OutputJson(compiled)["roughness"].toDouble() == .75);
+	const auto math = Canonical(compiled);
+	assert(ReadGraph(Parse(math), roundtrip, error) && Canonical(roundtrip) == math);
+	auto badMath = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty() && Canonical(roundtrip) == math);
+	};
+	badMath(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"absolute","inputs":[1]}],"outputs":{}})");
+	badMath(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":2},{"id":2,"op":"one_minus","inputs":[1]}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"scalar","value":0},{"id":2,"op":"divide","inputs":[1,1]}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"uv_checker","cells":4},{"id":2,"op":"divide","inputs":[1,1]}],"outputs":{}})");
+	assert(ReadGraph(Parse(R"({"version":3,"nodes":[{"id":1,"op":"uv_checker","cells":3},
+		{"id":2,"op":"one_minus","inputs":[1]},{"id":3,"op":"color","value":[1,0,0]},
+		{"id":4,"op":"color","value":[0,0,1]},{"id":5,"op":"mix","inputs":[3,4,2]}],
+		"outputs":{"tint":5}})"), roundtrip, error));
+	assert(roundtrip.checker && roundtrip.checker->spatial && GraphJson(roundtrip)["version"].toInt() == 3);
+	const auto flip = OutputJson(roundtrip)["tint"].toObject();
+	assert(flip["low"].toArray() == QJsonArray({0.0, 0.0, 1.0}));
+	assert(flip["high"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+	const auto spatialMath = Canonical(roundtrip);
+	assert(ReadGraph(Parse(spatialMath), compiled, error) && Canonical(compiled) == spatialMath);
+
+	assert(ReadGraph(Parse(R"({"version":4,"nodes":[{"id":3,"op":"uv_gradient","axis":"v","steps":16,"inputs":[1,2]},
+		{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"color","value":[0,0,1]}],"outputs":{"tint":3}})"),
+		compiled, error));
+	assert(compiled.gradient && compiled.gradient->spatial && GraphJson(compiled)["version"].toInt() == 4);
+	const auto ramp = OutputJson(compiled)["tint"].toObject();
+	assert(ramp["type"].toString() == "uv_gradient" && ramp["axis"].toString() == "v" && ramp["steps"].toInt() == 16);
+	assert(ramp["low"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+	assert(ramp["high"].toArray() == QJsonArray({0.0, 0.0, 1.0}));
+	const auto gradientJson = Canonical(compiled);
+	assert(ReadGraph(Parse(gradientJson), roundtrip, error) && Canonical(roundtrip) == gradientJson);
+	auto badGradient = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty() && Canonical(roundtrip) == gradientJson);
+	};
+	badGradient(R"({"version":3,"nodes":[{"id":1,"op":"uv_gradient","axis":"u","steps":2,"inputs":[2,3]}],"outputs":{"tint":1}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"uv_gradient","axis":"x","steps":2,"inputs":[2,3]}],"outputs":{"tint":1}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"uv_gradient","axis":"u","steps":257,"inputs":[2,3]}],"outputs":{"tint":1}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"uv_gradient","axis":"u","steps":1,"inputs":[2,3]}],"outputs":{"tint":1}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"uv_gradient","axis":"u","steps":2.5,"inputs":[2,3]}],"outputs":{"tint":1}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"uv_checker","cells":2},{"id":2,"op":"uv_gradient","axis":"u","steps":2,"inputs":[3,4]}],"outputs":{"tint":2}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badGradient(R"({"version":4,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"color","value":[0,0,1]},
+		{"id":3,"op":"uv_gradient","axis":"u","steps":16,"inputs":[1,2]},
+		{"id":4,"op":"one_minus","inputs":[3]}],"outputs":{"tint":4}})");
+	assert(ReadGraph(Parse(R"({"version":4,"nodes":[{"id":1,"op":"color","value":[1,0,0]},
+		{"id":2,"op":"uv_gradient","axis":"u","steps":256,"inputs":[1,1]}],"outputs":{"tint":2}})"),
+		roundtrip, error));
+	assert(roundtrip.gradient && !roundtrip.gradient->spatial && GraphJson(roundtrip)["version"].toInt() == 4);
+	assert(OutputJson(roundtrip)["tint"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+}

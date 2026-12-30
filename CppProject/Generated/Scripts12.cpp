@@ -130,6 +130,8 @@ namespace CppProject
 					res = new_res(self, fn, e_res_type_PACK);
 			
 			
+			if (res == null_)
+				return;
 			fn = global::load_folder + /*"/"*/ STR(17) + static_cast<obj_resource*>(Obj(res))->filename;
 			static_cast<obj_resource*>(Obj(res))->loaded = true;
 			withOne (obj_resource, res, self->id)

@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include <cmath>
+#include <vector>
 
 namespace CppProject
 {
@@ -54,6 +56,14 @@ namespace CppProject
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_NEGATIVE));
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_POSITIVE));
 			ArrType customcount = array_create({ e_depth_list_amount, IntType(0) });
+			struct DepthEntry
+			{
+				VarType timeline;
+				RealType distance;
+			};
+			const BoolType bulk = ds_list_size(global::render_list_custom) >= 64;
+			std::vector<DepthEntry> automatic;
+			BoolType finite = true;
 			for (IntType i = IntType(0); i < ds_list_size(global::render_list_custom); i++)
 			{
 				VarType tl = DsList(global::render_list_custom).Value(i);
@@ -84,6 +94,15 @@ namespace CppProject
 					RealType pos, lo, hi;
 					list = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
 					idReal(tl, render_sort_distance) = sqr(idVar(tl, world_pos).Value(X_) - global::cam_from.RealValue(X_)) + sqr(idVar(tl, world_pos).Value(Y_) - global::cam_from.RealValue(Y_)) + sqr(idVar(tl, world_pos).Value(Z_) - global::cam_from.RealValue(Z_));
+					if (bulk)
+					{
+						if (automatic.empty())
+							automatic.reserve(ds_list_size(global::render_list_custom));
+						const RealType distance = idReal(tl, render_sort_distance);
+						automatic.push_back({ tl, distance });
+						finite = finite && std::isfinite(distance);
+						continue;
+					}
 					lo = customcount.RealValue(e_depth_list_POSITIVE);
 					hi = ds_list_size(list);
 					while (lo < hi)
@@ -99,6 +118,34 @@ namespace CppProject
 					ds_list_insert(list, (IntType)(lo), tl);
 				}
 				
+			}
+			if (!automatic.empty())
+			{
+				const IntType list = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
+				if (finite)
+				{
+					std::stable_sort(automatic.begin(), automatic.end(), [](const DepthEntry& a, const DepthEntry& b) {
+						return a.distance > b.distance;
+					});
+					for (const auto& entry : automatic)
+						ds_list_add({ list, entry.timeline });
+				}
+				else
+				{
+					for (const auto& entry : automatic)
+					{
+						IntType lo = customcount.RealValue(e_depth_list_POSITIVE), hi = ds_list_size(list);
+						while (lo < hi)
+						{
+							const IntType pos = lo + (hi - lo) / 2;
+							if (idReal(DsList(list).Value(pos), render_sort_distance) >= entry.distance)
+								lo = pos + 1;
+							else
+								hi = pos;
+						}
+						ds_list_insert(list, lo, entry.timeline);
+					}
+				}
 			}
 			sVar(render_list_camera_from) = point3D_copy(global::cam_from);
 			sBool(render_list_update) = false;
@@ -225,6 +272,11 @@ namespace CppProject
 				{
 					areaHalfX = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
 					areaHalfZ = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) }) * 0.5;
+					if (idVar(light, area_disk) > 0)
+					{
+						areaHalfZ = areaHalfX;
+						lightKind = IntType(3);
+					}
 					areaAxis = vec3(idVar(light, matrix).Value(IntType(0)), idVar(light, matrix).Value(IntType(1)), idVar(light, matrix).Value(IntType(2)));
 					if (areaHalfX <= IntType(0) || areaHalfZ <= IntType(0) || vec3_length(areaAxis) <= 0.000001)
 						continue;

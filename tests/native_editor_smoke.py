@@ -101,8 +101,9 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 if opts.extended_correctness:
-                    print("native editor check: mcp_animation_layers.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_animation_layers.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
+                    for filename in ("mcp_scene_query.py", "mcp_grade_preset.py"):
+                        print(f"native editor check: {filename}", flush=True)
+                        subprocess.run([sys.executable, str(tests / filename), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

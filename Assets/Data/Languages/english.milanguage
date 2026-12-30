@@ -4796,6 +4796,13 @@
 		"grade_lift_color": "Lift color",
 		"grade_gamma_color": "Midtone color",
 		"grade_gain_color": "Gain color",
+		"grade_contrast": "Contrast",
+		"grade_pivot": "Contrast pivot",
+		"grade_copy": "Copy grade",
+		"grade_paste": "Paste grade",
+		"grade_reset": "Reset creative grade",
+		"grade_copied": "Creative grade copied.",
+		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",

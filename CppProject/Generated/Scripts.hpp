@@ -11,6 +11,8 @@
 #include "Animation/AnimationLayerDocument.hpp"
 #include <memory>
 
+class QJsonObject;
+
 namespace CppProject
 {
 	namespace MaterialGraph { struct Document; }
@@ -1855,6 +1857,8 @@ namespace CppProject
 		e_uniform_GRADE_LIFT_COLOR,
 		e_uniform_GRADE_GAMMA_COLOR,
 		e_uniform_GRADE_GAIN_COLOR,
+		e_uniform_GRADE_CONTRAST,
+		e_uniform_GRADE_PIVOT,
 		e_uniform_amount
 	};
 	
@@ -3734,6 +3738,8 @@ namespace CppProject
 		IntType project_grade_lift_color = c_white;
 		IntType project_grade_gamma_color = c_white;
 		IntType project_grade_gain_color = c_white;
+		RealType project_grade_contrast = 1.0;
+		RealType project_grade_pivot = 0.5;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -7529,6 +7535,8 @@ namespace CppProject
 		IntType tbx_grade_lift;
 		IntType tbx_grade_gamma;
 		IntType tbx_grade_gain;
+		IntType tbx_grade_contrast;
+		IntType tbx_grade_pivot;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8887,6 +8895,14 @@ namespace CppProject
 	void action_project_grade_lift_color(ScopeAny self, VarType color);
 	void action_project_grade_gamma_color(ScopeAny self, VarType color);
 	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
+	QJsonObject project_grade_preset();
+	ArrType project_grade_default();
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values);
+	BoolType action_project_grade_apply(ScopeAny self, VarType values);
+	void action_project_grade_copy(ScopeAny self);
+	void action_project_grade_paste(ScopeAny self);
 	BoolType project_grade_color_active(IntType color);
 	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
@@ -10792,6 +10808,7 @@ namespace CppProject
 	void res_load_skulls(ScopeAny self);
 	void res_load_start(ScopeAny self);
 	void res_remove_lists(ScopeAny self);
+	bool PackImportSameFile(const QString& source, const QString& target);
 	RealType res_save(ScopeAny self);
 	void res_save_block_cache(Scope<obj_resource>, StringType);
 	void res_save_pack_cache(Scope<obj_resource>, StringType);
@@ -11215,6 +11232,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);
@@ -14856,6 +14875,11 @@ namespace CppProject
 	#define ID_action_project_grade_lift_color IntType(3300)
 	#define ID_action_project_grade_gamma_color IntType(3301)
 	#define ID_action_project_grade_gain_color IntType(3302)
+	#define ID_action_project_grade_contrast IntType(3303)
+	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_project_grade_apply IntType(3305)
+	#define ID_action_project_grade_copy IntType(3306)
+	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18547,5 +18571,9 @@ namespace CppProject
 	#define M_project_grade_lift_color IntType(3693)
 	#define M_project_grade_gamma_color IntType(3694)
 	#define M_project_grade_gain_color IntType(3695)
+	#define M_project_grade_contrast IntType(3696)
+	#define M_project_grade_pivot IntType(3697)
+	#define M_tbx_grade_contrast IntType(3698)
+	#define M_tbx_grade_pivot IntType(3699)
 	
 }

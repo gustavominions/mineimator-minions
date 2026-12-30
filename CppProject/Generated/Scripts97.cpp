@@ -166,6 +166,7 @@ namespace CppProject
 			static_cast<obj_keyframe*>(Obj(kf))->selected = false;
 			for (IntType v = IntType(0); v < e_value_amount; v++)
 				static_cast<obj_keyframe*>(Obj(kf))->value[v] = sVar(value).Value(v);
+			static_cast<obj_keyframe*>(Obj(kf))->value[e_value_CHANNEL_CURVES] = STR(0);
 			for (IntType vid = e_value_POS_X; vid <= e_value_POS_Z; vid++)
 				static_cast<obj_keyframe*>(Obj(kf))->value[vid] = tl_value_clamp_constraint(self, vid, tl_value_clamp(vid, static_cast<obj_keyframe*>(Obj(kf))->value.Value(vid)));
 			for (IntType vid = e_value_ROT_X; vid <= e_value_ROT_Z; vid++)

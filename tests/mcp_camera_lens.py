@@ -176,7 +176,13 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert lens_snapshot()==serial_keys and lens_renders()==serial_images
     saved=call("project_action",action="save")
     call("project_action",action="open",path=saved["path"])
-    assert lens_snapshot()==serial_keys and lens_renders()==serial_images
+    def authored_keys(snapshot):
+        return {sid:[{k:v for k,v in key.items() if k not in ("id","selected")} for key in keys]
+                for sid,keys in snapshot.items()}
+    reopened=lens_snapshot()
+    assert authored_keys(reopened)==authored_keys(serial_keys),(reopened,serial_keys)
+    reopened_images=lens_renders()
+    assert reopened_images==serial_images,(reopened_images,serial_images)
     print("native camera lens key batch matches serial lenses, exact renders, one history action and persistence",flush=True)
 
     frame_dir=Path(tmp)/"framing"

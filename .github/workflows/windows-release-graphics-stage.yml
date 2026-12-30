@@ -110,6 +110,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
           $proof = Join-Path $env:RUNNER_TEMP "preview-png-memory.log"
+          $env:PYTHONIOENCODING = "utf-8"
+          $env:PYTHONUTF8 = "1"
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --preview-png-memory | Tee-Object -FilePath $proof
           if ($LASTEXITCODE -ne 0) { throw "native focused preview memory render-export failed" }
           $output = Get-Content -Raw $proof

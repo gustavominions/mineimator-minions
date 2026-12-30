@@ -15,7 +15,7 @@ args = parser.parse_args()
 url = f"http://127.0.0.1:{args.disposable_editor}/mcp"
 rid = 0
 
-def call(name, raw=False, **arguments):
+def call(name, /, *, raw=False, **arguments):
     global rid
     rid += 1
     data = json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call",

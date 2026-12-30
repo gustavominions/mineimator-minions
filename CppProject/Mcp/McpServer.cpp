@@ -435,6 +435,11 @@ namespace CppProject
 			status["job_id"] = QString::number(qulonglong(lastExport.id));
 			status["type"] = QString::fromStdString(lastExport.type);
 			status["output_path"] = QString::fromStdString(lastExport.path);
+			if (lastExport.mcpStarted && lastExport.type == "image_sequence")
+			{
+				status["output_directory"] = QString::fromStdString(lastExport.path);
+				status["filename_pattern"] = QString("frame_%0") + QString::number(QString::number(qulonglong(lastExport.total)).size()) + "d.png";
+			}
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
 			status["success"] = lastExport.phase == ExportPhase::Succeeded;
@@ -1864,7 +1869,22 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["job_id"] = MakeProp("string", "Optional job_id returned by export_video; only the latest export is retained");
+			p["output_directory"] = MakeProp("string", "New absolute directory in an existing parent; existing directories are never used");
+			p["camera_save_id"] = MakeProp("string", "Camera save_id for the entire image sequence");
+			p["start_frame"] = MakeProp("number", "First included project frame");
+			p["end_frame"] = MakeProp("number", "Exclusive end project frame");
+			p["width"] = MakeProp("integer", "PNG width in pixels, 64 to 3840 (default project width)");
+			p["height"] = MakeProp("integer", "PNG height in pixels, 64 to 2160 (default project height)");
+			p["fps"] = MakeProp("integer", "Output frames per second, 1 to 240 (default 30)");
+			p["renderer"] = MakeProp("string", "quick, standard or realistic; uses project render quality");
+			p["remove_background"] = MakeProp("boolean", "Transparent background (default false)");
+			p["watermark"] = MakeProp("boolean", "Include watermark (default false)");
+			tools.append(MakeToolDef("export_image_sequence", "Render a bounded frame interval to numbered PNGs asynchronously. Poll get_export_status; cancel retains completed images. Restart in a new directory.", p,
+				{"output_directory", "camera_save_id", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["job_id"] = MakeProp("string", "Optional job_id returned by export_video or export_image_sequence; only the latest export is retained");
 			tools.append(MakeToolDef("get_export_status", "Get the latest asynchronous export state and frame progress.", p));
 		}
 		{
@@ -1996,6 +2016,7 @@ namespace CppProject
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
 		if (name == "render_camera_frame") return ToolRenderCameraFrame(args);
 		if (name == "export_video") return ToolExportVideo(args);
+		if (name == "export_image_sequence") return ToolExportImageSequence(args);
 		throw RpcError{-32602, "Unknown tool: " + name};
 	}
 
@@ -5846,6 +5867,17 @@ namespace CppProject
 		auto* add = new QPushButton("Add job", dialog);
 		add->setObjectName("queueAdd");
 		layout->addWidget(add);
+		auto* sequenceFolder = new QLineEdit(dialog);
+		sequenceFolder->setObjectName("sequenceFolder");
+		auto* sequenceAlpha = new QCheckBox("Transparent PNG", dialog);
+		sequenceAlpha->setObjectName("sequenceAlpha");
+		auto* sequenceExport = new QPushButton("Export PNG sequence", dialog);
+		sequenceExport->setObjectName("sequenceExport");
+		auto* sequenceRow = new QHBoxLayout;
+		sequenceRow->addWidget(sequenceFolder);
+		sequenceRow->addWidget(sequenceAlpha);
+		sequenceRow->addWidget(sequenceExport);
+		form->addRow("New PNG folder", sequenceRow);
 		auto* table = new QTableWidget(0, 7, dialog);
 		table->setObjectName("queueJobs");
 		table->setHorizontalHeaderLabels({"Job", "Camera", "Output", "State", "Progress", "Attempts / error", "Project"});
@@ -5884,7 +5916,7 @@ namespace CppProject
 			const int row = table->currentRow();
 			return row >= 0 && table->item(row, 0) ? table->item(row, 0)->text() : QString();
 		};
-		auto refresh = [this, cameras, table, status, add, run, openNext, pause, cancel, retry, clear, selectedId]()
+		auto refresh = [this, cameras, table, status, add, sequenceExport, run, openNext, pause, cancel, retry, clear, selectedId]()
 		{
 			QVector<QPair<QString, QString>> entries;
 			if (global::_app && IsAssetsReady())
@@ -5955,6 +5987,7 @@ namespace CppProject
 			const bool idle = RenderQueueEditorIdle() && !lastExport.Active();
 			const bool persistent = current["persistent"].toBool();
 			add->setEnabled(persistent && stopped && cameras->count() && idle);
+			sequenceExport->setEnabled(stopped && cameras->count() && idle);
 			run->setEnabled(persistent && state != "running" && ((pending && idle) || state == "pausing"));
 			openNext->setEnabled(persistent && stopped && idle && pending && !activeProject.isEmpty() && !global::_app->project_changed);
 			pause->setEnabled(state == "running");
@@ -5988,6 +6021,19 @@ namespace CppProject
 				output->clear();
 			refresh();
 		});
+		QObject::connect(sequenceExport, &QPushButton::clicked, dialog, [=]()
+		{
+			const QJsonObject options{{"output_directory", sequenceFolder->text()}, {"camera_save_id", cameras->currentData().toString()},
+				{"width", width->value()}, {"height", height->value()}, {"fps", fps->value()},
+				{"start_frame", start->value()}, {"end_frame", end->value()}, {"renderer", renderer->currentData().toString()},
+				{"remove_background", sequenceAlpha->isChecked()}, {"watermark", watermark->isChecked()}};
+			const QJsonObject result = ToolExportImageSequence(options);
+			showResult(result);
+			if (!result["isError"].toBool())
+				dialog->close();
+			else
+				refresh();
+		});
 		auto command = [this, selectedId, showResult, refresh](const QString& action)
 		{
 			showResult(ToolRenderQueueControl(QJsonObject{{"action", action}, {"job_id", selectedId()}}));
@@ -6011,6 +6057,97 @@ namespace CppProject
 		dialog->show();
 	}
 
+	QJsonObject McpServer::ToolExportImageSequence(const QJsonObject& args)
+	{
+		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
+			return MakeTextResult("Wait for the editor to become idle before exporting a PNG sequence.", true);
+		const QSet<QString> allowed{"output_directory", "camera_save_id", "start_frame", "end_frame",
+			"width", "height", "fps", "renderer", "remove_background", "watermark"};
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (!allowed.contains(it.key()))
+				return MakeTextResult("Unknown PNG sequence option: " + it.key(), true);
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())
+			return MakeTextResult("camera_save_id is required.", true);
+		auto* camera = FindCameraByArg(args);
+		if (!camera)
+			return MakeTextResult("Camera timeline not found.", true);
+		auto integer = [&](const char* key, double fallback, double minimum, double maximum, int& out)
+		{
+			if (args.contains(key) && !args[key].isDouble())
+				return false;
+			const double val = args[key].toDouble(fallback);
+			if (!std::isfinite(val) || val != std::floor(val) || val < minimum || val > maximum)
+				return false;
+			out = int(val);
+			return true;
+		};
+		int width, height, fps;
+		if (!integer("width", global::_app->project_video_width.ToReal(), 64, 3840, width) ||
+			!integer("height", global::_app->project_video_height.ToReal(), 64, 2160, height) ||
+			!integer("fps", 30, 1, 240, fps))
+			return MakeTextResult("Invalid PNG sequence dimensions or fps.", true);
+		if (!args["start_frame"].isDouble() || !args["end_frame"].isDouble())
+			return MakeTextResult("Start and end frames must be numbers.", true);
+		const double start = args["start_frame"].toDouble(), end = args["end_frame"].toDouble();
+		const uint64_t total = ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps);
+		if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start || !total || total > 100000)
+			return MakeTextResult("Invalid PNG sequence frame range (maximum 100000 output frames).", true);
+		if ((args.contains("renderer") && !args["renderer"].isString()) ||
+			(args.contains("remove_background") && !args["remove_background"].isBool()) ||
+			(args.contains("watermark") && !args["watermark"].isBool()))
+			return MakeTextResult("Invalid PNG sequence renderer or boolean options.", true);
+		const QString rendererName = args["renderer"].toString("realistic").toLower();
+		IntType renderer;
+		if (rendererName == "quick") renderer = e_renderer_QUICK;
+		else if (rendererName == "standard") renderer = e_renderer_STANDARD;
+		else if (rendererName == "realistic") renderer = e_renderer_REALISTIC;
+		else return MakeTextResult("Unknown renderer: " + rendererName, true);
+		if (!args["output_directory"].isString() || args["output_directory"].toString().trimmed().isEmpty())
+			return MakeTextResult("output_directory is required.", true);
+		QFileInfo requested(QDir::cleanPath(args["output_directory"].toString().trimmed()));
+		const QString parent = requested.absoluteDir().canonicalPath();
+		if (!requested.isAbsolute() || parent.isEmpty() || requested.fileName().isEmpty() ||
+			requested.exists() || requested.isSymLink() || !QDir(parent).mkdir(requested.fileName()))
+			return MakeTextResult("PNG export requires a new directory in an existing parent.", true);
+		const QString directory = QFileInfo(QDir(parent).filePath(requested.fileName())).canonicalFilePath();
+		if (directory.isEmpty())
+			return MakeTextResult("Could not resolve the newly created PNG output directory.", true);
+		QScopedValueRollback<bool> guard(dispatching, true);
+		auto* app = global::_app;
+		ScopeAny scope(app->id);
+		app->export_filename = StringType(QDir(directory).filePath("frame.png"));
+		app->exportmovie_marker_previous = app->timeline_marker;
+		app->exportmovie_format = StringType("png");
+		app->exportmovie_framespersecond = fps;
+		app->exportmovie_renderer = renderer;
+		app->exportmovie_current_sound = null_;
+		app->exportmovie_current_timeline = null_;
+		app->exportmovie_marker_start = start;
+		app->exportmovie_marker_end = end;
+		app->exportmovie_width = RealType(width);
+		app->exportmovie_height = RealType(height);
+		lastExport.Begin("image_sequence", directory.toStdString(), total, true);
+		global::render_background = !args["remove_background"].toBool();
+		global::render_hidden = false;
+		global::render_watermark = args["watermark"].toBool();
+		app->exportmovie_start = get_timer();
+		app->exportmovie_frame_last_time = app->exportmovie_start;
+		app->exportmovie_frame = 0;
+		lastExport.PinCamera(camera->id, app->timeline_camera.ToInt(), camera->save_id.ToStr().ToStdString());
+		export_start(scope, StringType("export_movie"));
+		app->timeline_marker = start;
+		action_tl_play_start(scope);
+		app_update_animate(scope);
+		QJsonObject result = SerializeExportStatus();
+		result["started"] = true;
+		result["width"] = width;
+		result["height"] = height;
+		result["fps"] = fps;
+		result["start_frame"] = start;
+		result["end_frame"] = end;
+		return MakeJsonResult(result);
+	}
+
 	QJsonObject McpServer::ToolExportVideo(const QJsonObject& args)
 	{
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
@@ -6019,6 +6156,8 @@ namespace CppProject
 		QString outPath = args["output_path"].toString().trimmed();
 		if (outPath.isEmpty())
 			return MakeTextResult("output_path is required.", true);
+		if (QFileInfo(outPath).suffix().compare("png", Qt::CaseInsensitive) == 0)
+			return MakeTextResult("Use export_image_sequence for PNG frames.", true);
 
 		QDir().mkpath(QFileInfo(outPath).absolutePath());
 		QString ext = QFileInfo(outPath).suffix().toLower();

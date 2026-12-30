@@ -143,7 +143,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 30
+        timeout-minutes: 35
         env:
           ASSET_TESTS: "true"
           RENDER_BENCH: ${{ inputs.render_bench }}
@@ -298,12 +298,14 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"
@@ -331,6 +333,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_track_meter.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_reactive.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-reactive-fixture"
           fi
@@ -349,11 +352,15 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
@@ -408,6 +415,11 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
             grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
+            if [ "$RENDER_TESTS" = true ]; then
+              env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
+              grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
+            fi
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_REACTIVE_FIXTURE="$smoke/audio-reactive-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-reactive-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-reactive.log" 2>&1
             grep -F 'native reactive sound resource removal, undo/redo, static and keyed refs passed' "$smoke/audio-reactive.log"

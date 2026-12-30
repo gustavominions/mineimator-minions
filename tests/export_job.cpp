@@ -99,4 +99,30 @@ int main()
 	assert(job.RequestCancel());
 	job.Cancel();
 	assert(job.completedSamples == 2 && job.lastFrameSamples == 2 && job.EffectiveSamples(24) == 24);
+
+	ExportJob diagnostic;
+	diagnostic.Begin("image_sequence", "frames", 2, true);
+	diagnostic.plan = ExportPlan{0, 2, 24, 24, 64, 64, std::nullopt, "realistic", false, false, false};
+	diagnostic.SetSampleOverride(3);
+	diagnostic.ObserveRenderIterations(1);
+	assert(diagnostic.renderIterations == 0);
+	diagnostic.Start();
+	diagnostic.ObserveRenderIterations(1);
+	diagnostic.ObserveRenderIterations(2);
+	diagnostic.ObserveRenderIterations(2);
+	assert(diagnostic.currentFrameIterations == 2 && diagnostic.renderIterations == 2);
+	diagnostic.Frame(3);
+	assert(diagnostic.frames == 1 && diagnostic.completedSamples == 3 && diagnostic.lastFrameSamples == 3);
+	assert(diagnostic.lastFrameIterations == 2 && diagnostic.currentFrameIterations == 0);
+	diagnostic.ObserveRenderIterations(3);
+	diagnostic.ObserveRenderIterations(4);
+	diagnostic.Fail("failed while writing second frame");
+	diagnostic.ObserveRenderIterations(5);
+	diagnostic.Frame(3);
+	assert(diagnostic.frames == 1 && diagnostic.completedSamples == 3 && diagnostic.renderIterations == 4);
+	assert(diagnostic.currentFrameIterations == 2 && diagnostic.lastFrameIterations == 2);
+	assert(diagnostic.plan && diagnostic.plan->renderer == "realistic");
+	diagnostic.Begin("video", "next.mp4", 1, true);
+	assert(!diagnostic.plan && !diagnostic.renderIterations && !diagnostic.currentFrameIterations && !diagnostic.lastFrameIterations);
+	assert(!diagnostic.completedSamples && !diagnostic.sampleOverride);
 }

@@ -154,6 +154,102 @@ namespace CppProject
 	}
 
 
+	static QString OppositePosePart(const QString& name)
+	{
+		if (name.startsWith("left_"))
+			return "right_" + name.mid(5);
+		if (name.startsWith("right_"))
+			return "left_" + name.mid(6);
+		return name;
+	}
+
+	PoseActionResult MirrorNativePose(obj_timeline* root, const QJsonObject& pose)
+	{
+		if (!PoseLibraryEditorIdle())
+			return PoseError("Finish the current editor operation first.");
+		QString model;
+		QHash<QString, obj_timeline*> parts;
+		if (!ReadPoseRig(root, model, parts) || root->type != e_tl_type_CHARACTER || model != "human" ||
+			!parts.contains("left_arm") || !parts.contains("right_arm") ||
+			!parts.contains("left_leg") || !parts.contains("right_leg"))
+			return PoseError("Rotation mirroring requires a compatible native human character.");
+		if (pose.size() != 3 || pose["version"].toDouble(-1) != 1 ||
+			pose["model"].toString() != model || !pose["parts"].isObject())
+			return PoseError("Unsupported pose format or model mismatch.");
+		const QJsonObject source = pose["parts"].toObject();
+		if (source.size() != parts.size())
+			return PoseError("Pose model part count does not match.");
+
+		const auto restMatches = [](double a, double b) {
+			return std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= 1e-6;
+		};
+		QHash<QString, obj_model_part*> geometry;
+		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
+		{
+			obj_model_part* part = it.value()->model_part == null_ ? nullptr :
+				ObjTypeOpt(obj_model_part, it.value()->model_part.ToInt());
+			if (!part)
+				return PoseError("Model part lacks native rest geometry: " + it.key());
+			geometry.insert(it.key(), part);
+		}
+		const obj_model_part* left = geometry.value("left_arm");
+		const obj_model_part* right = geometry.value("right_arm");
+		IntType lateral = -1;
+		for (IntType candidate = 0; candidate < 2; ++candidate)
+		{
+			bool matches = std::abs(left->position.Value(candidate).ToReal()) > 1e-6;
+			for (IntType axis = 0; axis < 3; ++axis)
+				matches = matches && restMatches(left->position.Value(axis).ToReal(),
+					right->position.Value(axis).ToReal() * (axis == candidate ? -1 : 1));
+			if (matches)
+			{
+				if (lateral >= 0)
+					return PoseError("Human arm rest positions have ambiguous reflection axes.");
+				lateral = candidate;
+			}
+		}
+		if (lateral < 0)
+			return PoseError("Human arm rest positions are not symmetric about the native origin.");
+
+		QJsonObject result, pairs, partIds;
+		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
+		{
+			const QString name = it.key(), opposite = OppositePosePart(name);
+			const QString parent = PosePartParent(root, it.value());
+			obj_timeline* other = parts.value(opposite, nullptr);
+			if (!other || PosePartParent(root, other) != OppositePosePart(parent))
+				return PoseError("Model hierarchy is not symmetric at part: " + name);
+			const obj_model_part* a = geometry.value(name);
+			const obj_model_part* b = geometry.value(opposite);
+			for (IntType axis = 0; axis < 3; ++axis)
+			{
+				if (!restMatches(a->position.Value(axis).ToReal(), b->position.Value(axis).ToReal() * (axis == lateral ? -1 : 1)) ||
+					!restMatches(a->rotation.Value(axis).ToReal(), b->rotation.Value(axis).ToReal() * (axis == lateral ? 1 : -1)))
+					return PoseError("Model rest transform is not symmetric at part: " + name);
+			}
+			const QJsonObject item = source[opposite].toObject();
+			const QJsonValue rotationValue = item["rotation"];
+			if (item.size() != 2 || !item["parent"].isString() ||
+				item["parent"].toString() != PosePartParent(root, other) || !IsNumericPoint(rotationValue, 3))
+				return PoseError("Invalid pose part: " + opposite);
+			QJsonArray rotation;
+			const QJsonArray original = rotationValue.toArray();
+			for (IntType axis = 0; axis < 3; ++axis)
+			{
+				const double angle = original[int(axis)].toDouble();
+				if (!std::isfinite(angle))
+					return PoseError("Nonfinite rotation in pose part: " + opposite);
+				rotation.append(axis == lateral ? angle : -angle);
+			}
+			result[name] = QJsonObject{{"parent", parent}, {"rotation", rotation}};
+			pairs[name] = opposite;
+			partIds[name] = it.value()->save_id.ToStr().QStr();
+		}
+		return PoseSuccess(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
+			{"reflection_axis", lateral == 0 ? "x" : "y"}, {"pairs", pairs}, {"part_save_ids", partIds},
+			{"pose", QJsonObject{{"version", 1}, {"model", model}, {"parts", result}}}});
+	}
+
 	PoseActionResult ExecutePoseLibraryAction(const QJsonObject& args)
 	{
 		const QString action = args["action"].toString();
@@ -200,7 +296,7 @@ namespace CppProject
 		{
 			entry = poses.takeAt(index).toObject();
 		}
-		else if (action == "capture" || action == "clone" || action == "rename")
+		else if (action == "capture" || action == "clone" || action == "mirror_clone" || action == "rename")
 		{
 			const QString name = args["name"].toString().trimmed();
 			if (!PoseLibraryJson::Name(name, 128))
@@ -227,7 +323,16 @@ namespace CppProject
 						return PoseError(error);
 				}
 				else
+				{
 					recipe = poses[index].toObject()["pose"].toObject();
+					if (action == "mirror_clone")
+					{
+						const auto mirrored = MirrorNativePose(FindPoseTarget(args["save_id"].toString()), recipe);
+						if (!mirrored.error.isEmpty())
+							return mirrored;
+						recipe = mirrored.value["pose"].toObject();
+					}
+				}
 				entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
 				poses.append(entry);
 			}

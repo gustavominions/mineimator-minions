@@ -5748,6 +5748,7 @@
 		"open_world_folder": "Open world folder",
 		"reload_from_world": "Reload from world",
 		"material_format": "Material map format",
+		"material_inspector": "Inspect material channels",
 		"material_format_labpbr": "LabPBR",
 		"material_format_seus": "OldPBR / SEUS",
 		"itemsheetsizegrid": "Grid",

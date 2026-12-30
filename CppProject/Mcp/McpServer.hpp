@@ -80,6 +80,7 @@ namespace CppProject
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeTransforms(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);

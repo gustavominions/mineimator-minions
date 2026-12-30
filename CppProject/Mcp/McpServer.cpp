@@ -1485,6 +1485,25 @@ namespace CppProject
 				QJsonObject{{"targets", targets}}, {"targets"}));
 		}
 		{
+			QJsonObject frame = MakeProp("integer", "Existing nonnegative keyframe position");
+			frame["minimum"] = 0;
+			QJsonObject item{{"type", "object"},
+				{"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Timeline save_id")},
+					{"frame", frame},
+					{"position", MakeArrayProp("number", "Optional local XYZ position", 3)},
+					{"rotation", MakeArrayProp("number", "Optional local XYZ Euler angles in degrees", 3)},
+					{"scale", MakeArrayProp("number", "Optional local XYZ scale", 3)}}},
+				{"required", QJsonArray{"save_id", "frame"}}, {"additionalProperties", false}};
+			QJsonObject targets = MakeProp("array", "Existing keyframes with at least one transform group per target");
+			targets["items"] = item;
+			targets["minItems"] = 1;
+			targets["maxItems"] = MaxKeyframeBatch;
+			tools.append(MakeToolDef("set_keyframe_transforms",
+				"Set authored local transform groups on existing keyframes across root or nested timelines, including model parts. One native undo action. Does not create keys, move the marker, change selection or edit unspecified channels, easing, IK and other modifier settings.",
+				QJsonObject{{"targets", targets}}, {"targets"}));
+		}
+		{
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Source timeline save_id");
 			p["start_frame"] = MakeProp("integer", "First included source frame");
@@ -2113,6 +2132,7 @@ namespace CppProject
 		if (name == "save_animation_clip") return ToolSaveAnimationClip(args);
 		if (name == "apply_animation_clip") return ToolApplyAnimationClip(args);
 		if (name == "set_keyframe_positions") return ToolSetKeyframePositions(args);
+		if (name == "set_keyframe_transforms") return ToolSetKeyframeTransforms(args);
 		if (name == "set_keyframe_curve") return ToolSetKeyframeCurve(args);
 		if (name == "set_keyframe_channel_curve") return ToolSetKeyframeChannelCurve(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
@@ -3956,6 +3976,152 @@ namespace CppProject
 			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
 				{"frame", target.keyframe->position.ToReal()}, {"position", position},
 				{"changed", target.changed}});
+		}
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
+	}
+
+	QJsonObject McpServer::ToolSetKeyframeTransforms(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle())
+			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing transform keyframes.", true);
+
+		const char* names[]{"position", "rotation", "scale"};
+		const IntType channels[]{e_value_POS_X, e_value_ROT_X, e_value_SCA_X};
+		const IntType types[]{e_value_type_TRANSFORM_POS, e_value_type_TRANSFORM_ROT, e_value_type_TRANSFORM_SCA};
+		struct Target
+		{
+			obj_timeline* timeline;
+			obj_keyframe* keyframe;
+			IntType index;
+			std::array<VarType, 9> oldValues, newValues;
+			std::array<bool, 3> groups{};
+			bool changed = false;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		std::array<bool, 9> changedChannels{};
+		for (const QJsonValue& input : inputs)
+		{
+			const QJsonObject item = input.toObject();
+			if (!input.isObject() || !item["save_id"].isString() || item["save_id"].toString().isEmpty())
+				return MakeTextResult("Each target requires a timeline save_id, frame and transform group.", true);
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "save_id" && it.key() != "frame" && it.key() != "position" &&
+					it.key() != "rotation" && it.key() != "scale")
+					return MakeTextResult("Unknown transform target property: " + it.key(), true);
+			RealType frame;
+			if (!ReadFrame(item, frame, true))
+				return MakeTextResult("Invalid existing keyframe position.", true);
+			obj_timeline* tl = FindTimelineByArg(item);
+			if (!tl || !tl->animated || tl->lock || tl->type == e_tl_type_MODIFIER)
+				return MakeTextResult("Target requires an unlocked animated transform timeline.", true);
+			obj_keyframe* key = FindKeyframe(tl, frame);
+			if (!key || seen.contains(key->id))
+				return MakeTextResult("Target keyframe is missing or duplicated.", true);
+			const IntType index = ds_list_find_index(tl->keyframe_list, key->id);
+			if (index < 0)
+				return MakeTextResult("Target keyframe is not in the native timeline list.", true);
+			seen.insert(key->id);
+			Target target{tl, key, index, {}, {}, {}, false};
+			int groupCount = 0;
+			for (int group = 0; group < 3; ++group)
+			{
+				const QJsonValue requested = item[names[group]];
+				const bool edit = item.contains(names[group]);
+				target.groups[group] = edit;
+				groupCount += edit;
+				if (edit && (!tl->value_type.IntValue(types[group]) || !IsNumericPoint(requested, 3)))
+					return MakeTextResult(QString("Unsupported or invalid local ") + names[group] + " group.", true);
+				const QJsonArray values = requested.toArray();
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					const IntType vid = channels[group] + axis;
+					const int n = group * 3 + axis;
+					target.oldValues[n] = key->value.Value(vid);
+					target.newValues[n] = target.oldValues[n];
+					if (!edit)
+						continue;
+					const RealType value = values[axis].toDouble();
+					if (!std::isfinite(value) || tl_value_clamp_constraint(ScopeAny(tl->id), vid,
+						tl_value_clamp(vid, value)).ToReal() != value)
+						return MakeTextResult(QString("Local ") + names[group] + " is outside native value limits.", true);
+					if (target.oldValues[n].ToReal() != value)
+					{
+						target.newValues[n] = value;
+						target.changed = true;
+						changedChannels[n] = true;
+					}
+				}
+			}
+			if (!groupCount)
+				return MakeTextResult("Each target must include position, rotation or scale.", true);
+			targets.push_back(std::move(target));
+		}
+
+		int changed = 0;
+		for (const Target& target : targets)
+			changed += target.changed;
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			ArrType vids;
+			for (int n = 0; n < 9; ++n)
+				if (changedChannels[n])
+					vids.Append(channels[n / 3] + n % 3);
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			for (const Target& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.timeline->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				ArrType previous, next;
+				for (int n = 0; n < 9; ++n)
+					if (changedChannels[n])
+					{
+						previous.Append(target.oldValues[n]);
+						next.Append(target.newValues[n]);
+					}
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+
+		QJsonArray results;
+		for (const Target& target : targets)
+		{
+			QJsonObject entry{{"save_id", target.timeline->save_id.ToStr().QStr()},
+				{"frame", target.keyframe->position.ToReal()}, {"changed", target.changed}};
+			for (int group = 0; group < 3; ++group)
+			{
+				if (!target.groups[group])
+					continue;
+				QJsonArray values;
+				for (int axis = 0; axis < 3; ++axis)
+					values.append(target.keyframe->value.Value(channels[group] + axis).ToReal());
+				entry[names[group]] = values;
+			}
+			results.append(entry);
 		}
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}

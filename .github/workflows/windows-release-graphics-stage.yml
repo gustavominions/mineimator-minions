@@ -7,7 +7,8 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_audio_mixer_stage.py'
+      - 'tests/mcp_audio_wrap_stage.py'
+      - 'tests/audio_wrap_oracle.cpp'
 
 permissions:
   contents: read
@@ -78,6 +79,17 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
+      - name: native audio wrap exact oracle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          & cl.exe /nologo /std:c++17 /O2 /EHsc /I CppProject tests/audio_wrap_oracle.cpp "/Fo:$env:RUNNER_TEMP\audio-wrap-oracle.obj" "/Fe:$env:RUNNER_TEMP\audio-wrap-oracle.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\audio-wrap-oracle.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: build and test editor
         shell: pwsh
         run: |
@@ -109,14 +121,14 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "audio-mixer.log"
+          $proof = Join-Path $env:RUNNER_TEMP "audio-wrap.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --audio-mixer | Tee-Object -FilePath $proof
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --audio-wrap | Tee-Object -FilePath $proof
           if ($LASTEXITCODE -ne 0) { throw "native focused audio mixer render-export failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native audio mixer: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed' -or
+          if ($output -notmatch 'native integer wrap: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed' -or
               $output -notmatch 'native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

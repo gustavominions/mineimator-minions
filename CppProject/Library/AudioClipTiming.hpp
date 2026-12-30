@@ -6,6 +6,8 @@
 
 namespace CppProject
 {
+	inline bool NativeAudioWrapLegacy = false, NativeAudioWrapMeasure = false;
+	inline uint64_t NativeAudioWrapInteger = 0, NativeAudioWrapFloat = 0;
 	struct AudioClipTiming
 	{
 		int64_t first = 0, start = 0, end = 0;
@@ -45,7 +47,15 @@ namespace CppProject
 				return -1;
 			double source = (progress + double(offset)) * pitch;
 			if (source >= double(samples))
+			{
+				if (!NativeAudioWrapLegacy && samples > 0 && samples <= (int64_t(1) << 53) && source < 0x1p63)
+				{
+					if (NativeAudioWrapMeasure) ++NativeAudioWrapInteger;
+					return static_cast<int64_t>(source) % samples;
+				}
+				if (NativeAudioWrapMeasure) ++NativeAudioWrapFloat;
 				source = std::fmod(source, double(samples));
+			}
 			if (!(source >= 0 && source < double(samples)))
 				return -1;
 			return static_cast<int64_t>(source);

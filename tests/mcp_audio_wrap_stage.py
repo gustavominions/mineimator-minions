@@ -90,7 +90,7 @@ def export(path,camera,start,end,legacy,cancel=False):
     assert metrics["frames"]>0 and metrics["pairs"]>0 and metrics["saturated"]>0 and metrics["plane_frames"]>0,metrics
     proof=(metrics["pcm_sha256"],metrics["frames"],metrics["saturated"],metrics["plane_frames"],
            hashlib.sha256(decoded_pcm).hexdigest(),hashlib.sha256(decoded_video).hexdigest(),packets,streams)
-    return proof,(metrics["mix_ms"],wall,metrics["pairs"],metrics["frames"],metrics["saturated"],metrics["plane_frames"])
+    return proof,(metrics["mix_ms"],wall,metrics["pairs"],metrics["frames"],metrics["saturated"],metrics["plane_frames"],metrics["integer_wraps"],metrics["float_wraps"])
 
 with tempfile.TemporaryDirectory(prefix="native-audio-mix-",ignore_cleanup_errors=True) as tmp:
     root=Path(tmp)
@@ -176,6 +176,7 @@ with tempfile.TemporaryDirectory(prefix="native-audio-mix-",ignore_cleanup_error
     expected=None
     rows=[]
     legacy_pairs=direct_pairs=None
+    legacy_wraps=direct_wraps=None
     for trial,legacy in enumerate((True,False)+order):
         proof,row=export(root/f"mix-{trial}.mp4",camera,2,18,legacy)
         if expected is None: expected=proof
@@ -183,21 +184,28 @@ with tempfile.TemporaryDirectory(prefix="native-audio-mix-",ignore_cleanup_error
         if legacy:
             if legacy_pairs is None: legacy_pairs=row[2]
             assert row[2]==legacy_pairs
+            assert row[6]==0 and row[7]>0,row
+            if legacy_wraps is None: legacy_wraps=row[7]
+            assert row[7]==legacy_wraps
         else:
             if direct_pairs is None: direct_pairs=row[2]
             assert row[2]==direct_pairs
+            assert row[6]>0 and row[7]==0,row
+            if direct_wraps is None: direct_wraps=row[6]
+            assert row[6]==direct_wraps
         if trial>=2:
             rows.append((legacy,*row))
-            print("native audio mixer trial","legacy" if legacy else "direct",*row,flush=True)
+            print("native integer wrap trial","legacy" if legacy else "direct",*row,flush=True)
         ready((sound,texture))
         state=call("get_app_state")
         for key in ("active_camera_save_id","project_changed","project_video_width","project_video_height","timeline_marker","project_tempo"):
             assert state[key]==before[key],(key,state[key],before[key])
         assert path.read_bytes()==source
-    assert direct_pairs<legacy_pairs,(legacy_pairs,direct_pairs)
+    assert direct_pairs==legacy_pairs,(legacy_pairs,direct_pairs)
+    assert direct_wraps==legacy_wraps,(legacy_wraps,direct_wraps)
     for legacy in (True,False):
         selected=[r for r in rows if r[0]==legacy]
-        print("native audio mixer median","legacy" if legacy else "direct",
-              *[statistics.median(r[i] for r in selected) for i in range(1,7)],flush=True)
+        print("native integer wrap median","legacy" if legacy else "direct",
+              *[statistics.median(r[i] for r in selected) for i in range(1,9)],flush=True)
     call("project_action",action="new",name="audio fixture ended")
-    print("native audio mixer: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed",flush=True)
+    print("native integer wrap: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed",flush=True)

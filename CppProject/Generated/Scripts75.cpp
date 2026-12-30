@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -382,6 +383,7 @@ namespace CppProject
 	
 	void res_event_destroy(ScopeAny self)
 	{
+		ClearAudioReactiveReferences(self->id);
 		if (sInt(model_texture) != null_)
 			texture_free(sInt(model_texture));
 		res_clear_model_textures(self);

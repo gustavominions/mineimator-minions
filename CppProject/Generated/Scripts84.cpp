@@ -1317,14 +1317,26 @@ namespace CppProject
 		}
 		else
 		{
+			const bool singleArea = global::tl_edit_amount == IntType(1) && idVar(global::tl_edit, type) == e_tl_type_AREA_LIGHT;
+			const bool disk = singleArea && idVar(global::tl_edit, area_disk) > 0;
+			if (singleArea)
+			{
+				tab_control_switch(self);
+				draw_switch(self, StringType("frame_editor/light/area_disk"), sVar(dx), sVar(dy), disk,
+					ID_action_tl_area_disk, StringType("frame_editor/light/area_disk_tip"), idVar(global::tl_edit, lock) > 0);
+				tab_next(self);
+			}
 			global::axis_edit = X_;
 			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/x"*/ STR(4617), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
+			draw_dragger(self, disk ? StringType("frame_editor/light/area_size/diameter") : StringType(STR(4617)), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
 			tab_next(self);
-			global::axis_edit = Z_;
-			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
-			tab_next(self);
+			if (!disk)
+			{
+				global::axis_edit = Z_;
+				tab_control_dragger(self);
+				draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
+				tab_next(self);
+			}
 		}
 		
 		tab_control_dragger(self);

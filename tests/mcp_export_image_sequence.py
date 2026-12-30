@@ -158,9 +158,9 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     for level in (0, 1, 9):
         destination = root / f"compression-{level}"
         job = call("export_image_sequence", output_directory=str(destination), png_compression=level, **base)
-        assert job["png_compression"] == level and job["total_frames"] == 3
+        assert job["png_compression"] == job["plan"]["png_compression"] == level and job["total_frames"] == 3
         done = terminal(job["job_id"])
-        assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["png_compression"] == level
+        assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["png_compression"] == done["plan"]["png_compression"] == level
         assert sorted(p.name for p in destination.iterdir()) == names
         assert [rgba(destination / name) for name in names] == expected_pixels
         encoded[level] = [png(destination / name) for name in names]
@@ -169,23 +169,23 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     assert sizes[0] > sizes[9] and encoded[0] != encoded[9], sizes
     default = root / "compression-default"
     job = call("export_image_sequence", output_directory=str(default), **base)
-    assert "png_compression" not in job
+    assert "png_compression" not in job and job["plan"]["png_compression"] is None
     done = terminal(job["job_id"])
-    assert done["state"] == "succeeded" and done["frames_done"] == 3 and "png_compression" not in done
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and "png_compression" not in done and done["plan"]["png_compression"] is None
     assert [png(default / name) for name in names] == references
     restored()
     print("lossless PNG compression levels 0, 1 and 9 preserved every decoded RGBA pixel; default bytes exact", sizes, flush=True)
 
     cancel = root / "cancelled"
     long = call("export_image_sequence", output_directory=str(cancel), png_compression=1, **dict(base, start_frame=0, end_frame=1000))
-    assert long["png_compression"] == 1
+    assert long["png_compression"] == long["plan"]["png_compression"] == 1
     job = long["job_id"]
     running = wait(lambda: (q if (q := export_status(job))["state"] == "running" and q["frames_done"] >= 1 else None))
     first = cancel / "frame_0001.png"
     first_bytes = png(first)
     call("cancel_export", job_id=job)
     status = terminal(job)
-    assert status["state"] == "cancelled" and status["png_compression"] == 1 and 1 <= status["frames_done"] < status["total_frames"], status
+    assert status["state"] == "cancelled" and status["png_compression"] == status["plan"]["png_compression"] == 1 and 1 <= status["frames_done"] < status["total_frames"], status
     files = sorted(p for p in cancel.iterdir() if p.is_file())
     assert len(files) == status["frames_done"] and png(first) == first_bytes
     assert all(png(path) for path in files)

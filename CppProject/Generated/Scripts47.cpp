@@ -36,8 +36,18 @@ namespace CppProject
 		QFile control(QDir(NativeJsonPrefixDir).filePath("control"));
 		if (!control.open(QIODevice::ReadOnly)) return;
 		const auto rows = control.readAll().split('\n');
-		if (rows.size() < 2 || QFileInfo(QString::fromUtf8(rows[1])).canonicalFilePath() != QFileInfo(filename.ToStr().QStr()).canonicalFilePath())
+		if (rows.size() != 3 || !rows[2].isEmpty() || (rows[0] != "legacy" && rows[0] != "direct"))
+		{
+			qWarning("invalid native JSON prefix control");
 			return;
+		}
+		const QString requested = QFileInfo(QString::fromUtf8(rows[1])).canonicalFilePath();
+		const QString active = QFileInfo(filename.ToStr().QStr()).canonicalFilePath();
+		if (requested.isEmpty() || active.isEmpty() || requested != active)
+		{
+			qWarning("native JSON prefix path mismatch: requested '%s' active '%s'", qPrintable(requested), qPrintable(active));
+			return;
+		}
 		if (!NativeJsonPrefixOracleRan) { NativeJsonPrefixOracleOk = NativeJsonPrefixOracle(); NativeJsonPrefixOracleRan = true; }
 		NativeJsonPrefixLegacy = rows[0] == "legacy";
 		NativeJsonPrefixCalls = NativeJsonPrefixFast = NativeJsonPrefixNs = 0;

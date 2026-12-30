@@ -60,7 +60,7 @@ def save(path,legacy):
     mode=control/"control"
     result=control/"result.json"
     result.unlink(missing_ok=True)
-    mode.write_text(("legacy" if legacy else "direct")+"\n"+path.resolve().as_posix()+"\n",encoding="utf-8")
+    mode.write_bytes((("legacy" if legacy else "direct")+"\n"+path.as_posix()+"\n").encode("utf-8"))
     try:
         start=time.perf_counter_ns()
         saved=call("project_action",action="save")

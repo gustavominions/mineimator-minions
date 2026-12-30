@@ -1,5 +1,6 @@
 #include "Render/CameraLensService.hpp"
 #include <QComboBox>
+#include <QJsonArray>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QLabel>
@@ -57,6 +58,26 @@ namespace CppProject
 			tl_deselect_all();
 			tl_select(ScopeAny(camera->id));
 			app_update_tl_edit(scope);
+			const VarType portrait = find_videotemplate(IntType(720), IntType(1280));
+			const VarType square = find_videotemplate(IntType(1080), IntType(1080));
+			const VarType scopePreset = find_videotemplate(IntType(2390), IntType(1000));
+			check(portrait > 0 && square > 0 && scopePreset > 0, "Native cinematic video templates missing");
+			const VarType projectWidth = global::_app->project_video_width, projectHeight = global::_app->project_video_height;
+			const VarType originalTemplate = find_videotemplate(projectWidth, projectHeight);
+			check(originalTemplate > 0, "Original native video template missing");
+			action_project_video_template(scope, portrait);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template failed");
+			action_toolbar_undo(scope);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight,
+				"Native portrait project template undo failed");
+			action_toolbar_redo(scope);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template redo failed");
+			action_project_video_template(scope, originalTemplate);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight &&
+				global::_app->history_pos == 0, "Native video template fixture did not restore clean history cursor");
+			std::fprintf(stderr, "native shared cinematic video template menu catalog and project action passed\n");
 			CameraLens::Reading original, unrelated;
 			QString error;
 			check(CameraLens::Read(camera, 24, 0.0, original, error) &&
@@ -97,6 +118,92 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			action_tl_keyframe_create(scope, camera->id, IntType(10));
+			CameraLens::Reading beforeBatch0, beforeBatch10;
+			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, beforeBatch10, error), "Batch lens fixture keys missing");
+			tl_deselect_all();
+			for (auto* selectedCamera : {camera, other})
+				if (auto* keys = FindList(selectedCamera->keyframe_list))
+					for (const auto& item : keys->vec)
+						if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+							tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+			auto* batchApply = dialog->findChild<QPushButton*>("cameraLensApplyKeys");
+			check(batchApply && camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1,
+				"Selected camera lens keys missing");
+			preset->setCurrentIndex(preset->findData(50));
+			const auto batchFov = CameraLens::VerticalFov(50, 24);
+			const RealType batchHistory = global::_app->history_amount;
+			const double batchMarker = global::_app->timeline_marker.ToReal();
+			batchApply->click();
+			CameraLens::Reading batch0, batch10;
+			check(batchFov && CameraLens::Read(camera, 24, 0.0, batch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch0.verticalFov == *batchFov &&
+				batch10.verticalFov == *batchFov && global::_app->history_amount == batchHistory + 1 &&
+				camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1 &&
+				global::_app->timeline_marker.ToReal() == batchMarker &&
+				CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov,
+				"Native batch lens Apply failed");
+			batchApply->click();
+			check(global::_app->history_amount == batchHistory + 1, "Batch lens no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == beforeBatch0.verticalFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == beforeBatch10.verticalFov,
+				"Native batch lens undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == *batchFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == *batchFov,
+				"Native batch lens redo failed");
+			action_toolbar_undo(scope);
+			std::fprintf(stderr, "native camera selected lens keys panel and grouped history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native light-management creation failed");
+			obj_timeline* exposureEffect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+							exposureEffect = child;
+			check(exposureEffect, "Native exposure effect missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(0));
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			QJsonObject beforeExposure;
+			check(CameraLens::ReadExposure(camera, 0, beforeExposure, error), "Native exposure key missing");
+			const double previousExposure = beforeExposure["multiplier"].toDouble();
+			const RealType exposureHistory = global::_app->history_amount;
+			const RealType exposureMarker = global::_app->timeline_marker.ToReal();
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Exposure dialog did not open");
+			auto* exposure = dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* exposureApply = dialog->findChild<QPushButton*>("cameraExposureApply");
+			auto* exposureStatus = dialog->findChild<QLabel*>("cameraExposureStatus");
+			check(exposure && exposureApply && exposureStatus, "Exposure controls missing");
+			exposure->setText("9");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory, "Invalid exposure changed history");
+			exposure->setText("1");
+			exposureApply->click();
+			QJsonObject resultExposure;
+			check(exposureStatus->text().contains("saved") && CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0 && resultExposure["stops"].toDouble() == 1.0 &&
+				global::_app->history_amount == exposureHistory + 1 && other->selected && !camera->selected &&
+				global::_app->timeline_marker.ToReal() == exposureMarker, "Native exposure panel failed");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory + 1, "Native exposure no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == previousExposure, "Native exposure undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
+			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			auto* subject = createCamera();
@@ -153,6 +260,45 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
 				"Native focus redo failed");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			QJsonObject cut;
+			check(!CameraLens::ReadCut(0, cut, error), "Cut accepted camera without aligned keyframe");
+			action_tl_keyframe_create(scope, subject->id, IntType(0));
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 3,
+				"Native aligned cameras missing: " + error);
+			const QJsonArray order = cut["cameras"].toArray();
+			const QString firstId = order.first().toObject()["camera_save_id"].toString();
+			const QString lastId = order.last().toObject()["camera_save_id"].toString();
+			const VarType firstObject = save_id_find(StringType(firstId));
+			const VarType lastObject = save_id_find(StringType(lastId));
+			auto* firstCamera = ObjTypeOpt(obj_timeline, firstObject.ToInt());
+			auto* lastCamera = ObjTypeOpt(obj_timeline, lastObject.ToInt());
+			check(firstCamera && lastCamera && firstCamera != lastCamera, "Native camera order invalid");
+			tl_deselect_all();
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			const RealType cutHistory = global::_app->history_amount;
+			dialog = CameraLens::OpenEditor(lastCamera, 0);
+			check(dialog && dialog->isVisible(), "Cut dialog did not open");
+			auto* cutApply = dialog->findChild<QPushButton*>("cameraCutApply");
+			auto* cutStatus = dialog->findChild<QLabel*>("cameraCutStatus");
+			check(cutApply && cutStatus, "Cut controls missing");
+			cutApply->click();
+			qApp->processEvents();
+			check(CameraLens::ReadCut(0, cut, error) && cut["authored_camera_save_id"].toString() == lastId &&
+				cut["visible_camera_save_ids"].toArray().size() == 1 &&
+				cut["selection_override"].toBool() && cutStatus->text().contains("2 changed") &&
+				global::_app->history_amount == cutHistory + 1 && firstCamera->selected && !lastCamera->selected,
+				"Native cut failed: " + cutStatus->text());
+			cutApply->click();
+			check(global::_app->history_amount == cutHistory + 1, "Cut no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 3,
+				"Native cut undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 1 &&
+				cut["authored_camera_save_id"].toString() == lastId, "Native cut redo failed");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -1,4 +1,5 @@
 #include "PoseLibraryService.hpp"
+#include "PoseFile.hpp"
 #include "PoseLibraryRuntime.hpp"
 #include "NativeTimelineEdit.hpp"
 #include <QHash>
@@ -268,7 +269,7 @@ namespace CppProject
 			return PoseSuccess(QJsonObject{{"poses", summaries}});
 		}
 		int index = -1;
-		if (action != "capture")
+		if (action != "capture" && action != "import_file")
 		{
 			const QString id = args["pose_id"].toString();
 			for (int i = 0; i < poses.size(); ++i)
@@ -292,7 +293,38 @@ namespace CppProject
 		if (!PoseLibraryEditorIdle())
 			return PoseError("Finish the current editor operation first.");
 		QJsonObject entry;
-		if (action == "delete")
+		if (action == "export_file")
+		{
+			if (args.size() != 3 || !args["pose_id"].isString() || !args["path"].isString())
+				return PoseError("Expected action, pose_id and path.");
+			const auto selected = poses[index].toObject();
+			QString written, error;
+			if (!PoseFile::Write(args["path"].toString(), selected["name"].toString(),
+				selected["pose"].toObject(), written, error))
+				return PoseError(error);
+			return PoseSuccess(QJsonObject{{"saved", true}, {"path", written},
+				{"pose_id", selected["id"]}, {"name", selected["name"]}});
+		}
+		if (action == "import_file")
+		{
+			if (!args["path"].isString() || args.size() != (args.contains("name") ? 3 : 2) ||
+				(args.contains("name") && !args["name"].isString()))
+				return PoseError("Expected action, path and optional name.");
+			QString name, error;
+			QJsonObject recipe;
+			if (!PoseFile::Read(args["path"].toString(), name, recipe, error))
+				return PoseError(error);
+			if (args.contains("name"))
+				name = args["name"].toString().trimmed();
+			if (!PoseLibraryJson::Name(name, 128))
+				return PoseError("Provide a pose name of 1 to 128 characters.");
+			for (const auto& value : poses)
+				if (value.toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
+					return PoseError("Pose name already exists. Provide a new name to import.");
+			entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
+			poses.append(entry);
+		}
+		else if (action == "delete")
 		{
 			entry = poses.takeAt(index).toObject();
 		}

@@ -366,20 +366,22 @@ namespace CppProject
 		return surf;
 	}
 	
-	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha)
+	BoolType surface_save_png_compression(IntType id, StringType filename, int level);
+
+	IntType surface_prepare_save_lib(VarType surf, BoolType straightalpha)
 	{
 		if (!surface_exists(surf.ToInt()))
-			return false;
+			return -1;
 		if (straightalpha)
 		{
 			global::render_surface[IntType(1)] = surface_require(global::render_surface.Value(IntType(1)), surface_get_width((IntType)(surf)), surface_get_height((IntType)(surf)));
 			IntType target = global::render_surface.Value(IntType(1)).ToInt();
 			if (!surface_exists(target))
-				return false;
+				return -1;
 			if (surface_set_target(target) < 0)
 			{
 				surface_reset_target();
-				return false;
+				return -1;
 			}
 		{
 			draw_clear_alpha(c_black, 0.0);
@@ -392,10 +394,29 @@ namespace CppProject
 			surface_reset_target();
 			surf = global::render_surface.Value(IntType(1));
 		}
+		return surf.ToInt();
+	}
+
+	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level)
+	{
+		surf = surface_prepare_save_lib(surf, straightalpha);
+		if (!surface_exists(surf.ToInt()))
+			return false;
+		auto save = [&](VarType path)
+		{
+			if (level >= 0)
+				return surface_save_png_compression(surf.ToInt(), path, level);
+			return surface_save(surf.ToInt(), path);
+		};
 		if (!global::file_copy_temp || string_contains(fn, file_directory_get()))
-			return surface_save((IntType)(surf), fn);
+			return save(fn);
 		file_delete_lib(temp_image);
-		return surface_save((IntType)(surf), temp_image) && file_copy_lib(temp_image, fn) > 0;
+		return save(temp_image) && file_copy_lib(temp_image, fn) > 0;
+	}
+
+	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha)
+	{
+		return surface_save_lib_png_compression(surf, fn, straightalpha, -1);
 	}
 	
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show)
@@ -886,8 +907,7 @@ namespace CppProject
 			}
 			else
 			{
-				if (idVar(idVar(sVar(tab), camera), video_template) == null_)
-					idVar(idVar(sVar(tab), camera), video_template) = find_videotemplate(idVar(global::tl_edit, value).Value(e_value_CAM_WIDTH), idVar(global::tl_edit, value).Value(e_value_CAM_HEIGHT));
+				idVar(idVar(sVar(tab), camera), video_template) = find_videotemplate(idVar(global::tl_edit, value).Value(e_value_CAM_WIDTH), idVar(global::tl_edit, value).Value(e_value_CAM_HEIGHT));
 				if (idVar(idVar(sVar(tab), camera), video_template) > IntType(0))
 					sVar(content_text) = text_get({ /*"project/video_size_template/"*/ STR(2258) + idVar(idVar(idVar(sVar(tab), camera), video_template), name) }) + /*" ("*/ STR(1654) + string(idVar(idVar(idVar(sVar(tab), camera), video_template), width)) + /*"x"*/ STR(371) + string(idVar(idVar(idVar(sVar(tab), camera), video_template), height)) + /*")"*/ STR(1655);
 				else

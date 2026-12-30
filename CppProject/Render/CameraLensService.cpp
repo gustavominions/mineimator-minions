@@ -5,6 +5,9 @@
 #include "Asset/DataStructure.hpp"
 #include "Mcp/KeyframeBatch.hpp"
 #include <QComboBox>
+#include <QJsonArray>
+#include <QMap>
+#include <QSet>
 #include <QDialog>
 #include <QFormLayout>
 #include <QLabel>
@@ -46,15 +49,25 @@ namespace CppProject::CameraLens
 			VarType marker;
 			bool restored = false;
 
-			Selection(obj_timeline* target, obj_keyframe* key)
+			using Target = QPair<obj_timeline*, obj_keyframe*>;
+
+			Selection(obj_timeline* target, obj_keyframe* key) : Selection(QVector<Target>{{target, key}}) {}
+
+			explicit Selection(const QVector<Target>& targets)
 			{
 				marker = global::_app->timeline_marker;
+				QSet<IntType> timelineIds, keyIds;
+				for (const auto& target : targets)
+				{
+					timelineIds.insert(target.first->id);
+					keyIds.insert(target.second->id);
+				}
 				withAll (obj_timeline, global::_app->id)
-					if (self->selected || self->id == target->id)
+					if (self->selected || timelineIds.contains(self->id))
 						timelines.push_back({static_cast<obj_timeline*>(Obj(self->id)), BoolType(self->selected),
 							self->keyframe_select, self->keyframe_select_amount});
 				withAll (obj_keyframe, global::_app->id)
-					if (self->selected || self->id == key->id)
+					if (self->selected || keyIds.contains(self->id))
 						keys.push_back({static_cast<obj_keyframe*>(Obj(self->id)), BoolType(self->selected)});
 				for (const auto& entry : timelines)
 				{
@@ -64,10 +77,13 @@ namespace CppProject::CameraLens
 				}
 				for (const auto& entry : keys)
 					entry.key->selected = false;
-				target->selected = true;
-				target->keyframe_select = key->id;
-				target->keyframe_select_amount = IntType(1);
-				key->selected = true;
+				for (const auto& target : targets)
+				{
+					target.first->selected = true;
+					target.first->keyframe_select = target.second->id;
+					target.first->keyframe_select_amount = IntType(1);
+					target.second->selected = true;
+				}
 			}
 
 			void restore()
@@ -107,6 +123,24 @@ namespace CppProject::CameraLens
 						if (key->position.ToReal() == frame)
 							return key;
 			return nullptr;
+		}
+
+		obj_timeline* ExposureEffect(obj_timeline* camera)
+		{
+			if (!Supports(camera))
+				return nullptr;
+			obj_timeline* effect = nullptr;
+			if (const auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
+						child && child->parent == camera->id && child->type == e_tl_type_CAMERA_EFFECT &&
+						child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+					{
+						if (effect)
+							return nullptr;
+						effect = child;
+					}
+			return effect;
 		}
 
 		obj_timeline* FocusEffect(obj_timeline* camera, QString& error)
@@ -207,6 +241,85 @@ namespace CppProject::CameraLens
 			return true;
 		}
 
+		bool CutHasModifiers(const obj_timeline* camera)
+		{
+			if (camera->value.Value(e_value_MODIFIER_FRAMESKIP) > 0)
+				return true;
+			if (const List* children = FindList(camera->tree_list))
+				for (const auto& entry : children->vec)
+					if (const auto* child = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+						child && child->type == e_tl_type_MODIFIER && child->parent == camera->id)
+						return true;
+			return false;
+		}
+
+		bool CutTargets(double frame, QVector<Selection::Target>& targets, QString& error, bool edit)
+		{
+			if (!global::_app || !ValidKeyframeFrame(frame))
+			{
+				error = "Choose an existing integer camera keyframe.";
+				return false;
+			}
+			const auto* list = FindList(global::_app->project_timeline_list);
+			if (!list)
+			{
+				error = "No camera timelines.";
+				return false;
+			}
+			for (const auto& entry : list->vec)
+			{
+				auto* camera = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+				if (!Supports(camera))
+					continue;
+				auto* key = Keyframe(camera, frame);
+				if (camera->parent != global::_app->id || camera->hide > 0 ||
+					!camera->animated || camera->lock || CutHasModifiers(camera) || !key ||
+					(edit && !Editable(camera, frame)))
+				{
+					error = "Every scene camera needs an unlocked animated root timeline, no hide flag or authored modifiers, and an existing keyframe at this frame; pause playback before editing.";
+					return false;
+				}
+				targets.push_back({camera, key});
+				if (targets.size() > MaxKeyframeBatch)
+				{
+					error = "Too many aligned camera keyframes.";
+					return false;
+				}
+			}
+			if (targets.size() < 2)
+			{
+				error = "Choose at least two aligned scene cameras.";
+				return false;
+			}
+			return true;
+		}
+
+		QJsonObject CutJson(const QVector<Selection::Target>& targets, double frame, int changed)
+		{
+			QString authored, active;
+			QJsonArray cameras, visible;
+			for (const auto& target : targets)
+			{
+				const auto* camera = target.first;
+				const bool shown = target.second->value.Value(e_value_VISIBLE) > 0;
+				const QString id = camera->save_id.ToStr().QStr();
+				if (shown)
+				{
+					visible.append(id);
+					if (authored.isEmpty())
+						authored = id;
+				}
+				if (active.isEmpty() && (shown || camera->selected))
+					active = id;
+				cameras.append(QJsonObject{{"camera_save_id", id}, {"name", camera->display_name.ToStr().QStr()},
+					{"visible", shown}, {"selected", bool(camera->selected)}});
+			}
+			return QJsonObject{{"frame", frame}, {"changed", changed},
+				{"authored_camera_save_id", authored.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(authored)},
+				{"native_camera_with_current_selection", active.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(active)},
+				{"selection_override", authored != active}, {"visible_camera_save_ids", visible}, {"cameras", cameras}};
+		}
+
 		class Editor final : public QDialog
 		{
 		public:
@@ -249,6 +362,58 @@ namespace CppProject::CameraLens
 				status->setWordWrap(true);
 				status->setObjectName("cameraLensStatus");
 				layout->addWidget(status);
+				auto* applyKeys = new QPushButton("Apply lens to selected camera keys");
+				applyKeys->setObjectName("cameraLensApplyKeys");
+				layout->addWidget(applyKeys);
+				connect(applyKeys, &QPushButton::clicked, this, [this] {
+					bool focalOk = false, sensorOk = false;
+					const double mm = focal->text().toDouble(&focalOk), gate = sensor->text().toDouble(&sensorOk);
+					auto* camera = Target();
+					if (!camera || !focalOk || !sensorOk)
+					{
+						status->setText("Enter finite positive lens and sensor values.");
+						return;
+					}
+					QVector<LensTarget> targets;
+					if (const auto* keys = FindList(camera->keyframe_list))
+						for (const auto& entry : keys->vec)
+							if (auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()); key && key->selected)
+								targets.push_back({camera, key->position.ToReal(), mm, gate});
+					QJsonObject result;
+					QString error;
+					if (!ApplyLenses(targets, result, error))
+						status->setText(error);
+					else
+						status->setText(QString("Lens saved to selected keys (%1 changed).").arg(result["changed"].toInt()));
+				});
+				auto* exposure = new QLineEdit;
+				exposure->setObjectName("cameraExposureStops");
+				QJsonObject exposureReading;
+				QString exposureError;
+				if (ReadExposure(camera, frame, exposureReading, exposureError) && exposureReading["stops"].isDouble())
+					exposure->setText(QString::number(exposureReading["stops"].toDouble(), 'g', 10));
+				auto* exposureForm = new QFormLayout;
+				exposureForm->addRow("Exposure (stops)", exposure);
+				layout->addLayout(exposureForm);
+				auto* exposureApply = new QPushButton("Apply exposure");
+				exposureApply->setObjectName("cameraExposureApply");
+				layout->addWidget(exposureApply);
+				auto* exposureStatus = new QLabel("Requires an existing direct light-management effect keyframe.");
+				exposureStatus->setObjectName("cameraExposureStatus");
+				exposureStatus->setWordWrap(true);
+				layout->addWidget(exposureStatus);
+				connect(exposureApply, &QPushButton::clicked, this, [this, exposure, exposureStatus] {
+					bool ok = false;
+					const double stops = exposure->text().toDouble(&ok);
+					QJsonObject result;
+					QString error;
+					if (!ok)
+						exposureStatus->setText("Enter exposure from -8 to +8 stops.");
+					else if (!ApplyExposures({{Target(), this->frame, stops}}, result, error))
+						exposureStatus->setText(error);
+					else
+						exposureStatus->setText(result["changed"].toInt() ? "Exposure saved to effect keyframe." : "Exposure is unchanged.");
+				});
 				auto* focusLabel = new QLabel("Focus at current marker (target pivot)");
 				layout->addWidget(focusLabel);
 				focusTarget = new QComboBox;
@@ -284,6 +449,23 @@ namespace CppProject::CameraLens
 					else
 						focusStatus->setText(QString("Depth %1 at frame %2 (%3)")
 							.arg(focus.depth).arg(focus.frame).arg(changed ? "saved" : "unchanged"));
+				});
+				auto* cut = new QPushButton("Show only this camera at keyframe");
+				cut->setObjectName("cameraCutApply");
+				layout->addWidget(cut);
+				auto* cutStatus = new QLabel("Requires aligned existing keyframes on every unlocked root camera. Selected hidden cameras can still override native preview.");
+				cutStatus->setWordWrap(true);
+				cutStatus->setObjectName("cameraCutStatus");
+				layout->addWidget(cutStatus);
+				connect(cut, &QPushButton::clicked, this, [this, cutStatus] {
+					QJsonObject result;
+					QString error;
+					if (!ApplyCut(Target(), this->frame, result, error))
+						cutStatus->setText(error);
+					else
+						cutStatus->setText(QString("Cut authored at frame %1 (%2 changed)%3")
+							.arg(this->frame).arg(result["changed"].toInt())
+							.arg(result["selection_override"].toBool() ? ". Current camera selection overrides preview." : ""));
 				});
 				Reading reading;
 				QString error;
@@ -424,6 +606,218 @@ namespace CppProject::CameraLens
 		return true;
 	}
 
+	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error)
+	{
+		auto* effect = ExposureEffect(camera);
+		auto* key = effect ? FindKeyframe(effect, frame) : nullptr;
+		if (!key)
+		{
+			error = "Choose an existing keyframe on one direct light-management camera effect.";
+			return false;
+		}
+		const double value = key->value.Value(e_value_CAM_FX_EXPOSURE).ToReal();
+		if (!std::isfinite(value) || value < 0)
+		{
+			error = "Invalid native camera exposure.";
+			return false;
+		}
+		out = QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()}, {"effect_save_id", effect->save_id.ToStr().QStr()},
+			{"frame", frame}, {"multiplier", value}, {"stops", value > 0 ? QJsonValue(std::log2(value)) : QJsonValue(QJsonValue::Null)}};
+		error.clear();
+		return true;
+	}
+
+	bool ApplyExposures(const QVector<ExposureTarget>& inputs, QJsonObject& out, QString& error)
+	{
+		if (inputs.isEmpty() || inputs.size() > MaxKeyframeBatch || !global::_app || load_active() ||
+			global::frame_inline_target != null_ || global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::history_undo || global::history_redo)
+		{
+			error = "Choose 1 to 256 existing exposure keyframes in an idle editor.";
+			return false;
+		}
+		struct Target
+		{
+			obj_timeline* camera;
+			obj_timeline* effect;
+			obj_keyframe* key;
+			IntType index;
+			double previous, next, requested;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& input : inputs)
+		{
+			auto* effect = ExposureEffect(input.camera);
+			auto* key = effect ? FindKeyframe(effect, input.frame) : nullptr;
+			if (!key || input.camera->lock || effect->lock || !effect->animated ||
+				seen.contains(key->id) || !std::isfinite(input.stops) || input.stops < -8 || input.stops > 8)
+			{
+				error = "Choose distinct existing unlocked light-management keyframes and exposure from -8 to +8 stops.";
+				return false;
+			}
+			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
+			const double value = std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
+			const double previous = key->value.Value(e_value_CAM_FX_EXPOSURE).ToReal();
+			if (index < 0 || !std::isfinite(previous) || previous < 0 ||
+				tl_value_clamp_constraint(ScopeAny(effect->id), e_value_CAM_FX_EXPOSURE,
+					tl_value_clamp(e_value_CAM_FX_EXPOSURE, RealType(value))).ToReal() != value)
+			{
+				error = "Exposure outside native value limits.";
+				return false;
+			}
+			seen.insert(key->id);
+			targets.push_back({input.camera, effect, key, index, previous, value, input.stops});
+			changed += previous != value;
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			history->value = ArrType::From({ IntType(e_value_CAM_FX_EXPOSURE) });
+			history->par_set_amount = 1;
+			history->par_set_n = 1;
+			for (const auto& target : targets)
+			{
+				if (target.previous == target.next)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.effect->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(ArrType::From({ RealType(target.previous) }));
+				history->kf_set_new_value.Append(ArrType::From({ RealType(target.next) }));
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+			rows.append(QJsonObject{{"camera_save_id", target.camera->save_id.ToStr().QStr()},
+				{"effect_save_id", target.effect->save_id.ToStr().QStr()}, {"frame", target.key->position.ToReal()},
+				{"multiplier", target.next}, {"stops", std::log2(target.next)}, {"requested_stops", target.requested},
+				{"changed", target.previous != target.next}});
+		out = QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", rows}};
+		error.clear();
+		return true;
+	}
+
+	bool ApplyLenses(const QVector<LensTarget>& inputs, QJsonObject& out, QString& error)
+	{
+		if (inputs.isEmpty() || inputs.size() > MaxKeyframeBatch || load_active())
+		{
+			error = "Choose 1 to 256 existing camera keyframes in an idle editor.";
+			return false;
+		}
+		struct Target
+		{
+			obj_timeline* camera;
+			obj_keyframe* key;
+			IntType index;
+			Reading reading;
+			double requested, previous;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& input : inputs)
+		{
+			const auto fov = VerticalFov(input.focal, input.sensorHeight);
+			if (!fov || !Editable(input.camera, input.frame))
+			{
+				error = "Choose unlocked existing camera keyframes and valid native lenses.";
+				return false;
+			}
+			auto* key = Keyframe(input.camera, input.frame);
+			const IntType index = ds_list_find_index(input.camera->keyframe_list, key->id);
+			if (index < 0 || seen.contains(key->id))
+			{
+				error = "Camera keyframe is missing or duplicated.";
+				return false;
+			}
+			seen.insert(key->id);
+			Reading reading;
+			if (!Read(input.camera, input.sensorHeight, input.frame, reading, error))
+				return false;
+			if (tl_value_clamp_constraint(ScopeAny(input.camera->id), e_value_CAM_FOV,
+				tl_value_clamp(e_value_CAM_FOV, RealType(*fov))).ToReal() != *fov)
+			{
+				error = "Lens is outside the camera's native value limits.";
+				return false;
+			}
+			const double previous = reading.verticalFov;
+			const auto focal = EquivalentFocal(*fov, input.sensorHeight);
+			const auto horizontal = HorizontalFov(*fov, reading.width / reading.height);
+			if (!focal || !horizontal)
+			{
+				error = "Invalid camera lens or framing.";
+				return false;
+			}
+			reading.verticalFov = *fov;
+			reading.focal = *focal;
+			reading.horizontalFov = *horizontal;
+			const bool differs = previous != *fov;
+			targets.push_back({input.camera, key, index, reading, input.focal, previous, differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = 0;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = changed;
+			history->value = ArrType::From({ IntType(e_value_CAM_FOV) });
+			history->par_set_amount = 1;
+			history->par_set_n = 1;
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history->kf_set_tl_save_id.Append(save_id_get(target.camera->id));
+				history->kf_set_index.Append(target.index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(ArrType::From({ RealType(target.previous) }));
+				history->kf_set_new_value.Append(ArrType::From({ RealType(target.reading.verticalFov) }));
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+		{
+			QJsonObject row = Json(target.reading);
+			row["camera_save_id"] = target.camera->save_id.ToStr().QStr();
+			row["requested_focal_length_mm"] = target.requested;
+			row["changed"] = target.changed;
+			rows.append(row);
+		}
+		out = QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", rows}};
+		error.clear();
+		return true;
+	}
+
 	bool Apply(obj_timeline* camera, double frame, double focal, double sensorHeight,
 		Reading& out, bool& changed, QString& error)
 	{
@@ -537,6 +931,165 @@ namespace CppProject::CameraLens
 	{
 		return QJsonObject{{"frame", state.frame}, {"optical_depth", state.opticalDepth},
 			{"depth", state.depth}, {"previous_depth", state.previousDepth}};
+	}
+
+	bool ReadCutSheet(int offset, int limit, QJsonObject& out, QString& error)
+	{
+		if (!global::_app || offset < 0 || limit < 1 || limit > 32)
+		{
+			error = "Invalid camera cut sheet page.";
+			return false;
+		}
+		const auto* list = FindList(global::_app->project_timeline_list);
+		if (!list)
+		{
+			error = "No camera timelines.";
+			return false;
+		}
+		QVector<obj_timeline*> cameras;
+		QJsonArray cameraIds;
+		QMap<double, QVector<Selection::Target>> frames;
+		int inspected = 0;
+		for (const auto& entry : list->vec)
+		{
+			auto* camera = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+			if (!Supports(camera))
+				continue;
+			if (camera->parent != global::_app->id || camera->hide > 0 || !camera->animated ||
+				camera->lock || CutHasModifiers(camera) || cameras.size() >= MaxKeyframeBatch)
+			{
+				error = "Cut sheet requires up to 256 animated, unlocked root cameras without hide flags or authored modifiers.";
+				return false;
+			}
+			cameras.push_back(camera);
+			cameraIds.append(camera->save_id.ToStr().QStr());
+			const auto* keys = FindList(camera->keyframe_list);
+			if (!keys)
+				continue;
+			for (const auto& item : keys->vec)
+			{
+				if (++inspected > 32768)
+				{
+					error = "Cut sheet exceeds 32768 authored camera keyframes.";
+					return false;
+				}
+				auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt());
+				if (!key || !ValidKeyframeFrame(key->position.ToReal()))
+				{
+					error = "Camera keyframe is not an existing integer frame.";
+					return false;
+				}
+				auto& targets = frames[key->position.ToReal()];
+				if (!targets.isEmpty() && targets.back().first == camera)
+				{
+					error = "Duplicate camera keyframe at one frame.";
+					return false;
+				}
+				targets.push_back({camera, key});
+			}
+		}
+		if (cameras.size() < 2)
+		{
+			error = "Choose at least two scene cameras.";
+			return false;
+		}
+
+		QJsonArray rows;
+		int index = 0;
+		for (auto it = frames.cbegin(); it != frames.cend() && rows.size() < limit; ++it, ++index)
+		{
+			if (index < offset)
+				continue;
+			const auto& targets = it.value();
+			if (targets.size() != cameras.size())
+			{
+				QJsonArray missing;
+				int target = 0;
+				for (auto* camera : cameras)
+					if (target < targets.size() && targets[target].first == camera)
+						++target;
+					else
+						missing.append(camera->save_id.ToStr().QStr());
+				rows.append(QJsonObject{{"frame", it.key()}, {"status", "unaligned"}, {"missing_camera_save_ids", missing}});
+				continue;
+			}
+			QJsonObject row = CutJson(targets, it.key(), 0);
+			row.remove("cameras");
+			row.remove("changed");
+			const int visible = row["visible_camera_save_ids"].toArray().size();
+			row["status"] = visible == 1 ? "exclusive" : (visible == 0 ? "no_visible" : "multiple_visible");
+			rows.append(row);
+		}
+		const int total = frames.size();
+		out = QJsonObject{{"camera_save_ids", cameraIds}, {"frames", rows}, {"total", total}, {"offset", offset},
+			{"next_offset", index < total ? QJsonValue(index) : QJsonValue(QJsonValue::Null)}};
+		error.clear();
+		return true;
+	}
+
+	bool ReadCut(double frame, QJsonObject& out, QString& error)
+	{
+		QVector<Selection::Target> targets;
+		if (!CutTargets(frame, targets, error, false))
+			return false;
+		out = CutJson(targets, frame, 0);
+		error.clear();
+		return true;
+	}
+
+	bool ApplyCut(obj_timeline* camera, double frame, QJsonObject& out, QString& error)
+	{
+		QVector<Selection::Target> targets, changed;
+		if (!Supports(camera) || !CutTargets(frame, targets, error, true))
+		{
+			if (error.isEmpty())
+				error = "Camera timeline not found.";
+			return false;
+		}
+		bool found = false;
+		for (const auto& target : targets)
+		{
+			const bool desired = target.first == camera;
+			found = found || desired;
+			if (bool(target.second->value.Value(e_value_VISIBLE) > 0) != desired)
+				changed.push_back(target);
+		}
+		if (!found)
+		{
+			error = "Camera is not in the aligned cut.";
+			return false;
+		}
+		if (!changed.isEmpty())
+		{
+			struct TargetMap
+			{
+				IntType id = ds_map_create();
+				~TargetMap() { ds_map_destroy(id); }
+			} values;
+			for (const auto& target : changed)
+			{
+				DsMap(values.id)[target.first->id] = target.first->value.Value(e_value_VISIBLE);
+				DsMap(values.id)[target.second->id] = BoolType(target.first == camera);
+			}
+			Selection selection(changed);
+			ScopeAny app(global::_app->id);
+			tl_value_set_start(app, ID_action_tl_frame_visible, false);
+			tl_value_set(app, e_value_VISIBLE, IntType(0), false, false, values.id);
+			{
+				QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
+					record(global::_app->timeline_record_keyframes, false);
+				tl_value_set_done();
+			}
+			selection.restore();
+			app_update_tl_edit(app);
+			app_update_animate(app, false, null_, true);
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		out = CutJson(targets, frame, changed.size());
+		error.clear();
+		return true;
 	}
 
 	QDialog* OpenEditor(obj_timeline* camera, double frame)

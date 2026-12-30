@@ -205,6 +205,57 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     def show(sid):
         for item in lights:
             call("set_timeline_flags", save_id=item, hide=item != sid)
+    def shadow_targets(values):
+        return [{"save_id":sid,"shadows":enabled} for sid,enabled in values]
+    def shadow_state():
+        return {sid:call("get_timeline",save_id=sid)["casts_shadows"] for sid in lights}
+    show(point)
+    call("set_light_shadows",targets=shadow_targets([(sid,True) for sid in lights]))
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    original={sid:call("get_timeline",save_id=sid) for sid in lights}
+    assert all(shadow_state().values())
+    for invalid in (
+        [], [{"save_id":point,"shadows":0}], [{"save_id":point,"shadows":False},{"save_id":cube,"shadows":False}],
+        [{"save_id":point,"shadows":False},{"save_id":point,"shadows":True}],
+        [{"save_id":"missing","shadows":False}], [{"save_id":point,"shadows":False,"extra":True}],
+    ):
+        call_raw("set_light_shadows", {"targets":invalid}, error=True)
+        assert call("get_app_state")==clean and {sid:call("get_timeline",save_id=sid) for sid in lights}==original
+    call("set_timeline_flags",save_id=spot,lock=True)
+    call("project_action",action="save")
+    locked=call("get_app_state")
+    call_raw("set_light_shadows",{"targets":shadow_targets([(point,False),(spot,False)])},error=True)
+    assert call("get_app_state")==locked and all(shadow_state().values())
+    call("set_timeline_flags",save_id=spot,lock=False)
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    baseline=render(camera)
+    target=shadow_targets([(point,False),(spot,False),(area,True)])
+    changed=call("set_light_shadows",targets=target)
+    assert changed["changed"]==2 and changed["targets"]==[
+        {"save_id":point,"casts_shadows":False,"changed":True},
+        {"save_id":spot,"casts_shadows":False,"changed":True},
+        {"save_id":area,"casts_shadows":True,"changed":False}]
+    assert shadow_state()=={point:False,spot:False,area:True}
+    state=call("get_app_state")
+    assert state["project_changed"] and state["selected_save_ids"]==clean["selected_save_ids"] and state["timeline_marker"]==clean["timeline_marker"]
+    shadowless=render(camera)
+    assert baseline["realistic"]!=shadowless["realistic"], (baseline,shadowless)
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_light_shadows",targets=target)["changed"]==0 and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert all(shadow_state().values()) and render(camera)==baseline
+    call("history_action",action="redo")
+    assert shadow_state()=={point:False,spot:False,area:True} and render(camera)==shadowless
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert shadow_state()=={point:False,spot:False,area:True} and render(camera)==shadowless
+    call("set_light_shadows",targets=shadow_targets([(sid,True) for sid in lights]))
+    assert all(shadow_state().values()) and render(camera)==baseline
+    print("native grouped light shadow casting: explicit point/spot/area flags, atomic rejection, one history action, selection, realistic render and reopen passed",flush=True)
     for sid in lights:
         show(sid)
         call("set_timeline_values", save_id=sid, values={"LIGHT_COLOR": "#FFFFFF"})
@@ -246,6 +297,64 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
          "LIGHT_SPOT_GOBO_H_OFFSET": 0.2, "LIGHT_SPOT_GOBO_V_REPEAT": 2})
     native_gobo = render(camera)
     assert all(native_gobo[r] != wide[r] for r in ("standard", "realistic"))
+    show(spot)
+    call("set_playback",marker=0,playing=False)
+    original_gobo_path=Path(call("project_action",action="save")["path"])
+    static_doc=json.loads(original_gobo_path.read_text(encoding="utf-8"))
+    static_spot=next(t for t in static_doc["timelines"] if t["id"]==spot)
+    if static_spot.get("animated",True):
+        static_spot["animated"]=False
+        static_spot["current_values"]=static_spot["keyframes"]["0"]
+    static_path=original_gobo_path.with_name("static-gobo-reference.miproject")
+    assert not static_path.exists()
+    static_path.write_text(json.dumps(static_doc),encoding="utf-8")
+    call("project_action",action="open",path=str(static_path))
+    spot_before=call("get_timeline",save_id=spot)
+    assert not spot_before["animated"],spot_before
+    clear=call("configure_light_gobo",save_id=spot)
+    assert clear["texture_save_id"] is None and not clear["changed"]
+    clear_images=render(camera)
+    call("set_timeline_values",save_id=spot,values={"TEXTURE_OBJ":resource["save_id"],
+         "LIGHT_SPOT_GOBO_H_OFFSET":0.125,"LIGHT_SPOT_GOBO_V_OFFSET":-0.25,
+         "LIGHT_SPOT_GOBO_H_REPEAT":2,"LIGHT_SPOT_GOBO_V_REPEAT":1.5})
+    serial_spot=call("get_timeline",save_id=spot)
+    spot_images=render(camera)
+    assert all(clear_images[r]!=spot_images[r] for r in ("standard","realistic"))
+    call("history_action",action="undo")
+    assert render(camera)==clear_images
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial_spot=call("get_timeline",save_id=spot)
+    for bad in ({"save_id":point},{"texture_save_id":"missing"},{"texture_save_id":cube},{"repeat":[1,-1]},
+                {"offset":[1]},{"offset":[1,"2"]},{"frame":0},{"extra":1}):
+        call_raw("configure_light_gobo",dict({"save_id":spot,"texture_save_id":resource["save_id"]},**bad),error=True)
+        assert call("get_app_state")==clean and call("get_timeline",save_id=spot)==initial_spot
+    gobo_args={"save_id":spot,"texture_save_id":resource["save_id"],"offset":[0.125,-0.25],"repeat":[2,1.5]}
+    typed=call("configure_light_gobo",**gobo_args)
+    assert typed["changed"] and typed["texture_ready"] and typed["texture_save_id"]==resource["save_id"]
+    assert typed["offset"]==[0.125,-0.25] and typed["repeat"]==[2,1.5]
+    assert call("get_timeline",save_id=spot)["values"]==serial_spot["values"] and render(camera)==spot_images
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_light_gobo",**gobo_args)["changed"] and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert render(camera)==clear_images and call("configure_light_gobo",save_id=spot)["texture_save_id"] is None
+    call("history_action",action="redo")
+    assert render(camera)==spot_images
+    cleared=call("configure_light_gobo",save_id=spot,texture_save_id=None)
+    assert cleared["changed"] and cleared["texture_save_id"] is None and cleared["offset"]==typed["offset"] and cleared["repeat"]==typed["repeat"]
+    assert render(camera)==clear_images
+    call("history_action",action="undo")
+    assert render(camera)==spot_images
+    call("history_action",action="redo")
+    assert render(camera)==clear_images
+    call("project_action",action="open",path=str(original_gobo_path))
+    show(area)
+    assert render(camera)==native_gobo
+    print("native static spotlight gobo typed texture offset repeat and clear match raw native renders and history",flush=True)
     before = call("get_timeline", save_id=area)["values"]
     for kelvin in (1000, 2700, 5600, 10000, 20000):
         result = set_temperature(area, kelvin)
@@ -286,5 +395,161 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
         report_pixels(images0, post0, 0)
         report_pixels(images10, post10, 10)
     assert after0 == frame0 and after10 == frame10, (frame0, after0, frame10, after10)
+
+    for sid in lights:
+        call("set_timeline_flags",save_id=sid,hide=False)
+    call("set_timeline_values",save_id=point,frame=0,values={"LIGHT_STRENGTH":3})
+    call("set_timeline_values",save_id=spot,frame=0,values={"LIGHT_STRENGTH":3})
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    def output_keys(reopened=False):
+        return {sid:[{k:v for k,v in key.items() if k!="selected" and (not reopened or k!="id")}
+                     for key in call("get_timeline",save_id=sid)["keyframes"]] for sid in lights}
+    def output_images():
+        return {frame:render(camera,frame) for frame in (0,10)}
+    initial=output_keys()
+    initial_images=output_images()
+    group=[
+        {"save_id":point,"frame":0,"strength":1.5,"color":"#ff4020"},
+        {"save_id":spot,"frame":0,"specular_strength":0.5,"strength":2.25},
+        {"save_id":area,"frame":10,"kelvin":3200,"volume_strength":0.5},
+    ]
+    call("set_timeline_values",save_id=point,frame=0,values={"LIGHT_STRENGTH":1.5,"LIGHT_COLOR":"#ff4020"})
+    call("set_timeline_values",save_id=spot,frame=0,values={"LIGHT_SPECULAR_STRENGTH":0.5,"LIGHT_STRENGTH":2.25})
+    call("set_timeline_values",save_id=area,frame=10,values={"LIGHT_VOLUME_STRENGTH":0.5})
+    warm=set_temperature(area,3200,frame=10)
+    assert warm["changed"]
+    serial=output_keys()
+    serial_images=output_images()
+    assert all(initial_images[frame][mode]!=serial_images[frame][mode] for frame in (0,10) for mode in ("standard","realistic"))
+    for _ in range(4):
+        call("history_action",action="undo")
+    assert output_keys()==initial and output_images()==initial_images
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for bad in ([],group[:1]+[group[0]],group[:1]+[dict(group[1],frame=99)],
+                group[:1]+[dict(group[1],strength=-1)],group[:1]+[dict(group[1],color="#xx0000")],
+                group[:1]+[dict(group[2],color="#ffffff")],group[:1]+[dict(group[2],kelvin=20001)],
+                group[:1]+[dict(group[1],save_id=cube)],group[:1]+[dict(group[1],extra=True)]):
+        call_raw("set_light_output_keys",{"targets":bad},error=True)
+        assert call("get_app_state")==state and output_keys()==initial
+    result=call("set_light_output_keys",targets=group)
+    assert result["changed"]==3 and result["undo_grouped"] and result["targets"][2]["color"]==warm["color"]
+    assert output_keys()==serial and output_images()==serial_images
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_light_output_keys",targets=group)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[spot])
+    call("history_action",action="undo")
+    assert output_keys()==initial and output_images()==initial_images
+    call("history_action",action="redo")
+    assert output_keys()==serial and output_images()==serial_images
+    authored={sid:[{k:v for k,v in key.items() if k!="id"} for key in keys] for sid,keys in serial.items()}
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert output_keys(reopened=True)==authored and output_images()==serial_images
+    print("native grouped light output keys match serial strength and Kelvin edits, exact renders, one-action history and persistence",flush=True)
+
+    def falloff_state():
+        return {sid:call("get_timeline",save_id=sid)["falloff_mode"] for sid in lights}
+    legacy=dict.fromkeys(lights,"legacy")
+    inverse=dict.fromkeys(lights,"inverse_square")
+    assert falloff_state()==legacy
+    call("set_playback",marker=0,playing=False)
+    call("select_timelines",save_ids=[cube])
+    saved=call("project_action",action="save")
+    original_path=Path(saved["path"])
+    original_images=output_images()
+    document=json.loads(original_path.read_text(encoding="utf-8"))
+    found=0
+    for timeline in document["timelines"]:
+        if timeline["id"] in lights:
+            timeline["realistic_falloff"]=True
+            found+=1
+    assert found==3
+    reference=original_path.with_name("falloff-reference.miproject")
+    assert not reference.exists()
+    reference.write_text(json.dumps(document),encoding="utf-8")
+    call("project_action",action="open",path=str(reference))
+    assert falloff_state()==inverse
+    reference_images=output_images()
+    assert all(reference_images[frame][mode]!=original_images[frame][mode] for frame in (0,10) for mode in ("standard","realistic"))
+    call("project_action",action="open",path=str(original_path))
+    assert falloff_state()==legacy and output_images()==original_images
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial=output_keys()
+    targets=[{"save_id":sid,"mode":"inverse_square"} for sid in lights]
+    for bad in ([],targets[:1]+[targets[0]],targets[:1]+[{"save_id":cube,"mode":"inverse_square"}],
+                targets[:1]+[{"save_id":spot,"mode":"unknown"}],targets[:1]+[{"save_id":spot,"mode":True}],
+                targets[:1]+[{"save_id":"missing","mode":"inverse_square"}]):
+        call_raw("set_light_falloff",{"targets":bad},error=True)
+        assert falloff_state()==legacy and call("get_app_state")==clean and output_keys()==initial
+    call("set_timeline_flags",save_id=spot,lock=True)
+    call("project_action",action="save")
+    locked=call("get_app_state")
+    call_raw("set_light_falloff",{"targets":targets},error=True)
+    assert falloff_state()==legacy and call("get_app_state")==locked
+    call("set_timeline_flags",save_id=spot,lock=False)
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    result=call("set_light_falloff",targets=targets)
+    assert result["changed"]==3 and result["targets"]==[dict(t,changed=True) for t in targets]
+    assert falloff_state()==inverse and output_keys()==initial and output_images()==reference_images
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_light_falloff",targets=targets)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[spot])
+    call("history_action",action="undo")
+    assert falloff_state()==legacy and output_keys()==initial and output_images()==original_images
+    call("history_action",action="redo")
+    assert falloff_state()==inverse and output_keys()==initial and output_images()==reference_images
+    saved=call("project_action",action="save")
+    converted=json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+    assert {t["id"]:bool(t["realistic_falloff"]) for t in converted["timelines"] if t["id"] in lights}==dict.fromkeys(lights,True)
+    call("project_action",action="open",path=saved["path"])
+    assert falloff_state()==inverse and output_images()==reference_images
+    print("native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed",flush=True)
+
+    show(area)
+    call("set_playback",marker=10,playing=False)
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    orig=call("get_timeline",save_id=area)["keyframes"]
+    before_images=render(camera,10)
+    read=call("configure_light_gobo",save_id=area,frame=10)
+    assert read["texture_save_id"]==resource["save_id"] and read["existing_keyframe"]
+    call_raw("configure_light_gobo",{"save_id":area,"offset":[0.25,0.25]},error=True)
+    call_raw("configure_light_gobo",{"save_id":area,"frame":9,"offset":[0.25,0.25]},error=True)
+    assert call("get_app_state")==state and call("get_timeline",save_id=area)["keyframes"]==orig
+    typed=call("configure_light_gobo",save_id=area,frame=10,texture_save_id=None,offset=[0.25,0.25],repeat=[3,2])
+    assert typed["changed"] and typed["texture_save_id"] is None and typed["offset"]==[0.25,0.25] and typed["repeat"]==[3,2]
+    cleared_keys=call("get_timeline",save_id=area)["keyframes"]
+    cleared_images=render(camera,10)
+    assert all(before_images[r]!=cleared_images[r] for r in ("standard","realistic"))
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=area)["keyframes"]==orig and render(camera,10)==before_images
+    call("history_action",action="redo")
+    assert call("get_timeline",save_id=area)["keyframes"]==cleared_keys and render(camera,10)==cleared_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    def authored_gobo_keys(keys):
+        return [{k:v for k,v in key.items() if k not in ("id","selected")} for key in keys]
+    assert authored_gobo_keys(call("get_timeline",save_id=area)["keyframes"])==authored_gobo_keys(cleared_keys)
+    assert render(camera,10)==cleared_images
+    assert call("configure_light_gobo",save_id=area,frame=0)["texture_save_id"]==resource["save_id"]
+    assert call("configure_light_gobo",save_id=area,frame=10)["texture_save_id"] is None
+    print("native keyed area gobo resource clearing preserves other keys, exact render history and reopen passed",flush=True)
 
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

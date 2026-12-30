@@ -1658,6 +1658,93 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeSubtreeVisibilityLock(ScopeAny appScope)
+	{
+		auto check = [&](bool locking) {
+			project_reset(appScope);
+			QTemporaryDir directory;
+			if (!directory.isValid())
+				throw QString("native subtree selection fixture directory failed");
+			const QString file = directory.filePath("subtree.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_name = StringType("subtree");
+			global::_app->project_file = StringType(file);
+			const QVector<IntType> ids{new_tl(e_tl_type_FOLDER), new_tl(e_tl_type_FOLDER),
+				new_tl(e_tl_type_CAMERA), new_tl(e_tl_type_CAMERA)};
+			for (IntType id : ids)
+				if (!ObjTypeOpt(obj_timeline, id))
+					throw QString("native subtree selection fixture timeline creation failed");
+			tl_set_parent(ScopeAny(ids[1]), ids[0]);
+			tl_set_parent(ScopeAny(ids[2]), ids[1]);
+			QVector<VarType> saves;
+			for (IntType id : ids)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, id);
+				tl->hide = false;
+				tl->lock = false;
+				saves.append(tl->save_id);
+			}
+			tl_update_list(appScope);
+			tl_update_length();
+			tl_update_matrix(appScope);
+			auto state = [&]() {
+				QVector<bool> result;
+				for (int i = 0; i < saves.size(); ++i)
+				{
+					auto* tl = ObjTypeOpt(obj_timeline, save_id_find(saves[i]));
+					if (!tl || (i == 1 && tl->parent != save_id_find(saves[0])) ||
+						(i == 2 && tl->parent != save_id_find(saves[1])) ||
+						(locking ? bool(tl->hide) : bool(tl->lock)))
+						throw QString("native subtree selection fixture identity, parent or independent state changed");
+					result.append(locking ? bool(tl->lock) : bool(tl->hide));
+				}
+				return result;
+			};
+			const QVector<bool> clear{false, false, false, false};
+			const QVector<bool> changed{true, true, true, false};
+			auto select = [&](bool group) {
+				tl_deselect_all();
+				if (group)
+				{
+					tl_select(ScopeAny(ids[0]));
+					tl_select(ScopeAny(ids[1]));
+				}
+				else
+					tl_select(ScopeAny(ids[3]));
+				app_update_tl_edit(appScope);
+			};
+			select(true);
+			if (!ObjTypeOpt(obj_timeline, ids[0])->selected ||
+				!ObjTypeOpt(obj_timeline, ids[1])->selected ||
+				!ObjTypeOpt(obj_timeline, ids[1])->parent_is_selected ||
+				state() != clear)
+				throw QString("native subtree selection fixture overlapping selection missing");
+			if (locking)
+				action_tl_lock_select(appScope, true);
+			else
+				action_tl_hide_select(appScope, true);
+			if (state() != changed)
+				throw QString("native subtree selection fixture initial operation failed");
+			select(false);
+			action_toolbar_undo(appScope);
+			const auto restored = state();
+			if (restored != clear)
+				throw QString("native subtree selection fixture unexpected undo state");
+			if (!ObjTypeOpt(obj_timeline, ids[3])->selected)
+				throw QString("native subtree selection fixture unrelated selection lost");
+			action_toolbar_redo(appScope);
+			if (state() != changed || !ObjTypeOpt(obj_timeline, ids[3])->selected)
+				throw QString("native subtree selection fixture redo changed wrong target");
+			if (!project_save(appScope) || !project_load(appScope, StringType(file), true) || state() != changed)
+				throw QString("native subtree selection fixture persistence failed");
+			project_reset(appScope);
+		};
+		check(false);
+		check(true);
+		std::fprintf(stderr, "native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1711,6 +1798,8 @@ namespace CppProject
 			CheckNativeBlockRescale(scope);
 			project_reset(scope);
 			CheckNativeHistoryDirtySave(scope);
+			project_reset(scope);
+			CheckNativeSubtreeVisibilityLock(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

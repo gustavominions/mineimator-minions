@@ -419,9 +419,9 @@ vec4 graphTint(vec2 uv, vec4 color)
 	vec2 localUV = uv - floor(uv);
 	if (uGraphCheckerCells < 0)
 	{
-		int packed = -uGraphCheckerCells;
-		bool vertical = packed > 256;
-		int steps = vertical ? packed - 256 : packed;
+		int rampMode = -uGraphCheckerCells;
+		bool vertical = rampMode > 256;
+		int steps = vertical ? rampMode - 256 : rampMode;
 		float denominator = float(steps - 1);
 		float axis = vertical ? localUV.y : localUV.x;
 		float bin = min(denominator, floor(axis * float(steps)));

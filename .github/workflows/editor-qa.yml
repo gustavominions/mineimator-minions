@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Asset/Shaders/common_material.fsh'
 
 permissions:
   contents: read

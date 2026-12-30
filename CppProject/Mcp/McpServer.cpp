@@ -10,6 +10,7 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerService.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -1803,6 +1804,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["action"] = MakeProp("string", "list, capture, get, clone, rename, delete or apply");
+			p["pose_id"] = MakeProp("string", "Saved pose identifier");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone or rename");
+			p["save_id"] = MakeProp("string", "Model root for capture or apply");
+			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, rename and delete are native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Particle spawner timeline save_id");
 			p["spawn_constant"] = MakeProp("boolean", "Continuously spawn particles");
 			p["spawn_amount"] = MakeProp("number", "Particles per minute when continuous, or per burst");
@@ -1966,6 +1976,7 @@ namespace CppProject
 		if (name == "configure_ik") return ToolConfigureIK(args);
 		if (name == "capture_pose") return ToolCapturePose(args);
 		if (name == "apply_pose") return ToolApplyPose(args);
+		if (name == "pose_library") return ToolPoseLibrary(args);
 		if (name == "configure_particles") return ToolConfigureParticles(args);
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
@@ -4059,16 +4070,14 @@ namespace CppProject
 		return ObjTypeOpt(obj_timeline, part->parent.ToInt())->model_part_name.ToStr().QStr();
 	}
 
-	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	static QString CapturePoseRecipe(obj_timeline* root, QJsonObject& pose)
 	{
 		if (global::_app->timeline_playing || global::frame_inline_target != null_)
-			return MakeTextResult("Pause playback and finish the active inline edit first.", true);
-		obj_timeline* root = FindTimelineByArg(args);
+			return "Pause playback and finish the active inline edit first.";
 		QString model;
 		QHash<QString, obj_timeline*> parts;
 		if (!ReadPoseRig(root, model, parts))
-			return MakeTextResult("Expected a model with 1 to 256 uniquely named model parts and internal parents.", true);
-
+			return "Expected a model with 1 to 256 uniquely named model parts and internal parents.";
 		QJsonObject items;
 		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
 		{
@@ -4078,13 +4087,23 @@ namespace CppProject
 			{
 				const double value = part->value.Value(vid).ToReal();
 				if (!std::isfinite(value))
-					return MakeTextResult("Nonfinite rotation in model part: " + it.key(), true);
+					return "Nonfinite rotation in model part: " + it.key();
 				rotation.append(value);
 			}
 			items[it.key()] = QJsonObject{{"parent", PosePartParent(root, part)}, {"rotation", rotation}};
 		}
-		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
-			{"pose", QJsonObject{{"version", 1}, {"model", model}, {"parts", items}}}});
+		pose = QJsonObject{{"version", 1}, {"model", model}, {"parts", items}};
+		return QString();
+	}
+
+	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	{
+		obj_timeline* root = FindTimelineByArg(args);
+		QJsonObject pose;
+		const QString error = CapturePoseRecipe(root, pose);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()}, {"pose", pose}});
 	}
 
 	QJsonObject McpServer::ToolApplyPose(const QJsonObject& args)
@@ -4140,6 +4159,94 @@ namespace CppProject
 		}
 		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
 			{"frame", frame}, {"completed", completed}, {"undo_grouped", false}});
+	}
+
+	QJsonObject McpServer::ToolPoseLibrary(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString();
+		PoseCatalog poses = global::_app->pose_library ? *global::_app->pose_library : PoseCatalog();
+		if (action == "list")
+		{
+			QJsonArray summaries;
+			for (const QJsonValue& value : poses)
+			{
+				QJsonObject entry = value.toObject();
+				const QJsonObject recipe = entry.take("pose").toObject();
+				entry["model"] = recipe["model"];
+				entry["parts"] = recipe["parts"].toObject().size();
+				summaries.append(entry);
+			}
+			return MakeJsonResult(QJsonObject{{"poses", summaries}});
+		}
+		int index = -1;
+		if (action != "capture")
+		{
+			const QString id = args["pose_id"].toString();
+			for (int i = 0; i < poses.size(); ++i)
+				if (poses[i].toObject()["id"].toString() == id)
+				{
+					index = i;
+					break;
+				}
+			if (index < 0)
+				return MakeTextResult("Saved pose not found.", true);
+		}
+		if (action == "get")
+			return MakeJsonResult(poses[index].toObject());
+		if (action == "apply")
+		{
+			QJsonObject edit{{"save_id", args["save_id"]}, {"pose", poses[index].toObject()["pose"]}};
+			if (args.contains("frame"))
+				edit["frame"] = args["frame"];
+			return ToolApplyPose(edit);
+		}
+		if (!AnimationLayerEditorIdle())
+			return MakeTextResult("Finish the current editor operation first.", true);
+		QJsonObject entry;
+		if (action == "delete")
+		{
+			entry = poses.takeAt(index).toObject();
+		}
+		else if (action == "capture" || action == "clone" || action == "rename")
+		{
+			const QString name = args["name"].toString().trimmed();
+			if (!PoseLibraryJson::Name(name, 128))
+				return MakeTextResult("Provide a pose name of 1 to 128 characters.", true);
+			for (int i = 0; i < poses.size(); ++i)
+				if ((action != "rename" || i != index) &&
+					poses[i].toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
+					return MakeTextResult("Pose name already exists.", true);
+			if (action == "rename")
+			{
+				entry = poses[index].toObject();
+				if (entry["name"].toString() == name)
+					return MakeJsonResult(entry);
+				entry["name"] = name;
+				poses[index] = entry;
+			}
+			else
+			{
+				QJsonObject recipe;
+				if (action == "capture")
+				{
+					const QString error = CapturePoseRecipe(FindTimelineByArg(args), recipe);
+					if (!error.isEmpty())
+						return MakeTextResult(error, true);
+				}
+				else
+					recipe = poses[index].toObject()["pose"].toObject();
+				entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
+				poses.append(entry);
+			}
+		}
+		else
+			return MakeTextResult("Unknown pose library action.", true);
+
+		PoseCatalog validated;
+		if (!poses.isEmpty() && !PoseLibraryJson::Decode(PoseLibraryJson::Encode(poses), validated))
+			return MakeTextResult("Pose library exceeds limits or contains an invalid recipe.", true);
+		CommitPoseLibrary(std::move(poses));
+		return MakeJsonResult(entry);
 	}
 
 	QJsonObject McpServer::ToolConfigureParticles(const QJsonObject& args)

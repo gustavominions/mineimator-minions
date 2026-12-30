@@ -89,6 +89,7 @@ namespace CppProject
 		QJsonObject ToolConfigureIK(const QJsonObject& args);
 		QJsonObject ToolCapturePose(const QJsonObject& args);
 		QJsonObject ToolApplyPose(const QJsonObject& args);
+		QJsonObject ToolPoseLibrary(const QJsonObject& args);
 		QJsonObject ToolConfigureParticles(const QJsonObject& args);
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);

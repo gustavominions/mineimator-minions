@@ -9,6 +9,7 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDocument.hpp"
 #include <memory>
 
 namespace CppProject
@@ -2979,6 +2980,7 @@ namespace CppProject
 	struct app: Object
 	{
 		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
+		std::shared_ptr<const PoseCatalog> pose_library;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -5161,6 +5163,7 @@ namespace CppProject
 	struct obj_history: Object
 	{
 		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
+		std::shared_ptr<const PoseLibraryHistory> pose_library_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;

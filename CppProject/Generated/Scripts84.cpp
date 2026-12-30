@@ -7,11 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include "../AppHandler.hpp"
-#include "../AppWindow.hpp"
 
 namespace CppProject
 {
@@ -782,31 +780,11 @@ namespace CppProject
 		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
 		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && !expanded)
-		{
-			static IntType last = -1000;
-			const IntType now = App->GetMsec();
-			if (now - last >= 500)
-			{
-				last = now;
-				std::fprintf(stderr, "VALUE_CONTROL id=3 wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
-					(unsigned long long)AppWin->winId(), (double)((hx + width/2) * App->scale), (double)((hy + 11) * App->scale),
-					(double)((RealType)sVar(content_y) * App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-				std::fflush(stderr);
-			}
-		}
 		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
 			if (sBool(mouse_left_pressed))
-			{
 				expanded = !expanded;
-				if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-				{
-					std::fprintf(stderr, "VALUE_EXPANDED %d\n", int(expanded));
-					std::fflush(stderr);
-				}
-			}
 		}
 		tab_next(self);
 		if (!expanded)
@@ -822,33 +800,12 @@ namespace CppProject
 			draw_outline(cx, y, chipWidth, 22, 1, i == group ? global::c_accent : global::c_border, 1, true);
 			draw_label(self, string_limit(text_get({ names[i] }), chipWidth - 4.0), cx + chipWidth / 2.0, y + 11.0,
 				fa_center, fa_middle, global::c_text_secondary, available[i] ? 1.0 : .35, sInt(font_label));
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && available[i])
-			{
-				static IntType last[3]{-1000,-1000,-1000};
-				const IntType now = App->GetMsec();
-				if (now - last[i] >= 500)
-				{
-					last[i] = now;
-					std::fprintf(stderr, "VALUE_CONTROL id=%lld wid=%llu x=%.1f y=%.1f top=%.1f bottom=%.1f\n",
-						(long long)i, (unsigned long long)AppWin->winId(), (double)((cx + chipWidth/2)*App->scale),
-						(double)((y+11)*App->scale), (double)((RealType)sVar(content_y)*App->scale),
-						(double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-					std::fflush(stderr);
-				}
-			}
 			if (available[i] && sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
 				app_mouse_box(self, cx, y, chipWidth, 22))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
 				if (sBool(mouse_left_pressed))
-				{
 					group = i;
-					if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-					{
-						std::fprintf(stderr, "VALUE_GROUP_PICK %lld\n", (long long)group);
-						std::fflush(stderr);
-					}
-				}
 			}
 		}
 		draw_label(self, StringType("local values"), x, y + 25.0, fa_left, fa_top,
@@ -858,7 +815,7 @@ namespace CppProject
 				y + 25.0, fa_left, fa_top, colors[axis], 1, sInt(font_label));
 
 		RealType frames[4]{}, samples[3][25][3]{};
-		BoolType hold[3]{};
+		BoolType hold[3]{}, independent[3][3]{};
 		RealType low = 0.0, high = 0.0;
 		for (IntType seg = 0; seg < count; ++seg)
 		{
@@ -873,6 +830,9 @@ namespace CppProject
 			frames[seg + 1] = (RealType)b->position;
 			VarType transition = a->value.Value(e_value_TRANSITION);
 			hold[seg] = transition == STR(968);
+			if (const auto* curves = CachedChannelCurves(a->value.Value(e_value_CHANNEL_CURVES)))
+				for (IntType axis = 0; axis < 3; ++axis)
+					independent[seg][axis] = bool((*curves)[channels[group] + axis - e_value_POS_X]);
 			for (IntType step = 0; step <= 24; ++step)
 			{
 				const RealType t = RealType(step) / 24.0;
@@ -894,7 +854,8 @@ namespace CppProject
 					const IntType vid = channels[group] + axis;
 					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
 					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
-						(av == bv ? av.ToReal() : tl_value_interpolate(vid, eased, av, bv).ToReal());
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, ChannelCurveProgress(
+							a->value.Value(e_value_CHANNEL_CURVES), vid, t, eased), av, bv).ToReal());
 					if (!std::isfinite(value))
 					{
 						tab_next(self);
@@ -944,7 +905,7 @@ namespace CppProject
 			const RealType right = gx + gw * ((frames[seg + 1] - frames[0]) / timeSpan);
 			for (IntType axis = 0; axis < 3; ++axis)
 			{
-				if (hold[seg])
+				if (hold[seg] && !independent[seg][axis])
 				{
 					const RealType start = valueY(samples[seg][0][axis]), end = valueY(samples[seg][24][axis]);
 					drawSegment(left, start, right, start, colors[axis]);
@@ -959,29 +920,6 @@ namespace CppProject
 			}
 		}
 		clip_end();
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin)
-		{
-			static IntType last[3]{-1000,-1000,-1000};
-			const IntType now = App->GetMsec();
-			if (now - last[group] >= 500)
-			{
-				last[group] = now;
-				for (IntType seg = 0; seg < count; ++seg)
-					if (frames[seg] == 10.0 && frames[seg+1] == 20.0)
-					{
-						std::fprintf(stderr, "VALUE_MID group=%lld x=%.17g y=%.17g z=%.17g\n",
-							(long long)group, samples[seg][12][0], samples[seg][12][1], samples[seg][12][2]);
-						const RealType pointX = gx + gw * ((frames[seg] - frames[0]) / timeSpan);
-						const RealType pointY = valueY(samples[seg][0][0]);
-						std::fprintf(stderr, "VALUE_POINT group=%lld wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
-							(long long)group, (unsigned long long)AppWin->winId(), (double)(pointX*App->scale), (double)(pointY*App->scale),
-							(double)(gw*App->scale), (double)(gh*App->scale), (long long)color_get_red(colors[0]),
-							(long long)color_get_green(colors[0]), (long long)color_get_blue(colors[0]),
-							(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-						std::fflush(stderr);
-					}
-			}
-		}
 		draw_label(self, string(frames[0]), gx, gy + gh + 3.0, fa_left, fa_top,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
 		draw_label(self, string(frames[count]), gx + gw, gy + gh + 3.0, fa_right, fa_top,

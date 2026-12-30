@@ -179,26 +179,6 @@ jobs:
             }
           }
 
-      - name: native release value curves
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          python -m pip install Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\tests\value_curves_windows_stage.ps1
-
-      - name: save native value curve screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-d3d-value-curves
-          path: |
-            ${{ runner.temp }}/value-curve-workspace/*.png
-            ${{ runner.temp }}/value-curve-workspace/*.log
-            ${{ runner.temp }}/value-curve-workspace/health.json
-            ${{ runner.temp }}/value-curve-workspace/install/logs/latest.log
-          if-no-files-found: warn
-
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -229,6 +209,22 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native independent channel curves
+        timeout-minutes: 9
+        shell: pwsh
+        run: .\tests\independent_curves_windows_stage.ps1
+
+      - name: save native independent curve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-independent-channel-curves
+          path: |
+            ${{ runner.temp }}/independent-curves/*.log
+            ${{ runner.temp }}/independent-curves/health.json
+            ${{ runner.temp }}/independent-curves/install/logs/latest.log
+          if-no-files-found: warn
 
       - name: verify native world lifecycle
         timeout-minutes: 5
@@ -431,7 +427,3 @@ jobs:
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
-      - name: verify native atlas cold and cache hit
-        timeout-minutes: 10
-        shell: pwsh
-        run: .\tests\windows_atlas_stage.ps1

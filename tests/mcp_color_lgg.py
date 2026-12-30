@@ -179,15 +179,15 @@ with tempfile.TemporaryDirectory(prefix="minions-project-lgg-") as tmp:
             meta=json.loads(actual["content"][0]["text"])
             assert actual["content"][1]==plain["content"][1] and "tone_histogram" not in json.loads(plain["content"][0]["text"])
             png=base64.b64decode(actual["content"][1]["data"],validate=True)
-            expected=histogram_oracle(png)
-            assert meta["tone_histogram"]==expected
-            assert expected["visible_pixels"]+expected["transparent_pixels"]==96*64
-            assert all(sum(expected[k])==expected["visible_pixels"] for k in ("red","green","blue","luma_rec709_code"))
+            expected_histogram=histogram_oracle(png)
+            assert meta["tone_histogram"]==expected_histogram
+            assert expected_histogram["visible_pixels"]+expected_histogram["transparent_pixels"]==96*64
+            assert all(sum(expected_histogram[k])==expected_histogram["visible_pixels"] for k in ("red","green","blue","luma_rec709_code"))
             if alpha:
-                assert expected["transparent_pixels"]>0 and expected["visible_pixels"]>0
+                assert expected_histogram["transparent_pixels"]>0 and expected_histogram["visible_pixels"]>0
             else:
-                assert expected["opaque_pixels"]==96*64
-            histograms[mode,alpha]=expected
+                assert expected_histogram["opaque_pixels"]==96*64
+            histograms[mode,alpha]=expected_histogram
     for invalid in (None,0,"true"):
         call_raw("render_camera_frame",{"camera_save_id":camera,"tone_histogram":invalid},error=True)
     assert call("get_app_state")==clean

@@ -33,6 +33,7 @@ on:
         default: false
   push:
     paths:
+      - 'tests/mcp_color_lgg.py'
       - '.github/workflows/editor-qa.yml'
 
 permissions:

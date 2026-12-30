@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'tests/mcp_color_lgg.py'
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Function/World.cpp'
       - 'tests/world_lifecycle_fixture.py'

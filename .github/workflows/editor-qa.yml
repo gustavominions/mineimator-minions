@@ -579,6 +579,7 @@ jobs:
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MATERIAL_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/material-map-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/material-map-ui.log" 2>&1
+            grep -F 'native alpha gradient and exact extruded mesh passed' "$smoke/material-map-ui.log"
             grep -F 'native material map inspector loaded standalone and atlas pixels, exact channels and read-only history passed' "$smoke/material-map-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1

@@ -57,7 +57,9 @@ namespace CppProject::MaterialGraph
 	};
 
 	enum class GradientAxis { U, V };
+	enum class GradientPattern { Ramp, Stripes };
 	constexpr std::uint32_t MaxGradientSteps = 256;
+	constexpr std::uint32_t MaxStripeCells = 64;
 
 	struct GradientTintBinding
 	{
@@ -66,6 +68,7 @@ namespace CppProject::MaterialGraph
 		std::uint32_t steps = 0;
 		std::array<std::array<std::uint8_t, 3>, 2> tint{};
 		bool spatial = false;
+		GradientPattern pattern = GradientPattern::Ramp;
 	};
 
 	struct Compiled

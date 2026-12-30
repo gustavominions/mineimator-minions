@@ -167,6 +167,55 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-focus-") as tmp:
     assert {mode:render(camera,mode,10) for mode in modes}==serial_images
     call("set_playback",marker=10,playing=False)
     print("native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence",flush=True)
+    bloom_args={"camera_save_id":camera,"frame":10}
+    call("configure_camera_bloom",error=True,**bloom_args)
+    bloom=call("add_camera_effect",camera_save_id=camera,effect="bloom",
+               values={"CAM_FX_BLOOM_INTENSITY":0})["effect_save_id"]
+    call("set_timeline_values",save_id=bloom,frame=10,values={"CAM_FX_BLOOM_INTENSITY":0})
+    call("set_playback",marker=10,playing=False)
+    read=call("configure_camera_bloom",**bloom_args)
+    assert read["effect_save_id"]==bloom and read["intensity"]==0 and not read["changed"],read
+    initial_bloom=call("get_timeline",save_id=bloom)["keyframes"]
+    unbloomed={mode:render(camera,mode,10) for mode in modes}
+    bloom_settings={"radius":1.25,"intensity":2.5,"threshold":0.01,"transition":0.15,"ratio":0.4,"tint":"#80C0FF"}
+    raw_bloom={"CAM_FX_BLOOM_RADIUS":1.25,"CAM_FX_BLOOM_INTENSITY":2.5,"CAM_FX_BLOOM_THRESHOLD":0.01,
+               "CAM_FX_BLOOM_TRANSITION":0.15,"CAM_FX_BLOOM_RATIO":0.4,"CAM_FX_BLOOM_BLEND":"#80C0FF"}
+    call("set_timeline_values",save_id=bloom,frame=10,values=raw_bloom)
+    serial_bloom=call("get_timeline",save_id=bloom)["keyframes"]
+    bloom_images={mode:render(camera,mode,10) for mode in modes}
+    assert all(bloom_images[mode]!=unbloomed[mode] for mode in modes),(unbloomed,bloom_images)
+    call("history_action",action="undo")
+    assert keys(call("get_timeline",save_id=bloom)["keyframes"])==keys(initial_bloom)
+    assert {mode:render(camera,mode,10) for mode in modes}==unbloomed
+    call("select_timelines",save_ids=[near])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial=call("get_timeline",save_id=bloom)
+    for invalid in ({"radius":-1},{"intensity":"2"},{"threshold":-1},{"transition":-1},{"ratio":1.1},
+                    {"tint":"#GG0000"},{"tint":"red"},{"tint":"#AA80C0FF"},{"frame":9},{"camera_save_id":near},{"unknown":1}):
+        call("configure_camera_bloom",error=True,**dict(bloom_args,**invalid))
+        assert call("get_app_state")==clean and call("get_timeline",save_id=bloom)==initial
+    result=call("configure_camera_bloom",**dict(bloom_args,**bloom_settings))
+    assert result["changed"] and all(result[k]==v for k,v in bloom_settings.items()),result
+    assert keys(call("get_timeline",save_id=bloom)["keyframes"])==keys(serial_bloom)
+    assert {mode:render(camera,mode,10) for mode in modes}==bloom_images
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_camera_bloom",**dict(bloom_args,**bloom_settings))["changed"] and call("get_app_state")==clean
+    call("select_timelines",save_ids=[target])
+    call("history_action",action="undo")
+    assert keys(call("get_timeline",save_id=bloom)["keyframes"])==keys(initial_bloom)
+    assert {mode:render(camera,mode,10) for mode in modes}==unbloomed
+    call("history_action",action="redo")
+    assert keys(call("get_timeline",save_id=bloom)["keyframes"])==keys(serial_bloom)
+    assert {mode:render(camera,mode,10) for mode in modes}==bloom_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert keys(call("get_timeline",save_id=bloom)["keyframes"],True)==keys(serial_bloom,True)
+    assert {mode:render(camera,mode,10) for mode in modes}==bloom_images
+    print("native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence",flush=True)
     shake = call("add_camera_effect", camera_save_id=camera, effect="shake")["effect_save_id"]
     call("set_playback", marker=10, playing=False)
     saved = call("project_action", action="save")

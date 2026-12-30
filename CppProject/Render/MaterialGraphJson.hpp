@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Render/MaterialGraph.hpp"
+#include "Render/MaterialGraphChecker.hpp"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -47,6 +47,37 @@ namespace CppProject::MaterialGraph
 		return true;
 	}
 
+	inline bool CompileDocumentGraph(Graph graph, NodeId mask, NodeId cells, Compiled& output, QString& error)
+	{
+		auto fail = [&](const QString& reason) {
+			error = reason;
+			return false;
+		};
+		Compiled candidate;
+		if (mask)
+		{
+			auto checker = CompileChecker({std::move(graph), mask, cells});
+			if (!checker)
+			{
+				if (checker.error == CheckerError::SpatialScalar)
+					return fail(QString("spatial %1 is not supported").arg(SocketNames[static_cast<std::size_t>(*checker.errorSocket)]));
+				if (checker.error == CheckerError::BranchError)
+					return fail(QString("node %1: %2").arg(checker.errorNode).arg(ErrorName(checker.graphError)));
+				return fail("invalid UV checker");
+			}
+			candidate.graph = std::move(checker.source.graph);
+			candidate.outputs = checker.outputs;
+			candidate.checker = CheckerTintBinding{mask, cells, checker.tint, checker.spatialTint};
+		}
+		else
+			candidate = Compile(std::move(graph));
+		if (!candidate)
+			return fail(QString("node %1: %2").arg(candidate.errorNode).arg(ErrorName(candidate.error)));
+		output = std::move(candidate);
+		error.clear();
+		return true;
+	}
+
 	inline bool ReadGraph(const QJsonValue& input, Compiled& output, QString& error)
 	{
 		auto fail = [&](const QString& reason) {
@@ -60,8 +91,11 @@ namespace CppProject::MaterialGraph
 			!object["outputs"].isObject())
 			return fail("expected version, nodes, and outputs");
 		Graph graph;
-		if (!ReadId(object["version"], graph.version) || graph.version != Version)
+		NodeId version;
+		if (!ReadId(object["version"], version) || (version != Version && version != 2))
 			return fail("unsupported graph version");
+		NodeId mask = 0;
+		NodeId cells = 0;
 		const QJsonArray nodes = object["nodes"].toArray();
 		if (nodes.size() > int(MaxNodes))
 			return fail("too many nodes");
@@ -76,6 +110,16 @@ namespace CppProject::MaterialGraph
 			if (!ReadId(entry["id"], node.id) || !entry["op"].isString())
 				return fail(prefix + "expected positive integer id and operation");
 			const QString name = entry["op"].toString();
+			if (name == "uv_checker")
+			{
+				if (version != 2 || mask || entry.size() != 3 ||
+					!ReadId(entry["cells"], cells) || cells > MaxCheckerCells)
+					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2");
+				mask = node.id;
+				node.op = Op::Scalar;
+				graph.nodes.push_back(node);
+				continue;
+			}
 			auto op = std::find(OpNames.begin(), OpNames.end(), name.toStdString());
 			if (op == OpNames.end())
 				return fail(prefix + "unknown operation");
@@ -122,12 +166,9 @@ namespace CppProject::MaterialGraph
 				return fail("expected positive output node id");
 		}
 
-		Compiled candidate = Compile(std::move(graph));
-		if (!candidate)
-			return fail(QString("node %1: %2").arg(candidate.errorNode).arg(ErrorName(candidate.error)));
-		output = std::move(candidate);
-		error.clear();
-		return true;
+		if (version == 2 && !mask)
+			return fail("version 2 requires one UV checker node");
+		return CompileDocumentGraph(std::move(graph), mask, cells, output, error);
 	}
 
 	inline QJsonObject GraphJson(const Compiled& compiled)
@@ -135,6 +176,11 @@ namespace CppProject::MaterialGraph
 		QJsonArray nodes;
 		for (const Node& node : compiled.graph.nodes)
 		{
+			if (compiled.checker && node.id == compiled.checker->mask)
+			{
+				nodes.append(QJsonObject{{"id", double(node.id)}, {"op", "uv_checker"}, {"cells", int(compiled.checker->cells)}});
+				continue;
+			}
 			QJsonObject item{{"id", double(node.id)}, {"op", OpNames[static_cast<std::size_t>(node.op)]}};
 			if (node.op == Op::Scalar)
 				item["value"] = node.constant[0];
@@ -153,7 +199,7 @@ namespace CppProject::MaterialGraph
 		for (std::size_t i = 0; i < SocketCount; ++i)
 			if (compiled.graph.outputs[i])
 				outputs[SocketNames[i]] = double(compiled.graph.outputs[i]);
-		return QJsonObject{{"version", int(compiled.graph.version)}, {"nodes", nodes}, {"outputs", outputs}};
+		return QJsonObject{{"version", compiled.checker ? 2 : int(compiled.graph.version)}, {"nodes", nodes}, {"outputs", outputs}};
 	}
 
 	inline QJsonObject OutputJson(const Compiled& compiled)
@@ -163,6 +209,16 @@ namespace CppProject::MaterialGraph
 		{
 			if (!compiled.outputs[i])
 				continue;
+			if (i == static_cast<std::size_t>(Socket::Tint) && compiled.checker && compiled.checker->spatial)
+			{
+				const auto& checker = *compiled.checker;
+				auto rgb = [](const std::array<std::uint8_t, 3>& c) {
+					return QJsonArray{double(c[0]) / 255.0, double(c[1]) / 255.0, double(c[2]) / 255.0};
+				};
+				outputs[SocketNames[i]] = QJsonObject{{"type", "uv_checker"}, {"cells", int(checker.cells)},
+					{"low", rgb(checker.tint[0])}, {"high", rgb(checker.tint[1])}};
+				continue;
+			}
 			const Value& out = *compiled.outputs[i];
 			if (out.type == Type::Color)
 				outputs[SocketNames[i]] = QJsonArray{out.data[0], out.data[1], out.data[2]};

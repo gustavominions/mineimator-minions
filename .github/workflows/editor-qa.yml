@@ -300,11 +300,13 @@ jobs:
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rig_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
@@ -330,6 +332,50 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
+          if [ "$RENDER_TESTS" = true ]; then
+            cleanup
+            queue_fixture="$smoke/render-queue-restart"
+            queue_home="$queue_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$queue_fixture/render-queue.json"
+            queue_start() {
+              local phase="$1"
+              rm -f "$smoke/editor.pid"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$queue_home" xvfb-run -a -e "$smoke/queue-$phase-xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+                sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/queue-$phase.log" 2>&1 &
+              wrapper=$!
+              local started=$SECONDS
+              while ((SECONDS - started < 180)); do
+                if ! kill -0 "$wrapper" 2>/dev/null; then
+                  tail -120 "$smoke/queue-$phase.log"
+                  return 1
+                fi
+                if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/queue-health.json" &&
+                  python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/queue-health.json" "$port"; then
+                  return 0
+                fi
+                sleep 1
+              done
+              tail -120 "$smoke/queue-$phase.log"
+              return 1
+            }
+            queue_start prepare
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase prepare
+            cleanup
+            queue_start verify
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify
+            cleanup
+            corrupt_fixture="$smoke/render-queue-corrupt"
+            queue_home="$corrupt_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$corrupt_fixture/render-queue.json"
+            printf '%s\n' '{"version":1,"jobs":[' > "$MINEIMATOR_RENDER_QUEUE_MANIFEST"
+            queue_start corrupt
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$corrupt_fixture" --phase corrupt
+            cleanup
+            unset MINEIMATOR_RENDER_QUEUE_MANIFEST
+          fi
+
           if [ "$ASSET_TESTS" = true ]; then
             cleanup
             trap - EXIT
@@ -347,6 +393,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
             grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/render-queue-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/render-queue-ui.log" 2>&1
+            grep -F 'native render queue UI controls, shared autonomous state and files passed' "$smoke/render-queue-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"

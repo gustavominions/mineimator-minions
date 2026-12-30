@@ -69,7 +69,6 @@ namespace CppProject
 		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
-		QJsonObject ToolSetRotationPivot(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
 		QJsonObject ToolSetLightTemperature(const QJsonObject& args);
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
@@ -91,6 +90,7 @@ namespace CppProject
 		QJsonObject ToolAddModifier(const QJsonObject& args);
 		QJsonObject ToolListModifiers(const QJsonObject& args);
 		QJsonObject ToolConfigureIK(const QJsonObject& args);
+		QJsonObject ToolConfigureLookAt(const QJsonObject& args);
 		QJsonObject ToolCapturePose(const QJsonObject& args);
 		QJsonObject ToolApplyPose(const QJsonObject& args);
 		QJsonObject ToolPoseLibrary(const QJsonObject& args);

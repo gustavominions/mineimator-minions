@@ -26,7 +26,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_rotation_pivot.py'
 
 permissions:
   contents: read
@@ -160,7 +159,7 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
             test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
             export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
@@ -288,7 +287,8 @@ jobs:
             "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_controller.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_rotation_pivot.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
@@ -308,6 +308,8 @@ jobs:
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+            DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rig_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
@@ -322,6 +324,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
@@ -395,6 +398,9 @@ jobs:
           if [ "$ASSET_TESTS" = true ]; then
             cleanup
             trap - EXIT
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
+            grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LEGACY_PACK_FIXTURE="$smoke/legacy-pack-fixture" timeout 240 xvfb-run -a -e "$smoke/legacy-pack-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/legacy-pack.log" 2>&1
             grep -F 'native legacy pack Save As and large cache isolation passed' "$smoke/legacy-pack.log"

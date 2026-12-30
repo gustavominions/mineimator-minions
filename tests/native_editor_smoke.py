@@ -103,8 +103,8 @@ def main():
                 if opts.extended_correctness:
                     print("native editor check: mcp_controller.py", flush=True)
                     subprocess.run([sys.executable, str(tests / "mcp_controller.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
-                    print("native editor check: mcp_rotation_pivot.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_rotation_pivot.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
+                    print("native editor check: mcp_ik_controls.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_ik_controls.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

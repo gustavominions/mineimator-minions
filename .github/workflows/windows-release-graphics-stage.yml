@@ -116,6 +116,6 @@ jobs:
           python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --png-resume | Tee-Object -FilePath $proof
           if ($LASTEXITCODE -ne 0) { throw "native focused PNG resume failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native PNG resume baseline reproduced: accepted wrong dimensions 96x65 in 97x65 export') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

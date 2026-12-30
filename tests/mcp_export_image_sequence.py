@@ -136,6 +136,42 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     assert [png(target / name) for name in names] == actual
     print("native PNG sequence exact interval, dimensions, alpha, camera and individual frame bytes verified", flush=True)
 
+    resumed = root / "resume-valid"
+    resumed.mkdir()
+    (resumed / names[0]).write_bytes(actual[0])
+    (resumed / names[2]).write_bytes(actual[2])
+    done = terminal(call("export_image_sequence", output_directory=str(resumed), resume_existing=True, **base)["job_id"])
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["skipped_frames"] == 2, done
+    assert [png(resumed / name) for name in names] == actual
+    restored()
+
+    wrong = call("render_camera_frame", raw=True, camera_save_id=camera, renderer="quick",
+                 width=96, height=65, frame=2, remove_background=True)
+    wrong_size = base64.b64decode(wrong["content"][1]["data"], validate=True)
+    assert struct.unpack(">II",wrong_size[16:24]) == (96,65)
+    broken = bytearray(actual[0])
+    offset = 8
+    while offset + 12 <= len(broken):
+        length = int.from_bytes(broken[offset:offset+4], "big")
+        if broken[offset+4:offset+8] == b"IDAT" and length:
+            broken[offset+8] ^= 0xff
+            break
+        offset += 12 + length
+    else:
+        raise AssertionError("native PNG lacks IDAT")
+    assert bytes(broken[:8]) == actual[0][:8] and bytes(broken[-12:]) == actual[0][-12:]
+    for label, content in (("wrong-size",wrong_size),("bad-idat",bytes(broken))):
+        rejected = root / label
+        rejected.mkdir()
+        occupied = rejected / names[0]
+        occupied.write_bytes(content)
+        done = terminal(call("export_image_sequence", output_directory=str(rejected), resume_existing=True, **base)["job_id"])
+        assert done["state"] == "failed" and done["frames_done"] == 0 and done["skipped_frames"] == 0, done
+        assert sorted(p.name for p in rejected.iterdir()) == [names[0]]
+        assert occupied.read_bytes() == content
+        restored()
+    print("native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite", flush=True)
+
     for invalid in (-1, 10, 1.5, "3", True, None):
         rejected = root / "invalid-compression"
         call("export_image_sequence", output_directory=str(rejected), png_compression=invalid, error=True, **base)
@@ -287,18 +323,3 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     restored()
     assert realistic_reference() == (default_samples, default_image)
     print("Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts", flush=True)
-
-    wrong = call("render_camera_frame", raw=True, camera_save_id=camera, renderer="quick",
-                 width=96, height=65, frame=2, remove_background=True)
-    wrong_size = base64.b64decode(wrong["content"][1]["data"], validate=True)
-    assert struct.unpack(">II", wrong_size[16:24]) == (96,65)
-    wrong_dir = root / "resume-baseline"
-    wrong_dir.mkdir()
-    occupied = wrong_dir / names[0]
-    occupied.write_bytes(wrong_size)
-    done = terminal(call("export_image_sequence", output_directory=str(wrong_dir), resume_existing=True, **base)["job_id"])
-    assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["skipped_frames"] == 1, done
-    assert occupied.read_bytes() == wrong_size
-    assert struct.unpack(">II", png(wrong_dir/names[1])[16:24]) == (97,65)
-    restored()
-    print("native PNG resume baseline reproduced: accepted wrong dimensions 96x65 in 97x65 export", flush=True)

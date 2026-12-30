@@ -1,4 +1,5 @@
 #include "World/World.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Compress.hpp"
@@ -15,6 +16,9 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QCheckBox>
+#include <QImage>
+#include "ExportJob.hpp"
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QFile>
@@ -443,6 +447,13 @@ namespace CppProject
 					throw QString("native paste fixture insertion failed");
 				key->value[e_value_POS_X] = offset + i * 10;
 				key->value[e_value_POS_Z] = offset - i * 7;
+				if (timeline == a && (i == 1 || i == 2))
+				{
+					ChannelCurves::Set curves{};
+					curves[0] = ChannelCurves::Bezier{.25, double(i - 1), .75, double(i - 1)};
+					curves[5] = ChannelCurves::Bezier{.1, .2, .9, .8};
+					key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+				}
 				keys.append(snapshot(key));
 				originals.append(id);
 			}
@@ -546,6 +557,27 @@ namespace CppProject
 		const QVector<IntType> redoIds = verify(pasted, "redo after deselection");
 		if (redoIds.size() != 2)
 			throw QString("native paste redo expected two new keyframes");
+
+		ChannelCurves::Set editedCurves{};
+		if (!ChannelCurves::Decode(ObjTypeOpt(obj_keyframe, redoIds[0])->value.Value(e_value_CHANNEL_CURVES).ToStr().QStr(), editedCurves))
+			throw QString("native pasted independent curve decode failed");
+		editedCurves[0] = ChannelCurves::Bezier{.25, .4, .75, .4};
+		const StringType editedValue(ChannelCurves::Encode(editedCurves));
+		QVector<Key> edited = pasted;
+		edited[2].values[e_value_CHANNEL_CURVES] = editedValue;
+
+		select(b, redoIds[0]);
+		global::_app->timeline_marker = pasted[2].position;
+		tl_value_set_start(appScope, null_, false);
+		tl_value_set(appScope, e_value_CHANNEL_CURVES, editedValue, false);
+		tl_value_set_done();
+		if (verify(edited, "native independent curve edit on pasted key") != redoIds)
+			throw QString("native pasted curve edit replaced destination keyframes");
+
+		select(c);
+		action_toolbar_undo(appScope);
+		if (verify(pasted, "native undo independent pasted curve edit") != redoIds)
+			throw QString("native pasted curve undo replaced destination keyframes");
 
 		select(c, cf[1].id);
 		action_toolbar_undo(appScope);
@@ -1079,9 +1111,308 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeProjectBackupOwnershipTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native backup ownership failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail("timeout waiting for native editor");
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready || global::_app->window_state != "")
+			return true;
+		ScopeAny scope(global::_app->id);
+		if (global::_app->popup_current != null_)
+		{
+			popup_close(scope);
+			return true;
+		}
+		QTemporaryDir directory;
+		try
+		{
+			if (!directory.isValid())
+				throw QString("cannot create disposable project directory");
+			const QString folder = directory.path();
+			const QString a = directory.filePath("scene.a.miproject");
+			const QString b = directory.filePath("scene.b.miproject");
+			const QString abase = directory.filePath("scene.a");
+			const QString bbase = directory.filePath("scene.b");
+			const QString legacy = QDir(folder).filePath(QFileInfo(folder).fileName() + ".backup1");
+			const QByteArray legacyBytes("unassociated legacy backup");
+			QFile old(legacy);
+			if (!old.open(QIODevice::WriteOnly) || old.write(legacyBytes) != legacyBytes.size())
+				throw QString("cannot create disposable legacy backup");
+			old.close();
+			auto read = [](const QString& path)
+			{
+				QFile file(path);
+				if (!file.open(QIODevice::ReadOnly))
+					throw QString("cannot read " + path);
+				return file.readAll();
+			};
+			auto makeProject = [&](const QString& file, const QString& name)
+			{
+				project_reset(scope);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(file);
+				global::_app->project_name = StringType(name);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create backup camera");
+				camera->name = StringType(name);
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("cannot save original fixture project");
+				return read(file);
+			};
+			auto findCamera = [](const QString& name) -> obj_timeline*
+			{
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CAMERA &&
+						tl->name.ToStr().QStr() == name)
+						return tl;
+				return nullptr;
+			};
+			auto backup = [&](const QString& original, const QString& from, const QString& to, const QString& expectedPath)
+			{
+				if (!project_load(scope, StringType(original)) || global::_app->project_changed)
+					throw QString("cannot load original clean project");
+				auto* camera = findCamera(from);
+				if (!camera)
+					throw QString("cannot find original project camera");
+				camera->name = StringType(to);
+				global::_app->project_changed = true;
+				if (!project_backup(scope) || !global::_app->project_changed)
+					throw QString("native backup failed or cleared dirty state");
+				if (!QFileInfo(expectedPath).isFile())
+					throw QString("backup not stored under active project filename");
+				return read(expectedPath);
+			};
+			const QByteArray originalA = makeProject(a, "original A");
+			const QByteArray originalB = makeProject(b, "original B");
+			const VarType previousAmount = global::_app->setting_backup_amount;
+			global::_app->setting_backup_amount = IntType(2);
+			const QByteArray a1 = backup(a, "original A", "A backup one", abase + ".backup1");
+			const QByteArray b1 = backup(b, "original B", "B backup one", bbase + ".backup1");
+			if (read(abase + ".backup1") != a1)
+				throw QString("another project overwrote first backup");
+			const QByteArray a2 = backup(a, "original A", "A backup two", abase + ".backup1");
+			const QByteArray b2 = backup(b, "original B", "B backup two", bbase + ".backup1");
+			if (a1 == a2 || b1 == b2 || a2 == b2 || read(abase + ".backup2") != a1 ||
+				read(bbase + ".backup2") != b1 || read(abase + ".backup1") != a2 ||
+				read(bbase + ".backup1") != b2 || read(legacy) != legacyBytes ||
+				read(a) != originalA || read(b) != originalB)
+				throw QString("backup rotation or original project bytes changed");
+			for (const auto& entry : {qMakePair(a, QString("A backup two")), qMakePair(b, QString("B backup two"))})
+			{
+				if (!project_load(scope, StringType(entry.first)) || global::_app->project_changed)
+					throw QString("cannot open original before recovery");
+				action_toolbar_open_last_backup(scope);
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() !=
+					QFileInfo(entry.first).canonicalFilePath() || !findCamera(entry.second))
+					throw QString("open last backup recovered wrong project or filename");
+				if (read(a) != originalA || read(b) != originalB || read(legacy) != legacyBytes ||
+					read(abase + ".backup1") != a2 || read(abase + ".backup2") != a1 ||
+					read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
+					throw QString("opening backup altered authored files");
+			}
+			global::_app->setting_backup_amount = previousAmount;
+			project_reset(scope);
+			std::fprintf(stderr, "native per-project backup ownership rotation and recovery passed\n");
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
+	static bool RunNativeImageSequenceUiTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QTemporaryDir directory;
+		static QString cameraSaveId, destination, project;
+		static QByteArray projectBytes;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native PNG sequence UI failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout in phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native editor or temporary fixture");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = directory.filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("cannot create PNG sequence project");
+				project = QDir(folder).filePath("sequence.miproject");
+				destination = directory.filePath("frames");
+				global::_app->project_name = StringType("sequence");
+				global::_app->project_file = StringType(project);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_tempo = IntType(30);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create PNG sequence camera");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				global::_app->timeline_marker = IntType(7);
+				if (!project_save(scope))
+					throw QString("cannot save PNG sequence project");
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly))
+					throw QString("cannot read original PNG sequence project");
+				projectBytes = source.readAll();
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 1;
+			}
+			else if (phase == 1)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* dialog = nullptr;
+				for (auto* widget : QApplication::topLevelWidgets())
+					if (widget->objectName() == "renderQueueDialog")
+						dialog = qobject_cast<QDialog*>(widget);
+				if (!dialog || !dialog->isVisible())
+					throw QString("native PNG sequence controls are not visible");
+				auto* cameras = dialog->findChild<QComboBox*>("queueCamera");
+				auto* width = dialog->findChild<QSpinBox*>("queueWidth");
+				auto* height = dialog->findChild<QSpinBox*>("queueHeight");
+				auto* fps = dialog->findChild<QSpinBox*>("queueFps");
+				auto* start = dialog->findChild<QDoubleSpinBox*>("queueStartFrame");
+				auto* end = dialog->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = dialog->findChild<QComboBox*>("queueRenderer");
+				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
+				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !folder || !alpha || !run)
+					throw QString("native PNG sequence controls missing");
+				if (!run->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
+				if (cameraIndex < 0)
+					throw QString("PNG sequence camera missing");
+				cameras->setCurrentIndex(cameraIndex);
+				width->setValue(97);
+				height->setValue(65);
+				fps->setValue(30);
+				start->setValue(2);
+				end->setValue(5);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				folder->setText(destination);
+				alpha->setChecked(true);
+				run->click();
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3)
+					throw QString("native PNG sequence did not start exact frame interval");
+				phase = 2;
+			}
+			else if (phase == 2)
+			{
+				if (lastExport.Active() || global::_app->window_state == "export_movie")
+					return true;
+				const QDir output(destination);
+				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
+					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
+					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+					throw QString("native PNG sequence output count or status differs");
+				for (const QString& name : output.entryList(QDir::Files))
+				{
+					const QImage image(output.filePath(name));
+					if (image.isNull() || image.width() != 97 || image.height() != 65 || !image.hasAlphaChannel())
+						throw QString("PNG sequence dimensions or alpha differ");
+				}
+				QFile source(project);
+				if (!source.open(QIODevice::ReadOnly) || source.readAll() != projectBytes ||
+					global::_app->project_changed || global::_app->timeline_marker.ToReal() != 7)
+					throw QString("PNG sequence changed authored project or marker");
+				source.close();
+				project_reset(scope);
+				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeShaderGraphUiTest())
+		if (RunNativeImageSequenceUiTest() || RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

@@ -26,6 +26,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Mcp/RigPackage.hpp'
+      - 'tests/mcp_rig_export.py'
 
 permissions:
   contents: read

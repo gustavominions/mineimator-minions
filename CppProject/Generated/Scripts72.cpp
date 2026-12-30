@@ -7,14 +7,11 @@
 */
 
 #include "Scripts.hpp"
-#include <QElapsedTimer>
 #include <cmath>
 #include <vector>
 
 namespace CppProject
 {
-	extern bool NativePaletteLegacy,NativePaletteMeasure,NativePaletteInCall;
-	extern qint64 NativePaletteCalls,NativePaletteCloudCalls,NativePaletteNs;
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -760,15 +757,7 @@ namespace CppProject
 		resdif = res_eval(resdif);
 		render_apply_res(resdif);
 		VarType colorres = (idVar(resdif, type) == e_res_type_PACK ? VarType(resdif) : VarType(global::mc_res));
-		{
-			QElapsedTimer nativePaletteTimer;
-			if(NativePaletteMeasure){nativePaletteTimer.start();NativePaletteInCall=true;++NativePaletteCalls;}
-			if(NativePaletteLegacy)
-			render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(colorres, block_colors_fast)) : ArrType(idArr(colorres, block_colors)));
-			else
-			render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(colorres, block_colors_fast) : idArr(colorres, block_colors)));
-			if(NativePaletteMeasure){NativePaletteInCall=false;NativePaletteNs+=nativePaletteTimer.nsecsElapsed();}
-		}
+		render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(colorres, block_colors_fast) : idArr(colorres, block_colors)));
 		BoolType hasmat, hasnorm;
 		hasmat = false;
 		hasnorm = false;

@@ -6,9 +6,8 @@ on:
     branches: [export-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts72.cpp'
-      - 'tests/mcp_palette_borrow_stage.py'
+      - 'CppProject/Compress.cpp'
+      - 'tests/mcp_mesh_shuffle_stage.py'
 
 permissions:
   contents: read
@@ -94,17 +93,17 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused palette borrow
+      - name: native focused mesh shuffle
         timeout-minutes: 30
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          $proof = "$env:RUNNER_TEMP\palette.log"
+          $proof = "$env:RUNNER_TEMP\shuffle.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --palette-fixture "$env:RUNNER_TEMP\palette-fixture" | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native palette stage failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --shuffle-fixture "$env:RUNNER_TEMP\shuffle-fixture" | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native mesh shuffle stage failed" }
           $log = Get-Content -Raw $proof
-          if (!$log.Contains('native palette exact submitted bytes pixels workload and saved scene passed')) { throw "missing native palette evidence" }
+          if (!$log.Contains('native mesh cache exact compressed raw geometry pixels stream and fallback passed')) { throw "missing native mesh shuffle evidence" }

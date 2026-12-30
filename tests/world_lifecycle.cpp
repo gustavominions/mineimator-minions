@@ -5,6 +5,8 @@
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Surface.hpp"
+#include <QBuffer>
+#include <QThread>
 #include <cmath>
 #include "Compress.hpp"
 #include <QCryptographicHash>
@@ -1659,6 +1661,193 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeSubtreeVisibilityLock(ScopeAny appScope)
+	{
+		auto check = [&](bool locking) {
+			project_reset(appScope);
+			QTemporaryDir directory;
+			if (!directory.isValid())
+				throw QString("native subtree selection fixture directory failed");
+			const QString file = directory.filePath("subtree.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_name = StringType("subtree");
+			global::_app->project_file = StringType(file);
+			const QVector<IntType> ids{new_tl(e_tl_type_FOLDER), new_tl(e_tl_type_FOLDER),
+				new_tl(e_tl_type_CAMERA), new_tl(e_tl_type_CAMERA)};
+			for (IntType id : ids)
+				if (!ObjTypeOpt(obj_timeline, id))
+					throw QString("native subtree selection fixture timeline creation failed");
+			tl_set_parent(ScopeAny(ids[1]), ids[0]);
+			tl_set_parent(ScopeAny(ids[2]), ids[1]);
+			QVector<VarType> saves;
+			for (IntType id : ids)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, id);
+				tl->hide = false;
+				tl->lock = false;
+				saves.append(tl->save_id);
+			}
+			tl_update_list(appScope);
+			tl_update_length();
+			tl_update_matrix(appScope);
+			auto state = [&]() {
+				QVector<bool> result;
+				for (int i = 0; i < saves.size(); ++i)
+				{
+					auto* tl = ObjTypeOpt(obj_timeline, save_id_find(saves[i]));
+					if (!tl || (i == 1 && tl->parent != save_id_find(saves[0])) ||
+						(i == 2 && tl->parent != save_id_find(saves[1])) ||
+						(locking ? bool(tl->hide) : bool(tl->lock)))
+						throw QString("native subtree selection fixture identity, parent or independent state changed");
+					result.append(locking ? bool(tl->lock) : bool(tl->hide));
+				}
+				return result;
+			};
+			const QVector<bool> clear{false, false, false, false};
+			const QVector<bool> changed{true, true, true, false};
+			auto select = [&](bool group) {
+				tl_deselect_all();
+				if (group)
+				{
+					tl_select(ScopeAny(ids[0]));
+					tl_select(ScopeAny(ids[1]));
+				}
+				else
+					tl_select(ScopeAny(ids[3]));
+				app_update_tl_edit(appScope);
+			};
+			select(true);
+			if (!ObjTypeOpt(obj_timeline, ids[0])->selected ||
+				!ObjTypeOpt(obj_timeline, ids[1])->selected ||
+				!ObjTypeOpt(obj_timeline, ids[1])->parent_is_selected ||
+				state() != clear)
+				throw QString("native subtree selection fixture overlapping selection missing");
+			if (locking)
+				action_tl_lock_select(appScope, true);
+			else
+				action_tl_hide_select(appScope, true);
+			if (state() != changed)
+				throw QString("native subtree selection fixture initial operation failed");
+			select(false);
+			action_toolbar_undo(appScope);
+			const auto restored = state();
+			if (restored != clear)
+				throw QString("native subtree selection fixture unexpected undo state");
+			if (!ObjTypeOpt(obj_timeline, ids[3])->selected)
+				throw QString("native subtree selection fixture unrelated selection lost");
+			action_toolbar_redo(appScope);
+			if (state() != changed || !ObjTypeOpt(obj_timeline, ids[3])->selected)
+				throw QString("native subtree selection fixture redo changed wrong target");
+			if (!project_save(appScope) || !project_load(appScope, StringType(file), true) || state() != changed)
+				throw QString("native subtree selection fixture persistence failed");
+			project_reset(appScope);
+		};
+		check(false);
+		check(true);
+		std::fprintf(stderr, "native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativePlanarMirrorHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native mirror fixture directory failed");
+		const QString file = directory.filePath("mirror.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("mirror");
+		global::_app->project_file = StringType(file);
+		auto create = [&]() {
+			const auto before = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			if (!bench)
+				throw QString("native mirror fixture bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			bench->shape_type = e_shape_type_SURFACE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(appScope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+				{
+					auto* tl = ObjTypeOpt(obj_timeline, id);
+					if (tl && tl->type == e_tl_type_SURFACE)
+						return id;
+				}
+			throw QString("native mirror fixture surface missing");
+		};
+		const QVector<IntType> ids{create(), create(), create()};
+		QVector<VarType> saves;
+		for (IntType id : ids)
+			saves.append(ObjTypeOpt(obj_timeline, id)->save_id);
+		auto select = [&](const QVector<int>& selected) {
+			tl_deselect_all();
+			for (int i : selected)
+				tl_select(ScopeAny(ids[i]));
+			app_update_tl_edit(appScope);
+		};
+		select({0, 1});
+		action_tl_planar_mirror(appScope, true);
+		if (!project_save(appScope) || global::_app->project_changed)
+			throw QString("native mirror fixture clean save failed");
+		const RealType history = global::_app->history_amount;
+		using State = QVector<VarType>;
+		auto state = [&]() {
+			State out;
+			for (int i = 0; i < saves.size(); ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(saves[i]));
+				if (!tl || tl->type != e_tl_type_SURFACE || bool(tl->planar_mirror) != (i < 2))
+					throw QString("native mirror fixture timeline or enabled state changed");
+				out << tl->planar_mirror_mix << tl->planar_mirror_roughness << tl->planar_mirror_tint;
+			}
+			return out;
+		};
+		const State initial = state();
+		action_tl_planar_mirror_mix(appScope, 25, false);
+		action_tl_planar_mirror_mix(appScope, 40, false);
+		const State mix = state();
+		action_tl_planar_mirror_roughness(appScope, 35, false);
+		const State rough = state();
+		const IntType tint = make_color_rgb(31, 95, 183);
+		action_tl_planar_mirror_tint(appScope, tint);
+		const State changed = state();
+		if (mix[0] != 0.4 || mix[3] != 0.4 || rough[1] != 0.35 || rough[4] != 0.35 ||
+			changed[2] != tint || changed[5] != tint ||
+			changed[6] != initial[6] || changed[7] != initial[7] || changed[8] != initial[8])
+			throw QString("native mirror fixture authored controls failed");
+		std::fprintf(stderr, "native mirror mix roughness tint authored on two surfaces with unrelated control verified\n");
+		std::fflush(stderr);
+		if (!global::_app->project_changed || global::_app->history_amount != history + 3)
+			throw QString("native planar mirror controls changed saved project without dirty state or history");
+		select({2});
+		for (const State& expected : {rough, mix, initial})
+		{
+			action_toolbar_undo(appScope);
+			if (state() != expected || !ObjTypeOpt(obj_timeline, ids[2])->selected)
+				throw QString("native mirror fixture independent control undo failed");
+		}
+		for (const State& expected : {mix, rough, changed})
+		{
+			action_toolbar_redo(appScope);
+			if (state() != expected || !ObjTypeOpt(obj_timeline, ids[2])->selected)
+				throw QString("native mirror fixture independent control redo failed");
+		}
+		if (!project_save(appScope))
+			throw QString("native mirror fixture final save failed");
+		select({0, 1});
+		const RealType cleanHistory = global::_app->history_amount;
+		action_tl_planar_mirror_mix(appScope, 40, false);
+		if (global::_app->project_changed || global::_app->history_amount != cleanHistory || state() != changed)
+			throw QString("native mirror fixture no-op changed clean project");
+		if (!project_load(appScope, StringType(file), true) || state() != changed)
+			throw QString("native mirror fixture persisted controls differ");
+		std::fprintf(stderr, "native planar mirror mix roughness tint record grouped history and exact persisted controls\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1712,6 +1901,10 @@ namespace CppProject
 			CheckNativeBlockRescale(scope);
 			project_reset(scope);
 			CheckNativeHistoryDirtySave(scope);
+			project_reset(scope);
+			CheckNativeSubtreeVisibilityLock(scope);
+			project_reset(scope);
+			CheckNativePlanarMirrorHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -3259,12 +3452,11 @@ namespace CppProject
 		return true;
 	}
 
-	extern bool NativePaletteLegacy,NativePaletteMeasure,NativePaletteInCall,NativePalettePayloadInvalid;
-	extern qint64 NativePaletteCalls,NativePaletteCloudCalls,NativePaletteNs,NativePalettePayloadCalls,NativePaletteElements,NativePaletteHashNs;
-	extern QCryptographicHash NativePaletteHash;
-	static bool RunNativePaletteBorrowStage()
+	extern bool NativeShuffleMeasure,NativeShuffleLegacy;
+	extern qint64 NativeShuffleReadNs,NativeShuffleWriteNs,NativeShuffleReadBytes,NativeShuffleWriteBytes,NativeShuffleReadEligible,NativeShuffleWriteEligible;
+	static bool RunNativeMeshShuffleStage()
 	{
-		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PALETTE_STAGE");
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_MESH_SHUFFLE_STAGE");
 		if(root.isEmpty()) return false;
 		static int phase=0;
 		static QElapsedTimer deadline;
@@ -3273,112 +3465,187 @@ namespace CppProject
 		auto check=[](bool ok,const QString& why){if(!ok) throw why;};
 		try
 		{
-			check(deadline.elapsed()<120000,"native palette fixture load timeout");
+			check(deadline.elapsed()<180000,"native mesh shuffle fixture load timeout");
 			if(!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="") return true;
 			const auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
 			if(!mc || !mc->ready) return true;
 			ScopeAny scope(global::_app->id);
-			const QString project=QDir(root).filePath("project/palette-native.miproject");
+			const QString project=QDir(root).filePath("project/shuffle-native.miproject");
 			if(phase==0)
 			{
 				if(global::_app->popup_current!=null_) {popup_close(scope);return true;}
-				check(project_load(scope,StringType(project),true),"native palette scene open failed");
+				check(project_load(scope,StringType(project),true),"native mesh shuffle scene open failed");
 				phase=1;return true;
 			}
 			if(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()!=QFileInfo(project).canonicalFilePath()) return true;
-			QVector<obj_timeline*> blocks;
-			obj_timeline* camera=nullptr;
-			int structures=0;
-			bool structureReady=false;
+			obj_resource* res=nullptr;obj_timeline* camera=nullptr;
 			for(IntType id:Object::GetAll(ID_obj_resource))
-				if(auto* r=ObjTypeOpt(obj_resource,id);r && r->filename.ToStr().QStr().endsWith("palette.schem"))
-					structureReady=r->ready;
-			if(!structureReady) return true;
+				if(auto* r=ObjTypeOpt(obj_resource,id);r && r->filename.ToStr().QStr().endsWith("shuffle.schem")) res=r;
 			for(IntType id:Object::GetAll(ID_obj_timeline))
-				if(auto* t=ObjTypeOpt(obj_timeline,id))
-				{
-					if(t->name==StringType("palette camera")) camera=t;
-					if(t->name.ToStr().QStr().startsWith("palette block ")) blocks.append(t);
-					if(type_is_structure(t->type)) ++structures;
-				}
-			check(camera && blocks.size()==512 && structures>0,"native palette scene incomplete");
-			auto fileBytes=[&](){QFile f(project);check(f.open(QIODevice::ReadOnly),"cannot read palette source");return f.readAll();};
-			const QByteArray source=fileBytes();
-			global::_app->timeline_camera=camera->id;
-			global::_app->timeline_playing=false;
-			const IntType renderers[]={e_renderer_STANDARD,e_renderer_REALISTIC};
-			QMap<QString,QByteArray> expectedPixels,expectedPayloads;
-			QMap<QString,QVector<qint64>> expectedWork;
-			auto frame=[&](int renderer,int marker,bool measured,bool smallScene)
+				if(auto* t=ObjTypeOpt(obj_timeline,id); t && t->name==StringType("shuffle camera")) camera=t;
+			if(!res || !res->ready) return true;
+			check(camera && res->block_meshes.Size()>0,"native mesh shuffle scene incomplete");
+			auto fileBytes=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"cannot read "+path);return f.readAll();};
+			const QByteArray source=fileBytes(project);
+			const QString schematic=QDir(QFileInfo(project).absolutePath()).filePath(res->filename.ToStr().QStr());
+			const QByteArray schematicSource=fileBytes(schematic);
+			NativeShuffleMeasure=false;
+			const IntType cases[][2]={{1,1},{200,4},{8192,32},{10001,32},{8193,64},{5000,65},{262145,1}};
+			for(const auto& c:cases)
 			{
-				const QString label=QString("%1-%2-%3").arg(renderer).arg(marker).arg(int(smallScene));
-				NativePaletteMeasure=false;NativePaletteInCall=false;
-				global::_app->timeline_marker=IntType(marker);
-				global::renderer_current=renderers[renderer];
+				const IntType count=c[0],stride=c[1],size=count*stride;
+				QByteArray raw(int(size),'\0'),expected(int(size),'\0');
+				for(IntType i=0;i<size;++i) raw[int(i)]=char((i*37+(i>>7))&255);
+				for(IntType b=0;b<stride;++b)
+					for(IntType i=0;i<count;++i) expected[int(b*count+i)]=raw[int(i*stride+b)];
+				for(bool legacy:{true,false})
+				{
+					NativeShuffleLegacy=legacy;
+					QByteArray out("prefix");
+					QBuffer buffer(&out);check(buffer.open(QIODevice::ReadWrite) && buffer.seek(6),"native QBuffer open failed");
+					QDataStream writer(&buffer);WriteShuffledArray(writer,raw.constData(),count,stride);
+					check(writer.status()==QDataStream::Ok && buffer.pos()==size+6 && out==QByteArray("prefix")+expected,"native QBuffer shuffle differs");
+					check(buffer.seek(6),"native QBuffer seek failed");
+					QByteArray restored(int(size),'\0');QDataStream reader(&buffer);
+					check(ReadShuffledArray(reader,restored.data(),count,stride) && reader.status()==QDataStream::Ok && buffer.pos()==size+6 && restored==raw,"native QBuffer unshuffle differs");
+					const QString path=QDir(root).filePath("shuffle-control.bin");
+					QFile file(path);check(file.open(QIODevice::WriteOnly|QIODevice::Truncate),"native control QFile open failed");
+					QDataStream fw(&file);WriteShuffledArray(fw,raw.constData(),count,stride);
+					check(fw.status()==QDataStream::Ok && file.pos()==size,"native QFile shuffle status differs");file.close();
+					check(fileBytes(path)==expected && file.open(QIODevice::ReadOnly),"native QFile shuffle bytes differ");
+					QDataStream fr(&file);
+					check(ReadShuffledArray(fr,restored.data(),count,stride) && file.pos()==size && restored==raw,"native QFile unshuffle differs");
+					file.close();QFile::remove(path);
+					QByteArray truncated=expected.left(expected.size()-1);QDataStream tr(&truncated,QIODevice::ReadOnly);
+					restored.fill(char(0x76));const QByteArray untouched=restored;
+					check(!ReadShuffledArray(tr,restored.data(),count,stride) && tr.status()==QDataStream::ReadPastEnd && restored==untouched,"native truncated QBuffer changed output or status");
+				}
+			}
+			const IntType oc=8192,os=32,ob=oc*os;
+			QByteArray original(int(ob+1),'\0');
+			for(IntType i=0;i<ob+1;++i) original[int(i)]=char((i*13+(i>>8))&255);
+			QByteArray overlapExpected;
+			for(bool legacy:{true,false})
+			{
+				NativeShuffleLegacy=legacy;
+				QByteArray overlap=original;
+				char* target=overlap.data()+1;
+				QBuffer buffer(&overlap);check(buffer.open(QIODevice::ReadOnly),"native overlap source open failed");
+				QDataStream reader(&buffer);
+				check(ReadShuffledArray(reader,target,oc,os) && buffer.pos()==ob,"native overlapping read failed");
+				if(legacy) overlapExpected=overlap;
+				else check(overlap==overlapExpected,"native overlapping read order differs");
+			}
+			auto geometry=[&]()
+			{
+				QCryptographicHash hash(QCryptographicHash::Sha256);
+				qint64 vertices=0,indices=0,active=0;
+				for(IntType i=0;i<res->block_meshes.Size();++i)
+				{
+					const auto* m=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(i).ToInt());
+					if(!m || !m->block_vbuffer_render_order.Size()) continue;
+					for(IntType j=0;j<e_block_depth_amount*e_block_vbuffer_amount;++j)
+					{
+						if(!m->block_vbuffer_active.BoolValue(j)) continue;
+						const auto* v=FindVertexBuffer(m->block_vbuffer.IntValue(j));
+						check(v && v->valid && v->numVertices>0 && v->numIndices>0 &&
+							v->vertexData.Size()==v->numVertices && v->indexData.Size()==v->numIndices,"native mesh arrays missing");
+						const qint64 shape[]={i,j,v->numVertices,v->numIndices};
+						hash.addData(reinterpret_cast<const char*>(shape),sizeof(shape));
+						hash.addData(reinterpret_cast<const char*>(v->vertexData.Data()),int(v->vertexData.SizeInBytes()));
+						hash.addData(reinterpret_cast<const char*>(v->indexData.Data()),int(v->indexData.SizeInBytes()));
+						for(IntType k=0;k<v->numIndices/3;++k)
+						{
+							const auto pos=v->GetTriangleBlockPos(k);
+							const qint32 xyz[]={pos.x,pos.y,pos.z};
+							hash.addData(reinterpret_cast<const char*>(xyz),sizeof(xyz));
+						}
+						vertices+=v->numVertices;indices+=v->numIndices;++active;
+					}
+				}
+				check(vertices>100000 && indices>100000 && active>1,"native large mesh fixture not exercised");
+				return hash.result();
+			};
+			auto render=[&]()
+			{
+				global::_app->timeline_camera=camera->id;global::_app->timeline_marker=IntType(0);global::_app->timeline_playing=false;
+				global::renderer_current=e_renderer_STANDARD;global::render_effects=false;global::render_background=true;global::render_samples=-IntType(1);
 				app_update_animate(scope,false,null_,true);render_world_changed();
-				global::_app->env_sky_clouds_show=true;
-				global::render_effects=false;global::render_background=true;global::render_samples=-IntType(1);
-				NativePaletteCalls=NativePaletteCloudCalls=NativePaletteNs=NativePalettePayloadCalls=NativePaletteElements=NativePaletteHashNs=0;
-				NativePalettePayloadInvalid=false;NativePaletteHash.reset();
-				NativePaletteMeasure=measured;QElapsedTimer timer;timer.start();
 				render_start(scope,null_,camera->id,StringType("image"),IntType(960),IntType(540));render_high(scope);
-				const IntType rendered=render_done().ToInt();
-				auto* surf=FindSurface(rendered);check(surf,"native palette render output missing");
-				const QImage rgba=surf->ToImage().convertToFormat(QImage::Format_RGBA8888);
-				const double wallMs=timer.nsecsElapsed()/1e6;
-				NativePaletteMeasure=false;
-				check(rgba.size()==QSize(960,540),"native palette render size wrong");
-				QCryptographicHash imageHash(QCryptographicHash::Sha256);QSet<QRgb> colors;
+				const IntType id=render_done().ToInt();auto* surface=FindSurface(id);
+				check(surface,"native mesh render missing");
+				const QImage rgba=surface->ToImage().convertToFormat(QImage::Format_RGBA8888);
+				check(rgba.size()==QSize(960,540),"native mesh render dimensions wrong");
+				QCryptographicHash hash(QCryptographicHash::Sha256);QSet<QRgb> colors;
 				for(int y=0;y<rgba.height();++y)
 				{
-					imageHash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+					hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
 					if(y%11==0) for(int x=0;x<rgba.width();x+=11) colors.insert(rgba.pixel(x,y));
 				}
-				check(colors.size()>5,"native palette frame blank");
-				if(measured)
-				{
-					check(!NativePalettePayloadInvalid && NativePaletteCloudCalls>0 && NativePalettePayloadCalls>(smallScene?0:100) &&
-						NativePaletteElements>NativePalettePayloadCalls*32,"native palette workload or actual float submission not exercised");
-					const QVector<qint64> work={NativePaletteCalls,NativePaletteCloudCalls,NativePalettePayloadCalls,NativePaletteElements};
-					const QByteArray payload=NativePaletteHash.result(),pixels=imageHash.result();
-					if(expectedPixels.contains(label))
-						check(expectedPixels[label]==pixels && expectedPayloads[label]==payload && expectedWork[label]==work,"native palette pixel/payload/work mismatch "+label);
-					else {expectedPixels[label]=pixels;expectedPayloads[label]=payload;expectedWork[label]=work;}
-					std::fprintf(stderr,"native palette %s renderer=%s frame=%d small=%d phase_ms=%.3f hash_ms=%.3f wall_ms=%.3f calls=%lld cloud=%lld payload_calls=%lld elements=%lld\n",
-						NativePaletteLegacy?"legacy":"direct",renderer?"realistic":"standard",marker,int(smallScene),
-						(NativePaletteNs-NativePaletteHashNs)/1e6,NativePaletteHashNs/1e6,wallMs,
-						(long long)NativePaletteCalls,(long long)NativePaletteCloudCalls,(long long)NativePalettePayloadCalls,(long long)NativePaletteElements);
-					std::fflush(stderr);
-				}
-				surface_free(rendered);render_surface_pool_update(scope);
+				check(colors.size()>8,"native mesh render flat");
+				surface_free(id);render_surface_pool_update(scope);
+				return hash.result();
 			};
-			NativePaletteLegacy=true;
-			for(int renderer=0;renderer<2;++renderer) frame(renderer,0,false,false);
+			auto waitWrite=[&](const QString& filename){
+				const QString name="compress:"+QFileInfo(filename).absoluteFilePath();
+				for(QThread* thread:App->threads)
+					if(thread->objectName()==name) check(thread->wait(120000),"native cache compression did not finish");
+				check(QFileInfo(filename).size()>0,"native cache file not produced");
+			};
+			const QByteArray initialGeometry=geometry(),initialRender=render();
+			QByteArray expectedRaw,expectedCompressed;
+			qint64 expectedRead=0,expectedWrite=0,expectedReadEligible=0,expectedWriteEligible=0;
 			const bool order[]={true,false,false,true,false,true,true,false};
-			for(bool legacy:order)
+			for(int round=0;round<8;++round)
 			{
-				NativePaletteLegacy=legacy;
-				for(int renderer=0;renderer<2;++renderer)
-					for(int marker:{0,10}) frame(renderer,marker,true,false);
+				NativeShuffleLegacy=order[round];NativeShuffleMeasure=false;
+				const QString cache=QDir(root).filePath(QString("native-%1.meshcache").arg(round));
+				check(!QFileInfo::exists(cache),"native cache already exists");
+				NativeShuffleWriteNs=NativeShuffleWriteBytes=NativeShuffleWriteEligible=0;
+				NativeShuffleMeasure=true;QElapsedTimer timer;timer.start();
+				res_save_block_cache(Scope<obj_resource>(res),StringType(cache));
+				const double serializeMs=timer.nsecsElapsed()/1e6;
+				waitWrite(cache);const double saveMs=timer.nsecsElapsed()/1e6;
+				NativeShuffleMeasure=false;
+				QByteArray raw;check(Zstd::Decompress(cache,raw),"native cache decompression failed");
+				const QByteArray compressed=fileBytes(cache);
+				const auto rawHash=QCryptographicHash::hash(raw,QCryptographicHash::Sha256);
+				const auto compressedHash=QCryptographicHash::hash(compressed,QCryptographicHash::Sha256);
+				check(raw.size()>4*1024*1024 && NativeShuffleWriteEligible>1024*1024,"native large cache write path not exercised");
+				NativeShuffleReadNs=NativeShuffleReadBytes=NativeShuffleReadEligible=0;
+				NativeShuffleMeasure=true;timer.restart();
+				check(res_load_block_cache(Scope<obj_resource>(res),StringType(cache),true),"native cache load failed");
+				const double loadMs=timer.nsecsElapsed()/1e6;
+				NativeShuffleMeasure=false;
+				check(NativeShuffleReadEligible>1024*1024 && NativeShuffleReadBytes==NativeShuffleWriteBytes &&
+					NativeShuffleReadEligible==NativeShuffleWriteEligible,"native cache read/write workload differs");
+				check(geometry()==initialGeometry && render()==initialRender,"native loaded mesh geometry or pixel digest differs");
+				if(round==0)
+				{
+					expectedRaw=rawHash;expectedCompressed=compressedHash;
+					expectedRead=NativeShuffleReadBytes;expectedWrite=NativeShuffleWriteBytes;
+					expectedReadEligible=NativeShuffleReadEligible;expectedWriteEligible=NativeShuffleWriteEligible;
+				}
+				else check(rawHash==expectedRaw && compressedHash==expectedCompressed && NativeShuffleReadBytes==expectedRead &&
+					NativeShuffleWriteBytes==expectedWrite && NativeShuffleReadEligible==expectedReadEligible && NativeShuffleWriteEligible==expectedWriteEligible,
+					"native cache raw/compressed exact bytes or workload differs");
+				std::fprintf(stderr,"native mesh shuffle %s write_ms=%.3f read_ms=%.3f serialize_ms=%.3f save_ms=%.3f load_ms=%.3f raw_bytes=%lld compressed_bytes=%lld shuffled=%lld eligible=%lld\n",
+					order[round]?"legacy":"direct",NativeShuffleWriteNs/1e6,NativeShuffleReadNs/1e6,serializeMs,saveMs,loadMs,
+					(long long)raw.size(),(long long)compressed.size(),(long long)NativeShuffleWriteBytes,(long long)NativeShuffleWriteEligible);
+				std::fflush(stderr);QFile::remove(cache);
 			}
-			for(int i=8;i<blocks.size();++i) blocks[i]->hide=true;
-			for(bool legacy:{true,false,false,true})
-			{
-				NativePaletteLegacy=legacy;
-				for(int renderer=0;renderer<2;++renderer) frame(renderer,0,true,true);
-			}
-			NativePaletteLegacy=false;NativePaletteMeasure=false;
-			check(fileBytes()==source,"native palette altered saved project");
-			std::fprintf(stderr,"native palette exact submitted bytes pixels workload and saved scene passed\n");
+			NativeShuffleLegacy=false;NativeShuffleMeasure=false;
+			check(fileBytes(project)==source && fileBytes(schematic)==schematicSource,"native shuffle source files changed");
+			std::fprintf(stderr,"native mesh cache exact compressed raw geometry pixels stream and fallback passed\n");
 			std::fflush(stderr);phase=-1;qApp->exit(0);
 		}
-		catch(const QString& why){std::fprintf(stderr,"native palette failure: %s\n",qPrintable(why));std::fflush(stderr);phase=-1;qApp->exit(1);}
+		catch(const QString& why){std::fprintf(stderr,"native mesh shuffle failure: %s\n",qPrintable(why));std::fflush(stderr);phase=-1;qApp->exit(1);}
 		return true;
 	}
 
 	void RunWorldLifecycleTest()
 	{
-		if(RunNativePaletteBorrowStage()) return;
+		if(RunNativeMeshShuffleStage()) return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

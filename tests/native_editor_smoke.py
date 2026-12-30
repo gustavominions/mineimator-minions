@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--palette-fixture",type=Path)
+    parser.add_argument("--shuffle-fixture",type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -115,13 +115,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.palette_fixture:
-                    checks.append(("mcp_palette_borrow_stage.py",("--fixture-directory",str(opts.palette_fixture))))
+                if opts.shuffle_fixture:
+                    checks.append(("mcp_mesh_shuffle_stage.py",("--fixture-directory",str(opts.shuffle_fixture))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=900 if filename=="mcp_palette_borrow_stage.py" else 240,
+                        env=env, check=True, timeout=900 if filename=="mcp_mesh_shuffle_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:
@@ -139,17 +139,17 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        if opts.palette_fixture:
-            env["MINEIMATOR_NATIVE_PALETTE_STAGE"]=str(opts.palette_fixture.resolve())
+        if opts.shuffle_fixture:
+            env["MINEIMATOR_NATIVE_MESH_SHUFFLE_STAGE"]=str(opts.shuffle_fixture.resolve())
             env.pop("MINEIMATOR_WORLD_ATLAS_TEST",None)
-            proof=root/"native-palette.log"
+            proof=root/"native-shuffle.log"
             with proof.open("wb") as output:
                 completed=subprocess.run([str(app),"--gfx",opts.gfx,"--no-mcp"],cwd=app.parent,env=env,
                                          stdout=output,stderr=subprocess.STDOUT,timeout=480)
             report=proof.read_text(encoding="utf-8",errors="replace")
             print(report[-50000:],flush=True)
             assert completed.returncode==0,completed.returncode
-            assert "native palette exact submitted bytes pixels workload and saved scene passed" in report
+            assert "native mesh cache exact compressed raw geometry pixels stream and fallback passed" in report
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

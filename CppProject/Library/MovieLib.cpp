@@ -1,6 +1,7 @@
 #include "Generated/Scripts.hpp"
 
 #include "Asset/Sound.hpp"
+#include "Library/AudioClipTiming.hpp"
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
 #include <limits>
@@ -32,8 +33,8 @@ namespace CppProject
 	struct MovieSound
 	{
 		Sound* sound;
-		IntType frame, start, end;
-		RealType volume, pitch;
+		AudioClipTiming timing;
+		RealType volume;
 		IntType timelineId = 0;
 		BoolType plane = false;
 		RealType firstFrame = 0;
@@ -345,13 +346,13 @@ namespace CppProject
 		if (!movie || !movie->audioCodecContext)
 			return 0.0;
 
+		AudioClipTiming timing;
+		if (!MakeAudioClipTiming(time, start, end, pitch, STREAM_AUDIO_SAMPLE_RATE, timing))
+			return -1;
 		movie->movieSounds.append(MovieSound{
 			FindSound(id),
-			av_rescale_q(time * 1000, { 1, 1000 }, movie->audioTimeBase),
-			av_rescale_q(start * 1000, { 1, 1000 }, movie->audioTimeBase),
-			av_rescale_q(end * 1000, { 1, 1000 }, movie->audioTimeBase),
+			timing,
 			volume,
-			pitch,
 			global::_app->exportmovie_current_timeline
 		});
 
@@ -363,7 +364,7 @@ namespace CppProject
 		if (!movie || !movie->audioCodecContext)
 			return;
 		if (Sound* sound = FindSound(soundId))
-			movie->movieSounds.append(MovieSound{ sound, 0, 0, 0, 1, 1, timelineId, true, firstFrame, duration });
+			movie->movieSounds.append(MovieSound{ sound, {}, 1, timelineId, true, firstFrame, duration });
 	}
 
 	static void Encode(MovieSession& session, AVCodecContext* context, AVFrame* frame, AVStream* stream)
@@ -437,8 +438,7 @@ namespace CppProject
 				{
 					const int16_t* data;
 					IntType samples;
-					uint64_t offset = 0;
-					RealType pitch;
+					AudioClipWindow clip;
 					BoolType plane, spatial, loop = false;
 					RealType firstSecond = 0, start = 0, duration = 0;
 					float gain[2];
@@ -458,7 +458,6 @@ namespace CppProject
 					FrameSound entry;
 					entry.data = (const int16_t*)sound.sound->pcm.constData();
 					entry.samples = sound.sound->samples;
-					entry.pitch = sound.pitch;
 					entry.plane = sound.plane;
 					RealType volume = sound.volume;
 					obj_timeline* timeline;
@@ -483,16 +482,10 @@ namespace CppProject
 					}
 					else
 					{
-						if (!(sound.pitch > 0) || !std::isfinite(sound.pitch))
+						entry.clip = GetAudioClipWindow(sound.timing, entry.samples, frameStart, frameSize);
+						if (entry.clip.first >= entry.clip.last)
 							continue;
 
-						RealType period = entry.samples / sound.pitch;
-						if (!(period >= 1 && period < 0x1p64) ||
-							session.audioFrameNum < sound.frame ||
-							session.audioFrameNum >= sound.frame + entry.samples / frameSize / sound.pitch - sound.start + sound.end)
-							continue;
-
-						entry.offset = ((session.audioFrameNum - sound.frame + sound.start) * frameSize) % uint64_t(period);
 						timeline = ObjTypeOpt(obj_timeline, sound.timelineId);
 					}
 
@@ -531,7 +524,7 @@ namespace CppProject
 							sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
 						}
 						else
-							sample = (sound.offset + s) * sound.pitch;
+							sample = sound.clip.SourceSample(s);
 
 						if (!(sample > -1 && sample < sound.samples))
 							continue;

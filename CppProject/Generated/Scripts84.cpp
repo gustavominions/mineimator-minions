@@ -11,6 +11,12 @@
 #include "Animation/ChannelCurveEditor.hpp"
 #include <algorithm>
 #include <cmath>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include <QElapsedTimer>
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
@@ -1322,6 +1328,24 @@ namespace CppProject
 			if (singleArea)
 			{
 				tab_control_switch(self);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				static QElapsedTimer diskQaTimer;
+				if (qEnvironmentVariableIntValue("MINEIMATOR_AREA_DISK_UI_QA") == 1 && App && AppWin &&
+					global::_app->project_name.ToStr().QStr() == QStringLiteral("area disk ui fixture") &&
+					(!diskQaTimer.isValid() || diskQaTimer.elapsed() >= 200))
+				{
+					diskQaTimer.start();
+					const RealType x = sVar(dx).ToReal() + sVar(dw).ToReal() - 12.0;
+					const RealType y = sVar(dy).ToReal() + sReal(ui_small_height) / 2.0;
+					const RealType left = sVar(content_x).ToReal(), right = left + sVar(content_width).ToReal();
+					const RealType top = sVar(content_y).ToReal(), bottom = top + sVar(content_height).ToReal();
+					const bool visible = x - 11.0 >= left && x + 11.0 < right && y - 8.0 >= top && y + 8.0 < bottom;
+					std::fprintf(stderr, "AREA_DISK_UI_CONTROL wid=%llu x=%.0f y=%.0f visible=%d disk=%d\n",
+						static_cast<unsigned long long>(AppWin->winId()), x * App->scale, y * App->scale,
+						visible ? 1 : 0, disk ? 1 : 0);
+					std::fflush(stderr);
+				}
+#endif
 				draw_switch(self, StringType("frame_editor/light/area_disk"), sVar(dx), sVar(dy), disk,
 					ID_action_tl_area_disk, StringType("frame_editor/light/area_disk_tip"), idVar(global::tl_edit, lock) > 0);
 				tab_next(self);

@@ -2792,6 +2792,29 @@ namespace CppProject
 			}
 		}
 		app_update_tl_edit(ScopeAny(global::_app->id));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (targets.size() == 1 && targets[0]->type == e_tl_type_AREA_LIGHT &&
+			qEnvironmentVariableIntValue("MINEIMATOR_AREA_DISK_UI_QA") == 1 &&
+			global::_app->project_name.ToStr().QStr() == QStringLiteral("area disk ui fixture"))
+		{
+			auto* frame = ObjTypeOpt(obj_tab, global::_app->frame_editor);
+			if (frame)
+			{
+				tab_show(ScopeAny(global::_app->id), frame->id, true);
+				if (auto* scroll = ObjTypeOpt(obj_scrollbar, frame->scroll))
+				{
+					scroll->value = IntType(0);
+					scroll->value_goal = IntType(0);
+				}
+				for (IntType i = 0; i < frame->category_amount; ++i)
+				{
+					const VarType category = frame->category.Value(i);
+					if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
+						entry->show = category == frame->light;
+				}
+			}
+		}
+#endif
 		QJsonObject out;
 		out["selected_count"] = selectedCount;
 		return MakeJsonResult(out);

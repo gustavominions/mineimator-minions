@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
@@ -49,7 +52,17 @@ namespace CppProject
 			return;
 		}
 		if (global::tl_edit_amount == IntType(1))
-			area_disk_apply(ObjTypeOpt(obj_timeline, global::tl_edit.ToInt()), BoolType(enable));
+		{
+			const bool changed = area_disk_apply(ObjTypeOpt(obj_timeline, global::tl_edit.ToInt()), BoolType(enable));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (qEnvironmentVariableIntValue("MINEIMATOR_AREA_DISK_UI_QA") == 1 &&
+				global::_app->project_name.ToStr().QStr() == QStringLiteral("area disk ui fixture"))
+			{
+				std::fprintf(stderr, "AREA_DISK_UI_ACTION disk=%d changed=%d\n", BoolType(enable) ? 1 : 0, changed ? 1 : 0);
+				std::fflush(stderr);
+			}
+#endif
+		}
 	}
 
 	void action_tl_planar_mirror(ScopeAny self, VarType enable)

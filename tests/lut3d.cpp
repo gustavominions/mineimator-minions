@@ -49,6 +49,11 @@ LUT_3D_SIZE 2
 	assert(std::abs(s3[1] - 0.25) < 1e-9);
 	assert(std::abs(s3[2] - 0.8) < 1e-9);
 
+	Lut3D quoted;
+	assert(Lut3D::ParseCube("\xef\xbb\xbf" "TITLE \"Swap #1\" # title comment\nLUT_1D_SIZE 2 # count\n1 1 1\n0 0 0\n", quoted, err));
+	assert(quoted.title == "Swap #1");
+	assert(quoted.Sample(0.25, 0.5, 0.75) == s1);
+
 	// Invalid LUT rejection
 	Lut3D bad;
 	assert(!Lut3D::ParseCube("LUT_3D_SIZE 2\n0 0 0\n", bad, err) && !err.empty());

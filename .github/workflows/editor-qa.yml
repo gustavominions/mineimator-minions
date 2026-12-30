@@ -536,13 +536,12 @@ jobs:
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/image-import-replay-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/image-import-replay.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/image-import-replay.log" 2>&1
             cat "$smoke/image-import-replay.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/image-import-replay.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/image-import-replay.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/image-import-replay.log"
@@ -554,8 +553,7 @@ jobs:
             grep -F 'native image import and undo retained one original project texture verified' "$smoke/image-import-replay.log"
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/image-import-replay.log"
             grep -F 'native Save As media original saved and externally moved texture verified' "$smoke/image-import-replay.log"
-            grep -F 'native keyframe paste failed: native Save As media accepted a missing source texture' "$smoke/image-import-replay.log"
-            echo "native Save As media baseline failure reproduced"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/image-import-replay.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

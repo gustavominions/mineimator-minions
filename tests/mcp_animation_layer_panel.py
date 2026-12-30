@@ -346,11 +346,33 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     assert tracks(target) == [layer]
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
     control(dialog, "remove")
+    offset = opts.trace.stat().st_size
+    set_text(dialog, "clipName", "1234")
+    click_control(dialog, "renameClip")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION rename_animation_layer_clip ok=1)", offset)
+    trace(r"ANIM_LAYER_CLIP_LABEL id=" + re.escape(clip) + r" text=(1234)", offset)
+    trace(r"ANIM_LAYER_INSTANCE_LABEL id=" + re.escape(layer["id"]) + r" text=(1\. 1234)", offset)
+    assert tracks(target) == [layer]
+    assert next(item for item in call("list_animation_layers")["clips"] if item["id"] == clip)["name"] == "1234"
+    assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
+    offset = opts.trace.stat().st_size
+    call("history_action", action="undo")
+    trace(r"ANIM_LAYER_CLIP_LABEL id=" + re.escape(clip) + r" text=(walk)", offset)
+    trace(r"ANIM_LAYER_INSTANCE_LABEL id=" + re.escape(layer["id"]) + r" text=(1\. walk)", offset)
+    offset = opts.trace.stat().st_size
+    call("history_action", action="redo")
+    trace(r"ANIM_LAYER_CLIP_LABEL id=" + re.escape(clip) + r" text=(1234)", offset)
+    offset = opts.trace.stat().st_size
+    call("rename_animation_layer_clip", clip_id=clip, new_name="5678")
+    trace(r"ANIM_LAYER_CLIP_LABEL id=" + re.escape(clip) + r" text=(5678)", offset)
+    trace(r"ANIM_LAYER_INSTANCE_LABEL id=" + re.escape(layer["id"]) + r" text=(1\. 5678)", offset)
+    assert tracks(target) == [layer]
     path = call("project_action", action="save")["path"]
     call("project_action", action="open", path=path)
     wait_editor_idle()
     wait_for(lambda: not visible(dialog), "panel closed on project reset")
     assert tracks(target) == [layer]
+    assert next(item for item in call("list_animation_layers")["clips"] if item["id"] == clip)["name"] == "5678"
     call("set_playback", marker=11, playing=False)
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
     call("project_action", action="new", name="layer-panel-finished", folder=tmp)

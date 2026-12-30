@@ -75,6 +75,7 @@ namespace CppProject
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);
 		QJsonObject ToolApplyAnimationClip(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);
@@ -88,6 +89,7 @@ namespace CppProject
 		QJsonObject ToolConfigureIK(const QJsonObject& args);
 		QJsonObject ToolCapturePose(const QJsonObject& args);
 		QJsonObject ToolApplyPose(const QJsonObject& args);
+		QJsonObject ToolPoseLibrary(const QJsonObject& args);
 		QJsonObject ToolConfigureParticles(const QJsonObject& args);
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);

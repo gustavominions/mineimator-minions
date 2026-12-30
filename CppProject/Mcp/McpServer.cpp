@@ -8,7 +8,9 @@
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerService.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -721,6 +723,8 @@ namespace CppProject
 
 		bool JsonToGmlVar(IntType vid, const QJsonValue& jv, VarType& value)
 		{
+			if (vid == e_value_CHANNEL_CURVES)
+				return false;
 			if (tl_value_is_string(vid) || vid == e_value_ITEM_NAME)
 			{
 				if (!jv.isString())
@@ -930,6 +934,8 @@ namespace CppProject
 			{
 				for (IntType vid = 0; vid < names->vec.size() && vid < values.Arr().Size(); vid++)
 				{
+					if (vid == e_value_CHANNEL_CURVES)
+						continue;
 					VarType v = values.Value(vid);
 					if (vid < defaults.Size() && v == defaults.Value(vid))
 						continue;
@@ -1403,6 +1409,22 @@ namespace CppProject
 			tools.append(MakeToolDef("set_keyframe_curve", "Edit the outgoing segment easing of an existing keyframe. Omitted controls are preserved; supplying a control point selects bezier.", p, {"frame"}));
 		}
 		{
+			QJsonObject frame = MakeProp("integer", "Frame of an existing animated keyframe");
+			frame["minimum"] = 0;
+			QJsonObject channel = MakeProp("string", "Local position, rotation or scale channel");
+			QJsonArray names;
+			for (const char* name : ChannelCurves::Names)
+				names.append(QString::fromLatin1(name));
+			channel["enum"] = names;
+			QJsonObject p{{"save_id", MakeProp("string", "Timeline save_id")}, {"frame", frame}, {"channel", channel},
+				{"ease_in", MakeArrayProp("number", "Independent Bezier first [x,y]; x 0 to 1, y ±1000000", 2)},
+				{"ease_out", MakeArrayProp("number", "Independent Bezier second [x,y]; x 0 to 1, y ±1000000", 2)},
+				{"clear", MakeProp("boolean", "Remove override and use shared keyframe easing")}};
+			tools.append(MakeToolDef("set_keyframe_channel_curve",
+				"Set both controls of an independent outgoing Bezier channel, or clear it. Existing unlocked animated root leaf timeline only. Save as project format 40 when overrides exist.",
+				p, {"save_id", "frame", "channel"}));
+		}
+		{
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
@@ -1512,6 +1534,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["new_name"] = MakeProp("string", "New clip name (1 to 256 characters after trimming)");
+			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1600,6 +1628,8 @@ namespace CppProject
 			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
 			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
 			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
+			p["contrast"] = MakeProp("number", "Creative project contrast factor from 0 to 4; one is neutral");
+			p["contrast_pivot"] = MakeProp("number", "Display-referred contrast center from 0 to 1; default 0.5");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -1755,6 +1785,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["action"] = MakeProp("string", "list, capture, get, clone, rename, delete or apply");
+			p["pose_id"] = MakeProp("string", "Saved pose identifier");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone or rename");
+			p["save_id"] = MakeProp("string", "Model root for capture or apply");
+			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, rename and delete are native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Particle spawner timeline save_id");
 			p["spawn_constant"] = MakeProp("boolean", "Continuously spawn particles");
 			p["spawn_amount"] = MakeProp("number", "Particles per minute when continuous, or per burst");
@@ -1904,10 +1943,12 @@ namespace CppProject
 		if (name == "apply_animation_clip") return ToolApplyAnimationClip(args);
 		if (name == "set_keyframe_positions") return ToolSetKeyframePositions(args);
 		if (name == "set_keyframe_curve") return ToolSetKeyframeCurve(args);
+		if (name == "set_keyframe_channel_curve") return ToolSetKeyframeChannelCurve(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -1916,6 +1957,7 @@ namespace CppProject
 		if (name == "configure_ik") return ToolConfigureIK(args);
 		if (name == "capture_pose") return ToolCapturePose(args);
 		if (name == "apply_pose") return ToolApplyPose(args);
+		if (name == "pose_library") return ToolPoseLibrary(args);
 		if (name == "configure_particles") return ToolConfigureParticles(args);
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
 		if (name == "configure_smoke_simulation") return ToolConfigureSmokeSimulation(args);
@@ -2203,6 +2245,8 @@ namespace CppProject
 						ko["selected"] = bool(kf->selected);
 						ko["values"] = SerializeValues(kf->value, tl->value_default);
 						ko["curve"] = SerializeKeyframeCurve(kf);
+						if (const auto* independent = CachedChannelCurves(kf->value.Value(e_value_CHANNEL_CURVES)))
+							ko["channel_curves"] = ChannelCurves::EncodeObject(*independent);
 						kfsArr.append(ko);
 					}
 				}
@@ -3071,6 +3115,64 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	QJsonObject McpServer::ToolSetKeyframeChannelCurve(const QJsonObject& args)
+	{
+		if (global::_app->timeline_playing || global::frame_inline_target != null_)
+			return MakeTextResult("Pause playback and finish the active inline edit first.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "channel" &&
+				it.key() != "ease_in" && it.key() != "ease_out" && it.key() != "clear")
+				return MakeTextResult("Unknown channel curve argument.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty() || !args["channel"].isString())
+			return MakeTextResult("Provide save_id and a supported channel.", true);
+		const int channel = ChannelCurves::Index(args["channel"].toString());
+		RealType frame;
+		if (channel < 0 || !ReadFrame(args, frame, true))
+			return MakeTextResult("Invalid channel or existing frame.", true);
+		const bool clear = args["clear"].toBool(false);
+		if (args.contains("clear") && !args["clear"].isBool())
+			return MakeTextResult("clear must be a boolean.", true);
+		ChannelCurves::Bezier controls{};
+		if (clear ? (args.contains("ease_in") || args.contains("ease_out")) :
+			!ChannelCurves::ReadBezier(args["ease_in"], args["ease_out"], controls))
+			return MakeTextResult("Provide both valid Bezier controls or clear=true.", true);
+
+		obj_timeline* tl = FindTimelineByArg(args);
+		const IntType types[]{e_value_type_TRANSFORM_POS, e_value_type_TRANSFORM_ROT, e_value_type_TRANSFORM_SCA};
+		if (!tl || !tl->animated || tl->lock || tl->hide || tl->parent != global::_app->id ||
+			!idArr(tl->id, value_type).IntValue(types[channel / 3]))
+			return MakeTextResult("Target requires an unlocked animated root timeline with the requested channel.", true);
+		if (List* children = FindList(tl->tree_list))
+			if (children->vec.size() != 0)
+				return MakeTextResult("Target timeline must have no children.", true);
+		obj_keyframe* kf = FindKeyframe(tl, frame);
+		if (!kf)
+			return MakeTextResult("Existing keyframe required.", true);
+		if (!clear && ds_list_find_index(tl->keyframe_list, kf->id) >= ds_list_size(tl->keyframe_list) - 1)
+			return MakeTextResult("An outgoing keyframe segment is required.", true);
+
+		const VarType stored = kf->value.Value(e_value_CHANNEL_CURVES);
+		ChannelCurves::Set set{};
+		if (!stored.IsString() || !ChannelCurves::Decode(stored.ToStr().QStr(), set))
+			return MakeTextResult("Invalid stored independent curves.", true);
+		if (clear)
+			set[channel].reset();
+		else
+			set[channel] = controls;
+		const StringType encoded(ChannelCurves::Encode(set));
+		const bool changed = stored != encoded;
+		if (changed)
+		{
+			const QList<QPair<IntType, VarType>> edits{qMakePair(IntType(e_value_CHANNEL_CURVES), VarType(encoded))};
+			if (!ApplyTimelineEdits(tl, frame, true, edits))
+				return MakeTextResult("Failed to edit independent keyframe curve.", true);
+		}
+		const QJsonObject data = ChannelCurves::EncodeObject(set);
+		return MakeJsonResult(QJsonObject{{"save_id", tl->save_id.ToStr().QStr()}, {"frame", frame},
+			{"channel", args["channel"]}, {"changed", changed},
+			{"curve", data.contains(args["channel"].toString()) ? data.value(args["channel"].toString()) : QJsonValue(QJsonValue::Null)}});
+	}
+
 	QJsonObject McpServer::ToolSetKeyframePositions(const QJsonObject& args)
 	{
 		if (global::frame_inline_target != null_ || global::_app->timeline_playing)
@@ -3287,6 +3389,8 @@ namespace CppProject
 				const double frame = key->position.ToReal();
 				if (frame < start || frame > end)
 					continue;
+				if (key->value.Value(e_value_CHANNEL_CURVES) != STR(0))
+					return MakeTextResult("Animation clip export cannot preserve independent curves yet.", true);
 				if (!ValidKeyframeFrame(frame) || frames.contains(frame) || frames.size() >= MaxKeyframeBatch)
 					return MakeTextResult("Clip contains unsupported or too many keyframes.", true);
 				QJsonObject values;
@@ -3875,16 +3979,14 @@ namespace CppProject
 		return ObjTypeOpt(obj_timeline, part->parent.ToInt())->model_part_name.ToStr().QStr();
 	}
 
-	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	static QString CapturePoseRecipe(obj_timeline* root, QJsonObject& pose)
 	{
 		if (global::_app->timeline_playing || global::frame_inline_target != null_)
-			return MakeTextResult("Pause playback and finish the active inline edit first.", true);
-		obj_timeline* root = FindTimelineByArg(args);
+			return "Pause playback and finish the active inline edit first.";
 		QString model;
 		QHash<QString, obj_timeline*> parts;
 		if (!ReadPoseRig(root, model, parts))
-			return MakeTextResult("Expected a model with 1 to 256 uniquely named model parts and internal parents.", true);
-
+			return "Expected a model with 1 to 256 uniquely named model parts and internal parents.";
 		QJsonObject items;
 		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
 		{
@@ -3894,13 +3996,23 @@ namespace CppProject
 			{
 				const double value = part->value.Value(vid).ToReal();
 				if (!std::isfinite(value))
-					return MakeTextResult("Nonfinite rotation in model part: " + it.key(), true);
+					return "Nonfinite rotation in model part: " + it.key();
 				rotation.append(value);
 			}
 			items[it.key()] = QJsonObject{{"parent", PosePartParent(root, part)}, {"rotation", rotation}};
 		}
-		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
-			{"pose", QJsonObject{{"version", 1}, {"model", model}, {"parts", items}}}});
+		pose = QJsonObject{{"version", 1}, {"model", model}, {"parts", items}};
+		return QString();
+	}
+
+	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
+	{
+		obj_timeline* root = FindTimelineByArg(args);
+		QJsonObject pose;
+		const QString error = CapturePoseRecipe(root, pose);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()}, {"pose", pose}});
 	}
 
 	QJsonObject McpServer::ToolApplyPose(const QJsonObject& args)
@@ -3956,6 +4068,94 @@ namespace CppProject
 		}
 		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
 			{"frame", frame}, {"completed", completed}, {"undo_grouped", false}});
+	}
+
+	QJsonObject McpServer::ToolPoseLibrary(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString();
+		PoseCatalog poses = global::_app->pose_library ? *global::_app->pose_library : PoseCatalog();
+		if (action == "list")
+		{
+			QJsonArray summaries;
+			for (const QJsonValue& value : poses)
+			{
+				QJsonObject entry = value.toObject();
+				const QJsonObject recipe = entry.take("pose").toObject();
+				entry["model"] = recipe["model"];
+				entry["parts"] = recipe["parts"].toObject().size();
+				summaries.append(entry);
+			}
+			return MakeJsonResult(QJsonObject{{"poses", summaries}});
+		}
+		int index = -1;
+		if (action != "capture")
+		{
+			const QString id = args["pose_id"].toString();
+			for (int i = 0; i < poses.size(); ++i)
+				if (poses[i].toObject()["id"].toString() == id)
+				{
+					index = i;
+					break;
+				}
+			if (index < 0)
+				return MakeTextResult("Saved pose not found.", true);
+		}
+		if (action == "get")
+			return MakeJsonResult(poses[index].toObject());
+		if (action == "apply")
+		{
+			QJsonObject edit{{"save_id", args["save_id"]}, {"pose", poses[index].toObject()["pose"]}};
+			if (args.contains("frame"))
+				edit["frame"] = args["frame"];
+			return ToolApplyPose(edit);
+		}
+		if (!AnimationLayerEditorIdle())
+			return MakeTextResult("Finish the current editor operation first.", true);
+		QJsonObject entry;
+		if (action == "delete")
+		{
+			entry = poses.takeAt(index).toObject();
+		}
+		else if (action == "capture" || action == "clone" || action == "rename")
+		{
+			const QString name = args["name"].toString().trimmed();
+			if (!PoseLibraryJson::Name(name, 128))
+				return MakeTextResult("Provide a pose name of 1 to 128 characters.", true);
+			for (int i = 0; i < poses.size(); ++i)
+				if ((action != "rename" || i != index) &&
+					poses[i].toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
+					return MakeTextResult("Pose name already exists.", true);
+			if (action == "rename")
+			{
+				entry = poses[index].toObject();
+				if (entry["name"].toString() == name)
+					return MakeJsonResult(entry);
+				entry["name"] = name;
+				poses[index] = entry;
+			}
+			else
+			{
+				QJsonObject recipe;
+				if (action == "capture")
+				{
+					const QString error = CapturePoseRecipe(FindTimelineByArg(args), recipe);
+					if (!error.isEmpty())
+						return MakeTextResult(error, true);
+				}
+				else
+					recipe = poses[index].toObject()["pose"].toObject();
+				entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
+				poses.append(entry);
+			}
+		}
+		else
+			return MakeTextResult("Unknown pose library action.", true);
+
+		PoseCatalog validated;
+		if (!poses.isEmpty() && !PoseLibraryJson::Decode(PoseLibraryJson::Encode(poses), validated))
+			return MakeTextResult("Pose library exceeds limits or contains an invalid recipe.", true);
+		CommitPoseLibrary(std::move(poses));
+		return MakeJsonResult(entry);
 	}
 
 	QJsonObject McpServer::ToolConfigureParticles(const QJsonObject& args)
@@ -4166,6 +4366,8 @@ namespace CppProject
 		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
 		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
 		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
+		out["contrast"] = global::_app->project_grade_contrast;
+		out["contrast_pivot"] = global::_app->project_grade_pivot;
 		return MakeJsonResult(out);
 	}
 
@@ -4186,6 +4388,8 @@ namespace CppProject
 		IntType liftColor = app->project_grade_lift_color;
 		IntType gammaColor = app->project_grade_gamma_color;
 		IntType gainColor = app->project_grade_gain_color;
+		double contrast = app->project_grade_contrast;
+		double contrastPivot = app->project_grade_pivot;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4249,6 +4453,17 @@ namespace CppProject
 				else
 					gainColor = color;
 			}
+			else if (it.key() == "contrast" || it.key() == "contrast_pivot")
+			{
+				const double value = it.value().toDouble();
+				const double maximum = it.key() == "contrast" ? 4.0 : 1.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0.0 || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "contrast")
+					contrast = value;
+				else
+					contrastPivot = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4263,8 +4478,10 @@ namespace CppProject
 		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
 		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
 		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		const bool changeContrast = contrast != app->project_grade_contrast;
+		const bool changeContrastPivot = contrastPivot != app->project_grade_pivot;
 		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
-			changeLiftColor || changeGammaColor || changeGainColor)
+			changeLiftColor || changeGammaColor || changeGainColor || changeContrast || changeContrastPivot)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4287,6 +4504,10 @@ namespace CppProject
 				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
 			if (changeGainColor)
 				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
+			if (changeContrast)
+				action_project_grade_contrast(ScopeAny(app->id), RealType(contrast), IntType(0));
+			if (changeContrastPivot)
+				action_project_grade_pivot(ScopeAny(app->id), RealType(contrastPivot), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}
@@ -5998,6 +6219,8 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolExportRig(const QJsonObject& args)
 	{
+		if (HasChannelCurves())
+			return MakeTextResult("Rig export cannot preserve independent curves yet. Save the project instead.", true);
 		if (HasLiveAnimationTracks())
 			return MakeTextResult("Rig export is unavailable while the project contains animation layers. Save the project instead.", true);
 		if (global::_app->timeline_playing || global::frame_inline_target != null_ || global::_app->window_state.QStr() != "")
@@ -6688,7 +6911,10 @@ namespace CppProject
 		out["e_tl_type"] = listToArr(global::tl_type_name_list);
 		out["e_cam_fx"] = listToArr(global::camera_effect_name_list);
 		out["e_modifier"] = listToArr(global::modifier_name_list);
-		out["e_value"] = listToArr(global::value_name_list);
+		QJsonArray nativeValues = listToArr(global::value_name_list);
+		if (!nativeValues.isEmpty())
+			nativeValues.removeLast();
+		out["e_value"] = nativeValues;
 		out["transitions"] = listToArr(global::transition_list);
 		return MakeJsonResult(out);
 	}

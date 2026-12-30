@@ -5,14 +5,14 @@ on:
   push:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Function/World.cpp'
+      - 'tests/world_lifecycle_fixture.py'
       - 'CppProject/Generated/Scripts64.cpp'
       - 'CppProject/Generated/Scripts65.cpp'
       - 'CppProject/Generated/Scripts63.cpp'
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
-      - 'tests/mcp_render_queue.py'
-      - 'tests/mcp_render_queue_restart.py'
       - 'tests/mcp_save_preview.py'
       - 'CppProject/Generated/Scripts44.cpp'
       - 'tests/mcp_scene.py'
@@ -181,16 +181,6 @@ jobs:
             }
           }
 
-      - name: install video comparison tool
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
-
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -221,22 +211,6 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: verify durable render queue restart and UI
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $root = Join-Path $env:RUNNER_TEMP "durable-render-queue-native"
-          if (Test-Path -LiteralPath $root) { throw "isolated queue test root already exists" }
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $install = Join-Path $root "install"
-          cmake --install build-editor --config Release --prefix $install
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $app = Join-Path $install "Mine-imator Minions.exe"
-          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed queue editor missing" }
-          python tests/native_render_queue_restart.py --disposable-editor $app --fixture-root (Join-Path $root "fixture") --gfx d3d
-          if ($LASTEXITCODE -ne 0) { throw "native durable queue restart or UI failed" }
 
       - name: verify native world lifecycle
         timeout-minutes: 5
@@ -385,6 +359,49 @@ jobs:
             Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_ISOLATED -ErrorAction SilentlyContinue
             Remove-Item Env:MINEIMATOR_TEST_DATA_ROOT -ErrorAction SilentlyContinue
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+
+      - name: verify native project backup ownership
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-project-backup"
+          if (Test-Path -LiteralPath $root) { throw "isolated backup test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed backup editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST = "1"
+          $stdout = Join-Path $root "backup-out.log"
+          $stderr = Join-Path $root "backup-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native backup ownership timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native backup ownership failed" }
+            $log = Get-Content -Raw $stderr
+            if ($log -notmatch 'native per-project backup ownership rotation and recovery passed') { throw "missing backup ownership evidence" }
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue

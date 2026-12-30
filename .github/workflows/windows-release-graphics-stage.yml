@@ -12,7 +12,7 @@ on:
         default: regenerate
   push:
     branches:
-      - d3d-release-integration
+      - legacy-d3d-integration
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Asset/Shaders/shader_color_correction.fsh'
@@ -41,7 +41,7 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 90
-    if: github.ref == 'refs/heads/d3d-release-integration'
+    if: github.ref == 'refs/heads/legacy-d3d-integration'
     env:
       MODE: ${{ inputs.mode || 'regenerate' }}
     steps:

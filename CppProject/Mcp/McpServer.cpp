@@ -16,6 +16,8 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/GradePresetFile.hpp"
+#include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
@@ -1672,6 +1674,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"node_ids", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}, {"minimum", 1}}},
+					{"minItems", 1}, {"maxItems", int(MaterialGraph::MaxNodes)}, {"uniqueItems", true}}}};
+			tools.append(MakeToolDef("duplicate_shader_graph_nodes", "Duplicate distinct existing graph nodes as one native undo action. Return original and new IDs; remap only cloned internal inputs, keep external inputs and material outputs unchanged. The sole spatial node cannot be duplicated.", p, {"save_id", "node_ids"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
 				{"output_path", MakeProp("string", "Absolute path to a new .migraph file in an existing directory")}};
 			tools.append(MakeToolDef("export_shader_graph", "Save the committed validated material graph as canonical JSON for reuse. Existing files are not replaced; scene and history are unchanged.", p, {"save_id", "output_path"}));
 		}
@@ -1734,6 +1742,14 @@ namespace CppProject
 					{"required", required}, {"additionalProperties", false}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("apply_grade_preset", "Apply or reset the creative project grade as one native undo action, without changing technical or camera controls.", p, {"preset"}));
+		}
+		{
+			QJsonObject p{{"output_path", MakeProp("string", "Absolute path to a new .migrade file in an existing directory")}};
+			tools.append(MakeToolDef("export_grade_preset", "Save the current creative grade as a canonical reusable file, without changing scene, history, technical or camera controls. Existing files are not replaced.", p, {"output_path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .migrade file (up to 4096 bytes)")}};
+			tools.append(MakeToolDef("import_grade_preset", "Validate a creative grade file and apply it as one native undo action. Invalid files leave the project unchanged; technical and camera controls are preserved.", p, {"path"}));
 		}
 		{
 			QJsonObject p;
@@ -1861,6 +1877,17 @@ namespace CppProject
 			p["focal_length_mm"] = MakeProp("number", "Positive focal length in mm (e.g. 24, 35, 50, 85, 135)");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("set_camera_lens", "Convert a focal length and sensor gate to native vertical FOV at an existing camera keyframe, in one native undo action.", p, {"camera_save_id", "frame", "focal_length_mm"}));
+		}
+		{
+			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"camera_save_id", MakeProp("string", "Camera save_id")},
+				{"frame", MakeProp("integer", "Existing camera keyframe")},
+				{"focal_length_mm", MakeProp("number", "Positive focal length in mm")},
+				{"sensor_height_mm", MakeProp("number", "Vertical gate in mm, default 24")}}},
+				{"required", QJsonArray{"camera_save_id", "frame", "focal_length_mm"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_camera_lens_keys", "Author focal lengths across existing camera keyframes in one native undo action. Preserves selection, marker, other channels and keyframe curves.", p, {"targets"}));
 		}
 		{
 			QJsonObject p;
@@ -2254,6 +2281,7 @@ namespace CppProject
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
 		if (name == "get_camera_cut_sheet") return ToolCameraCutSheet(args);
 		if (name == "get_camera_cut") return ToolCameraCut(args, false);
 		if (name == "set_camera_cut") return ToolCameraCut(args, true);
@@ -2289,12 +2317,15 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
 		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
+		if (name == "duplicate_shader_graph_nodes") return ToolDuplicateShaderGraphNodes(args);
 		if (name == "export_shader_graph") return ToolExportShaderGraph(args);
 		if (name == "import_shader_graph") return ToolImportShaderGraph(args);
 		if (name == "get_color_grading") return ToolGetColorGrading();
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "get_grade_preset") return ToolGetGradePreset(args);
 		if (name == "apply_grade_preset") return ToolApplyGradePreset(args);
+		if (name == "export_grade_preset") return ToolExportGradePreset(args);
+		if (name == "import_grade_preset") return ToolImportGradePreset(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -3855,6 +3886,31 @@ namespace CppProject
 		const bool ok = apply ? CameraLens::ApplyCut(FindCameraByArg(args), frame, result, error) :
 			CameraLens::ReadCut(frame, result, error);
 		return ok ? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolSetCameraLensKeys(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing camera lens keyframes.", true);
+		QVector<CameraLens::LensTarget> targets;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || !item["camera_save_id"].isString() || item["camera_save_id"].toString().isEmpty() ||
+				item["camera_save_id"].toString().size() > 256 || !item["frame"].isDouble() ||
+				!ValidKeyframeFrame(item["frame"].toDouble()) || !item["focal_length_mm"].isDouble() ||
+				(item.contains("sensor_height_mm") && !item["sensor_height_mm"].isDouble()))
+				return MakeTextResult("Each target requires a camera save_id, existing integer frame and numeric focal length.", true);
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "camera_save_id" && it.key() != "frame" && it.key() != "focal_length_mm" && it.key() != "sensor_height_mm")
+					return MakeTextResult("Unknown camera lens keyframe field.", true);
+			targets.push_back({FindCameraByArg(item), item["frame"].toDouble(), item["focal_length_mm"].toDouble(),
+				item["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight)});
+		}
+		QJsonObject result;
+		QString error;
+		return CameraLens::ApplyLenses(targets, result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolSetCameraLens(const QJsonObject& args)
@@ -5756,6 +5812,31 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
 	}
 
+	QJsonObject McpServer::ToolExportGradePreset(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["output_path"].isString() || args["output_path"].toString().isEmpty())
+			return MakeTextResult("Expected output_path.", true);
+		const QJsonObject preset = project_grade_preset();
+		QString written, error;
+		if (!GradePresetFile::Write(args["output_path"].toString(), preset, written, error))
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", written}, {"preset", preset}});
+	}
+
+	QJsonObject McpServer::ToolImportGradePreset(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		if (args.size() != 1 || !args["path"].isString() || args["path"].toString().isEmpty())
+			return MakeTextResult("Expected path.", true);
+		ArrType values;
+		QString error;
+		if (!GradePresetFile::Read(args["path"].toString(), values, error))
+			return MakeTextResult(error, true);
+		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
+	}
+
 	QJsonObject McpServer::ToolGetRenderCapabilities(const QJsonObject& args)
 	{
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
@@ -5962,6 +6043,52 @@ namespace CppProject
 		QJsonObject out = MaterialGraph::Describe(timeline);
 		out["save_id"] = timeline->save_id.ToStr().QStr();
 		out["changed"] = changed;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolDuplicateShaderGraphNodes(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["node_ids"].isArray())
+			return MakeTextResult("Expected save_id and node_ids.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline) || !timeline->materialGraph || !timeline->materialGraph->compiled)
+			return MakeTextResult("A valid existing shape material graph is required.", true);
+		const auto ids = args["node_ids"].toArray();
+		if (ids.isEmpty() || ids.size() > int(MaterialGraph::MaxNodes))
+			return MakeTextResult("Expected 1 to 128 node ids.", true);
+		std::vector<MaterialGraph::NodeId> selected;
+		selected.reserve(ids.size());
+		for (const auto& value : ids)
+		{
+			MaterialGraph::NodeId id;
+			if (!MaterialGraph::ReadId(value, id))
+				return MakeTextResult("Expected positive integer node ids.", true);
+			selected.push_back(id);
+		}
+		const auto& current = *timeline->materialGraph->compiled;
+		const auto mask = current.checker ? current.checker->mask : 0;
+		const auto cells = current.checker ? current.checker->cells : 0;
+		const auto gradient = current.gradient ? current.gradient->node : 0;
+		const auto axis = current.gradient ? current.gradient->axis : MaterialGraph::GradientAxis::U;
+		const auto steps = current.gradient ? current.gradient->steps : 0;
+		auto graph = current.graph;
+		const auto duplicated = MaterialGraph::DuplicateNodes(graph, std::move(selected), mask ? mask : gradient);
+		if (!duplicated)
+			return MakeTextResult(QString::fromLatin1(MaterialGraph::DuplicateMessage(duplicated.error)), true);
+		MaterialGraph::Compiled compiled;
+		QString error;
+		if (!MaterialGraph::CompileDocumentGraph(std::move(graph), mask, cells, compiled, error, gradient, axis, steps))
+			return MakeTextResult(error, true);
+		auto document = MaterialGraph::MakeDocument(std::move(compiled));
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not duplicate graph nodes.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		QJsonArray mapping;
+		for (const auto& pair : duplicated.ids)
+			mapping.append(QJsonObject{{"from", double(pair.first)}, {"to", double(pair.second)}});
+		out["duplicated"] = mapping;
 		return MakeJsonResult(out);
 	}
 
@@ -9421,10 +9548,6 @@ namespace CppProject
 		if (!graphics.Start())
 			return MakeTextResult("Could not acquire preview OpenGL rendering state.", true);
 
-		QTemporaryDir temp;
-		if (!temp.isValid())
-			return MakeTextResult("Could not create temporary render directory.", true);
-		QString tempPath = temp.filePath("frame.png");
 		QString savePath = args["save_path"].toString().trimmed();
 
 		auto settings = std::tie(
@@ -9550,13 +9673,15 @@ namespace CppProject
 		if (surf == null_ || !surface_exists(surf.ToInt()))
 			return MakeTextResult("Failed to render camera frame.", true);
 		mark("render");
-		surface_save_lib(surf, StringType(tempPath), removeBg);
-		mark("readback_encode");
-
-		QFile f(tempPath);
-		if (!f.open(QIODevice::ReadOnly))
+		Surface* imageSurface = FindSurface(surface_prepare_save_lib(surf, removeBg));
+		if (!imageSurface)
+			return MakeTextResult("Failed to prepare rendered frame PNG.", true);
+		GFX->SubmitBatch();
+		QByteArray pngBytes;
+		QBuffer buffer(&pngBytes);
+		if (!buffer.open(QIODevice::WriteOnly) || !imageSurface->ToImage().save(&buffer, "png"))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);
-		QByteArray pngBytes = f.readAll();
+		mark("readback_encode");
 		if (!pngBytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")) ||
 			!pngBytes.endsWith(QByteArray::fromHex("0000000049454e44ae426082")))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);

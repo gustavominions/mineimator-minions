@@ -1,5 +1,6 @@
 #include "Render/MaterialGraph.hpp"
 #include "Render/MaterialGraphLayout.hpp"
+#include "Render/MaterialGraphEdit.hpp"
 
 #include <cassert>
 #include <limits>
@@ -39,6 +40,43 @@ static void Reject(Graph graph, Error error)
 
 int main()
 {
+	Graph duplicates;
+	duplicates.nodes = {{9, Op::Scalar, {}, {.25,0,0}}, {1, Op::Scalar, {}, {1,0,0}},
+		{4, Op::Multiply, {9,1,0}, {}}, {7, Op::Add, {4,4,0}, {}}};
+	duplicates.outputs = {0,7,4,0};
+	const auto beforeDuplication = Compile(duplicates);
+	assert(beforeDuplication);
+	const auto duplicated = DuplicateNodes(duplicates, {7,4}, 0);
+	assert(duplicated && (duplicated.ids == std::vector<std::pair<NodeId, NodeId>>{{4,2},{7,3}}));
+	assert(duplicates.nodes.size() == 6 && duplicates.nodes[4].id == 2 && duplicates.nodes[5].id == 3);
+	assert((duplicates.nodes[4].inputs == std::array<NodeId,3>{9,1,0}));
+	assert((duplicates.nodes[5].inputs == std::array<NodeId,3>{2,2,0}));
+	assert((duplicates.outputs == std::array<NodeId,SocketCount>{0,7,4,0}));
+	const auto afterDuplication = Compile(duplicates);
+	assert(afterDuplication);
+	for (std::size_t i = 0; i < SocketCount; ++i)
+	{
+		assert(bool(beforeDuplication.outputs[i]) == bool(afterDuplication.outputs[i]));
+		if (beforeDuplication.outputs[i])
+			assert(beforeDuplication.outputs[i]->data == afterDuplication.outputs[i]->data);
+	}
+	const auto verifyRejected = [&](std::vector<NodeId> nodes, NodeId spatial, DuplicateError error) {
+		const auto unchanged = duplicates.nodes.size();
+		const auto failed = DuplicateNodes(duplicates, std::move(nodes), spatial);
+		assert(!failed && failed.error == error && failed.ids.empty() && duplicates.nodes.size() == unchanged);
+	};
+	verifyRejected({},0,DuplicateError::Selection);
+	verifyRejected({4,4},0,DuplicateError::Selection);
+	verifyRejected({4,0},0,DuplicateError::Selection);
+	verifyRejected({4,999},0,DuplicateError::Selection);
+	verifyRejected({4,7},7,DuplicateError::Spatial);
+	while (duplicates.nodes.size() < MaxNodes)
+		duplicates.nodes.push_back({NodeId(100 + duplicates.nodes.size()), Op::Scalar, {}, {}});
+	verifyRejected({1},0,DuplicateError::Capacity);
+	Graph sparseIds;
+	sparseIds.nodes = {{std::numeric_limits<NodeId>::max(), Op::Scalar, {}, {.5,0,0}}};
+	assert((DuplicateNodes(sparseIds,{std::numeric_limits<NodeId>::max()},0).ids ==
+		std::vector<std::pair<NodeId,NodeId>>{{std::numeric_limits<NodeId>::max(),1}}));
 	Graph layoutGraph;
 	layoutGraph.nodes = {
 		{4, Op::Add, {5,1,0}, {}},

@@ -98,6 +98,45 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			action_tl_keyframe_create(scope, camera->id, IntType(10));
+			CameraLens::Reading beforeBatch0, beforeBatch10;
+			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, beforeBatch10, error), "Batch lens fixture keys missing");
+			tl_deselect_all();
+			for (auto* selectedCamera : {camera, other})
+				if (auto* keys = FindList(selectedCamera->keyframe_list))
+					for (const auto& item : keys->vec)
+						if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+							tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+			auto* batchApply = dialog->findChild<QPushButton*>("cameraLensApplyKeys");
+			check(batchApply && camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1,
+				"Selected camera lens keys missing");
+			preset->setCurrentIndex(preset->findData(50));
+			const auto batchFov = CameraLens::VerticalFov(50, 24);
+			const RealType batchHistory = global::_app->history_amount;
+			const double batchMarker = global::_app->timeline_marker.ToReal();
+			batchApply->click();
+			CameraLens::Reading batch0, batch10;
+			check(batchFov && CameraLens::Read(camera, 24, 0.0, batch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch0.verticalFov == *batchFov &&
+				batch10.verticalFov == *batchFov && global::_app->history_amount == batchHistory + 1 &&
+				camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1 &&
+				global::_app->timeline_marker.ToReal() == batchMarker &&
+				CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov,
+				"Native batch lens Apply failed");
+			batchApply->click();
+			check(global::_app->history_amount == batchHistory + 1, "Batch lens no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == beforeBatch0.verticalFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == beforeBatch10.verticalFov,
+				"Native batch lens undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == *batchFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == *batchFov,
+				"Native batch lens redo failed");
+			action_toolbar_undo(scope);
+			std::fprintf(stderr, "native camera selected lens keys panel and grouped history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			auto* subject = createCamera();

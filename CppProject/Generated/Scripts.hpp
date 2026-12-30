@@ -5406,6 +5406,12 @@ namespace CppProject
 		BoolType first;
 		BoolType folder_shift;
 		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -5621,6 +5627,14 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		VarType area_disk{false};
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
@@ -7900,6 +7914,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
@@ -8205,6 +8220,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -9506,6 +9527,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);
@@ -9522,6 +9544,10 @@ namespace CppProject
 	void action_tl_path_smooth(ScopeAny self, VarType enabled);
 	void action_tl_path_smooth_tree(VarType tl, VarType nval, VarType hobj);
 	BoolType action_tl_place(ScopeAny self, BoolType restore = false);
+	inline constexpr int AreaDiskProjectFormat = 42;
+	bool HasDiskAreaLights();
+	bool area_disk_apply(obj_timeline* tl, BoolType enable);
+	void action_tl_area_disk(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add);
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add);
@@ -9594,6 +9620,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	RealType StartNativeMovieExport(ScopeAny self, StringType fn);
 	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
@@ -14882,6 +14909,7 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_tl_area_disk IntType(3308)
 	#define ID_action_project_grade_apply IntType(3305)
 	#define ID_action_project_grade_copy IntType(3306)
 	#define ID_action_project_grade_paste IntType(3307)
@@ -18578,6 +18606,7 @@ namespace CppProject
 	#define M_project_grade_gain_color IntType(3695)
 	#define M_project_grade_contrast IntType(3696)
 	#define M_project_grade_pivot IntType(3697)
+	#define M_area_disk IntType(3700)
 	#define M_tbx_grade_contrast IntType(3698)
 	#define M_tbx_grade_pivot IntType(3699)
 	

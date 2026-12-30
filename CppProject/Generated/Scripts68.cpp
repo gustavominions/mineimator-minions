@@ -784,7 +784,7 @@ namespace CppProject
 					ds_list_add({ global::render_shadowless_point_list, self->id });
 				continue;
 			}
-			if (self->type == e_tl_type_AREA_LIGHT && (max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0) || max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) <= IntType(0)))
+			if (self->type == e_tl_type_AREA_LIGHT && (max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0) || (!(self->area_disk > 0) && max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) <= IntType(0))))
 				continue;
 			lightlist.Append(self->id);
 		}
@@ -1012,9 +1012,13 @@ namespace CppProject
 						{
 							VarType areasizex = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) });
 							VarType areasizez = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) });
+							if (self->area_disk > 0)
+								areasizez = areasizex;
 							if (areasizex <= IntType(0) || areasizez <= IntType(0))
 								continue;
 							StringType areakey = /*"area:"*/ STR(3567) + self->save_id + /*":"*/ STR(1187) + string(areasizex) + /*":"*/ STR(1187) + string(areasizez);
+							if (self->area_disk > 0)
+								areakey += StringType(":disk");
 							sampleoffset = point3D(IntType(0));
 							VecType lookat = point3D_mul_matrix(vec3(0.0001, IntType(1), IntType(0)), self->matrix);
 							global::aa_matrix = MAT_IDENTITY;

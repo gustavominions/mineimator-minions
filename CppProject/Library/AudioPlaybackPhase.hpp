@@ -14,6 +14,11 @@ namespace CppProject
 		return GetAudioClipWindow(timing, samples, at, 1).SourceSample(0);
 	}
 
+	bool AudioReactiveReferenceType(int64_t id);
+	void CaptureAudioReactiveReferences(int64_t source, int64_t history);
+	void RestoreAudioReactiveReferences(int64_t source, int64_t history);
+	void ClearAudioReactiveReferences(int64_t source);
+	void CountAudioReactiveSoundReferences(int64_t timeline);
 	double AudioClipSourcePosition(int64_t keyframe, double marker);
 	int64_t StartAudioClipPlayback(int64_t keyframe, double marker);
 }

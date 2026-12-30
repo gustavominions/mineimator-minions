@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -163,6 +164,8 @@ namespace CppProject
 		
 		withAll (obj_timeline, noone)
 		{
+			if (self->type == e_tl_type_MODIFIER && self->modifier_type == e_modifier_AUDIO_REACTIVE)
+				CountAudioReactiveSoundReferences(self->id);
 			if (self->temp != null_ && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template && self->part_of == null_)
 				idVar(self->temp, count)++;
 			ArrType refs = ArrType::From({ self->glint_tex });

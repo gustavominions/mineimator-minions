@@ -28,6 +28,7 @@ namespace CppProject::CameraLens
 		double previousDepth = 0;
 	};
 
+	bool ReadCutSheet(int offset, int limit, QJsonObject& out, QString& error);
 	bool ReadCut(double frame, QJsonObject& out, QString& error);
 	bool ApplyCut(obj_timeline* camera, double frame, QJsonObject& out, QString& error);
 

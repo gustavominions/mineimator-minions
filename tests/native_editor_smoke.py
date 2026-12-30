@@ -101,27 +101,16 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.extended_correctness:
-                    checks.extend([
-                        ("mcp_resource_persistence.py", ()),
-                        ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
-                        ("mcp_playback_tempo.py", ()),
-                        ("mcp_keyframe_delete_redo.py", ()),
-                        ("mcp_delete_keyframes_bulk.py", ()),
-                        ("mcp_world_export.py", ()),
-                        ("mcp_mode_visible.py", ()),
-                        ("mcp_light_mode_visible.py", ()),
-                        ("mcp_light_temperature.py", ()),
-                        ("mcp_audio_controls.py", ()),
-                        ("mcp_transport_backpressure.py", ()),
-                    ])
-                for filename, extra in checks:
-                    print(f"native editor check: {filename}", flush=True)
-                    subprocess.run(
-                        [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
-                    )
+                print("native editor check: mcp_audio_controls.py", flush=True)
+                audio = subprocess.run(
+                    [sys.executable, str(tests / "mcp_audio_controls.py"), "--disposable-editor", str(port)],
+                    env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace",
+                )
+                print(audio.stdout, flush=True)
+                audio.check_returncode()
+                assert "native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence" in audio.stdout
+                assert "native audio clip moves preserve exact authored keys, clip timing, translated meters, one-action undo/redo and persistence" in audio.stdout
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

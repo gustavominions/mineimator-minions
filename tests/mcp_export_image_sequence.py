@@ -247,7 +247,45 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
         restored()
         assert call("get_app_state")["project_render_samples"] == before["project_render_samples"]
     assert realistic_reference() == (default_samples, default_image)
-    assert call("project_action", action="save")["saved"] and project.read_bytes() == source
+    saved = call("project_action", action="save")
+    current = project.read_bytes()
+    if not saved["saved"] or current != source:
+        import hashlib
+        print("native PNG sequence save diagnostic", saved, "source_bytes", len(source),
+              hashlib.sha256(source).hexdigest(), "saved_bytes", len(current),
+              hashlib.sha256(current).hexdigest(), flush=True)
+        offset = next((i for i, (a, b) in enumerate(zip(source, current)) if a != b),
+                      min(len(source), len(current)))
+        print("first byte difference", offset, source[max(0, offset-80):offset+100],
+              current[max(0, offset-80):offset+100], flush=True)
+        differences = []
+        def compare(a, b, path="$"):
+            if len(differences) >= 48 or (type(a) is type(b) and a == b):
+                return
+            if isinstance(a, dict) and isinstance(b, dict):
+                for k in sorted(a.keys() | b.keys()):
+                    if k not in a or k not in b:
+                        differences.append((path + "." + k, repr(a.get(k, "<absent>"))[:300],
+                                            repr(b.get(k, "<absent>"))[:300]))
+                    else:
+                        compare(a[k], b[k], path + "." + k)
+                    if len(differences) >= 48:
+                        break
+            elif isinstance(a, list) and isinstance(b, list):
+                if len(a) != len(b):
+                    differences.append((path + ".length", len(a), len(b)))
+                for idx, (aa, bb) in enumerate(zip(a, b)):
+                    compare(aa, bb, path + "[%d]" % idx)
+                    if len(differences) >= 48:
+                        break
+            else:
+                differences.append((path, repr(a)[:300], repr(b)[:300]))
+        compare(json.loads(source), json.loads(current))
+        print("native PNG sequence semantic differences", json.dumps(differences), flush=True)
+        print("native PNG sequence before/current editor state",
+              {k: (before[k], v) for k, v in call("get_app_state").items()
+               if k in before and before[k] != v}, flush=True)
+    assert saved["saved"] and current == source
     print("Realistic PNG sequence sample overrides matched exact native preview bytes and did not mutate preset or project", flush=True)
 
     target = root / "quality-retry.mp4"

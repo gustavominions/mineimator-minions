@@ -9,6 +9,7 @@ on:
       - 'CppProject/Mcp/McpServer.cpp'
       - 'tests/mcp_cue_exports.py'
       - 'tests/mcp_render_queue.py'
+      - 'tests/mcp_export_image_sequence.py'
       - 'tests/world_lifecycle.cpp'
       - 'CppProject/Generated/Scripts46.cpp'
       - 'CppProject/Generated/Scripts9.cpp'

@@ -6247,9 +6247,12 @@
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",
+			"area_disk": "Circular projection",
+			"area_disk_tip": "Static disk-shaped area projection. Uses the X size as diameter; does not simulate a physical soft-shadow emitter.",
 			"area_size/": {
 				"x": "X size",
-				"z": "Z size"
+				"z": "Z size",
+				"diameter": "Diameter"
 			},
 			"range": "Range",
 			"fade_size": "Fade size",

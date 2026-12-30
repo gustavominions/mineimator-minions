@@ -6,6 +6,7 @@
 #include "Generated/Scripts.hpp"
 #include "GraphicsApiHandler.hpp"
 #include "RenderPassProfile.hpp"
+#include "ColorReadback.hpp"
 
 #include <QFloat16>
 
@@ -595,7 +596,7 @@ namespace CppProject
 				{
 					qfloat16 value;
 					memcpy(&value, data + i * pixelSize + c * sizeof(value), sizeof(value));
-					dst[i * 4 + c] = std::clamp((float)value, 0.f, 1.f) * 255;
+					dst[i * 4 + c] = ColorReadback::ToByte((float)value);
 				}
 				break;
 			}
@@ -606,7 +607,7 @@ namespace CppProject
 				{
 					qfloat16 value;
 					memcpy(&value, data + i * pixelSize, sizeof(value));
-					setPixel(i, std::clamp((float)value, 0.f, 1.f) * 255, 0, 0, 255);
+					setPixel(i, ColorReadback::ToByte((float)value), 0, 0, 255);
 				}
 				break;
 			}
@@ -618,7 +619,7 @@ namespace CppProject
 				{
 					float value;
 					memcpy(&value, data + i * pixelSize + c * sizeof(value), sizeof(value));
-					dst[i * 4 + c] = std::clamp(value, 0.f, 1.f) * 255;
+					dst[i * 4 + c] = ColorReadback::ToByte(value);
 				}
 				break;
 			}
@@ -633,7 +634,7 @@ namespace CppProject
 					if (depthOnly && IS_D3D11)
 						value = value * 0.5f + 0.5f;
 					
-					setPixel(i, std::clamp(value, 0.f, 1.f) * 255, 0, 0, 255);
+					setPixel(i, ColorReadback::ToByte(value), 0, 0, 255);
 				}
 				break;
 			}

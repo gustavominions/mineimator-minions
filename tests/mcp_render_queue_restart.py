@@ -109,9 +109,9 @@ elif opts.phase == "prepare":
     wait_editor_idle(project)
 
     queued = call("render_queue_add", jobs=[
-        options("cancelled.mp4"), options("interrupted.mp4", end=tempo*20, fps=30),
+        options("interrupted.mp4", end=tempo*20, fps=30), options("cancelled.mp4"),
         dict(options("pending.mp4"), renderer="realistic", samples=2)])
-    cancelled, interrupted, pending = [entry["job_id"] for entry in queued["jobs"] if entry["job_id"] != completed]
+    interrupted, cancelled, pending = [entry["job_id"] for entry in queued["jobs"] if entry["job_id"] != completed]
     control("cancel", job_id=cancelled)
     call("project_action", action="new", name="restart-second", folder=str(root / "second-project"))
     second_camera = call("create_object", type="camera", name="second camera")["save_id"]
@@ -130,6 +130,24 @@ elif opts.phase == "prepare":
     second = call("render_queue_add", jobs=[second_options])["jobs"][-1]["job_id"]
     assert Path(jobs(status())[second]["project_path"]).resolve() == second_project.resolve()
     assert not second_path.exists()
+    before_move = status()
+    before_manifest = json.loads(manifest.read_bytes())
+    old_order = [completed, interrupted, cancelled, pending, second]
+    assert [entry["job_id"] for entry in before_move["jobs"]] == old_order
+    moved = control("move", job_id=second, direction="up")
+    expected_order = [completed, interrupted, cancelled, second, pending]
+    assert [entry["job_id"] for entry in moved["jobs"]] == expected_order
+    assert jobs(moved) == jobs(before_move)
+    top = control("move", job_id=second, direction="up")
+    assert [entry["job_id"] for entry in top["jobs"]] == [completed, second, cancelled, interrupted, pending]
+    assert jobs(top) == jobs(before_move) and Path(top["next_project_path"]).resolve() == second_project.resolve()
+    moved = control("move", job_id=second, direction="down")
+    assert [entry["job_id"] for entry in moved["jobs"]] == expected_order and jobs(moved) == jobs(before_move)
+    after_manifest = json.loads(manifest.read_bytes())
+    assert [entry["id"] for entry in after_manifest["jobs"]] == expected_order
+    assert {entry["id"]: entry for entry in after_manifest["jobs"]} == {entry["id"]: entry for entry in before_manifest["jobs"]}
+    assert after_manifest["next_id"] == before_manifest["next_id"]
+    assert moved["state"] == "paused" and not second_path.exists() and digest(completed_path) == completed_sha
     assert call("project_action", action="open", path=str(project))["loaded"]
     wait_editor_idle(project)
     control("start")
@@ -137,7 +155,10 @@ elif opts.phase == "prepare":
     entry = jobs(running)[interrupted]
     assert entry["state"] == "running" and entry["attempts"] == 1
     assert entry["temporary_path"] and not (root / "interrupted.mp4").exists()
+    failure = control("move", job_id=second, direction="down", error=True)
+    assert "active render" in failure["content"][0]["text"], failure
     on_disk = json.loads(manifest.read_text(encoding="utf-8"))
+    assert [job["id"] for job in on_disk["jobs"]] == expected_order
     written = {entry["id"]: entry for entry in on_disk["jobs"]}
     assert written[interrupted]["state"] == "running" and written[interrupted]["temporary_path"] == entry["temporary_path"]
     metadata.write_text(json.dumps({
@@ -145,7 +166,7 @@ elif opts.phase == "prepare":
         "completed": completed, "cancelled": cancelled, "interrupted": interrupted, "pending": pending,
         "temporary": entry["temporary_path"], "second": second,
         "second_project": str(second_project), "second_sha": second_sha,
-        "second_cube": second_cube,
+        "second_cube": second_cube, "expected_order": expected_order, "old_order": old_order,
     }), encoding="utf-8")
     assert digest(project) == source and digest(second_project) == second_sha
     print("durable queue has completed, cancelled, pending and active persisted job across two projects; stop disposable editor now", flush=True)
@@ -177,6 +198,43 @@ else:
     assert digest(completed_path) == info["completed_sha"]
     assert not interrupted_path.exists() and not pending_path.exists() and not cancelled_path.exists()
     partial_sha = digest(temporary) if temporary.is_file() else None
+    assert [entry["job_id"] for entry in initial["jobs"]] == info["expected_order"]
+    assert Path(initial["next_project_path"]).resolve() == second_project.resolve()
+    before_bytes = manifest.read_bytes()
+    for jid in (info["completed"], info["cancelled"], info["interrupted"]):
+        failure = control("move", job_id=jid, direction="up", error=True)
+        assert "Only pending" in failure["content"][0]["text"], failure
+    failure = control("move", job_id=info["second"], direction="up", error=True)
+    assert "No pending job" in failure["content"][0]["text"], failure
+    assert manifest.read_bytes() == before_bytes and status()["jobs"] == initial["jobs"]
+
+    held = root / "render-queue-held.json"
+    assert not held.exists()
+    manifest.rename(held)
+    try:
+        manifest.mkdir()
+        failure = control("move", job_id=info["second"], direction="down", error=True)
+        assert status()["jobs"] == initial["jobs"] and held.read_bytes() == before_bytes
+        assert status()["persistence_error"], failure
+    finally:
+        if manifest.is_dir():
+            manifest.rmdir()
+        assert not manifest.exists() and held.read_bytes() == before_bytes
+        held.rename(manifest)
+    moved = control("move", job_id=info["second"], direction="down")
+    assert [entry["job_id"] for entry in moved["jobs"]] == info["old_order"]
+    assert jobs(moved) == jobs(initial) and Path(moved["next_project_path"]).resolve() == project.resolve()
+    before_manifest = json.loads(before_bytes)
+    after_manifest = json.loads(manifest.read_bytes())
+    assert [entry["id"] for entry in after_manifest["jobs"]] == info["old_order"]
+    assert {entry["id"]: entry for entry in after_manifest["jobs"]} == {entry["id"]: entry for entry in before_manifest["jobs"]}
+    assert after_manifest["next_id"] == before_manifest["next_id"]
+    assert digest(completed_path) == info["completed_sha"]
+    if partial_sha is not None:
+        assert digest(temporary) == partial_sha
+    assert not second_path.exists() and not pending_path.exists()
+    initial = moved
+    print("pending cross-project reorder restored exactly; terminal and partial files retained; manifest failure rolled back", flush=True)
     time.sleep(0.5)
     assert status()["state"] == "paused" and not interrupted_path.exists() and not pending_path.exists()
     assert call("get_app_state")["assets_ready"]

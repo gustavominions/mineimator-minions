@@ -20,6 +20,21 @@ namespace CppProject::CameraLens
 		bool keyframe = false;
 	};
 
+	struct FocusReading
+	{
+		double frame = 0;
+		double opticalDepth = 0;
+		double depth = 0;
+		double previousDepth = 0;
+	};
+
+	bool ReadCut(double frame, QJsonObject& out, QString& error);
+	bool ApplyCut(obj_timeline* camera, double frame, QJsonObject& out, QString& error);
+
+	bool ReadFocus(obj_timeline* camera, obj_timeline* target, FocusReading& out, QString& error);
+	bool ApplyFocus(obj_timeline* camera, obj_timeline* target, FocusReading& out, bool& changed, QString& error);
+	QJsonObject Json(const FocusReading& reading);
+
 	bool Read(obj_timeline* camera, double sensorHeight, std::optional<double> frame,
 		Reading& out, QString& error);
 	bool Apply(obj_timeline* camera, double frame, double focal, double sensorHeight,

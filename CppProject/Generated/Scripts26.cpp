@@ -904,13 +904,17 @@ namespace CppProject
 			{
 				if ((self->hide > 0 && !(global::render_hidden > 0)) || !self->mode_visible.Value(global::renderer_current))
 					continue;
-				lightarr.Append(self->id);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(3)] = self->value.Value(e_value_LIGHT_RANGE);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(4)] = ((RealType)color_get_red((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(5)] = ((RealType)color_get_green((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(6)] = ((RealType)color_get_blue((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(7)] = IntType(1);
-				global::_app->env_light_amount++;
+				if (!(self->type == e_tl_type_AREA_LIGHT && self->area_disk > 0 &&
+					max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0)))
+				{
+					lightarr.Append(self->id);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(3)] = self->value.Value(e_value_LIGHT_RANGE);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(4)] = ((RealType)color_get_red((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(5)] = ((RealType)color_get_green((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(6)] = ((RealType)color_get_blue((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(7)] = IntType(1);
+					global::_app->env_light_amount++;
+				}
 			}
 			if (self->value.Value(e_value_MODIFIER_SHAKE) > 0)
 			{

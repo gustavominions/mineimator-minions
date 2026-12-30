@@ -104,4 +104,27 @@ int main()
 	assert(max && max.outputs[Slot(Socket::Roughness)]->data[0] == 0.2);
 	graph.nodes.push_back({NodeId(MaxNodes + 1), Op::Scalar, {}, {}});
 	Reject(graph, Error::TooManyNodes);
+
+	Graph channels;
+	channels.nodes = {
+		{1, Op::Color, {}, {.25,.5,.75}},
+		{2, Op::Red, {1,0,0}, {}},
+		{3, Op::Green, {1,0,0}, {}},
+		{4, Op::Blue, {1,0,0}, {}},
+		{5, Op::CombineRgb, {4,2,3}, {}},
+		{6, Op::RgbLuma, {1,0,0}, {}}
+	};
+	channels.outputs = {5,3,2,6};
+	const auto extracted = Compile(channels);
+	assert(extracted);
+	assert((extracted.outputs[Slot(Socket::Tint)]->data == std::array<double,3>{.75,.25,.5}));
+	assert(extracted.outputs[Slot(Socket::Roughness)]->data[0] == .5);
+	assert(extracted.outputs[Slot(Socket::Metallic)]->data[0] == .25);
+	assert(std::abs(extracted.outputs[Slot(Socket::Emissive)]->data[0] - .4649) < 1e-12);
+	graph = channels; graph.nodes[1].inputs[0] = 3; Reject(graph, Error::TypeMismatch);
+	graph = channels; graph.nodes[4].inputs[2] = 1; Reject(graph, Error::TypeMismatch);
+	graph = channels; graph.nodes[5].inputs[0] = 2; Reject(graph, Error::TypeMismatch);
+	graph = channels; graph.nodes[4].inputs[2] = 0; Reject(graph, Error::InvalidArity);
+	graph = channels; graph.nodes[1].inputs[0] = 5; Reject(graph, Error::Cycle);
+	graph = channels; graph.outputs[Slot(Socket::Tint)] = 2; Reject(graph, Error::TypeMismatch);
 }

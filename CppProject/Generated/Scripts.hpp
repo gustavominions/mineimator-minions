@@ -1848,6 +1848,9 @@ namespace CppProject
 		e_uniform_GRADE_LIFT,
 		e_uniform_GRADE_GAMMA,
 		e_uniform_GRADE_GAIN,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
 		e_uniform_GRADE_LIFT_COLOR,
 		e_uniform_GRADE_GAMMA_COLOR,
 		e_uniform_GRADE_GAIN_COLOR,
@@ -6071,6 +6074,7 @@ namespace CppProject
 	
 	struct obj_list_item: Object
 	{
+		bool animation_layers_action = false;
 		IntType actions_left;
 		IntType actions_right;
 		VarType name;
@@ -9568,6 +9572,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
 	void action_toolbar_importimage_is_sheet(ScopeAny self, VarType enabled);
@@ -14842,6 +14847,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_show_render_queue IntType(3295)
 	#define ID_action_project_grade_warmth IntType(3296)
 	#define ID_action_project_grade_lift IntType(3297)
 	#define ID_action_project_grade_gamma IntType(3298)

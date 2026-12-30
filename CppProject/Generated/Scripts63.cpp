@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
 
@@ -897,6 +898,7 @@ namespace CppProject
 	
 	void project_reset(ScopeAny self)
 	{
+		CloseAnimationLayerDialog();
 		MaterialGraph::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))

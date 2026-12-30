@@ -649,6 +649,9 @@ namespace CppProject
 		{
 			shader_startup_color_uniforms(self);
 			new_shader_uniform(self, e_uniform_REPLACE_COLOR);
+			new_shader_uniform(self, e_uniform_GRAPH_CHECKER_CELLS);
+			new_shader_uniform(self, e_uniform_GRAPH_TINT_LOW);
+			new_shader_uniform(self, e_uniform_GRAPH_TINT_HIGH);
 		}
 		
 		withOne (obj_shader, DsMap(global::shader_map).Value(ID_shader_high_dof), self->id)

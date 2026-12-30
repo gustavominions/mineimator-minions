@@ -1804,6 +1804,13 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["frame"] = MakeProp("integer", "Aligned existing camera keyframe");
+			tools.append(MakeToolDef("get_camera_cut", "Inspect authored visibility at aligned existing keyframes of all root cameras and the native camera choice under current selection.", p, {"frame"}));
+			p["camera_save_id"] = MakeProp("string", "Camera to make exclusively visible at the aligned keyframe");
+			tools.append(MakeToolDef("set_camera_cut", "Author exclusive camera visibility at aligned existing keyframes on every unlocked, non-hidden root camera. One undo action; preserve selection and all other values. Native selected-camera preview override remains.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing camera keyframe");
 			p["focal_length_mm"] = MakeProp("number", "Positive focal length in mm (e.g. 24, 35, 50, 85, 135)");
@@ -2163,6 +2170,8 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "get_camera_cut") return ToolCameraCut(args, false);
+		if (name == "set_camera_cut") return ToolCameraCut(args, true);
 		if (name == "get_camera_focus_target") return ToolCameraFocusTarget(args, false);
 		if (name == "set_camera_focus_target") return ToolCameraFocusTarget(args, true);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
@@ -3487,6 +3496,20 @@ namespace CppProject
 		QJsonObject out = CameraLens::Json(reading);
 		out["camera_save_id"] = camera->save_id.ToStr().QStr();
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolCameraCut(const QJsonObject& args, bool apply)
+	{
+		if (!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()) ||
+			args.size() != (apply ? 2 : 1) ||
+			(apply && (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())))
+			return MakeTextResult("Specify an aligned integer frame and, for editing, camera_save_id.", true);
+		QJsonObject result;
+		QString error;
+		const double frame = args["frame"].toDouble();
+		const bool ok = apply ? CameraLens::ApplyCut(FindCameraByArg(args), frame, result, error) :
+			CameraLens::ReadCut(frame, result, error);
+		return ok ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolSetCameraLens(const QJsonObject& args)

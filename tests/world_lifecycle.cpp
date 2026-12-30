@@ -3022,9 +3022,16 @@ namespace CppProject
 				for(int v=0;v<2;++v) requireLights(caches(draw(v,0,"point-shadow-restored")),true);
 				render_surface_pool_update(scope);
 				const qint64 transfers=NativeResizeShadowTransfers;
+				idVar(settings,shadows)=false;
 				global::_app->project_render_shadows=false;
-				for(int v=0;v<2;++v) check(caches(draw(v,1,"shadows-disabled")).isEmpty(),"disabled shadows allocated cache");
+				for(int v=0;v<2;++v)
+				{
+					auto* disabled=draw(v,1,"shadows-disabled");
+					check(!global::render_shadows && caches(disabled).isEmpty(),"disabled native preset still rendered or allocated shadows");
+				}
 				render_surface_pool_update(scope);
+				check(NativeResizeShadowTransfers==transfers,"disabled shadows transferred viewport shadow storage");
+				idVar(settings,shadows)=true;
 				global::_app->project_render_shadows=true;
 				for(auto* view:views) view->renderer=e_renderer_STANDARD;
 				for(int v=0;v<2;++v) draw(v,0,"standard");

@@ -36,6 +36,7 @@ on:
       - '.github/workflows/editor-qa.yml'
       - 'tests/mcp_view_shadow_resize_fixture.py'
       - 'CppProject/Generated/Scripts71.cpp'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

@@ -35,6 +35,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/native_audio_fade_gui_stage.py'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

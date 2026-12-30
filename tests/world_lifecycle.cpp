@@ -2951,6 +2951,7 @@ namespace CppProject
 			}
 			if (phase==4)
 			{
+				if (global::_app->window_busy != "") return true;
 				if (jobIndex==int(sizeof(jobs)/sizeof(jobs[0])))
 				{
 					check(ApplyAudioTrackFade(track->id,0,0,1) && project_save(scope),"native neutral restore/save failed");
@@ -2987,7 +2988,8 @@ namespace CppProject
 					return true;
 				}
 				const auto& job=jobs[jobIndex];
-				check(ApplyAudioTrackFade(track->id,job.in,job.out,job.curve),"could not set native fade job");
+				check(ApplyAudioTrackFade(track->id,job.in,job.out,job.curve),QString("could not set native fade job %1 (busy=%2 playing=%3 inline=%4 undo=%5 redo=%6)").arg(job.label).arg(global::_app->window_busy.ToStr().QStr()).arg(int(global::_app->timeline_playing)).arg(int(global::_app->frame_inline_target != null_)).arg(int(global::history_undo)).arg(int(global::history_redo)));
+				std::fprintf(stderr,"native audio fade job %s ready\n",job.label);
 				global::_app->project_video_width=IntType(64);
 				global::_app->project_video_height=IntType(64);
 				global::_app->timeline_region_start=IntType(job.start);

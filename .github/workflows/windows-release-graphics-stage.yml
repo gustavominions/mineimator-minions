@@ -8,6 +8,7 @@ on:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Function/Audio.cpp'
       - 'tests/native_audio_fade_gui_stage.py'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

@@ -323,5 +323,48 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert reopened_images==layered,(reopened_images,layered,reopened_timeline["world_pos"],call("get_app_state"))
     assert clip_file.read_bytes()==clip_bytes
     print("native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",flush=True)
+    second=call("set_animation_layer",save_id=fresh,clip_id=imported_id,start_frame=14,weight=0.5,mask=1)["layer_id"]
+    stack=track(fresh)
+    assert [item["id"] for item in stack]==[repeat,second]
+    assert abs(x_at(fresh,14)-9.75)<1e-6
+    stack_images=images()
+    initial_selection=call("get_app_state")["selected_save_ids"]
+    call("set_animation_layer",save_id=fresh,clip_id=imported_id,layer_id=second,start_frame=14,order=0)
+    reversed_stack=track(fresh)
+    assert reversed_stack==stack[::-1]
+    assert abs(x_at(fresh,14)-11)<1e-6
+    reversed_images=images()
+    assert all(reversed_images[mode]!=stack_images[mode] for mode in stack_images)
+    call("history_action",action="undo")
+    assert track(fresh)==stack and images()==stack_images
+    call("history_action",action="redo")
+    assert track(fresh)==reversed_stack and images()==reversed_images
+    for bad in ([repeat,repeat],["missing"],[3],["missing",repeat]):
+        call("set_animation_layer_active_set",save_id=fresh,layer_ids=bad,error=True)
+        assert track(fresh)==reversed_stack
+    muted=call("set_animation_layer_active_set",save_id=fresh,layer_ids=[repeat])
+    assert muted=={"target":fresh,"layer_ids":[repeat],"changed":1}
+    solo_stack=[dict(reversed_stack[0],enabled=False),reversed_stack[1]]
+    assert track(fresh)==solo_stack and images()==layered
+    call("project_action",action="save")
+    assert not call("get_app_state")["project_changed"]
+    assert call("set_animation_layer_active_set",save_id=fresh,layer_ids=[repeat])["changed"]==0
+    assert not call("get_app_state")["project_changed"]
+    call("history_action",action="undo")
+    assert track(fresh)==reversed_stack and images()==reversed_images
+    call("history_action",action="redo")
+    assert track(fresh)==solo_stack and images()==layered
+    assert call("set_animation_layer_active_set",save_id=fresh,layer_ids=[])["changed"]==1
+    assert images()==disabled
+    assert call("set_animation_layer_active_set",save_id=fresh,layer_ids=[repeat,second])["layer_ids"]==[second,repeat]
+    assert track(fresh)==reversed_stack and images()==reversed_images
+    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
+    assert call("get_app_state")["selected_save_ids"]==initial_selection
+    call("set_animation_layer_active_set",save_id=fresh,layer_ids=[repeat])
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert track(fresh)==solo_stack and images()==layered
+    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
+    print("native animation layer order and active set exact history and render passed",flush=True)
     call("project_action", action="new", name="layer-test-finished", folder=tmp)
 print("native animation layers persistence, history and evaluation passed")

@@ -368,20 +368,20 @@ namespace CppProject
 	
 	BoolType surface_save_png_compression(IntType id, StringType filename, int level);
 
-	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level)
+	IntType surface_prepare_save_lib(VarType surf, BoolType straightalpha)
 	{
 		if (!surface_exists(surf.ToInt()))
-			return false;
+			return -1;
 		if (straightalpha)
 		{
 			global::render_surface[IntType(1)] = surface_require(global::render_surface.Value(IntType(1)), surface_get_width((IntType)(surf)), surface_get_height((IntType)(surf)));
 			IntType target = global::render_surface.Value(IntType(1)).ToInt();
 			if (!surface_exists(target))
-				return false;
+				return -1;
 			if (surface_set_target(target) < 0)
 			{
 				surface_reset_target();
-				return false;
+				return -1;
 			}
 		{
 			draw_clear_alpha(c_black, 0.0);
@@ -394,6 +394,14 @@ namespace CppProject
 			surface_reset_target();
 			surf = global::render_surface.Value(IntType(1));
 		}
+		return surf.ToInt();
+	}
+
+	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level)
+	{
+		surf = surface_prepare_save_lib(surf, straightalpha);
+		if (!surface_exists(surf.ToInt()))
+			return false;
 		auto save = [&](VarType path)
 		{
 			if (level >= 0)

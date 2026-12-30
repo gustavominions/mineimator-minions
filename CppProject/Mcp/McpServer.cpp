@@ -9512,10 +9512,6 @@ namespace CppProject
 		if (!graphics.Start())
 			return MakeTextResult("Could not acquire preview OpenGL rendering state.", true);
 
-		QTemporaryDir temp;
-		if (!temp.isValid())
-			return MakeTextResult("Could not create temporary render directory.", true);
-		QString tempPath = temp.filePath("frame.png");
 		QString savePath = args["save_path"].toString().trimmed();
 
 		auto settings = std::tie(
@@ -9641,13 +9637,15 @@ namespace CppProject
 		if (surf == null_ || !surface_exists(surf.ToInt()))
 			return MakeTextResult("Failed to render camera frame.", true);
 		mark("render");
-		surface_save_lib(surf, StringType(tempPath), removeBg);
-		mark("readback_encode");
-
-		QFile f(tempPath);
-		if (!f.open(QIODevice::ReadOnly))
+		Surface* imageSurface = FindSurface(surface_prepare_save_lib(surf, removeBg));
+		if (!imageSurface)
+			return MakeTextResult("Failed to prepare rendered frame PNG.", true);
+		GFX->SubmitBatch();
+		QByteArray pngBytes;
+		QBuffer buffer(&pngBytes);
+		if (!buffer.open(QIODevice::WriteOnly) || !imageSurface->ToImage().save(&buffer, "png"))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);
-		QByteArray pngBytes = f.readAll();
+		mark("readback_encode");
 		if (!pngBytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")) ||
 			!pngBytes.endsWith(QByteArray::fromHex("0000000049454e44ae426082")))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);

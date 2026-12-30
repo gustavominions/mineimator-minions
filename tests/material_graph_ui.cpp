@@ -727,6 +727,70 @@ namespace CppProject
 			check(global::_app->history_amount == hsvHistory + 1, "V7 reload/no-op added history");
 			std::fprintf(stderr, "native V7 shader HSV pins and graph checks passed\n");
 
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V8 setup clear failed");
+			const auto stripeHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0"); setValue(1, "1"); setValue(2, "1");
+			const int stripeIndex = type->findText("uv_stripes");
+			check(stripeIndex >= 0, "UV stripes missing from palette");
+			type->setCurrentIndex(stripeIndex);
+			button("shaderAddNode");
+			auto* stripeAxis = dialog->findChild<QComboBox*>("shaderGradientAxis");
+			auto* stripeCells = dialog->findChild<QSpinBox*>("shaderGradientSteps");
+			check(stripeAxis && stripeCells && stripeCells->minimum() == 1 && stripeCells->maximum() == 64,
+				"incorrect stripes inspector bounds");
+			stripeAxis->setCurrentIndex(stripeAxis->findText("v"));
+			stripeCells->setValue(3);
+			pin(1, "output"); pin(3, "input", 0);
+			pin(2, "output"); pin(3, "input", 1);
+			pin(3, "output"); pin(0, "input", int(MaterialGraph::Socket::Tint));
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				timeline->materialGraph->compiled->gradient && timeline->materialGraph->compiled->gradient->pattern ==
+					MaterialGraph::GradientPattern::Stripes &&
+				timeline->materialGraph->compiled->gradient->axis == MaterialGraph::GradientAxis::V &&
+				timeline->materialGraph->compiled->gradient->steps == 3 &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 8 &&
+				global::_app->history_amount == stripeHistory + 1, "V8 native stripes Apply failed");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			check(stripeCells->value() == 3 && stripeAxis->currentText() == "v", "stripes reload lost metadata");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == stripeHistory + 1, "stripes no-op added history");
+			std::fprintf(stderr, "native V8 shader UV stripes pins and graph checks passed\n");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V9 setup clear failed");
+			const auto temperatureHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "1"); setValue(2, "1");
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "3200");
+			add(MaterialGraph::Op::ColorTemperature);
+			pin(1, "output"); pin(3, "input", 0);
+			check(status->text().contains("types do not match"), "kelvin input accepted RGB");
+			pin(2, "output"); pin(3, "input", 0);
+			pin(3, "output"); pin(0, "input", int(MaterialGraph::Socket::Metallic));
+			check(status->text().contains("types do not match"), "kelvin RGB output accepted scalar socket");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(!timeline->materialGraph && global::_app->history_amount == temperatureHistory, "V9 draft changed scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 9 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Tint)]->data ==
+					std::array<double,3>{1,141.0/255.0,50.0/255.0} &&
+				global::_app->history_amount == temperatureHistory + 1, "V9 native color temperature Apply failed");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == temperatureHistory + 1, "V9 reload/no-op added history");
+			std::fprintf(stderr, "native V9 shader color temperature pins and graph checks passed\n");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");

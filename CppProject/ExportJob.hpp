@@ -25,6 +25,8 @@ namespace CppProject
 		uint64_t id = 0;
 		uint64_t frames = 0;
 		uint64_t total = 0;
+		uint64_t skippedFrames = 0;
+		bool resumeExisting = false;
 		uint64_t completedSamples = 0;
 		int lastFrameSamples = 0;
 		int sampleOverride = 0;
@@ -77,6 +79,8 @@ namespace CppProject
 			++id;
 			frames = 0;
 			total = count;
+			skippedFrames = 0;
+			resumeExisting = false;
 			completedSamples = 0;
 			lastFrameSamples = 0;
 			sampleOverride = 0;

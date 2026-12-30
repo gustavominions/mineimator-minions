@@ -54,7 +54,7 @@ if ($sdkBin) {
     if (Test-Path $mtExe) { $mtArg = "-DCMAKE_MT=`"$($mtExe -replace '\\','/')`"" }
 }
 
-$cmd = "call `"$vcvars`" >nul && set `"PATH=%PATH%;$pathAdd`" && cmake -S `"$RepoDir\CppProject`" -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link $mtArg -DDEV_DIR=`"$env:DEV_DIR`" $launcherArg && cmake --build `"$BuildDir`" --parallel && cmake --install `"$BuildDir`""
+$cmd = "call `"$vcvars`" >nul && set `"PATH=%PATH%;$pathAdd`" && cmake -S `"$RepoDir\CppProject`" -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link $mtArg -DDEV_DIR=`"$env:DEV_DIR`" $launcherArg && cmake --build `"$BuildDir`" --parallel && cmake --install `"$BuildDir`""
 
 & cmd.exe /d /c $cmd
 if ($LASTEXITCODE -ne 0) {

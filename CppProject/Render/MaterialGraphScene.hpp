@@ -12,6 +12,15 @@ namespace CppProject::MaterialGraph
 		QString error;
 	};
 
+	struct CompileCacheStats
+	{
+		qint64 hits = 0;
+		qint64 misses = 0;
+		int entries = 0;
+	};
+
+	CompileCacheStats CacheStats();
+	void ClearCompileCache();
 	std::shared_ptr<const Document> LoadDocument(const QString& text);
 	std::shared_ptr<const Document> MakeDocument(Compiled compiled);
 	std::shared_ptr<const Document> ReadGraphFile(const QString& path, QString& error);

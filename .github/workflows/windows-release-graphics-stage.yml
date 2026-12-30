@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'tests/mcp_color_lgg.py'
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Function/World.cpp'
       - 'tests/world_lifecycle_fixture.py'
@@ -200,7 +199,8 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
-            if ($cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
+            if ($cameraOutput -notmatch 'native 3d cube LUT baseline rejects BOM and truncates quoted title' -or
+                $cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
                 $cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or
                 $cameraOutput -notmatch 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' -or
                 $cameraOutput -notmatch 'native camera local grade matches direct keys, exact isolated renders, grouped history and persistence' -or

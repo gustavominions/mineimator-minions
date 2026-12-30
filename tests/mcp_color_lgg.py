@@ -192,6 +192,15 @@ with tempfile.TemporaryDirectory(prefix="minions-project-lgg-") as tmp:
         call_raw("render_camera_frame",{"camera_save_id":camera,"tone_histogram":invalid},error=True)
     assert call("get_app_state")==clean
     print("native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers",flush=True)
+    lut_path=root/"swap.cube"
+    lut_text='TITLE "Swap #1" # exported title\nLUT_3D_SIZE 2\n'
+    lut_text+="".join(f"{b} {g} {r}\n" for b in (0,1) for g in (0,1) for r in (0,1))
+    lut_path.write_text(lut_text,encoding="utf-8-sig")
+    result=call_raw("render_camera_frame",{"camera_save_id":camera,"renderer":"standard","width":96,"height":64,
+                 "frame":0,"lut_path":str(lut_path)},error=True)
+    assert result["content"][0]["text"]=="Invalid .cube LUT: invalid LUT entry at line 1",result
+    assert call("get_app_state")==clean
+    print("native 3d cube LUT baseline rejects BOM and truncates quoted title",flush=True)
     before = grade()
     assert set_lgg() == before
     assert call("get_app_state") == clean

@@ -1,0 +1,121 @@
+name: windows release graphics stage
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [render-integration]
+    paths:
+      - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Generated/Scripts47.cpp'
+      - 'tests/mcp_json_prefix_stage.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-graphics-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config Release --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native focused JSON prefix
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "ffmpeg install failed" }
+          }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
+          $proof = Join-Path $env:RUNNER_TEMP "json-prefix.log"
+          $env:PYTHONIOENCODING = "utf-8"
+          $env:PYTHONUTF8 = "1"
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --json-prefix | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused JSON prefix failed" }
+          $output = Get-Content -Raw $proof
+          if ($output -notmatch 'native json prefix exact tiny and large canonical saves, 9600 keys, buffer fallback, PNG and reopen passed') { throw "missing native render-export evidence" }
+          $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
+          if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

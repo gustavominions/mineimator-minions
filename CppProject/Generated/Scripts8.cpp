@@ -907,7 +907,7 @@ namespace CppProject
 			if (global::history_redo)
 				path = save_id_find(idVar(global::history_data, new_value));
 			else
-				history_set_var(self, ID_action_lib_pc_type_temp, save_id_get(idVar(global::obj_edit, pc_spawn_region_path)), save_id_get(path), false);
+				history_set_var(self, ID_action_lib_pc_spawn_region_path, save_id_get(idVar(global::obj_edit, pc_spawn_region_path)), save_id_get(path), false);
 		
 		
 		idVar(global::obj_edit, pc_spawn_region_path) = path;

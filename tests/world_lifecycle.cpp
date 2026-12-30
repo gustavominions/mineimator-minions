@@ -1596,6 +1596,68 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeHistoryDirtySave(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native history dirty fixture directory failed");
+		const QString file = directory.filePath("history-dirty.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("history-dirty");
+		global::_app->project_file = StringType(file);
+		const RealType original = global::_app->project_tempo.ToReal();
+		const RealType edited = original == 32 ? 48 : 32;
+		auto bytes = [&]() {
+			QFile saved(file);
+			if (!saved.open(QIODevice::ReadOnly))
+				throw QString("native history dirty fixture file read failed");
+			return saved.readAll();
+		};
+		auto save = [&](RealType expected) {
+			if (!project_save(appScope) || global::_app->project_changed ||
+				QJsonDocument::fromJson(bytes()).object().value("project").toObject().value("tempo").toDouble() != expected)
+				throw QString("native history dirty fixture save failed");
+			return bytes();
+		};
+		const QByteArray initial = save(original);
+		action_toolbar_undo(appScope);
+		action_toolbar_redo(appScope);
+		if (global::_app->project_changed || global::_app->history_amount != 0 || bytes() != initial)
+			throw QString("native history dirty fixture empty history changed project");
+		action_project_tempo(appScope, edited, false);
+		if (global::_app->project_tempo != edited || !global::_app->project_changed ||
+			global::_app->history_amount != 1 || global::_app->history_pos != 0)
+			throw QString("native history dirty fixture authored tempo failed");
+		const QByteArray editedBytes = save(edited);
+		if (editedBytes == initial)
+			throw QString("native history dirty fixture edited save did not change bytes");
+		std::fprintf(stderr, "native history dirty fixture authored tempo and saved clean state verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != original || global::_app->history_pos != 1 || bytes() != editedBytes)
+			throw QString("native history dirty fixture undo did not restore original tempo");
+		if (!global::_app->project_changed)
+			throw QString("native history dirty undo altered saved project without marking it changed");
+		const QByteArray undoneBytes = save(original);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_changed || global::_app->history_pos != 1 || bytes() != undoneBytes)
+			throw QString("native history dirty fixture unavailable undo changed project");
+		action_toolbar_redo(appScope);
+		if (global::_app->project_tempo != edited || global::_app->history_pos != 0 || bytes() != undoneBytes)
+			throw QString("native history dirty fixture redo did not restore edited tempo");
+		if (!global::_app->project_changed)
+			throw QString("native history dirty redo altered saved project without marking it changed");
+		const QByteArray redoneBytes = save(edited);
+		action_toolbar_redo(appScope);
+		if (global::_app->project_changed || global::_app->history_pos != 0 || bytes() != redoneBytes)
+			throw QString("native history dirty fixture unavailable redo changed project");
+		if (!project_load(appScope, StringType(file), true) || global::_app->project_tempo != edited ||
+			global::_app->project_changed || bytes() != redoneBytes)
+			throw QString("native history dirty fixture reopened project differs");
+		std::fprintf(stderr, "native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified\n");
+		std::fflush(stderr);
+	}
+
 	static void CheckNativeSubtreeVisibilityLock(ScopeAny appScope)
 	{
 		auto check = [&](bool locking) {
@@ -1640,7 +1702,6 @@ namespace CppProject
 			};
 			const QVector<bool> clear{false, false, false, false};
 			const QVector<bool> changed{true, true, true, false};
-			const QVector<bool> duplicated{false, true, true, false};
 			auto select = [&](bool group) {
 				tl_deselect_all();
 				if (group)
@@ -1667,14 +1728,6 @@ namespace CppProject
 			select(false);
 			action_toolbar_undo(appScope);
 			const auto restored = state();
-			if (restored == duplicated)
-			{
-				std::fprintf(stderr, "native subtree selection %s undo duplicated descendant history verified\n",
-					locking ? "lock" : "hide");
-				std::fflush(stderr);
-				project_reset(appScope);
-				return false;
-			}
 			if (restored != clear)
 				throw QString("native subtree selection fixture unexpected undo state");
 			if (!ObjTypeOpt(obj_timeline, ids[3])->selected)
@@ -1685,14 +1738,9 @@ namespace CppProject
 			if (!project_save(appScope) || !project_load(appScope, StringType(file), true) || state() != changed)
 				throw QString("native subtree selection fixture persistence failed");
 			project_reset(appScope);
-			return true;
 		};
-		const bool hide = check(false);
-		const bool lock = check(true);
-		if (!hide && !lock)
-			throw QString("native subtree selection hide and lock undo retained duplicated descendants");
-		if (!hide || !lock)
-			throw QString("native subtree selection hide or lock undo failed independently");
+		check(false);
+		check(true);
 		std::fprintf(stderr, "native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets\n");
 		std::fflush(stderr);
 	}
@@ -1748,6 +1796,8 @@ namespace CppProject
 			CheckNativeSaveAsMedia(scope);
 			project_reset(scope);
 			CheckNativeBlockRescale(scope);
+			project_reset(scope);
+			CheckNativeHistoryDirtySave(scope);
 			project_reset(scope);
 			CheckNativeSubtreeVisibilityLock(scope);
 			project_reset(scope);

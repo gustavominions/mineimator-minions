@@ -441,10 +441,57 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 1 &&
 				cut["authored_camera_save_id"].toString() == lastId, "Native cut redo failed");
+			for (IntType frame=20; frame<30; ++frame)
+				action_tl_keyframe_create(scope, lastCamera->id, frame);
+			tl_deselect_all();
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			const auto shotMarker=global::_app->timeline_marker;
+			const auto shotHistory=global::_app->history_amount;
+			const auto shotChanged=global::_app->project_changed;
+			auto* openShots=dialog->findChild<QPushButton*>("cameraShotListOpen");
+			check(openShots, "Native cut sheet button missing");
+			openShots->click();
+			qApp->processEvents();
+			QPointer<QDialog> shotDialog=dialog->findChild<QDialog*>("cameraShotListDialog");
+			check(shotDialog && shotDialog->isVisible(), "Native cut sheet dialog did not open");
+			auto* rows=shotDialog->findChild<QTableWidget*>("cameraShotListRows");
+			auto* shotPrevious=shotDialog->findChild<QPushButton*>("cameraShotListPrevious");
+			auto* shotNext=shotDialog->findChild<QPushButton*>("cameraShotListNext");
+			auto* shotRefresh=shotDialog->findChild<QPushButton*>("cameraShotListRefresh");
+			check(rows && shotPrevious && shotNext && shotRefresh, "Native cut sheet controls missing");
+			auto checkPage=[&](int offset) {
+				QJsonObject expected;
+				check(CameraLens::ReadCutSheet(offset,8,expected,error), "Native cut sheet oracle failed: "+error);
+				const auto frames=expected["frames"].toArray();
+				check(rows->rowCount()==frames.size() && shotPrevious->isEnabled()==(offset>0) &&
+					shotNext->isEnabled()==!expected["next_offset"].isNull(), "Native cut sheet page controls differ");
+				for (int r=0; r<frames.size(); ++r)
+				{
+					const auto row=frames[r].toObject();
+					check(rows->item(r,0)->text().toDouble()==row["frame"].toDouble() &&
+						rows->item(r,1)->text()==row["status"].toString(), "Native cut sheet authored frame/status differs");
+				}
+				check(global::_app->timeline_marker==shotMarker && global::_app->history_amount==shotHistory &&
+					global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
+					"Native cut sheet mutated editor state");
+			};
+			checkPage(0);
+			check(rows->item(0,1)->text()=="exclusive" && rows->item(0,2)->text()==lastCamera->display_name.ToStr().QStr() &&
+				rows->item(0,3)->text().contains("selection override"), "Native cut sheet camera/override labels differ");
+			check(shotNext->isEnabled(), "Native cut sheet fixture lacks second page");
+			shotNext->click();
+			checkPage(8);
+			check(rows->item(0,1)->text()=="unaligned" && !rows->item(0,4)->text().isEmpty(), "Native cut sheet missing keys not visible");
+			shotPrevious->click();
+			checkPage(0);
+			shotRefresh->click();
+			checkPage(0);
+			std::fprintf(stderr,"native camera cut sheet panel paginated authored frames, missing keys and read-only state passed\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-			check(!dialog || !dialog->isVisible(), "Project reset did not close lens dialog");
+			check((!dialog || !dialog->isVisible()) && (!shotDialog || !shotDialog->isVisible()), "Project reset did not close camera dialogs");
 			std::fprintf(stderr, "native camera lens UI checks passed\n");
 			std::fflush(stderr);
 			qApp->exit(0);

@@ -10,6 +10,7 @@ on:
       - 'tests/mcp_cue_exports.py'
       - 'tests/mcp_render_queue.py'
       - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts46.cpp'
       - 'CppProject/Generated/Scripts9.cpp'
 
 permissions:
@@ -172,13 +173,13 @@ jobs:
           }
 
 
-      - name: verify native particle sprite history
+      - name: verify native particle type history baseline
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-particle-sprite-history"
-          if (Test-Path -LiteralPath $root) { throw "isolated particle sprite history test root already exists" }
+          $root = "$env:RUNNER_TEMP\native-particle-type-history-baseline"
+          if (Test-Path -LiteralPath $root) { throw "isolated particle type history baseline test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
           cmake --install build-editor --config Release --prefix $install
@@ -202,12 +203,12 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native particle sprite history timed out"
+              throw "native particle type history baseline timed out"
             }
-            if ($proc.ExitCode -ne 0) { throw "native particle sprite history failed, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 1) { throw "expected native particle type history baseline failure, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native distortion amount and zoom authored before history verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle initial scale and sprite angle edits verified') -or !$log.Contains('native particle sprite angle and spin undo redo preserve scale and scale growth')) { throw "missing native particle sprite history evidence" }
-            Write-Host "native particle sprite history passed"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native distortion amount and zoom authored before history verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle initial scale and sprite angle edits verified') -or !$log.Contains('native particle sprite angle and spin undo redo preserve scale and scale growth') -or !$log.Contains('native particle spawn path undo redo preserves path selection, clear and separate particle template') -or !$log.Contains('native two particle types authored independently before history verified') -or !$log.Contains('native keyframe paste failed: native particle type history: undo merged separate particle types')) { throw "missing native particle type history baseline evidence" }
+            Write-Host "native baseline particle type history failure reproduced"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue

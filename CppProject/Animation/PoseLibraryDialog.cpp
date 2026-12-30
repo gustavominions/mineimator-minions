@@ -266,6 +266,16 @@ namespace CppProject
 						args["grouped"] = true;
 				}
 				const auto result = ExecutePoseLibraryAction(args);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (action == "apply" && qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA"))
+				{
+					std::fprintf(stderr, "POSE_LIBRARY_APPLY target=%s pose=%s frame=%.0f grouped=%d ok=%d undo_grouped=%d error=%s\n",
+						targetId.toUtf8().constData(), args["pose_id"].toString().toUtf8().constData(),
+						args["frame"].toDouble(), args["grouped"].toBool() ? 1 : 0, result.error.isEmpty() ? 1 : 0,
+						result.value["undo_grouped"].toBool() ? 1 : 0, result.error.toUtf8().toHex().constData());
+					std::fflush(stderr);
+				}
+#endif
 				if (!result.error.isEmpty())
 				{
 					status->setText(result.error);
@@ -283,6 +293,9 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (!qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA") || !isVisible())
 					return;
+				std::fprintf(stderr, "POSE_LIBRARY_STATE target=%s selected=%s frame=%s grouped=%d idle=%d\n",
+					targetId.toUtf8().constData(), SelectedId().toUtf8().constData(), frame->text().toUtf8().toHex().constData(),
+					grouped->isChecked() ? 1 : 0, PoseLibraryEditorIdle() ? 1 : 0);
 				const QPoint checkCenter = grouped->mapToGlobal(QPoint(8, grouped->height() / 2));
 				std::fprintf(stderr, "POSE_LIBRARY_UI grouped wid=%llu x=%d y=%d enabled=%d\n",
 					static_cast<unsigned long long>(winId()), checkCenter.x(), checkCenter.y(), grouped->isEnabled() ? 1 : 0);

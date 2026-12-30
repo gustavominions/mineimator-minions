@@ -432,6 +432,32 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert (call("get_app_state")["project_video_width"],call("get_app_state")["project_video_height"])==(720,1280)
     assert call("get_camera_framing",camera_save_id=cam,target_save_ids=[red])==projected
     print("native portrait square and scope template catalog, project and camera history, exact framing and persistence passed",flush=True)
+    call("set_timeline_values",save_id=cam,frame=10,values={"CAM_SIZE_USE_PROJECT":True})
+    call("set_playback",marker=0,playing=False)
+    call("select_timelines",save_ids=[green])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    scene=[call("get_timeline",save_id=sid) for sid in [cam]+targets]
+    def preview_size(frame,width,height,scale,source):
+        for mode in ("standard","realistic"):
+            args={"camera_save_id":cam,"frame":frame,"renderer":mode,"samples":2}
+            relative=call("render_camera_frame",raw=True,**args,camera_scale=scale)
+            explicit=call("render_camera_frame",raw=True,**args,width=width,height=height)
+            meta=json.loads(relative["content"][0]["text"])
+            assert (meta["width"],meta["height"],meta["source_width"],meta["source_height"])==(width,height,*source),meta
+            assert meta["camera_scale"]==scale
+            png=base64.b64decode(relative["content"][1]["data"],validate=True)
+            assert struct.unpack(">II",png[16:24])==(width,height)
+            assert relative["content"][1]["data"]==explicit["content"][1]["data"]
+            assert call("get_app_state")==state
+    preview_size(0,478,200,0.2,(2390,1000))
+    preview_size(10,180,320,0.25,(720,1280))
+    for bad in ({"camera_scale":0.1},{"camera_scale":1.1},{"camera_scale":"0.25"},
+                {"camera_scale":True},{"camera_scale":0.25,"width":180},{"camera_scale":0.25,"height":320}):
+        call("render_camera_frame",error=True,camera_save_id=cam,frame=10,**bad)
+        assert call("get_app_state")==state
+    assert [call("get_timeline",save_id=sid) for sid in [cam]+targets]==scene
+    print("native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity",flush=True)
 
 
 print("camera lens framing exact native FOV, history, keyframe isolation and project reload")

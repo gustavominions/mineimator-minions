@@ -1710,6 +1710,12 @@ namespace CppProject
 			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
 		}
 		{
+			QJsonObject ids = MakeProp("array", "Complete enabled layer id set; empty mutes all");
+			ids["items"] = QJsonObject{{"type", "string"}};
+			QJsonObject p{{"save_id", MakeProp("string", "Cube save_id")}, {"layer_ids", ids}};
+			tools.append(MakeToolDef("set_animation_layer_active_set", "Enable exactly the listed layers on one cube in one native undo action. Preserves order, clips, base keys and selection.", p, {"save_id", "layer_ids"}));
+		}
+		{
 			QJsonObject p;
 			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
 			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
@@ -1896,6 +1902,7 @@ namespace CppProject
 			p["remove_background"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Render with transparent background alpha channel"}};
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Return preview stage wall times in milliseconds"}};
+			p["camera_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.125}, {"maximum", 1}, {"description", "Render at a fraction of the evaluated camera resolution at the requested frame. Cannot combine with width or height."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -2017,6 +2024,17 @@ namespace CppProject
 			p["ratio"] = MakeProp("number", "Native bloom ratio 0 to 1");
 			p["tint"] = MakeProp("string", "Native RGB bloom blend color #RRGGBB");
 			tools.append(MakeToolDef("configure_camera_bloom", "Read or edit native highlight bloom radius, intensity, threshold, transition, ratio and tint on one direct camera bloom keyframe, as one undo action.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct color-correction effect keyframe");
+			p["contrast"] = MakeProp("number", "Native nonnegative contrast");
+			p["brightness"] = MakeProp("number", "Native signed brightness");
+			p["saturation"] = MakeProp("number", "Native saturation multiplier");
+			p["vibrance"] = MakeProp("number", "Native nonnegative vibrance");
+			p["color_burn"] = MakeProp("string", "Native RGB color burn #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_grade", "Read or edit one camera-local color-correction effect keyframe in one undo action. Other cameras, project grade, exposure and tone mapper remain unchanged.", p, {"camera_save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -2463,6 +2481,7 @@ namespace CppProject
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
 		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
+		if (name == "configure_camera_grade") return ToolConfigureCameraGrade(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -2483,7 +2502,7 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "remove_animation_layer" || name == "set_animation_layer_active_set" || name == "delete_animation_layer_clip" ||
 			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
 			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
@@ -4617,6 +4636,20 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraGrade(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing color-correction effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureGrade(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
@@ -10373,6 +10406,12 @@ namespace CppProject
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
 
+		const bool cameraScale = args.contains("camera_scale");
+		const double scale = args["camera_scale"].toDouble();
+		if (cameraScale && (!args["camera_scale"].isDouble() || !std::isfinite(scale) || scale < 0.125 || scale > 1 ||
+			args.contains("width") || args.contains("height")))
+			return MakeTextResult("camera_scale must be between 0.125 and 1, without explicit width or height.", true);
+		double sourceWidth = 0, sourceHeight = 0;
 		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : 960;
 		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : 540;
 		width = std::clamp<IntType>(width, RenderMinSide, RenderMaxWidth);
@@ -10520,6 +10559,18 @@ namespace CppProject
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
+		if (cameraScale)
+		{
+			const bool projectSize = cam->value.Value(e_value_CAM_SIZE_USE_PROJECT) > 0;
+			sourceWidth = projectSize ? app->project_video_width.ToReal() : cam->value.Value(e_value_CAM_WIDTH).ToReal();
+			sourceHeight = projectSize ? app->project_video_height.ToReal() : cam->value.Value(e_value_CAM_HEIGHT).ToReal();
+			const double w = std::round(sourceWidth * scale), h = std::round(sourceHeight * scale);
+			if (!std::isfinite(w) || !std::isfinite(h) || w < RenderMinSide || w > RenderMaxWidth ||
+				h < RenderMinSide || h > RenderMaxHeight)
+				return MakeTextResult("Scaled camera resolution is outside preview limits. Choose another camera_scale.", true);
+			width = IntType(w);
+			height = IntType(h);
+		}
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
@@ -10584,6 +10635,12 @@ namespace CppProject
 		meta["frame"] = frame;
 		meta["width"] = qint64(width);
 		meta["height"] = qint64(height);
+		if (cameraScale)
+		{
+			meta["camera_scale"] = scale;
+			meta["source_width"] = sourceWidth;
+			meta["source_height"] = sourceHeight;
+		}
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())

@@ -110,7 +110,7 @@ elif opts.phase == "prepare":
 
     queued = call("render_queue_add", jobs=[
         options("cancelled.mp4"), options("interrupted.mp4", end=tempo*20, fps=30),
-        options("pending.mp4")])
+        dict(options("pending.mp4"), renderer="realistic", samples=2)])
     cancelled, interrupted, pending = [entry["job_id"] for entry in queued["jobs"] if entry["job_id"] != completed]
     control("cancel", job_id=cancelled)
     call("project_action", action="new", name="restart-second", folder=str(root / "second-project"))
@@ -169,6 +169,7 @@ else:
     assert interrupted["state"] == "failed" and interrupted["attempts"] == 1, interrupted
     assert "interrupted" in interrupted["error"] and Path(interrupted["temporary_path"]).resolve() == temporary.resolve(), interrupted
     assert restored[info["pending"]]["state"] == "pending"
+    assert restored[info["pending"]]["options"]["samples"] == 2
     assert restored[info["second"]]["state"] == "pending"
     assert initial["project_switch_mode"] == "manual"
     assert Path(restored[info["second"]]["project_path"]).resolve() == second_project.resolve()
@@ -179,27 +180,68 @@ else:
     time.sleep(0.5)
     assert status()["state"] == "paused" and not interrupted_path.exists() and not pending_path.exists()
     assert call("get_app_state")["assets_ready"]
+    call("project_action", action="new")
+    wait(lambda: status()["editor_idle"])
+    state = call("get_app_state")
+    assert not state["project_file"] and not state["project_changed"]
+    failure = control("open_next_project", project_path=initial["next_project_path"], error=True)
+    assert "not safely saved" in failure["content"][0]["text"], failure
+    assert not call("get_app_state")["project_file"] and status()["jobs"] == initial["jobs"]
     call("project_action", action="new", name="restart-unrelated", folder=str(root / "unrelated"))
     unrelated = Path(call("project_action", action="save")["path"])
     wait_editor_idle(unrelated)
+    unrelated_bytes = unrelated.read_bytes()
     control("resume")
     paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
     assert "project" in paused["pause_reason"] and not pending_path.exists(), paused
-    assert call("project_action", action="open", path=str(project))["loaded"]
+    failure = control("open_next_project", project_path=str(second_project), error=True)
+    assert "project_path must match" in failure["content"][0]["text"], failure
+    assert Path(call("get_app_state")["project_file"]).resolve() == unrelated.resolve()
+    assert unrelated.read_bytes() == unrelated_bytes and status()["jobs"] == paused["jobs"]
+    control("open_next_project", project_path=paused["next_project_path"])
     wait_editor_idle(project)
+    time.sleep(0.5)
+    assert status()["state"] == "paused" and not pending_path.exists() and not interrupted_path.exists()
+    assert unrelated.read_bytes() == unrelated_bytes
     assert digest(project) == info["project_sha"]
     control("retry", job_id=info["interrupted"])
     control("resume")
     wait(lambda: interrupted_path.is_file() and pending_path.is_file())
     paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
+    completed_quality = call("get_export_status")
+    assert completed_quality["state"] == "succeeded" and completed_quality["samples_override"] == 2
+    assert completed_quality["completed_samples"] == completed_quality["frames_done"] * 2
+    assert completed_quality["last_frame_samples"] == 2
     assert Path(paused["next_project_path"]).resolve() == second_project.resolve()
     assert jobs(paused)[info["second"]]["state"] == "pending" and not second_path.exists()
     assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()
     assert digest(project) == info["project_sha"] and digest(second_project) == info["second_sha"]
-    assert call("project_action", action="open", path=str(second_project))["loaded"]
+    before = second_project.read_bytes()
+    try:
+        second_project.write_bytes(before + b"\n")
+        failure = control("open_next_project", project_path=paused["next_project_path"], error=True)
+        assert "changed or is unavailable" in failure["content"][0]["text"], failure
+        assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()
+        assert status()["jobs"] == paused["jobs"] and not second_path.exists()
+        assert second_project.read_bytes() == before + b"\n"
+    finally:
+        second_project.write_bytes(before)
+    control("open_next_project", project_path=paused["next_project_path"])
     wait_editor_idle(second_project)
+    time.sleep(0.5)
+    assert status()["state"] == "paused" and not second_path.exists()
+    same = call("get_app_state")
+    control("open_next_project", project_path=paused["next_project_path"])
+    after = call("get_app_state")
+    for key in ("project_file", "project_changed", "active_camera_save_id", "timeline_marker"):
+        assert same[key] == after[key], (key, same[key], after[key])
     call("set_timeline_values", save_id=info["second_cube"], values={"POS_X": 7})
     assert call("get_app_state")["project_changed"]
+    wait(lambda: status()["editor_idle"])
+    failure = control("open_next_project", project_path=paused["next_project_path"], error=True)
+    assert "Save or discard" in failure["content"][0]["text"], failure
+    assert call("get_app_state")["project_changed"] and digest(second_project) == info["second_sha"]
+    assert not second_path.exists()
     control("resume")
     dirty = wait(lambda: (q if (q := status())["state"] == "paused" else None))
     assert jobs(dirty)[info["second"]]["state"] == "pending" and not second_path.exists()
@@ -239,3 +281,4 @@ else:
         assert digest(temporary) == partial_sha
     print("durable queue restored paused, required project snapshot, retried interrupted job from start, and retained all prior files")
     print("durable queue restored mixed project snapshots, paused for explicit project opens, refused dirty scene, and rendered distinct scenes")
+    print("explicit next project open validated exact target, rejected unsaved/dirty and changed snapshots, and never resumed automatically")

@@ -7,16 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
-#include "Render/RenderPassProfile.hpp"
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include "Render/TexturePage.hpp"
-#include "Asset/Sprite.hpp"
-#include <QCryptographicHash>
-#include <QJsonArray>
-#include <QJsonObject>
-#endif
 
 namespace CppProject
 {
@@ -205,106 +198,19 @@ namespace CppProject
 		sprite_save_lib(tex, IntType(0), fn);
 	}
 	
-	static QVector<IntType> texturePackResources;
-
-	static const QVector<IntType>& texture_pack_scan_resources()
-	{
-		static const BoolType indexed = qEnvironmentVariableIntValue("MINEIMATOR_PACK_TEXTURE_INDEX") == 1;
-		return indexed ? texturePackResources : Object::GetAll(ID_obj_resource);
-	}
-
-	void texture_pack_resources_changed()
-	{
-		texturePackResources.clear();
-		withAll (obj_resource, noone)
-			if (self->pack_res_texture_map != null_)
-				texturePackResources.append(self->id);
-	}
-
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-	QJsonObject texture_pack_index_snapshot()
-	{
-		QVector<IntType> actual;
-		withAll (obj_resource, noone)
-			if (self->pack_res_texture_map != null_)
-				actual.append(self->id);
-		bool valid = actual == texturePackResources;
-		QJsonArray packs;
-		for (Scope<obj_resource> self(actual, noone); self.IsValid(); self.NextObject())
-		{
-			QSet<TexturePage*> chain;
-			QJsonArray pages;
-			const IntType root = self->pack_texture_page;
-			if (root < 0 || root >= TexturePage::pages.size() || !TexturePage::pages[root])
-			{
-				valid = false;
-				continue;
-			}
-			for (TexturePage* page = TexturePage::pages[root]; page; page = page->nextPage)
-			{
-				if (chain.contains(page))
-				{
-					valid = false;
-					break;
-				}
-				chain.insert(page);
-				QCryptographicHash hash(QCryptographicHash::Sha256);
-				if (page->image.isNull() || page->image.format() != QImage::Format_RGBA8888)
-					valid = false;
-				else
-					for (int y = 0; y < page->image.height(); ++y)
-						hash.addData(reinterpret_cast<const char*>(page->image.constScanLine(y)), page->image.width() * 4);
-				for (auto* location : page->locations)
-					if (!location || location->page != page || TexturePageLocation::Find(location->id) != location ||
-						!page->image.rect().contains(location->allocatedRect) || !location->allocatedRect.contains(location->rect))
-						valid = false;
-				pages.append(QJsonObject{{"size", qint64(page->size)}, {"locations", page->locations.size()},
-					{"rgba_sha256", QString::fromLatin1(hash.result().toHex())}});
-			}
-			IntType entries = 0;
-			QSet<IntType> packedIds;
-			for (VarType key = ds_map_find_first(self->pack_res_texture_map); !is_undefined(key);
-				key = ds_map_find_next(self->pack_res_texture_map, key))
-			{
-				entries++;
-				const IntType packed = DsMap(self->pack_res_texture_map).Value(key);
-				Sprite* sprite = FindSprite(packed);
-				if (!sprite_exists(key.ToInt()) || !sprite || packedIds.contains(packed))
-				{
-					valid = false;
-					continue;
-				}
-				packedIds.insert(packed);
-				for (auto* frame : sprite->frames)
-					if (frame->pageLoc && (!chain.contains(frame->pageLoc->page) ||
-						TexturePageLocation::Find(frame->pageLoc->id) != frame->pageLoc))
-						valid = false;
-			}
-			packs.append(QJsonObject{{"filename", self->filename.ToStr().QStr()}, {"builtin", self->id == global::mc_res},
-				{"entries", qint64(entries)}, {"pages", pages}});
-		}
-		return QJsonObject{{"valid", valid}, {"resource_count", Object::GetAll(ID_obj_resource).size()},
-			{"active_count", actual.size()}, {"packs", packs}};
-	}
-#endif
-
 	void texture_free(VarType tex)
 	{
 		ds_map_delete(global::texture_res_map, tex);
+		withAll (obj_resource, noone)
 		{
-			const auto& candidates = texture_pack_scan_resources();
-			RenderPassProfile::PackTextureClock clock(false, candidates.size(), texturePackResources.size());
-			for (Scope<obj_resource> self(candidates, noone); self.IsValid(); self.NextObject())
+			if (self->pack_res_texture_map != null_)
 			{
-				if (self->pack_res_texture_map != null_)
+				VarType packedtex = DsMap(self->pack_res_texture_map).Value(tex);
+				if (!is_undefined(packedtex))
 				{
-					VarType packedtex = DsMap(self->pack_res_texture_map).Value(tex);
-					if (!is_undefined(packedtex))
-					{
-						ds_map_delete(self->pack_res_texture_map, tex);
-						if (sprite_exists((IntType)(packedtex)))
-							sprite_delete((IntType)(packedtex));
-					}
+					ds_map_delete(self->pack_res_texture_map, tex);
+					if (sprite_exists((IntType)(packedtex)))
+						sprite_delete((IntType)(packedtex));
 				}
 			}
 		}
@@ -348,14 +254,8 @@ namespace CppProject
 		texture_page_add(tex, large ? RealType(texture_page_res) : RealType(texture_page_ui));
 		DsMap(global::texture_res_map)[tex] = true;
 		if (!large)
-		{
-			const auto& candidates = texture_pack_scan_resources();
-			RenderPassProfile::PackTextureClock clock(true, candidates.size(), texturePackResources.size());
-			for (Scope<obj_resource> self(candidates, noone); self.IsValid(); self.NextObject())
-			{
+			withAll (obj_resource, noone)
 				res_add_pack_res_texture(ScopeAny(self), tex);
-			}
-		}
 		
 		return tex;
 	}
@@ -401,7 +301,6 @@ namespace CppProject
 	
 	void texture_startup()
 	{
-		texturePackResources.clear();
 		global::texture_res_map = ds_map_create();
 		global::texture_page_current = texture_page_ui;
 		global::texture_page_count = IntType(2);
@@ -879,14 +778,15 @@ namespace CppProject
 					if (sound == null_ || !idBool(sound, ready))
 						continue;
 					length = tl_keyframe_length(self->id);
-					if (self->position + length < markerpos)
+					if (self->position + length <= markerpos)
 						continue;
 					if (self->position > markerpos)
 						break;
 					soundduration = idReal(sound, sound_samples) / sample_rate_;
 					pitch = self->value.Value(e_value_SOUND_PITCH);
-					offset = (self->value.Value(e_value_SOUND_START) + (markerpos - self->position) / global::_app->project_tempo) * pitch;
-					offset = mod(offset, soundduration);
+					offset = AudioClipSourcePosition(self->id, markerpos.ToReal());
+					if (offset < 0)
+						continue;
 					if (dir < IntType(0))
 						offset = max({ IntType(0), offset - burstms / IntType(1000) * pitch });
 					playindex = audio_play_sound(idInt(sound, sound_index), IntType(0), self->value.Value(e_value_SOUND_END) > IntType(0));

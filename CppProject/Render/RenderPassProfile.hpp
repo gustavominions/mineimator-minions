@@ -50,39 +50,41 @@ namespace CppProject
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
 
-		struct PackTextureStats
+		struct ProjectedClearStats
 		{
-			std::uint64_t calls = 0, scanned = 0, active = 0;
+			std::uint64_t requests = 0, shadowless = 0, safe = 0, reusable = 0, skipped = 0, requestedColorBytes = 0, colorFillBytes = 0;
 			std::int64_t nanoseconds = 0;
 		};
-		std::array<PackTextureStats, 2> packTextureStats{};
+		ProjectedClearStats projectedClear;
 
-		class PackTextureClock
+		class ProjectedClearClock
 		{
 		public:
-			PackTextureClock(bool adding, std::uint64_t candidates, std::uint64_t maps) :
-				profile(active), index(adding ? 0 : 1), scanned(candidates), activeMaps(maps)
+			ProjectedClearClock(bool shadowless, bool safe, bool reusable, bool skipped, std::uint64_t bytes) : profile(active)
 			{
-				if (profile)
-					start = std::chrono::steady_clock::now();
+				if (!profile)
+					return;
+				auto& stats = profile->projectedClear;
+				stats.requests++;
+				stats.shadowless += shadowless;
+				stats.safe += safe;
+				stats.reusable += reusable;
+				stats.skipped += skipped;
+				stats.requestedColorBytes += bytes;
+				stats.colorFillBytes += skipped ? 0 : bytes;
+				start = std::chrono::steady_clock::now();
 			}
-			~PackTextureClock()
+			~ProjectedClearClock()
 			{
 				if (profile)
-				{
-					auto& stats = profile->packTextureStats[index];
-					stats.calls++;
-					stats.scanned += scanned;
-					stats.active += activeMaps;
-					stats.nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
+					profile->projectedClear.nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
 						std::chrono::steady_clock::now() - start).count();
-				}
 			}
+			ProjectedClearClock(const ProjectedClearClock&) = delete;
+			ProjectedClearClock& operator=(const ProjectedClearClock&) = delete;
 
 		private:
 			RenderPassProfile* profile;
-			std::size_t index;
-			std::uint64_t scanned, activeMaps;
 			std::chrono::steady_clock::time_point start;
 		};
 

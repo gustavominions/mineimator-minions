@@ -130,6 +130,7 @@ jobs:
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
       - name: build and test editor
+        id: atlas_editor_build
         run: |
           build_type=Debug
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
@@ -534,6 +535,7 @@ jobs:
           fi
 
       - name: verify native texture region upload
+        if: always() && steps.atlas_editor_build.outcome == 'success'
         timeout-minutes: 5
         run: |
           set -euo pipefail

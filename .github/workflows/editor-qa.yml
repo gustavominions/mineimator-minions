@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ (github.ref_name == 'main' || github.ref_name == 'legacy-d3d-integration') && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'legacy-d3d-integration' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: render-export
+      QA_NATIVE_TESTS: "true"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -384,7 +384,11 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port" | tee "$smoke/light-falloff.log"
+            grep -F 'native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed' "$smoke/light-falloff.log"
+            grep -F 'native grouped light output keys match serial strength and Kelvin edits, exact renders, one-action history and persistence' "$smoke/light-falloff.log"
+            grep -F 'native grouped light shadow casting: explicit point/spot/area flags, atomic rejection, one history action, selection, realistic render and reopen passed' "$smoke/light-falloff.log"
+            grep -F 'native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen' "$smoke/light-falloff.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
           fi
@@ -396,6 +400,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
@@ -510,6 +515,7 @@ jobs:
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

@@ -201,6 +201,8 @@ namespace CppProject
 			BoolType forceTexScale = false;
 			IntType bufferOffset, bufferSize, totalBufferSize;
 			IntType glLocation = -1;
+			mutable unsigned char glScalarSize = 0;
+			mutable unsigned char glScalarData[16] = {};
 		};
 		QVector<UniformState> uniforms;
 		IntType numUniforms = 0;

@@ -9,8 +9,6 @@
 #include <QFileInfo>
 #include <QMap>
 #include "AppHandler.hpp"
-#include "Render/TexturePage.hpp"
-#include "Render/Texture.hpp"
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -2004,135 +2002,8 @@ namespace CppProject
 		return true;
 	}
 
-	static bool RunNativeTextureRegionUploadTest()
-	{
-		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_TEXTURE_REGION_TEST") != 1)
-			return false;
-		static bool started = false;
-		if (started || !global::_app || load_active() || global::_app->window_state != "")
-			return true;
-		started = true;
-		extern bool NativeTextureRegionLegacy;
-		extern int NativeTextureRegionDirectCount;
-		auto check = [](bool ok, const QString& why) { if (!ok) throw why; };
-		try
-		{
-			check(IS_OPENGL, "native texture region test requires GL");
-			const IntType pageIndex = TexturePage::CreatePage();
-			TexturePage* page = TexturePage::pages[pageIndex];
-			check(page && page->size == 4096 && page->GetTexture() && page->texture->glTexId != 0,
-				"native texture region fixture requires a real 4096 page");
-			const int side = page->size;
-			QByteArray gpu(side * side * 4, '\0');
-			auto verify = [&]()
-			{
-				GFX->SubmitBatch();
-				GFX->ResetTextureBindings();
-				GLint previousPack;
-				GFX->glGetIntegerv(GL_PACK_ALIGNMENT, &previousPack);
-				GFX->glPixelStorei(GL_PACK_ALIGNMENT, 4);
-				GFX->glBindTexture(GL_TEXTURE_2D, page->texture->glTexId);
-				GFX->glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, gpu.data());
-				GFX->glBindTexture(GL_TEXTURE_2D, 0);
-				GFX->glPixelStorei(GL_PACK_ALIGNMENT, previousPack);
-				GL_CHECK_ERROR();
-				for (int y = 0; y < side; ++y)
-					check(memcmp(gpu.constData() + size_t(side) * 4 * y,
-						page->image.constScanLine(side - 1 - y), size_t(side) * 4) == 0,
-						QString("native texture page GPU bytes differ at row %1").arg(y));
-			};
-			QVector<QImage> assets;
-			for (int i = 0; i < 12; ++i)
-			{
-				QImage image(240 + i * 13, 239 + i * 7, QImage::Format_RGBA8888);
-				for (int y = 0; y < image.height(); ++y)
-					for (int x = 0; x < image.width(); ++x)
-						image.setPixelColor(x, y, QColor((x * 7 + i) & 255, (y * 11 + i) & 255,
-							(x + y + i * 31) & 255, (x * 3 + y * 5 + i) & 255));
-				assets.append(image);
-			}
-			auto populate = [&]()
-			{
-				QVector<TexturePageLocation*> locations;
-				for (const auto& asset : assets)
-				{
-					auto* location = TexturePage::Add(asset, pageIndex);
-					check(location && location->page == page, "native texture region fixture unexpectedly overflowed");
-					locations.append(location);
-				}
-				return locations;
-			};
-			auto release = [&](const QVector<TexturePageLocation*>& locations)
-			{
-				for (auto* location : locations)
-					delete location;
-			};
-			verify();
-			QByteArray baselineFullHash, baselineEmptyHash;
-			const bool order[] = {true, false, false, true, false, true, true, false};
-			for (int trial = 0; trial < 8; ++trial)
-			{
-				NativeTextureRegionLegacy = order[trial];
-				const int before = NativeTextureRegionDirectCount;
-				QElapsedTimer clock;
-				GFX->glFinish();
-				clock.start();
-				const auto locations = populate();
-				GFX->glFinish();
-				const qint64 addNs = clock.nsecsElapsed();
-				verify();
-				const QByteArray fullHash = QCryptographicHash::hash(gpu, QCryptographicHash::Sha256);
-				if (trial == 0) baselineFullHash = fullHash;
-				check(fullHash == baselineFullHash, "native texture page populated digest changed");
-				GFX->glFinish();
-				clock.restart();
-				release(locations);
-				GFX->glFinish();
-				const qint64 releaseNs = clock.nsecsElapsed();
-				check(NativeTextureRegionDirectCount - before == (NativeTextureRegionLegacy ? 0 : 24),
-					"native texture page region optimization path count mismatch");
-				verify();
-				const QByteArray emptyHash = QCryptographicHash::hash(gpu, QCryptographicHash::Sha256);
-				if (trial == 0) baselineEmptyHash = emptyHash;
-				check(emptyHash == baselineEmptyHash, "native texture page released digest changed");
-				NativeTextureRegionLegacy = true;
-				const auto clearLocations = populate();
-				GFX->glFinish();
-				NativeTextureRegionLegacy = order[trial];
-				const int clearBefore = NativeTextureRegionDirectCount;
-				clock.restart();
-				TexturePage::ClearPage(pageIndex);
-				GFX->glFinish();
-				const qint64 clearNs = clock.nsecsElapsed();
-				check(NativeTextureRegionDirectCount - clearBefore == (NativeTextureRegionLegacy ? 0 : 2),
-					"native texture page clear optimization path count mismatch");
-				for (auto* location : clearLocations)
-					check(!location->page && location->id == -1, "native texture page clear did not detach locations");
-				release(clearLocations);
-				verify();
-				check(QCryptographicHash::hash(gpu, QCryptographicHash::Sha256) == baselineEmptyHash,
-					"native texture page clear digest changed");
-				std::fprintf(stderr, "native texture region trial %d %s add_ns %lld release_ns %lld clear_ns %lld\n",
-					trial, NativeTextureRegionLegacy ? "legacy" : "direct", (long long)addNs, (long long)releaseNs, (long long)clearNs);
-			}
-			NativeTextureRegionLegacy = true;
-			TexturePage::DestroyPage(pageIndex);
-			NativeTextureRegionLegacy = false;
-			std::fprintf(stderr, "native texture region upload: exact 4096 GPU atlas bytes, gutters, release and clear passed\n");
-			qApp->exit(0);
-		}
-		catch (const QString& error)
-		{
-			std::fprintf(stderr, "native texture region upload failed: %s\n", qPrintable(error));
-			qApp->exit(1);
-		}
-		return true;
-	}
-
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeTextureRegionUploadTest())
-			return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

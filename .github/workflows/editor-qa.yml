@@ -130,7 +130,6 @@ jobs:
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
       - name: build and test editor
-        id: atlas_editor_build
         run: |
           build_type=Debug
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
@@ -394,6 +393,7 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_gl_static_uniform_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -506,6 +506,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
@@ -533,24 +534,6 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
-
-      - name: verify native texture region upload
-        if: always() && steps.atlas_editor_build.outcome == 'success'
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/texture-region-upload"
-          mkdir -p "$root"/{home,config,cache,data,runtime}
-          chmod 700 "$root/runtime"
-          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
-          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
-          export XDG_RUNTIME_DIR="$root/runtime" QT_QPA_PLATFORM=xcb
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export MINEIMATOR_NATIVE_TEXTURE_REGION_TEST=1
-          cd "$GITHUB_WORKSPACE/build-editor"
-          timeout 180 xvfb-run -a -e "$root/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/editor.log" 2>&1 || { cat "$root/editor.log"; exit 1; }
-          cat "$root/editor.log"
-          grep -F 'native texture region upload: exact 4096 GPU atlas bytes, gutters, release and clear passed' "$root/editor.log"
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

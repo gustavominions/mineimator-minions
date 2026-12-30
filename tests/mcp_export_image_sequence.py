@@ -247,47 +247,7 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
         restored()
         assert call("get_app_state")["project_render_samples"] == before["project_render_samples"]
     assert realistic_reference() == (default_samples, default_image)
-    save_result = call("project_action", action="save")
-    resaved = project.read_bytes()
-    if not save_result.get("saved") or resaved != source:
-        import hashlib
-        print("realistic sequence resave diagnostic", json.dumps(save_result, sort_keys=True),
-              "bytes", len(source), len(resaved), "sha256",
-              hashlib.sha256(source).hexdigest(), hashlib.sha256(resaved).hexdigest(), flush=True)
-        mismatch = next((i for i, (a, b) in enumerate(zip(source, resaved)) if a != b), min(len(source), len(resaved)))
-        print("realistic sequence first byte mismatch", mismatch,
-              repr(source[max(0, mismatch - 96):mismatch + 120]),
-              repr(resaved[max(0, mismatch - 96):mismatch + 120]), flush=True)
-        changes = []
-        def changed(a, b, path="$"):
-            if type(a) is not type(b):
-                changes.append((path, repr(a)[:250], repr(b)[:250]))
-            elif isinstance(a, dict):
-                if list(a) != list(b):
-                    changes.append((path + ".<keys/order>", repr(list(a))[:250], repr(list(b))[:250]))
-                for key in sorted(a.keys() | b.keys()):
-                    if key not in a or key not in b:
-                        changes.append((path + "." + key, repr(a.get(key, "<missing>"))[:250], repr(b.get(key, "<missing>"))[:250]))
-                    else:
-                        changed(a[key], b[key], path + "." + key)
-            elif isinstance(a, list):
-                if len(a) != len(b):
-                    changes.append((path + ".<length>", len(a), len(b)))
-                for i, (x, y) in enumerate(zip(a, b)):
-                    changed(x, y, path + "[" + str(i) + "]")
-            elif a != b:
-                changes.append((path, repr(a)[:250], repr(b)[:250]))
-        try:
-            changed(json.loads(source), json.loads(resaved))
-            print("realistic sequence changed fields", len(changes), json.dumps(changes[:100]), flush=True)
-        except Exception as err:
-            print("realistic sequence JSON diagnostic error", repr(err), flush=True)
-        try:
-            print("realistic sequence state after resave", json.dumps(call("get_app_state"), sort_keys=True), flush=True)
-            print("realistic sequence queue after resave", json.dumps(call("render_queue_status"), sort_keys=True), flush=True)
-        except Exception as err:
-            print("realistic sequence state diagnostic error", repr(err), flush=True)
-    assert save_result["saved"] and resaved == source
+    assert call("project_action", action="save")["saved"] and project.read_bytes() == source
     print("Realistic PNG sequence sample overrides matched exact native preview bytes and did not mutate preset or project", flush=True)
 
     target = root / "quality-retry.mp4"

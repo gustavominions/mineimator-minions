@@ -118,8 +118,6 @@ namespace CppProject
 		}
 	}
 
-	bool NativeTextureRegionLegacy = false;
-	int NativeTextureRegionDirectCount = 0;
 	void Texture::UpdateRegion(const QImage& image, QRect rect)
 	{
 		rect = rect.intersected(image.rect());
@@ -162,9 +160,8 @@ namespace CppProject
 		{
 			// Match the vertically flipped storage used when creating the texture
 			QImage pixels;
-			if (!NativeTextureRegionLegacy && image.format() == QImage::Format_RGBA8888)
+			if (image.format() == QImage::Format_RGBA8888)
 			{
-				++NativeTextureRegionDirectCount;
 				pixels = QImage(rect.size(), QImage::Format_RGBA8888);
 				if (pixels.isNull())
 					return;

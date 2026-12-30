@@ -274,21 +274,45 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
     call("set_playback",marker=14,playing=False)
     layered=images()
+    layered_track=track(fresh)
+    layered_world=call("get_timeline",save_id=fresh)["world_pos"]
+    layered_document=document()
+    assert layered_track[0]["cycles"]==3
     call("set_animation_layer",save_id=fresh,clip_id=imported_id,layer_id=repeat,start_frame=4,enabled=False)
     disabled=images()
     assert all(disabled[mode]!=layered[mode] for mode in layered)
     call("set_timeline_values",save_id=fresh,values={"POS_X":8.5})
     assert images()==layered
     call("history_action",action="undo")
+    undo_base_track=track(fresh)
+    undo_base_world=call("get_timeline",save_id=fresh)["world_pos"]
     call("history_action",action="undo")
-    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
-    assert call("get_timeline",save_id=fresh)["values"]==before_values
-    assert images()==layered and track(fresh)[0]["cycles"]==3
+    restored=call("get_timeline",save_id=fresh)
+    restored_track=track(fresh)
+    restored_document=document()
+    restored_state=call("get_app_state")
+    assert persistent_keys(restored)==before_keys
+    assert restored["values"]==before_values
+    restored_images=images()
+    if restored_images!=layered or restored_track!=layered_track or restored_document!=layered_document:
+        print("animation layer undo mismatch",json.dumps({"layered_images":layered,"restored_images":restored_images,
+            "layered_world":layered_world,"undo_base_world":undo_base_world,"restored_world":restored["world_pos"],
+            "layered_track":layered_track,"undo_base_track":undo_base_track,"restored_track":restored_track,
+            "restored_document":restored_document,"layered_document":layered_document,
+            "restored_state":restored_state}),flush=True)
+        print("animation layer explicit reevaluation",json.dumps({"x14":x_at(fresh,14),"images":images()}),flush=True)
+    assert restored_track==layered_track and restored_document==layered_document,(restored_track,layered_track)
+    assert restored_images==layered,(restored_images,layered)
     saved=call("project_action",action="save")
     assert json.loads(Path(saved["path"]).read_bytes())["format"]==43
     call("project_action",action="open",path=saved["path"])
-    assert document()["clips"]==[dict(original_content,id=imported_id)] and track(fresh)[0]["cycles"]==3
-    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys and images()==layered
+    reopened_document=document()
+    reopened_track=track(fresh)
+    reopened_timeline=call("get_timeline",save_id=fresh)
+    reopened_images=images()
+    assert reopened_document==layered_document and reopened_track==layered_track,(reopened_document,layered_document)
+    assert persistent_keys(reopened_timeline)==before_keys
+    assert reopened_images==layered,(reopened_images,layered,reopened_timeline["world_pos"],call("get_app_state"))
     assert clip_file.read_bytes()==clip_bytes
     print("native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",flush=True)
     call("project_action", action="new", name="layer-test-finished", folder=tmp)

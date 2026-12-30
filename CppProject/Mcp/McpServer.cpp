@@ -757,6 +757,10 @@ namespace CppProject
 			{
 				if (!jv.isString())
 					return false;
+				if (vid == e_value_MODIFIER_AUDIO_MODE && jv.toString() != "overall" && jv.toString() != "frequency")
+					return false;
+				if (vid == e_value_MODIFIER_AUDIO_RESPONSE_MODE && jv.toString() != "pulse" && jv.toString() != "sway")
+					return false;
 				value = StringType(jv.toString());
 				return true;
 			}
@@ -777,6 +781,8 @@ namespace CppProject
 				value = save_id_find(StringType(jv.toString()));
 				if (value == null_)
 					return false;
+				if (vid == e_value_MODIFIER_AUDIO_SOURCE)
+					return audio_reactive_source_valid(value);
 				if (tl_value_is_texture(vid) && (value == project_pack_res || value == particle_sheet))
 					return true;
 				if (tl_value_is_texture(vid) || vid == e_value_TEXT_FONT || vid == e_value_SOUND_OBJ)

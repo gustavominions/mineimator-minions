@@ -713,6 +713,11 @@ namespace CppProject
 				idBool(curtl, update_matrix) = true;
 				idBool(curtl, modifier_shake_update) = false;
 			}
+			if (idBool(curtl, modifier_values_applied) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_REACTIVE) > 0 &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_STRENGTH) != IntType(0) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_SOURCE) != null_)
+				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
 			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl)))
@@ -761,6 +766,7 @@ namespace CppProject
 				if (transformupdate)
 				{
 					posebend = tl_update_transform(self, usepaths, updatepose, hasik);
+					BoolType audioReactiveApplied = false;
 					if (sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_INTENSITY) != IntType(0))
 					{
 						RealType shaketime;
@@ -808,6 +814,7 @@ namespace CppProject
 							RealType s_boost = max({ 0.01, IntType(1) + resp * 0.5 });
 							MatrixType audiomat = matrix_create(vec3(IntType(0), IntType(0), resp * IntType(4)), vec3(IntType(0)), vec3(s_boost, s_boost, s_boost));
 							sVar(matrix) = matrix_multiply(audiomat, sVar(matrix));
+							audioReactiveApplied = true;
 						}
 					}
 					BoolType copyrotation = false;
@@ -938,7 +945,7 @@ namespace CppProject
 						sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
 						sMat(matrix_rotation) = lookrot;
 					}
-					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0)
+					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
 					{
 						sVar(world_pos) = matrix_position(sVar(matrix));
 						if (!copyrotation)

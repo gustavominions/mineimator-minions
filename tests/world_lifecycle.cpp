@@ -3,6 +3,8 @@
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
+#include "Asset/VertexBuffer.hpp"
+#include <cmath>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -1333,6 +1335,329 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeSaveAsMedia(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid() || !QDir(directory.path()).mkpath("project") ||
+			!QDir(directory.path()).mkpath("failed-copy") || !QDir(directory.path()).mkpath("copy"))
+			throw QString("native Save As media fixture directory failed");
+		const QString folder = directory.filePath("project");
+		const QString original = directory.filePath("project/original.miproject");
+		const QString texture = directory.filePath("project/texture.png");
+		const QString moved = directory.filePath("texture.png");
+		global::_app->project_folder = StringType(folder);
+		global::_app->project_name = StringType("original");
+		global::_app->project_file = StringType(original);
+		global::load_folder = StringType(folder);
+		global::save_folder = StringType(folder);
+		QImage image(4, 4, QImage::Format_RGBA8888);
+		image.fill(QColor(17, 42, 91, 255));
+		if (!image.save(texture))
+			throw QString("native Save As media fixture texture creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native Save As media fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray textureBytes = read(texture);
+		const IntType id = new_res(appScope, StringType(texture), e_res_type_TEXTURE);
+		auto* resource = ObjTypeOpt(obj_resource, id);
+		if (!resource)
+			throw QString("native Save As media fixture resource creation failed");
+		resource->loaded = true;
+		res_load(ScopeAny(id));
+		project_reset_loaded(appScope);
+		project_update_counts();
+		if (resource->texture == null_ || !project_save(appScope))
+			throw QString("native Save As media fixture original project save failed");
+		const VarType saveId = resource->save_id;
+		const VarType textureId = resource->texture;
+		const VarType author = global::_app->project_author, description = global::_app->project_description;
+		const QByteArray projectBytes = read(original);
+		const auto originalJson = QJsonDocument::fromJson(projectBytes).object();
+		bool referenced = false;
+		for (const auto& entry : originalJson.value("resources").toArray())
+			if (entry.toObject().value("id").toString() == saveId.ToStr().QStr())
+				referenced = true;
+		if (!referenced || !QFile::rename(texture, moved) || QFileInfo::exists(texture) || read(moved) != textureBytes)
+			throw QString("native Save As media fixture missing source setup failed");
+		std::fprintf(stderr, "native Save As media original saved and externally moved texture verified\n");
+		std::fflush(stderr);
+		const QString failedCopy = directory.filePath("failed-copy");
+		if (project_save_as_to(appScope, StringType(failedCopy), StringType("copy"), author, description, false))
+			throw QString("native Save As media accepted a missing source texture");
+		if (global::_app->project_file != StringType(original) || global::_app->project_folder != StringType(folder) ||
+			global::_app->project_name != "original" || global::_app->project_author != author ||
+			global::_app->project_description != description || global::load_folder != StringType(folder) ||
+			global::save_folder != StringType(folder) || save_id_find(saveId) != id || resource->texture != textureId ||
+			global::_app->project_changed || QFileInfo::exists(QDir(failedCopy).filePath("copy.miproject")) ||
+			read(original) != projectBytes || read(moved) != textureBytes)
+			throw QString("native Save As media failed copy changed original state");
+		if (!QFile::rename(moved, texture))
+			throw QString("native Save As media fixture restore failed");
+		const QString blockedCopy = directory.filePath("blocked-copy");
+		if (!QDir(directory.path()).mkpath("blocked-copy/texture.png") ||
+			project_save_as_to(appScope, StringType(blockedCopy), StringType("copy"), author, description, false) ||
+			!QFileInfo(QDir(blockedCopy).filePath("texture.png")).isDir() ||
+			QFileInfo::exists(QDir(blockedCopy).filePath("copy.miproject")) ||
+			global::_app->project_file != StringType(original) || global::_app->project_folder != StringType(folder) ||
+			global::_app->project_name != "original" || global::load_folder != StringType(folder) ||
+			global::save_folder != StringType(folder) || resource->texture != textureId || save_id_find(saveId) != id ||
+			global::_app->project_changed || read(original) != projectBytes || read(texture) != textureBytes)
+			throw QString("native Save As media blocked destination changed original state");
+		const QString copy = directory.filePath("copy");
+		if (!project_save_as_to(appScope, StringType(copy), StringType("copy"), author, description, false) ||
+			global::_app->project_file != StringType(QDir(copy).filePath("copy.miproject")) ||
+			read(QDir(copy).filePath("texture.png")) != textureBytes || read(texture) != textureBytes ||
+			read(original) != projectBytes || resource->texture != textureId || save_id_find(saveId) != id)
+			throw QString("native Save As media retry failed");
+		const auto saved = QJsonDocument::fromJson(read(QDir(copy).filePath("copy.miproject"))).object();
+		if (saved.value("resources") != originalJson.value("resources"))
+			throw QString("native Save As media retry changed resource references");
+		std::fprintf(stderr, "native Save As media rejects missing files and preserves original project before exact retry\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeBlockRescale(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native block rescale fixture directory failed");
+		const QString folder = directory.path();
+		const QString project = directory.filePath("rescale.miproject");
+		global::_app->project_folder = StringType(folder);
+		global::_app->project_name = StringType("rescale");
+		global::_app->project_file = StringType(project);
+		global::load_folder = StringType(folder);
+		global::save_folder = StringType(folder);
+		const QStringList faces{"north", "south", "east", "west", "up", "down"};
+		const QColor colors[]{QColor(205, 35, 55), QColor(42, 184, 77), QColor(58, 89, 211),
+			QColor(232, 178, 39), QColor(181, 62, 191), QColor(36, 184, 205)};
+		QJsonObject textures, faceMap;
+		for (int i = 0; i < faces.size(); ++i)
+		{
+			const QString name = QString("rescale-face-%1").arg(i);
+			QImage image(16, 16, QImage::Format_RGBA8888);
+			image.fill(colors[i]);
+			image.setPixelColor(3, 5, Qt::white);
+			image.setPixelColor(11, 10, Qt::black);
+			if (!image.save(directory.filePath(name + ".png")))
+				throw QString("native block rescale fixture texture save failed");
+			textures.insert(faces[i], name);
+			faceMap.insert(faces[i], QJsonObject{{"texture", "#" + faces[i]}, {"uv", QJsonArray{0, 0, 16, 16}}});
+		}
+		const double k = 1.082392200292394;
+		struct Case { const char* name; QJsonObject rotation; VecType angles, scale; };
+		const Case cases[]{
+			{"right-off", {{"x", 90}, {"rescale", false}}, {90, 0, 0}, {1, 1, 1}},
+			{"legacy", {{"axis", "x"}, {"angle", 22.5}, {"rescale", true}}, {22.5, 0, 0}, {1, k, k}},
+			{"legacy-modern", {{"x", 22.5}, {"rescale", true}}, {22.5, 0, 0}, {1, k, k}},
+			{"right-on", {{"x", 90}, {"rescale", true}}, {90, 0, 0}, {1, 1, 1}},
+			{"mixed", {{"x", 90}, {"y", 22.5}, {"rescale", true}}, {90, 0, 22.5}, {k, k, 1}},
+			{"mixed-off", {{"x", 90}, {"y", 22.5}, {"rescale", false}}, {90, 0, 22.5}, {1, 1, 1}},
+			{"past-right", {{"x", 112.5}, {"rescale", true}}, {112.5, 0, 0}, {1, k, k}},
+			{"negative-right", {{"x", -90}, {"rescale", true}}, {-90, 0, 0}, {1, 1, 1}},
+		};
+		auto verifyGeometry = [&](const Case& c, IntType id, const QString& fn) {
+			const VarType parsed = block_load_model_file(StringType(fn), id);
+			auto* model = ObjTypeOpt(obj_block_load_model_file, parsed);
+			if (!model || model->element_amount != 1)
+				throw QString("native block rescale fixture model parse failed");
+			auto* element = ObjTypeOpt(obj_block_load_element, model->element.Value(0));
+			if (!element || !element->rotated)
+				throw QString("native block rescale fixture rotation missing");
+			const VecType origin(8, 6, 7);
+			const VecType zero(0, 0, 0), one(1, 1, 1);
+			MatrixType expected = matrix_create(-origin, zero, one);
+			expected = matrix_multiply(expected, matrix_create(zero, zero, c.scale));
+			expected = matrix_multiply(expected, matrix_create(zero, VecType(c.angles.x, 0, 0), one));
+			expected = matrix_multiply(expected, matrix_create(zero, VecType(0, 0, c.angles.z), one));
+			expected = matrix_multiply(expected, matrix_create(zero, VecType(0, c.angles.y, 0), one));
+			expected = matrix_multiply(expected, matrix_create(origin, zero, one));
+			bool valid = true;
+			for (int i = 0; i < 8; ++i)
+			{
+				const VecType p(i & 1 ? 13 : 2, i & 2 ? 8 : 1, i & 4 ? 10 : 3);
+				const VecType actual = point3D_mul_matrix(p, element->matrix);
+				const VecType oracle = point3D_mul_matrix(p, expected);
+				if (!std::isfinite(actual.x) || !std::isfinite(actual.y) || !std::isfinite(actual.z) ||
+					std::abs(actual.x - oracle.x) >= 0.0001 || std::abs(actual.y - oracle.y) >= 0.0001 ||
+					std::abs(actual.z - oracle.z) >= 0.0001)
+					std::fprintf(stderr, "native block rescale %s corner %d actual %.9g %.9g %.9g expected %.9g %.9g %.9g\n",
+						c.name, i, double(actual.x), double(actual.y), double(actual.z), double(oracle.x), double(oracle.y), double(oracle.z));
+				valid = valid && std::isfinite(actual.x) && std::isfinite(actual.y) && std::isfinite(actual.z) &&
+					std::abs(actual.x - oracle.x) < 0.0001 && std::abs(actual.y - oracle.y) < 0.0001 &&
+					std::abs(actual.z - oracle.z) < 0.0001 && actual.GetLength() < 64;
+			}
+			instance_destroy(ScopeAny(model->id));
+			if (!valid)
+				throw QString("native block rescale geometry differs from bounded oracle: %1").arg(c.name);
+		};
+		auto verifyMesh = [&](obj_resource* resource) {
+			if (!resource || resource->model_format != e_model_format_BLOCK || resource->model_block_map == null_)
+				throw QString("native block rescale fixture mesh missing");
+			const IntType map = resource->model_block_map;
+			IntType indices = 0;
+			for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
+			{
+				const auto* vbuf = FindVertexBuffer(DsMap(map).Value(key).ToInt());
+				if (!vbuf || !vbuf->completed || vbuf->bounds.empty)
+					throw QString("native block rescale fixture incomplete mesh");
+				indices += vbuf->numIndices;
+				for (IntType i = 0; i < vbuf->numVertices; ++i)
+				{
+					const auto& v = vbuf->vertexData.Value(i);
+					const VecType normal((v.data1 & 255) / 127.0 - 1,
+						((v.data1 >> 8) & 255) / 127.0 - 1, ((v.data1 >> 16) & 255) / 127.0 - 1);
+					if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+						std::abs(v.x) > 64 || std::abs(v.y) > 64 || std::abs(v.z) > 64 ||
+						std::abs(normal.GetLength() - 1) > 0.03)
+						throw QString("native block rescale fixture unbounded mesh or invalid normal");
+				}
+			}
+			if (indices != 36)
+				throw QString("native block rescale fixture expected all six complete faces");
+		};
+		auto previewPng = [&](IntType id, const QString& fn) {
+			auto* preview = ObjTypeOpt(obj_preview, global::_app->res_preview);
+			if (!preview)
+				throw QString("native block rescale fixture preview missing");
+			const VarType oldSurface = preview->surface, oldSelect = preview->select;
+			preview->surface = surface_require(null_, 128, 128);
+			preview->select = id;
+			preview_reset_view(ScopeAny(preview->id));
+			preview_surface_update(ScopeAny(preview->id), 0, 0, 128, 128, true, false, false);
+			const IntType surf = preview->surface;
+			const bool saved = surface_save(surf, StringType(fn));
+			preview->surface = oldSurface;
+			preview->select = oldSelect;
+			surface_free(surf);
+			QImage image(fn);
+			if (!saved || image.size() != QSize(128, 128))
+				throw QString("native block rescale fixture preview PNG missing");
+			int opaque = 0;
+			for (int y = 0; y < image.height(); ++y)
+				for (int x = 0; x < image.width(); ++x)
+					if (image.pixelColor(x, y).alpha() > 0)
+						++opaque;
+			if (opaque < 100 || opaque > 16000)
+				throw QString("native block rescale fixture preview did not show bounded model");
+			return image.convertToFormat(QImage::Format_RGBA8888);
+		};
+		QVector<VarType> ids;
+		QVector<QImage> previews;
+		for (const Case& c : cases)
+		{
+			QJsonObject rotation = c.rotation;
+			rotation.insert("origin", QJsonArray{8, 7, 6});
+			const QString fn = directory.filePath(QString(c.name) + ".json");
+			QFile file(fn);
+			const QJsonObject element{{"from", QJsonArray{2, 3, 1}}, {"to", QJsonArray{13, 10, 8}},
+				{"rotation", rotation}, {"faces", faceMap}};
+			const QByteArray json = QJsonDocument(QJsonObject{{"textures", textures},
+				{"elements", QJsonArray{element}}}).toJson(QJsonDocument::Compact);
+			if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size())
+				throw QString("native block rescale fixture model save failed");
+			file.close();
+			const IntType id = new_res(appScope, StringType(fn), e_res_type_MODEL);
+			auto* resource = ObjTypeOpt(obj_resource, id);
+			if (!resource)
+				throw QString("native block rescale fixture resource creation failed");
+			verifyGeometry(c, id, fn);
+			resource->loaded = true;
+			res_load(ScopeAny(id));
+			project_reset_loaded(appScope);
+			project_update_counts();
+			verifyMesh(resource);
+			ids.append(resource->save_id);
+			previews.append(previewPng(id, directory.filePath(QString(c.name) + ".png")));
+			if (ids.size() == 3)
+			{
+				if (previews[1] != previews[2] || previews[0] == previews[1])
+					throw QString("native block rescale fixture legacy and modern control PNG mismatch");
+				std::fprintf(stderr, "native block rescale off and legacy controls verified with six-face native mesh and PNG\n");
+				std::fflush(stderr);
+			}
+		}
+		if (previews[0] != previews[3] || previews[4] == previews[5])
+			throw QString("native block rescale fixture corrected PNG mismatch");
+		if (!project_save(appScope) || !project_load(appScope, StringType(project), true))
+			throw QString("native block rescale fixture project save and reopen failed");
+		for (int i = 0; i < ids.size(); ++i)
+		{
+			const IntType id = save_id_find(ids[i]);
+			auto* resource = ObjTypeOpt(obj_resource, id);
+			verifyMesh(resource);
+			if (previewPng(id, directory.filePath(QString("reopened-%1.png").arg(i))) != previews[i])
+				throw QString("native block rescale fixture reopened PNG mismatch: %1").arg(cases[i].name);
+		}
+		std::fprintf(stderr, "native block rescale bounded geometry normals and exact control PNGs preserved after project reopen\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeHistoryDirtySave(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native history dirty fixture directory failed");
+		const QString file = directory.filePath("history-dirty.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("history-dirty");
+		global::_app->project_file = StringType(file);
+		const RealType original = global::_app->project_tempo.ToReal();
+		const RealType edited = original == 32 ? 48 : 32;
+		auto bytes = [&]() {
+			QFile saved(file);
+			if (!saved.open(QIODevice::ReadOnly))
+				throw QString("native history dirty fixture file read failed");
+			return saved.readAll();
+		};
+		auto save = [&](RealType expected) {
+			if (!project_save(appScope) || global::_app->project_changed ||
+				QJsonDocument::fromJson(bytes()).object().value("project").toObject().value("tempo").toDouble() != expected)
+				throw QString("native history dirty fixture save failed");
+			return bytes();
+		};
+		const QByteArray initial = save(original);
+		action_toolbar_undo(appScope);
+		action_toolbar_redo(appScope);
+		if (global::_app->project_changed || global::_app->history_amount != 0 || bytes() != initial)
+			throw QString("native history dirty fixture empty history changed project");
+		action_project_tempo(appScope, edited, false);
+		if (global::_app->project_tempo != edited || !global::_app->project_changed ||
+			global::_app->history_amount != 1 || global::_app->history_pos != 0)
+			throw QString("native history dirty fixture authored tempo failed");
+		const QByteArray editedBytes = save(edited);
+		if (editedBytes == initial)
+			throw QString("native history dirty fixture edited save did not change bytes");
+		std::fprintf(stderr, "native history dirty fixture authored tempo and saved clean state verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != original || global::_app->history_pos != 1 || bytes() != editedBytes)
+			throw QString("native history dirty fixture undo did not restore original tempo");
+		if (!global::_app->project_changed)
+			throw QString("native history dirty undo altered saved project without marking it changed");
+		const QByteArray undoneBytes = save(original);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_changed || global::_app->history_pos != 1 || bytes() != undoneBytes)
+			throw QString("native history dirty fixture unavailable undo changed project");
+		action_toolbar_redo(appScope);
+		if (global::_app->project_tempo != edited || global::_app->history_pos != 0 || bytes() != undoneBytes)
+			throw QString("native history dirty fixture redo did not restore edited tempo");
+		if (!global::_app->project_changed)
+			throw QString("native history dirty redo altered saved project without marking it changed");
+		const QByteArray redoneBytes = save(edited);
+		action_toolbar_redo(appScope);
+		if (global::_app->project_changed || global::_app->history_pos != 0 || bytes() != redoneBytes)
+			throw QString("native history dirty fixture unavailable redo changed project");
+		if (!project_load(appScope, StringType(file), true) || global::_app->project_tempo != edited ||
+			global::_app->project_changed || bytes() != redoneBytes)
+			throw QString("native history dirty fixture reopened project differs");
+		std::fprintf(stderr, "native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1380,6 +1705,12 @@ namespace CppProject
 			CheckNativeResourceFormatHistory(scope);
 			project_reset(scope);
 			CheckNativeImageImportReplay(scope);
+			project_reset(scope);
+			CheckNativeSaveAsMedia(scope);
+			project_reset(scope);
+			CheckNativeBlockRescale(scope);
+			project_reset(scope);
+			CheckNativeHistoryDirtySave(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -1545,6 +1876,7 @@ namespace CppProject
 	bool RunNativeGradeFileUiTest();
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
+	bool RunNativeMaterialMapInspectorTest();
 
 
 	static bool RunNativeRenderQueueDialogTest()
@@ -2940,7 +3272,7 @@ namespace CppProject
 			return;
 		if (RunNativeGradeFileUiTest())
 			return;
-		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

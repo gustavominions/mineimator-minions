@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/png_encode_worker_stage.cpp'
 
 permissions:
   contents: read

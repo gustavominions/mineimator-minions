@@ -139,7 +139,7 @@ namespace
 		std::condition_variable cv;
 		std::deque<Frame> pending;
 		std::deque<Result> ready;
-		size_t slots = 0, peakSlots = 0;
+		size_t outstandingCount = 0, peakSlots = 0;
 		qint64 outstandingBytes = 0, peakBytes = 0;
 		bool stopped = false;
 		Latch* latch;
@@ -182,14 +182,14 @@ namespace
 		{
 			const qint64 size = source.sizeInBytes();
 			std::lock_guard<std::mutex> lock(mutex);
-			if (stopped || source.isNull() || size <= 0 || size > ByteLimit - outstandingBytes || slots >= SlotLimit)
+			if (stopped || source.isNull() || size <= 0 || size > ByteLimit - outstandingBytes || outstandingCount >= SlotLimit)
 				return false;
 			QImage copy = source.copy();
 			check(!copy.isNull() && copy.sizeInBytes() == size, "independent image capture failed");
 			pending.push_back(Frame{ordinal, level, directory, std::move(copy), size});
-			++slots;
+			++outstandingCount;
 			outstandingBytes += size;
-			peakSlots = std::max(peakSlots, slots);
+			peakSlots = std::max(peakSlots, outstandingCount);
 			peakBytes = std::max(peakBytes, outstandingBytes);
 			cv.notify_all();
 			return true;
@@ -203,7 +203,7 @@ namespace
 				return std::nullopt;
 			Result result = std::move(ready.front());
 			ready.pop_front();
-			--slots;
+			--outstandingCount;
 			outstandingBytes -= result.size;
 			return std::optional<Result>(std::move(result));
 		}
@@ -243,7 +243,7 @@ namespace
 	struct Trial
 	{
 		qint64 ns;
-		size_t slots;
+		size_t peakCount;
 		qint64 bytes;
 	};
 
@@ -283,7 +283,7 @@ namespace
 		const qint64 elapsed = clock.nsecsElapsed();
 		check(QDir(root).entryList(QDir::Files).size() == int(images.size()) &&
 			QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty(), "output count or staging cleanup differs");
-		return {elapsed, peakSlots, peakBytes};
+		return Trial{elapsed, peakSlots, peakBytes};
 	}
 
 	void compare(const QString& a, const QString& b, int count)
@@ -323,7 +323,7 @@ int main(int argc, char** argv)
 		const QString worker = directory(root, QString("worker-%1").arg(level));
 		trial(images, serial, level, false);
 		const Trial measured = trial(images, worker, level, true);
-		check(measured.slots == 2 && measured.bytes == 2 * images[0].sizeInBytes(), "worker bound not exercised");
+		check(measured.peakCount == 2 && measured.bytes == 2 * images[0].sizeInBytes(), "worker bound not exercised");
 		compare(serial, worker, 12);
 		for (int i = 1; i <= 12; ++i)
 			{
@@ -389,7 +389,7 @@ int main(int argc, char** argv)
 		compare(reference, name, 12);
 		std::printf("png worker trial %s %s %d wall_ns %lld peak_slots %zu peak_bytes %lld\n",
 			i < 4 ? "warmup" : "timed", threaded ? "worker" : "serial", i,
-			static_cast<long long>(measured.ns), measured.slots, static_cast<long long>(measured.bytes));
+			static_cast<long long>(measured.ns), measured.peakCount, static_cast<long long>(measured.bytes));
 		std::fflush(stdout);
 	}
 	std::puts("native Qt PNG worker exact default and levels 0/1/9, FIFO, cancellation, 4K memory bound and collision retention passed");

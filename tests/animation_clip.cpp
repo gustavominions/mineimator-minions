@@ -121,4 +121,26 @@ int main()
 	first.cycles = 1;
 	assert(ValidateAnimationClipInstance(first) && AnimationClipEnd(first, 60) == first.start);
 
+	AnimationClipInstance fade{clip, 4, 1, .5, LayerPosition, true, 3};
+	LayerPose neutral;
+	assert(EvaluateAnimationClipInstances(base, {fade}, 11.5, 60, neutral));
+	fade.fadeIn = .25;
+	fade.fadeOut = .25;
+	assert(ValidateAnimationClipInstance(fade));
+	assert(AnimationClipEnd(fade, 60) == 64);
+	assert(EvaluateAnimationClipInstances(base, {fade}, 4, 60, output));
+	assert(std::memcmp(output.data(), base.data(), sizeof(base)) == 0);
+	assert(EvaluateAnimationClipInstances(base, {fade}, 11.5, 60, output));
+	assert(output[0] == base[0] + (neutral[0] - base[0]) * .5);
+	assert(EvaluateAnimationClipInstances(base, {fade}, 64, 60, output));
+	assert(std::memcmp(output.data(), base.data(), sizeof(base)) == 0);
+	fade.fadeCurve = Animation::TransitionCurve::Linear;
+	assert(SampleAnimationClip(fade, 11.5, 60, sample) == AnimationClipSample::Active && sample.weight == .25);
+	fade.fadeIn = .8;
+	assert(!ValidateAnimationClipInstance(fade));
+	fade.fadeIn = 0;
+	fade.fadeOut = 0;
+	assert(EvaluateAnimationClipInstances(base, {fade}, 11.5, 60, output));
+	assert(std::memcmp(output.data(), neutral.data(), sizeof(neutral)) == 0);
+
 }

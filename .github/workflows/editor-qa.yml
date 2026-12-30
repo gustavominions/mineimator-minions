@@ -341,7 +341,11 @@ jobs:
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"

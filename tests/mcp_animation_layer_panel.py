@@ -22,7 +22,7 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
 
 
-def call(name, /, **args):
+def call(name, /, *, raw=False, **args):
     global rid
     rid += 1
     data = json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
@@ -34,7 +34,7 @@ def call(name, /, **args):
     assert "error" not in reply, reply
     result = reply["result"]
     assert not result.get("isError", False), (name, args, result)
-    return json.loads(result["content"][0]["text"])
+    return result if raw else json.loads(result["content"][0]["text"])
 
 
 def wait_for(predicate, label, timeout=20):
@@ -329,6 +329,21 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     wait_editor_idle()
     clip = call("create_animation_layer_clip", save_id=source, name="walk", start_frame=0, end_frame=10)["clip_id"]
     call("set_timeline_values", save_id=target, values={"POS_X": 1})
+    camera=call("create_object",type="camera",name="fade camera")["save_id"]
+    call("camera_look_at",save_id=camera,pos=[10,-100,35],target=[10,0,8])
+    call("set_environment",ground_show=False,sky_clouds_show=False)
+    graph={"version":10,"nodes":[{"id":1,"op":"scalar","value":2.5},
+        {"id":2,"op":"scalar","value":1.5},{"id":3,"op":"scalar","value":2.0},
+        {"id":4,"op":"fbm_noise","inputs":[1,2,3]}],"outputs":{"roughness":4}}
+    graph_state=call("set_shader_graph",save_id=source,graph=graph)
+    call("set_keyframe_channel_curve",save_id=source,frame=0,channel="POS_X",
+         ease_in=[.2,.8],ease_out=[.7,.1])
+    curve_state=call("get_timeline",save_id=source)["keyframes"][0]["channel_curves"]
+    area=call("create_object",type="area_light",name="compat disk",
+              values={"POS_X":1000,"LIGHT_STRENGTH":0})["save_id"]
+    call("set_area_light_shape",save_id=area,shape="disk")
+    actor=call("create_object",type="character",name="compat pose",values={"POS_X":1000})["save_id"]
+    pose=call("pose_library",action="capture",save_id=actor,name="compat pose")
     call("select_timelines", save_ids=[target])
     call("set_playback", tempo=60, marker=4, playing=False)
     wait_editor_idle()
@@ -456,13 +471,67 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("remove_animation_layer",save_id=target,layer_id=second)
     assert tracks(target)==[layer]
     print("native animation layer panel physical stack controls passed",flush=True)
+    markers = (6, 9.75, 13.5, 28.5, 32.25, 36)
+    neutral = {}
+    for marker in markers:
+        call("set_playback", marker=marker, playing=False)
+        neutral[marker] = call("get_timeline", save_id=target)["world_pos"][0]
+    def render_fade(frame):
+        return call("render_camera_frame",raw=True,camera_save_id=camera,renderer="quick",
+                    frame=frame,width=192,height=128,remove_background=True)["content"][1]["data"]
+    old_pixels={marker:render_fade(marker) for marker in (6, 9.75)}
+    set_text(dialog, "fadeIn", "80")
+    set_text(dialog, "fadeOut", "25")
+    invalid_before=call("get_app_state")
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=0 enabled=1)",offset)
+    assert tracks(target)==[layer] and call("get_app_state")==invalid_before
+    set_text(dialog, "fadeIn", "25")
+    set_text(dialog, "fadeOut", "25")
+    offset = opts.trace.stat().st_size
+    click_control(dialog, "update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)", offset)
+    faded = wait_for(lambda: tracks(target) and tracks(target)[0].get("fade_in") == 0.25 and tracks(target), "real fade controls")[0]
+    assert faded == dict(layer, fade_in=0.25, fade_out=0.25, fade_curve="smoothstep")
+    expected = {6:base, 9.75:base+(neutral[9.75]-base)*0.5, 13.5:neutral[13.5],
+                28.5:neutral[28.5], 32.25:base+(neutral[32.25]-base)*0.5, 36:base}
+    def check_fades():
+        for marker, value in expected.items():
+            call("set_playback", marker=marker, playing=False)
+            assert abs(call("get_timeline", save_id=target)["world_pos"][0]-value)<1e-6
+    check_fades()
+    faded_pixels={marker:render_fade(marker) for marker in (6,9.75)}
+    assert faded_pixels[6]!=old_pixels[6] and faded_pixels[9.75]!=old_pixels[9.75]
+    call("history_action", action="undo")
+    assert tracks(target)==[layer]
+    for marker, value in neutral.items():
+        call("set_playback", marker=marker, playing=False)
+        assert call("get_timeline", save_id=target)["world_pos"][0]==value
+    assert {marker:render_fade(marker) for marker in (6,9.75)}==old_pixels
+    call("history_action", action="redo")
+    assert tracks(target)==[faded]
+    check_fades()
     path = call("project_action", action="save")["path"]
+    persisted = json.loads(Path(path).read_bytes())
+    assert persisted["format"] == 44 and persisted["animation_layers"]["version"] == 3
+    assert persisted["pose_library"]["poses"]==[pose]
+    assert next(row for row in persisted["timelines"] if row["id"]==area)["area_disk"] is True
+    assert json.loads(next(row for row in persisted["timelines"] if row["id"]==source)["keyframes"]["0"]["CHANNEL_CURVES"])==curve_state
     call("project_action", action="open", path=path)
     wait_editor_idle()
     wait_for(lambda: not visible(dialog), "panel closed on project reset")
-    assert tracks(target) == [layer]
+    assert tracks(target) == [faded]
+    check_fades()
+    assert {marker:render_fade(marker) for marker in (6,9.75)}==faded_pixels
+    assert call("get_shader_graph",save_id=source)==graph_state
+    assert call("get_timeline",save_id=source)["keyframes"][0]["channel_curves"]==curve_state
+    assert call("get_timeline",save_id=area)["area_light_shape"]=="disk"
+    assert call("pose_library",action="get",pose_id=pose["id"])==pose
+    print("native animation layer fade panel, exact neutral undo and authored envelope persistence passed",flush=True)
     assert next(item for item in call("list_animation_layers")["clips"] if item["id"] == clip)["name"] == "5678"
     call("set_playback", marker=11, playing=False)
-    assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base + 7.5)) < 1e-6
+    expected_at_11 = base + 7.5 * ((5/7.5)**2 * (3-2*(5/7.5)))
+    assert abs(call("get_timeline", save_id=target)["world_pos"][0] - expected_at_11) < 1e-6
     call("project_action", action="new", name="layer-panel-finished", folder=tmp)
 print("native animation layer panel physical controls, history, persistence and reset passed")

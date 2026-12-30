@@ -55,7 +55,8 @@ namespace CppProject
 			}
 			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
 			const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
-			const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat);
+			const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat);
 			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat) ||
 				((diskProject || repeatProject) && ds_map_exists(rootmap, StringType("pose_library")));
 			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses, global::load_format.ToInt()))

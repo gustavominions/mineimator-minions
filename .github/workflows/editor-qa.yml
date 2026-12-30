@@ -341,7 +341,11 @@ jobs:
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
@@ -531,6 +535,7 @@ jobs:
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/resource-format-history-xvfb.log" -s "$display_args" \
@@ -545,6 +550,19 @@ jobs:
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/resource-format-history.log"
             grep -F 'native texture resources and independent material formats authored before history verified' "$smoke/resource-format-history.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/resource-format-history.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/resource-format-history.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
+            code=0
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/noop-drag-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/noop-drag.log" 2>&1 || code=$?
+            cat "$smoke/noop-drag.log"
+            test "$code" = 1
+            grep -F 'native timeline scale action and history passed' "$smoke/noop-drag.log"
+            grep -F 'native keyframe move replay and collision checks passed' "$smoke/noop-drag.log"
+            grep -F 'native no-op drag returned to exact keys with preexisting redo verified' "$smoke/noop-drag.log"
+            grep -F 'native keyframe move failed: native no-op keyframe history: returned drag discarded redo or dirtied project' "$smoke/noop-drag.log"
+            echo "native no-op drag baseline history failure reproduced"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

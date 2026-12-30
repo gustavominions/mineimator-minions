@@ -911,7 +911,8 @@ namespace CppProject
 		const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
 		const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
 		const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
-		const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat);
+		const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat);
 		if (global::load_format > project_format && !(allowlayers &&
 			(global::load_format == IntType(AnimationLayerProjectFormat) || channelCurves || poseLibrary || diskProject || repeatProject)))
 		{

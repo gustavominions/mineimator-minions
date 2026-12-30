@@ -1323,7 +1323,7 @@ namespace CppProject
 				indices += vbuf->numIndices;
 				for (IntType i = 0; i < vbuf->numVertices; ++i)
 				{
-					const auto& v = vbuf->vertexData[i];
+					const auto& v = vbuf->vertexData.Value(i);
 					const VecType normal((v.data1 & 255) / 127.0 - 1,
 						((v.data1 >> 8) & 255) / 127.0 - 1, ((v.data1 >> 16) & 255) / 127.0 - 1);
 					if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||

@@ -3309,9 +3309,9 @@ namespace CppProject
 			const IntType renderers[]={e_renderer_STANDARD,e_renderer_REALISTIC};
 			QMap<QString,QByteArray> expectedPixels,expectedPayloads;
 			QMap<QString,QVector<qint64>> expectedWork;
-			auto frame=[&](int renderer,int marker,bool measured,bool small)
+			auto frame=[&](int renderer,int marker,bool measured,bool smallScene)
 			{
-				const QString label=QString("%1-%2-%3").arg(renderer).arg(marker).arg(int(small));
+				const QString label=QString("%1-%2-%3").arg(renderer).arg(marker).arg(int(smallScene));
 				NativePaletteMeasure=false;NativePaletteInCall=false;
 				global::_app->timeline_marker=IntType(marker);
 				global::renderer_current=renderers[renderer];
@@ -3337,7 +3337,7 @@ namespace CppProject
 				check(colors.size()>5,"native palette frame blank");
 				if(measured)
 				{
-					check(!NativePalettePayloadInvalid && NativePaletteCloudCalls>0 && NativePalettePayloadCalls>(small?0:100) &&
+					check(!NativePalettePayloadInvalid && NativePaletteCloudCalls>0 && NativePalettePayloadCalls>(smallScene?0:100) &&
 						NativePaletteElements>NativePalettePayloadCalls*32,"native palette workload or actual float submission not exercised");
 					const QVector<qint64> work={NativePaletteCalls,NativePaletteCloudCalls,NativePalettePayloadCalls,NativePaletteElements};
 					const QByteArray payload=NativePaletteHash.result(),pixels=imageHash.result();
@@ -3345,7 +3345,7 @@ namespace CppProject
 						check(expectedPixels[label]==pixels && expectedPayloads[label]==payload && expectedWork[label]==work,"native palette pixel/payload/work mismatch "+label);
 					else {expectedPixels[label]=pixels;expectedPayloads[label]=payload;expectedWork[label]=work;}
 					std::fprintf(stderr,"native palette %s renderer=%s frame=%d small=%d phase_ms=%.3f hash_ms=%.3f wall_ms=%.3f calls=%lld cloud=%lld payload_calls=%lld elements=%lld\n",
-						NativePaletteLegacy?"legacy":"direct",renderer?"realistic":"standard",marker,int(small),
+						NativePaletteLegacy?"legacy":"direct",renderer?"realistic":"standard",marker,int(smallScene),
 						(NativePaletteNs-NativePaletteHashNs)/1e6,NativePaletteHashNs/1e6,wallMs,
 						(long long)NativePaletteCalls,(long long)NativePaletteCloudCalls,(long long)NativePalettePayloadCalls,(long long)NativePaletteElements);
 					std::fflush(stderr);

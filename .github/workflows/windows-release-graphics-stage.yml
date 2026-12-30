@@ -6,6 +6,7 @@ on:
     branches: [export-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'tests/world_lifecycle.cpp'
       - 'CppProject/Generated/Scripts72.cpp'
       - 'tests/mcp_palette_borrow_stage.py'
 

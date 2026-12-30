@@ -181,6 +181,16 @@ jobs:
             }
           }
 
+      - name: install audio video inspection tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
+
       - name: native release graphics checks
         timeout-minutes: 20
         shell: pwsh

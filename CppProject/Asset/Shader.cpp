@@ -503,11 +503,17 @@ namespace CppProject
 	#endif
 		if (IS_OPENGL)
 		{
+			const bool wasLinked = program->isLinked();
 			if (!program->bind())
 				return false;
 
-			for (const UniformState& uniform : qAsConst(uniforms))
-				uniform.glScalarSize = 0;
+			QOpenGLContext* context = QOpenGLContext::currentContext();
+			if (!wasLinked || !context || glScalarContext.data() != context)
+			{
+				for (const UniformState& uniform : qAsConst(uniforms))
+					uniform.glScalarSize = 0;
+				glScalarContext = context;
+			}
 
 			if (GFX->pointMultiview && glPointProjection >= 0)
 			{
@@ -620,7 +626,7 @@ namespace CppProject
 		const bool measured = NativeGlScalarMeasure && uniform.glLocation >= 0;
 		if (measured)
 			++NativeGlScalarAttempts;
-		if (NativeGlScalarLegacy || uniform.glLocation < 0 || uniform.isArray || uniform.type != type)
+		if (NativeGlScalarLegacy || uniform.glLocation < 0 || uniform.glScalarDirect || uniform.isArray || uniform.type != type)
 		{
 			uniform.glScalarSize = 0;
 			if (measured)

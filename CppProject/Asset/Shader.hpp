@@ -5,6 +5,8 @@
 #include "Type/VecType.hpp"
 
 #include <QOpenGLShaderProgram>
+#include <QOpenGLContext>
+#include <QPointer>
 #include <QOpenGLFunctions_4_3_Core>
 #include <QMatrix4x4>
 #include <QRegularExpression>
@@ -171,6 +173,7 @@ namespace CppProject
 		static ID3D11InputLayout* d3dInputLayout[4];
 	#endif
 	QOpenGLShaderProgram* program = nullptr;
+	QPointer<QOpenGLContext> glScalarContext;
 	IntType glPointEye = -1, glPointProjection = -1, glPointVertical = -1;
 	IntType pointMultiviewUniform = -1;
 	GLuint glObjectBufferId = 0, glObjectBlockIndex = GL_INVALID_INDEX;
@@ -201,6 +204,7 @@ namespace CppProject
 			BoolType forceTexScale = false;
 			IntType bufferOffset, bufferSize, totalBufferSize;
 			IntType glLocation = -1;
+			bool glScalarDirect = false;
 			mutable unsigned char glScalarSize = 0;
 			mutable unsigned char glScalarData[16] = {};
 		};

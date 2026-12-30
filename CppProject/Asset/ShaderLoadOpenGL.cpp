@@ -235,6 +235,29 @@ namespace CppProject
 				matrixState[m].uniform.glLocation = uniforms[uniformNameMap[name]].glLocation;
 		}
 
+		QSet<IntType> directLocations;
+		directLocations.insert(glPointEye);
+		directLocations.insert(glPointProjection);
+		directLocations.insert(glPointVertical);
+		for (IntType s = 0; s < numSamplers; s++)
+			directLocations.insert(samplerState[s].glLocation);
+		for (const MatrixState& matrix : matrixState)
+			if (matrix.active)
+				directLocations.insert(matrix.uniform.glLocation);
+		QSet<IntType> seenLocations;
+		for (const UniformState& uniform : qAsConst(uniforms))
+		{
+			if (uniform.glLocation < 0)
+				continue;
+			if (seenLocations.contains(uniform.glLocation) || uniform.isArray ||
+				uniform.type == MAT4 || uniform.type == SAMPLER2D ||
+				uniform.name == "_uUvRect" || uniform.name == "_uTexRepeat")
+				directLocations.insert(uniform.glLocation);
+			seenLocations.insert(uniform.glLocation);
+		}
+		for (UniformState& uniform : uniforms)
+			uniform.glScalarDirect = directLocations.contains(uniform.glLocation);
+
 		// Store attribute locations
 		switch (vertexFormat)
 		{
@@ -300,6 +323,9 @@ namespace CppProject
 
 	BoolType Shader::LoadProgramOpenGL(const QString& vsCode, const QString& fsCode, const QString& gsCode)
 	{
+		for (const UniformState& uniform : qAsConst(uniforms))
+			uniform.glScalarSize = 0;
+		glScalarContext.clear();
 		program = new QOpenGLShaderProgram;
 
 		if (!program->addShaderFromSourceCode(QOpenGLShader::Vertex, vsCode) ||

@@ -34,6 +34,10 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Asset/Shader.cpp'
+      - 'CppProject/Asset/Shader.hpp'
+      - 'CppProject/Asset/ShaderLoadOpenGL.cpp'
+      - 'tests/mcp_gl_static_uniform_stage.py'
 
 permissions:
   contents: read

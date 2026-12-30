@@ -852,7 +852,10 @@ namespace CppProject
 		e_composition_guide_RULE_OF_THIRDS,
 		e_composition_guide_RADIAL,
 		e_composition_guide_TRIANGLE,
-		e_composition_guide_CIRCULAR
+		e_composition_guide_CIRCULAR,
+		e_composition_guide_CENTER,
+		e_composition_guide_SAFE_AREA,
+		e_composition_guide_CINEMA
 	};
 	
 	enum e_bench_tab
@@ -9513,9 +9516,9 @@ namespace CppProject
 	void action_tl_lock_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_marker_color(ScopeAny self, VarType color);
 	void action_tl_marker_delete(ScopeAny self);
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color);
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate = false);
 	void action_tl_marker_editor(ScopeAny self, IntType marker);
-	void action_tl_marker_new(ScopeAny self);
+	IntType action_tl_marker_new(ScopeAny self, VarType pos = null_, VarType name = null_, VarType color = null_, BoolType showeditor = true);
 	void action_tl_marker_pos(ScopeAny self);
 	void action_tl_mode_visible(ScopeAny self, VarType enabled, VarType tl = null_, VarType hobj = null_);
 	BoolType action_tl_modifier_add(ScopeAny self, IntType modifiertype = e_modifier_PATH);
@@ -11005,6 +11008,7 @@ namespace CppProject
 	BoolType surface_get_depth_enabled(IntType);
 	IntType surface_get_max_size();
 	VarType surface_require(VarType surf, VarType w, VarType h, BoolType depth = true, IntType format = surface_rgba8unorm, BoolType depthonly = false);
+	IntType surface_prepare_save_lib(VarType surf, BoolType straightalpha);
 	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha = false);
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show);
 	void tab_build_hotbars(ScopeAny self);

@@ -367,6 +367,21 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     trace(r"ANIM_LAYER_CLIP_LABEL id=" + re.escape(clip) + r" text=(5678)", offset)
     trace(r"ANIM_LAYER_INSTANCE_LABEL id=" + re.escape(layer["id"]) + r" text=(1\. 5678)", offset)
     assert tracks(target) == [layer]
+    offset = opts.trace.stat().st_size
+    set_text(dialog, "cycles", "3")
+    click_control(dialog, "update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)", offset)
+    repeat = wait_for(lambda: tracks(target) and tracks(target)[0].get("cycles") == 3 and tracks(target), "real cycles spinbox")[0]
+    assert repeat["id"] == layer["id"] and all(repeat[key] == value for key,value in layer.items())
+    assert call("get_app_state")["timeline_length"] == 36
+    for marker in (6, 16, 26):
+        call("set_playback", marker=marker, playing=False)
+        assert abs(call("get_timeline", save_id=target)["world_pos"][0] - (base+5)) < 1e-6
+    call("history_action", action="undo")
+    assert tracks(target) == [layer]
+    call("history_action", action="redo")
+    assert tracks(target) == [repeat]
+    layer = repeat
     path = call("project_action", action="save")["path"]
     call("project_action", action="open", path=path)
     wait_editor_idle()

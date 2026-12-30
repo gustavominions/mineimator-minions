@@ -167,7 +167,8 @@ namespace CppProject
 			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
 				return false;
 		}
-		project_save_start(fn, true, HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+		project_save_start(fn, true, AnimationLayerJson::HasRepeatedLayers(animationLayers) ? IntType(AnimationLayerRepeatProjectFormat) :
+			HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
 			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);

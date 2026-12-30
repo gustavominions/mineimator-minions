@@ -6,6 +6,7 @@
 #include "Generated/Scripts.hpp"
 #include "GraphicsApiHandler.hpp"
 #include "RenderPassProfile.hpp"
+#include "ColorReadback.hpp"
 
 #include <QFloat16>
 
@@ -519,6 +520,62 @@ namespace CppProject
 		}
 	}
 
+	bool FrameBuffer::ReadRgba8Pixel(QPoint point, uchar* dst)
+	{
+		if (!dst || depthOnly || format != surface_rgba8unorm || !QRect(QPoint(), size).contains(point))
+			return false;
+	#if OS_WINDOWS
+		if (IS_D3D11)
+		{
+			if (!d3dColorTex)
+				return false;
+			D3D11_TEXTURE2D_DESC desc = {};
+			d3dColorTex->GetDesc(&desc);
+			if (desc.Width != UINT(size.width()) || desc.Height != UINT(size.height()) ||
+				desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || desc.MipLevels != 1 ||
+				desc.ArraySize != 1 || desc.SampleDesc.Count != 1)
+				return false;
+			desc.Width = desc.Height = 1;
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = desc.MiscFlags = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			ID3D11Texture2D* staging = nullptr;
+			HRESULT result = D3DDevice->CreateTexture2D(&desc, nullptr, &staging);
+			if (FAILED(result) || !staging)
+				return false;
+			const D3D11_BOX box = {UINT(point.x()), UINT(point.y()), 0, UINT(point.x() + 1), UINT(point.y() + 1), 1};
+			D3DContext->CopySubresourceRegion(staging, 0, 0, 0, 0, d3dColorTex, 0, &box);
+			D3D11_MAPPED_SUBRESOURCE mapped = {};
+			result = D3DContext->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+			if (SUCCEEDED(result))
+			{
+				memcpy(dst, mapped.pData, 4);
+				D3DContext->Unmap(staging, 0);
+			}
+			staging->Release();
+			return SUCCEEDED(result);
+		}
+	#endif
+		if (IS_OPENGL && glFboId && glColorTexId && fboContext == GFX->glContext)
+		{
+			GLint previousFbo, alignment, packBuffer, skipPixels, skipRows;
+			GFX->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousFbo);
+			GFX->glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+			GFX->glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &packBuffer);
+			GFX->glGetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels);
+			GFX->glGetIntegerv(GL_PACK_SKIP_ROWS, &skipRows);
+			if (packBuffer || skipPixels || skipRows)
+				return false;
+			GFX->glPixelStorei(GL_PACK_ALIGNMENT, 1);
+			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, glFboId);
+			GFX->glReadPixels(point.x(), size.height() - 1 - point.y(), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, dst);
+			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, previousFbo);
+			GFX->glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+			return !GL_CHECK_ERROR();
+		}
+		return false;
+	}
+
 	void FrameBuffer::CopyColorData(uchar* dst)
 	{
 		if (!dst || size.isEmpty())
@@ -595,7 +652,7 @@ namespace CppProject
 				{
 					qfloat16 value;
 					memcpy(&value, data + i * pixelSize + c * sizeof(value), sizeof(value));
-					dst[i * 4 + c] = std::clamp((float)value, 0.f, 1.f) * 255;
+					dst[i * 4 + c] = ColorReadback::ToByte((float)value);
 				}
 				break;
 			}
@@ -606,7 +663,7 @@ namespace CppProject
 				{
 					qfloat16 value;
 					memcpy(&value, data + i * pixelSize, sizeof(value));
-					setPixel(i, std::clamp((float)value, 0.f, 1.f) * 255, 0, 0, 255);
+					setPixel(i, ColorReadback::ToByte((float)value), 0, 0, 255);
 				}
 				break;
 			}
@@ -618,7 +675,7 @@ namespace CppProject
 				{
 					float value;
 					memcpy(&value, data + i * pixelSize + c * sizeof(value), sizeof(value));
-					dst[i * 4 + c] = std::clamp(value, 0.f, 1.f) * 255;
+					dst[i * 4 + c] = ColorReadback::ToByte(value);
 				}
 				break;
 			}
@@ -633,7 +690,7 @@ namespace CppProject
 					if (depthOnly && IS_D3D11)
 						value = value * 0.5f + 0.5f;
 					
-					setPixel(i, std::clamp(value, 0.f, 1.f) * 255, 0, 0, 255);
+					setPixel(i, ColorReadback::ToByte(value), 0, 0, 255);
 				}
 				break;
 			}

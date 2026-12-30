@@ -154,7 +154,7 @@ namespace CppProject
 				sprite->useTexturePage = false;
 				timeline->video_texture = sprite->id;
 			}
-			else
+			else if (!sprite->frames[0]->ReplaceStandaloneImage(video.image))
 			{
 				delete sprite->frames[0];
 				sprite->frames[0] = new Sprite::Frame(video.image, false);

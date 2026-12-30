@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
@@ -159,7 +160,14 @@ namespace CppProject
 		if (!CollectAnimationLayerDocument(animationLayers))
 			return false;
 		debug_timer_start();
-		project_save_start(fn, true, HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
 			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
@@ -168,6 +176,8 @@ namespace CppProject
 		project_save_markers(self);
 		if (!animationLayers.clips.isEmpty())
 			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)

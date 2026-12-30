@@ -3,6 +3,10 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
 #include <QGraphicsView>
@@ -431,12 +435,76 @@ namespace CppProject
 				global::_app->history_amount == channelHistory + 2, "V5 reload/edit lost type, result or history");
 			std::fprintf(stderr, "native V5 shader channel pins and graph checks passed\n");
 
+			QTemporaryDir reuseFolder;
+			check(reuseFolder.isValid(), "could not create native graph reuse fixture");
+			const QString graphPath = reuseFolder.filePath("saved.migraph");
+			auto chooseFile = [&](const char* control, const QString& path) {
+				button(control);
+				QPointer<QFileDialog> picker = dialog->findChild<QFileDialog*>("shaderGraphFileDialog");
+				check(picker && picker->isVisible(), "graph file dialog did not open");
+				const QFileInfo file(path);
+				picker->setDirectory(file.absolutePath());
+				picker->selectFile(file.fileName());
+				qApp->processEvents();
+				check(QMetaObject::invokeMethod(picker.data(), "accept", Qt::DirectConnection), "graph file dialog accept unavailable");
+				qApp->processEvents();
+				QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+				check(!picker || !picker->isVisible(), "graph file dialog did not accept the selected file");
+			};
+			const auto committed = timeline->materialGraph->serialized;
+			const RealType reuseHistory = global::_app->history_amount;
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.625");
+			chooseFile("shaderSaveGraphFile", graphPath);
+			check(status->text().contains("Scene unchanged") && timeline->materialGraph->serialized == committed &&
+				global::_app->history_amount == reuseHistory, "saving draft applied it to the scene");
+			QFile graphFile(graphPath);
+			check(graphFile.open(QIODevice::ReadOnly), "graph snapshot file missing");
+			const QByteArray graphBytes = graphFile.readAll();
+			graphFile.close();
+			QString graphFileError;
+			auto savedDraft = MaterialGraph::ReadGraphFile(graphPath, graphFileError);
+			check(savedDraft && savedDraft->compiled && savedDraft->serialized.toUtf8() == graphBytes &&
+				savedDraft->serialized != committed, "saved draft was not canonical or ignored draft edits");
+			chooseFile("shaderSaveGraphFile", graphPath);
+			check(status->text().contains("Save graph:") && graphFile.open(QIODevice::ReadOnly), "overwrite was not rejected");
+			check(graphFile.readAll() == graphBytes, "existing graph snapshot was replaced");
+			graphFile.close();
+			button("shaderLoadGraphFile");
+			check(status->text().contains("Apply or discard") && !dialog->findChild<QFileDialog*>("shaderGraphFileDialog"),
+				"loading a file did not protect unapplied draft");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 1, "applying saved draft differs from snapshot");
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph && global::_app->history_amount == reuseHistory + 2, "clear before graph import failed");
+			chooseFile("shaderLoadGraphFile", graphPath);
+			check(status->text().contains("Draft ready") && !timeline->materialGraph &&
+				global::_app->history_amount == reuseHistory + 2, "loading graph applied it before Apply");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 3, "loaded snapshot did not apply as one exact native history action");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == reuseHistory + 3, "loaded graph no-op added history");
+			const QString badGraphPath = reuseFolder.filePath("malformed.migraph");
+			QFile badGraph(badGraphPath);
+			check(badGraph.open(QIODevice::WriteOnly) && badGraph.write("{broken") == 7, "could not write malformed fixture");
+			badGraph.close();
+			chooseFile("shaderLoadGraphFile", badGraphPath);
+			check(status->text().contains("Load graph:") && timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 3, "invalid snapshot changed native graph or history");
+			std::fprintf(stderr, "native shader graph snapshot file dialog and draft checks passed\n");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");
 			check(!dialog->findChild<QPushButton*>("shaderAddNode")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderClearGraph")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderApplyGraph")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderLoadGraphFile")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderSaveGraphFile")->isEnabled() &&
 				timeline->materialGraph && timeline->materialGraph->serialized == future &&
 				!timeline->materialGraph->compiled, "unsupported graph was editable or lost");
 

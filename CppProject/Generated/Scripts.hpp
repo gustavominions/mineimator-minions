@@ -852,7 +852,10 @@ namespace CppProject
 		e_composition_guide_RULE_OF_THIRDS,
 		e_composition_guide_RADIAL,
 		e_composition_guide_TRIANGLE,
-		e_composition_guide_CIRCULAR
+		e_composition_guide_CIRCULAR,
+		e_composition_guide_CENTER,
+		e_composition_guide_SAFE_AREA,
+		e_composition_guide_CINEMA
 	};
 	
 	enum e_bench_tab
@@ -5406,6 +5409,12 @@ namespace CppProject
 		BoolType first;
 		BoolType folder_shift;
 		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -5621,6 +5630,9 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		double audio_fade_in = 0, audio_fade_out = 0;
+		int audio_fade_curve = 1;
+		VarType area_disk{false};
 		struct AudioReactiveRef
 		{
 			QString owner;
@@ -7907,6 +7919,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
@@ -7980,6 +7993,8 @@ namespace CppProject
 		VarType audio_spatial;
 		VarType audio_radius;
 		VarType audio_falloff;
+		double audio_fade_in = 0, audio_fade_out = 0;
+		int audio_fade_curve = 1;
 		VarType video_start;
 		VarType video_volume;
 		VarType video_loop;
@@ -8212,6 +8227,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -9387,6 +9408,7 @@ namespace CppProject
 	void action_tl_frame_rot_xyz(ScopeAny self, VarType rotation);
 	void action_tl_frame_roughness(ScopeAny self, RealType value, VarType add);
 	void action_tl_material_graph(ScopeAny self, VarType text);
+	void action_tl_audio_fade(ScopeAny self, VarType settings);
 	void action_tl_frame_scale(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_all_axis(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_xyz(ScopeAny self, VarType value);
@@ -9499,9 +9521,9 @@ namespace CppProject
 	void action_tl_lock_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_marker_color(ScopeAny self, VarType color);
 	void action_tl_marker_delete(ScopeAny self);
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color);
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate = false);
 	void action_tl_marker_editor(ScopeAny self, IntType marker);
-	void action_tl_marker_new(ScopeAny self);
+	IntType action_tl_marker_new(ScopeAny self, VarType pos = null_, VarType name = null_, VarType color = null_, BoolType showeditor = true);
 	void action_tl_marker_pos(ScopeAny self);
 	void action_tl_mode_visible(ScopeAny self, VarType enabled, VarType tl = null_, VarType hobj = null_);
 	BoolType action_tl_modifier_add(ScopeAny self, IntType modifiertype = e_modifier_PATH);
@@ -9513,6 +9535,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);
@@ -9529,6 +9552,11 @@ namespace CppProject
 	void action_tl_path_smooth(ScopeAny self, VarType enabled);
 	void action_tl_path_smooth_tree(VarType tl, VarType nval, VarType hobj);
 	BoolType action_tl_place(ScopeAny self, BoolType restore = false);
+	inline constexpr int AreaDiskProjectFormat = 42;
+	inline constexpr int AudioFadeProjectFormat = 45;
+	bool HasDiskAreaLights();
+	bool area_disk_apply(obj_timeline* tl, BoolType enable);
+	void action_tl_area_disk(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add);
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add);
@@ -9601,6 +9629,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	RealType StartNativeMovieExport(ScopeAny self, StringType fn);
 	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
@@ -10985,6 +11014,7 @@ namespace CppProject
 	BoolType surface_get_depth_enabled(IntType);
 	IntType surface_get_max_size();
 	VarType surface_require(VarType surf, VarType w, VarType h, BoolType depth = true, IntType format = surface_rgba8unorm, BoolType depthonly = false);
+	IntType surface_prepare_save_lib(VarType surf, BoolType straightalpha);
 	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha = false);
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show);
 	void tab_build_hotbars(ScopeAny self);
@@ -14889,10 +14919,12 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_tl_area_disk IntType(3308)
 	#define ID_action_project_grade_apply IntType(3305)
 	#define ID_action_project_grade_copy IntType(3306)
 	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
+	#define ID_action_tl_audio_fade IntType(3309)
 	
 	#define M_aa IntType(0)
 	#define M_aa_mode IntType(1)
@@ -18585,6 +18617,7 @@ namespace CppProject
 	#define M_project_grade_gain_color IntType(3695)
 	#define M_project_grade_contrast IntType(3696)
 	#define M_project_grade_pivot IntType(3697)
+	#define M_area_disk IntType(3700)
 	#define M_tbx_grade_contrast IntType(3698)
 	#define M_tbx_grade_pivot IntType(3699)
 	

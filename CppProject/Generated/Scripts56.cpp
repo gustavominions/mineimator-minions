@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -986,6 +987,11 @@ namespace CppProject
 	
 	RealType particles_save(ScopeAny self, VarType temp, VarType name)
 	{
+		if (HasAudioTrackFades())
+		{
+			error(StringType("Save the project to preserve audio clip fades."));
+			return IntType(0);
+		}
 		if (HasChannelCurves())
 		{
 			error(StringType("Particle export cannot preserve independent curves yet. Save the project instead."));

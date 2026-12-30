@@ -12,6 +12,11 @@
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include "Library/AudioPlaybackPhase.hpp"
 #include <QComboBox>
 #include <QLineEdit>
 #include <QSpinBox>
@@ -19,6 +24,9 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include "ExportJob.hpp"
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -589,6 +597,652 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+
+	static void CheckNativeKeyframeCut(ScopeAny appScope)
+	{
+		struct Key
+		{
+			IntType id, frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		auto* tc = ObjTypeOpt(obj_timeline, c);
+		if (!ta || !tb || !tc)
+			throw QString("native cut fixture timeline creation failed");
+		ta->animated = true;
+		tb->animated = true;
+		tc->animated = true;
+		auto capture = [](obj_keyframe* key) {
+			Key record{key->id, key->position.ToInt(), {}};
+			record.values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+			return record;
+		};
+		auto create = [&](IntType tl, const QVector<IntType>& frames, IntType offset) {
+			QVector<Key> result;
+			for (int n = 0; n < frames.size(); ++n)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[n]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key)
+					throw QString("native cut fixture key creation failed");
+				key->value[e_value_POS_X] = offset + n * 7;
+				key->value[e_value_ROT_Z] = offset + n * 3;
+				ChannelCurves::Set curves{};
+				curves[0] = ChannelCurves::Bezier{.25, double(n) / 4.0, .75, double(n) / 4.0};
+				key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+				result.append(capture(key));
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0,4,8,12}, 10);
+		const QVector<Key> originalB = create(b, {0,6,10}, 40);
+		const QVector<Key> originalC = create(c, {0,3,9}, 70);
+		const QVector<IntType> cutIds{originalA[1].id, originalA[2].id, originalB[1].id};
+		const QVector<Key> remainingA{originalA[0], originalA[3]}, remainingB{originalB[0], originalB[2]};
+		auto restoredA = originalA;
+		auto restoredB = originalB;
+		restoredA[1].id = restoredA[2].id = restoredB[1].id = null_;
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_values(ScopeAny(c));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		auto check = [&](obj_timeline* tl, const QVector<Key>& expected, const char* phase, const char* name) {
+			List* list = FindList(tl->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+				throw QString("%1: track %2 expected %3 keys got %4").arg(phase).arg(name)
+					.arg(expected.size()).arg(list ? list->vec.size() : -1);
+			QVector<IntType> found;
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& wanted = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != wanted.frame ||
+					(wanted.id != null_ && wanted.id != id) ||
+					(wanted.id == null_ && cutIds.contains(id)))
+					throw QString("%1: track %2 native cut identity or frame mismatch").arg(phase).arg(name);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != wanted.values[v])
+						throw QString("%1: track %2 native cut authored value %3 mismatch").arg(phase).arg(name).arg(qint64(v));
+				found.append(id);
+			}
+			return found;
+		};
+		auto verify = [&](bool cut, const char* phase) {
+			const QVector<IntType> idsA = check(ta, cut ? remainingA : restoredA, phase, "a");
+			const QVector<IntType> idsB = check(tb, cut ? remainingB : restoredB, phase, "b");
+			check(tc, originalC, phase, "c");
+			if (!cut)
+				return QVector<IntType>{idsA[1], idsA[2], idsB[1]};
+			return QVector<IntType>{};
+		};
+		auto deleted = [&](const QVector<IntType>& ids) {
+			for (IntType id : ids)
+				if (instance_exists(id))
+					throw QString("native cut redo left removed key object alive");
+		};
+		auto clipboard = [&]() {
+			QVector<VarType> values;
+			values.append(global::_app->copy_kf_amount);
+			for (IntType k = 0; k < global::_app->copy_kf_amount; ++k)
+			{
+				values.append(global::_app->copy_kf_tl_save_id.Value(k));
+				values.append(global::_app->copy_kf_pos.Value(k));
+				for (IntType v = 0; v < e_value_amount; ++v)
+					values.append(global::_app->copy_kf_value.Value(k).Value(v));
+			}
+			return values;
+		};
+		tl_deselect_all();
+		tl_keyframe_select(originalA[1].id);
+		tl_keyframe_select(originalA[2].id);
+		tl_keyframe_select(originalB[1].id);
+		app_update_tl_edit(appScope);
+		action_tl_keyframes_cut(appScope);
+		verify(true, "native initial cut");
+		deleted({originalA[1].id, originalA[2].id, originalB[1].id});
+		if (global::_app->copy_kf_amount != 3)
+			throw QString("native initial cut clipboard count mismatch");
+		action_toolbar_undo(appScope);
+		auto restored = verify(false, "native cut undo");
+		tl_deselect_all();
+		tl_keyframe_select(originalC[1].id);
+		app_update_tl_edit(appScope);
+		tl_keyframes_copy(appScope);
+		const auto otherClipboard = clipboard();
+		if (global::_app->copy_kf_amount != 1)
+			throw QString("native unrelated clipboard count mismatch");
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo unrelated selection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		restored = verify(false, "native cut repeated undo");
+		tl_deselect_all();
+		app_update_tl_edit(appScope);
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo after deselection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut second redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		verify(false, "native cut final undo");
+		std::fprintf(stderr, "native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeDistortionHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		auto* camera = ObjTypeOpt(obj_timeline, a);
+		auto* other = ObjTypeOpt(obj_timeline, b);
+		if (!camera || !other)
+			throw QString("native distortion fixture timeline creation failed");
+		camera->animated = true;
+		other->animated = true;
+		const IntType id = tl_keyframe_add(ScopeAny(a), 4);
+		const IntType otherId = tl_keyframe_add(ScopeAny(b), 4);
+		auto* key = ObjTypeOpt(obj_keyframe, id);
+		auto* otherKey = ObjTypeOpt(obj_keyframe, otherId);
+		if (!key || !otherKey)
+			throw QString("native distortion fixture key creation failed");
+		key->value[e_value_CAM_FX_DISTORT_AMOUNT] = .125;
+		key->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.0;
+		otherKey->value[e_value_CAM_FX_DISTORT_AMOUNT] = .375;
+		otherKey->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 2.0;
+		tl_update_list(appScope);
+		global::_app->timeline_marker = 4;
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		tl_deselect_all();
+		tl_keyframe_select(id);
+		app_update_tl_edit(appScope);
+		auto capture = [](obj_keyframe* k) {
+			QVector<VarType> values;
+			values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				values.append(tl_value_get_save_id(v, k->value.Value(v)));
+			return values;
+		};
+		const auto initial = capture(key);
+		const auto unrelated = capture(otherKey);
+		auto amount = initial;
+		amount[e_value_CAM_FX_DISTORT_AMOUNT] = .5;
+		auto final = amount;
+		final[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.5;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_keyframe, id) != key || ObjTypeOpt(obj_keyframe, otherId) != otherKey ||
+				key->position.ToReal() != 4 || otherKey->position.ToReal() != 4 ||
+				capture(key) != expected || capture(otherKey) != unrelated)
+				throw QString("native distortion history: %1").arg(phase);
+		};
+		action_tl_frame_cam_fx_distort_amount(appScope, 25, false);
+		action_tl_frame_cam_fx_distort_amount(appScope, 50, false);
+		verify(amount, "distortion amount edit mismatch");
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 125, false);
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 150, false);
+		verify(final, "distortion zoom edit mismatch");
+		std::fprintf(stderr, "native distortion amount and zoom authored before history verified\n");
+		std::fflush(stderr);
+		tl_deselect_all();
+		tl_keyframe_select(otherId);
+		app_update_tl_edit(appScope);
+		action_toolbar_undo(appScope);
+		verify(amount, "zoom undo changed the wrong history value");
+		action_toolbar_undo(appScope);
+		verify(initial, "amount undo failed");
+		action_toolbar_redo(appScope);
+		verify(amount, "amount redo failed");
+		action_toolbar_redo(appScope);
+		verify(final, "zoom redo failed");
+		std::fprintf(stderr, "native distortion amount and zoom undo redo preserve independent channels and unrelated camera\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeTimelineRemoveHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_FOLDER);
+		const IntType child = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		if (!ObjTypeOpt(obj_timeline, a) || !ObjTypeOpt(obj_timeline, child) ||
+			!ObjTypeOpt(obj_timeline, b) || !ObjTypeOpt(obj_timeline, c))
+			throw QString("native remove fixture creation failed");
+		tl_set_parent(ScopeAny(child), a);
+		const QVector<IntType> ids{a, child, b, c};
+		QVector<VarType> saves;
+		QVector<QVector<VarType>> values;
+		QVector<IntType> keyIds;
+		for (int i = 0; i < ids.size(); ++i)
+		{
+			auto* tl = ObjTypeOpt(obj_timeline, ids[i]);
+			tl->name = StringType(QString("remove fixture %1").arg(i));
+			tl->animated = true;
+			const IntType keyId = tl_keyframe_add(ScopeAny(ids[i]), 5);
+			auto* key = ObjTypeOpt(obj_keyframe, keyId);
+			if (!key)
+				throw QString("native remove fixture key creation failed");
+			key->value[e_value_POS_X] = 16 + i * 4;
+			key->value[e_value_ROT_Z] = 30 + i * 10;
+			ChannelCurves::Set curves{};
+			curves[0] = ChannelCurves::Bezier{.25, double(i) / 4.0, .75, double(i) / 4.0};
+			key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+			QVector<VarType> authored;
+			for (IntType v = 0; v < e_value_amount; ++v)
+				authored.append(tl_value_get_save_id(v, key->value.Value(v)));
+			saves.append(tl->save_id);
+			values.append(authored);
+			keyIds.append(keyId);
+		}
+		tl_update_list(appScope);
+		tl_update_length();
+		tl_update_matrix(appScope);
+		auto select = [&](const QVector<int>& rows) {
+			tl_deselect_all();
+			for (int i : rows)
+				tl_select(ScopeAny(save_id_find(saves[i])));
+			app_update_tl_edit(appScope);
+		};
+		auto verify = [&](const QVector<int>& removed, const char* phase) {
+			for (int i = 0; i < saves.size(); ++i)
+			{
+				const IntType id = save_id_find(saves[i]);
+				if (removed.contains(i))
+				{
+					if (id != null_)
+						throw QString("native timeline remove %1: expected target %2 removed").arg(phase).arg(i);
+					continue;
+				}
+				auto* tl = ObjTypeOpt(obj_timeline, id);
+				if (!tl || (i == 3 && id != ids[i]) ||
+					tl->name.ToStr().QStr() != QString("remove fixture %1").arg(i) ||
+					(i == 1 && tl->parent != save_id_find(saves[0])))
+					throw QString("native timeline remove %1: surviving target %2 or parent changed").arg(phase).arg(i);
+				List* list = FindList(tl->keyframe_list);
+				if (!list || list->vec.size() != 1)
+					throw QString("native timeline remove %1: key count changed").arg(phase);
+				const IntType kid = list->vec[0].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, kid);
+				if (!key || key->position.ToReal() != 5 || (i == 3 && kid != keyIds[i]))
+					throw QString("native timeline remove %1: key identity or frame changed").arg(phase);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != values[i][v])
+						throw QString("native timeline remove %1: authored value changed").arg(phase);
+			}
+		};
+		global::list_item_value = null_;
+		select({0, 2});
+		action_tl_remove(appScope);
+		verify({0,1,2}, "initial group");
+		action_toolbar_undo(appScope);
+		verify({}, "group undo");
+		std::fprintf(stderr, "native timeline remove initial group and exact subtree undo verified\n");
+		std::fflush(stderr);
+		select({3});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after unrelated selection");
+		action_toolbar_undo(appScope);
+		verify({}, "group second undo");
+		select({});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after deselection");
+		action_toolbar_undo(appScope);
+		verify({}, "group final undo");
+		select({3});
+		global::list_item_value = save_id_find(saves[0]);
+		action_tl_remove(appScope);
+		global::list_item_value = null_;
+		verify({0,1}, "initial unselected context target");
+		action_toolbar_undo(appScope);
+		verify({}, "context undo");
+		select({0,3});
+		action_toolbar_redo(appScope);
+		verify({0,1}, "context redo changed selection");
+		action_toolbar_undo(appScope);
+		verify({}, "context final undo");
+		std::fprintf(stderr, "native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticleSpriteHistory(ScopeAny appScope)
+	{
+		auto* temp = new obj_template;
+		temp->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(temp->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!particle || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle history fixture creation failed");
+		global::obj_edit = temp->id;
+		global::temp_edit = temp->id;
+		global::ptype_edit = ptype;
+		particle->scale = 1.0;
+		particle->scale_add = .125;
+		particle->sprite_angle = 15;
+		particle->sprite_angle_add = 5;
+		auto capture = [&]() {
+			return QVector<VarType>{particle->scale, particle->scale_add, particle->sprite_angle, particle->sprite_angle_add};
+		};
+		const auto initial = capture();
+		auto scale = initial;
+		scale[0] = 2.0;
+		auto angle = scale;
+		angle[2] = 45;
+		auto scaleAdd = angle;
+		scaleAdd[1] = .25;
+		auto angleAdd = scaleAdd;
+		angleAdd[3] = 20;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_particle_type, ptype) != particle || global::ptype_edit != ptype ||
+				particle->creator != temp->id || capture() != expected)
+				throw QString("native particle sprite history: %1").arg(phase);
+		};
+		action_lib_pc_type_scale(appScope, 2.0, false);
+		verify(scale, "scale edit failed");
+		action_lib_pc_type_sprite_angle(appScope, 30, false);
+		action_lib_pc_type_sprite_angle(appScope, 45, false);
+		verify(angle, "sprite angle edit failed");
+		std::fprintf(stderr, "native particle initial scale and sprite angle edits verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(scale, "sprite angle undo changed scale instead");
+		action_toolbar_undo(appScope);
+		verify(initial, "scale undo failed");
+		action_toolbar_redo(appScope);
+		verify(scale, "scale redo failed");
+		action_toolbar_redo(appScope);
+		verify(angle, "sprite angle redo failed");
+		action_lib_pc_type_scale_add(appScope, .25, false);
+		verify(scaleAdd, "scale add edit failed");
+		action_lib_pc_type_sprite_angle_add(appScope, 10, false);
+		action_lib_pc_type_sprite_angle_add(appScope, 20, false);
+		verify(angleAdd, "sprite angle add edit failed");
+		action_toolbar_undo(appScope);
+		verify(scaleAdd, "sprite angle add undo changed scale add instead");
+		action_toolbar_undo(appScope);
+		verify(angle, "scale add undo failed");
+		action_toolbar_redo(appScope);
+		verify(scaleAdd, "scale add redo failed");
+		action_toolbar_redo(appScope);
+		verify(angleAdd, "sprite angle add redo failed");
+		std::fprintf(stderr, "native particle sprite angle and spin undo redo preserve scale and scale growth\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticlePathHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_PATH);
+		const IntType b = new_tl(e_tl_type_PATH);
+		auto* first = ObjTypeOpt(obj_timeline, a);
+		auto* second = ObjTypeOpt(obj_timeline, b);
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!first || !second || !particle || first->type != e_tl_type_PATH || second->type != e_tl_type_PATH ||
+			save_id_find(first->save_id) != a || save_id_find(second->save_id) != b ||
+			save_id_find(spawner->save_id) != spawner->id || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle path fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		global::ptype_edit = ptype;
+		spawner->pc_spawn_region_path = null_;
+		const VarType particleTemplate = particle->temp;
+		if (particleTemplate == null_)
+			throw QString("native particle path fixture missing particle template");
+		const VarType spriteTex = particle->sprite_tex;
+		const VarType firstSave = first->save_id, secondSave = second->save_id;
+		auto verify = [&](IntType expected, const char* phase) {
+			if (spawner->pc_spawn_region_path != expected || particle->temp != particleTemplate ||
+				particle->sprite_tex != spriteTex || global::ptype_edit != ptype ||
+				ObjTypeOpt(obj_particle_type, ptype) != particle || particle->creator != spawner->id ||
+				save_id_find(firstSave) != a || save_id_find(secondSave) != b)
+				throw QString("native particle path history: %1").arg(phase);
+		};
+		action_lib_pc_spawn_region_path(appScope, a);
+		verify(a, "initial path selection failed");
+		action_lib_pc_spawn_region_path(appScope, b);
+		verify(b, "second path selection failed");
+		std::fprintf(stderr, "native particle spawn paths A and B authored before history verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(a, "undo did not restore path without changing particle template");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo first path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_lib_pc_spawn_region_path(appScope, null_);
+		verify(null_, "clear path failed");
+		action_toolbar_undo(appScope);
+		verify(b, "undo clear path failed");
+		action_toolbar_undo(appScope);
+		verify(a, "undo second path failed");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo initial path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_toolbar_redo(appScope);
+		verify(null_, "redo clear path failed");
+		std::fprintf(stderr, "native particle spawn path undo redo preserves path selection, clear and separate particle template\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticleTypeHistory(ScopeAny appScope)
+	{
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType a = temp_particles_type_add(ScopeAny(spawner->id));
+		const IntType b = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* first = ObjTypeOpt(obj_particle_type, a);
+		auto* second = ObjTypeOpt(obj_particle_type, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native particle type fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		first->scale = 1;
+		second->scale = 4;
+		first->sprite_angle = 15;
+		second->sprite_angle = 45;
+		const VarType firstSprite = first->temp, secondSprite = second->temp;
+		auto verify = [&](RealType expectedA, RealType expectedB, const char* phase) {
+			if (first->scale.ToReal() != expectedA || second->scale.ToReal() != expectedB ||
+				first->sprite_angle != 15 || second->sprite_angle != 45 ||
+				first->temp != firstSprite || second->temp != secondSprite ||
+				ObjTypeOpt(obj_particle_type, a) != first || ObjTypeOpt(obj_particle_type, b) != second ||
+				first->creator != spawner->id || second->creator != spawner->id)
+				throw QString("native particle type history: %1").arg(phase);
+		};
+		global::ptype_edit = a;
+		action_lib_pc_type_scale(appScope, 2, false);
+		action_lib_pc_type_scale(appScope, 3, false);
+		verify(3, 4, "first emitter scale edits failed");
+		global::ptype_edit = b;
+		action_lib_pc_type_scale(appScope, 5, false);
+		action_lib_pc_type_scale(appScope, 6, false);
+		verify(3, 6, "second emitter scale edits failed");
+		std::fprintf(stderr, "native two particle types authored independently before history verified\n");
+		std::fflush(stderr);
+		global::ptype_edit = a;
+		action_toolbar_undo(appScope);
+		verify(3, 4, "undo merged separate particle types");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: undo restored wrong selection");
+		action_toolbar_undo(appScope);
+		verify(1, 4, "first emitter undo failed");
+		if (global::ptype_edit != a)
+			throw QString("native particle type history: first undo restored wrong selection");
+		action_toolbar_redo(appScope);
+		verify(3, 4, "first emitter redo failed");
+		action_toolbar_redo(appScope);
+		verify(3, 6, "second emitter redo failed");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: second redo restored wrong selection");
+		std::fprintf(stderr, "native particle type history coalesces same emitter edits but preserves independent emitter undo redo\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeResourceFormatHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native resource format fixture directory failed");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("resource-format");
+		global::_app->project_file = StringType(directory.filePath("resource-format.miproject"));
+		const QString aPath = directory.filePath("format-a.png");
+		const QString bPath = directory.filePath("format-b.png");
+		QImage aImage(4, 4, QImage::Format_RGBA8888);
+		QImage bImage(4, 4, QImage::Format_RGBA8888);
+		aImage.fill(QColor(12, 34, 56, 255));
+		bImage.fill(QColor(78, 90, 123, 255));
+		if (!aImage.save(aPath) || !bImage.save(bPath))
+			throw QString("native resource format fixture image creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native resource format fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray aBytes = read(aPath), bBytes = read(bPath);
+		const IntType a = new_res(appScope, StringType(aPath), e_res_type_TEXTURE);
+		const IntType b = new_res(appScope, StringType(bPath), e_res_type_TEXTURE);
+		auto* first = ObjTypeOpt(obj_resource, a);
+		auto* second = ObjTypeOpt(obj_resource, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native resource format fixture import failed");
+		res_load(ScopeAny(a));
+		res_load(ScopeAny(b));
+		const VarType aTexture = first->texture, bTexture = second->texture;
+		if (aTexture == null_ || bTexture == null_ || aTexture == bTexture)
+			throw QString("native resource format fixture texture load failed");
+		first->material_format = e_material_FORMAT_LABPBR;
+		second->material_format = e_material_FORMAT_SEUS;
+		auto verify = [&](IntType expectedA, IntType expectedB, const char* phase) {
+			if (first->material_format != expectedA || second->material_format != expectedB ||
+				first->texture != aTexture || second->texture != bTexture ||
+				ObjTypeOpt(obj_resource, a) != first || ObjTypeOpt(obj_resource, b) != second ||
+				read(aPath) != aBytes || read(bPath) != bBytes)
+				throw QString("native resource format history: %1").arg(phase);
+		};
+		global::res_edit = a;
+		action_res_material_format(appScope, e_material_FORMAT_SEUS);
+		action_res_material_format(appScope, e_material_FORMAT_LABPBR);
+		action_res_material_format(appScope, e_material_FORMAT_SEUS);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "first texture format edits failed");
+		global::res_edit = b;
+		action_res_material_format(appScope, e_material_FORMAT_LABPBR);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "second texture format edit failed");
+		std::fprintf(stderr, "native texture resources and independent material formats authored before history verified\n");
+		std::fflush(stderr);
+		global::res_edit = a;
+		action_toolbar_undo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "undo merged separate texture resources");
+		if (global::res_edit != b)
+			throw QString("native resource format history: undo restored wrong resource selection");
+		action_toolbar_undo(appScope);
+		verify(e_material_FORMAT_LABPBR, e_material_FORMAT_SEUS, "first texture undo failed");
+		action_toolbar_redo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "first texture redo failed");
+		action_toolbar_redo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "second texture redo failed");
+		if (global::res_edit != b)
+			throw QString("native resource format history: redo restored wrong resource selection");
+		if (!project_save(appScope))
+			throw QString("native resource format fixture project save failed");
+		const auto document = QJsonDocument::fromJson(read(directory.filePath("resource-format.miproject")));
+		QJsonObject aSaved, bSaved;
+		for (const auto& entry : document.object().value("resources").toArray())
+		{
+			const auto row = entry.toObject();
+			if (row.value("id").toString() == first->save_id.ToStr().QStr())
+				aSaved = row;
+			if (row.value("id").toString() == second->save_id.ToStr().QStr())
+				bSaved = row;
+		}
+		if (aSaved.isEmpty() || bSaved.isEmpty() ||
+			aSaved.value("material_format").toInt(-1) != e_material_FORMAT_SEUS ||
+			bSaved.value("material_format").toInt(e_material_FORMAT_LABPBR) != e_material_FORMAT_LABPBR)
+			throw QString("native resource format history: authored format persistence failed");
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "save changed resources or texture bytes");
+		std::fprintf(stderr, "native resource material format history preserves independent textures and exact authored save\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeImageImportReplay(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid() || !QDir(directory.path()).mkpath("source") || !QDir(directory.path()).mkpath("project"))
+			throw QString("native image import fixture directory failed");
+		const QString folder = directory.filePath("project");
+		const QString source = directory.filePath("source/replay.png");
+		const QString local = directory.filePath("project/replay.png");
+		global::_app->project_folder = StringType(folder);
+		global::_app->project_name = StringType("image-replay");
+		global::_app->project_file = StringType(QDir(folder).filePath("image-replay.miproject"));
+		QImage image(4, 4, QImage::Format_RGBA8888);
+		image.fill(QColor(21, 52, 84, 255));
+		if (!image.save(source))
+			throw QString("native image import fixture source creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native image import fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray bytes = read(source);
+		const auto existing = Object::GetAll(ID_obj_resource);
+		action_res_image_load(appScope, StringType(source), e_res_type_TEXTURE);
+		obj_resource* resource = nullptr;
+		for (IntType id : Object::GetAll(ID_obj_resource))
+			if (!existing.contains(id))
+			{
+				if (resource)
+					throw QString("native image import fixture unexpected extra resource");
+				resource = ObjTypeOpt(obj_resource, id);
+			}
+		if (!resource || resource->copied || resource->filename.ToStr().QStr() != "replay.png" ||
+			resource->texture == null_ || read(local) != bytes)
+			throw QString("native image import fixture initial import failed");
+		const VarType saveId = resource->save_id;
+		const auto originalFiles = QDir(folder).entryList(QDir::Files, QDir::Name);
+		auto verify = [&](bool present, const char* phase) {
+			const IntType id = save_id_find(saveId);
+			auto* res = ObjTypeOpt(obj_resource, id);
+			if ((!present && id != null_) || (present && (!res || res->texture == null_ ||
+				res->filename.ToStr().QStr() != "replay.png" || res->copied)) ||
+				QDir(folder).entryList(QDir::Files, QDir::Name) != originalFiles ||
+				read(local) != bytes || read(source) != bytes)
+				throw QString("native image import history: %1").arg(phase);
+		};
+		verify(true, "initial");
+		action_toolbar_undo(appScope);
+		verify(false, "undo retained original imported file");
+		std::fprintf(stderr, "native image import and undo retained one original project texture verified\n");
+		std::fflush(stderr);
+		action_toolbar_redo(appScope);
+		verify(true, "redo duplicated or renamed retained project texture");
+		action_toolbar_undo(appScope);
+		verify(false, "second undo");
+		action_toolbar_redo(appScope);
+		verify(true, "second redo");
+		std::fprintf(stderr, "native image import replay retains exact project filename, resource identity and original bytes\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -620,6 +1274,22 @@ namespace CppProject
 			popup_close(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
+			project_reset(scope);
+			CheckNativeKeyframeCut(scope);
+			project_reset(scope);
+			CheckNativeTimelineRemoveHistory(scope);
+			project_reset(scope);
+			CheckNativeDistortionHistory(scope);
+			project_reset(scope);
+			CheckNativeParticlePathHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleSpriteHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleTypeHistory(scope);
+			project_reset(scope);
+			CheckNativeResourceFormatHistory(scope);
+			project_reset(scope);
+			CheckNativeImageImportReplay(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -782,6 +1452,7 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeGradeFileUiTest();
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
 
@@ -931,6 +1602,40 @@ namespace CppProject
 				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
 					table->item(1, 3)->text() != "pending" || !run->isEnabled())
 					throw QString("native queue jobs were not added through controls");
+				auto* moveUp = window->findChild<QPushButton*>("queueMoveUp");
+				auto* moveDown = window->findChild<QPushButton*>("queueMoveDown");
+				if (!moveUp || !moveDown || moveUp->isEnabled() || !moveDown->isEnabled() || table->currentRow() != 0)
+					throw QString("native pending reorder controls or bounds missing");
+				const QString firstId = table->item(0, 0)->text();
+				const QString secondId = table->item(1, 0)->text();
+				moveDown->click();
+				if (table->item(0, 0)->text() != secondId || table->item(1, 0)->text() != firstId ||
+					table->currentRow() != 1 || !moveUp->isEnabled() || moveDown->isEnabled())
+					throw QString("native pending move down lost job order or selection");
+				moveUp->click();
+				if (table->item(0, 0)->text() != firstId || table->item(1, 0)->text() != secondId ||
+					table->currentRow() != 0 || moveUp->isEnabled() || !moveDown->isEnabled() ||
+					QFileInfo::exists(first) || QFileInfo::exists(second) || projectDigest(projectA) != digestA)
+					throw QString("native pending move up changed files or selection");
+				std::fprintf(stderr, "native pending queue controls reordered jobs and preserved selected id\n");
+				std::fflush(stderr);
+				const QString dropped = QDir(directory.path()).filePath("removed-pending.mp4");
+				output->setText(dropped);
+				add->click();
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled() || table->rowCount() != 3)
+					throw QString("native remove record control missing");
+				QFile sentinel(dropped);
+				if (!sentinel.open(QIODevice::WriteOnly) || sentinel.write("keep output") != 11)
+					throw QString("could not write unrelated queue output");
+				sentinel.close();
+				table->selectRow(2);
+				remove->click();
+				if (table->rowCount() != 2 || table->item(0, 0)->text() != firstId ||
+					table->item(1, 0)->text() != secondId || !sentinel.open(QIODevice::ReadOnly) ||
+					sentinel.readAll() != "keep output")
+					throw QString("native pending record removal changed unrelated output or jobs");
+				sentinel.close();
 				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
 				if (!openNext || !openNext->isEnabled())
 					throw QString("explicit next project control missing");
@@ -972,6 +1677,19 @@ namespace CppProject
 					return true;
 				if (!clear->isEnabled())
 					throw QString("finished queue cannot be cleared");
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled())
+					throw QString("finished queue record cannot be removed");
+				const auto firstHash = projectDigest(first);
+				const auto secondHash = projectDigest(second);
+				const QString remainingId = table->item(1, 0)->text();
+				table->selectRow(0);
+				remove->click();
+				if (table->rowCount() != 1 || table->item(0, 0)->text() != remainingId ||
+					projectDigest(first) != firstHash || projectDigest(second) != secondHash)
+					throw QString("native completed record removal changed output files or other records");
+				std::fprintf(stderr, "native remove record control retained pending and completed output files\n");
+				std::fflush(stderr);
 				clear->click();
 				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
 					throw QString("clearing native queue changed render files");
@@ -1504,11 +2222,14 @@ namespace CppProject
 				auto* samples = dialog->findChild<QSpinBox*>("queueSamples");
 				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
 				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* compression = dialog->findChild<QSpinBox*>("sequenceCompression");
 				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
-				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !run)
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !compression || !run)
 					throw QString("native PNG sequence controls missing");
 				if (samples->value() != 0)
 					throw QString("native quality override is not default project quality");
+				if (compression->value() != -1 || compression->minimum() != -1 || compression->maximum() != 9)
+					throw QString("native PNG compression is not default or has wrong bounds");
 				if (!run->isEnabled())
 					return true;
 				const int cameraIndex = cameras->findData(cameraSaveId);
@@ -1527,10 +2248,11 @@ namespace CppProject
 				if (!samples->isEnabled())
 					throw QString("sample override disabled for Realistic renderer");
 				samples->setValue(2);
+				compression->setValue(0);
 				folder->setText(destination);
 				alpha->setChecked(true);
 				run->click();
-				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2)
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2 || lastExport.pngCompression != 0)
 					throw QString("native PNG sequence did not start exact frame interval and quality");
 				phase = 2;
 			}
@@ -1540,7 +2262,7 @@ namespace CppProject
 					return true;
 				const QDir output(destination);
 				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
-					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 ||
+					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 || lastExport.pngCompression != 0 ||
 					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
 					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
 					throw QString("native PNG sequence output count or status differs");
@@ -1557,6 +2279,7 @@ namespace CppProject
 				source.close();
 				project_reset(scope);
 				std::fprintf(stderr, "native per-export quality controls and completed samples passed\n");
+				std::fprintf(stderr, "native PNG compression control and output passed\n");
 				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
 				std::fflush(stderr);
 				phase = -1;
@@ -1572,6 +2295,138 @@ namespace CppProject
 			fail(QString::fromUtf8(error.what()));
 		}
 		return true;
+	}
+
+
+	static void CheckNativeSoundResize(ScopeAny appScope, IntType source)
+	{
+		struct Key
+		{
+			IntType id;
+			RealType frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_AUDIO_TRACK);
+		const IntType b = new_tl(e_tl_type_AUDIO_TRACK);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		if (!ta || !tb)
+			throw QString("native audio resize fixture track creation failed");
+		ta->animated = tb->animated = true;
+		auto create = [&](IntType tl, const QVector<IntType>& frames) {
+			QVector<Key> result;
+			for (int i = 0; i < frames.size(); ++i)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[i]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				key->value[e_value_SOUND_OBJ] = source;
+				key->value[e_value_SOUND_START] = RealType(.125 + .0625 * i);
+				key->value[e_value_SOUND_END] = RealType(.25);
+				key->value[e_value_SOUND_VOLUME] = RealType(.125 * (i + 1));
+				key->value[e_value_SOUND_PITCH] = RealType(1 + .125 * i);
+				Key record{id, key->position.ToReal(), {}};
+				for (IntType v = 0; v < e_value_amount; ++v)
+					record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+				result.append(record);
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0, 3, 4, 8, 12});
+		const QVector<Key> originalB = create(b, {0, 2, 6});
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+		auto verifyTrack = [&](obj_timeline* track, const QVector<Key>& expected, const char* phase) {
+			List* list = FindList(track->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+			{
+				for (const Key& key : expected)
+					if (ObjTypeOpt(obj_keyframe, key.id) && ds_list_find_index(track->keyframe_list, key.id) < 0)
+						tl_keyframe_add(ScopeAny(track->id), key.frame, key.id);
+				throw QString("%1: native audio resize lost keys (expected %2)").arg(phase).arg(expected.size());
+			}
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& want = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || id != want.id || key->position.ToReal() != want.frame)
+					throw QString("%1: audio resize native key identity or position mismatch at %2").arg(phase).arg(n);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != want.values[v])
+						throw QString("%1: audio resize key %2 value %3 differs").arg(phase).arg(n).arg(qint64(v));
+			}
+		};
+		auto verify = [&](const QVector<Key>& expected, const char* phase) {
+			verifyTrack(ta, expected, phase);
+			verifyTrack(tb, originalB, phase);
+		};
+		auto selection = [&](bool choose, bool keyframe) {
+			tl_deselect_all();
+			if (choose && keyframe)
+				tl_keyframe_select(originalB[1].id);
+			else if (choose)
+				tl_select(ScopeAny(b));
+			app_update_tl_edit(appScope);
+		};
+		auto checkSelection = [&](bool choose, bool keyframe) {
+			if (ta->selected || bool(tb->selected) != choose)
+				throw QString("native audio resize replay changed timeline selection");
+			for (const Key& key : originalA)
+				if (ObjTypeOpt(obj_keyframe, key.id)->selected)
+					throw QString("native audio resize replay selected target key");
+			for (const Key& key : originalB)
+				if (bool(ObjTypeOpt(obj_keyframe, key.id)->selected) != (keyframe && key.id == originalB[1].id))
+					throw QString("native audio resize replay changed unrelated selection");
+		};
+		auto resize = [&](IntType delta, bool both, const QVector<IntType>& order, const QVector<IntType>& frames) {
+			QVector<Key> changed;
+			for (int n = 0; n < order.size(); ++n)
+			{
+				Key k = originalA[order[n]];
+				k.frame = frames[n];
+				if (order[n] == 2 || (both && order[n] == 3))
+					k.values[e_value_SOUND_START] = k.values[e_value_SOUND_START].ToReal() +
+						RealType(delta) / global::_app->project_tempo.ToReal();
+				changed.append(k);
+			}
+			tl_deselect_all();
+			tl_keyframe_select(originalA[2].id);
+			if (both)
+				tl_keyframe_select(originalA[3].id);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+			action_tl_keyframes_sound_resize_start(appScope);
+			global::_app->timeline_mouse_pos = IntType(4) + delta;
+			action_tl_keyframes_sound_resize(appScope);
+			action_tl_keyframes_sound_resize_done(appScope);
+			verify(changed, "native resize");
+			selection(true, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize undo with unrelated timeline selected");
+			checkSelection(true, false);
+			selection(true, true);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize redo with unrelated key selected");
+			checkSelection(true, true);
+			selection(false, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize repeated undo after deselection");
+			checkSelection(false, false);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize repeated redo after deselection");
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize restored for next case");
+		};
+		verify(originalA, "initial resize fixture");
+		resize(2, true, {0,1,2,3,4}, {0,3,6,10,12});
+		resize(4, true, {0,1,2,4,3}, {0,3,8,12,13});
+		resize(-1, false, {0,1,2,3,4}, {0,3,4,8,12});
+		std::fprintf(stderr, "native audio left resize undo redo, collision, trim-only and unrelated selection verified\n");
+		std::fflush(stderr);
 	}
 
 	static bool RunNativeAudioPreviewPhaseTest()
@@ -1691,6 +2546,7 @@ namespace CppProject
 					"reverse scrub envelope or offset changed");
 			}
 			tl_audio_scrub_end(scope, true);
+			CheckNativeSoundResize(scope, resource->id);
 			project_reset(scope);
 			std::fprintf(stderr, "native preview audio seek, skipped markers, exclusive end and reverse scrub passed\n");
 			std::fflush(stderr);
@@ -1855,8 +2711,324 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeMovieHiddenAudioTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QByteArray original;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native movie hidden audio timed out");
+			if (!global::_app || load_active() || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready || lastExport.Active())
+				return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-hidden.miproject");
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				QFile file(project);
+				check(file.open(QIODevice::ReadOnly), "cannot read audio fixture");
+				original = file.readAll();
+				check(project_load(scope, StringType(project), true), "audio fixture project did not open");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			if (global::_app->window_state != "")
+				return true;
+			if (phase == 1)
+			{
+				int ready = 0;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					obj_resource* res = ObjTypeOpt(obj_resource, id);
+					if (res && res->type == e_res_type_SOUND && res->ready && res->sound_samples == 44100)
+						++ready;
+				}
+				if (ready != 1)
+					return true;
+				int visible = 0, hidden = 0;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* track = ObjTypeOpt(obj_timeline, id);
+					if (track && track->type == e_tl_type_AUDIO_TRACK)
+						track->hide ? ++hidden : ++visible;
+				}
+				check(visible == 1 && hidden == 1, "expected visible and hidden audio tracks");
+				global::_app->project_video_width = IntType(64);
+				global::_app->project_video_height = IntType(64);
+				global::_app->timeline_region_start = IntType(0);
+				global::_app->timeline_region_end = IntType(20);
+				global::_app->timeline_marker = IntType(7);
+				action_toolbar_export_movie(scope);
+				phase = 2;
+				return true;
+			}
+			if (phase == 2 || phase == 4)
+			{
+				obj_popup* popup = ObjTypeOpt(obj_popup, global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current != popup->id)
+					return true;
+				const bool include = phase == 4;
+				action_toolbar_exportmovie_format(scope, StringType("mp4"));
+				action_toolbar_exportmovie_frame_rate(scope, IntType(20));
+				action_toolbar_export_renderer(scope, e_renderer_STANDARD);
+				if (bool(popup->include_audio) != true)
+					action_toolbar_exportmovie_include_audio(scope);
+				if (bool(popup->include_hidden) != include)
+					action_toolbar_export_include_hidden(scope);
+				check(bool(popup->include_hidden) == include && bool(popup->include_audio), "native movie popup toggles failed");
+				global::render_hidden = !include;
+				const QString path = QDir(root).filePath(include ? "included.mp4" : "excluded.mp4");
+				check(!QFileInfo::exists(path), "native output already exists");
+				StartNativeMovieExport(scope, StringType(path));
+				check(lastExport.Active() && lastExport.total == 20 && bool(global::render_hidden) == include,
+					"native movie export did not start with chosen visibility and interval");
+				phase++;
+				return true;
+			}
+			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == 20 &&
+				global::_app->timeline_marker == IntType(7), "native movie failed or marker changed");
+			if (phase == 3)
+			{
+				action_toolbar_export_movie(scope);
+				phase = 4;
+				return true;
+			}
+			QFile file(project);
+			check(file.open(QIODevice::ReadOnly) && file.readAll() == original, "native movie changed authored project bytes");
+			check(QFileInfo(QDir(root).filePath("excluded.mp4")).size() > 0 &&
+				QFileInfo(QDir(root).filePath("included.mp4")).size() > 0, "missing native movie outputs");
+			project_reset(scope);
+			std::fprintf(stderr, "native GUI movie hidden audio toggle and authored project passed\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native GUI movie hidden audio failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static bool RunNativeAudioFadeGuiTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_FADE_GUI_FIXTURE");
+		if (root.isEmpty()) return false;
+		static QElapsedTimer deadline;
+		static int phase = 0, jobIndex = 0;
+		static QByteArray activeBytes;
+		if (phase < 0) return true;
+		if (!deadline.isValid()) deadline.start();
+		struct Job { const char* label; double in, out; int curve, start; };
+		static const Job jobs[] = {{"neutral",0,0,1,0},{"zero",0,0,2,0},
+			{"curve-0",.2,.15,0,0},{"partial-0",.2,.15,0,5},
+			{"curve-1",.2,.15,1,0},{"partial-1",.2,.15,1,5},
+			{"curve-2",.2,.15,2,0},{"partial-2",.2,.15,2,5}};
+		auto check = [](bool ok, const QString& message) { if (!ok) throw message; };
+		try
+		{
+			check(deadline.elapsed() < 210000, "native audio fade GUI fixture timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || lastExport.Active()) return true;
+			const auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready || global::_app->window_state != "") return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-fade.miproject");
+			auto bytes = [&]() { QFile file(project); check(file.open(QIODevice::ReadOnly),"cannot read audio project"); return file.readAll(); };
+			auto persist = [&](const QString& name, const QByteArray& data) {
+				QFile file(QDir(root).filePath(name));
+				check(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data)==data.size(),"cannot write audio fade proof");
+			};
+			if (phase == 0)
+			{
+				if (global::_app->popup_current != null_) { popup_close(scope); return true; }
+				check(project_load(scope,StringType(project),true),"format44 audio fixture load failed");
+				phase=1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath()) return true;
+			obj_timeline* track = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* t = ObjTypeOpt(obj_timeline,id); t && t->name == StringType("fade track")) track=t;
+			if (!track) return true;
+			obj_keyframe* key=nullptr;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (auto* k = ObjTypeOpt(obj_keyframe,id); k && k->timeline == track->id && k->position == IntType(3)) key=k;
+			check(key,"missing native audio fade clip");
+			const auto* sound = ObjTypeOpt(obj_resource,key->value.Value(e_value_SOUND_OBJ).ToInt());
+			if (!sound || !sound->ready) return true;
+			check(sound->sound_samples==22050 && App->audio.supported && global::_app->project_tempo==IntType(20),"native audio fixture PCM/tempo/backend mismatch");
+			if (phase==1)
+			{
+				check(!HasAudioTrackFades() && global::load_format==IntType(44),"neutral format44 fixture changed");
+				QueueAudioTrackFadeDialog(track->id);
+				phase=2;
+				return true;
+			}
+			if (phase==2)
+			{
+				QDialog* dialog=nullptr;
+				for (QWidget* widget : QApplication::topLevelWidgets())
+					if (widget->objectName()=="audio-fade-dialog") dialog=qobject_cast<QDialog*>(widget);
+				if (!dialog) return true;
+				auto* in=dialog->findChild<QDoubleSpinBox*>("fade-in");
+				auto* out=dialog->findChild<QDoubleSpinBox*>("fade-out");
+				auto* curve=dialog->findChild<QComboBox*>("fade-curve");
+				auto* box=dialog->findChild<QDialogButtonBox*>();
+				check(in && out && curve && box,"native fade dialog controls absent");
+				in->setValue(.2); out->setValue(.15); curve->setCurrentIndex(0);
+				box->button(QDialogButtonBox::Ok)->click();
+				check(track->audio_fade_in==.2 && track->audio_fade_out==.15 && track->audio_fade_curve==0,"native fade dialog apply failed");
+				global::_app->timeline_marker=IntType(5);
+				action_tl_play_start(scope);
+				auto* instance=FindSoundInstance(key->sound_play_index);
+				const double source=double(int64_t(std::llround(.15*44100)*1.5)%22050)/44100;
+				check(instance && instance->alSource && std::abs(instance->gain-.25)<1e-12 &&
+					std::abs(instance->position-source)<1e-12,"native fade seek gain or source phase wrong");
+				global::_app->timeline_marker=IntType(6);
+				app_update_animate(scope,false,null_,true);
+				check(std::abs(instance->gain-.375)<1e-12,"native fade live gain overwritten");
+				global::_app->timeline_playing=false;
+				tl_audio_stop();
+				tl_audio_scrub_end(scope,true);
+				tl_audio_scrub(scope,IntType(4));
+				tl_audio_scrub(scope,IntType(5));
+				const VarType burst=global::_app->timeline_scrub_sounds.Value(IntType(global::_app->timeline_scrub_burst_index));
+				check(burst.Arr().Size()==1 && std::abs(burst.Value(0).Value(1).ToReal()-.25)<1e-12,"native fade scrub target gain wrong");
+				tl_audio_scrub_end(scope,true);
+				tl_deselect_all();
+				action_toolbar_undo(scope);
+				check(!HasAudioTrackFades(),"native fade grouped undo failed");
+				action_toolbar_redo(scope);
+				check(track->audio_fade_in==.2 && track->audio_fade_out==.15 && track->audio_fade_curve==0,"native fade grouped redo failed");
+				tl_deselect_all();
+				tl_select(ScopeAny(track->id));
+				app_update_tl_edit(scope);
+				global::list_item_value=null_;
+				action_tl_duplicate(scope);
+				const IntType copied=track->root_copy;
+				auto* duplicate=ObjTypeOpt(obj_timeline,copied);
+				check(duplicate && duplicate->audio_fade_in==.2 && duplicate->audio_fade_out==.15 && duplicate->audio_fade_curve==0,"native fade duplicate failed");
+				action_toolbar_undo(scope);
+				check(!ObjTypeOpt(obj_timeline,copied),"native fade duplicate undo failed");
+				check(project_save(scope),"native format45 save failed");
+				activeBytes=bytes();
+				check(QJsonDocument::fromJson(activeBytes).object().value("format").toInt()==45,"nonneutral project was not format45");
+				persist("active45.json",activeBytes);
+				check(project_load(scope,StringType(project),true),"native format45 reopen failed");
+				phase=3; return true;
+			}
+			if (phase==3)
+			{
+				check(track->audio_fade_in==.2 && track->audio_fade_out==.15 && track->audio_fade_curve==0 && global::load_format==IntType(45),"native fade format45 persistence failed");
+				check(project_save(scope) && bytes()==activeBytes,"format45 canonical roundtrip differed");
+				phase=4;
+			}
+			if (phase==4)
+			{
+				if (jobIndex==int(sizeof(jobs)/sizeof(jobs[0])))
+				{
+					check(ApplyAudioTrackFade(track->id,0,0,1) && project_save(scope),"native neutral restore/save failed");
+					const QByteArray neutral=bytes();
+					check(QJsonDocument::fromJson(neutral).object().value("format").toInt()==44,"neutral audio did not restore format44");
+					persist("neutral44.json",neutral);
+					const auto original=QJsonDocument::fromJson(activeBytes).object();
+					for (int bad=0; bad<4; ++bad)
+					{
+						QJsonObject doc=original;
+						auto rows=doc.value("timelines").toArray();
+						for (int i=0;i<rows.size();++i)
+						{
+							auto row=rows[i].toObject();
+							if (row.value("name")==QJsonValue("fade track"))
+							{
+								if (bad==0) row["audio_fade_in"]=-1;
+								else if (bad==1) row["audio_fade_curve"]=9;
+								else if (bad==2) doc["format"]=44;
+								else { row.remove("audio_fade_in");row.remove("audio_fade_out");row.remove("audio_fade_curve"); }
+								rows[i]=row;
+							}
+						}
+						doc["timelines"]=rows;
+						const QString file=QDir(root).filePath(QString("invalid-%1.miproject").arg(bad));
+						persist(QString("invalid-%1.miproject").arg(bad),QJsonDocument(doc).toJson());
+						check(!project_load(scope,StringType(file),true) && bytes()==neutral && ObjTypeOpt(obj_timeline,track->id)==track,"invalid format45 changed active project");
+					}
+					project_reset(scope);
+					std::fprintf(stderr,"native GUI audio fade dialog, preview, grouped history, format45 and native movie exports passed\n");
+					std::fflush(stderr);
+					phase=-1;
+					qApp->exit(0);
+					return true;
+				}
+				const auto& job=jobs[jobIndex];
+				check(ApplyAudioTrackFade(track->id,job.in,job.out,job.curve),"could not set native fade job");
+				global::_app->project_video_width=IntType(64);
+				global::_app->project_video_height=IntType(64);
+				global::_app->timeline_region_start=IntType(job.start);
+				global::_app->timeline_region_end=IntType(job.start+20);
+				global::_app->timeline_marker=IntType(7);
+				action_toolbar_export_movie(scope);
+				phase=5; return true;
+			}
+			if (phase==5)
+			{
+				auto* popup=ObjTypeOpt(obj_popup,global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current!=popup->id) return true;
+				action_toolbar_exportmovie_format(scope,StringType("mp4"));
+				action_toolbar_exportmovie_frame_rate(scope,IntType(20));
+				action_toolbar_export_renderer(scope,e_renderer_STANDARD);
+				if (!popup->include_audio) action_toolbar_exportmovie_include_audio(scope);
+				if (popup->include_hidden) action_toolbar_export_include_hidden(scope);
+				const QString name=QString("audio-fade-%1.mp4").arg(jobs[jobIndex].label);
+				const QString path=QDir(root).filePath(name);
+				check(!QFileInfo::exists(path),"native fade output already exists");
+				StartNativeMovieExport(scope,StringType(path));
+				check(lastExport.Active() && lastExport.total==20,"native GUI movie fade export did not start");
+				phase=6; return true;
+			}
+			check(lastExport.phase==ExportPhase::Succeeded && lastExport.frames==20 && global::_app->timeline_marker==IntType(7) && bytes()==activeBytes,"native GUI fade movie failed or changed saved project");
+			++jobIndex;
+			phase=4;
+		}
+		catch (const QString& message)
+		{
+			std::fprintf(stderr,"native GUI audio fade failure: %s\n",qPrintable(message));
+			std::fflush(stderr);phase=-1;qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeAudioFadeGuiTest()) return;
+		if (RunNativeMovieHiddenAudioTest())
+			return;
 		if (RunNativeAudioPreviewPhaseTest())
 			return;
 		if (RunNativeReactiveResourceHistoryTest())
@@ -1864,6 +3036,8 @@ namespace CppProject
 		if (RunNativeImageSequenceUiTest())
 			return;
 		if (RunNativeLegacyPackSaveAsTest())
+			return;
+		if (RunNativeGradeFileUiTest())
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
 			return;

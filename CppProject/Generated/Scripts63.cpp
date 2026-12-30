@@ -8,10 +8,13 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/GradePresetFile.hpp"
 #include "Render/CameraLensService.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -73,6 +76,11 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType disk = DsMap(map).Value(StringType("area_disk"));
+			self->area_disk = self->type == e_tl_type_AREA_LIGHT &&
+			(global::load_format == IntType(AreaDiskProjectFormat) || global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat) || global::load_format == IntType(AudioFadeProjectFormat)) &&
+			disk.IsBool() && BoolType(disk);
 			if (self->type == e_tl_type_MODIFIER)
 				self->modifier_type = clamp(value_get_real(DsMap(map).Value(/*"modifier_type"*/ STR(3409)), e_modifier_PATH), IntType(0), e_modifier_amount - IntType(1));
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
@@ -88,6 +96,10 @@ namespace CppProject
 			self->audio_spatial = value_get_real(DsMap(map).Value(/*"audio_spatial"*/ STR(3413)), self->audio_spatial);
 			self->audio_radius = max({ 0.01, value_get_real(DsMap(map).Value(/*"audio_radius"*/ STR(3414)), self->audio_radius) });
 			self->audio_falloff = max({ 0.01, value_get_real(DsMap(map).Value(/*"audio_falloff"*/ STR(3415)), self->audio_falloff) });
+			if (self->type == e_tl_type_AUDIO_TRACK && global::load_format == IntType(AudioFadeProjectFormat))
+				ConfigureAudioTrackFade(self->id, value_get_real(DsMap(map).Value(StringType("audio_fade_in")), 0).ToReal(),
+					value_get_real(DsMap(map).Value(StringType("audio_fade_out")), 0).ToReal(),
+					value_get_real(DsMap(map).Value(StringType("audio_fade_curve")), 1).ToReal());
 			self->video_start = max({ IntType(0), value_get_real(DsMap(map).Value(/*"video_start"*/ STR(3416)), self->video_start) });
 			self->video_volume = clamp(value_get_real(DsMap(map).Value(/*"video_volume"*/ STR(3417)), self->video_volume), IntType(0), IntType(1));
 			self->video_loop = value_get_real(DsMap(map).Value(/*"video_loop"*/ STR(3418)), self->video_loop);
@@ -904,6 +916,7 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		ClosePoseLibraryDialog();
+		GradePresetFile::CloseDialog();
 		MaterialGraph::CloseEditor();
 		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });

@@ -8,9 +8,12 @@
 
 namespace CppProject::MaterialGraph
 {
-	inline constexpr std::array<const char*, 14> OpNames{
+	inline constexpr std::array<const char*, 35> OpNames{
 		"scalar", "color", "add", "subtract", "multiply", "mix", "clamp01", "scale_color",
-		"divide", "minimum", "maximum", "absolute", "one_minus", "uv_gradient"
+		"divide", "minimum", "maximum", "absolute", "one_minus", "uv_gradient",
+		"red", "green", "blue", "combine_rgb", "rgb_luma",
+		"remap01", "smoothstep", "step", "hue_shift", "hsv_saturation", "color_temperature",
+		"power", "sqrt", "sin", "cos", "fract", "floor", "blend_screen", "blend_overlay", "value_noise", "fbm_noise"
 	};
 	inline constexpr std::array<const char*, SocketCount> SocketNames{
 		"tint", "roughness", "metallic", "emissive"
@@ -34,6 +37,9 @@ namespace CppProject::MaterialGraph
 		case Error::NumericRange: return "numeric value out of range";
 		case Error::InvalidOutput: return "missing output node";
 		case Error::DivisionByZero: return "division by zero";
+		case Error::InvalidRange: return "range bounds must differ";
+		case Error::InvalidHsv: return "HSV adjustment requires RGB in [0,1] and a nonnegative saturation factor";
+		case Error::InvalidTemperature: return "color temperature must be 1000 to 20000 kelvin";
 		}
 		return "unknown error";
 	}
@@ -50,7 +56,8 @@ namespace CppProject::MaterialGraph
 	}
 
 	inline bool CompileDocumentGraph(Graph graph, NodeId mask, NodeId cells, Compiled& output, QString& error,
-		NodeId gradientNode = 0, GradientAxis axis = GradientAxis::U, NodeId steps = 0)
+		NodeId gradientNode = 0, GradientAxis axis = GradientAxis::U, NodeId steps = 0,
+		GradientPattern pattern = GradientPattern::Ramp)
 	{
 		auto fail = [&](const QString& reason) {
 			error = reason;
@@ -61,7 +68,7 @@ namespace CppProject::MaterialGraph
 		{
 			if (mask)
 				return fail("only one spatial node is supported");
-			auto gradient = CompileGradient({std::move(graph), gradientNode, axis, steps});
+			auto gradient = CompileGradient({std::move(graph), gradientNode, axis, steps, pattern});
 			if (!gradient)
 			{
 				if (gradient.error == GradientError::BranchError)
@@ -72,7 +79,7 @@ namespace CppProject::MaterialGraph
 			}
 			candidate.graph = std::move(gradient.source.graph);
 			candidate.outputs = gradient.outputs;
-			candidate.gradient = GradientTintBinding{gradientNode, axis, steps, gradient.tint, gradient.spatialTint};
+			candidate.gradient = GradientTintBinding{gradientNode, axis, steps, gradient.tint, gradient.spatialTint, pattern};
 		}
 		else if (mask)
 		{
@@ -112,13 +119,19 @@ namespace CppProject::MaterialGraph
 			return fail("expected version, nodes, and outputs");
 		Graph graph;
 		NodeId version;
-		if (!ReadId(object["version"], version) || (version != Version && version != 2 && version != 3 && version != 4))
+		if (!ReadId(object["version"], version) || (version != Version && version != 2 && version != 3 && version != 4 && version != 5 && version != 6 && version != 7 && version != 8 && version != 9 && version != 10))
 			return fail("unsupported graph version");
 		NodeId mask = 0;
 		NodeId cells = 0;
 		NodeId gradientNode = 0, steps = 0;
 		GradientAxis axis = GradientAxis::U;
+		GradientPattern pattern = GradientPattern::Ramp;
 		bool extended = false;
+		bool channels = false;
+		bool ranges = false;
+		bool hsv = false;
+		bool temperature = false;
+		bool procedural = false;
 		const QJsonArray nodes = object["nodes"].toArray();
 		if (nodes.size() > int(MaxNodes))
 			return fail("too many nodes");
@@ -135,22 +148,26 @@ namespace CppProject::MaterialGraph
 			const QString name = entry["op"].toString();
 			if (name == "uv_checker")
 			{
-				if ((version != 2 && version != 3) || mask || entry.size() != 3 ||
+				if ((version != 2 && version != 3 && version != 5 && version != 6 && version != 7 && version != 9 && version != 10) || mask || entry.size() != 3 ||
 					!ReadId(entry["cells"], cells) || cells > MaxCheckerCells)
-					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2 or 3");
+					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2, 3, 5, 6, 7, 9 or 10");
 				mask = node.id;
 				node.op = Op::Scalar;
 				graph.nodes.push_back(node);
 				continue;
 			}
-			if (name == "uv_gradient")
+			if (name == "uv_gradient" || name == "uv_stripes")
 			{
+				const bool stripes = name == "uv_stripes";
 				const QString gradientAxis = entry["axis"].toString();
-				if (version != 4 || gradientNode || entry.size() != 5 ||
-					(gradientAxis != "u" && gradientAxis != "v") ||
-					!ReadId(entry["steps"], steps) || steps < 2 || steps > MaxGradientSteps ||
+				if ((stripes ? (version != 8 && version != 9 && version != 10) : (version != 4 && version != 5 && version != 6 && version != 7 && version != 9 && version != 10)) ||
+					gradientNode || entry.size() != 5 || (gradientAxis != "u" && gradientAxis != "v") ||
+					!ReadId(entry[stripes ? "cells" : "steps"], steps) ||
+					(stripes ? steps > MaxStripeCells : steps < 2 || steps > MaxGradientSteps) ||
 					!entry["inputs"].isArray() || entry["inputs"].toArray().size() != 2)
-					return fail(prefix + "expected one UV gradient with axis u or v, 2 to 256 steps and two RGB inputs in version 4");
+					return fail(prefix + (stripes ? "expected one UV stripes node with axis u or v, 1 to 64 cells and two RGB inputs in version 8, 9 or 10" :
+						"expected one UV gradient with axis u or v, 2 to 256 steps and two RGB inputs in version 4, 5, 6, 7, 9 or 10"));
+				pattern = stripes ? GradientPattern::Stripes : GradientPattern::Ramp;
 				const QJsonArray inputs = entry["inputs"].toArray();
 				for (int k = 0; k < 2; ++k)
 					if (!ReadId(inputs[k], node.inputs[k]))
@@ -167,9 +184,39 @@ namespace CppProject::MaterialGraph
 			node.op = static_cast<Op>(op - OpNames.begin());
 			if (ExtendedMath(node.op))
 			{
-				if (version != 3 && version != 4)
-					return fail(prefix + "extended math requires version 3 or 4");
+				if (version < 3 || version > 10)
+					return fail(prefix + "extended math requires version 3 through 10");
 				extended = true;
+			}
+			if (ChannelMath(node.op))
+			{
+				if (version < 5 || version > 10)
+					return fail(prefix + "RGB channel math requires version 5 through 10");
+				channels = true;
+			}
+			if (RangeMath(node.op))
+			{
+				if (version < 6 || version > 10)
+					return fail(prefix + "scalar range math requires version 6 through 10");
+				ranges = true;
+			}
+			if (HsvMath(node.op))
+			{
+				if (version < 7 || version > 10)
+					return fail(prefix + "HSV color math requires version 7 through 10");
+				hsv = true;
+			}
+			if (node.op == Op::ColorTemperature)
+			{
+				if (version != 9 && version != 10)
+					return fail(prefix + "color temperature requires version 9 or 10");
+				temperature = true;
+			}
+			if (ProceduralMath(node.op))
+			{
+				if (version != 10)
+					return fail(prefix + "procedural/blend math requires version 10");
+				procedural = true;
 			}
 			if (entry.size() != 3)
 				return fail(prefix + "unexpected node fields");
@@ -219,7 +266,19 @@ namespace CppProject::MaterialGraph
 			return fail("version 3 requires an extended math node");
 		if (version == 4 && !gradientNode)
 			return fail("version 4 requires one UV gradient node");
-		return CompileDocumentGraph(std::move(graph), mask, cells, output, error, gradientNode, axis, steps);
+		if (version == 5 && !channels)
+			return fail("version 5 requires an RGB channel math node");
+		if (version == 6 && !ranges)
+			return fail("version 6 requires a scalar range math node");
+		if (version == 7 && !hsv)
+			return fail("version 7 requires an HSV color math node");
+		if (version == 8 && (!gradientNode || pattern != GradientPattern::Stripes))
+			return fail("version 8 requires a UV stripes node");
+		if (version == 9 && !temperature)
+			return fail("version 9 requires a color temperature node");
+		if (version == 10 && !procedural)
+			return fail("version 10 requires a procedural/blend math node");
+		return CompileDocumentGraph(std::move(graph), mask, cells, output, error, gradientNode, axis, steps, pattern);
 	}
 
 	inline QJsonObject GraphJson(const Compiled& compiled)
@@ -234,9 +293,10 @@ namespace CppProject::MaterialGraph
 			}
 			if (compiled.gradient && node.id == compiled.gradient->node)
 			{
-				nodes.append(QJsonObject{{"id", double(node.id)}, {"op", "uv_gradient"},
+				const bool stripes = compiled.gradient->pattern == GradientPattern::Stripes;
+				nodes.append(QJsonObject{{"id", double(node.id)}, {"op", stripes ? "uv_stripes" : "uv_gradient"},
 					{"axis", compiled.gradient->axis == GradientAxis::U ? "u" : "v"},
-					{"steps", int(compiled.gradient->steps)}, {"inputs", QJsonArray{double(node.inputs[0]), double(node.inputs[1])}}});
+					{stripes ? "cells" : "steps", int(compiled.gradient->steps)}, {"inputs", QJsonArray{double(node.inputs[0]), double(node.inputs[1])}}});
 				continue;
 			}
 			QJsonObject item{{"id", double(node.id)}, {"op", OpNames[static_cast<std::size_t>(node.op)]}};
@@ -259,7 +319,17 @@ namespace CppProject::MaterialGraph
 				outputs[SocketNames[i]] = double(compiled.graph.outputs[i]);
 		const bool extended = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
 			[](const Node& node) { return ExtendedMath(node.op); });
-		return QJsonObject{{"version", compiled.gradient ? 4 : extended ? 3 : compiled.checker ? 2 : int(compiled.graph.version)},
+		const bool channels = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return ChannelMath(node.op); });
+		const bool ranges = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return RangeMath(node.op); });
+		const bool hsv = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return HsvMath(node.op); });
+		const bool temperature = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return node.op == Op::ColorTemperature; });
+		const bool procedural = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return ProceduralMath(node.op); });
+		return QJsonObject{{"version", procedural ? 10 : temperature ? 9 : compiled.gradient && compiled.gradient->pattern == GradientPattern::Stripes ? 8 : hsv ? 7 : ranges ? 6 : channels ? 5 : compiled.gradient ? 4 : extended ? 3 : compiled.checker ? 2 : int(compiled.graph.version)},
 			{"nodes", nodes}, {"outputs", outputs}};
 	}
 
@@ -286,8 +356,9 @@ namespace CppProject::MaterialGraph
 				auto rgb = [](const std::array<std::uint8_t, 3>& c) {
 					return QJsonArray{double(c[0]) / 255.0, double(c[1]) / 255.0, double(c[2]) / 255.0};
 				};
-				outputs[SocketNames[i]] = QJsonObject{{"type", "uv_gradient"},
-					{"axis", gradient.axis == GradientAxis::U ? "u" : "v"}, {"steps", int(gradient.steps)},
+				const bool stripes = gradient.pattern == GradientPattern::Stripes;
+				outputs[SocketNames[i]] = QJsonObject{{"type", stripes ? "uv_stripes" : "uv_gradient"},
+					{"axis", gradient.axis == GradientAxis::U ? "u" : "v"}, {stripes ? "cells" : "steps", int(gradient.steps)},
 					{"low", rgb(gradient.tint[0])}, {"high", rgb(gradient.tint[1])}};
 				continue;
 			}

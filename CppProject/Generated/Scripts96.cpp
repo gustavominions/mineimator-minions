@@ -303,6 +303,9 @@ namespace CppProject
 		sVar(audio_spatial) = false;
 		sVar(audio_radius) = IntType(256);
 		sVar(audio_falloff) = IntType(1);
+		static_cast<obj_timeline*>(Obj(self->id))->audio_fade_in = 0;
+		static_cast<obj_timeline*>(Obj(self->id))->audio_fade_out = 0;
+		static_cast<obj_timeline*>(Obj(self->id))->audio_fade_curve = 1;
 		sVar(video_start) = IntType(0);
 		sVar(video_volume) = IntType(1);
 		sVar(video_loop) = false;
@@ -963,7 +966,12 @@ namespace CppProject
 		}
 		else
 			if (self->type == e_tl_type_AREA_LIGHT)
-				areasize = sqrt(sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) })) + sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }))) * 0.5;
+			{
+				if (self->area_disk > 0)
+					areasize = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
+				else
+					areasize = sqrt(sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) })) + sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }))) * 0.5;
+			}
 		
 		for (IntType p = IntType(0); p < IntType(6); p++)
 		{

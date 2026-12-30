@@ -19,6 +19,15 @@ namespace CppProject
 	void RestoreAudioReactiveReferences(int64_t source, int64_t history);
 	void ClearAudioReactiveReferences(int64_t source);
 	void CountAudioReactiveSoundReferences(int64_t timeline);
+	bool HasAudioTrackFades();
+	bool ConfigureAudioTrackFade(int64_t timeline, double fadeIn, double fadeOut, double curve);
+	bool ApplyAudioTrackFade(int64_t timeline, double fadeIn, double fadeOut, double curve);
+	void QueueAudioTrackFadeDialog(int64_t timeline);
+	struct Object;
+	void CopyAudioTrackFade(Object* source, Object* target);
+	AudioClipFade GetAudioClipFade(int64_t keyframe);
+	double AudioClipFadedVolume(int64_t keyframe, double marker);
+	void AttachMovieAudioClipFade(int64_t keyframe);
 	double AudioClipSourcePosition(int64_t keyframe, double marker);
 	int64_t StartAudioClipPlayback(int64_t keyframe, double marker);
 }

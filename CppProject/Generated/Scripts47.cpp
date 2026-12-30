@@ -8,6 +8,10 @@
 
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
+#include "Asset/Buffer.hpp"
+#include <algorithm>
+#include <cstring>
+#include <limits>
 
 namespace CppProject
 {
@@ -20,13 +24,40 @@ namespace CppProject
 		global::buffer_current = buffer_create(IntType(8), buffer_grow, IntType(1));
 	}
 	
+	namespace
+	{
+		StringType json_number_string(VarType value)
+		{
+			if (floor(value) == value)
+				return string(floor(value));
+
+			QString text = QString::asprintf("%.5f", value.ToReal());
+			while (text.length() < 7)
+				text = " " + text;
+			int p = text.length();
+			while (p > 0)
+			{
+				const QChar c = text.at(p - 1);
+				if (c == QLatin1Char('.'))
+				{
+					--p;
+					break;
+				}
+				if (c != QLatin1Char('0'))
+					break;
+				--p;
+			}
+			return StringType(text.left(p));
+		}
+	}
+
 	void json_save_value(VarType value)
 	{
 		if (is_bool(value))
 			buffer_write_string((value > 0) ? StringType(/*"true"*/ STR(30)) : StringType(/*"false"*/ STR(38)));
 		else
 			if (is_real(value) || is_int32(value) || is_int64(value))
-				buffer_write_string(string_decimals(value));
+				buffer_write_string(json_number_string(value));
 			else
 				if (is_array(value))
 					json_save_array(value, array_length(VarType::CreateRef(value)));
@@ -41,8 +72,36 @@ namespace CppProject
 		
 	}
 	
-	void json_save_var(VarType name, VarType value)
+	static void json_save_field_prefix(StringType name)
 	{
+		if (Buffer* buf = FindBuffer(global::buffer_current); buf && buf->grow && buf->align == 1 &&
+			buf->pos >= 0 && buf->pos == buf->data.Size())
+		{
+			const QString key = name.QStr();
+			const IntType indent = std::max(IntType(0), IntType(global::json_indent));
+			const IntType fixed = global::json_add_comma ? 7 : 6;
+			const IntType limit = std::numeric_limits<IntType>::max() - buf->pos;
+			if (limit >= fixed && key.size() <= limit - fixed && indent <= limit - fixed - key.size())
+			{
+				const IntType end = buf->pos + fixed + indent + key.size();
+				if (buf->EnsureWritable(end))
+				{
+					uchar* dst = buf->data.data + buf->pos;
+					if (global::json_add_comma) *dst++ = e_json_char_COMMA;
+					*dst++ = e_json_char_RETURN;
+					*dst++ = e_json_char_NEW_LINE;
+					std::memset(dst, e_json_char_TAB, size_t(indent));
+					dst += indent;
+					*dst++ = e_json_char_QUOTE;
+					for (QChar c : key) *dst++ = uchar(c.unicode());
+					*dst++ = e_json_char_QUOTE;
+					*dst++ = e_json_char_COLON;
+					*dst = e_json_char_SPACE;
+					buf->pos = end;
+					return;
+				}
+			}
+		}
 		if (global::json_add_comma)
 			buffer_write_byte(e_json_char_COMMA);
 		buffer_write_byte(e_json_char_RETURN);
@@ -53,54 +112,32 @@ namespace CppProject
 		buffer_write_byte(e_json_char_QUOTE);
 		buffer_write_byte(e_json_char_COLON);
 		buffer_write_byte(e_json_char_SPACE);
+	}
+
+	void json_save_var(VarType name, VarType value)
+	{
+		json_save_field_prefix(name);
 		json_save_value(value);
 		global::json_add_comma = true;
 	}
 	
 	void json_save_var_bool(VarType name, VarType value)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		buffer_write_string((value > 0) ? StringType(/*"true"*/ STR(30)) : StringType(/*"false"*/ STR(38)));
 		global::json_add_comma = true;
 	}
 	
 	void json_save_var_color(StringType name, VarType value)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		json_save_value(/*"#"*/ STR(1421) + color_to_hex(value));
 		global::json_add_comma = true;
 	}
 	
 	void json_save_var_nullable(StringType name, VarType value)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		if (value == null_)
 			json_save_value(/*"null"*/ STR(1953));
 		else
@@ -111,16 +148,7 @@ namespace CppProject
 	
 	void json_save_var_point2D(StringType name, VarType value)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		if (value == null_)
 			json_save_value(/*"null"*/ STR(1953));
 		else
@@ -131,16 +159,7 @@ namespace CppProject
 	
 	void json_save_var_point3D(StringType name, VarType value)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		if (value == null_)
 			json_save_value(/*"null"*/ STR(1953));
 		else
@@ -151,16 +170,7 @@ namespace CppProject
 	
 	void json_save_var_save_id(StringType name, VarType obj)
 	{
-		if (global::json_add_comma)
-			buffer_write_byte(e_json_char_COMMA);
-		buffer_write_byte(e_json_char_RETURN);
-		buffer_write_byte(e_json_char_NEW_LINE);
-		json_save_indent();
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_string(name);
-		buffer_write_byte(e_json_char_QUOTE);
-		buffer_write_byte(e_json_char_COLON);
-		buffer_write_byte(e_json_char_SPACE);
+		json_save_field_prefix(name);
 		if (obj == null_)
 			json_save_value(/*"null"*/ STR(1953));
 		else

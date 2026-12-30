@@ -337,7 +337,7 @@ target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
 
 option(MINEIMATOR_WORLD_LIFECYCLE_TEST "Build the editor world lifecycle test driver" OFF)
 if(MINEIMATOR_WORLD_LIFECYCLE_TEST)
-	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp" "${REPO_DIR}/tests/camera_lens_ui.cpp")
+	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/grade_file_ui.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp" "${REPO_DIR}/tests/camera_lens_ui.cpp")
 	target_compile_definitions(${PROJECT_NAME} PRIVATE MINEIMATOR_WORLD_LIFECYCLE_TEST=1)
 endif()
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})

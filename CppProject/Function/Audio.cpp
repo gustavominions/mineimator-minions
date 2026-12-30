@@ -3,14 +3,26 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/SpatialAudio.hpp"
+#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioTrackMeter.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Sprite.hpp"
 #include "Asset/Video.hpp"
 #include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include "Animation/AnimationLayerService.hpp"
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QTimer>
 
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <unordered_map>
 
@@ -151,7 +163,7 @@ namespace CppProject
 				sprite->useTexturePage = false;
 				timeline->video_texture = sprite->id;
 			}
-			else
+			else if (!sprite->frames[0]->ReplaceStandaloneImage(video.image))
 			{
 				delete sprite->frames[0];
 				sprite->frames[0] = new Sprite::Frame(video.image, false);
@@ -199,6 +211,141 @@ namespace CppProject
 		return false;
 	}
 
+	bool HasAudioTrackFades()
+	{
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+			if (auto* track = ObjTypeOpt(obj_timeline, id); track && track->type == e_tl_type_AUDIO_TRACK &&
+				(track->audio_fade_in > 0 || track->audio_fade_out > 0) && !track->delete_ready)
+				return true;
+		return false;
+	}
+
+	bool ConfigureAudioTrackFade(int64_t id, double fadeIn, double fadeOut, double curve)
+	{
+		auto* track = ObjTypeOpt(obj_timeline, IntType(id));
+		if (!track || track->type != e_tl_type_AUDIO_TRACK || !ValidAudioTrackFade(fadeIn, fadeOut, curve))
+			return false;
+		track->audio_fade_in = fadeIn;
+		track->audio_fade_out = fadeOut;
+		track->audio_fade_curve = fadeIn > 0 || fadeOut > 0 ? int(curve) : 1;
+		return true;
+	}
+
+	void CopyAudioTrackFade(Object* source, Object* target)
+	{
+		double in = 0, out = 0;
+		int curve = 1;
+		auto read = [&](auto* object) { in = object->audio_fade_in; out = object->audio_fade_out; curve = object->audio_fade_curve; };
+		auto write = [&](auto* object) { object->audio_fade_in = in; object->audio_fade_out = out; object->audio_fade_curve = curve; };
+		if (source->subAssetId == ID_obj_timeline) read(static_cast<obj_timeline*>(source));
+		else if (source->subAssetId == ID_obj_history_save) read(static_cast<obj_history_save*>(source));
+		if (target->subAssetId == ID_obj_timeline) write(static_cast<obj_timeline*>(target));
+		else if (target->subAssetId == ID_obj_history_save) write(static_cast<obj_history_save*>(target));
+	}
+
+	bool ApplyAudioTrackFade(int64_t id, double fadeIn, double fadeOut, double curve)
+	{
+		auto* track = ObjTypeOpt(obj_timeline, IntType(id));
+		if (!AnimationLayerEditorIdle() || !track || track->type != e_tl_type_AUDIO_TRACK || !ValidAudioTrackFade(fadeIn, fadeOut, curve))
+			return false;
+		if (fadeIn == 0 && fadeOut == 0) curve = 1;
+		if (track->audio_fade_in == fadeIn && track->audio_fade_out == fadeOut && track->audio_fade_curve == curve)
+			return true;
+		const auto before = ArrType::From({track->save_id, track->audio_fade_in, track->audio_fade_out, IntType(track->audio_fade_curve)});
+		const auto after = ArrType::From({track->save_id, fadeIn, fadeOut, IntType(curve)});
+		const IntType history = history_set(ScopeAny(global::_app->id), ID_action_tl_audio_fade);
+		idVar(history, old_value) = before;
+		idVar(history, new_value) = after;
+		idBool(history, save_set_var) = true;
+		ConfigureAudioTrackFade(id, fadeIn, fadeOut, curve);
+		global::_app->project_changed = true;
+		return true;
+	}
+
+	void action_tl_audio_fade(ScopeAny self, VarType settings)
+	{
+		if ((!global::history_undo && !global::history_redo) || !settings.IsArray() || settings.Arr().Size() != 4)
+			return;
+		const VarType id = save_id_find(settings.Value(0));
+		if (id != null_ && ConfigureAudioTrackFade(id.ToInt(), settings.Value(1).ToReal(), settings.Value(2).ToReal(), settings.Value(3).ToReal()))
+			global::_app->project_changed = true;
+	}
+
+	void QueueAudioTrackFadeDialog(int64_t id)
+	{
+		if (!App || !App->mainWindow || !AnimationLayerEditorIdle())
+			return;
+		auto* track = ObjTypeOpt(obj_timeline, IntType(id));
+		if (!track || track->type != e_tl_type_AUDIO_TRACK)
+			return;
+		const QString saveId = track->save_id.ToStr().QStr();
+		QTimer::singleShot(0, App->mainWindow, [id, saveId] {
+			if (!App || !App->mainWindow || App->mainWindow->closing || !AnimationLayerEditorIdle()) return;
+			auto* target = ObjTypeOpt(obj_timeline, IntType(id));
+			if (!target || target->save_id.ToStr().QStr() != saveId || target->type != e_tl_type_AUDIO_TRACK) return;
+			auto* dialog = new QDialog(App->mainWindow);
+			dialog->setAttribute(Qt::WA_DeleteOnClose);
+			dialog->setObjectName("audio-fade-dialog");
+			dialog->setWindowTitle("Audio clip fades");
+			auto* form = new QFormLayout(dialog);
+			auto spin = [&](const char* name, double value) {
+				auto* box = new QDoubleSpinBox(dialog);
+				box->setObjectName(name);
+				box->setRange(0, 86400);
+				box->setDecimals(3);
+				box->setSingleStep(.1);
+				box->setValue(value);
+				return box;
+			};
+			auto* in = spin("fade-in", target->audio_fade_in);
+			auto* out = spin("fade-out", target->audio_fade_out);
+			auto* curve = new QComboBox(dialog);
+			curve->setObjectName("fade-curve");
+			curve->addItems({"Linear", "Equal power", "S curve"});
+			curve->setCurrentIndex(target->audio_fade_curve);
+			form->addRow("Fade in (seconds)", in);
+			form->addRow("Fade out (seconds)", out);
+			form->addRow("Curve", curve);
+			auto* status = new QLabel("Applies to every clip on this track.", dialog);
+			form->addRow(status);
+			auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+			form->addRow(buttons);
+			QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+			QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+				auto* current = ObjTypeOpt(obj_timeline, IntType(id));
+				if (!current || current->save_id.ToStr().QStr() != saveId || !ApplyAudioTrackFade(id, in->value(), out->value(), curve->currentIndex()))
+				{
+					status->setText("Track unavailable or editor busy.");
+					return;
+				}
+				dialog->accept();
+			});
+			dialog->open();
+		});
+	}
+
+	AudioClipFade GetAudioClipFade(int64_t keyframe)
+	{
+		auto* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		auto* track = key ? ObjTypeOpt(obj_timeline, key->timeline.ToInt()) : nullptr;
+		if (!track || track->type != e_tl_type_AUDIO_TRACK || !(track->audio_fade_in > 0 || track->audio_fade_out > 0) ||
+			!(global::_app->project_tempo > 0))
+			return {};
+		const double tempo = global::_app->project_tempo.ToReal();
+		return {{track->audio_fade_in, track->audio_fade_out, AudioFadeCurve(track->audio_fade_curve)},
+			key->position.ToReal() / tempo, tl_keyframe_length(key->id) / tempo};
+	}
+
+	double AudioClipFadedVolume(int64_t keyframe, double marker)
+	{
+		auto* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		if (!key)
+			return 0.0;
+		const double volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+		const auto fade = GetAudioClipFade(keyframe);
+		return fade.Enabled() ? volume * fade.GainAt(marker / global::_app->project_tempo.ToReal()) : volume;
+	}
+
 	double AudioClipSourcePosition(int64_t keyframe, double marker)
 	{
 		obj_keyframe* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
@@ -232,7 +379,7 @@ namespace CppProject
 		audio_pause_sound(instance);
 		audio_sound_pitch(instance, key->value.Value(e_value_SOUND_PITCH).ToReal());
 		audio_sound_set_track_position(instance, position);
-		const RealType volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+		const RealType volume = AudioClipFadedVolume(keyframe, marker);
 		audio_sound_gain(instance, volume, 0.0);
 		tl_audio_spatial_update(Scope<obj_timeline>(timeline->id), instance, volume);
 		audio_resume_sound(instance);
@@ -379,6 +526,84 @@ namespace CppProject
 			for (const auto& entry : list->vec)
 				if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
 					count(key->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
+	}
+
+	bool MeasureAudioTrack(int64_t id, double frame, int count, AudioTrackMeter& result)
+	{
+		obj_timeline* track = ObjTypeOpt(obj_timeline, IntType(id));
+		const double tempo = global::_app->project_tempo.ToReal();
+		AudioTrackMeter meter{};
+		if (!track || track->type != e_tl_type_AUDIO_TRACK || count < 1 || count > 4096 ||
+			!(tempo > 0) || !std::isfinite(tempo) || !(frame >= 0) ||
+			!AudioClipSampleTime(frame / tempo, sample_rate_, meter.firstSample) ||
+			meter.firstSample > std::numeric_limits<int64_t>::max() - count)
+			return false;
+		if (track->hide || !track->animated)
+		{
+			result = meter;
+			return true;
+		}
+		QVector<float> mixed(count * 2, 0.f);
+		if (List* keys = FindList(track->keyframe_list))
+		{
+			for (const auto& entry : keys->vec)
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (!key)
+					continue;
+				const double volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+				const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+				if (!(volume > 0) || sourceId == null_)
+					continue;
+				AudioClipTiming timing;
+				if (!MakeAudioClipTiming(key->position.ToReal() / tempo,
+					key->value.Value(e_value_SOUND_START).ToReal(), key->value.Value(e_value_SOUND_END).ToReal(),
+					key->value.Value(e_value_SOUND_PITCH).ToReal(), sample_rate_, timing))
+					continue;
+				if (timing.first >= meter.firstSample + count)
+					break;
+				obj_resource* source = ObjTypeOpt(obj_resource, sourceId.ToInt());
+				Sound* sound = source && source->type == e_res_type_SOUND && source->ready ? FindSound(source->sound_index) : nullptr;
+				if (!sound || !sound->IsReady() || sound->samples <= 0 ||
+					sound->samples > sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
+				{
+					++meter.unresolvedClips;
+					continue;
+				}
+				const auto window = GetAudioClipWindow(timing, sound->samples, meter.firstSample, count);
+				if (window.first >= window.last)
+					continue;
+				if (++meter.activeClips > 128)
+					return false;
+				const int16_t* data = reinterpret_cast<const int16_t*>(sound->pcm.constData());
+				const auto fade = GetAudioClipFade(key->id);
+				for (int64_t i = window.first; i < window.last; ++i)
+				{
+					const int64_t sample = window.SourceSample(i);
+					if (sample < 0 || sample >= sound->samples)
+						continue;
+					const float gain = fade.Enabled() ? float(volume) * float(fade.GainAt(double(meter.firstSample + i) / sample_rate_)) : float(volume);
+					for (int channel = 0; channel < 2; ++channel)
+					{
+						float& target = mixed[int(2 * i + channel)];
+						const float next = target + (float(data[2 * sample + channel]) / sample_max) * gain;
+						meter.clippingEvents += next < -1.f || next > 1.f;
+						target = std::clamp(next, -1.f, 1.f);
+					}
+				}
+			}
+		}
+		for (int i = 0; i < count; ++i)
+			for (int channel = 0; channel < 2; ++channel)
+			{
+				const double value = mixed[i * 2 + channel];
+				meter.peak[channel] = std::max(meter.peak[channel], std::abs(value));
+				meter.rms[channel] += value * value;
+			}
+		for (int channel = 0; channel < 2; ++channel)
+			meter.rms[channel] = std::sqrt(meter.rms[channel] / count);
+		result = meter;
+		return true;
 	}
 
 	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)

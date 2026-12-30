@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--audio-fade-fixture", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -114,11 +115,14 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                if opts.audio_fade_fixture:
+                    checks.extend([("mcp_audio_clip_export.py", ()), ("mcp_audio_track_meter.py", ()),
+                                   ("native_audio_fade_gui_stage.py", ("--fixture-directory", str(opts.audio_fade_fixture)))])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=900 if filename=="native_audio_fade_gui_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:
@@ -136,6 +140,17 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
+        if opts.audio_fade_fixture:
+            env["MINEIMATOR_NATIVE_AUDIO_FADE_GUI_FIXTURE"]=str(opts.audio_fade_fixture)
+            env["MINEIMATOR_NATIVE_AUDIO_FADE_DUMP_DIR"]=str(opts.audio_fade_fixture)
+            with (root/"fade-gui.log").open("wb") as output:
+                completed=subprocess.run([str(app),"--gfx",opts.gfx,"--no-mcp","--verbose-logs"],cwd=app.parent,
+                                         env=env,stdout=output,stderr=subprocess.STDOUT,timeout=240)
+            report=(root/"fade-gui.log").read_text(encoding="utf-8",errors="replace")
+            print(report[-24000:],flush=True)
+            assert completed.returncode==0 and "native GUI audio fade dialog, preview, grouped history, format45 and native movie exports passed" in report
+            subprocess.run([sys.executable,str(tests/"native_audio_fade_gui_stage.py"),"--verify",
+                            "--fixture-directory",str(opts.audio_fade_fixture)],env=env,check=True,timeout=120)
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

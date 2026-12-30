@@ -1319,7 +1319,10 @@
 			"ruleofthirds": "Rule of thirds",
 			"radial": "Radial",
 			"triangle": "Triangle",
-			"circular": "Circular"
+			"circular": "Circular",
+			"center": "Center cross",
+			"safe_area": "Safe area (90 / 80%)",
+			"cinema": "Cinema frame (2.39:1)"
 		},
 		"bench_tip": "Open workbench",
 		"tool/": {
@@ -4579,7 +4582,11 @@
 			"hd_720p_cinematic": "HD 720p Cinematic",
 			"fhd_1080p_cinematic": "FHD 1080p Cinematic",
 			"qhd_1440p_cinematic": "QHD 1440p Cinematic",
-			"uhd_4k_cinematic": "UHD 4K Cinematic"
+			"uhd_4k_cinematic": "UHD 4K Cinematic",
+			"portrait_720p": "HD Portrait 9:16",
+			"portrait_1080p": "FHD Portrait 9:16",
+			"square_1080p": "FHD Square 1:1",
+			"scope_239": "Cinema Scope 2.39:1"
 		},
 		"video_size_custom": "Custom",
 		"video_size_custom_width": "W",
@@ -4616,6 +4623,10 @@
 			"qhdplus_4k_cinematic": "QHD+ 1600p Cinematic",
 			"uw4k": "UW4K Cinematic",
 			"uhd_4k_cinematic": "UW5K Cinematic",
+			"portrait_720p": "HD Portrait 9:16",
+			"portrait_1080p": "FHD Portrait 9:16",
+			"square_1080p": "FHD Square 1:1",
+			"scope_239": "Cinema Scope 2.39:1",
 			"preview": "Preview",
 			"final": "Final"
 		},
@@ -4800,6 +4811,8 @@
 		"grade_pivot": "Contrast pivot",
 		"grade_copy": "Copy grade",
 		"grade_paste": "Paste grade",
+		"grade_file_save": "Save grade...",
+		"grade_file_load": "Load grade...",
 		"grade_reset": "Reset creative grade",
 		"grade_copied": "Creative grade copied.",
 		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",
@@ -6244,9 +6257,12 @@
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",
+			"area_disk": "Circular projection",
+			"area_disk_tip": "Static disk-shaped area projection. Uses the X size as diameter; does not simulate a physical soft-shadow emitter.",
 			"area_size/": {
 				"x": "X size",
-				"z": "Z size"
+				"z": "Z size",
+				"diameter": "Diameter"
 			},
 			"range": "Range",
 			"fade_size": "Fade size",

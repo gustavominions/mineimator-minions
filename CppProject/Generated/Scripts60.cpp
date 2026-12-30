@@ -54,8 +54,13 @@ namespace CppProject
 				return false;
 			}
 			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
-			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
-			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses))
+			const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
+			const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat);
+			const bool audioFadeProject = global::load_format == IntType(AudioFadeProjectFormat);
+			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat) ||
+				((diskProject || repeatProject || audioFadeProject) && ds_map_exists(rootmap, StringType("pose_library")));
+			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses, global::load_format.ToInt()))
 			{
 				ds_map_destroy(rootmap);
 				global::load_format = previousFormat;
@@ -64,10 +69,10 @@ namespace CppProject
 					error(/*"error/file_corrupted"*/ STR(3158));
 				return false;
 			}
-			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
-				((channelCurves || poseLibrary) && ds_map_exists(rootmap, StringType("animation_layers")));
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) || repeatProject ||
+				((channelCurves || poseLibrary || diskProject || audioFadeProject) && ds_map_exists(rootmap, StringType("animation_layers")));
 			bool validLayers = true;
-			if (hasLayers && (channelCurves || poseLibrary))
+			if (hasLayers && (audioFadeProject || (!repeatProject && (channelCurves || poseLibrary || diskProject))))
 			{
 				QFile file(fn.ToStr().QStr());
 				QJsonParseError parseError;
@@ -79,7 +84,9 @@ namespace CppProject
 					if (validLayers)
 					{
 						QJsonObject layerInput = document.object();
-						layerInput["format"] = AnimationLayerProjectFormat;
+						const QJsonValue version = layerInput.value("animation_layers").toObject().value("version");
+						layerInput["format"] = audioFadeProject && version == QJsonValue(3) ? AnimationLayerFadeProjectFormat :
+							audioFadeProject && version == QJsonValue(2) ? AnimationLayerRepeatProjectFormat : AnimationLayerProjectFormat;
 						validLayers = AnimationLayerJson::DecodeProject(layerInput, animationLayers);
 					}
 				}

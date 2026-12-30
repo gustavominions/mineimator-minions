@@ -1,0 +1,42 @@
+#include "Render/RenderScopes.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <vector>
+
+using namespace CppProject::Render;
+
+int main()
+{
+	// 4x2 RGBA image: left half black opaque, right half white opaque
+	std::vector<std::uint8_t> img(4 * 2 * 4, 0);
+	for (int y = 0; y < 2; ++y)
+	{
+		for (int x = 0; x < 4; ++x)
+		{
+			auto* p = &img[(y * 4 + x) * 4];
+			if (x < 2)
+			{
+				p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 255;
+			}
+			else
+			{
+				p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+			}
+		}
+	}
+	const auto scopes = AnalyzeRgbaScopes(img.data(), 4, 2, 2);
+	assert(scopes.waveform.size() == 2);
+	assert(scopes.waveform[0].visiblePixels == 4 && std::abs(scopes.waveform[0].meanLuma - 0.0) < 1e-9);
+	assert(scopes.waveform[1].visiblePixels == 4 && std::abs(scopes.waveform[1].meanLuma - 1.0) < 1e-9);
+	assert(scopes.vectorscope.visiblePixels == 8);
+	assert(std::abs(scopes.vectorscope.meanChroma) < 1e-9);
+
+	// Saturated red pixel + transparent pixel (transparent excluded)
+	std::vector<std::uint8_t> redImg = { 255, 0, 0, 255, 0, 255, 0, 0 };
+	const auto redScopes = AnalyzeRgbaScopes(redImg.data(), 2, 1, 2);
+	assert(redScopes.vectorscope.visiblePixels == 1);
+	assert(redScopes.vectorscope.meanCr > 0.45 && redScopes.vectorscope.maxChroma > 0.45);
+	assert(redScopes.waveform[1].visiblePixels == 0);
+	return 0;
+}

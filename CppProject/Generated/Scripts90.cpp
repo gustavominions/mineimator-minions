@@ -10,6 +10,7 @@
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Animation/PoseLibraryService.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 #include "Animation/AnimationLayerService.hpp"
 #include "AppHandler.hpp"
@@ -36,6 +37,10 @@ namespace CppProject
 			tab_show(self, sInt(properties), true);
 			static_cast<obj_category*>(Obj(static_cast<obj_tab*>(Obj(sInt(properties)))->library))->show = true;
 		}
+		tab_next(self);
+		tab_control_button_label(self);
+		if (draw_button_label(self, StringType("Audio clip fades"), floor(sVar(dx) + (RealType)sVar(dw) / 2.0), sVar(dy), null_, icons_VOLUME, e_button_NORMAL, null_, e_anchor_CENTER))
+			QueueAudioTrackFadeDialog(global::tl_edit.ToInt());
 		tab_next(self);
 	}
 	

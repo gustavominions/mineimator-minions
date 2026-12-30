@@ -1,11 +1,15 @@
 #include "Generated/Scripts.hpp"
 
 #include "Asset/Sound.hpp"
-#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
 #include <limits>
 #include <memory>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include "ExportJob.hpp"
 
 extern "C"
 {
@@ -39,6 +43,7 @@ namespace CppProject
 		BoolType plane = false;
 		RealType firstFrame = 0;
 		RealType videoDuration = 0;
+		AudioClipFade fade;
 	};
 
 	struct MovieSession
@@ -78,6 +83,7 @@ namespace CppProject
 			return result;
 		}
 
+		QFile fadeDump;
 		AVFormatContext* outContext = nullptr;
 		AVStream* videoStream = nullptr;
 		AVStream* audioStream = nullptr;
@@ -173,6 +179,14 @@ namespace CppProject
 		try
 		{
 			auto session = std::make_unique<MovieSession>();
+			const QString dump = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_FADE_DUMP_DIR");
+			const QString name = QFileInfo(QString::fromStdString(lastExport.path)).fileName();
+			if (!dump.isEmpty() && name.startsWith("audio-fade-") && audioEnabled)
+			{
+				session->fadeDump.setFileName(QDir(dump).filePath(name + ".f32"));
+				if (!session->fadeDump.open(QIODevice::WriteOnly | QIODevice::Truncate))
+					throw "native audio fade dump open failed";
+			}
 			std::string outFileStd = outFile.ToStdString();
 			std::string outFormatStd = outFormat.ToStdString();
 
@@ -359,6 +373,12 @@ namespace CppProject
 		return 0.0;
 	}
 
+	void AttachMovieAudioClipFade(int64_t keyframe)
+	{
+		if (movie && movie->audioCodecContext && !movie->movieSounds.isEmpty() && !movie->movieSounds.last().plane)
+			movie->movieSounds.last().fade = GetAudioClipFade(keyframe);
+	}
+
 	void movie_audio_plane_add(IntType timelineId, IntType soundId, RealType firstFrame, RealType duration)
 	{
 		if (!movie || !movie->audioCodecContext)
@@ -442,6 +462,8 @@ namespace CppProject
 					BoolType plane, spatial, loop = false;
 					RealType firstSecond = 0, start = 0, duration = 0;
 					float gain[2];
+					AudioClipFade fade;
+					double fadeProjectStart = 0;
 				};
 				QVector<FrameSound> frameSounds;
 				IntType frameSize = session.audioCodecContext->frame_size;
@@ -459,6 +481,9 @@ namespace CppProject
 					entry.data = (const int16_t*)sound.sound->pcm.constData();
 					entry.samples = sound.sound->samples;
 					entry.plane = sound.plane;
+					entry.fade = sound.fade;
+					if (entry.fade.Enabled())
+						entry.fadeProjectStart = global::_app->exportmovie_marker_start.ToReal() / global::_app->project_tempo.ToReal();
 					RealType volume = sound.volume;
 					obj_timeline* timeline;
 
@@ -539,14 +564,33 @@ namespace CppProject
 							srcRight = (float)sound.data[srcSample + 1] / sample_max;
 						}
 
-						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
-						dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+						if (sound.fade.Enabled())
+						{
+							const double seconds = sound.fadeProjectStart +
+								double(frameStart + s) / STREAM_AUDIO_SAMPLE_RATE;
+							const float fade = float(sound.fade.GainAt(seconds));
+							dstLeft = std::clamp(dstLeft + srcLeft * (sound.gain[0] * fade), -1.f, 1.f);
+							dstRight = std::clamp(dstRight + srcRight * (sound.gain[1] * fade), -1.f, 1.f);
+						}
+						else
+						{
+							dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
+							dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+						}
 					}
 
 					left[s] = dstLeft;
 					right[s] = dstRight;
 				}
 
+				if (session.fadeDump.isOpen())
+				{
+					QVector<float> pcm(frameSize * 2);
+					for (IntType i = 0; i < frameSize; ++i) { pcm[2*i] = left[i]; pcm[2*i+1] = right[i]; }
+					const qint64 bytes = frameSize * qint64(sizeof(float)) * 2;
+					if (session.fadeDump.write(reinterpret_cast<const char*>(pcm.constData()), bytes) != bytes)
+						throw "native audio fade dump write failed";
+				}
 				audioFrame->pts = av_rescale_q(session.audioFrameNum++, session.audioTimeBase, session.audioCodecContext->time_base);
 
 				// Submit frame and encode

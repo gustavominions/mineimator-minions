@@ -229,7 +229,7 @@ namespace CppProject
 		draw_texture(tex, IntType(0), IntType(0));
 	}
 		surface_reset_target();
-		col = surface_getpixel(surf, (IntType)(xx), (IntType)(yy));
+		col = surface_getpixel_once(surf, (IntType)(xx), (IntType)(yy));
 		surface_free(surf);
 		return col;
 	}
@@ -798,7 +798,7 @@ namespace CppProject
 						tl_audio_spatial_update(self, playindex, IntType(0));
 					
 					audio_resume_sound(playindex);
-					sounds.Append(ArrType::From({ playindex, self->value.Value(e_value_SOUND_VOLUME) }));
+					sounds.Append(ArrType::From({ playindex, AudioClipFadedVolume(self->id, markerpos.ToReal()) }));
 				}
 				
 			}
@@ -964,10 +964,12 @@ namespace CppProject
 		idVar(to, audio_spatial) = sVar(audio_spatial);
 		idVar(to, audio_radius) = sVar(audio_radius);
 		idVar(to, audio_falloff) = sVar(audio_falloff);
+		CopyAudioTrackFade(Obj(self->id), Obj(to));
 		idVar(to, video_start) = sVar(video_start);
 		idVar(to, video_volume) = sVar(video_volume);
 		idVar(to, video_loop) = sVar(video_loop);
 		idVar(to, video_spatial) = sVar(video_spatial);
+		idVar(to, area_disk) = sVar(area_disk);
 		idVar(to, planar_mirror) = sVar(planar_mirror);
 		idVar(to, planar_mirror_mix) = sVar(planar_mirror_mix);
 		idVar(to, planar_mirror_roughness) = sVar(planar_mirror_roughness);

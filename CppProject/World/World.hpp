@@ -179,7 +179,7 @@ namespace CppProject
 		IntType version, dataVersion = 0;
 		BoolType hasPlayer = false;
 		VecType spawnPos, playerPos, playerRot;
-		QString playerDim;
+		QString playerDim, spawnDim = "overworld";
 		QHash<QString, QDir> dimDir;
 	};
 
@@ -538,7 +538,7 @@ namespace CppProject
 		// Stores the vertices in a chunk.
 		struct VertexData
 		{
-			uint16_t blockData;
+			uint32_t blockData;
 			uint32_t index;
 		};
 

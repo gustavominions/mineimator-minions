@@ -20,6 +20,7 @@ varying vec3 vDiffuse;
 varying vec4 vCustom;
 
 #pragma shady: inline(common_material.MATERIAL_LIB)
+#pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_material.ALPHA_DISCARD_LIB)
 #pragma shady: inline(common_material.FRESNEL_LIB)
 #pragma shady: inline(common_effect.EFFECT_GLINT_LIB)
@@ -32,7 +33,7 @@ void main()
 	gl_FragData[0] = vec4(0.0);
 	
 	vec2 tex = vTexCoord;
-	vec4 baseColor = vColor * texture2D(uTexture, tex); // Get base
+	vec4 baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex); // Get base
 	
 	bool isSky = vDiffuse.r < 0.0;
 	

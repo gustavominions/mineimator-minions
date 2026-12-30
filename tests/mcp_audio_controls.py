@@ -1,0 +1,193 @@
+import argparse
+import json
+import math
+from pathlib import Path
+import struct
+import tempfile
+import time
+import urllib.request
+import wave
+
+parser = argparse.ArgumentParser(description="native typed audio clip and waveform regression")
+parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+opts = parser.parse_args()
+url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
+rid = 0
+rate = 44100
+
+
+def call(name, /, *, error=False, **args):
+    global rid
+    rid += 1
+    data = json.dumps({
+        "jsonrpc": "2.0", "id": rid, "method": "tools/call",
+        "params": {"name": name, "arguments": args},
+    }).encode()
+    req = urllib.request.Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as response:
+        response = json.load(response)
+    assert "error" not in response, response
+    result = response["result"]
+    assert result.get("isError", False) == error, (name, args, result)
+    return result if error else json.loads(result["content"][0]["text"])
+
+
+def tone(path, count, frequency):
+    samples = [(round(12000 * math.sin(2 * math.pi * frequency * i / rate)),
+                round(-8000 * math.sin(2 * math.pi * frequency * i / rate))) for i in range(count)]
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(2)
+        output.setsampwidth(2)
+        output.setframerate(rate)
+        output.writeframes(b"".join(struct.pack("<hh", *pair) for pair in samples))
+    return samples
+
+
+def ready(filename):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        app = call("get_app_state")
+        matches = [r for r in call("list_resources")["resources"] if r["filename"] == filename]
+        if app["assets_ready"] and not app["window_state"] and len(matches) == 1 and matches[0]["ready"]:
+            return matches[0]["save_id"]
+        time.sleep(0.15)
+    raise AssertionError(("sound resource did not become ready", filename))
+
+
+def waveform(sid, samples, filename):
+    bucket = 441
+    count = math.ceil(len(samples) / bucket)
+    expected = []
+    for i in range(0, len(samples), bucket):
+        values = [0] + [v for pair in samples[i:i+bucket] for v in pair]
+        expected.append([min(values) / 32767, max(values) / 32767])
+    peaks = []
+    offset = 0
+    while offset is not None:
+        page = call("get_audio_waveform", resource_save_id=sid, offset=offset, limit=2)
+        assert page["resource_save_id"] == sid and page["filename"] == filename, page
+        assert page["sample_rate"] == rate and page["samples"] == len(samples), page
+        assert page["bucket_samples"] == bucket and page["bucket_count"] == count, page
+        assert page["offset"] == offset and page["duration_seconds"] == len(samples) / rate, page
+        assert 1 <= len(page["peaks"]) <= 2, page
+        peaks.extend(page["peaks"])
+        offset = page["next_offset"]
+    assert len(peaks) == len(expected), peaks
+    for actual, pair in zip(peaks, expected):
+        assert len(actual) == 2 and all(math.isclose(a, b, rel_tol=0, abs_tol=1e-10) for a, b in zip(actual, pair)), (actual, pair)
+    eof = call("get_audio_waveform", resource_save_id=sid, offset=count, limit=1)
+    assert eof["peaks"] == [] and eof["next_offset"] is None, eof
+    call("get_audio_waveform", resource_save_id=sid, offset=count + 1, error=True)
+    call("get_audio_waveform", resource_save_id=sid, limit=0, error=True)
+
+
+def inspect(audio):
+    return call("configure_audio_clip", save_id=audio, frame=2)
+
+
+def compare(info, resource, seconds, volume, pitch, trim, tail, tempo):
+    duration = seconds / pitch + tail - trim
+    assert info["resource_save_id"] == resource and info["frame"] == 2, info
+    assert info["loop"] == (tail > 0), info
+    for key, expected in {
+        "source_duration_seconds": seconds, "volume": volume, "pitch": pitch,
+        "trim_start_seconds": trim, "tail_adjustment_seconds": tail,
+        "duration_seconds": duration, "duration_frames": duration * tempo,
+        "end_frame": 2 + duration * tempo,
+    }.items():
+        assert math.isclose(info[key], expected, rel_tol=0, abs_tol=1e-8), (key, expected, info)
+
+
+assert call("get_app_state")["assets_ready"]
+with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
+    root = Path(tmp)
+    call("project_action", action="new", name="audio-controls", folder=str(root / "project"))
+    first_samples = tone(root / "tone-a.wav", 1000, 1000)
+    second_samples = tone(root / "tone-b.wav", 4410, 300)
+    first = call("import_asset", path=str(root / "tone-a.wav"), type="sound")
+    a = ready(first["filename"])
+    second = call("import_asset", path=str(root / "tone-b.wav"), type="sound")
+    b = ready(second["filename"])
+    waveform(a, first_samples, first["filename"])
+    waveform(b, second_samples, second["filename"])
+    call("get_audio_waveform", resource_save_id="minecraft", error=True)
+    audio = call("create_object", type="audio_track", name="typed-audio")["save_id"]
+    other = call("create_object", type="cube", name="unrelated")["save_id"]
+    tempo = call("get_app_state")["project_tempo"]
+    sa, sb = len(first_samples) / rate, len(second_samples) / rate
+    call("add_keyframe", save_id=audio, frame=2, values={
+        "sound_obj": a, "sound_volume": 0.6, "sound_pitch": 1.1, "sound_start": 0.001, "sound_end": 0.01,
+    })
+    compare(inspect(audio), a, sa, 0.6, 1.1, 0.001, 0.01, tempo)
+    call("project_action", action="save")
+    before = call("get_timeline", save_id=audio)["keyframes"]
+    for fields in (
+        {"resource_save_id": "minecraft"}, {"pitch": 0.4}, {"volume": 1.1},
+        {"trim_start_seconds": -0.1}, {"duration_seconds": 0},
+        {"duration_seconds": 0.1, "tail_adjustment_seconds": 0.1},
+        {"tail_adjustment_seconds": -1},
+    ):
+        call("configure_audio_clip", save_id=audio, frame=2, error=True, **fields)
+    call("configure_audio_clip", save_id=audio, frame=3, volume=0.4, error=True)
+    call("configure_audio_clip", save_id=other, frame=2, volume=0.4, error=True)
+    assert call("get_timeline", save_id=audio)["keyframes"] == before
+    assert not call("get_app_state")["project_changed"]
+    fields = dict(resource_save_id=b, volume=0.4, pitch=1.5, trim_start_seconds=0.005, duration_seconds=0.08)
+    tail = 0.08 - sb / 1.5 + 0.005
+    result = call("configure_audio_clip", save_id=audio, frame=2, **fields)
+    assert result["changed"]
+    compare(result, b, sb, 0.4, 1.5, 0.005, tail, tempo)
+    assert not call("configure_audio_clip", save_id=audio, frame=2, **fields)["changed"]
+    call("select_timelines", save_ids=[other])
+    call("history_action", action="undo")
+    compare(inspect(audio), a, sa, 0.6, 1.1, 0.001, 0.01, tempo)
+    call("history_action", action="redo")
+    compare(inspect(audio), b, sb, 0.4, 1.5, 0.005, tail, tempo)
+    result = call("configure_audio_clip", save_id=audio, frame=2, tail_adjustment_seconds=-0.02)
+    assert result["changed"]
+    compare(result, b, sb, 0.4, 1.5, 0.005, -0.02, tempo)
+    saved = call("project_action", action="save")["path"]
+    assert call("project_action", action="open", path=saved)["loaded"]
+    b = ready(second["filename"])
+    audio = call("get_timeline", name="typed-audio")["save_id"]
+    compare(inspect(audio), b, sb, 0.4, 1.5, 0.005, -0.02, tempo)
+    waveform(b, second_samples, second["filename"])
+    work = call("create_object", type="audio_track", name="query-audio")["save_id"]
+    for frame, duration in ((10, 0.1), (11, 0.15), (20, 0.1)):
+        call("add_keyframe", save_id=work, frame=frame, values={"sound_obj": b})
+        call("configure_audio_clip", save_id=work, frame=frame, duration_seconds=duration)
+    call("set_timeline_flags", save_id=work, hide=True, lock=True)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    all_rows = call("list_audio_clips", save_id=work)["clips"]
+    resolved = [r for r in all_rows if r["timing_resolved"]]
+    assert [r["frame"] for r in resolved] == [10, 11, 20], all_rows
+    for row in resolved:
+        assert row["save_id"] == work and row["source_ready"] and row["resource_save_id"] == b, row
+        assert row["hidden"] and row["locked"], row
+        native = call("configure_audio_clip", save_id=work, frame=row["frame"])
+        for field in ("duration_frames", "duration_seconds", "end_frame", "pitch", "volume",
+                      "source_duration_seconds", "trim_start_seconds", "tail_adjustment_seconds", "loop"):
+            assert row[field] == native[field], (row, native, field)
+    first = resolved[0]
+    query = dict(save_id=work, start_frame=10, end_frame=first["end_frame"])
+    intersection = call("list_audio_clips", **query)["clips"]
+    expected = [r for r in resolved if r["frame"] < first["end_frame"] and r["end_frame"] > 10]
+    assert intersection == expected, intersection
+    page1 = call("list_audio_clips", **query, limit=1)
+    assert page1["clips"] == expected[:1], page1
+    if len(expected) > 1:
+        assert page1["page"]["next_offset"] == 1, page1
+        page2 = call("list_audio_clips", **query, limit=1, offset=1)
+        assert page2["clips"] == expected[1:2], page2
+    boundary = call("list_audio_clips", save_id=work, start_frame=first["end_frame"], end_frame=20)
+    assert all(r["frame"] != 10 and r["frame"] != 20 for r in boundary["clips"]), boundary
+    full = call("list_audio_clips")["clips"]
+    assert {r["save_id"] for r in full if r["timing_resolved"]} == {audio, work}, full
+    for args in ({"start_frame": 10}, {"start_frame": 10, "end_frame": 10}, {"limit": 257}, {"save_id": "minecraft"}):
+        call("list_audio_clips", error=True, **args)
+    after = call("get_app_state")
+    for field in ("project_changed", "timeline_marker", "selected_save_ids"):
+        assert after[field] == state[field], (field, state, after)
+    print("native bounded waveform, one-action audio clip edit history, trims, loop and persistence verified")
+    print("native audio clip interval query, pagination, metadata and read-only scene state verified")

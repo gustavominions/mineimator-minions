@@ -172,6 +172,18 @@ namespace CppProject
 				actions->addWidget(update);
 				actions->addWidget(remove);
 				tracks->addLayout(actions);
+				auto* stackActions = new QHBoxLayout;
+				up = new QPushButton("Move up");
+				down = new QPushButton("Move down");
+				solo = new QPushButton("Solo selected");
+				unmuteAll = new QPushButton("Unmute all");
+				TargetName(up, "layerUp");
+				TargetName(down, "layerDown");
+				TargetName(solo, "layerSolo");
+				TargetName(unmuteAll, "layerUnmuteAll");
+				for (auto* button : {up, down, solo, unmuteAll})
+					stackActions->addWidget(button);
+				tracks->addLayout(stackActions);
 				columns->addWidget(tracksBox, 1);
 				root->addLayout(columns, 1);
 				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
@@ -194,6 +206,10 @@ namespace CppProject
 				});
 				connect(add, &QPushButton::clicked, this, [this] { EditLayer(false); });
 				connect(update, &QPushButton::clicked, this, [this] { EditLayer(true); });
+				connect(up, &QPushButton::clicked, this, [this] { MoveLayer(-1); });
+				connect(down, &QPushButton::clicked, this, [this] { MoveLayer(1); });
+				connect(solo, &QPushButton::clicked, this, [this] { ActiveSet(false); });
+				connect(unmuteAll, &QPushButton::clicked, this, [this] { ActiveSet(true); });
 				connect(remove, &QPushButton::clicked, this, [this]
 				{
 					if (!CurrentTrack())
@@ -331,6 +347,15 @@ namespace CppProject
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
 				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
+				const int row = layers->currentRow();
+				up->setEnabled(editable && row > 0);
+				down->setEnabled(editable && row >= 0 && row + 1 < layers->count());
+				solo->setEnabled(editable && layerSelected && layers->count() > 1);
+				bool muted = false;
+				if (track)
+					for (const auto& layer : *track)
+						muted |= !layer.sample.enabled;
+				unmuteAll->setEnabled(editable && muted);
 			}
 
 			bool CurrentTrack()
@@ -340,6 +365,33 @@ namespace CppProject
 				Refresh(true);
 				status->setText("Layer changed in the editor. Review the values and retry.");
 				return false;
+			}
+
+			void MoveLayer(int direction)
+			{
+				if (!CurrentTrack() || !track)
+					return;
+				const int row = layers->currentRow(), destination = row + direction;
+				if (row < 0 || row >= track->size() || destination < 0 || destination >= track->size())
+					return;
+				const auto& layer = (*track)[row];
+				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
+					{"clip_id", layer.clipId}, {"start_frame", layer.sample.start}, {"order", destination}});
+			}
+
+			void ActiveSet(bool all)
+			{
+				if (!CurrentTrack() || !track)
+					return;
+				QJsonArray ids;
+				if (all)
+					for (const auto& layer : *track)
+						ids.append(layer.id);
+				else if (!SelectedId(layers).isEmpty())
+					ids.append(SelectedId(layers));
+				else
+					return;
+				Run("set_animation_layer_active_set", {{"save_id", targetId}, {"layer_ids", ids}});
 			}
 
 			void ChooseClipFile(bool save)
@@ -480,7 +532,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 12>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip, saveClip, loadClip})
+					for (QWidget* widget : std::array<QWidget*, 16>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -562,6 +614,10 @@ namespace CppProject
 			QPushButton* add;
 			QPushButton* update;
 			QPushButton* remove;
+			QPushButton* up;
+			QPushButton* down;
+			QPushButton* solo;
+			QPushButton* unmuteAll;
 		};
 
 		QPointer<LayerDialog> layerDialog;

@@ -36,7 +36,7 @@ def call(name, /, **args):
 def grade():
     return call("get_color_grading")
 
-def alpha_digest(png):
+def rgba_pixels(png, alpha_only=False):
     offset, parts = 8, []
     while offset + 12 <= len(png):
         size, kind = struct.unpack_from(">I4s", png, offset)
@@ -50,13 +50,13 @@ def alpha_digest(png):
         elif kind == b"IEND":
             break
         offset += 12 + size
-    if channels == 3:
-        return hashlib.sha256(bytes([255]) * (width * height)).hexdigest()
+    if alpha_only and channels == 3:
+        return bytes([255]) * (width * height)
     raw = zlib.decompress(b"".join(parts))
     stride = width * channels
     assert len(raw) == height * (stride + 1)
     previous = bytearray(stride)
-    alpha = bytearray()
+    rgba = bytearray()
     for y in range(height):
         kind = raw[y * (stride + 1)]
         row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
@@ -78,9 +78,39 @@ def alpha_digest(png):
             else:
                 predictor = 0
             row[x] = (row[x] + predictor) & 255
-        alpha.extend(row[3::4])
+        if alpha_only:
+            rgba.extend(row[3::4])
+        elif channels == 4:
+            rgba.extend(row)
+        else:
+            for x in range(0,stride,3):
+                rgba.extend(row[x:x+3])
+                rgba.append(255)
         previous = row
-    return hashlib.sha256(alpha).hexdigest()
+    return rgba
+
+def alpha_digest(png):
+    return hashlib.sha256(rgba_pixels(png,alpha_only=True)).hexdigest()
+
+def histogram_oracle(png):
+    bins={k:[0]*256 for k in ("red","green","blue","luma_rec709_code")}
+    counts=dict.fromkeys(("transparent_pixels","partial_alpha_pixels","opaque_pixels","visible_pixels",
+                         "rgb_black_pixels","rgb_white_pixels","any_channel_zero_pixels","any_channel_255_pixels"),0)
+    pixels=rgba_pixels(png)
+    for i in range(0,len(pixels),4):
+        r,g,b,a=pixels[i:i+4]
+        if a==0:
+            counts["transparent_pixels"]+=1
+            continue
+        counts["visible_pixels"]+=1
+        counts["opaque_pixels" if a==255 else "partial_alpha_pixels"]+=1
+        counts["rgb_black_pixels"]+=max(r,g,b)==0
+        counts["rgb_white_pixels"]+=min(r,g,b)==255
+        counts["any_channel_zero_pixels"]+=min(r,g,b)==0
+        counts["any_channel_255_pixels"]+=max(r,g,b)==255
+        for k,value in zip(bins,(r,g,b,(2126*r+7152*g+722*b+5000)//10000)):
+            bins[k][value]+=1
+    return dict(counts,**bins)
 
 def render(camera, transparent=False):
     state = call("get_app_state")
@@ -140,6 +170,28 @@ with tempfile.TemporaryDirectory(prefix="minions-project-lgg-") as tmp:
     base = render(camera)
     transparent = render(camera, True)
     assert not clean["project_changed"]
+    histograms={}
+    for mode in ("standard","realistic","quick"):
+        for alpha in (False,True):
+            args={"camera_save_id":camera,"renderer":mode,"width":96,"height":64,"frame":0,"samples":2,"remove_background":alpha}
+            actual=call_raw("render_camera_frame",dict(args,tone_histogram=True))
+            plain=call_raw("render_camera_frame",args)
+            meta=json.loads(actual["content"][0]["text"])
+            assert actual["content"][1]==plain["content"][1] and "tone_histogram" not in json.loads(plain["content"][0]["text"])
+            png=base64.b64decode(actual["content"][1]["data"],validate=True)
+            expected=histogram_oracle(png)
+            assert meta["tone_histogram"]==expected
+            assert expected["visible_pixels"]+expected["transparent_pixels"]==96*64
+            assert all(sum(expected[k])==expected["visible_pixels"] for k in ("red","green","blue","luma_rec709_code"))
+            if alpha:
+                assert expected["transparent_pixels"]>0 and expected["visible_pixels"]>0
+            else:
+                assert expected["opaque_pixels"]==96*64
+            histograms[mode,alpha]=expected
+    for invalid in (None,0,"true"):
+        call_raw("render_camera_frame",{"camera_save_id":camera,"tone_histogram":invalid},error=True)
+    assert call("get_app_state")==clean
+    print("native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers",flush=True)
     before = grade()
     assert set_lgg() == before
     assert call("get_app_state") == clean

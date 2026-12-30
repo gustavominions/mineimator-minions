@@ -199,7 +199,8 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
-            if ($cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or
+            if ($cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
+                $cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or
                 $cameraOutput -notmatch 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' -or
                 $cameraOutput -notmatch 'native camera local grade matches direct keys, exact isolated renders, grouped history and persistence' -or
                 $cameraOutput -notmatch 'native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence' -or

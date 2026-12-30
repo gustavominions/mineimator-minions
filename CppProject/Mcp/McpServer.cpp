@@ -1710,6 +1710,12 @@ namespace CppProject
 			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
 		}
 		{
+			QJsonObject ids = MakeProp("array", "Complete enabled layer id set; empty mutes all");
+			ids["items"] = QJsonObject{{"type", "string"}};
+			QJsonObject p{{"save_id", MakeProp("string", "Cube save_id")}, {"layer_ids", ids}};
+			tools.append(MakeToolDef("set_animation_layer_active_set", "Enable exactly the listed layers on one cube in one native undo action. Preserves order, clips, base keys and selection.", p, {"save_id", "layer_ids"}));
+		}
+		{
 			QJsonObject p;
 			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
 			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
@@ -1897,6 +1903,7 @@ namespace CppProject
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Return preview stage wall times in milliseconds"}};
 			p["camera_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.125}, {"maximum", 1}, {"description", "Render at a fraction of the evaluated camera resolution at the requested frame. Cannot combine with width or height."}};
+			p["tone_histogram"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Analyze actual output PNG RGB and Rec.709 luma code histograms, alpha coverage and endpoint counts. Fully transparent pixels excluded from RGB/luma."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -2496,7 +2503,7 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "remove_animation_layer" || name == "set_animation_layer_active_set" || name == "delete_animation_layer_clip" ||
 			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
 			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
@@ -10391,6 +10398,51 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	static QJsonObject RenderToneHistogram(const QImage& image)
+	{
+		std::array<std::array<qint64, 256>, 4> bins{};
+		qint64 transparent = 0, partial = 0, opaque = 0, black = 0, white = 0, low = 0, high = 0;
+		for (int y = 0; y < image.height(); ++y)
+		{
+			const uchar* row = image.constScanLine(y);
+			for (int x = 0; x < image.width(); ++x, row += 4)
+			{
+				const int r = row[0], g = row[1], b = row[2], alpha = row[3];
+				if (!alpha)
+				{
+					++transparent;
+					continue;
+				}
+				if (alpha == 255)
+					++opaque;
+				else
+					++partial;
+				++bins[0][r];
+				++bins[1][g];
+				++bins[2][b];
+				++bins[3][(2126*r + 7152*g + 722*b + 5000) / 10000];
+				const int minimum = std::min({r,g,b}), maximum = std::max({r,g,b});
+				black += maximum == 0;
+				white += minimum == 255;
+				low += minimum == 0;
+				high += maximum == 255;
+			}
+		}
+		QJsonObject result{{"transparent_pixels", transparent}, {"partial_alpha_pixels", partial},
+			{"opaque_pixels", opaque}, {"visible_pixels", opaque + partial},
+			{"rgb_black_pixels", black}, {"rgb_white_pixels", white},
+			{"any_channel_zero_pixels", low}, {"any_channel_255_pixels", high}};
+		const char* names[]{"red", "green", "blue", "luma_rec709_code"};
+		for (int n = 0; n < 4; ++n)
+		{
+			QJsonArray values;
+			for (const auto count : bins[n])
+				values.append(count);
+			result[names[n]] = values;
+		}
+		return result;
+	}
+
 	QJsonObject McpServer::ToolRenderCameraFrame(const QJsonObject& args)
 	{
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
@@ -10440,7 +10492,11 @@ namespace CppProject
 
 		if (args.contains("profile") && !args["profile"].isBool())
 			return MakeTextResult("profile must be a boolean.", true);
+		if (args.contains("tone_histogram") && !args["tone_histogram"].isBool())
+			return MakeTextResult("tone_histogram must be a boolean.", true);
+		const bool toneHistogram = args["tone_histogram"].toBool();
 		const bool profile = args["profile"].toBool();
+
 		QElapsedTimer timer;
 		QJsonObject timings;
 		qint64 lastTime = 0;
@@ -10602,9 +10658,18 @@ namespace CppProject
 		GFX->SubmitBatch();
 		QByteArray pngBytes;
 		QBuffer buffer(&pngBytes);
-		if (!buffer.open(QIODevice::WriteOnly) || !imageSurface->ToImage().save(&buffer, "png"))
-			return MakeTextResult("Failed to encode rendered frame PNG.", true);
-		mark("readback_encode");
+		QJsonObject histogram;
+		{
+			const QImage image = imageSurface->ToImage();
+			if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "png"))
+				return MakeTextResult("Failed to encode rendered frame PNG.", true);
+			mark("readback_encode");
+			if (toneHistogram)
+			{
+				histogram = RenderToneHistogram(image);
+				mark("tone_histogram");
+			}
+		}
 		if (!pngBytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")) ||
 			!pngBytes.endsWith(QByteArray::fromHex("0000000049454e44ae426082")))
 			return MakeTextResult("Failed to encode rendered frame PNG.", true);
@@ -10635,6 +10700,8 @@ namespace CppProject
 			meta["source_width"] = sourceWidth;
 			meta["source_height"] = sourceHeight;
 		}
+		if (toneHistogram)
+			meta["tone_histogram"] = histogram;
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())

@@ -907,6 +907,132 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticleSpriteHistory(ScopeAny appScope)
+	{
+		auto* temp = new obj_template;
+		temp->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(temp->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!particle || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle history fixture creation failed");
+		global::obj_edit = temp->id;
+		global::temp_edit = temp->id;
+		global::ptype_edit = ptype;
+		particle->scale = 1.0;
+		particle->scale_add = .125;
+		particle->sprite_angle = 15;
+		particle->sprite_angle_add = 5;
+		auto capture = [&]() {
+			return QVector<VarType>{particle->scale, particle->scale_add, particle->sprite_angle, particle->sprite_angle_add};
+		};
+		const auto initial = capture();
+		auto scale = initial;
+		scale[0] = 2.0;
+		auto angle = scale;
+		angle[2] = 45;
+		auto scaleAdd = angle;
+		scaleAdd[1] = .25;
+		auto angleAdd = scaleAdd;
+		angleAdd[3] = 20;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_particle_type, ptype) != particle || global::ptype_edit != ptype ||
+				particle->creator != temp->id || capture() != expected)
+				throw QString("native particle sprite history: %1").arg(phase);
+		};
+		action_lib_pc_type_scale(appScope, 2.0, false);
+		verify(scale, "scale edit failed");
+		action_lib_pc_type_sprite_angle(appScope, 30, false);
+		action_lib_pc_type_sprite_angle(appScope, 45, false);
+		verify(angle, "sprite angle edit failed");
+		std::fprintf(stderr, "native particle initial scale and sprite angle edits verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(scale, "sprite angle undo changed scale instead");
+		action_toolbar_undo(appScope);
+		verify(initial, "scale undo failed");
+		action_toolbar_redo(appScope);
+		verify(scale, "scale redo failed");
+		action_toolbar_redo(appScope);
+		verify(angle, "sprite angle redo failed");
+		action_lib_pc_type_scale_add(appScope, .25, false);
+		verify(scaleAdd, "scale add edit failed");
+		action_lib_pc_type_sprite_angle_add(appScope, 10, false);
+		action_lib_pc_type_sprite_angle_add(appScope, 20, false);
+		verify(angleAdd, "sprite angle add edit failed");
+		action_toolbar_undo(appScope);
+		verify(scaleAdd, "sprite angle add undo changed scale add instead");
+		action_toolbar_undo(appScope);
+		verify(angle, "scale add undo failed");
+		action_toolbar_redo(appScope);
+		verify(scaleAdd, "scale add redo failed");
+		action_toolbar_redo(appScope);
+		verify(angleAdd, "sprite angle add redo failed");
+		std::fprintf(stderr, "native particle sprite angle and spin undo redo preserve scale and scale growth\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticlePathHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_PATH);
+		const IntType b = new_tl(e_tl_type_PATH);
+		auto* first = ObjTypeOpt(obj_timeline, a);
+		auto* second = ObjTypeOpt(obj_timeline, b);
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!first || !second || !particle || first->type != e_tl_type_PATH || second->type != e_tl_type_PATH ||
+			save_id_find(first->save_id) != a || save_id_find(second->save_id) != b ||
+			save_id_find(spawner->save_id) != spawner->id || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle path fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		global::ptype_edit = ptype;
+		spawner->pc_spawn_region_path = null_;
+		const VarType particleTemplate = particle->temp;
+		if (particleTemplate == null_)
+			throw QString("native particle path fixture missing particle template");
+		const VarType spriteTex = particle->sprite_tex;
+		const VarType firstSave = first->save_id, secondSave = second->save_id;
+		auto verify = [&](IntType expected, const char* phase) {
+			if (spawner->pc_spawn_region_path != expected || particle->temp != particleTemplate ||
+				particle->sprite_tex != spriteTex || global::ptype_edit != ptype ||
+				ObjTypeOpt(obj_particle_type, ptype) != particle || particle->creator != spawner->id ||
+				save_id_find(firstSave) != a || save_id_find(secondSave) != b)
+				throw QString("native particle path history: %1").arg(phase);
+		};
+		action_lib_pc_spawn_region_path(appScope, a);
+		verify(a, "initial path selection failed");
+		action_lib_pc_spawn_region_path(appScope, b);
+		verify(b, "second path selection failed");
+		std::fprintf(stderr, "native particle spawn paths A and B authored before history verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(a, "undo did not restore path without changing particle template");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo first path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_lib_pc_spawn_region_path(appScope, null_);
+		verify(null_, "clear path failed");
+		action_toolbar_undo(appScope);
+		verify(b, "undo clear path failed");
+		action_toolbar_undo(appScope);
+		verify(a, "undo second path failed");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo initial path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_toolbar_redo(appScope);
+		verify(null_, "redo clear path failed");
+		std::fprintf(stderr, "native particle spawn path undo redo preserves path selection, clear and separate particle template\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -944,6 +1070,10 @@ namespace CppProject
 			CheckNativeTimelineRemoveHistory(scope);
 			project_reset(scope);
 			CheckNativeDistortionHistory(scope);
+			project_reset(scope);
+			CheckNativeParticlePathHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleSpriteHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

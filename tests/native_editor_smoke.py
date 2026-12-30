@@ -109,6 +109,7 @@ def main():
                         ("mcp_camera_focus.py", ()),
                         ("mcp_camera_cut.py", ()),
                         ("mcp_composition_guide.py", ()),
+                        ("mcp_color_lgg.py", ()),
                     ])
                 if opts.extended_correctness:
                     checks.extend([
@@ -126,7 +127,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=780 if filename == "mcp_camera_focus.py" else 600 if filename == "mcp_camera_lens.py" else 240,
+                        env=env, check=True, timeout=780 if filename == "mcp_camera_focus.py" else 600 if filename == "mcp_camera_lens.py" else 420 if filename == "mcp_color_lgg.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

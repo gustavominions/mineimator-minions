@@ -433,6 +433,29 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("history_action",action="undo")
     assert tracks(target)==[layer] and clip_file.read_bytes()==clip_bytes
     print("native animation layer panel file save/load, source clip and undo passed",flush=True)
+    second=call("set_animation_layer",save_id=target,clip_id=clip,start_frame=11,weight=0.5,mask=1)["layer_id"]
+    stack=tracks(target)
+    assert stack[0]==layer and stack[1]["id"]==second
+    call("set_playback",marker=11,playing=False)
+    offset=opts.trace.stat().st_size
+    trace(r"ANIM_LAYER_INSTANCE_LABEL id="+re.escape(layer["id"])+r" text=(1\. 5678)",offset)
+    click_control(dialog,"layerDown")
+    wait_for(lambda: tracks(target)==stack[::-1],"native layer Move down")
+    trace(r"ANIM_LAYER_INSTANCE_LABEL id="+re.escape(layer["id"])+r" text=(2\. 5678)",offset)
+    click_control(dialog,"layerUp")
+    wait_for(lambda: tracks(target)==stack,"native layer Move up")
+    click_control(dialog,"layerSolo")
+    wait_for(lambda: tracks(target)==[layer,dict(stack[1],enabled=False)],"native layer Solo selected")
+    assert abs(call("get_timeline",save_id=target)["world_pos"][0]-(base+7.5))<1e-6
+    click_control(dialog,"layerUnmuteAll")
+    wait_for(lambda: tracks(target)==stack,"native layer Unmute all")
+    call("history_action",action="undo")
+    assert tracks(target)==[layer,dict(stack[1],enabled=False)]
+    call("history_action",action="redo")
+    assert tracks(target)==stack
+    call("remove_animation_layer",save_id=target,layer_id=second)
+    assert tracks(target)==[layer]
+    print("native animation layer panel physical stack controls passed",flush=True)
     path = call("project_action", action="save")["path"]
     call("project_action", action="open", path=path)
     wait_editor_idle()

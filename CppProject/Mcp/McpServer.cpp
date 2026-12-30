@@ -1909,7 +1909,7 @@ namespace CppProject
 			preset["enum"] = QJsonArray{"three_point", "rembrandt", "high_key", "low_key_noir", "golden_hour_rim", "neon_cyberpunk"};
 			p["preset"] = preset;
 			p["target_save_id"] = MakeProp("string", "Optional target timeline save_id to light around");
-			p["target_pos"] = MakeProp("array", "Optional [x, y, z] target position if target_save_id is omitted");
+			p["target_pos"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional [x, y, z] target position if target_save_id is omitted"}};
 			p["distance"] = QJsonObject{{"type", "number"}, {"minimum", 10}, {"maximum", 2000}, {"default", 120}, {"description", "Rig distance from target"}};
 			p["intensity_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.05}, {"maximum", 10}, {"default", 1.0}, {"description", "Global light strength multiplier"}};
 			p["name"] = MakeProp("string", "Optional folder name for the lighting rig");
@@ -1922,7 +1922,7 @@ namespace CppProject
 			p["mode"] = mode;
 			p["camera_save_id"] = MakeProp("string", "Optional existing camera save_id; creates a new camera if omitted");
 			p["target_save_id"] = MakeProp("string", "Optional target timeline save_id");
-			p["target_pos"] = MakeProp("array", "Optional [x, y, z] target position");
+			p["target_pos"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional [x, y, z] target position"}};
 			p["start_frame"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"default", 0}};
 			p["end_frame"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"default", 60}};
 			p["steps"] = QJsonObject{{"type", "integer"}, {"minimum", 2}, {"maximum", 64}, {"default", 9}};
@@ -1930,8 +1930,8 @@ namespace CppProject
 			p["height"] = QJsonObject{{"type", "number"}, {"default", 35}};
 			p["start_angle"] = QJsonObject{{"type", "number"}, {"default", 0}, {"description", "Orbit start angle in degrees"}};
 			p["end_angle"] = QJsonObject{{"type", "number"}, {"default", 180}, {"description", "Orbit end angle in degrees"}};
-			p["start_pos"] = MakeProp("array", "Optional [x, y, z] start position for dolly/crane/dolly_zoom");
-			p["end_pos"] = MakeProp("array", "Optional [x, y, z] end position for dolly/crane/dolly_zoom");
+			p["start_pos"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional [x, y, z] start position for dolly/crane/dolly_zoom"}};
+			p["end_pos"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional [x, y, z] end position for dolly/crane/dolly_zoom"}};
 			p["focal_mm"] = QJsonObject{{"type", "number"}, {"minimum", 8}, {"maximum", 400}, {"default", 50}, {"description", "Starting focal length in mm (used by dolly_zoom)"}};
 			tools.append(MakeToolDef("create_camera_rig", "Author a cinematic camera motion rig (dolly, orbit, crane, or Vertigo dolly_zoom) with smooth keyframes aimed at a target.", p, {"mode"}));
 		}
@@ -1945,14 +1945,14 @@ namespace CppProject
 			tools.append(MakeToolDef("apply_lens_preset", "Apply a cinema prime lens and/or cinema aspect ratio preset to a camera.", p, {"camera_save_id"}));
 		}
 		{
-			QJsonObject p{{"save_ids", MakeProp("array", "Non-audio timeline save_ids to shift")},
+			QJsonObject p{{"save_ids", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Non-audio timeline save_ids to shift"}}},
 				{"start_frame", MakeProp("integer", "Inclusive range start frame")},
 				{"end_frame", MakeProp("integer", "Inclusive range end frame")},
 				{"delta_frames", MakeProp("integer", "Signed frame offset to shift matching keyframes")}};
 			tools.append(MakeToolDef("shift_keyframes", "Shift all keyframes within [start_frame, end_frame] across listed timelines by delta_frames in one native undo action.", p, {"save_ids", "start_frame", "end_frame", "delta_frames"}));
 		}
 		{
-			QJsonObject p{{"save_ids", MakeProp("array", "Timeline save_ids to align or distribute (2 or more for distribute)")},
+			QJsonObject p{{"save_ids", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Timeline save_ids to align or distribute (2 or more for distribute)"}}},
 				{"axis", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"x", "y", "z"}}}},
 				{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"min", "center", "max", "distribute", "ground"}}}}};
 			tools.append(MakeToolDef("align_timelines", "Align or evenly distribute timelines along X/Y/Z or snap to ground (Y=0) at the current frame.", p, {"save_ids", "axis", "mode"}));

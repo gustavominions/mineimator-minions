@@ -34,6 +34,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_preview_png_memory_stage.py'
 
 permissions:
   contents: read

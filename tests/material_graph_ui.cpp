@@ -1,0 +1,392 @@
+#include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialGraphScene.hpp"
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QGraphicsItem>
+#include <QGraphicsScene>
+#include <QGraphicsView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QJsonDocument>
+#include <cstdio>
+#include <exception>
+
+namespace CppProject
+{
+	bool RunNativeShaderGraphUiTest()
+	{
+		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST") != 1)
+			return false;
+		static bool started = false;
+		if (started || !global::_app || load_active() || global::_app->window_state != "")
+			return true;
+		started = true;
+		auto check = [](bool condition, const QString& reason) {
+			if (!condition)
+				throw reason;
+		};
+
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QSet<IntType> previous;
+			if (auto* list = FindList(global::_app->project_timeline_list))
+				for (const auto& item : list->vec)
+					previous.insert(item.value.ToInt());
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			idVar(global::_app->bench_settings, shape_type) = e_shape_type_CUBE;
+			action_bench_create(scope, e_bench_button_CREATE, false);
+			obj_timeline* timeline = nullptr;
+			int created = 0;
+			if (auto* list = FindList(global::_app->project_timeline_list))
+				for (const auto& item : list->vec)
+				{
+					const IntType id = item.value.ToInt();
+					if (previous.contains(id))
+						continue;
+					auto* candidate = ObjTypeOpt(obj_timeline, id);
+					if (candidate && candidate->type == e_tl_type_CUBE)
+					{
+						timeline = candidate;
+						++created;
+					}
+				}
+			check(created == 1 && MaterialGraph::Supports(timeline), QString("native cube creation produced %1 new cubes").arg(created));
+			tl_deselect_all();
+			tl_select(ScopeAny(timeline->id));
+			app_update_tl_edit(scope);
+			const RealType historyBefore = global::_app->history_amount;
+			QPointer<QDialog> dialog = MaterialGraph::OpenEditor(timeline);
+			check(dialog && dialog->isVisible(), "native shader node dialog did not open");
+			qApp->processEvents();
+
+			auto* view = dialog->findChild<QGraphicsView*>("shaderCanvas");
+			auto* type = dialog->findChild<QComboBox*>("shaderNodeType");
+			auto* status = dialog->findChild<QLabel*>("shaderGraphStatus");
+			check(view && type && status, "native shader graph controls missing");
+			auto button = [&](const char* name) {
+				auto* result = dialog->findChild<QPushButton*>(name);
+				check(result != nullptr, QString("missing control %1").arg(name));
+				result->click();
+				qApp->processEvents();
+			};
+			auto add = [&](MaterialGraph::Op op) {
+				const int index = type->findData(int(op));
+				check(index >= 0, "operation missing from node palette");
+				type->setCurrentIndex(index);
+				button("shaderAddNode");
+			};
+			auto item = [&](MaterialGraph::NodeId id, const QString& role, int index = 0) {
+				for (auto* candidate : view->scene()->items())
+					if (candidate->data(0).toUInt() == id && candidate->data(1).toString() == role &&
+						(role == "node" || candidate->data(2).toInt() == index))
+						return candidate;
+				throw QString("missing graphics item %1/%2/%3").arg(id).arg(role).arg(index);
+			};
+			auto pin = [&](MaterialGraph::NodeId id, const QString& role, int index = 0, Qt::MouseButton mouse = Qt::LeftButton) {
+				auto* target = item(id, role, index);
+				view->ensureVisible(target, 20, 20);
+				qApp->processEvents();
+				const QPoint point = view->mapFromScene(target->scenePos());
+				check(view->itemAt(point) == target, QString("pin is not visible %1/%2/%3").arg(id).arg(role).arg(index));
+				auto* viewport = view->viewport();
+				const QPoint globalPoint = viewport->mapToGlobal(point);
+				const QPoint windowPoint = viewport->mapTo(dialog, point);
+				QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), QPointF(windowPoint), QPointF(globalPoint),
+					mouse, mouse, Qt::NoModifier);
+				QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), QPointF(windowPoint), QPointF(globalPoint),
+					mouse, Qt::NoButton, Qt::NoModifier);
+				const QString before = status->text();
+				qApp->sendEvent(viewport, &press);
+				const QString afterPress = status->text();
+				qApp->sendEvent(viewport, &release);
+				const QString afterRelease = status->text();
+				qApp->processEvents();
+				std::fprintf(stderr, "shader pin %u/%s/%d before='%s' press='%s' release='%s' final='%s' grab=%p\n",
+					unsigned(id), qPrintable(role), index, qPrintable(before), qPrintable(afterPress), qPrintable(afterRelease),
+					qPrintable(status->text()), static_cast<void*>(view->scene()->mouseGrabberItem()));
+				std::fflush(stderr);
+				if (role == "output" && mouse == Qt::LeftButton)
+					check(status->text() == QString("Connect output of node %1 to an input.").arg(id),
+						QString("output pin %1 not selected: %2").arg(id).arg(status->text()));
+			};
+			auto setValue = [&](int field, const QString& value) {
+				auto* input = dialog->findChild<QLineEdit*>(QString("shaderValue%1").arg(field));
+				check(input && input->isVisible(), "constant inspector is not visible");
+				input->setText(value);
+				check(QMetaObject::invokeMethod(input, "editingFinished", Qt::DirectConnection), "constant editor signal unavailable");
+			};
+
+			add(MaterialGraph::Op::Scalar);
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1");
+			setValue(1, "0.25");
+			setValue(2, "0");
+			pin(2, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+
+			pin(1, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(status->text().contains("types do not match"), QString("typed socket mismatch not rejected by canvas: %1").arg(status->text()));
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+
+			add(MaterialGraph::Op::Clamp01);
+			pin(3, "output");
+			pin(3, "input");
+			check(status->text().contains("cycle"), QString("cycle not rejected by canvas: %1").arg(status->text()));
+			pin(1, "output");
+			pin(3, "input");
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+
+			check(!timeline->materialGraph && global::_app->history_amount == historyBefore,
+				"unapplied UI draft modified native scene or history");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				global::_app->history_amount == historyBefore + 1, "Apply did not create exactly one native history action");
+			auto outputs = timeline->materialGraph->compiled->outputs;
+			check(outputs[std::size_t(MaterialGraph::Socket::Tint)] &&
+				outputs[std::size_t(MaterialGraph::Socket::Tint)]->data == std::array<double, 3>{1, .25, 0} &&
+				outputs[std::size_t(MaterialGraph::Socket::Roughness)] &&
+				outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == .5,
+				"actual authored graph produced unexpected material values");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == historyBefore + 1, "redundant Apply added history");
+
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.8");
+			auto external = timeline->materialGraph->compiled->graph;
+			for (auto& node : external.nodes)
+				if (node.id == 1)
+					node.constant[0] = .6;
+			auto compiledExternal = MaterialGraph::Compile(external);
+			check(bool(compiledExternal), "external graph compile failed");
+			check(MaterialGraph::SetDocument(timeline, MaterialGraph::MakeDocument(std::move(compiledExternal))) && timeline->materialGraph,
+				"external graph edit failed");
+			const auto externalText = timeline->materialGraph->serialized;
+			button("shaderApplyGraph");
+			check(status->text().contains("changed elsewhere") && timeline->materialGraph->serialized == externalText,
+				"stale UI draft overwrote external material edit");
+			button("shaderReloadGraph");
+			check(timeline->materialGraph->serialized == externalText, "Reload changed scene");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "clear after reload failed");
+			const RealType spatialHistory = global::_app->history_amount;
+
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0"); setValue(1, "0"); setValue(2, "1");
+			const int checkerIndex = type->findText("uv_checker");
+			check(checkerIndex >= 0, "UV checker missing from node palette");
+			type->setCurrentIndex(checkerIndex);
+			button("shaderAddNode");
+			auto* cells = dialog->findChild<QSpinBox*>("shaderCheckerCells");
+			check(cells && cells->isVisible() && cells->minimum() == 1 &&
+				cells->maximum() == 64 && cells->value() == 3, "UV checker inspector missing or invalid");
+			cells->setValue(100);
+			check(cells->value() == 64, "UV checker upper bound");
+			cells->setValue(0);
+			check(cells->value() == 1, "UV checker lower bound");
+			cells->setValue(3);
+			button("shaderAddNode");
+			check(status->text().contains("Only one UV checker"), "duplicate UV checker accepted");
+			add(MaterialGraph::Op::Mix);
+			pin(1, "output");
+			pin(4, "input", 0);
+			pin(2, "output");
+			pin(4, "input", 1);
+			pin(3, "output");
+			pin(4, "input", 2);
+			pin(4, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("spatial roughness is not supported"), "spatial scalar restriction not enforced");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph && global::_app->history_amount == spatialHistory,
+				"invalid spatial draft changed scene or history");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness), Qt::RightButton);
+
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				timeline->materialGraph->compiled->checker && timeline->materialGraph->compiled->checker->spatial &&
+				global::_app->history_amount == spatialHistory + 1, "spatial Apply failed or wrong history count");
+			const auto spatialText = timeline->materialGraph->serialized;
+			const QJsonObject nativeGraph = MaterialGraph::GraphJson(*timeline->materialGraph->compiled);
+			const auto parsed = QJsonDocument::fromJson(R"({"version":2,"nodes":[{"id":1,"op":"color","value":[1,0,0]},
+				{"id":2,"op":"color","value":[0,0,1]},{"id":3,"op":"uv_checker","cells":3},
+				{"id":4,"op":"mix","inputs":[1,2,3]}],"outputs":{"tint":4}})").object();
+			MaterialGraph::Compiled parsedGraph;
+			QString graphError;
+			check(MaterialGraph::ReadGraph(parsed, parsedGraph, graphError) && nativeGraph == parsed &&
+				MaterialGraph::MakeDocument(std::move(parsedGraph))->serialized == spatialText,
+				"canvas V2 graph differs from external graph service");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == spatialHistory + 1, "spatial no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			check(cells->isVisible() && cells->value() == 3, "reload lost UV checker cells");
+			cells->setValue(4);
+			QJsonObject externalChecker = nativeGraph;
+			QJsonArray externalNodes = externalChecker["nodes"].toArray();
+			QJsonObject maskNode = externalNodes[2].toObject();
+			maskNode["cells"] = 5;
+			externalNodes[2] = maskNode;
+			externalChecker["nodes"] = externalNodes;
+			MaterialGraph::Compiled changedGraph;
+			check(MaterialGraph::ReadGraph(externalChecker, changedGraph, graphError) &&
+				MaterialGraph::SetDocument(timeline, MaterialGraph::MakeDocument(std::move(changedGraph))),
+				"external spatial graph update failed");
+			button("shaderApplyGraph");
+			check(status->text().contains("changed elsewhere") && timeline->materialGraph->compiled->checker->cells == 5,
+				"stale spatial draft overwrote external graph");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			check(cells->isVisible() && cells->value() == 5, "external V2 reload lost cells");
+			button("shaderDeleteNode");
+			check(!cells->isVisible(), "deleted UV checker inspector remained visible");
+			button("shaderClearGraph");
+			add(MaterialGraph::Op::Scalar);
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled && !timeline->materialGraph->compiled->checker &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 1, "V2 removal did not return to V1");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V3 setup clear failed");
+			const RealType mathHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.25");
+			add(MaterialGraph::Op::OneMinus);
+			pin(1, "output");
+			pin(2, "input");
+			pin(2, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(!timeline->materialGraph && global::_app->history_amount == mathHistory, "V3 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.75 &&
+				global::_app->history_amount == mathHistory + 1, "V3 canvas Apply failed");
+			const auto mathText = timeline->materialGraph->serialized;
+			MaterialGraph::Compiled mathParsed;
+			check(MaterialGraph::ReadGraph(QJsonDocument::fromJson(mathText.toUtf8()).object(), mathParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(mathParsed))->serialized == mathText,
+				"V3 canvas graph does not roundtrip through shared parser");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == mathHistory + 1, "V3 no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.5");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.5 &&
+				global::_app->history_amount == mathHistory + 2, "V3 reload/edit lost version or result");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V4 setup clear failed");
+			const RealType gradientHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0"); setValue(1, "0"); setValue(2, "1");
+			add(MaterialGraph::Op::Gradient);
+			auto* gradientAxis = dialog->findChild<QComboBox*>("shaderGradientAxis");
+			auto* gradientSteps = dialog->findChild<QSpinBox*>("shaderGradientSteps");
+			check(gradientAxis && gradientAxis->isVisible() && gradientSteps && gradientSteps->isVisible() &&
+				gradientSteps->value() == 256 && gradientSteps->minimum() == 2 && gradientSteps->maximum() == 256,
+				"UV gradient inspector missing or invalid");
+			gradientAxis->setCurrentIndex(gradientAxis->findText("v"));
+			gradientSteps->setValue(1);
+			check(gradientSteps->value() == 2, "UV gradient lower bound");
+			gradientSteps->setValue(257);
+			check(gradientSteps->value() == 256, "UV gradient upper bound");
+			gradientSteps->setValue(8);
+			type->setCurrentIndex(type->findText("uv_checker"));
+			button("shaderAddNode");
+			check(status->text().contains("Only one spatial node"), "multiple spatial nodes accepted");
+			pin(1, "output");
+			pin(3, "input", 0);
+			pin(2, "output");
+			pin(3, "input", 1);
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("directly to tint"), "gradient scalar connection accepted");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(!timeline->materialGraph && global::_app->history_amount == gradientHistory, "gradient draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				timeline->materialGraph->compiled->gradient && timeline->materialGraph->compiled->gradient->spatial &&
+				global::_app->history_amount == gradientHistory + 1, "gradient Apply or history failed");
+			const auto rampText = timeline->materialGraph->serialized;
+			const QJsonObject rampGraph = MaterialGraph::GraphJson(*timeline->materialGraph->compiled);
+			check(rampGraph["version"].toInt() == 4 &&
+				rampGraph["nodes"].toArray()[2].toObject()["axis"].toString() == "v" &&
+				rampGraph["nodes"].toArray()[2].toObject()["steps"].toInt() == 8, "gradient graph version or fields lost");
+			MaterialGraph::Compiled rampParsed;
+			check(MaterialGraph::ReadGraph(rampGraph, rampParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(rampParsed))->serialized == rampText, "gradient canvas graph did not roundtrip");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == gradientHistory + 1, "gradient no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			check(gradientAxis->isVisible() && gradientAxis->currentText() == "v" &&
+				gradientSteps->isVisible() && gradientSteps->value() == 8, "gradient reload lost metadata");
+			gradientAxis->setCurrentIndex(gradientAxis->findText("u"));
+			gradientSteps->setValue(16);
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->compiled->gradient->axis == MaterialGraph::GradientAxis::U &&
+				timeline->materialGraph->compiled->gradient->steps == 16 &&
+				global::_app->history_amount == gradientHistory + 2, "gradient reload/edit failed");
+
+			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
+			MaterialGraph::Load(timeline, StringType(future));
+			button("shaderReloadGraph");
+			check(!dialog->findChild<QPushButton*>("shaderAddNode")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderClearGraph")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderApplyGraph")->isEnabled() &&
+				timeline->materialGraph && timeline->materialGraph->serialized == future &&
+				!timeline->materialGraph->compiled, "unsupported graph was editable or lost");
+
+			project_reset(scope);
+			qApp->processEvents();
+			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+			check(!dialog || !dialog->isVisible(), "project reset did not close pinned shader editor");
+			std::fprintf(stderr, "native shader graph UI checks passed\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			MaterialGraph::CloseEditor();
+			std::fprintf(stderr, "native shader graph UI failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			MaterialGraph::CloseEditor();
+			std::fprintf(stderr, "native shader graph UI failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+}

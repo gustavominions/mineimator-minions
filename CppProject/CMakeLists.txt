@@ -304,7 +304,7 @@ file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 	"${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/*.hpp"
 )
-foreach(SOURCE_DIR Asset Function Generated Gml Library Mcp Render Type World)
+foreach(SOURCE_DIR Animation Asset Function Generated Gml Library Mcp Render Type World)
 	file(GLOB_RECURSE DIRECTORY_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 		"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_DIR}/*.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_DIR}/*.hpp"
@@ -337,7 +337,7 @@ target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
 
 option(MINEIMATOR_WORLD_LIFECYCLE_TEST "Build the editor world lifecycle test driver" OFF)
 if(MINEIMATOR_WORLD_LIFECYCLE_TEST)
-	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp")
+	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp" "${REPO_DIR}/tests/camera_lens_ui.cpp")
 	target_compile_definitions(${PROJECT_NAME} PRIVATE MINEIMATOR_WORLD_LIFECYCLE_TEST=1)
 endif()
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})
@@ -577,6 +577,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+	find_package(Threads REQUIRED)
+	add_executable(png-encode-worker-stage "${REPO_DIR}/tests/png_encode_worker_stage.cpp")
+	target_link_libraries(png-encode-worker-stage PRIVATE Qt5::Core Qt5::Gui Threads::Threads)
 	add_subdirectory("${REPO_DIR}/tests" "${CMAKE_CURRENT_BINARY_DIR}/unit-tests")
 	add_test(NAME cli_headless_exit COMMAND "$<TARGET_FILE:${PROJECT_NAME}>" --ignore-gamingoverlay)
 	find_package(Python3 COMPONENTS Interpreter)

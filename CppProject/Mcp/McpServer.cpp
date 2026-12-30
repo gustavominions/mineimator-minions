@@ -1486,6 +1486,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Spot or area light timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing animated keyframe; omit for static lights or evaluated read");
+			p["texture_save_id"] = QJsonObject{{"type", QJsonArray{"string", "null"}}, {"description", "Imported ready texture save_id or null to clear"}};
+			p["offset"] = MakeArrayProp("number", "Native horizontal and vertical projected offsets", 2);
+			p["repeat"] = MakeArrayProp("number", "Native nonnegative horizontal and vertical repeats", 2);
+			tools.append(MakeToolDef("configure_light_gobo", "Read or edit the native projected gobo texture, offsets and repeats on a spot or area light. One undo action for changed properties; existing animated keys only. Null texture clears while preserving offset and repeat unless supplied.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["position"] = MakeArrayProp("number", "Authored native XYZ rotation pivot in local geometry coordinates", 3);
 			p["enabled"] = MakeProp("boolean", "Override the native template pivot; defaults to true when position is provided");
@@ -2387,6 +2396,7 @@ namespace CppProject
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
+		if (name == "configure_light_gobo") return ToolConfigureLightGobo(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
@@ -3723,6 +3733,129 @@ namespace CppProject
 			results.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
 				{"casts_shadows", target.shadows}, {"changed", target.changed}});
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
+	}
+
+	QJsonObject McpServer::ToolConfigureLightGobo(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "texture_save_id" &&
+				it.key() != "offset" && it.key() != "repeat")
+				return MakeTextResult("Unknown projected gobo field.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Specify a spot or area light.", true);
+		auto* light = FindTimelineByArg(args);
+		if (!light || (light->type != e_tl_type_SPOT_LIGHT && light->type != e_tl_type_AREA_LIGHT))
+			return MakeTextResult("Goboes require a spot or area light.", true);
+		const bool edit = args.contains("texture_save_id") || args.contains("offset") || args.contains("repeat");
+		RealType frame = global::_app->timeline_marker.ToReal();
+		obj_keyframe* key = nullptr;
+		if (args.contains("frame"))
+		{
+			if (!light->animated || !ReadFrame(args, frame, true) || !(key = FindKeyframe(light, frame)))
+				return MakeTextResult("Choose an existing animated light keyframe.", true);
+		}
+		if (edit && (!ClipEditorIdle() || load_active() || light->lock || (light->animated && !key)))
+			return MakeTextResult("Choose an unlocked static light or an existing animated keyframe in an idle editor.", true);
+
+		const IntType channels[]{e_value_TEXTURE_OBJ, e_value_LIGHT_SPOT_GOBO_H_OFFSET, e_value_LIGHT_SPOT_GOBO_V_OFFSET,
+			e_value_LIGHT_SPOT_GOBO_H_REPEAT, e_value_LIGHT_SPOT_GOBO_V_REPEAT};
+		const auto& current = key ? key->value : light->value;
+		std::array<VarType, 5> values;
+		for (int n = 0; n < 5; ++n)
+			values[n] = current.Value(channels[n]);
+		if (args.contains("texture_save_id"))
+		{
+			if (args["texture_save_id"].isNull())
+				values[0] = null_;
+			else
+			{
+				if (!args["texture_save_id"].isString() || args["texture_save_id"].toString().isEmpty())
+					return MakeTextResult("Choose a ready texture save_id or null.", true);
+				const auto found = save_id_find(StringType(args["texture_save_id"].toString()));
+				auto* resource = found == null_ ? nullptr : ObjTypeOpt(obj_resource, found.ToInt());
+				if (!resource || resource->type != e_res_type_TEXTURE || !resource->ready || resource->texture <= 0)
+					return MakeTextResult("A ready imported texture is required.", true);
+				values[0] = resource->id;
+			}
+		}
+		const char* fields[]{"offset", "repeat"};
+		for (int group = 0; group < 2; ++group)
+		{
+			if (!args.contains(fields[group]))
+				continue;
+			const auto pair = args[fields[group]].toArray();
+			if (!IsNumericPoint(args[fields[group]], 2))
+				return MakeTextResult("Provide two numeric offset or repeat values.", true);
+			for (int axis = 0; axis < 2; ++axis)
+			{
+				const double value = pair[axis].toDouble();
+				if (!std::isfinite(value) || (group == 1 && value < 0))
+					return MakeTextResult("Offsets must be finite and repeats finite nonnegative.", true);
+				values[1 + group * 2 + axis] = RealType(value);
+			}
+		}
+
+		ArrType vids, previous, next;
+		for (int n = 0; n < 5; ++n)
+			if (values[n] != current.Value(channels[n]))
+			{
+				if (tl_value_clamp_constraint(ScopeAny(light->id), channels[n], tl_value_clamp(channels[n], values[n])) != values[n])
+					return MakeTextResult("Gobo value is outside native limits.", true);
+				vids.Append(channels[n]);
+				previous.Append(tl_value_get_save_id(channels[n], current.Value(channels[n])));
+				next.Append(tl_value_get_save_id(channels[n], values[n]));
+			}
+		const bool changed = vids.Size() > 0;
+		if (changed)
+		{
+			const IntType index = key ? ds_list_find_index(light->keyframe_list, key->id) : -1;
+			if (key && index < 0)
+				return MakeTextResult("Light keyframe missing from native list.", true);
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = key ? 0 : 1;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = key ? 1 : 0;
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			if (key)
+			{
+				history->kf_set_tl_save_id.Append(save_id_get(light->id));
+				history->kf_set_index.Append(index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			else
+			{
+				history->tl_set_save_id.Append(save_id_get(light->id));
+				history->tl_set_animated.Append(false);
+				history->tl_set_old_value.Append(previous);
+				history->tl_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			project_update_counts();
+			render_world_changed();
+			view_changed();
+		}
+		const auto& result = key ? key->value : light->value;
+		const VarType texture = result.Value(channels[0]);
+		const auto* resource = texture == null_ ? nullptr : ObjTypeOpt(obj_resource, texture.ToInt());
+		return MakeJsonResult(QJsonObject{{"save_id", light->save_id.ToStr().QStr()}, {"frame", frame},
+			{"existing_keyframe", key != nullptr}, {"changed", changed},
+			{"texture_save_id", resource ? QJsonValue(resource->save_id.ToStr().QStr()) : QJsonValue(QJsonValue::Null)},
+			{"texture_ready", resource && resource->ready && resource->texture > 0},
+			{"offset", QJsonArray{result.Value(channels[1]).ToReal(), result.Value(channels[2]).ToReal()}},
+			{"repeat", QJsonArray{result.Value(channels[3]).ToReal(), result.Value(channels[4]).ToReal()}}});
 	}
 
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)

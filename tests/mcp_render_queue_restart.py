@@ -53,6 +53,15 @@ def wait(predicate, timeout=180):
     raise AssertionError("durable render queue did not reach expected state")
 
 
+def wait_editor_idle(path):
+    def idle():
+        app = call("get_app_state")
+        if (app["render_queue"]["editor_idle"] and not app["project_changed"] and
+                Path(app["project_file"]).resolve() == path.resolve()):
+            return app
+    return wait(idle)
+
+
 def jobs(state):
     return {entry["job_id"]: entry for entry in state["jobs"]}
 
@@ -82,6 +91,7 @@ elif opts.phase == "prepare":
     call("create_object", type="cube", name="restart cube")
     call("camera_look_at", save_id=camera, pos=[0, -180, 50], target=[0, 0, 20])
     project = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(project)
     source = digest(project)
     tempo = call("get_app_state")["project_tempo"]
 
@@ -96,6 +106,7 @@ elif opts.phase == "prepare":
     wait(lambda: completed_path.is_file())
     wait(lambda: jobs(status())[completed]["state"] == "succeeded")
     completed_sha = digest(completed_path)
+    wait_editor_idle(project)
 
     queued = call("render_queue_add", jobs=[
         options("cancelled.mp4"), options("interrupted.mp4", end=tempo*20, fps=30),
@@ -108,6 +119,7 @@ elif opts.phase == "prepare":
                        values={"SCA_X": 6, "SCA_Y": 6, "SCA_Z": 6, "RGB_MUL": "#FF0000"})["save_id"]
     call("camera_look_at", save_id=second_camera, pos=[0, -180, 50], target=[0, 0, 20])
     second_project = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(second_project)
     second_sha = digest(second_project)
     second_path = root / "second.mp4"
     wrong = dict(options("wrong-project.mp4"), project_path=str(project), camera_save_id=second_camera)
@@ -119,7 +131,7 @@ elif opts.phase == "prepare":
     assert Path(jobs(status())[second]["project_path"]).resolve() == second_project.resolve()
     assert not second_path.exists()
     assert call("project_action", action="open", path=str(project))["loaded"]
-    wait(lambda: (app if (app := call("get_app_state"))["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == project.resolve() else None))
+    wait_editor_idle(project)
     control("start")
     running = wait(lambda: (q if (q := status()).get("active_job_id") == interrupted else None))
     entry = jobs(running)[interrupted]
@@ -168,12 +180,13 @@ else:
     assert status()["state"] == "paused" and not interrupted_path.exists() and not pending_path.exists()
     assert call("get_app_state")["assets_ready"]
     call("project_action", action="new", name="restart-unrelated", folder=str(root / "unrelated"))
-    call("project_action", action="save")
+    unrelated = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(unrelated)
     control("resume")
     paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
     assert "project" in paused["pause_reason"] and not pending_path.exists(), paused
     assert call("project_action", action="open", path=str(project))["loaded"]
-    wait(lambda: (app if (app := call("get_app_state"))["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == project.resolve() else None))
+    wait_editor_idle(project)
     assert digest(project) == info["project_sha"]
     control("retry", job_id=info["interrupted"])
     control("resume")
@@ -184,7 +197,7 @@ else:
     assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()
     assert digest(project) == info["project_sha"] and digest(second_project) == info["second_sha"]
     assert call("project_action", action="open", path=str(second_project))["loaded"]
-    wait(lambda: (app if (app := call("get_app_state"))["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == second_project.resolve() else None))
+    wait_editor_idle(second_project)
     call("set_timeline_values", save_id=info["second_cube"], values={"POS_X": 7})
     assert call("get_app_state")["project_changed"]
     control("resume")
@@ -192,7 +205,7 @@ else:
     assert jobs(dirty)[info["second"]]["state"] == "pending" and not second_path.exists()
     assert call("get_app_state")["project_changed"] and digest(second_project) == info["second_sha"]
     assert call("project_action", action="open", path=str(second_project))["loaded"]
-    wait(lambda: (app if (app := call("get_app_state"))["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == second_project.resolve() else None))
+    wait_editor_idle(second_project)
     control("resume")
     wait(lambda: second_path.is_file())
     final = wait(lambda: (q if (q := status())["state"] == "finished" else None))

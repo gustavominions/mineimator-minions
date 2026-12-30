@@ -1848,6 +1848,9 @@ namespace CppProject
 		e_uniform_GRADE_LIFT,
 		e_uniform_GRADE_GAMMA,
 		e_uniform_GRADE_GAIN,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
 		e_uniform_amount
 	};
 	
@@ -6065,6 +6068,7 @@ namespace CppProject
 	
 	struct obj_list_item: Object
 	{
+		bool animation_layers_action = false;
 		IntType actions_left;
 		IntType actions_right;
 		VarType name;

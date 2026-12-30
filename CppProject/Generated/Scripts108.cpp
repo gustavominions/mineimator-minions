@@ -540,7 +540,7 @@ namespace CppProject
 			usesamples = (sVar(exportmovie_renderer) == e_renderer_REALISTIC);
 			totalframes = RealType(lastExport.total);
 			if (usesamples)
-				totalsamples = totalframes * sVar(project_render_samples);
+				totalsamples = totalframes * lastExport.EffectiveSamples(sVar(project_render_samples));
 			else
 				totalsamples = totalframes;
 			
@@ -608,7 +608,7 @@ namespace CppProject
 		VarType samplecount = /*""*/ STR(0);
 		sVar(content_text) = /*""*/ STR(0);
 		if (usesamples)
-			samplecount = text_get({ /*"export_movie/samples"*/ STR(5788), string(max({ global::render_samples, IntType(1) })), string(sVar(project_render_samples)) });
+			samplecount = text_get({ /*"export_movie/samples"*/ STR(5788), string(max({ global::render_samples, IntType(1) })), string(lastExport.EffectiveSamples(sVar(project_render_samples))) });
 		if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			sVar(content_text) = text_get({ /*"export_movie/frame"*/ STR(5789), string(sReal(exportmovie_frame)), string(totalframes) }) + (usesamples ? StringType((/*" ("*/ STR(1654) + samplecount + /*")"*/ STR(1655))) : StringType(/*""*/ STR(0)));
 		else

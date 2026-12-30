@@ -907,6 +907,70 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticleSpriteHistory(ScopeAny appScope)
+	{
+		auto* temp = new obj_template;
+		temp->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(temp->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!particle || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle history fixture creation failed");
+		global::obj_edit = temp->id;
+		global::temp_edit = temp->id;
+		global::ptype_edit = ptype;
+		particle->scale = 1.0;
+		particle->scale_add = .125;
+		particle->sprite_angle = 15;
+		particle->sprite_angle_add = 5;
+		auto capture = [&]() {
+			return QVector<VarType>{particle->scale, particle->scale_add, particle->sprite_angle, particle->sprite_angle_add};
+		};
+		const auto initial = capture();
+		auto scale = initial;
+		scale[0] = 2.0;
+		auto angle = scale;
+		angle[2] = 45;
+		auto scaleAdd = angle;
+		scaleAdd[1] = .25;
+		auto angleAdd = scaleAdd;
+		angleAdd[3] = 20;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_particle_type, ptype) != particle || global::ptype_edit != ptype ||
+				particle->creator != temp->id || capture() != expected)
+				throw QString("native particle sprite history: %1").arg(phase);
+		};
+		action_lib_pc_type_scale(appScope, 2.0, false);
+		verify(scale, "scale edit failed");
+		action_lib_pc_type_sprite_angle(appScope, 30, false);
+		action_lib_pc_type_sprite_angle(appScope, 45, false);
+		verify(angle, "sprite angle edit failed");
+		std::fprintf(stderr, "native particle initial scale and sprite angle edits verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(scale, "sprite angle undo changed scale instead");
+		action_toolbar_undo(appScope);
+		verify(initial, "scale undo failed");
+		action_toolbar_redo(appScope);
+		verify(scale, "scale redo failed");
+		action_toolbar_redo(appScope);
+		verify(angle, "sprite angle redo failed");
+		action_lib_pc_type_scale_add(appScope, .25, false);
+		verify(scaleAdd, "scale add edit failed");
+		action_lib_pc_type_sprite_angle_add(appScope, 10, false);
+		action_lib_pc_type_sprite_angle_add(appScope, 20, false);
+		verify(angleAdd, "sprite angle add edit failed");
+		action_toolbar_undo(appScope);
+		verify(scaleAdd, "sprite angle add undo changed scale add instead");
+		action_toolbar_undo(appScope);
+		verify(angle, "scale add undo failed");
+		action_toolbar_redo(appScope);
+		verify(scaleAdd, "scale add redo failed");
+		action_toolbar_redo(appScope);
+		verify(angleAdd, "sprite angle add redo failed");
+		std::fprintf(stderr, "native particle sprite angle and spin undo redo preserve scale and scale growth\n");
+		std::fflush(stderr);
+	}
+
 	static void CheckNativeParticlePathHistory(ScopeAny appScope)
 	{
 		const IntType a = new_tl(e_tl_type_PATH);
@@ -1008,6 +1072,8 @@ namespace CppProject
 			CheckNativeDistortionHistory(scope);
 			project_reset(scope);
 			CheckNativeParticlePathHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleSpriteHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

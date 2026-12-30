@@ -5627,6 +5627,7 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		VarType area_disk{false};
 		struct AudioReactiveRef
 		{
 			QString owner;
@@ -7913,6 +7914,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
@@ -9542,6 +9544,10 @@ namespace CppProject
 	void action_tl_path_smooth(ScopeAny self, VarType enabled);
 	void action_tl_path_smooth_tree(VarType tl, VarType nval, VarType hobj);
 	BoolType action_tl_place(ScopeAny self, BoolType restore = false);
+	inline constexpr int AreaDiskProjectFormat = 42;
+	bool HasDiskAreaLights();
+	bool area_disk_apply(obj_timeline* tl, BoolType enable);
+	void action_tl_area_disk(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add);
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add);
@@ -14903,6 +14909,7 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_tl_area_disk IntType(3308)
 	#define ID_action_project_grade_apply IntType(3305)
 	#define ID_action_project_grade_copy IntType(3306)
 	#define ID_action_project_grade_paste IntType(3307)
@@ -18599,6 +18606,7 @@ namespace CppProject
 	#define M_project_grade_gain_color IntType(3695)
 	#define M_project_grade_contrast IntType(3696)
 	#define M_project_grade_pivot IntType(3697)
+	#define M_area_disk IntType(3700)
 	#define M_tbx_grade_contrast IntType(3698)
 	#define M_tbx_grade_pivot IntType(3699)
 	

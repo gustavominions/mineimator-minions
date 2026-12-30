@@ -9339,7 +9339,6 @@ namespace CppProject
 	void action_tl_frame_item_slot(ScopeAny self, VarType slot, BoolType add = false);
 	void action_tl_frame_light_area_size(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_color(ScopeAny self, VarType color);
-	BoolType light_temperature_rgb(RealType kelvin, IntType& color);
 	void action_tl_frame_light_fade_size(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_light_range(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_size(ScopeAny self, VarType value, VarType add);

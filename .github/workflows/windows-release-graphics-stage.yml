@@ -8,6 +8,7 @@ on:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Generated/Scripts18.cpp'
       - 'tests/mcp_animation_clip.py'
+      - 'tests/native_editor_smoke.py'
       - 'tests/world_lifecycle.cpp'
       - 'CppProject/Generated/Scripts46.cpp'
       - 'CppProject/Generated/Scripts8.cpp'

@@ -361,7 +361,102 @@ namespace CppProject
 		verify(originalOrder, originalA, "initial");
 		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
 		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
+		tl_deselect_all();
+		tl_keyframe_select(af[1]);
+		tl_keyframe_select(af[2]);
+		app_update_tl_edit(appScope);
+		global::_app->timeline_marker = IntType(0);
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_scale_start(appScope);
+		global::_app->timeline_mouse_pos = IntType(5);
+		action_tl_keyframes_scale(appScope);
+		action_tl_keyframes_move_done(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale 1.25");
+		selectOther(false);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale undo");
+		checkSelection(true, false);
+		selectOther(true);
+		action_toolbar_redo(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale redo");
+		checkSelection(true, true);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale final undo");
+		std::fprintf(stderr, "native timeline scale action and history passed\n");
+		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
 		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
+		std::fflush(stderr);
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native no-op move fixture directory failed");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("noop-keyframe-drag");
+		global::_app->project_file = StringType(directory.filePath("noop-keyframe-drag.miproject"));
+		if (!project_save(appScope))
+			throw QString("native no-op move fixture save failed");
+		const RealType savedAmount = global::_app->history_amount;
+		const RealType savedPosition = global::_app->history_pos;
+		if (!(savedPosition > 0) || global::_app->project_changed)
+			throw QString("native no-op move fixture missing clean redo");
+		const VarType redoEntry = global::_app->history.Value(savedPosition - 1);
+		QFile savedFile(directory.filePath("noop-keyframe-drag.miproject"));
+		if (!savedFile.open(QIODevice::ReadOnly))
+			throw QString("native no-op move fixture read failed");
+		const QByteArray originalFile = savedFile.readAll();
+		savedFile.close();
+		auto verifyNoop = [&](const char* phase) {
+			verify(originalOrder, originalA, phase);
+			if (global::_app->history_amount != savedAmount || global::_app->history_pos != savedPosition ||
+				global::_app->history.Value(savedPosition - 1) != redoEntry || global::_app->project_changed ||
+				global::_app->window_busy != "" || global::_app->timeline_move_kf_stretch)
+				throw QString("native no-op keyframe history: %1").arg(phase);
+			if (!savedFile.open(QIODevice::ReadOnly))
+				throw QString("native no-op move fixture reread failed");
+			const QByteArray bytes = savedFile.readAll();
+			savedFile.close();
+			if (bytes != originalFile)
+				throw QString("native no-op keyframe history changed saved bytes");
+		};
+		auto selectMove = [&]() {
+			tl_deselect_all();
+			tl_keyframe_select(af[1]);
+			tl_keyframe_select(af[2]);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+		};
+		selectMove();
+		action_tl_keyframes_move_start(appScope, af[1]);
+		global::_app->timeline_mouse_pos = IntType(6);
+		action_tl_keyframes_move(appScope);
+		verify(originalOrder, {0, 6, 10, 12}, "native no-op drag preview away");
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_move(appScope);
+		verify(originalOrder, originalA, "native no-op drag preview back");
+		std::fprintf(stderr, "native no-op drag returned to exact keys with preexisting redo verified\n");
+		std::fflush(stderr);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("returned drag discarded redo or dirtied project");
+		selectMove();
+		action_tl_keyframes_move_start(appScope, af[1]);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("stationary drag discarded redo or dirtied project");
+		selectMove();
+		global::_app->timeline_marker = IntType(0);
+		action_tl_keyframes_scale_start(appScope);
+		global::_app->timeline_mouse_pos = IntType(5);
+		action_tl_keyframes_scale(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale preview away");
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_scale(appScope);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("returned scale discarded redo or dirtied project");
+		selectOther(true);
+		action_toolbar_redo(appScope);
+		verify({0, 1, 3, 2}, {0, 8, 12, 13}, "preserved preexisting redo");
+		checkSelection(true, true);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "preserved preexisting undo");
+		std::fprintf(stderr, "native no-op keyframe move and scale preserve existing redo, clean project and exact keys\n");
 		std::fflush(stderr);
 	}
 
@@ -1238,6 +1333,90 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeSaveAsMedia(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid() || !QDir(directory.path()).mkpath("project") ||
+			!QDir(directory.path()).mkpath("failed-copy") || !QDir(directory.path()).mkpath("copy"))
+			throw QString("native Save As media fixture directory failed");
+		const QString folder = directory.filePath("project");
+		const QString original = directory.filePath("project/original.miproject");
+		const QString texture = directory.filePath("project/texture.png");
+		const QString moved = directory.filePath("texture.png");
+		global::_app->project_folder = StringType(folder);
+		global::_app->project_name = StringType("original");
+		global::_app->project_file = StringType(original);
+		global::load_folder = StringType(folder);
+		global::save_folder = StringType(folder);
+		QImage image(4, 4, QImage::Format_RGBA8888);
+		image.fill(QColor(17, 42, 91, 255));
+		if (!image.save(texture))
+			throw QString("native Save As media fixture texture creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native Save As media fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray textureBytes = read(texture);
+		const IntType id = new_res(appScope, StringType(texture), e_res_type_TEXTURE);
+		auto* resource = ObjTypeOpt(obj_resource, id);
+		if (!resource)
+			throw QString("native Save As media fixture resource creation failed");
+		resource->loaded = true;
+		res_load(ScopeAny(id));
+		project_reset_loaded(appScope);
+		project_update_counts();
+		if (resource->texture == null_ || !project_save(appScope))
+			throw QString("native Save As media fixture original project save failed");
+		const VarType saveId = resource->save_id;
+		const VarType textureId = resource->texture;
+		const VarType author = global::_app->project_author, description = global::_app->project_description;
+		const QByteArray projectBytes = read(original);
+		const auto originalJson = QJsonDocument::fromJson(projectBytes).object();
+		bool referenced = false;
+		for (const auto& entry : originalJson.value("resources").toArray())
+			if (entry.toObject().value("id").toString() == saveId.ToStr().QStr())
+				referenced = true;
+		if (!referenced || !QFile::rename(texture, moved) || QFileInfo::exists(texture) || read(moved) != textureBytes)
+			throw QString("native Save As media fixture missing source setup failed");
+		std::fprintf(stderr, "native Save As media original saved and externally moved texture verified\n");
+		std::fflush(stderr);
+		const QString failedCopy = directory.filePath("failed-copy");
+		if (project_save_as_to(appScope, StringType(failedCopy), StringType("copy"), author, description, false))
+			throw QString("native Save As media accepted a missing source texture");
+		if (global::_app->project_file != StringType(original) || global::_app->project_folder != StringType(folder) ||
+			global::_app->project_name != "original" || global::_app->project_author != author ||
+			global::_app->project_description != description || global::load_folder != StringType(folder) ||
+			global::save_folder != StringType(folder) || save_id_find(saveId) != id || resource->texture != textureId ||
+			global::_app->project_changed || QFileInfo::exists(QDir(failedCopy).filePath("copy.miproject")) ||
+			read(original) != projectBytes || read(moved) != textureBytes)
+			throw QString("native Save As media failed copy changed original state");
+		if (!QFile::rename(moved, texture))
+			throw QString("native Save As media fixture restore failed");
+		const QString blockedCopy = directory.filePath("blocked-copy");
+		if (!QDir(directory.path()).mkpath("blocked-copy/texture.png") ||
+			project_save_as_to(appScope, StringType(blockedCopy), StringType("copy"), author, description, false) ||
+			!QFileInfo(QDir(blockedCopy).filePath("texture.png")).isDir() ||
+			QFileInfo::exists(QDir(blockedCopy).filePath("copy.miproject")) ||
+			global::_app->project_file != StringType(original) || global::_app->project_folder != StringType(folder) ||
+			global::_app->project_name != "original" || global::load_folder != StringType(folder) ||
+			global::save_folder != StringType(folder) || resource->texture != textureId || save_id_find(saveId) != id ||
+			global::_app->project_changed || read(original) != projectBytes || read(texture) != textureBytes)
+			throw QString("native Save As media blocked destination changed original state");
+		const QString copy = directory.filePath("copy");
+		if (!project_save_as_to(appScope, StringType(copy), StringType("copy"), author, description, false) ||
+			global::_app->project_file != StringType(QDir(copy).filePath("copy.miproject")) ||
+			read(QDir(copy).filePath("texture.png")) != textureBytes || read(texture) != textureBytes ||
+			read(original) != projectBytes || resource->texture != textureId || save_id_find(saveId) != id)
+			throw QString("native Save As media retry failed");
+		const auto saved = QJsonDocument::fromJson(read(QDir(copy).filePath("copy.miproject"))).object();
+		if (saved.value("resources") != originalJson.value("resources"))
+			throw QString("native Save As media retry changed resource references");
+		std::fprintf(stderr, "native Save As media rejects missing files and preserves original project before exact retry\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1285,6 +1464,8 @@ namespace CppProject
 			CheckNativeResourceFormatHistory(scope);
 			project_reset(scope);
 			CheckNativeImageImportReplay(scope);
+			project_reset(scope);
+			CheckNativeSaveAsMedia(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

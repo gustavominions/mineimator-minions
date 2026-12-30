@@ -266,8 +266,18 @@ def control(name):
         if visible:
             assert px <= x < px + pw and py <= y < py + ph
             return window, x, y
-        scroll(window, px + pw // 2, py + ph // 2, y >= py + ph // 2)
-        time.sleep(0.25)
+        down = y >= py + ph // 2
+        if sys.platform == "win32":
+            # The D3D panel is narrow, and wheel focus may be claimed by a child
+            # control. Click the native vertical scrollbar page track instead.
+            track_x = px + pw - 6
+            track_y = py + ph - 10 if down else py + 10
+            click(window, track_x, track_y)
+            print("GRADE_UI_TRACK", name, track_x, track_y, y, flush=True)
+        else:
+            scroll(window, px + pw // 2, py + ph // 2, down)
+        time.sleep(0.35)
+    capture(window, opts.screenshot.with_name("grade-preset-scroll-failure.png"))
     raise AssertionError(f"could not scroll to native {name} button")
 
 def press(name, outcome, changed):

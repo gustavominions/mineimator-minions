@@ -312,21 +312,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
-            code=0
-            python3 "$GITHUB_WORKSPACE/tests/mcp_smooth_keyframes.py" --disposable-editor "$port" > "$smoke/authoring-baseline-0.log" 2>&1 || code=$?
-            cat "$smoke/authoring-baseline-0.log"
-            test "$code" = 1
-            grep -F 'native smooth keyframe authored values and independent curves verified' "$smoke/authoring-baseline-0.log"
-            grep -F 'native smooth baseline observed' "$smoke/authoring-baseline-0.log"
-            grep -F 'AssertionError: native smooth invalid transition not rejected without mutation' "$smoke/authoring-baseline-0.log"
-            code=0
-            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_pose.py" --disposable-editor "$port" > "$smoke/authoring-baseline-1.log" 2>&1 || code=$?
-            cat "$smoke/authoring-baseline-1.log"
-            test "$code" = 1
-            grep -F 'native retarget source pose and locked target authored before edit verified' "$smoke/authoring-baseline-1.log"
-            grep -F 'native retarget baseline observed' "$smoke/authoring-baseline-1.log"
-            grep -F 'AssertionError: native retarget locked rig not rejected without mutation' "$smoke/authoring-baseline-1.log"
-            echo 'native authoring baseline failures reproduced'
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -334,7 +319,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
@@ -351,11 +337,39 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
           fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_animation_layers.py.log"
+            grep -F 'native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed' "$smoke/fade-mcp_animation_layers.py.log"
+            grep -F 'native animation layer order and active set exact history and render passed' "$smoke/fade-mcp_animation_layers.py.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_keyframe_curve.py.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/fade-mcp_keyframe_curve.py.log"
+            grep -F 'native keyframe curve controls, interpolation, history and persistence verified' "$smoke/fade-mcp_keyframe_curve.py.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_channel_curves.py.log"
+            grep -F 'independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified' "$smoke/fade-mcp_channel_curves.py.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_pose.py.log"
+            grep -F 'native grouped pose existing keys, exact serial parity, selection, history and no-op passed' "$smoke/fade-mcp_pose.py.log"
+            grep -F 'pose transfer, catalog history, combined persistence and save/reopen passed' "$smoke/fade-mcp_pose.py.log"
+            grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$smoke/fade-mcp_pose.py.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_pose_mirror.py.log"
+            grep -F 'native human rotation mirror: rest geometry validation, involution, reflected native child basis transforms, catalog undo/redo and save/reopen passed' "$smoke/fade-mcp_pose_mirror.py.log"
+            mapfile -t display_env < "$smoke/display.env"
+            test "${#display_env[@]}" -eq 2
+            DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
+          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
@@ -543,6 +557,8 @@ jobs:
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

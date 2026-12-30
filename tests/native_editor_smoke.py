@@ -108,6 +108,20 @@ def main():
                         ("mcp_keyframe_curve.py", (
                             "native keyframe retiming, collision checks, exact curves, render and history passed",
                             "native keyframe curve controls, interpolation, history and persistence verified")),
+                        ("mcp_channel_curves.py", (
+                            "independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified",)),
+                        ("mcp_pose.py", (
+                            "native grouped pose existing keys, exact serial parity, selection, history and no-op passed",
+                            "pose transfer, catalog history, combined persistence and save/reopen passed",
+                            "native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed")),
+                        ("mcp_pose_mirror.py", (
+                            "native human rotation mirror: rest geometry validation, involution, reflected native child basis transforms, catalog undo/redo and save/reopen passed",)),
+                        ("mcp_animation_clip.py", (
+                            "native file clip initial import and remapping verified before history",
+                            "native file import undo and redo preserve destination, unrelated selection and exact clip curves",
+                            "native animation clip save, load, remap, undo/redo and persistence passed")),
+                        ("mcp_animation_repeat.py", (
+                            "native finite animation cycles, exact renders, history and formats 38-43 passed",)),
                     ):
                         print(f"native editor check: {filename}", flush=True)
                         result=subprocess.run([sys.executable,str(tests / filename),"--disposable-editor",str(port)],

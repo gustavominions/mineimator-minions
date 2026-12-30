@@ -39,7 +39,7 @@ try {
     if (!$test.WaitForExit(120000)) { throw "native animation clip fixture exceeded deadline" }
     if ($test.ExitCode -ne 0) { throw "native animation clip fixture failed: $($test.ExitCode)" }
     $evidence = Get-Content -Raw "$root\fixture-out.log"
-    if ($evidence -notmatch 'native animation layer panel physical stack controls passed' -or $evidence -notmatch 'native animation layer panel file save/load, source clip and undo passed' -or $evidence -notmatch 'native animation layer panel physical controls, history, persistence and reset passed') { throw "missing native clip file panel evidence" }
+    if ($evidence -notmatch 'native animation layer panel physical stack controls passed' -or $evidence -notmatch 'native animation layer panel file save/load, source clip and undo passed' -or $evidence -notmatch 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' -or $evidence -notmatch 'native animation layer panel physical controls, history, persistence and reset passed') { throw "missing native clip file panel evidence" }
   } finally {
     if (!$test.HasExited) { Stop-Process -Id $test.Id -Force }
     Get-Content "$root\fixture-out.log", "$root\fixture-error.log" -ErrorAction SilentlyContinue

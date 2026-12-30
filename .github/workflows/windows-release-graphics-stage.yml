@@ -3,6 +3,7 @@ name: windows release graphics stage
 on:
   workflow_dispatch:
   push:
+    branches: [camera-preflight-integration]
     paths:
       - 'tests/mcp_animation_layers.py'
       - 'tests/mcp_keyframe_curve.py'
@@ -17,6 +18,10 @@ on:
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
       - 'tests/clip_panel_windows_stage.ps1'
+      - 'tests/mcp_animation_layer_panel.py'
+      - 'CppProject/Animation/AnimationClip.hpp'
+      - 'CppProject/Animation/AnimationLayerDocument.hpp'
+      - 'CppProject/Animation/AnimationLayerDialog.cpp'
       - 'tests/mcp_smooth_keyframes.py'
       - 'tests/mcp_retarget_pose.py'
       - 'tests/mcp_shader_graph_channels.py'

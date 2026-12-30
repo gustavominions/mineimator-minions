@@ -79,7 +79,7 @@ namespace CppProject
 				setAttribute(Qt::WA_DeleteOnClose);
 				setObjectName("animationLayersDialog");
 				setModal(false);
-				resize(720, 440);
+				resize(760, 510);
 
 				auto* root = new QVBoxLayout(this);
 				auto* targetRow = new QHBoxLayout;
@@ -136,6 +136,15 @@ namespace CppProject
 				start = new QLineEdit("0");
 				speed = new QLineEdit("1");
 				weight = new QLineEdit("1");
+				fadeIn = new QLineEdit("0");
+				fadeOut = new QLineEdit("0");
+				fadeCurve = new QComboBox;
+				fadeCurve->addItem("Smoothstep", "smoothstep");
+				fadeCurve->addItem("Linear", "linear");
+				fadeCurve->addItem("Ease in/out cubic", "ease_in_out_cubic");
+				TargetName(fadeIn, "fadeIn");
+				TargetName(fadeOut, "fadeOut");
+				TargetName(fadeCurve, "fadeCurve");
 				cycles = new QSpinBox;
 				cycles->setRange(1, 256);
 				cycles->setValue(1);
@@ -158,6 +167,9 @@ namespace CppProject
 				form->addRow("Speed", speed);
 				form->addRow("Weight", weight);
 				form->addRow("Cycles", cycles);
+				form->addRow("Fade in (% of layer)", fadeIn);
+				form->addRow("Fade out (% of layer)", fadeOut);
+				form->addRow("Fade curve", fadeCurve);
 				form->addRow("Channels", mask);
 				form->addRow(QString(), mute);
 				tracks->addLayout(form);
@@ -240,6 +252,9 @@ namespace CppProject
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
 				weight->setText("1");
+				fadeIn->setText("0");
+				fadeOut->setText("0");
+				fadeCurve->setCurrentIndex(0);
 				cycles->setValue(1);
 				mask->setCurrentIndex(0);
 				mute->setChecked(false);
@@ -303,6 +318,9 @@ namespace CppProject
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
 					weight->setText(Number(layer.sample.weight));
+					fadeIn->setText(Number(layer.sample.fadeIn * 100));
+					fadeOut->setText(Number(layer.sample.fadeOut * 100));
+					fadeCurve->setCurrentIndex(fadeCurve->findData(AnimationLayerJson::FadeCurveName(layer.sample.fadeCurve)));
 					cycles->setValue(int(layer.sample.cycles));
 					int index = mask->findData(int(layer.sample.mask));
 					if (index < 0)
@@ -510,18 +528,21 @@ namespace CppProject
 			{
 				if (existing && !CurrentTrack())
 					return;
-				bool startOk = false, speedOk = false, weightOk = false;
+				bool startOk = false, speedOk = false, weightOk = false, fadeInOk = false, fadeOutOk = false;
 				const double startValue = start->text().toDouble(&startOk);
 				const double speedValue = speed->text().toDouble(&speedOk);
 				const double weightValue = weight->text().toDouble(&weightOk);
-				if (!startOk || !speedOk || !weightOk)
+				const double fadeInValue = fadeIn->text().toDouble(&fadeInOk) / 100.0;
+				const double fadeOutValue = fadeOut->text().toDouble(&fadeOutOk) / 100.0;
+				if (!startOk || !speedOk || !weightOk || !fadeInOk || !fadeOutOk)
 				{
-					status->setText("Start, speed and weight must be numbers.");
+					status->setText("Start, speed, weight and fades must be numbers.");
 					return;
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
-					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()}};
+					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()},
+					{"fade_in", fadeInValue}, {"fade_out", fadeOutValue}, {"fade_curve", fadeCurve->currentData().toString()}};
 				if (existing)
 					args["layer_id"] = SelectedId(layers);
 				Run("set_animation_layer", args);
@@ -532,7 +553,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 16>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
+					for (QWidget* widget : std::array<QWidget*, 19>{add, update, remove, mute, start, weight, speed, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -602,6 +623,9 @@ namespace CppProject
 			QLineEdit* start;
 			QLineEdit* speed;
 			QLineEdit* weight;
+			QLineEdit* fadeIn;
+			QLineEdit* fadeOut;
+			QComboBox* fadeCurve;
 			QSpinBox* cycles;
 			QComboBox* mask;
 			QCheckBox* mute;

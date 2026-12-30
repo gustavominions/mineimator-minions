@@ -1852,6 +1852,17 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["action"] = MakeProp("string", "list, create, move, edit or delete");
+			p["marker_save_id"] = MakeProp("string", "Existing native marker save_id for move, edit or delete");
+			p["frame"] = MakeProp("integer", "Nonnegative cue frame for create or move");
+			p["name"] = MakeProp("string", "Cue label for create or edit");
+			p["color_index"] = MakeProp("integer", "Native marker accent index");
+			p["offset"] = MakeProp("integer", "List page offset, default 0");
+			p["limit"] = MakeProp("integer", "List page size, 1 to 256, default 128");
+			tools.append(MakeToolDef("timeline_markers", "Read or edit native timeline cue markers. Markers persist in the existing project format, are ordered by frame and provide exact project-tempo seconds. Each edit is one native undo action.", p, {"action"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Optional audio track timeline save_id");
 			p["start_frame"] = MakeProp("number", "Start of half-open query interval, paired with end_frame");
 			p["end_frame"] = MakeProp("number", "Exclusive end of query interval");
@@ -2179,6 +2190,7 @@ namespace CppProject
 		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
+		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "get_asset_diagnostics") return ToolGetAssetDiagnostics(args);
@@ -7846,6 +7858,134 @@ namespace CppProject
 			{"active_clips", meter.activeClips}, {"unresolved_clips", meter.unresolvedClips},
 			{"clipping_events", meter.clippingEvents},
 			{"peak", QJsonArray{meter.peak[0], meter.peak[1]}}, {"rms", QJsonArray{meter.rms[0], meter.rms[1]}}});
+	}
+
+	QJsonObject McpServer::ToolTimelineMarkers(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString();
+		if (action != "list" && action != "create" && action != "move" && action != "edit" && action != "delete")
+			return MakeTextResult("Choose list, create, move, edit or delete.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+		{
+			const QString& key = it.key();
+			if (key == "action")
+				continue;
+			if ((action == "list" && (key == "offset" || key == "limit")) ||
+				(action == "create" && (key == "frame" || key == "name" || key == "color_index")) ||
+				(action == "move" && (key == "marker_save_id" || key == "frame")) ||
+				(action == "edit" && (key == "marker_save_id" || key == "name" || key == "color_index")) ||
+				(action == "delete" && key == "marker_save_id"))
+				continue;
+			return MakeTextResult("Unexpected argument for marker action.", true);
+		}
+		auto* app = global::_app;
+		const double tempo = app->project_tempo.ToReal();
+		if (!(tempo > 0) || !std::isfinite(tempo))
+			return MakeTextResult("Project tempo is unavailable.", true);
+		const IntType colors = idArr(app->setting_theme, accent_list).Size();
+		auto row = [&](obj_marker* marker) {
+			return QJsonObject{{"marker_save_id", marker->save_id.ToStr().QStr()},
+				{"frame", marker->pos.ToReal()}, {"time_seconds", marker->pos.ToReal() / tempo},
+				{"name", marker->name.ToStr().QStr()}, {"color_index", qint64(marker->color.ToInt())}};
+		};
+		if (action == "list")
+		{
+			int offset = 0, limit = 128;
+			auto pageValue = [&](const char* key, int low, int high, int& out) {
+				if (!args.contains(key))
+					return true;
+				const double value = args[key].toDouble(-1);
+				if (!args[key].isDouble() || !std::isfinite(value) || std::floor(value) != value || value < low || value > high)
+					return false;
+				out = int(value);
+				return true;
+			};
+			if (!pageValue("offset", 0, std::numeric_limits<int>::max(), offset) || !pageValue("limit", 1, 256, limit))
+				return MakeTextResult("Invalid marker page.", true);
+			QJsonArray items;
+			qint64 total = 0;
+			if (List* markers = FindList(app->timeline_marker_list))
+				for (const auto& entry : markers->vec)
+					if (obj_marker* marker = ObjTypeOpt(obj_marker, entry.value.ToInt()))
+						if (total++ >= offset && items.size() < limit)
+							items.append(row(marker));
+			const qint64 next = qint64(offset) + items.size();
+			return MakeJsonResult(QJsonObject{{"markers", items}, {"count", items.size()}, {"project_tempo", tempo},
+				{"color_count", qint64(colors)}, {"page", QJsonObject{{"offset", offset}, {"limit", limit},
+					{"total", total}, {"next_offset", next < total ? QJsonValue(next) : QJsonValue(QJsonValue::Null)}}}});
+		}
+		if (!ClipEditorIdle() || load_active() || app->popup_current != null_)
+			return MakeTextResult("Finish the current editor operation before changing cues.", true);
+		obj_marker* marker = nullptr;
+		if (action != "create")
+		{
+			if (!args["marker_save_id"].isString() || args["marker_save_id"].toString().isEmpty())
+				return MakeTextResult("Provide marker_save_id.", true);
+			const VarType found = save_id_find(StringType(args["marker_save_id"].toString()));
+			marker = found == null_ ? nullptr : ObjTypeOpt(obj_marker, found.ToInt());
+			if (!marker)
+				return MakeTextResult("Native marker not found.", true);
+		}
+		RealType frame = 0;
+		if ((action == "create" || action == "move") && !ReadFrame(args, frame, true))
+			return MakeTextResult("Cue frame must be a nonnegative integer.", true);
+		QString name = marker ? marker->name.ToStr().QStr() : QString();
+		if (args.contains("name"))
+		{
+			name = args["name"].toString();
+			if (!args["name"].isString() || name.isEmpty() || name.size() > 256)
+				return MakeTextResult("Marker name must contain 1 to 256 characters.", true);
+		}
+		IntType color = marker ? marker->color.ToInt() : IntType(0);
+		if (args.contains("color_index"))
+		{
+			const double value = args["color_index"].toDouble(-1);
+			if (!args["color_index"].isDouble() || !std::isfinite(value) || std::floor(value) != value || value < 0 || value >= colors)
+				return MakeTextResult("Marker color index is outside the native palette.", true);
+			color = IntType(value);
+		}
+		ScopeAny scope(app->id);
+		bool changed = true;
+		if (action == "create")
+		{
+			if (name.isEmpty())
+				return MakeTextResult("Provide a cue name.", true);
+			marker = ObjTypeOpt(obj_marker, action_tl_marker_new(scope, RealType(frame), StringType(name), color, false));
+			if (!marker)
+				return MakeTextResult("Could not create native marker.", true);
+		}
+		else if (action == "delete")
+		{
+			const QJsonObject previous = row(marker);
+			QScopedValueRollback<VarType> menuItem(global::list_item_value, VarType(marker->id));
+			action_tl_marker_delete(scope);
+			return MakeJsonResult(QJsonObject{{"changed", true}, {"deleted", previous}});
+		}
+		else
+		{
+			QScopedValueRollback<VarType> edit(app->timeline_marker_edit, VarType(marker->id));
+			if (action == "move")
+			{
+				changed = marker->pos.ToReal() != frame;
+				if (changed)
+				{
+					QScopedValueRollback<VarType> previous(marker->edit_pos, marker->pos);
+					marker->pos = frame;
+					action_tl_marker_pos(scope);
+				}
+			}
+			else
+			{
+				if (!args.contains("name") && !args.contains("color_index"))
+					return MakeTextResult("Provide a cue name or color.", true);
+				changed = marker->name.ToStr().QStr() != name || marker->color.ToInt() != color;
+				if (changed)
+					action_tl_marker_edit(scope, StringType(name), color, true);
+			}
+		}
+		QJsonObject result = row(marker);
+		result["changed"] = changed;
+		return MakeJsonResult(result);
 	}
 
 	QJsonObject McpServer::ToolListAudioClips(const QJsonObject& args)

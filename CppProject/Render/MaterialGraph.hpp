@@ -18,7 +18,7 @@ namespace CppProject::MaterialGraph
 	constexpr double MaxMagnitude = std::numeric_limits<float>::max();
 
 	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
-		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient };
+		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient, Red, Green, Blue, CombineRgb, RgbLuma };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
@@ -89,6 +89,16 @@ namespace CppProject::MaterialGraph
 			op == Op::Absolute || op == Op::OneMinus;
 	}
 
+	inline bool ChannelExtract(Op op)
+	{
+		return op == Op::Red || op == Op::Green || op == Op::Blue || op == Op::RgbLuma;
+	}
+
+	inline bool ChannelMath(Op op)
+	{
+		return ChannelExtract(op) || op == Op::CombineRgb;
+	}
+
 	inline int Arity(Op op)
 	{
 		switch (op)
@@ -97,7 +107,11 @@ namespace CppProject::MaterialGraph
 		case Op::Color: return 0;
 		case Op::Clamp01:
 		case Op::Absolute:
-		case Op::OneMinus: return 1;
+		case Op::OneMinus:
+		case Op::Red:
+		case Op::Green:
+		case Op::Blue:
+		case Op::RgbLuma: return 1;
 		case Op::Add:
 		case Op::Subtract:
 		case Op::Multiply:
@@ -106,7 +120,8 @@ namespace CppProject::MaterialGraph
 		case Op::Maximum:
 		case Op::Gradient:
 		case Op::ScaleColor: return 2;
-		case Op::Mix: return 3;
+		case Op::Mix:
+		case Op::CombineRgb: return 3;
 		}
 		return -1;
 	}
@@ -202,6 +217,37 @@ namespace CppProject::MaterialGraph
 			{
 				out.type = node.op == Op::Scalar ? Type::Scalar : Type::Color;
 				out.data = node.constant;
+			}
+			else if (ChannelMath(node.op))
+			{
+				if (node.op == Op::CombineRgb)
+				{
+					out.type = Type::Color;
+					for (int k = 0; k < 3; ++k)
+					{
+						if (args[k].type != Type::Scalar)
+							return fail(Error::TypeMismatch, node.id);
+						out.data[k] = args[k].data[0];
+					}
+				}
+				else
+				{
+					if (args[0].type != Type::Color)
+						return fail(Error::TypeMismatch, node.id);
+					out.type = Type::Scalar;
+					const auto& rgb = args[0].data;
+					if (node.op == Op::RgbLuma)
+						out.data[0] = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+					else
+						out.data[0] = rgb[node.op == Op::Red ? 0 : node.op == Op::Green ? 1 : 2];
+				}
+				for (double& component : out.data)
+				{
+					if (!Numeric(component))
+						return fail(Error::NumericRange, node.id);
+					if (component == 0.0)
+						component = 0.0;
+				}
 			}
 			else
 			{

@@ -852,7 +852,10 @@ namespace CppProject
 		e_composition_guide_RULE_OF_THIRDS,
 		e_composition_guide_RADIAL,
 		e_composition_guide_TRIANGLE,
-		e_composition_guide_CIRCULAR
+		e_composition_guide_CIRCULAR,
+		e_composition_guide_CENTER,
+		e_composition_guide_SAFE_AREA,
+		e_composition_guide_CINEMA
 	};
 	
 	enum e_bench_tab

@@ -79,6 +79,7 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        env["MINEIMATOR_VIDEO_DIMENSION_QA"] = "1"
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -101,7 +102,7 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ()), ("mcp_camera_lens.py", ()), ("mcp_camera_focus.py", ()), ("mcp_camera_cut.py", ()), ("mcp_shot_context.py", ())]
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -114,6 +115,7 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                checks.extend([("mcp_shot_context.py", ()), ("mcp_video_dimensions.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(

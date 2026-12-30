@@ -159,6 +159,53 @@ namespace CppProject
 			std::fprintf(stderr, "native camera selected lens keys panel and grouped history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native light-management creation failed");
+			obj_timeline* exposureEffect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+							exposureEffect = child;
+			check(exposureEffect, "Native exposure effect missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(0));
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			QJsonObject beforeExposure;
+			check(CameraLens::ReadExposure(camera, 0, beforeExposure, error), "Native exposure key missing");
+			const double previousExposure = beforeExposure["multiplier"].toDouble();
+			const RealType exposureHistory = global::_app->history_amount;
+			const RealType exposureMarker = global::_app->timeline_marker.ToReal();
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Exposure dialog did not open");
+			auto* exposure = dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* exposureApply = dialog->findChild<QPushButton*>("cameraExposureApply");
+			auto* exposureStatus = dialog->findChild<QLabel*>("cameraExposureStatus");
+			check(exposure && exposureApply && exposureStatus, "Exposure controls missing");
+			exposure->setText("9");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory, "Invalid exposure changed history");
+			exposure->setText("1");
+			exposureApply->click();
+			QJsonObject resultExposure;
+			check(exposureStatus->text().contains("saved") && CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0 && resultExposure["stops"].toDouble() == 1.0 &&
+				global::_app->history_amount == exposureHistory + 1 && other->selected && !camera->selected &&
+				global::_app->timeline_marker.ToReal() == exposureMarker, "Native exposure panel failed");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory + 1, "Native exposure no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == previousExposure, "Native exposure undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
+			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
 			auto* subject = createCamera();
 			const VecType origin = point3D_copy(camera->world_pos);
 			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
@@ -213,6 +260,30 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
 				"Native focus redo failed");
+			auto* bokeh = dialog->findChild<QComboBox*>("cameraBokehShape");
+			auto* bokehApply = dialog->findChild<QPushButton*>("cameraBokehApply");
+			auto* bokehStatus = dialog->findChild<QLabel*>("cameraBokehStatus");
+			check(bokeh && bokehApply && bokehStatus, "Native bokeh controls missing");
+			QJsonObject originalDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, originalDof, error), "Native DOF key unavailable");
+			const RealType bokehHistory = global::_app->history_amount;
+			bokeh->setCurrentIndex(bokeh->findData(6));
+			bokehApply->click();
+			QJsonObject shapedDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) &&
+				shapedDof["blades"].toInt() == 6 && bokehStatus->text().contains("saved") &&
+				global::_app->history_amount == bokehHistory + 1 && other->selected && !camera->selected,
+				"Native bokeh preset apply failed");
+			for (auto it = originalDof.constBegin(); it != originalDof.constEnd(); ++it)
+				if (it.key() != "blades")
+					check(shapedDof[it.key()] == it.value(), "Bokeh preset changed unrelated native setting");
+			bokehApply->click();
+			check(global::_app->history_amount == bokehHistory + 1, "Native bokeh no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof == originalDof, "Native bokeh undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof["blades"].toInt() == 6, "Native bokeh redo failed");
+			std::fprintf(stderr, "native camera bokeh shape preset panel and grouped history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			QJsonObject cut;

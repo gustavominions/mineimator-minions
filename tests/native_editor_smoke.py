@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--video-texture-reuse", action="store_true")
+    parser.add_argument("--audio-mixer", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -115,17 +115,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.video_texture_reuse:
-                    checks.extend([
-                        ("mcp_video_texture_reuse_stage.py", ()),
-                        ("mcp_export_status.py", ()),
-                        ("mcp_export_image_sequence.py", ()),
-                    ])
+                if opts.audio_mixer:
+                    checks.extend([("mcp_audio_clip_export.py", ()), ("mcp_export_status.py", ()), ("mcp_audio_mixer_stage.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=600 if filename == "mcp_audio_mixer_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

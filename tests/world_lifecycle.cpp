@@ -589,6 +589,149 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+
+	static void CheckNativeKeyframeCut(ScopeAny appScope)
+	{
+		struct Key
+		{
+			IntType id, frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		auto* tc = ObjTypeOpt(obj_timeline, c);
+		if (!ta || !tb || !tc)
+			throw QString("native cut fixture timeline creation failed");
+		ta->animated = true;
+		tb->animated = true;
+		tc->animated = true;
+		auto capture = [](obj_keyframe* key) {
+			Key record{key->id, key->position.ToInt(), {}};
+			record.values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+			return record;
+		};
+		auto create = [&](IntType tl, const QVector<IntType>& frames, IntType offset) {
+			QVector<Key> result;
+			for (int n = 0; n < frames.size(); ++n)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[n]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key)
+					throw QString("native cut fixture key creation failed");
+				key->value[e_value_POS_X] = offset + n * 7;
+				key->value[e_value_ROT_Z] = offset + n * 3;
+				ChannelCurves::Set curves{};
+				curves[0] = ChannelCurves::Bezier{.25, double(n) / 4.0, .75, double(n) / 4.0};
+				key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+				result.append(capture(key));
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0,4,8,12}, 10);
+		const QVector<Key> originalB = create(b, {0,6,10}, 40);
+		const QVector<Key> originalC = create(c, {0,3,9}, 70);
+		const QVector<IntType> cutIds{originalA[1].id, originalA[2].id, originalB[1].id};
+		const QVector<Key> remainingA{originalA[0], originalA[3]}, remainingB{originalB[0], originalB[2]};
+		auto restoredA = originalA;
+		auto restoredB = originalB;
+		restoredA[1].id = restoredA[2].id = restoredB[1].id = null_;
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_values(ScopeAny(c));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		auto check = [&](obj_timeline* tl, const QVector<Key>& expected, const char* phase, const char* name) {
+			List* list = FindList(tl->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+				throw QString("%1: track %2 expected %3 keys got %4").arg(phase).arg(name)
+					.arg(expected.size()).arg(list ? list->vec.size() : -1);
+			QVector<IntType> found;
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& wanted = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position.ToReal() != wanted.frame ||
+					(wanted.id != null_ && wanted.id != id) ||
+					(wanted.id == null_ && cutIds.contains(id)))
+					throw QString("%1: track %2 native cut identity or frame mismatch").arg(phase).arg(name);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != wanted.values[v])
+						throw QString("%1: track %2 native cut authored value %3 mismatch").arg(phase).arg(name).arg(qint64(v));
+				found.append(id);
+			}
+			return found;
+		};
+		auto verify = [&](bool cut, const char* phase) {
+			const QVector<IntType> idsA = check(ta, cut ? remainingA : restoredA, phase, "a");
+			const QVector<IntType> idsB = check(tb, cut ? remainingB : restoredB, phase, "b");
+			check(tc, originalC, phase, "c");
+			if (!cut)
+				return QVector<IntType>{idsA[1], idsA[2], idsB[1]};
+			return QVector<IntType>{};
+		};
+		auto deleted = [&](const QVector<IntType>& ids) {
+			for (IntType id : ids)
+				if (instance_exists(id))
+					throw QString("native cut redo left removed key object alive");
+		};
+		auto clipboard = [&]() {
+			QVector<VarType> values;
+			values.append(global::_app->copy_kf_amount);
+			for (IntType k = 0; k < global::_app->copy_kf_amount; ++k)
+			{
+				values.append(global::_app->copy_kf_tl_save_id.Value(k));
+				values.append(global::_app->copy_kf_pos.Value(k));
+				for (IntType v = 0; v < e_value_amount; ++v)
+					values.append(global::_app->copy_kf_value.Value(k).Value(v));
+			}
+			return values;
+		};
+		tl_deselect_all();
+		tl_keyframe_select(originalA[1].id);
+		tl_keyframe_select(originalA[2].id);
+		tl_keyframe_select(originalB[1].id);
+		app_update_tl_edit(appScope);
+		action_tl_keyframes_cut(appScope);
+		verify(true, "native initial cut");
+		deleted({originalA[1].id, originalA[2].id, originalB[1].id});
+		if (global::_app->copy_kf_amount != 3)
+			throw QString("native initial cut clipboard count mismatch");
+		action_toolbar_undo(appScope);
+		auto restored = verify(false, "native cut undo");
+		tl_deselect_all();
+		tl_keyframe_select(originalC[1].id);
+		app_update_tl_edit(appScope);
+		tl_keyframes_copy(appScope);
+		const auto otherClipboard = clipboard();
+		if (global::_app->copy_kf_amount != 1)
+			throw QString("native unrelated clipboard count mismatch");
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo unrelated selection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		restored = verify(false, "native cut repeated undo");
+		tl_deselect_all();
+		app_update_tl_edit(appScope);
+		action_toolbar_redo(appScope);
+		verify(true, "native cut redo after deselection");
+		deleted(restored);
+		if (clipboard() != otherClipboard)
+			throw QString("native cut second redo overwrote the clipboard");
+		action_toolbar_undo(appScope);
+		verify(false, "native cut final undo");
+		std::fprintf(stderr, "native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -620,6 +763,8 @@ namespace CppProject
 			popup_close(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
+			project_reset(scope);
+			CheckNativeKeyframeCut(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -949,6 +1094,23 @@ namespace CppProject
 					throw QString("native pending move up changed files or selection");
 				std::fprintf(stderr, "native pending queue controls reordered jobs and preserved selected id\n");
 				std::fflush(stderr);
+				const QString dropped = QDir(directory.path()).filePath("removed-pending.mp4");
+				output->setText(dropped);
+				add->click();
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled() || table->rowCount() != 3)
+					throw QString("native remove record control missing");
+				QFile sentinel(dropped);
+				if (!sentinel.open(QIODevice::WriteOnly) || sentinel.write("keep output") != 11)
+					throw QString("could not write unrelated queue output");
+				sentinel.close();
+				table->selectRow(2);
+				remove->click();
+				if (table->rowCount() != 2 || table->item(0, 0)->text() != firstId ||
+					table->item(1, 0)->text() != secondId || !sentinel.open(QIODevice::ReadOnly) ||
+					sentinel.readAll() != "keep output")
+					throw QString("native pending record removal changed unrelated output or jobs");
+				sentinel.close();
 				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
 				if (!openNext || !openNext->isEnabled())
 					throw QString("explicit next project control missing");
@@ -990,6 +1152,19 @@ namespace CppProject
 					return true;
 				if (!clear->isEnabled())
 					throw QString("finished queue cannot be cleared");
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled())
+					throw QString("finished queue record cannot be removed");
+				const auto firstHash = projectDigest(first);
+				const auto secondHash = projectDigest(second);
+				const QString remainingId = table->item(1, 0)->text();
+				table->selectRow(0);
+				remove->click();
+				if (table->rowCount() != 1 || table->item(0, 0)->text() != remainingId ||
+					projectDigest(first) != firstHash || projectDigest(second) != secondHash)
+					throw QString("native completed record removal changed output files or other records");
+				std::fprintf(stderr, "native remove record control retained pending and completed output files\n");
+				std::fflush(stderr);
 				clear->click();
 				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
 					throw QString("clearing native queue changed render files");
@@ -1597,6 +1772,138 @@ namespace CppProject
 		return true;
 	}
 
+
+	static void CheckNativeSoundResize(ScopeAny appScope, IntType source)
+	{
+		struct Key
+		{
+			IntType id;
+			RealType frame;
+			QVector<VarType> values;
+		};
+		const IntType a = new_tl(e_tl_type_AUDIO_TRACK);
+		const IntType b = new_tl(e_tl_type_AUDIO_TRACK);
+		auto* ta = ObjTypeOpt(obj_timeline, a);
+		auto* tb = ObjTypeOpt(obj_timeline, b);
+		if (!ta || !tb)
+			throw QString("native audio resize fixture track creation failed");
+		ta->animated = tb->animated = true;
+		auto create = [&](IntType tl, const QVector<IntType>& frames) {
+			QVector<Key> result;
+			for (int i = 0; i < frames.size(); ++i)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(tl), frames[i]);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				key->value[e_value_SOUND_OBJ] = source;
+				key->value[e_value_SOUND_START] = RealType(.125 + .0625 * i);
+				key->value[e_value_SOUND_END] = RealType(.25);
+				key->value[e_value_SOUND_VOLUME] = RealType(.125 * (i + 1));
+				key->value[e_value_SOUND_PITCH] = RealType(1 + .125 * i);
+				Key record{id, key->position.ToReal(), {}};
+				for (IntType v = 0; v < e_value_amount; ++v)
+					record.values.append(tl_value_get_save_id(v, key->value.Value(v)));
+				result.append(record);
+			}
+			return result;
+		};
+		const QVector<Key> originalA = create(a, {0, 3, 4, 8, 12});
+		const QVector<Key> originalB = create(b, {0, 2, 6});
+		tl_update_list(appScope);
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		app_update_tl_edit(appScope);
+		project_update_counts();
+		auto verifyTrack = [&](obj_timeline* track, const QVector<Key>& expected, const char* phase) {
+			List* list = FindList(track->keyframe_list);
+			if (!list || list->vec.size() != expected.size())
+			{
+				for (const Key& key : expected)
+					if (ObjTypeOpt(obj_keyframe, key.id) && ds_list_find_index(track->keyframe_list, key.id) < 0)
+						tl_keyframe_add(ScopeAny(track->id), key.frame, key.id);
+				throw QString("%1: native audio resize lost keys (expected %2)").arg(phase).arg(expected.size());
+			}
+			for (int n = 0; n < expected.size(); ++n)
+			{
+				const Key& want = expected[n];
+				const IntType id = list->vec[n].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || id != want.id || key->position.ToReal() != want.frame)
+					throw QString("%1: audio resize native key identity or position mismatch at %2").arg(phase).arg(n);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != want.values[v])
+						throw QString("%1: audio resize key %2 value %3 differs").arg(phase).arg(n).arg(qint64(v));
+			}
+		};
+		auto verify = [&](const QVector<Key>& expected, const char* phase) {
+			verifyTrack(ta, expected, phase);
+			verifyTrack(tb, originalB, phase);
+		};
+		auto selection = [&](bool choose, bool keyframe) {
+			tl_deselect_all();
+			if (choose && keyframe)
+				tl_keyframe_select(originalB[1].id);
+			else if (choose)
+				tl_select(ScopeAny(b));
+			app_update_tl_edit(appScope);
+		};
+		auto checkSelection = [&](bool choose, bool keyframe) {
+			if (ta->selected || bool(tb->selected) != choose)
+				throw QString("native audio resize replay changed timeline selection");
+			for (const Key& key : originalA)
+				if (ObjTypeOpt(obj_keyframe, key.id)->selected)
+					throw QString("native audio resize replay selected target key");
+			for (const Key& key : originalB)
+				if (bool(ObjTypeOpt(obj_keyframe, key.id)->selected) != (keyframe && key.id == originalB[1].id))
+					throw QString("native audio resize replay changed unrelated selection");
+		};
+		auto resize = [&](IntType delta, bool both, const QVector<IntType>& order, const QVector<IntType>& frames) {
+			QVector<Key> changed;
+			for (int n = 0; n < order.size(); ++n)
+			{
+				Key k = originalA[order[n]];
+				k.frame = frames[n];
+				if (order[n] == 2 || (both && order[n] == 3))
+					k.values[e_value_SOUND_START] = k.values[e_value_SOUND_START].ToReal() +
+						RealType(delta) / global::_app->project_tempo.ToReal();
+				changed.append(k);
+			}
+			tl_deselect_all();
+			tl_keyframe_select(originalA[2].id);
+			if (both)
+				tl_keyframe_select(originalA[3].id);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+			action_tl_keyframes_sound_resize_start(appScope);
+			global::_app->timeline_mouse_pos = IntType(4) + delta;
+			action_tl_keyframes_sound_resize(appScope);
+			action_tl_keyframes_sound_resize_done(appScope);
+			verify(changed, "native resize");
+			selection(true, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize undo with unrelated timeline selected");
+			checkSelection(true, false);
+			selection(true, true);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize redo with unrelated key selected");
+			checkSelection(true, true);
+			selection(false, false);
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize repeated undo after deselection");
+			checkSelection(false, false);
+			action_toolbar_redo(appScope);
+			verify(changed, "resize repeated redo after deselection");
+			action_toolbar_undo(appScope);
+			verify(originalA, "resize restored for next case");
+		};
+		verify(originalA, "initial resize fixture");
+		resize(2, true, {0,1,2,3,4}, {0,3,6,10,12});
+		resize(4, true, {0,1,2,4,3}, {0,3,8,12,13});
+		resize(-1, false, {0,1,2,3,4}, {0,3,4,8,12});
+		std::fprintf(stderr, "native audio left resize undo redo, collision, trim-only and unrelated selection verified\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeAudioPreviewPhaseTest()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE");
@@ -1714,6 +2021,7 @@ namespace CppProject
 					"reverse scrub envelope or offset changed");
 			}
 			tl_audio_scrub_end(scope, true);
+			CheckNativeSoundResize(scope, resource->id);
 			project_reset(scope);
 			std::fprintf(stderr, "native preview audio seek, skipped markers, exclusive end and reverse scrub passed\n");
 			std::fflush(stderr);

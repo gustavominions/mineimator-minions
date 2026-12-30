@@ -37,7 +37,6 @@ namespace CppProject
 			QImage image;
 			bool freeCpuData = false;
 			bool uploadPending = false;
-			bool nativeVideoFrame = false;
 			TexturePageLocation* pageLoc = nullptr;
 			Texture* texture = nullptr;
 			IntType texturePageIndex = -1;

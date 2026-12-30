@@ -109,7 +109,6 @@ namespace CppProject
 			res->ready = true;
 	}
 
-	extern bool NativeVideoTextureLegacy;
 	void plane_video_update(Scope<obj_timeline> self, IntType resourceId, BoolType temporaryPose)
 	{
 		obj_timeline* timeline = ObjType(obj_timeline, self->id);
@@ -155,12 +154,11 @@ namespace CppProject
 				sprite->useTexturePage = false;
 				timeline->video_texture = sprite->id;
 			}
-			else if (NativeVideoTextureLegacy || !sprite->frames[0]->ReplaceStandaloneImage(video.image))
+			else if (!sprite->frames[0]->ReplaceStandaloneImage(video.image))
 			{
 				delete sprite->frames[0];
 				sprite->frames[0] = new Sprite::Frame(video.image, false);
 			}
-			sprite->frames[0]->nativeVideoFrame = true;
 		}
 		if (!video.valid)
 		{

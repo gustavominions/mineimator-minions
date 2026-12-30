@@ -6,6 +6,9 @@
 #include "AppHandler.hpp"
 #include <limits>
 #include <memory>
+#include <QElapsedTimer>
+#include <QCryptographicHash>
+#include <QJsonObject>
 
 extern "C"
 {
@@ -94,6 +97,26 @@ namespace CppProject
 	};
 
 	static std::unique_ptr<MovieSession> movie;
+
+	static bool NativeMixerMeasure = false, NativeMixerLegacy = false;
+	static QCryptographicHash NativeMixerHash(QCryptographicHash::Sha256);
+	static qint64 NativeMixerNs = 0, NativeMixerFrames = 0, NativeMixerPairs = 0, NativeMixerSaturated = 0, NativeMixerPlaneFrames = 0;
+
+	void NativeMixerBegin(bool measure, bool legacy)
+	{
+		NativeMixerMeasure = measure;
+		NativeMixerLegacy = legacy;
+		NativeMixerHash.reset();
+		NativeMixerNs = NativeMixerFrames = NativeMixerPairs = NativeMixerSaturated = NativeMixerPlaneFrames = 0;
+	}
+
+	QJsonObject NativeMixerMetrics()
+	{
+		return QJsonObject{{"mix_ms", NativeMixerNs / 1000000.0},
+			{"frames", NativeMixerFrames}, {"pairs", NativeMixerPairs},
+			{"saturated", NativeMixerSaturated}, {"plane_frames", NativeMixerPlaneFrames},
+			{"pcm_sha256", QString::fromLatin1(NativeMixerHash.result().toHex())}};
+	}
 
 	static AVFrame* PrepareVideoFrame(MovieSession& session)
 	{
@@ -503,48 +526,116 @@ namespace CppProject
 					frameSounds.append(entry);
 				}
 
-				float* left = (float*)audioFrame->data[0];
-				float* right = (float*)audioFrame->data[1];
-				for (IntType s = 0; s < frameSize; s++)
+				QElapsedTimer mixerTimer;
+				if (NativeMixerMeasure)
+					mixerTimer.start();
+				if (NativeMixerLegacy)
 				{
-					float dstLeft = 0.f, dstRight = 0.f;
-					RealType projectSeconds = hasPlane ? projectStart + (RealType)(frameStart + s) / STREAM_AUDIO_SAMPLE_RATE : 0;
-					for (const FrameSound& sound : frameSounds)
+					float* left = (float*)audioFrame->data[0];
+					float* right = (float*)audioFrame->data[1];
+					for (IntType s = 0; s < frameSize; s++)
 					{
-						RealType sample;
-						if (sound.plane)
+						float dstLeft = 0.f, dstRight = 0.f;
+						RealType projectSeconds = hasPlane ? projectStart + (RealType)(frameStart + s) / STREAM_AUDIO_SAMPLE_RATE : 0;
+						for (const FrameSound& sound : frameSounds)
 						{
-							RealType elapsed = projectSeconds - sound.firstSecond;
-							RealType seconds = sound.start + elapsed;
-							if (elapsed < 0 || (!sound.loop && seconds >= sound.duration))
+							RealType sample;
+							if (sound.plane)
+							{
+								RealType elapsed = projectSeconds - sound.firstSecond;
+								RealType seconds = sound.start + elapsed;
+								if (elapsed < 0 || (!sound.loop && seconds >= sound.duration))
+									continue;
+								if (sound.loop)
+									seconds = std::fmod(seconds, sound.duration);
+
+								sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
+							}
+							else
+								sample = sound.clip.SourceSample(s);
+
+							if (!(sample > -1 && sample < sound.samples))
 								continue;
-							if (sound.loop)
-								seconds = std::fmod(seconds, sound.duration);
 
-							sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
-						}
-						else
-							sample = sound.clip.SourceSample(s);
+							IntType srcSample = IntType(sample) * 2;
+							float srcLeft, srcRight;
+							if (sound.spatial)
+								srcLeft = srcRight = ((float)sound.data[srcSample] + sound.data[srcSample + 1]) / (2 * sample_max);
+							else
+							{
+								srcLeft = (float)sound.data[srcSample] / sample_max;
+								srcRight = (float)sound.data[srcSample + 1] / sample_max;
+							}
 
-						if (!(sample > -1 && sample < sound.samples))
-							continue;
-
-						IntType srcSample = IntType(sample) * 2;
-						float srcLeft, srcRight;
-						if (sound.spatial)
-							srcLeft = srcRight = ((float)sound.data[srcSample] + sound.data[srcSample + 1]) / (2 * sample_max);
-						else
-						{
-							srcLeft = (float)sound.data[srcSample] / sample_max;
-							srcRight = (float)sound.data[srcSample + 1] / sample_max;
+							dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
+							dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
 						}
 
-						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
-						dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+						left[s] = dstLeft;
+						right[s] = dstRight;
 					}
 
-					left[s] = dstLeft;
-					right[s] = dstRight;
+				}
+				else
+				{
+					float* left = (float*)audioFrame->data[0];
+					float* right = (float*)audioFrame->data[1];
+					std::fill_n(left, frameSize, 0.f);
+					std::fill_n(right, frameSize, 0.f);
+					for (const FrameSound& sound : frameSounds)
+					{
+						const IntType first = sound.plane ? 0 : sound.clip.first;
+						const IntType last = sound.plane ? frameSize : sound.clip.last;
+						for (IntType s = first; s < last; ++s)
+						{
+							RealType sample;
+							if (sound.plane)
+							{
+								RealType projectSeconds = projectStart + (RealType)(frameStart + s) / STREAM_AUDIO_SAMPLE_RATE;
+								RealType elapsed = projectSeconds - sound.firstSecond;
+								RealType seconds = sound.start + elapsed;
+								if (elapsed < 0 || (!sound.loop && seconds >= sound.duration))
+									continue;
+								if (sound.loop)
+									seconds = std::fmod(seconds, sound.duration);
+
+								sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
+							}
+							else
+								sample = sound.clip.SourceSample(s);
+
+							if (!(sample > -1 && sample < sound.samples))
+								continue;
+
+							IntType srcSample = IntType(sample) * 2;
+							float srcLeft, srcRight;
+							if (sound.spatial)
+								srcLeft = srcRight = ((float)sound.data[srcSample] + sound.data[srcSample + 1]) / (2 * sample_max);
+							else
+							{
+								srcLeft = (float)sound.data[srcSample] / sample_max;
+								srcRight = (float)sound.data[srcSample + 1] / sample_max;
+							}
+
+							left[s] = std::clamp(left[s] + srcLeft * sound.gain[0], -1.f, 1.f);
+							right[s] = std::clamp(right[s] + srcRight * sound.gain[1], -1.f, 1.f);
+						}
+					}
+
+				}
+				if (NativeMixerMeasure)
+				{
+					NativeMixerNs += mixerTimer.nsecsElapsed();
+					++NativeMixerFrames;
+					if (hasPlane) ++NativeMixerPlaneFrames;
+					for (const FrameSound& sound : frameSounds)
+						NativeMixerPairs += NativeMixerLegacy || sound.plane ? frameSize : sound.clip.last - sound.clip.first;
+					const float* left = (const float*)audioFrame->data[0];
+					const float* right = (const float*)audioFrame->data[1];
+					for (IntType s = 0; s < frameSize; ++s)
+						NativeMixerSaturated += (std::abs(left[s]) == 1.f) + (std::abs(right[s]) == 1.f);
+					NativeMixerHash.addData(reinterpret_cast<const char*>(left), int(frameSize * sizeof(float)));
+					NativeMixerHash.addData(reinterpret_cast<const char*>(right), int(frameSize * sizeof(float)));
 				}
 
 				audioFrame->pts = av_rescale_q(session.audioFrameNum++, session.audioTimeBase, session.audioCodecContext->time_base);

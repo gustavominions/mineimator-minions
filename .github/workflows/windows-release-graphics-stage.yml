@@ -6,9 +6,8 @@ on:
     branches: [native-view-timing-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Asset/Sprite.cpp'
       - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_video_texture_reuse_stage.py'
+      - 'tests/mcp_audio_mixer_stage.py'
 
 permissions:
   contents: read
@@ -94,7 +93,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused render-export video texture reuse
+      - name: native focused render-export audio mixer
         timeout-minutes: 15
         shell: pwsh
         run: |
@@ -110,15 +109,14 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "video-texture-reuse.log"
+          $proof = Join-Path $env:RUNNER_TEMP "audio-mixer.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --video-texture-reuse | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused video texture reuse render-export failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --audio-mixer | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused audio mixer render-export failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native video texture reuse: exact independent shared-media planes, forward reverse loop, mipmaps and reopen passed' -or
-              $output -notmatch 'async export status and output verified' -or
-              $output -notmatch 'Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native audio mixer: exact raw PCM, encoded packets, decoded output, window boundaries, plane looping and cancellation passed' -or
+              $output -notmatch 'native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

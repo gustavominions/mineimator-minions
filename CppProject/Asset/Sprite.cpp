@@ -7,13 +7,10 @@
 #include "Surface.hpp"
 
 #include <QtGui/private/qpnghandler_p.h>
-#include <QElapsedTimer>
 
 namespace CppProject
 {
 	QVector<Sprite*> Sprite::allSprites;
-	bool NativeVideoTextureLegacy = false, NativeVideoTextureMeasure = false;
-	qint64 NativeVideoTextureAllocations = 0, NativeVideoTextureReuses = 0, NativeVideoTextureNs = 0, NativeVideoTextureMipUses = 0;
 
 	static QImage LoadImage(const QString& filename)
 	{
@@ -192,10 +189,6 @@ namespace CppProject
 		if (pageLoc)
 			return pageLoc->id;
 
-		const bool measureVideo = NativeVideoTextureMeasure && nativeVideoFrame && (uploadPending || !texture);
-		QElapsedTimer videoTimer;
-		if (measureVideo)
-			videoTimer.start();
 		if (uploadPending)
 		{
 			uploadPending = false;
@@ -217,8 +210,6 @@ namespace CppProject
 			{
 				deleteAndReset(texture);
 			}
-			else if (measureVideo)
-				++NativeVideoTextureReuses;
 		}
 
 		if (!texture)
@@ -227,15 +218,9 @@ namespace CppProject
 				return -1;
 
 			texture = new Texture(image);
-			if (measureVideo)
-				++NativeVideoTextureAllocations;
 		}
 
 		const IntType id = texture->GetId();
-		if (measureVideo)
-			NativeVideoTextureNs += videoTimer.nsecsElapsed();
-		if (NativeVideoTextureMeasure && nativeVideoFrame && id > 0 && GFX->mipMap && Texture::hasMipMaps.value(id, false))
-			++NativeVideoTextureMipUses;
 		if (id > 0 && freeCpuData && !image.isNull())
 			image = QImage();
 

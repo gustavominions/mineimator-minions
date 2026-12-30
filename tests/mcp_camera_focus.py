@@ -116,6 +116,57 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-focus-") as tmp:
     call("set_playback", marker=9, playing=False)
     call("set_camera_focus_target", error=True, **args)
     call("set_playback", marker=10, playing=False)
+    dof_args={"camera_save_id":camera,"frame":10}
+    before=call("get_timeline",save_id=effect)
+    read=call("configure_camera_dof",**dof_args)
+    assert not read["changed"] and read["effect_save_id"]==effect and read["depth"]==100
+    call("set_timeline_values",save_id=effect,frame=10,values={"CAM_FX_BLADE_AMOUNT":6})
+    shaped={mode:render(camera,mode,10) for mode in modes}
+    assert shaped["realistic"]!=focused["realistic"],(shaped,focused)
+    settings={"depth":100,"range":7,"fade_size":8,"blur_size":0.09,"blur_ratio":0.3,"blades":6,"blade_angle":15,"blade_stretch":0.4}
+    raw={"CAM_FX_DOF_DEPTH":100,"CAM_FX_DOF_RANGE":7,"CAM_FX_DOF_FADE_SIZE":8,
+         "CAM_FX_DOF_BLUR_SIZE":0.09,"CAM_FX_DOF_BLUR_RATIO":0.3,"CAM_FX_BLADE_AMOUNT":6,
+         "CAM_FX_BLADE_ANGLE":15,"CAM_FX_BLADE_STRETCH":0.4}
+    call("set_timeline_values",save_id=effect,frame=10,values=raw)
+    serial=call("get_timeline",save_id=effect)["keyframes"]
+    serial_images={mode:render(camera,mode,10) for mode in modes}
+    assert all(serial_images[mode]!=focused[mode] for mode in modes)
+    call("history_action",action="undo")
+    call("history_action",action="undo")
+    def keys(rows,reopened=False):
+        return [{k:v for k,v in row.items() if k!="selected" and (not reopened or k!="id")} for row in rows]
+    assert keys(call("get_timeline",save_id=effect)["keyframes"])==keys(before["keyframes"])
+    assert {mode:render(camera,mode,10) for mode in modes}==focused
+    call("select_timelines",save_ids=[near])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial=call("get_timeline",save_id=effect)
+    for invalid in ({"blades":17},{"blades":3.5},{"blur_size":0.11},{"blur_ratio":-1.1},{"blade_stretch":2},
+                    {"depth":-1},{"range":-1},{"fade_size":"8"},{"frame":9},{"camera_save_id":near},{"unknown":1}):
+        call("configure_camera_dof",error=True,**dict(dof_args,**invalid))
+        assert call("get_app_state")==clean and call("get_timeline",save_id=effect)==initial
+    result=call("configure_camera_dof",**dict(dof_args,**settings))
+    assert result["changed"] and all(result[k]==v for k,v in settings.items()),result
+    assert keys(call("get_timeline",save_id=effect)["keyframes"])==keys(serial)
+    assert {mode:render(camera,mode,10) for mode in modes}==serial_images
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_camera_dof",**dict(dof_args,**settings))["changed"] and call("get_app_state")==clean
+    call("select_timelines",save_ids=[target])
+    call("history_action",action="undo")
+    assert keys(call("get_timeline",save_id=effect)["keyframes"])==keys(before["keyframes"])
+    assert {mode:render(camera,mode,10) for mode in modes}==focused
+    call("history_action",action="redo")
+    assert keys(call("get_timeline",save_id=effect)["keyframes"])==keys(serial)
+    assert {mode:render(camera,mode,10) for mode in modes}==serial_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert keys(call("get_timeline",save_id=effect)["keyframes"],True)==keys(serial,True)
+    assert {mode:render(camera,mode,10) for mode in modes}==serial_images
+    call("set_playback",marker=10,playing=False)
+    print("native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence",flush=True)
     shake = call("add_camera_effect", camera_save_id=camera, effect="shake")["effect_save_id"]
     call("set_playback", marker=10, playing=False)
     saved = call("project_action", action="save")

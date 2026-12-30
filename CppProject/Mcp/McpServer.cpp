@@ -72,8 +72,8 @@
 
 namespace CppProject
 {
-	extern bool NativeVideoTextureLegacy, NativeVideoTextureMeasure;
-	extern qint64 NativeVideoTextureAllocations, NativeVideoTextureReuses, NativeVideoTextureNs, NativeVideoTextureMipUses;
+	void NativeMixerBegin(bool measure, bool legacy);
+	QJsonObject NativeMixerMetrics();
 
 	namespace
 	{
@@ -1472,11 +1472,29 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")},
+				{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"legacy", "inverse_square"}}}}}},
+				{"required", QJsonArray{"save_id", "mode"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_falloff", "Select native legacy or realistic inverse-square light falloff for up to 256 explicit lights in one undo action. No animation, child timeline, selection or light strength changes.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Area light timeline save_id");
 			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
 			shape["enum"] = QJsonArray{"rectangle", "disk"};
 			p["shape"] = shape;
 			tools.append(MakeToolDef("set_area_light_shape", "Select a rectangular or circular projected area light. One undo step; does not change animation or simulate a physical soft-shadow emitter.", p, {"save_id", "shape"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Spot or area light timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing animated keyframe; omit for static lights or evaluated read");
+			p["texture_save_id"] = QJsonObject{{"type", QJsonArray{"string", "null"}}, {"description", "Imported ready texture save_id or null to clear"}};
+			p["offset"] = MakeArrayProp("number", "Native horizontal and vertical projected offsets", 2);
+			p["repeat"] = MakeArrayProp("number", "Native nonnegative horizontal and vertical repeats", 2);
+			tools.append(MakeToolDef("configure_light_gobo", "Read or edit the native projected gobo texture, offsets and repeats on a spot or area light. One undo action for changed properties; existing animated keys only. Null texture clears while preserving offset and repeat unless supplied.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -1943,6 +1961,32 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct light-management effect keyframe");
+			tools.append(MakeToolDef("get_camera_exposure", "Read authored native exposure multiplier and equivalent stops from one direct camera light-management effect keyframe. Zero multiplier has no finite stops.", p, {"camera_save_id", "frame"}));
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"camera_save_id", p["camera_save_id"]}, {"frame", p["frame"]},
+				{"stops", QJsonObject{{"type", "number"}, {"minimum", -8}, {"maximum", 8}}}}},
+				{"required", QJsonArray{"camera_save_id", "frame", "stops"}}, {"additionalProperties", false}};
+			QJsonObject targets{{"targets", QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}}}};
+			tools.append(MakeToolDef("set_camera_exposure_keys", "Author exposure stops on existing direct light-management camera effect keys in one native undo action. Native multiplier is 2^stops rounded to five decimals; no gamma, tone mapper, visibility or selection changes.", targets, {"targets"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct depth-of-field effect keyframe");
+			p["depth"] = MakeProp("number", "Native focus depth in scene units");
+			p["range"] = MakeProp("number", "Native nonnegative focus range");
+			p["fade_size"] = MakeProp("number", "Native nonnegative focus transition size");
+			p["blur_size"] = MakeProp("number", "Native blur fraction 0 to 0.1");
+			p["blur_ratio"] = MakeProp("number", "Native signed blur ratio -1 to 1");
+			p["blades"] = MakeProp("integer", "Native blade count 0 to 16; 0 circular");
+			p["blade_angle"] = MakeProp("number", "Native blade rotation in degrees");
+			p["blade_stretch"] = MakeProp("number", "Native blade stretch -1 to 1");
+			tools.append(MakeToolDef("configure_camera_dof", "Read or edit authored native focus depth, range, blur and bokeh aperture properties on one direct depth-of-field camera effect keyframe. One undo action for changes; no physical f-stop claim.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2163,7 +2207,8 @@ namespace CppProject
 			p["save_id"] = MakeProp("string", "Compatible model root timeline save_id");
 			p["pose"] = MakeProp("object", "Pose object returned by capture_pose");
 			p["frame"] = MakeProp("number", "Destination frame (default current frame)");
-			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match; native undo actions are separate.", p, {"save_id", "pose"}));
+			p["grouped"] = MakeProp("boolean", "Apply as one undo on aligned existing animated part keys; reject missing keys (default false)");
+			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match. Grouped mode edits aligned existing keys without changing selection; default creates keys with separate undo actions.", p, {"save_id", "pose"}));
 		}
 		{
 			QJsonObject p;
@@ -2171,16 +2216,19 @@ namespace CppProject
 			p["pose"] = MakeProp("object", "Optional captured pose; omit to mirror current authored rotations");
 			p["apply"] = MakeProp("boolean", "Apply the mirrored rotation recipe to the model (default false)");
 			p["frame"] = MakeProp("number", "Destination frame when applying (default current frame)");
-			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Apply uses separate native keyframe undo actions.", p, {"save_id"}));
+			p["grouped"] = MakeProp("boolean", "When applying, use one undo on aligned existing animated part keys (default false)");
+			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Grouped apply edits aligned existing keys; default uses separate native keyframe undo actions.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete or apply");
+			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete, apply, export_file or import_file");
 			p["pose_id"] = MakeProp("string", "Saved pose identifier");
-			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename; optional new name for imported file");
+			p["path"] = MakeProp("string", "Absolute .mipose path for export_file (new) or import_file (existing, up to 1 MiB)");
 			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
-			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename and delete use native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+			p["grouped"] = MakeProp("boolean", "For apply, one native undo on aligned existing animated part keys (default false)");
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename, delete and import_file use native undoable catalog changes; apply uses native pose keyframes. export_file writes a reusable version 1 pose without changing scene or history. import_file adds a fresh catalog ID but does not apply rotations.", p, {"action"}));
 		}
 		{
 			QJsonObject p;
@@ -2279,11 +2327,12 @@ namespace CppProject
 		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress, terminal status and the next project's path. Project switching is manual.", QJsonObject()));
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry, clear, move or open_next_project; move reorders pending jobs while stopped");
+			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry, clear, move, remove, reorder or open_next_project");
+			p["job_ids"] = MakeArrayProp("string", "For remove: selected records. For reorder: complete pending job order. Queue must be stopped.");
 			p["job_id"] = MakeProp("string", "Queue job ID for cancel, retry or move");
 			p["direction"] = MakeProp("string", "Required for move: up or down among pending jobs");
 			p["project_path"] = MakeProp("string", "Required for open_next_project: exact next_project_path from queue status. Opening a different project resets editor undo history and selection.");
-			tools.append(MakeToolDef("render_queue_control", "Control the saved render queue. Clear removes records, never output files.", p, {"action"}));
+			tools.append(MakeToolDef("render_queue_control", "Control the saved render queue. Remove and clear affect records, never output files.", p, {"action"}));
 		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, e_modifier, and transition names.", QJsonObject()));
 
@@ -2308,7 +2357,9 @@ namespace CppProject
 			if (args.contains("job_id") && (!args["job_id"].isString() || !lastExport.id ||
 				args["job_id"].toString() != QString::number(qulonglong(lastExport.id))))
 				return MakeTextResult("Export job not found. Only the latest job is retained.", true);
-			return MakeJsonResult(SerializeExportStatus());
+			QJsonObject result = SerializeExportStatus();
+			if (args["native_mixer_probe"].toBool()) result["native_mixer"] = NativeMixerMetrics();
+			return MakeJsonResult(result);
 		}
 		if (name == "cancel_export")
 		{
@@ -2365,7 +2416,9 @@ namespace CppProject
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_renderer_visibility") return ToolSetRendererVisibility(args);
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
+		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
+		if (name == "configure_light_gobo") return ToolConfigureLightGobo(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
@@ -2374,6 +2427,9 @@ namespace CppProject
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
+		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
+		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
+		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
 		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
@@ -2819,7 +2875,10 @@ namespace CppProject
 			o["renderer_visibility"] = QJsonObject{{"quick", bool(tl->mode_visible.Value(e_renderer_QUICK))},
 				{"standard", bool(tl->mode_visible.Value(e_renderer_STANDARD))}, {"realistic", bool(tl->mode_visible.Value(e_renderer_REALISTIC))}};
 		if (type_is_light(tl->type))
+		{
 			o["casts_shadows"] = bool(tl->shadows > 0);
+			o["falloff_mode"] = tl->realistic_falloff > 0 ? "inverse_square" : "legacy";
+		}
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3587,6 +3646,60 @@ namespace CppProject
 		return result();
 	}
 
+	QJsonObject McpServer::ToolSetLightFalloff(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Finish the active editor operation first.", true);
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 explicit light falloff targets.", true);
+		struct Target
+		{
+			obj_timeline* light;
+			bool inverseSquare;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			const QString mode = item["mode"].toString();
+			if (item.size() != 2 || !item["save_id"].isString() || item["save_id"].toString().isEmpty() ||
+				item["save_id"].toString().size() > 256 || (mode != "legacy" && mode != "inverse_square"))
+				return MakeTextResult("Each target needs save_id and legacy or inverse_square falloff.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool inverse = mode == "inverse_square";
+			const bool differs = bool(light->realistic_falloff > 0) != inverse;
+			targets.push_back({light, inverse, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_realistic_falloff, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.inverseSquare;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->realistic_falloff, value);
+				target.light->realistic_falloff = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+			rows.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"mode", target.inverseSquare ? "inverse_square" : "legacy"}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", rows}});
+	}
+
 	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)
 	{
 		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
@@ -3643,6 +3756,129 @@ namespace CppProject
 			results.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
 				{"casts_shadows", target.shadows}, {"changed", target.changed}});
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
+	}
+
+	QJsonObject McpServer::ToolConfigureLightGobo(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "texture_save_id" &&
+				it.key() != "offset" && it.key() != "repeat")
+				return MakeTextResult("Unknown projected gobo field.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Specify a spot or area light.", true);
+		auto* light = FindTimelineByArg(args);
+		if (!light || (light->type != e_tl_type_SPOT_LIGHT && light->type != e_tl_type_AREA_LIGHT))
+			return MakeTextResult("Goboes require a spot or area light.", true);
+		const bool edit = args.contains("texture_save_id") || args.contains("offset") || args.contains("repeat");
+		RealType frame = global::_app->timeline_marker.ToReal();
+		obj_keyframe* key = nullptr;
+		if (args.contains("frame"))
+		{
+			if (!light->animated || !ReadFrame(args, frame, true) || !(key = FindKeyframe(light, frame)))
+				return MakeTextResult("Choose an existing animated light keyframe.", true);
+		}
+		if (edit && (!ClipEditorIdle() || load_active() || light->lock || (light->animated && !key)))
+			return MakeTextResult("Choose an unlocked static light or an existing animated keyframe in an idle editor.", true);
+
+		const IntType channels[]{e_value_TEXTURE_OBJ, e_value_LIGHT_SPOT_GOBO_H_OFFSET, e_value_LIGHT_SPOT_GOBO_V_OFFSET,
+			e_value_LIGHT_SPOT_GOBO_H_REPEAT, e_value_LIGHT_SPOT_GOBO_V_REPEAT};
+		const auto& current = key ? key->value : light->value;
+		std::array<VarType, 5> values;
+		for (int n = 0; n < 5; ++n)
+			values[n] = current.Value(channels[n]);
+		if (args.contains("texture_save_id"))
+		{
+			if (args["texture_save_id"].isNull())
+				values[0] = null_;
+			else
+			{
+				if (!args["texture_save_id"].isString() || args["texture_save_id"].toString().isEmpty())
+					return MakeTextResult("Choose a ready texture save_id or null.", true);
+				const auto found = save_id_find(StringType(args["texture_save_id"].toString()));
+				auto* resource = found == null_ ? nullptr : ObjTypeOpt(obj_resource, found.ToInt());
+				if (!resource || resource->type != e_res_type_TEXTURE || !resource->ready || resource->texture <= 0)
+					return MakeTextResult("A ready imported texture is required.", true);
+				values[0] = resource->id;
+			}
+		}
+		const char* fields[]{"offset", "repeat"};
+		for (int group = 0; group < 2; ++group)
+		{
+			if (!args.contains(fields[group]))
+				continue;
+			const auto pair = args[fields[group]].toArray();
+			if (!IsNumericPoint(args[fields[group]], 2))
+				return MakeTextResult("Provide two numeric offset or repeat values.", true);
+			for (int axis = 0; axis < 2; ++axis)
+			{
+				const double value = pair[axis].toDouble();
+				if (!std::isfinite(value) || (group == 1 && value < 0))
+					return MakeTextResult("Offsets must be finite and repeats finite nonnegative.", true);
+				values[1 + group * 2 + axis] = RealType(value);
+			}
+		}
+
+		ArrType vids, previous, next;
+		for (int n = 0; n < 5; ++n)
+			if (values[n] != current.Value(channels[n]))
+			{
+				if (tl_value_clamp_constraint(ScopeAny(light->id), channels[n], tl_value_clamp(channels[n], values[n])) != values[n])
+					return MakeTextResult("Gobo value is outside native limits.", true);
+				vids.Append(channels[n]);
+				previous.Append(tl_value_get_save_id(channels[n], current.Value(channels[n])));
+				next.Append(tl_value_get_save_id(channels[n], values[n]));
+			}
+		const bool changed = vids.Size() > 0;
+		if (changed)
+		{
+			const IntType index = key ? ds_list_find_index(light->keyframe_list, key->id) : -1;
+			if (key && index < 0)
+				return MakeTextResult("Light keyframe missing from native list.", true);
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const IntType historyId = history_set(app, ID_tl_value_set);
+			auto* history = static_cast<obj_history*>(Obj(historyId));
+			history->par_script = ID_tl_value_set;
+			history->tl_set_amount = key ? 0 : 1;
+			history->kf_add_amount = 0;
+			history->kf_set_amount = key ? 1 : 0;
+			history->value = vids;
+			history->par_set_amount = vids.Size();
+			history->par_set_n = vids.Size();
+			if (key)
+			{
+				history->kf_set_tl_save_id.Append(save_id_get(light->id));
+				history->kf_set_index.Append(index);
+				history->kf_set_created.Append(false);
+				history->kf_set_old_value.Append(previous);
+				history->kf_set_new_value.Append(next);
+			}
+			else
+			{
+				history->tl_set_save_id.Append(save_id_get(light->id));
+				history->tl_set_animated.Append(false);
+				history->tl_set_old_value.Append(previous);
+				history->tl_set_new_value.Append(next);
+			}
+			global::history_data = historyId;
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_value_set(app);
+			}
+			global::_app->project_changed = true;
+			project_update_counts();
+			render_world_changed();
+			view_changed();
+		}
+		const auto& result = key ? key->value : light->value;
+		const VarType texture = result.Value(channels[0]);
+		const auto* resource = texture == null_ ? nullptr : ObjTypeOpt(obj_resource, texture.ToInt());
+		return MakeJsonResult(QJsonObject{{"save_id", light->save_id.ToStr().QStr()}, {"frame", frame},
+			{"existing_keyframe", key != nullptr}, {"changed", changed},
+			{"texture_save_id", resource ? QJsonValue(resource->save_id.ToStr().QStr()) : QJsonValue(QJsonValue::Null)},
+			{"texture_ready", resource && resource->ready && resource->texture > 0},
+			{"offset", QJsonArray{result.Value(channels[1]).ToReal(), result.Value(channels[2]).ToReal()}},
+			{"repeat", QJsonArray{result.Value(channels[3]).ToReal(), result.Value(channels[4]).ToReal()}}});
 	}
 
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
@@ -4186,6 +4422,50 @@ namespace CppProject
 		return MakeJsonResult(result);
 	}
 
+	QJsonObject McpServer::ToolConfigureCameraDof(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing depth-of-field effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolCameraExposure(const QJsonObject& args, bool apply)
+	{
+		auto valid = [](const QJsonObject& item) {
+			return item["camera_save_id"].isString() && !item["camera_save_id"].toString().isEmpty() &&
+				item["camera_save_id"].toString().size() <= 256 && item["frame"].isDouble() &&
+				ValidKeyframeFrame(item["frame"].toDouble());
+		};
+		QJsonObject result;
+		QString error;
+		if (!apply)
+		{
+			if (args.size() != 2 || !valid(args))
+				return MakeTextResult("Specify camera_save_id and an existing integer effect keyframe.", true);
+			return CameraLens::ReadExposure(FindCameraByArg(args), args["frame"].toDouble(), result, error)
+				? MakeJsonResult(result) : MakeTextResult(error, true);
+		}
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing camera exposure keyframes.", true);
+		QVector<CameraLens::ExposureTarget> targets;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			if (item.size() != 3 || !valid(item) || !item["stops"].isDouble())
+				return MakeTextResult("Each exposure target needs camera_save_id, frame and numeric stops.", true);
+			targets.push_back({FindCameraByArg(item), item["frame"].toDouble(), item["stops"].toDouble()});
+		}
+		return CameraLens::ApplyExposures(targets, result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
 	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)
 	{
 		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())
@@ -4481,6 +4761,8 @@ namespace CppProject
 
 		QVector<QList<QPair<IntType, VarType>>> edits;
 		edits.reserve(frames.size());
+		QHash<QString, IntType> propertyIds;
+		const bool reusePropertyIds = frames.size() > 1;
 		for (int i = 0; i < frames.size(); i++)
 		{
 			QList<QPair<IntType, VarType>> frameEdits;
@@ -4488,7 +4770,20 @@ namespace CppProject
 			const QJsonObject& values = frames[i].values;
 			for (auto it = values.begin(); it != values.end(); ++it)
 			{
-				IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				IntType vid;
+				if (reusePropertyIds)
+				{
+					const auto found = propertyIds.constFind(it.key());
+					if (found != propertyIds.constEnd())
+						vid = found.value();
+					else
+					{
+						vid = FindListIndexCI(global::value_name_list, it.key());
+						propertyIds.insert(it.key(), vid);
+					}
+				}
+				else
+					vid = FindListIndexCI(global::value_name_list, it.key());
 				if (vid < 0)
 					return MakeTextResult(QString("keyframes[%1]: unknown value: %2").arg(i).arg(it.key()), true);
 				if (properties.contains(vid))
@@ -5738,7 +6033,9 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame);
+		if (args.contains("grouped") && !args["grouped"].isBool())
+			return MakeTextResult("grouped must be a boolean.", true);
+		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame, args["grouped"].toBool(false));
 		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
 			MakeTextResult(result.error, true);
 	}
@@ -5747,7 +6044,8 @@ namespace CppProject
 	{
 		const bool apply = args["apply"].toBool(false);
 		if ((args.contains("apply") && !args["apply"].isBool()) ||
-			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply))
+			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply) ||
+			(args.contains("grouped") && (!apply || !args["grouped"].isBool())))
 			return MakeTextResult("Provide a pose object and optional apply flag; frame requires apply.", true);
 		RealType frame;
 		if (apply && !ReadFrame(args, frame))
@@ -5766,7 +6064,7 @@ namespace CppProject
 			return MakeTextResult(result.error, true);
 		if (apply)
 		{
-			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame);
+			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame, args["grouped"].toBool(false));
 			if (!applied.error.isEmpty())
 			{
 				result.value["applied"] = applied.value;
@@ -7346,6 +7644,58 @@ namespace CppProject
 			}
 			renderQueuePauseReason = "pending jobs reordered; resume explicitly";
 		}
+
+		else if (action == "remove" || action == "reorder")
+		{
+			if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active())
+				return MakeTextResult("Pause the queue and wait for the active render before editing records.", true);
+			const QJsonArray ids = args["job_ids"].toArray();
+			if (args.size() != 2 || !args["job_ids"].isArray() || ids.isEmpty() || ids.size() > RenderQueueMaxJobs)
+				return MakeTextResult("Provide 1 to 64 distinct job_ids.", true);
+			QHash<QString, int> indices;
+			QVector<int> pending;
+			for (int i = 0; i < renderQueue.size(); ++i)
+			{
+				indices.insert(renderQueue[i].id, i);
+				if (renderQueue[i].phase == RenderQueueEntry::Phase::Pending)
+					pending.append(i);
+			}
+			QSet<QString> seen;
+			QVector<int> requested;
+			for (const QJsonValue& value : ids)
+			{
+				const QString id = value.toString();
+				if (!value.isString() || !indices.contains(id) || seen.contains(id))
+					return MakeTextResult("Each job_id must identify a distinct queue record.", true);
+				const int index = indices.value(id);
+				if (renderQueue[index].phase == RenderQueueEntry::Phase::Running ||
+					(action == "reorder" && renderQueue[index].phase != RenderQueueEntry::Phase::Pending))
+					return MakeTextResult("Running records cannot be edited; only pending jobs can be reordered.", true);
+				seen.insert(id);
+				requested.append(index);
+			}
+			auto next = renderQueue;
+			if (action == "reorder")
+			{
+				if (requested.size() != pending.size())
+					return MakeTextResult("Specify the complete pending job order.", true);
+				if (requested == pending)
+					return MakeJsonResult(RenderQueueStatus());
+				for (int i = 0; i < pending.size(); ++i)
+					next[pending[i]] = renderQueue[requested[i]];
+			}
+			else
+				for (int i = next.size() - 1; i >= 0; --i)
+					if (seen.contains(next[i].id))
+						next.removeAt(i);
+			renderQueue.swap(next);
+			if (!PersistRenderQueue())
+			{
+				renderQueue.swap(next);
+				return MakeTextResult(renderQueuePersistenceError, true);
+			}
+			renderQueuePauseReason = action == "reorder" ? "pending jobs reordered; resume explicitly" : "records removed; output files retained";
+		}
 		else if (action == "clear")
 		{
 			if (renderQueueRunning || renderQueueActive >= 0)
@@ -7419,7 +7769,7 @@ namespace CppProject
 			}
 		}
 		else
-			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry, clear, move or open_next_project.", true);
+			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry, clear, move, remove, reorder or open_next_project.", true);
 		return MakeJsonResult(RenderQueueStatus());
 	}
 
@@ -7728,13 +8078,16 @@ namespace CppProject
 		auto* moveDown = new QPushButton("Move down", dialog);
 		moveDown->setObjectName("queueMoveDown");
 		auto* retry = new QPushButton("Retry selected", dialog);
+		auto* remove = new QPushButton("Remove record", dialog);
+		remove->setObjectName("queueRemove");
+		remove->setToolTip("Remove the selected queue record without deleting any output files.");
 		auto* clear = new QPushButton("Clear list", dialog);
 		run->setObjectName("queueRun");
 		pause->setObjectName("queuePause");
 		cancel->setObjectName("queueCancel");
 		retry->setObjectName("queueRetry");
 		clear->setObjectName("queueClear");
-		for (auto* button : {moveUp, moveDown, openNext, run, pause, cancel, retry, clear})
+		for (auto* button : {moveUp, moveDown, openNext, run, pause, cancel, retry, remove, clear})
 			controls->addWidget(button);
 		auto* status = new QLabel(dialog);
 		status->setObjectName("queueStatus");
@@ -7749,7 +8102,7 @@ namespace CppProject
 			const int row = table->currentRow();
 			return row >= 0 && table->item(row, 0) ? table->item(row, 0)->text() : QString();
 		};
-		auto refresh = [this, cameras, table, status, add, sequenceExport, run, openNext, pause, cancel, moveUp, moveDown, retry, clear, selectedId]()
+		auto refresh = [this, cameras, table, status, add, sequenceExport, run, openNext, pause, cancel, moveUp, moveDown, retry, remove, clear, selectedId]()
 		{
 			QVector<QPair<QString, QString>> entries;
 			if (global::_app && IsAssetsReady())
@@ -7821,6 +8174,11 @@ namespace CppProject
 					selectedState = phase;
 				}
 			}
+			if (selectedRow < 0 && !jobs.isEmpty())
+			{
+				selectedRow = std::clamp(table->currentRow(), 0, jobs.size() - 1);
+				selectedState = jobs[selectedRow].toObject()["state"].toString();
+			}
 			if (selectedRow >= 0 && table->currentRow() != selectedRow)
 				table->selectRow(selectedRow);
 			const bool stopped = state != "running" && state != "pausing";
@@ -7836,6 +8194,7 @@ namespace CppProject
 			moveUp->setEnabled(canMove && selectedRow > firstPending);
 			moveDown->setEnabled(canMove && selectedRow < lastPending);
 			retry->setEnabled(stopped && (selectedState == "failed" || selectedState == "cancelled"));
+			remove->setEnabled(persistent && stopped && !lastExport.Active() && selectedRow >= 0 && selectedState != "running");
 			clear->setEnabled(stopped && !jobs.isEmpty());
 			status->setText(state + (current.contains("pause_reason") ? ": " + current["pause_reason"].toString() : QString()) +
 				(current.contains("persistence_error") ? " — " + current["persistence_error"].toString() : QString()));
@@ -7905,6 +8264,11 @@ namespace CppProject
 		QObject::connect(pause, &QPushButton::clicked, dialog, [command]() { command("pause"); });
 		QObject::connect(cancel, &QPushButton::clicked, dialog, [command]() { command("cancel"); });
 		QObject::connect(retry, &QPushButton::clicked, dialog, [command]() { command("retry"); });
+		QObject::connect(remove, &QPushButton::clicked, dialog, [this, selectedId, showResult, refresh]()
+		{
+			showResult(ToolRenderQueueControl(QJsonObject{{"action", "remove"}, {"job_ids", QJsonArray{selectedId()}}}));
+			refresh();
+		});
 		QObject::connect(clear, &QPushButton::clicked, dialog, [command]() { command("clear"); });
 		auto* timer = new QTimer(dialog);
 		QObject::connect(timer, &QTimer::timeout, dialog, refresh);
@@ -8103,6 +8467,7 @@ namespace CppProject
 			bool(includeAudio), false, bool(watermark)};
 		lastExport.SetSampleOverride(samples);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
+		NativeMixerBegin(args.contains("native_mixer_legacy"), args["native_mixer_legacy"].toBool());
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
 		VarType err = movie_start(StringType(outPath), StringType(fmt));
 		if (err.ToInt() < 0)
@@ -9966,11 +10331,6 @@ namespace CppProject
 		if (sampleOverride)
 			app->project_render_samples = sampleOverride;
 
-		const bool measureVideo = args.contains("native_video_texture_legacy");
-		NativeVideoTextureLegacy = measureVideo && args["native_video_texture_legacy"].toBool();
-		NativeVideoTextureMeasure = measureVideo;
-		NativeVideoTextureAllocations = NativeVideoTextureReuses = NativeVideoTextureNs = NativeVideoTextureMipUses = 0;
-		auto videoGuard = qScopeGuard([]() { NativeVideoTextureLegacy = NativeVideoTextureMeasure = false; });
 		mark("setup");
 		global::renderer_current = renderer;
 		global::render_hidden = false;
@@ -10005,11 +10365,6 @@ namespace CppProject
 				break;
 		}
 		passProfile.Stop();
-		const qint64 videoAllocations = NativeVideoTextureAllocations;
-		const qint64 videoReuses = NativeVideoTextureReuses;
-		const qint64 videoNs = NativeVideoTextureNs;
-		const qint64 videoMipUses = NativeVideoTextureMipUses;
-		NativeVideoTextureMeasure = false;
 		if (surf == null_ || !surface_exists(surf.ToInt()))
 			return MakeTextResult("Failed to render camera frame.", true);
 		mark("render");
@@ -10048,13 +10403,6 @@ namespace CppProject
 		meta["height"] = qint64(height);
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
-		if (measureVideo)
-		{
-			meta["native_video_texture_allocations"] = videoAllocations;
-			meta["native_video_texture_reuses"] = videoReuses;
-			meta["native_video_texture_ms"] = videoNs / 1000000.0;
-			meta["native_video_texture_mip_uses"] = videoMipUses;
-		}
 		if (!savePath.isEmpty())
 			meta["saved_path"] = savePath;
 

@@ -9,7 +9,7 @@ on:
         options:
           - regenerate
           - release
-        default: regenerate
+        default: release
   push:
     branches:
       - legacy-d3d-integration
@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/legacy-d3d-integration'
     env:
-      MODE: ${{ inputs.mode || 'regenerate' }}
+      MODE: ${{ inputs.mode || 'release' }}
     steps:
       - uses: actions/checkout@v4
 

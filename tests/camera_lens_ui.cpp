@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDoubleSpinBox>
 #include <QPointer>
 #include <QPushButton>
 #include <cstdio>
@@ -20,6 +21,7 @@
 
 namespace CppProject
 {
+	QDialog* OpenLightTemperatureEditor(obj_timeline* light);
 	bool QueueViewportScopesSnapshot(IntType viewId);
 	bool RunNativeCameraLensUiTest()
 	{
@@ -65,6 +67,7 @@ namespace CppProject
 			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
 			std::vector<qint64> visible(cols,0);
 			std::vector<qint64> density(129 * 129,0);
+			std::array<std::array<qint64,256>,4> histogram{};
 			std::vector<std::array<int,3>> rgbMin(cols,{255,255,255}), rgbMax(cols,{0,0,0});
 			std::vector<std::array<qint64,3>> rgbSum(cols);
 			for (int y = 0; y < source.height(); ++y)
@@ -78,6 +81,8 @@ namespace CppProject
 					hi[c] = std::max(hi[c],luma);
 					sum[c] += luma;
 					++visible[c];
+					for (int ch=0; ch<3; ++ch) ++histogram[ch][pixel[ch]];
+					++histogram[3][(2126*pixel[0]+7152*pixel[1]+722*pixel[2]+5000)/10000];
 					for (int ch=0; ch<3; ++ch)
 					{
 						rgbMin[c][ch]=std::min(rgbMin[c][ch],int(pixel[ch]));
@@ -110,7 +115,7 @@ namespace CppProject
 				}
 			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
 			auto* tabs = scopeDialog->findChild<QTabWidget*>("viewportScopesTabs");
-			check(tabs && tabs->count()==2 && tabs->tabText(1)=="RGB parade", "Native RGB parade tab missing");
+			check(tabs && tabs->count()==3 && tabs->tabText(1)=="RGB parade" && tabs->tabText(2)=="Histogram", "Native RGB parade tab missing");
 			tabs->setCurrentIndex(1);
 			qApp->processEvents();
 			auto* rgbPlot = scopeDialog->findChild<QLabel*>("viewportScopesRgbParade");
@@ -140,6 +145,27 @@ namespace CppProject
 					}
 				}
 			std::fprintf(stderr, "native viewport RGB parade exact channel ranges and means passed\n");
+			tabs->setCurrentIndex(2);
+			qApp->processEvents();
+			auto* tonePlot=scopeDialog->findChild<QLabel*>("viewportScopesHistogram");
+			auto* toneValues=scopeDialog->findChild<QTableWidget*>("viewportScopesHistogramValues");
+			check(tonePlot && tonePlot->isVisible() && toneValues && toneValues->rowCount()==256 && toneValues->columnCount()==5,
+				"Native viewport histogram tab missing");
+			const QImage toneImage=tonePlot->pixmap(Qt::ReturnByValue).toImage();
+			check(toneImage.size()==QSize(768,256), "Native histogram plot dimensions differ");
+			const QColor colors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			for (int bin=0; bin<256; ++bin)
+			{
+				check(toneValues->item(bin,0)->text().toInt()==bin, "Native histogram code label differs");
+				for (int ch=0; ch<4; ++ch)
+				{
+					check(toneValues->item(bin,ch+1)->text().toLongLong()==histogram[ch][bin], "Native histogram exact pixel bin differs");
+					const int x=(ch%2)*384+bin, y=(ch/2)*128+126;
+					check(toneImage.pixelColor(x,y)==(histogram[ch][bin] ? colors[ch] : QColor(24,24,24)),
+						"Native histogram occupancy plot differs from source pixels");
+				}
+			}
+			std::fprintf(stderr,"native viewport histogram exact RGB luma bins and alpha coverage passed\n");
 			close->click();
 			qApp->processEvents();
 			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");
@@ -148,6 +174,67 @@ namespace CppProject
 			std::fprintf(stderr, "native viewport scope snapshot exact source waveform and read-only dialog passed\n");
 			popup_close(scope);
 			project_reset(scope);
+			global::_app->bench_tab = e_bench_tab_LIGHT_SOURCE;
+			idVar(global::_app->bench_settings, light_type) = e_tl_type_POINT_LIGHT;
+			action_bench_create(scope, e_bench_button_CREATE, false);
+			obj_timeline* light = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* candidate = ObjTypeOpt(obj_timeline, id); candidate && candidate->type == e_tl_type_POINT_LIGHT)
+					light = candidate;
+			check(light, "Native light creation failed");
+			action_tl_keyframe_create(scope, light->id, IntType(0));
+			action_tl_keyframe_create(scope, light->id, IntType(10));
+			obj_keyframe* lightKey = nullptr;
+			obj_keyframe* lightLater = nullptr;
+			if (auto* keys = FindList(light->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+						if (key->position == IntType(0)) lightKey = key;
+						else if (key->position == IntType(10)) lightLater = key;
+			check(lightKey && lightLater, "Native light keys missing");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			app_update_animate(scope, false, null_, true);
+			const VarType oldColor = lightKey->value.Value(e_value_LIGHT_COLOR);
+			const VarType laterColor = lightLater->value.Value(e_value_LIGHT_COLOR);
+			const RealType lightHistory = global::_app->history_amount;
+			QPointer<QDialog> lightDialog = OpenLightTemperatureEditor(light);
+			check(lightDialog && lightDialog->isVisible(), "Native custom temperature dialog missing");
+			auto* kelvin = lightDialog->findChild<QDoubleSpinBox*>("lightTemperatureKelvin");
+			auto* swatch = lightDialog->findChild<QLabel*>("lightTemperatureSwatch");
+			auto* applyColor = lightDialog->findChild<QPushButton*>("lightTemperatureApply");
+			check(kelvin && swatch && applyColor && kelvin->minimum()==1000 && kelvin->maximum()==20000,
+				"Native custom temperature controls absent");
+			kelvin->setValue(4123.5);
+			check(swatch->text()=="#FFB769" && lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor &&
+				global::_app->history_amount==lightHistory, "Temperature preview changed authored color");
+			tl_deselect_all();
+			tl_keyframe_select(lightLater->id);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory, "Temperature applied to a stale selected key");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			const IntType expectedTint = make_color_rgb(255,183,105);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory+1, "Custom temperature did not update only selected key");
+			applyColor->click();
+			check(global::_app->history_amount==lightHistory+1, "Repeated color introduced unnecessary history");
+			action_toolbar_undo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor, "Custom temperature undo failed");
+			action_toolbar_redo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor,
+				"Custom temperature redo changed another key");
+			project_reset(scope);
+			qApp->processEvents();
+			check(!lightDialog || !lightDialog->isVisible(), "Project reset retained custom light temperature dialog");
+			std::fprintf(stderr, "native custom light temperature swatch and selected key isolation, history and reset passed\n");
 			auto createCamera = [&]() -> obj_timeline* {
 				QSet<IntType> previous;
 				if (auto* list = FindList(global::_app->project_timeline_list))

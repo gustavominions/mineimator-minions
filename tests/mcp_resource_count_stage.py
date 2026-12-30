@@ -33,7 +33,7 @@ def call(name,/,*,raw=False,**arguments):
     assert not result.get("isError"),(name,arguments,result)
     return result if raw else json.loads(result["content"][0]["text"])
 
-def ready(resources=(),project_file=None):
+def ready(resources=(),project_file=None,unready=()):
     end=time.monotonic()+120
     while time.monotonic()<end:
         app=call("get_app_state")
@@ -41,10 +41,11 @@ def ready(resources=(),project_file=None):
         queue=call("render_queue_status")
         same_project=project_file is None or Path(app["project_file"]).resolve()==project_file.resolve()
         if app["assets_ready"] and not app["window_state"] and same_project and queue["editor_idle"]:
-            if all(sid in entries and entries[sid]["ready"] for sid in resources): return
+            if (all(sid in entries and entries[sid]["ready"] for sid in resources)
+                    and all(sid in entries and not entries[sid]["ready"] for sid in unready)): return entries
         time.sleep(.25)
     missing={sid:entries.get(sid) for sid in resources if sid not in entries or not entries[sid]["ready"]}
-    raise AssertionError(("resources not ready",missing,entries,app,queue))
+    raise AssertionError(("resources readiness mismatch",missing,unready,entries,app,queue))
 
 def png(path,rgb):
     def chunk(kind,data):
@@ -137,8 +138,18 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
     audio=call("create_object",type="audio_track",name="noise reference")["save_id"]
     call("add_keyframe",save_id=audio,frame=0,values={"SOUND_OBJ":sound,"SOUND_VOLUME":.5})
     call("set_playback",marker=0,playing=False)
+    authored=call("set_timeline_values",save_id=cube,frame=0,values={"TEXTURE_OBJ":a},
+                  native_count_legacy=False,native_count_oracle=True)["native_counts"]
+    assert authored["calls"]>0 and authored["mismatch"]==0,authored
+    assert {row[1]:row[2] for row in authored["counts"]}.get(sound,0)>0,authored
     path=Path(call("project_action",action="save")["path"])
     doc=json.loads(path.read_bytes())
+    sound_path=path.parent/"noise.wav"
+    if sound_path.exists():
+        assert sound_path.read_bytes()==noise.read_bytes()
+        sound_path.unlink()
+    assert noise.is_file() and not sound_path.exists()
+    print("native count deliberate missing sound",sound,flush=True)
     records={t["id"]:t for t in doc["timelines"]}
     seed=records[cube]
     assert len(seed["keyframes"])==6,seed
@@ -170,7 +181,9 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         opened=call("project_action",action="open",path=str(path),native_count_legacy=False,native_count_oracle=True)
         assert opened["loaded"] and opened["native_counts"]["mismatch"]==0,opened
         print("native count reopen",maps,flush=True)
-        ready(resources,path)
+        entries=ready((*textures,font),path,unready=(sound,))
+        assert entries[sound]["filename"]=="noise.wav" and not sound_path.exists()
+        assert values(audio,0)["SOUND_OBJ"]==sound
         loaded=registry()
         assert not (occupied-set(loaded)),(len(occupied),len(loaded))
         call("set_playback",marker=0,playing=False)
@@ -182,8 +195,9 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         metrics,_=edit(cube,b,False,oracle=True)
         assert metrics["material_maps"]==maps,metrics
         count_by_sid={row[1]:row[2] for row in metrics["counts"]}
-        for sid in (a,b,font,sound):
+        for sid in (a,b,font):
             assert count_by_sid.get(sid,0)>0,(sid,count_by_sid)
+        assert sound in count_by_sid and count_by_sid[sound]==0,count_by_sid
         if maps:
             for sid in (mat,norm): assert count_by_sid.get(sid,0)>0,(sid,count_by_sid)
         expected_counts=metrics["counts"]
@@ -219,7 +233,8 @@ with tempfile.TemporaryDirectory(prefix="native-resource-count-",ignore_cleanup_
         restored=save()
         assert preview(camera)==original_png
         assert call("project_action",action="open",path=str(path))["loaded"]
-        ready(resources,path)
+        ready((*textures,font),path,unready=(sound,))
+        assert values(audio,0)["SOUND_OBJ"]==sound and not sound_path.exists()
         assert preview(camera)==original_png
         assert save()==restored
         assert not (occupied-set(registry()))

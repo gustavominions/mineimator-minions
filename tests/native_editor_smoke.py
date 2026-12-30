@@ -104,7 +104,7 @@ def main():
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.shader_graph_spatial:
-                    checks.extend([("mcp_shader_graph.py", ()), ("mcp_shader_graph_spatial.py", ())])
+                    checks.extend([("mcp_shader_graph.py", ()), ("mcp_shader_graph_spatial.py", ()), ("mcp_shader_graph_gradient.py", ())])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

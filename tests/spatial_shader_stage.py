@@ -83,13 +83,15 @@ source_paths.extend(repo / path for path in (
     "CppProject/Generated/Scripts.hpp", "CppProject/CMakeLists.txt", "CppProject/Asset/index.qrc",
     "CppProject/Render/MaterialGraph.hpp", "CppProject/Render/MaterialGraphChecker.hpp",
     "CppProject/Render/MaterialGraphJson.hpp", "CppProject/Render/MaterialGraphScene.cpp",
+    "CppProject/Render/MaterialGraphGradient.hpp",
     "CppProject/Render/MaterialGraphEditor.cpp", "CppProject/Mcp/McpServer.cpp",
     "tests/native_editor_smoke.py", "tests/mcp_shader_graph.py", "tests/mcp_shader_graph_spatial.py",
+    "tests/mcp_shader_graph_gradient.py", "tests/material_graph_gradient.cpp",
     "tests/material_graph_ui.cpp",
 ))
 source = {rel(path): digest(path) for path in source_paths}
 common = (shaders / "common_material.fsh").read_text(encoding="utf-8")
-assert "macro_begin MATERIAL_GRAPH_TINT_LIB" in common
+assert "macro_begin MATERIAL_GRAPH_TINT_LIB" in common and "int rampMode = -uGraphCheckerCells;" in common
 assert all(name in common for name in ("uGraphCheckerCells", "uGraphTintLow", "uGraphTintHigh"))
 for name in programs:
     shader = (shaders / (name + ".fsh")).read_text(encoding="utf-8")

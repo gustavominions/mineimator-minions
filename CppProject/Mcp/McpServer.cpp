@@ -1346,6 +1346,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"description", "Distinct timeline save_ids and new display names."},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Timeline save_id")}, {"new_name", MakeProp("string", "New name")}}},
+					{"required", QJsonArray{"save_id", "new_name"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("rename_timelines", "Rename multiple timelines atomically in one native undo action.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Child timeline save_id");
 			p["parent_save_id"] = MakeProp("string", "New parent timeline save_id, or 'root'");
 			tools.append(MakeToolDef("set_timeline_parent", "Reparent a timeline in the scene hierarchy.", p, {"save_id", "parent_save_id"}));
@@ -1467,7 +1476,7 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["include_keys"] = MakeProp("boolean", "Include clip keyframe poses");
-			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live root cube layers.", p));
+			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live cube layers.", p));
 		}
 		{
 			QJsonObject p;
@@ -1479,7 +1488,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["save_id"] = MakeProp("string", "Unconstrained root cube save_id");
+			p["save_id"] = MakeProp("string", "Unconstrained cube save_id in a cube/folder hierarchy");
 			p["clip_id"] = MakeProp("string", "Reusable clip id");
 			p["layer_id"] = MakeProp("string", "Existing layer id to update; omit to add");
 			p["start_frame"] = MakeProp("number", "Start frame in project time");
@@ -1559,7 +1568,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
@@ -1785,13 +1794,14 @@ namespace CppProject
 			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to keep active for the entire export");
 			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_export_status with the returned job_id.", p, {"output_path"}));
 			QJsonObject queueJob = p;
+			queueJob["project_path"] = MakeProp("string", "Optional saved .miproject path; must identify the active project");
 			QJsonObject jobSchema{{"type", "object"}, {"properties", queueJob},
 				{"required", QJsonArray{"output_path", "camera_save_id"}}, {"additionalProperties", false}};
-			QJsonObject jobs = MakeArrayProp("object", "Ordered video jobs for the current saved project");
+			QJsonObject jobs = MakeArrayProp("object", "Ordered video jobs for the current saved project; open another saved project while paused to append its jobs");
 			jobs["items"] = jobSchema;
 			jobs["minItems"] = 1;
 			jobs["maxItems"] = 64;
-			tools.append(MakeToolDef("render_queue_add", "Add jobs atomically to the saved render queue. Requires a saved, unchanged active project and unused destination files.",
+			tools.append(MakeToolDef("render_queue_add", "Add jobs atomically for the active saved, unchanged project. The queue can retain jobs from multiple projects; open each project explicitly before adding its jobs.",
 				QJsonObject{{"jobs", jobs}}, {"jobs"}));
 		}
 		{
@@ -1804,7 +1814,7 @@ namespace CppProject
 			p["job_id"] = MakeProp("string", "Current job_id returned by export_video");
 			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
 		}
-		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress and terminal status for all jobs.", QJsonObject()));
+		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress, terminal status and the next project's path. Project switching is manual.", QJsonObject()));
 		{
 			QJsonObject p;
 			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry or clear; pause finishes the current render, retry restarts a failed or cancelled job");
@@ -1882,6 +1892,7 @@ namespace CppProject
 		if (name == "duplicate_timeline") return ToolDuplicateTimeline(args);
 		if (name == "select_timelines") return ToolSelectTimelines(args);
 		if (name == "rename_timeline") return ToolRenameTimeline(args);
+		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2525,6 +2536,65 @@ namespace CppProject
 			global::_app->project_changed = true;
 		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
+	}
+
+	QJsonObject McpServer::ToolRenameTimelines(const QJsonObject& args)
+	{
+		const QJsonValue input = args["targets"];
+		if (!input.isArray())
+			return MakeTextResult("targets must be an array.", true);
+		const QJsonArray items = input.toArray();
+		if (items.isEmpty() || items.size() > 256)
+			return MakeTextResult("Expected 1 to 256 rename targets.", true);
+
+		struct Target
+		{
+			obj_timeline* timeline;
+			StringType name;
+			bool changed;
+		};
+		QVector<Target> targets;
+		targets.reserve(items.size());
+		QSet<IntType> seen;
+		int changed = 0;
+		for (int i = 0; i < items.size(); ++i)
+		{
+			const QJsonObject item = items[i].toObject();
+			if (item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || !item["new_name"].isString())
+				return MakeTextResult(QString("targets[%1] requires save_id and new_name strings.").arg(i), true);
+			const VarType id = save_id_find(StringType(item["save_id"].toString()));
+			auto* timeline = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+			if (!timeline || seen.contains(timeline->id))
+				return MakeTextResult(QString("targets[%1]: timeline missing or duplicated.").arg(i), true);
+			seen.insert(timeline->id);
+			const QString name = item["new_name"].toString();
+			const bool differs = timeline->name.ToStr().QStr() != name;
+			targets.push_back({timeline, StringType(name), differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_name, false);
+			for (const Target& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history_save_var(ScopeAny(history.ToInt()), target.timeline->id,
+					target.timeline->name, target.name);
+				target.timeline->name = target.name;
+				tl_update_display_name(ScopeAny(target.timeline->id));
+			}
+			global::_app->project_changed = true;
+		}
+
+		QJsonArray results;
+		for (const Target& target : targets)
+			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
+				{"name", target.timeline->display_name.ToStr().QStr()}, {"new_name", target.name.QStr()},
+				{"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolSetTimelineParent(const QJsonObject& args)
@@ -4805,9 +4875,7 @@ namespace CppProject
 				!job["error"].isString() || entry.attempts < 0 ||
 				!QueueManifestNumber(job["frames"], entry.frames) || !QueueManifestNumber(job["total"], entry.total) ||
 				!entry.total || entry.total > 100000 || entry.frames > entry.total ||
-				!job["retained_temporary_paths"].isArray() || retained.size() > 64 ||
-				(!restored.isEmpty() && (restored[0].projectPath != entry.projectPath ||
-					restored[0].projectDigest != entry.projectDigest)))
+				!job["retained_temporary_paths"].isArray() || retained.size() > 64)
 			{
 				block("invalid render queue job; original manifest retained");
 				return;
@@ -4852,7 +4920,7 @@ namespace CppProject
 		renderQueue = std::move(restored);
 		renderQueueNextId = next;
 		if (!renderQueue.isEmpty())
-			renderQueuePauseReason = "restored queue; reopen the saved project and resume explicitly";
+			renderQueuePauseReason = "restored queue; open the next saved project and resume explicitly";
 		if (interrupted)
 			PersistRenderQueue();
 	}
@@ -4905,12 +4973,17 @@ namespace CppProject
 	{
 		QJsonArray jobs;
 		bool pending = false;
+		QString nextProject;
 		for (const RenderQueueEntry& entry : renderQueue)
 		{
 			const char* state = "pending";
 			switch (entry.phase)
 			{
-				case RenderQueueEntry::Phase::Pending: pending = true; break;
+				case RenderQueueEntry::Phase::Pending:
+					if (!pending)
+						nextProject = entry.projectPath;
+					pending = true;
+					break;
 				case RenderQueueEntry::Phase::Running: state = "running"; break;
 				case RenderQueueEntry::Phase::Succeeded: state = "succeeded"; break;
 				case RenderQueueEntry::Phase::Failed: state = "failed"; break;
@@ -4939,8 +5012,11 @@ namespace CppProject
 		const char* state = renderQueueRunning ? "running" : renderQueueActive >= 0 ? "pausing" :
 			pending ? "paused" : renderQueue.isEmpty() ? "idle" : "finished";
 		QJsonObject result{{"state", state}, {"session_only", false}, {"jobs", jobs},
+			{"editor_idle", RenderQueueEditorIdle() && !lastExport.Active()},
 			{"persistent", !renderQueuePersistenceBlocked}, {"manifest_path", renderQueueManifestPath},
-			{"retry_mode", "restart_job"}};
+			{"retry_mode", "restart_job"}, {"project_switch_mode", "manual"}};
+		if (pending)
+			result["next_project_path"] = nextProject;
 		if (!renderQueuePersistenceError.isEmpty())
 			result["persistence_error"] = renderQueuePersistenceError;
 		if (renderQueueActive >= 0)
@@ -4967,14 +5043,10 @@ namespace CppProject
 			return MakeTextResult("The render queue accepts at most 64 jobs per session. Clear finished jobs first.", true);
 		QSet<QString> outputs;
 		for (const RenderQueueEntry& entry : renderQueue)
-		{
-			if (entry.projectPath != projectPath || entry.projectDigest != projectDigest)
-				return MakeTextResult("This queue belongs to another saved project version. Clear it before adding jobs.", true);
 			outputs.insert(RenderQueuePathKey(entry.outputPath));
-		}
 		QVector<RenderQueueEntry> accepted;
 		const QSet<QString> allowed{"output_path", "camera_save_id", "width", "height", "fps", "bitrate",
-			"renderer", "start_frame", "end_frame", "include_audio", "watermark"};
+			"renderer", "start_frame", "end_frame", "include_audio", "watermark", "project_path"};
 		for (const QJsonValue& value : entries)
 		{
 			if (!value.isObject())
@@ -4983,6 +5055,10 @@ namespace CppProject
 			for (auto it = input.constBegin(); it != input.constEnd(); ++it)
 				if (!allowed.contains(it.key()))
 					return MakeTextResult("Unknown render queue job property: " + it.key(), true);
+			if (input.contains("project_path") &&
+				(!input["project_path"].isString() ||
+				RenderQueuePathKey(QFileInfo(input["project_path"].toString()).canonicalFilePath()) != RenderQueuePathKey(projectPath)))
+				return MakeTextResult("Open the requested saved project before adding its render jobs.", true);
 			RenderQueueEntry entry;
 			entry.projectPath = projectPath;
 			entry.projectDigest = projectDigest;
@@ -5242,7 +5318,7 @@ namespace CppProject
 		if (!RenderQueueProjectSnapshot(path, digest) || path != entry.projectPath || digest != entry.projectDigest)
 		{
 			renderQueueRunning = false;
-			renderQueuePauseReason = "saved project changed or is not active";
+			renderQueuePauseReason = "saved project changed or is not active; open " + entry.projectPath + " and resume";
 			return;
 		}
 		auto fail = [&](const QString& error)
@@ -5336,7 +5412,7 @@ namespace CppProject
 		dialog->setWindowModality(Qt::NonModal);
 		dialog->resize(820, 520);
 		auto* layout = new QVBoxLayout(dialog);
-		auto* description = new QLabel("Saved queue for the current project. Closing this window does not stop rendering. After restart, reopen the saved project and resume explicitly. Retry starts the job again.", dialog);
+		auto* description = new QLabel("Saved queue for multiple projects. Add jobs from the active saved project. Open each next project and resume explicitly. Closing this window does not stop rendering. Retry starts the job again.", dialog);
 		description->setWordWrap(true);
 		layout->addWidget(description);
 		auto* form = new QFormLayout;
@@ -5405,9 +5481,9 @@ namespace CppProject
 		auto* add = new QPushButton("Add job", dialog);
 		add->setObjectName("queueAdd");
 		layout->addWidget(add);
-		auto* table = new QTableWidget(0, 6, dialog);
+		auto* table = new QTableWidget(0, 7, dialog);
 		table->setObjectName("queueJobs");
-		table->setHorizontalHeaderLabels({"Job", "Camera", "Output", "State", "Progress", "Attempts / error"});
+		table->setHorizontalHeaderLabels({"Job", "Camera", "Output", "State", "Progress", "Attempts / error", "Project"});
 		table->setSelectionBehavior(QAbstractItemView::SelectRows);
 		table->setSelectionMode(QAbstractItemView::SingleSelection);
 		table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -5465,6 +5541,7 @@ namespace CppProject
 					cameras->setCurrentIndex(selectedIndex);
 			}
 			const QJsonObject current = RenderQueueStatus();
+			const QString activeProject = global::_app ? QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() : QString();
 			const QString state = current["state"].toString();
 			const QJsonArray jobs = current["jobs"].toArray();
 			const QString selected = selectedId();
@@ -5478,7 +5555,8 @@ namespace CppProject
 				const QString id = job["job_id"].toString();
 				const QString phase = job["state"].toString();
 				const QString camera = job["camera_save_id"].toString();
-				const int cameraIndex = cameras->findData(camera);
+				const QString project = job["project_path"].toString();
+				const int cameraIndex = RenderQueuePathKey(project) == RenderQueuePathKey(activeProject) ? cameras->findData(camera) : -1;
 				pending |= phase == "pending";
 				QString detail = QString::number(job["attempts"].toInt());
 				if (job.contains("error"))
@@ -5489,7 +5567,7 @@ namespace CppProject
 					detail += " [" + path.toString() + "]";
 				const QStringList values{id, cameraIndex < 0 ? camera : cameras->itemText(cameraIndex),
 					job["output_path"].toString(), phase,
-					QString("%1 / %2").arg(job["frames_done"].toVariant().toLongLong()).arg(job["total_frames"].toVariant().toLongLong()), detail};
+					QString("%1 / %2").arg(job["frames_done"].toVariant().toLongLong()).arg(job["total_frames"].toVariant().toLongLong()), detail, project};
 				for (int col = 0; col < values.size(); ++col)
 				{
 					auto* item = table->item(row, col);

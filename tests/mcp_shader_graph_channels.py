@@ -208,7 +208,21 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     assert call("get_shader_graph",save_id=shape)==g5
     assert {mode:render(camera,mode) for mode in modes}==gradient_images
     duplicate=call("duplicate_timeline",save_id=shape)["save_id"]
-    assert call("get_shader_graph",save_id=duplicate)==g5
-    call("set_shader_graph",save_id=duplicate,graph=None)
+    assert duplicate!=shape
+    expected_duplicate=dict(g5,save_id=duplicate)
+    observed_duplicate=call("get_shader_graph",save_id=duplicate)
+    assert observed_duplicate==expected_duplicate, {
+        key: {"expected":expected_duplicate.get(key),"observed":observed_duplicate.get(key)}
+        for key in expected_duplicate.keys() | observed_duplicate.keys()
+        if expected_duplicate.get(key)!=observed_duplicate.get(key)
+    }
+    cleared=call("set_shader_graph",save_id=duplicate,graph=None)
+    assert cleared["save_id"]==duplicate and cleared["graph"] is None and cleared["status"]=="empty"
+    assert call("get_shader_graph",save_id=shape)==g5
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=duplicate)==expected_duplicate
+    assert call("get_shader_graph",save_id=shape)==g5
+    call("history_action",action="redo")
+    assert call("get_shader_graph",save_id=duplicate)==cleared
     assert call("get_shader_graph",save_id=shape)==g5
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")

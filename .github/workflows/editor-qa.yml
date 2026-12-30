@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/material_graph_ui.cpp'
       - 'tests/mcp_shader_graph_channels.py'
 
 permissions:

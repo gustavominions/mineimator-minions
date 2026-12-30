@@ -3,6 +3,11 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QKeyEvent>
+#include <QTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -443,13 +448,61 @@ namespace CppProject
 				QPointer<QFileDialog> picker = dialog->findChild<QFileDialog*>("shaderGraphFileDialog");
 				check(picker && picker->isVisible(), "graph file dialog did not open");
 				const QFileInfo file(path);
+				auto waitFor = [&](auto predicate) {
+					QElapsedTimer timer;
+					timer.start();
+					while (!predicate() && timer.elapsed() < 5000)
+					{
+						QEventLoop events;
+						QTimer::singleShot(10, &events, &QEventLoop::quit);
+						events.exec();
+					}
+					return predicate();
+				};
 				picker->setDirectory(file.absolutePath());
-				picker->selectFile(file.fileName());
-				qApp->processEvents();
-				check(QMetaObject::invokeMethod(picker.data(), "accept", Qt::DirectConnection), "graph file dialog accept unavailable");
-				qApp->processEvents();
+				QPointer<QLineEdit> edit = picker->findChild<QLineEdit*>("fileNameEdit");
+				QPointer<QDialogButtonBox> buttons = picker->findChild<QDialogButtonBox*>("buttonBox");
+				check(edit && buttons, "native graph chooser filename or button box missing");
+				QPointer<QPushButton> accept = buttons->button(picker->acceptMode() == QFileDialog::AcceptSave ?
+					QDialogButtonBox::Save : QDialogButtonBox::Open);
+				check(accept && waitFor([&] { return picker && edit && accept && edit->isVisible() && accept->isVisible() &&
+					QFileInfo(picker->directory().absolutePath()).canonicalFilePath() == QFileInfo(file.absolutePath()).canonicalFilePath(); }),
+					QString("graph chooser did not enter requested directory: %1").arg(path));
+				edit->setFocus();
+				edit->selectAll();
+				for (const QChar ch : file.fileName())
+				{
+					const int key = ch.toUpper().unicode();
+					QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(ch));
+					QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(ch));
+					qApp->sendEvent(edit.data(), &press);
+					qApp->sendEvent(edit.data(), &release);
+				}
+				const bool ready = waitFor([&] {
+					if (!picker || !accept || !accept->isEnabled())
+						return false;
+					const QStringList selected = picker->selectedFiles();
+					return selected.size() == 1 && QFileInfo(selected.front()).fileName() == file.fileName() &&
+						QFileInfo(selected.front()).absoluteDir().canonicalPath() == file.absoluteDir().canonicalPath();
+				});
+				check(picker && ready, QString("graph chooser selection not ready (%1): requested='%2' edit='%3' selected='%4' enabled=%5 directory='%6'")
+					.arg(control, path, edit ? edit->text() : QString("closed"), picker ? picker->selectedFiles().join("|") : QString("closed"))
+					.arg(accept && accept->isEnabled()).arg(picker ? picker->directory().absolutePath() : QString("closed")));
+				std::fprintf(stderr, "shader file chooser %s selected='%s' enabled=%d\n",
+					control, qPrintable(picker->selectedFiles().front()), int(accept->isEnabled()));
+				std::fflush(stderr);
+				auto accepted = std::make_shared<bool>(false);
+				QObject::connect(picker.data(), &QFileDialog::accepted, dialog.data(), [accepted] { *accepted = true; });
+				const QPoint point = accept->rect().center();
+				QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), QPointF(accept->mapTo(picker.data(), point)),
+					QPointF(accept->mapToGlobal(point)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+				QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), QPointF(accept->mapTo(picker, point)),
+					QPointF(accept->mapToGlobal(point)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+				qApp->sendEvent(accept.data(), &press);
+				if (accept) qApp->sendEvent(accept.data(), &release);
+				check(waitFor([&] { return *accepted && (!picker || !picker->isVisible()); }),
+					QString("graph file chooser did not emit accepted (%1): %2").arg(control, status->text()));
 				QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-				check(!picker || !picker->isVisible(), "graph file dialog did not accept the selected file");
 			};
 			const auto committed = timeline->materialGraph->serialized;
 			const RealType reuseHistory = global::_app->history_amount;

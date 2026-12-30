@@ -1621,6 +1621,8 @@ namespace CppProject
 			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
 			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
 			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
+			p["contrast"] = MakeProp("number", "Creative project contrast factor from 0 to 4; one is neutral");
+			p["contrast_pivot"] = MakeProp("number", "Display-referred contrast center from 0 to 1; default 0.5");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -4249,6 +4251,8 @@ namespace CppProject
 		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
 		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
 		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
+		out["contrast"] = global::_app->project_grade_contrast;
+		out["contrast_pivot"] = global::_app->project_grade_pivot;
 		return MakeJsonResult(out);
 	}
 
@@ -4269,6 +4273,8 @@ namespace CppProject
 		IntType liftColor = app->project_grade_lift_color;
 		IntType gammaColor = app->project_grade_gamma_color;
 		IntType gainColor = app->project_grade_gain_color;
+		double contrast = app->project_grade_contrast;
+		double contrastPivot = app->project_grade_pivot;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4332,6 +4338,17 @@ namespace CppProject
 				else
 					gainColor = color;
 			}
+			else if (it.key() == "contrast" || it.key() == "contrast_pivot")
+			{
+				const double value = it.value().toDouble();
+				const double maximum = it.key() == "contrast" ? 4.0 : 1.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0.0 || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "contrast")
+					contrast = value;
+				else
+					contrastPivot = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4346,8 +4363,10 @@ namespace CppProject
 		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
 		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
 		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		const bool changeContrast = contrast != app->project_grade_contrast;
+		const bool changeContrastPivot = contrastPivot != app->project_grade_pivot;
 		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
-			changeLiftColor || changeGammaColor || changeGainColor)
+			changeLiftColor || changeGammaColor || changeGainColor || changeContrast || changeContrastPivot)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4370,6 +4389,10 @@ namespace CppProject
 				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
 			if (changeGainColor)
 				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
+			if (changeContrast)
+				action_project_grade_contrast(ScopeAny(app->id), RealType(contrast), IntType(0));
+			if (changeContrastPivot)
+				action_project_grade_pivot(ScopeAny(app->id), RealType(contrastPivot), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}

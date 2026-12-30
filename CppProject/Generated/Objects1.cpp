@@ -779,6 +779,8 @@ namespace CppProject
 		DefineObjectMember(ID_app, M_project_grade_lift_color, project_grade_lift_color, INTEGER_t);
 		DefineObjectMember(ID_app, M_project_grade_gamma_color, project_grade_gamma_color, INTEGER_t);
 		DefineObjectMember(ID_app, M_project_grade_gain_color, project_grade_gain_color, INTEGER_t);
+		DefineObjectMember(ID_app, M_project_grade_contrast, project_grade_contrast, REAL_t);
+		DefineObjectMember(ID_app, M_project_grade_pivot, project_grade_pivot, REAL_t);
 		DefineObjectMember(ID_app, M_project_render_godray_step, project_render_godray_step, VARIANT_t);
 		DefineObjectMember(ID_app, M_project_render_texture_filtering, project_render_texture_filtering, VARIANT_t);
 		DefineObjectMember(ID_app, M_project_render_transparent_block_texture_filtering, project_render_transparent_block_texture_filtering, VARIANT_t);

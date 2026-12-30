@@ -1,5 +1,6 @@
 #include "World/World.hpp"
 #include "Animation/ChannelCurves.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
@@ -1845,6 +1846,134 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeLayerDuplicateLimit(ScopeAny appScope)
+	{
+		auto check = [&](int layerCount, int limit) {
+			project_reset(appScope);
+			QTemporaryDir directory;
+			if (!directory.isValid())
+				throw QString("native layer duplicate fixture directory failed");
+			const QString file = directory.filePath("layer-limit.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_name = StringType("layer-limit");
+			global::_app->project_file = StringType(file);
+			const auto before = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			if (!bench)
+				throw QString("native layer duplicate fixture bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(appScope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			obj_timeline* cube = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+				{
+					auto* candidate = ObjTypeOpt(obj_timeline, id);
+					if (candidate && candidate->type == e_tl_type_CUBE)
+						cube = candidate;
+				}
+			if (!cube)
+				throw QString("native layer duplicate fixture cube missing");
+			const IntType folder = new_tl(e_tl_type_FOLDER);
+			tl_set_parent(ScopeAny(cube->id), folder);
+			const LayerPose pose{0, 0, 0, 0, 0, 0, 1, 1, 1};
+			const auto clip = std::make_shared<const AnimationClip>(AnimationClip{
+				global::_app->project_tempo.ToReal(), {{0, pose}, {10, pose}}});
+			AnimationClipCatalog catalog;
+			catalog.insert("limit-clip", {"limit", clip});
+			global::_app->animation_clip_catalog = std::make_shared<const AnimationClipCatalog>(catalog);
+			StoredAnimationTrack track;
+			for (int i = 0; i < layerCount; ++i)
+			{
+				StoredAnimationLayer layer;
+				layer.id = QString("layer-%1").arg(i);
+				layer.clipId = "limit-clip";
+				layer.sample.clip = clip;
+				track.append(layer);
+			}
+			SetAnimationTrack(cube, std::make_shared<const StoredAnimationTrack>(track));
+			tl_update_list(appScope);
+			tl_update_matrix(appScope);
+			auto roots = [&]() {
+				QVector<IntType> result;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (const auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_FOLDER &&
+						tl->parent == global::_app->id)
+						result.append(id);
+				return result;
+			};
+			auto select = [&](const QVector<IntType>& ids) {
+				tl_deselect_all();
+				for (IntType id : ids)
+					tl_select(ScopeAny(id));
+				app_update_tl_edit(appScope);
+				global::list_item_value = null_;
+			};
+			for (int count = 1; count < limit; count *= 2)
+			{
+				const auto ids = roots();
+				if (ids.size() != count)
+					throw QString("native layer duplicate fixture initial root count failed");
+				select(ids);
+				action_tl_duplicate(appScope);
+				AnimationLayerDocument document;
+				if (!CollectAnimationLayerDocument(document) || document.tracks.size() != count * 2)
+					throw QString("native layer duplicate fixture allowed doubling failed");
+			}
+			if (!project_save(appScope) || global::_app->project_changed)
+				throw QString("native layer duplicate fixture boundary save failed");
+			AnimationLayerDocument disk;
+			if (!LoadAnimationLayerDocument(file, disk) || disk.tracks.size() != limit)
+				throw QString("native layer duplicate fixture saved boundary validation failed");
+			QFile saved(file);
+			if (!saved.open(QIODevice::ReadOnly))
+				throw QString("native layer duplicate fixture boundary read failed");
+			const QByteArray bytes = saved.readAll();
+			saved.close();
+			const RealType history = global::_app->history_amount;
+			const auto ids = roots();
+			select({ids.first()});
+			std::fprintf(stderr, "native layered subtree duplicate boundary %d tracks %d layers saved and validated\n", limit, limit * layerCount);
+			std::fflush(stderr);
+			action_tl_duplicate(appScope);
+			AnimationLayerDocument current;
+			if (roots().size() == limit + 1 && !CollectAnimationLayerDocument(current) && !project_save(appScope))
+			{
+				if (!saved.open(QIODevice::ReadOnly) || saved.readAll() != bytes)
+					throw QString("native layer duplicate fixture invalid save damaged original bytes");
+				saved.close();
+				std::fprintf(stderr, "native layered subtree duplicate exceeded %s save limit exactly\n", layerCount == 1 ? "track" : "layer");
+				std::fflush(stderr);
+				project_reset(appScope);
+				return false;
+			}
+			if (roots().size() != limit || !CollectAnimationLayerDocument(current) ||
+				current.tracks.size() != limit || global::_app->history_amount != history ||
+				global::_app->project_changed || !ObjTypeOpt(obj_timeline, ids.first())->selected)
+				throw QString("native layer duplicate fixture rejection changed valid project");
+			if (!saved.open(QIODevice::ReadOnly) || saved.readAll() != bytes)
+				throw QString("native layer duplicate fixture rejection changed file");
+			saved.close();
+			if (!project_load(appScope, StringType(file), true) || !CollectAnimationLayerDocument(current) ||
+				current.tracks.size() != limit)
+				throw QString("native layer duplicate fixture boundary reopen failed");
+			project_reset(appScope);
+			return true;
+		};
+		const bool tracks = check(1, 256);
+		const bool layers = check(16, 64);
+		if (!tracks && !layers)
+			throw QString("native layered subtree duplication exceeded both project save limits");
+		if (!tracks || !layers)
+			throw QString("native layered subtree duplication exceeded one project save limit");
+		std::fprintf(stderr, "native layered subtree duplication preserves project at track and layer capacity with exact saved reopen\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1902,6 +2031,8 @@ namespace CppProject
 			CheckNativeSubtreeVisibilityLock(scope);
 			project_reset(scope);
 			CheckNativePlanarMirrorHistory(scope);
+			project_reset(scope);
+			CheckNativeLayerDuplicateLimit(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

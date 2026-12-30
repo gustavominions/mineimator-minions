@@ -757,7 +757,7 @@ namespace CppProject
 		resdif = res_eval(resdif);
 		render_apply_res(resdif);
 		VarType colorres = (idVar(resdif, type) == e_res_type_PACK ? VarType(resdif) : VarType(global::mc_res));
-		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(colorres, block_colors_fast)) : ArrType(idArr(colorres, block_colors)));
+		render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(colorres, block_colors_fast) : idArr(colorres, block_colors)));
 		BoolType hasmat, hasnorm;
 		hasmat = false;
 		hasnorm = false;

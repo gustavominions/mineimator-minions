@@ -149,7 +149,7 @@ namespace CppProject
 			render_set_uniform_color(e_uniform_REPLACE_COLOR, c_black, IntType(1));
 		world_raycast_set_tl(noone);
 		submit_batch();
-		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(global::mc_res, block_colors_fast)) : ArrType(idArr(global::mc_res, block_colors)));
+		render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(global::mc_res, block_colors_fast) : idArr(global::mc_res, block_colors)));
 		if (global::render_fast_pass)
 		{
 			RealType result = render_world_sky_clouds_fast(self);

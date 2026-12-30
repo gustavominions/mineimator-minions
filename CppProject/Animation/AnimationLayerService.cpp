@@ -1,4 +1,5 @@
 #include "AnimationLayerService.hpp"
+#include "AnimationClipFile.hpp"
 #include "AnimationLayerRuntime.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Mcp/KeyframeBatch.hpp"
@@ -75,6 +76,41 @@ namespace CppProject
 			return document.clips.isEmpty() ? nullptr :
 				std::make_shared<const AnimationClipCatalog>(document.clips);
 		};
+
+		if (name == "export_animation_layer_clip")
+		{
+			if (args.size() != 2 || !args["clip_id"].isString() || !args["path"].isString())
+				return LayerError("Expected clip_id and path.");
+			const QString id = args["clip_id"].toString();
+			const auto clip = document.clips.constFind(id);
+			if (clip == document.clips.constEnd())
+				return LayerError("Animation clip not found.");
+			QString written, error;
+			if (!AnimationClipFile::Write(args["path"].toString(), clip.value(), written, error))
+				return LayerError(error);
+			return LayerSuccess(QJsonObject{{"saved", true}, {"path", written}, {"clip_id", id}, {"name", clip.value().name}});
+		}
+		if (name == "import_animation_layer_clip")
+		{
+			if (!args["path"].isString() || args.size() != (args.contains("name") ? 2 : 1) ||
+				(args.contains("name") && !args["name"].isString()))
+				return LayerError("Expected path and optional name.");
+			NamedAnimationClip clip;
+			QString error;
+			if (!AnimationClipFile::Read(args["path"].toString(), clip, error))
+				return LayerError(error);
+			if (args.contains("name"))
+				clip.name = args["name"].toString().trimmed();
+			if (clip.name.isEmpty() || clip.name.size() > 256)
+				return LayerError("Clip name must contain 1 to 256 characters.");
+			const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			document.clips.insert(id, clip);
+			if (!validate())
+				return LayerError("Animation clip library limit reached.");
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return LayerSuccess(QJsonObject{{"clip_id", id}, {"name", clip.name},
+				{"tempo", clip.clip->tempo}, {"keyframes", int(clip.clip->keys.size())}, {"length", clip.clip->keys.back().frame}});
+		}
 
 		if (name == "create_animation_layer_clip")
 		{
@@ -170,6 +206,45 @@ namespace CppProject
 		const QString target = tl->save_id.ToStr().QStr();
 		const auto previous = document.tracks.value(target);
 		StoredAnimationTrack track = previous ? *previous : StoredAnimationTrack();
+		if (name == "set_animation_layer_active_set")
+		{
+			if (args.size() != 2 || !args["layer_ids"].isArray() || track.isEmpty() ||
+				args["layer_ids"].toArray().size() > track.size())
+				return LayerError("Specify the complete enabled layer id set for an existing track.");
+			if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets(tl->id).contains(tl->id))
+				return LayerError("Live layers require an unconstrained cube within a cube/folder hierarchy.");
+			QSet<QString> active;
+			for (const auto& value : args["layer_ids"].toArray())
+			{
+				if (!value.isString() || active.contains(value.toString()))
+					return LayerError("Expected distinct existing layer ids.");
+				active.insert(value.toString());
+			}
+			int changed = 0;
+			QJsonArray ordered;
+			for (auto& layer : track)
+			{
+				const bool enabled = active.remove(layer.id);
+				if (enabled)
+					ordered.append(layer.id);
+				if (layer.sample.enabled != enabled)
+				{
+					layer.sample.enabled = enabled;
+					++changed;
+				}
+			}
+			if (!active.isEmpty())
+				return LayerError("Layer id is not in this track.");
+			if (changed)
+			{
+				const auto next = std::make_shared<const StoredAnimationTrack>(std::move(track));
+				document.tracks.insert(target, next);
+				if (!validate())
+					return LayerError("Invalid animation layer state.");
+				CommitAnimationLayerHistory(target, catalog(), next);
+			}
+			return LayerSuccess(QJsonObject{{"target", target}, {"layer_ids", ordered}, {"changed", changed}});
+		}
 		const QString suppliedId = args["layer_id"].toString();
 		int index = -1;
 		for (int i = 0; i < track.size(); ++i)

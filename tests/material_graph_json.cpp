@@ -242,4 +242,26 @@ int main()
 	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":65,"inputs":[1,1]}],"outputs":{"tint":2}})");
 	badStripe(R"({"version":8,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_stripes","axis":"u","cells":1,"inputs":[1,1]},
 		{"id":3,"op":"red","inputs":[2]}],"outputs":{"roughness":3,"tint":2}})");
+	assert(ReadGraph(Parse(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":6500},
+		{"id":2,"op":"color_temperature","inputs":[1]}],"outputs":{"tint":2}})"),compiled,error));
+	assert(GraphJson(compiled)["version"].toInt()==9 && OutputJson(compiled)["tint"].toArray()==QJsonArray({1.0,1.0,1.0}));
+	const auto temperatureJson=Canonical(compiled);
+	assert(ReadGraph(Parse(temperatureJson),roundtrip,error) && Canonical(roundtrip)==temperatureJson);
+	auto badTemperature=[&](const char* source) {
+		assert(!ReadGraph(Parse(source),roundtrip,error));
+		assert(!error.isEmpty() && Canonical(roundtrip)==temperatureJson);
+	};
+	badTemperature(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":6500}],"outputs":{}})");
+	badTemperature(R"({"version":8,"nodes":[{"id":1,"op":"scalar","value":6500},{"id":2,"op":"color_temperature","inputs":[1]}],"outputs":{"tint":2}})");
+	badTemperature(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":999},{"id":2,"op":"color_temperature","inputs":[1]}],"outputs":{"tint":2}})");
+	badTemperature(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":20001},{"id":2,"op":"color_temperature","inputs":[1]}],"outputs":{"tint":2}})");
+	badTemperature(R"({"version":9,"nodes":[{"id":1,"op":"color","value":[1,1,1]},{"id":2,"op":"color_temperature","inputs":[1]}],"outputs":{"tint":2}})");
+	assert(ReadGraph(Parse(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":3200},{"id":2,"op":"color_temperature","inputs":[1]},
+		{"id":3,"op":"scalar","value":8000},{"id":4,"op":"color_temperature","inputs":[3]},
+		{"id":5,"op":"uv_stripes","axis":"u","cells":4,"inputs":[2,4]}],"outputs":{"tint":5}})"),compiled,error));
+	assert(compiled.gradient && GraphJson(compiled)["version"].toInt()==9 &&
+		(compiled.gradient->tint[0]==std::array<std::uint8_t,3>{255,141,50}) &&
+		(compiled.gradient->tint[1]==std::array<std::uint8_t,3>{194,215,255}));
+	const auto thermalStripe=Canonical(compiled);
+	assert(ReadGraph(Parse(thermalStripe),roundtrip,error) && Canonical(roundtrip)==thermalStripe);
 }

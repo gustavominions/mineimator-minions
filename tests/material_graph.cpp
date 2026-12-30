@@ -257,4 +257,26 @@ int main()
 	}
 	const auto tiny = AdjustHsv(Op::HueShift, {1,0,std::numeric_limits<double>::denorm_min()}, 0.5);
 	assert(std::all_of(tiny.begin(), tiny.end(), [](double x) { return x >= 0 && x <= 1; }));
+	const std::array<std::pair<double,std::array<int,3>>,10> temperatureSamples{{
+		{1000,{255,8,0}}, {2000,{255,72,2}}, {2700,{255,114,26}}, {3200,{255,141,50}},
+		{5600,{255,233,200}}, {6500,{255,255,255}}, {8000,{194,215,255}},
+		{10000,{155,186,255}}, {20000,{103,144,255}}, {4123.5,{255,183,105}}}};
+	Graph temperature;
+	temperature.nodes = {{1, Op::Scalar, {}, {6500,0,0}}, {2, Op::ColorTemperature, {1,0,0}, {}}};
+	temperature.outputs = {2,0,0,0};
+	for (const auto& sample : temperatureSamples)
+	{
+		std::array<int,3> native{};
+		assert(CppProject::ColorTemperature::Rgb(sample.first, native) && native == sample.second);
+		temperature.nodes[0].constant[0] = sample.first;
+		const auto compiled = Compile(temperature);
+		assert(compiled);
+		for (int k = 0; k < 3; ++k)
+			assert(compiled.outputs[0]->data[k] == double(sample.second[k])/255.0);
+	}
+	graph=temperature; graph.nodes[0].constant[0]=999; Reject(graph,Error::InvalidTemperature);
+	graph=temperature; graph.nodes[0].constant[0]=20001; Reject(graph,Error::InvalidTemperature);
+	graph=temperature; graph.nodes[0].op=Op::Color; Reject(graph,Error::TypeMismatch);
+	graph=temperature; graph.nodes[1].inputs[0]=2; Reject(graph,Error::Cycle);
+	graph=temperature; graph.outputs={0,2,0,0}; Reject(graph,Error::TypeMismatch);
 }

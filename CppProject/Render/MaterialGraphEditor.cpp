@@ -484,7 +484,7 @@ namespace CppProject::MaterialGraph
 					return {};
 				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op))
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op) || node->op == Op::ColorTemperature)
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -497,7 +497,7 @@ namespace CppProject::MaterialGraph
 					return {};
 				if (node->op == Op::Gradient || ChannelExtract(node->op))
 					return Type::Color;
-				if (node->op == Op::CombineRgb || RangeMath(node->op))
+				if (node->op == Op::CombineRgb || RangeMath(node->op) || node->op == Op::ColorTemperature)
 					return Type::Scalar;
 				if (node->op == Op::ScaleColor || HsvMath(node->op))
 					return index == 0 ? Type::Color : Type::Scalar;
@@ -639,6 +639,7 @@ namespace CppProject::MaterialGraph
 							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
 							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
 							HsvMath(node.op) ? (k == 0 ? "rgb" : node.op == Op::HueShift ? "turns" : "factor") :
+							node.op == Op::ColorTemperature ? "kelvin" :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";

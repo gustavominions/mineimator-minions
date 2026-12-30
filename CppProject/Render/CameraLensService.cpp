@@ -798,6 +798,18 @@ namespace CppProject::CameraLens
 		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_BLOOM, "bloom", fields, sizeof fields / sizeof fields[0]);
 	}
 
+	bool ConfigureGrade(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"contrast", e_value_CAM_FX_CONTRAST, 0, no_limit, false},
+			{"brightness", e_value_CAM_FX_BRIGHTNESS, -no_limit, no_limit, false},
+			{"saturation", e_value_CAM_FX_SATURATION, 0, no_limit, false},
+			{"vibrance", e_value_CAM_FX_VIBRANCE, 0, no_limit, false},
+			{"color_burn", e_value_CAM_FX_COLOR_BURN, 0, 0, false, true}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_COLOR_CORRECTION, "color-correction", fields, sizeof fields / sizeof fields[0]);
+	}
+
 	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error)
 	{
 		auto* effect = DirectCameraEffect(camera, e_cam_fx_LIGHT_MANAGEMENT);

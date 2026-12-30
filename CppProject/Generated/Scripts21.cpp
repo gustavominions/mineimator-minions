@@ -381,7 +381,12 @@ namespace CppProject
 				contexttl = save_id_find(idVar(sArr(history).Value(IntType(0)), tl_context_save_id));
 			}
 			else
+			{
 				contexttl = save_id_find(idVar(global::history_data, tl_context_save_id));
+				if (!inlineremove)
+					withOne (Object, global::history_data, self->id)
+						history_restore_tl_select(self);
+			}
 			
 			if (!inlineremove && (contexttl == null_ || idVar(contexttl, selected) > 0))
 			{

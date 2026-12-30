@@ -33,8 +33,6 @@ on:
         default: false
   push:
     paths:
-      - 'tests/mcp_shader_graph_gradient.py'
-      - 'tests/mcp_pose_library_panel.py'
       - '.github/workflows/editor-qa.yml'
 
 permissions:
@@ -530,7 +528,10 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
+            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
+            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -561,6 +562,7 @@ jobs:
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native V8 shader UV stripes pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V9 shader color temperature pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

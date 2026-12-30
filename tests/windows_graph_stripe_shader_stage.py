@@ -44,6 +44,7 @@ source_paths.extend(repo / path for path in (
     "CppProject/Generated/Scripts74.cpp", "CppProject/Generated/Scripts79.cpp",
     "CppProject/Generated/Scripts80.cpp", "CppProject/Generated/Scripts81.cpp",
     "CppProject/Generated/Scripts.hpp", "CppProject/CMakeLists.txt", "CppProject/Asset/index.qrc",
+    "CppProject/Render/ColorTemperature.hpp", "CppProject/Generated/Scripts16.cpp",
     "CppProject/Render/MaterialGraph.hpp", "CppProject/Render/MaterialGraphGradient.hpp",
     "CppProject/Render/MaterialGraphJson.hpp", "CppProject/Render/MaterialGraphEditor.cpp",
     "CppProject/Mcp/McpServer.cpp",

@@ -15,6 +15,7 @@ opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 legacy_manifest=[]
+legacy_recording=True
 
 
 def call(name, /, *, error=False, raw=False, **args):
@@ -112,7 +113,8 @@ def render(camera, mode):
         kwargs["samples"] = 2
     result = call("render_camera_frame", raw=True, **kwargs)
     pixels=decode_png(base64.b64decode(result["content"][1]["data"], validate=True))
-    legacy_manifest.append([mode,hashlib.sha256(bytes(x for pixel in pixels for x in pixel)).hexdigest()])
+    if legacy_recording:
+        legacy_manifest.append([mode,hashlib.sha256(bytes(x for pixel in pixels for x in pixel)).hexdigest()])
     return pixels
 
 
@@ -379,9 +381,69 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     call("history_action",action="undo")
     assert call("get_shader_graph",save_id=other)==other_graph
     assert call("get_shader_graph",save_id=shape)==g7
+    legacy_recording=False
+    light=call("create_object",type="point_light",name="kelvin swatch",values={"LIGHT_STRENGTH":0})["save_id"]
+    samples={1000:(255,8,0),2700:(255,114,26),3200:(255,141,50),4123.5:(255,183,105),
+             6500:(255,255,255),8000:(194,215,255),20000:(103,144,255)}
+    swatches={}
+    native_colors={}
+    def temperature(k):
+        return graph(9,[scalar(1,k),node(2,"color_temperature",[1])],{"tint":2})
+    for kelvin,expected in samples.items():
+        actual=call("set_light_temperature",save_id=light,kelvin=kelvin)["color"]
+        assert tuple(int(actual[i:i+2],16) for i in (1,3,5))==expected,(kelvin,actual,expected)
+        rgb=[v/255 for v in expected]
+        native_colors[kelvin]=rgb
+        call("select_timelines",save_ids=[other])
+        uniform9=temperature(kelvin)
+        u9=call("set_shader_graph",save_id=shape,graph=uniform9)
+        assert u9["graph"]==uniform9 and u9["outputs"]=={"tint":rgb}
+        swatches[kelvin]={mode:render(camera,mode) for mode in modes}
+        call("set_shader_graph",save_id=shape,graph=graph(1,[color(1,rgb)],{"tint":1}))
+        assert {mode:render(camera,mode) for mode in modes}==swatches[kelvin]
+    assert all(swatches[3200][mode]!=swatches[8000][mode] for mode in modes)
+    for spatial,version in (
+        ({"id":5,"op":"uv_gradient","axis":"v","steps":8,"inputs":[2,4]},4),
+        ({"id":5,"op":"uv_stripes","axis":"u","cells":4,"inputs":[2,4]},8),
+    ):
+        reference=graph(version,[color(2,native_colors[3200]),color(4,native_colors[8000]),spatial],{"tint":5})
+        previous=call("set_shader_graph",save_id=shape,graph=reference)
+        expected_images={mode:render(camera,mode) for mode in modes}
+        thermal=graph(9,[scalar(1,3200),node(2,"color_temperature",[1]),
+                         scalar(3,8000),node(4,"color_temperature",[3]),spatial],{"tint":5})
+        committed=call("set_shader_graph",save_id=shape,graph=thermal)
+        assert committed["graph"]==thermal and committed["outputs"]==previous["outputs"]
+        assert {mode:render(camera,mode) for mode in modes}==expected_images
+        assert all(expected_images[mode]!=swatches[3200][mode] and expected_images[mode]!=swatches[8000][mode] for mode in modes)
+        call("history_action",action="undo")
+        assert call("get_shader_graph",save_id=shape)==previous
+        assert {mode:render(camera,mode) for mode in modes}==expected_images
+        call("history_action",action="redo")
+        assert call("get_shader_graph",save_id=shape)==committed
+    saved=call("project_action",action="save")
+    clean=call("get_app_state")
+    for invalid in (temperature(999),temperature(20001),dict(temperature(6500),version=8),
+        graph(9,[scalar(1,1)],{}),graph(9,[color(1,[1,1,1]),node(2,"color_temperature",[1])],{"tint":2}),
+        graph(9,[scalar(1,6500),node(2,"color_temperature",[1])],{"roughness":2})):
+        call("set_shader_graph",save_id=shape,graph=invalid,error=True)
+        assert call("get_shader_graph",save_id=shape)==committed and call("get_app_state")==clean
+    assert call("set_shader_graph",save_id=shape,graph=thermal)==committed and call("get_app_state")==clean
+    call("project_action",action="open",path=saved["path"])
+    assert call("get_shader_graph",save_id=shape)==committed
+    assert {mode:render(camera,mode) for mode in modes}==expected_images
+    thermal_file=folder/"temperature.migraph"
+    assert call("export_shader_graph",save_id=shape,output_path=str(thermal_file))["version"]==9
+    assert json.loads(thermal_file.read_bytes())==thermal
+    old=call("get_shader_graph",save_id=other)
+    imported=call("import_shader_graph",save_id=other,path=str(thermal_file))
+    assert imported.pop("changed") and imported==dict(committed,save_id=other)
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=other)==old
+    print("V9 color temperature graph exact native Kelvin, uniform and spatial renders, history and reuse passed",flush=True)
 print("HSV material graph V7 exact uniform/checker/gradient native render parity, history, persistence and reuse passed")
 print("scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed")
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")
+assert len(legacy_manifest)==50
 legacy_out=os.environ.get("MINEIMATOR_GRAPH_LEGACY_OUT")
 legacy_reference=os.environ.get("MINEIMATOR_GRAPH_LEGACY_REFERENCE")
 if legacy_out:

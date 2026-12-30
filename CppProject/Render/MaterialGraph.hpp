@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/ColorTemperature.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,11 +21,11 @@ namespace CppProject::MaterialGraph
 
 	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
 		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient, Red, Green, Blue, CombineRgb, RgbLuma,
-		Remap01, Smoothstep, Step, HueShift, HsvSaturation };
+		Remap01, Smoothstep, Step, HueShift, HsvSaturation, ColorTemperature };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
-		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero, InvalidRange, InvalidHsv };
+		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero, InvalidRange, InvalidHsv, InvalidTemperature };
 
 	constexpr std::size_t SocketCount = static_cast<std::size_t>(Socket::Count);
 
@@ -172,7 +174,8 @@ namespace CppProject::MaterialGraph
 		case Op::Red:
 		case Op::Green:
 		case Op::Blue:
-		case Op::RgbLuma: return 1;
+		case Op::RgbLuma:
+		case Op::ColorTemperature: return 1;
 		case Op::Add:
 		case Op::Subtract:
 		case Op::Multiply:
@@ -283,6 +286,17 @@ namespace CppProject::MaterialGraph
 			{
 				out.type = node.op == Op::Scalar ? Type::Scalar : Type::Color;
 				out.data = node.constant;
+			}
+			else if (node.op == Op::ColorTemperature)
+			{
+				if (args[0].type != Type::Scalar)
+					return fail(Error::TypeMismatch, node.id);
+				std::array<int, 3> rgb{};
+				if (!ColorTemperature::Rgb(args[0].data[0], rgb))
+					return fail(Error::InvalidTemperature, node.id);
+				out.type = Type::Color;
+				for (int k = 0; k < 3; ++k)
+					out.data[k] = double(rgb[k]) / 255.0;
 			}
 			else if (HsvMath(node.op))
 			{

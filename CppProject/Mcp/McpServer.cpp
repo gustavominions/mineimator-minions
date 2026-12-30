@@ -1710,6 +1710,12 @@ namespace CppProject
 			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
 		}
 		{
+			QJsonObject ids = MakeProp("array", "Complete enabled layer id set; empty mutes all");
+			ids["items"] = QJsonObject{{"type", "string"}};
+			QJsonObject p{{"save_id", MakeProp("string", "Cube save_id")}, {"layer_ids", ids}};
+			tools.append(MakeToolDef("set_animation_layer_active_set", "Enable exactly the listed layers on one cube in one native undo action. Preserves order, clips, base keys and selection.", p, {"save_id", "layer_ids"}));
+		}
+		{
 			QJsonObject p;
 			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
 			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
@@ -1719,6 +1725,16 @@ namespace CppProject
 			p["clip_id"] = MakeProp("string", "Reusable clip id");
 			p["new_name"] = MakeProp("string", "New clip name (1 to 256 characters after trimming)");
 			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
+		}
+		{
+			QJsonObject p{{"clip_id", MakeProp("string", "Reusable live animation clip id")},
+				{"path", MakeProp("string", "Absolute path to a new .miclip file in an existing directory")}};
+			tools.append(MakeToolDef("export_animation_layer_clip", "Save a reusable linear TRS live-layer clip with original source tempo. Does not change project, layer instances or base keys.", p, {"clip_id", "path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .miclip file (up to 128 KiB)")},
+				{"name", MakeProp("string", "Optional new clip name")}};
+			tools.append(MakeToolDef("import_animation_layer_clip", "Validate and import a live-layer clip as one library undo action. Source tempo and keys are preserved. Does not attach a layer or change base keys.", p, {"path"}));
 		}
 		{
 			QJsonObject p;
@@ -1778,7 +1794,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, version 6 scalar range graph, version 7 HSV color graph, version 8 UV stripes graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 6 requires at least one of remap01 or smoothstep (scalar value, low, high), or step (scalar value, edge). remap01 clamps the normalized position from low to high, including reversed ranges; smoothstep applies t*t*(3-2*t). Equal bounds are rejected. step returns zero below edge and one otherwise. Version 7 requires at least one of hue_shift (RGB, scalar turns; negatives allowed, one is a full turn) or hsv_saturation (RGB, nonnegative scalar factor; saturation clamped to one, HSV value preserved). RGB inputs must be in [0,1]; no gamma conversion. Versions 5, 6 and 7 may include a single checker or gradient under the same spatial restrictions. Version 8 requires one uv_stripes node with axis u or v, 1-64 cells (each cell is one low/high pair) and two RGB inputs; it must be the sole spatial node and connect directly to tint. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, version 6 scalar range graph, version 7 HSV color graph, version 8 UV stripes graph, version 9 color temperature graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 6 requires at least one of remap01 or smoothstep (scalar value, low, high), or step (scalar value, edge). remap01 clamps the normalized position from low to high, including reversed ranges; smoothstep applies t*t*(3-2*t). Equal bounds are rejected. step returns zero below edge and one otherwise. Version 7 requires at least one of hue_shift (RGB, scalar turns; negatives allowed, one is a full turn) or hsv_saturation (RGB, nonnegative scalar factor; saturation clamped to one, HSV value preserved). RGB inputs must be in [0,1]; no gamma conversion. Versions 5, 6 and 7 may include a single checker or gradient under the same spatial restrictions. Version 8 requires one uv_stripes node with axis u or v, 1-64 cells (each cell is one low/high pair) and two RGB inputs; it must be the sole spatial node and connect directly to tint. Version 9 requires color_temperature, one scalar input from 1000 to 20000 kelvin, RGB output using native artistic light conversion (6500 exact white). May include one existing spatial node under the same restrictions. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
@@ -1886,6 +1902,7 @@ namespace CppProject
 			p["remove_background"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Render with transparent background alpha channel"}};
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Return preview stage wall times in milliseconds"}};
+			p["camera_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.125}, {"maximum", 1}, {"description", "Render at a fraction of the evaluated camera resolution at the requested frame. Cannot combine with width or height."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -1959,7 +1976,8 @@ namespace CppProject
 			p["target_save_ids"] = MakeArrayProp("string", "1 to 32 distinct spatial timeline pivots");
 			p["width"] = MakeProp("integer", "Optional export width, with height");
 			p["height"] = MakeProp("integer", "Optional export height, with width");
-			tools.append(MakeToolDef("get_camera_framing", "Project evaluated world pivots into the camera's unshaken perspective at the current paused marker. Returns top-left normalized coordinates, optical depth, clip/frame status and 90/80 percent safe areas. Optional export aspect; no render, occlusion or post-effect prediction.", p, {"camera_save_id", "target_save_ids"}));
+			p["fit_fraction"] = MakeProp("number", "Optional centered frame fraction 0.1 to 1 for a tight native lens recommendation (pivots only)");
+			tools.append(MakeToolDef("get_camera_framing", "Project evaluated world pivots into the camera's unshaken perspective at the current paused marker. Returns top-left normalized coordinates, optical depth, clip/frame status and 90/80 percent safe areas. Optional export aspect and read-only tightest lens fit within a centered fraction; no geometry bounds, render, occlusion or post-effect prediction.", p, {"camera_save_id", "target_save_ids"}));
 		}
 		{
 			tools.append(MakeToolDef("get_video_templates", "List native resolution templates shared by project and camera menus, with MCP export dimension support.", QJsonObject{}));
@@ -2006,6 +2024,17 @@ namespace CppProject
 			p["ratio"] = MakeProp("number", "Native bloom ratio 0 to 1");
 			p["tint"] = MakeProp("string", "Native RGB bloom blend color #RRGGBB");
 			tools.append(MakeToolDef("configure_camera_bloom", "Read or edit native highlight bloom radius, intensity, threshold, transition, ratio and tint on one direct camera bloom keyframe, as one undo action.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct color-correction effect keyframe");
+			p["contrast"] = MakeProp("number", "Native nonnegative contrast");
+			p["brightness"] = MakeProp("number", "Native signed brightness");
+			p["saturation"] = MakeProp("number", "Native saturation multiplier");
+			p["vibrance"] = MakeProp("number", "Native nonnegative vibrance");
+			p["color_burn"] = MakeProp("string", "Native RGB color burn #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_grade", "Read or edit one camera-local color-correction effect keyframe in one undo action. Other cameras, project grade, exposure and tone mapper remain unchanged.", p, {"camera_save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -2452,6 +2481,7 @@ namespace CppProject
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
 		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
+		if (name == "configure_camera_grade") return ToolConfigureCameraGrade(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -2472,8 +2502,9 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
-			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "remove_animation_layer" || name == "set_animation_layer_active_set" || name == "delete_animation_layer_clip" ||
+			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
+			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -4293,7 +4324,7 @@ namespace CppProject
 	{
 		for (auto it = args.begin(); it != args.end(); ++it)
 			if (it.key() != "camera_save_id" && it.key() != "target_save_ids" &&
-				it.key() != "width" && it.key() != "height")
+				it.key() != "width" && it.key() != "height" && it.key() != "fit_fraction")
 				return MakeTextResult("Unknown camera framing field.", true);
 		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
 			!args["target_save_ids"].isArray() || args["target_save_ids"].toArray().isEmpty() ||
@@ -4303,6 +4334,10 @@ namespace CppProject
 			global::_app->window_busy != "" || global::_app->timeline_playing)
 			return MakeTextResult("Pause playback and finish the active editor operation first.", true);
 
+		const bool fitting = args.contains("fit_fraction");
+		const double fraction = args["fit_fraction"].toDouble();
+		if (fitting && (!args["fit_fraction"].isDouble() || !std::isfinite(fraction) || fraction < 0.1 || fraction > 1))
+			return MakeTextResult("Fit fraction must be between 0.1 and 1.", true);
 		auto* camera = FindCameraByArg(args);
 		CameraLens::Reading lens;
 		QString error;
@@ -4356,7 +4391,8 @@ namespace CppProject
 			return MakeTextResult("Invalid camera projection or clip range.", true);
 
 		QSet<QString> seen;
-		QJsonArray targets;
+		QJsonArray targets, blockers;
+		double extent = 0;
 		for (const QJsonValue& entry : args["target_save_ids"].toArray())
 		{
 			const QString id = entry.toString();
@@ -4394,12 +4430,67 @@ namespace CppProject
 					safe80 = x >= 0.1 && x <= 0.9 && y >= 0.1 && y <= 0.9;
 				}
 			}
+			if (fitting)
+			{
+				if (depth < nearDepth || depth > farDepth)
+					blockers.append(id);
+				else
+				{
+					const auto coordinates = uv.toArray();
+					extent = std::max(extent, std::max(std::abs(coordinates[0].toDouble()-0.5),
+						std::abs(coordinates[1].toDouble()-0.5)));
+				}
+			}
 			targets.append(QJsonObject{{"save_id", id}, {"optical_depth", depth}, {"uv", uv},
 				{"status", status}, {"safe90", safe90}, {"safe80", safe80}});
 		}
-		return MakeJsonResult(QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()},
+		QJsonObject result{{"camera_save_id", camera->save_id.ToStr().QStr()},
 			{"frame", lens.frame}, {"width", lens.width}, {"height", lens.height}, {"vertical_fov", lens.verticalFov},
-			{"near_clip", nearDepth}, {"far_clip", farDepth}, {"projection", "unshaken_perspective"}, {"targets", targets}});
+			{"near_clip", nearDepth}, {"far_clip", farDepth}, {"projection", "unshaken_perspective"}, {"targets", targets}};
+		if (fitting)
+		{
+			QJsonObject fit{{"fraction", fraction}, {"current_fits", blockers.isEmpty() && extent <= fraction * 0.5},
+				{"blocking_save_ids", blockers}, {"recommended_vertical_fov", QJsonValue(QJsonValue::Null)},
+				{"focal_length_mm", QJsonValue(QJsonValue::Null)}, {"sensor_height_mm", CameraLens::DefaultSensorHeight}};
+			QString status;
+			if (!blockers.isEmpty())
+				status = "clip_blocked";
+			else if (extent == 0)
+				status = "centered";
+			else
+			{
+				const double required = 2 * std::atan2(extent * ty, fraction * 0.5) * 180 / CameraLens::Pi;
+				fit["required_vertical_fov"] = required;
+				const double recommended = std::max(1.0, std::ceil(required * 100000.0) / 100000.0);
+				if (recommended > 170)
+					status = "outside_native_fov";
+				else
+				{
+					status = "fit";
+					fit["recommended_vertical_fov"] = recommended;
+					const auto focal = CameraLens::EquivalentFocal(recommended, CameraLens::DefaultSensorHeight);
+					if (focal)
+					{
+						const auto roundtrip = CameraLens::VerticalFov(*focal, CameraLens::DefaultSensorHeight);
+						if (roundtrip && *roundtrip == recommended)
+							fit["focal_length_mm"] = *focal;
+					}
+					const double scale = ty / std::tan(recommended * CameraLens::Pi / 360.0);
+					QJsonArray predicted;
+					for (const auto& item : targets)
+					{
+						const auto row = item.toObject();
+						const auto uv = row["uv"].toArray();
+						predicted.append(QJsonObject{{"save_id", row["save_id"]},
+							{"uv", QJsonArray{0.5 + (uv[0].toDouble()-0.5) * scale, 0.5 + (uv[1].toDouble()-0.5) * scale}}});
+					}
+					fit["targets"] = predicted;
+				}
+			}
+			fit["status"] = status;
+			result["fit"] = fit;
+		}
+		return MakeJsonResult(result);
 	}
 
 	QJsonObject McpServer::ToolGetVideoTemplates(const QJsonObject& args)
@@ -4545,6 +4636,20 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraGrade(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing color-correction effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureGrade(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
@@ -10302,6 +10407,12 @@ namespace CppProject
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
 
+		const bool cameraScale = args.contains("camera_scale");
+		const double scale = args["camera_scale"].toDouble();
+		if (cameraScale && (!args["camera_scale"].isDouble() || !std::isfinite(scale) || scale < 0.125 || scale > 1 ||
+			args.contains("width") || args.contains("height")))
+			return MakeTextResult("camera_scale must be between 0.125 and 1, without explicit width or height.", true);
+		double sourceWidth = 0, sourceHeight = 0;
 		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : 960;
 		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : 540;
 		width = std::clamp<IntType>(width, RenderMinSide, RenderMaxWidth);
@@ -10449,6 +10560,18 @@ namespace CppProject
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
+		if (cameraScale)
+		{
+			const bool projectSize = cam->value.Value(e_value_CAM_SIZE_USE_PROJECT) > 0;
+			sourceWidth = projectSize ? app->project_video_width.ToReal() : cam->value.Value(e_value_CAM_WIDTH).ToReal();
+			sourceHeight = projectSize ? app->project_video_height.ToReal() : cam->value.Value(e_value_CAM_HEIGHT).ToReal();
+			const double w = std::round(sourceWidth * scale), h = std::round(sourceHeight * scale);
+			if (!std::isfinite(w) || !std::isfinite(h) || w < RenderMinSide || w > RenderMaxWidth ||
+				h < RenderMinSide || h > RenderMaxHeight)
+				return MakeTextResult("Scaled camera resolution is outside preview limits. Choose another camera_scale.", true);
+			width = IntType(w);
+			height = IntType(h);
+		}
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
@@ -10513,6 +10636,12 @@ namespace CppProject
 		meta["frame"] = frame;
 		meta["width"] = qint64(width);
 		meta["height"] = qint64(height);
+		if (cameraScale)
+		{
+			meta["camera_scale"] = scale;
+			meta["source_width"] = sourceWidth;
+			meta["source_height"] = sourceHeight;
+		}
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())

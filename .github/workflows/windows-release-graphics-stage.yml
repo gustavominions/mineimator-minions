@@ -22,6 +22,8 @@ on:
       - 'tests/native_editor_smoke.py'
       - 'tests/mcp_shader_graph_gradient.py'
       - 'tests/mcp_shader_graph_channels.py'
+      - 'CppProject/Render/ColorTemperature.hpp'
+      - 'CppProject/Generated/Scripts16.cpp'
       - 'tests/graph_legacy_d3d.json'
 
 permissions:
@@ -202,7 +204,8 @@ jobs:
             }
             if ($proc.ExitCode -ne 0) { throw "native shader graph UI failed" }
             $evidence = (Get-Content -Raw -LiteralPath $stdout) + (Get-Content -Raw -LiteralPath $stderr)
-            if ($evidence -notmatch 'native V8 shader UV stripes pins and graph checks passed' -or
+            if ($evidence -notmatch 'native V9 shader color temperature pins and graph checks passed' -or
+                $evidence -notmatch 'native V8 shader UV stripes pins and graph checks passed' -or
                 $evidence -notmatch 'native V5 shader channel pins and graph checks passed' -or
                 $evidence -notmatch 'native V6 shader range pins and graph checks passed' -or
                 $evidence -notmatch 'native shader graph snapshot file dialog and draft checks passed' -or

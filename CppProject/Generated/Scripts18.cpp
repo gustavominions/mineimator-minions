@@ -1039,6 +1039,20 @@ namespace CppProject
 			}
 			else
 			{
+				bool changed = false;
+				withAll (obj_keyframe, self->id)
+					if (self->selected > 0 && self->position != self->move_pos)
+					{
+						changed = true;
+						break;
+					}
+				if (!changed)
+				{
+					sVar(window_busy) = /*""*/ STR(0);
+					sBool(timeline_move_kf_stretch) = false;
+					tl_update_length();
+					return;
+				}
 				withOne (obj_history, history_set(self, ID_action_tl_keyframes_move_done), self->id)
 				{
 					self->kf_move_amount = IntType(0);

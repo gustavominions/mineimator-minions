@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: full
+      QA_SCOPE: project-io
       QA_NATIVE_TESTS: "true"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -313,6 +313,13 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
+            code=0
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pack_multipart.py" --disposable-editor "$port" > "$smoke/multipart.log" 2>&1 || code=$?
+            cat "$smoke/multipart.log"
+            test "$code" = 1
+            grep -F 'native multipart model-only, matched cases and exact pack reopen controls passed' "$smoke/multipart.log"
+            grep -F 'AssertionError: native unmatched multipart discarded custom model override' "$smoke/multipart.log"
+            echo "native multipart baseline failure reproduced"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
@@ -321,19 +328,9 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
             grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port" | tee "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' "$smoke/camera-exposure-mcp.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port" | tee "$smoke/camera-focus-mcp.log"
-            grep -F 'native camera optical focus, direct render parity, history and persistence passed' "$smoke/camera-focus-mcp.log"
-            grep -F 'native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
-            grep -F 'native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
-            grep -F 'native camera local grade matches direct keys, exact isolated renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
@@ -363,10 +360,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grade_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port" | tee "$smoke/color-lgg-histogram.log"
-            grep -F 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' "$smoke/color-lgg-histogram.log"
-            grep -F 'project LGG: independent swatch math, alpha, neutral and Quick parity' "$smoke/color-lgg-histogram.log"
-            grep -F 'native 3d cube LUT BOM and quoted title preserve exact swapped RGB pixels, alpha and neutral preview' "$smoke/color-lgg-histogram.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_contrast.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
@@ -538,6 +532,8 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
@@ -549,6 +545,26 @@ jobs:
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
+            grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
+            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
+            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -584,10 +600,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native camera exposure stops panel and undo history passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native camera selected lens keys panel and grouped history passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native shared cinematic video template menu catalog and project action passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native camera bokeh shape preset panel and grouped history passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

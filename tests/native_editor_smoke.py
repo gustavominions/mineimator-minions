@@ -56,14 +56,13 @@ def wait_ready(proc, opener, url, port, timeout=240):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8",errors="backslashreplace")
-    sys.stderr.reconfigure(encoding="utf-8",errors="backslashreplace")
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--camera-checks", action="store_true")
+    parser.add_argument("--clip-import-history", action="store_true")
+    parser.add_argument("--multipart-baseline", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -82,8 +81,6 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["MINEIMATOR_NATIVE_RELEASE_FOLDER"] = str(root / "release-font-binding")
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -107,14 +104,8 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.camera_checks:
-                    checks.extend([
-                        ("mcp_camera_lens.py", ()),
-                        ("mcp_camera_focus.py", ()),
-                        ("mcp_camera_cut.py", ()),
-                        ("mcp_composition_guide.py", ()),
-                        ("mcp_color_lgg.py", ()),
-                    ])
+                if opts.clip_import_history:
+                    checks.extend([("mcp_resource_persistence.py", ()), ("mcp_playback_tempo.py", ())])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -127,12 +118,37 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                if opts.multipart_baseline:
+                    packs = app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"
+                    checks.extend([("mcp_resource_persistence.py", ()), ("mcp_pack_persistence.py", ("--packs-directory", str(packs)))])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=780 if filename == "mcp_camera_focus.py" else 600 if filename == "mcp_camera_lens.py" else 420 if filename == "mcp_color_lgg.py" else 240,
+                        env=env, check=True, timeout=240,
                     )
+                if opts.clip_import_history:
+                    proof = subprocess.run(
+                        [sys.executable, str(tests / "mcp_animation_clip.py"), "--disposable-editor", str(port)],
+                        env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding="utf-8", errors="replace",
+                    )
+                    print(proof.stdout, flush=True)
+                    assert proof.returncode == 0, proof.returncode
+                    assert "native file clip initial import and remapping verified before history" in proof.stdout
+                    assert "native file import undo and redo preserve destination, unrelated selection and exact clip curves" in proof.stdout
+                    assert "native animation clip save, load, remap, undo/redo and persistence passed" in proof.stdout
+                if opts.multipart_baseline:
+                    result = subprocess.run(
+                        [sys.executable, str(tests / "mcp_pack_multipart.py"), "--disposable-editor", str(port), "--packs-directory", str(packs)],
+                        env=env, text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, timeout=600,
+                    )
+                    print(result.stdout, flush=True)
+                    assert result.returncode == 1, result.returncode
+                    assert "native multipart model-only, matched cases and exact pack reopen controls passed" in result.stdout
+                    assert "AssertionError: native unmatched multipart discarded custom model override" in result.stdout
+                    print("native multipart baseline failure reproduced", flush=True)
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

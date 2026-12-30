@@ -7,6 +7,20 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/RenderScopes.hpp"
+#include "Asset/Surface.hpp"
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QDialog>
+#include <QLabel>
+#include <QPainter>
+#include <QPixmap>
+#include <QPointer>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
 
 namespace CppProject
 {
@@ -620,6 +634,85 @@ namespace CppProject
 		sVar(settings_menu_w) = (switchwid + IntType(24));
 	}
 	
+	bool QueueViewportScopesSnapshot(IntType viewId)
+	{
+		auto* view = ObjTypeOpt(obj_view, viewId);
+		if (!App || !App->mainWindow || App->mainWindow->closing || !view || !GFX || !GFX->surface)
+			return false;
+		auto* surface = FindSurface(view->surface.ToInt());
+		if (!surface || !surface->frameBuffer || surface->frameBuffer->depthOnly || surface == GFX->surface || surface->size.isEmpty())
+			return false;
+		GFX->SubmitBatch();
+		const QImage image = surface->ToImage();
+		if (image.isNull() || image.format() != QImage::Format_RGBA8888)
+			return false;
+		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height());
+		const QSize size = image.size();
+		QTimer::singleShot(0, App->mainWindow, [scopes, size] {
+			if (!App || !App->mainWindow || App->mainWindow->closing)
+				return;
+			static QPointer<QDialog> active;
+			if (active)
+				active->close();
+			auto* dialog = new QDialog(App->mainWindow);
+			active = dialog;
+			dialog->setAttribute(Qt::WA_DeleteOnClose);
+			dialog->setObjectName("viewportScopesDialog");
+			dialog->setWindowTitle("Viewport scopes");
+			auto* layout = new QVBoxLayout(dialog);
+			layout->addWidget(new QLabel(QString("Snapshot %1 x %2 | %3 visible pixels | viewport, not final export")
+				.arg(size.width()).arg(size.height()).arg(qint64(scopes.vectorscope.visiblePixels)), dialog));
+			QImage chart(640, 220, QImage::Format_RGB32);
+			chart.fill(QColor(24, 24, 24));
+			{
+				QPainter painter(&chart);
+				painter.setPen(QColor(65, 65, 65));
+				for (int i = 0; i <= 4; ++i)
+					painter.drawLine(0, i * 54, 639, i * 54);
+				const int count = int(scopes.waveform.size());
+				for (int i = 0; i < count; ++i)
+				{
+					const auto& col = scopes.waveform[std::size_t(i)];
+					if (!col.visiblePixels)
+						continue;
+					const int x = (2 * i + 1) * chart.width() / (2 * count);
+					auto y = [](double v) { return int(std::round(216 * (1 - std::clamp(v, 0.0, 1.0)))); };
+					painter.setPen(QColor(135, 190, 210));
+					painter.drawLine(x, y(col.minLuma), x, y(col.maxLuma));
+					painter.setPen(QColor(245, 245, 245));
+					painter.drawLine(x - 3, y(col.meanLuma), x + 3, y(col.meanLuma));
+				}
+			}
+			auto* plot = new QLabel(dialog);
+			plot->setObjectName("viewportScopesWaveform");
+			plot->setPixmap(QPixmap::fromImage(chart));
+			layout->addWidget(plot);
+			auto* table = new QTableWidget(int(scopes.waveform.size()), 4, dialog);
+			table->setObjectName("viewportScopesValues");
+			table->setHorizontalHeaderLabels({"Visible", "Min luma", "Mean luma", "Max luma"});
+			table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+			for (int row = 0; row < int(scopes.waveform.size()); ++row)
+			{
+				const auto& column = scopes.waveform[std::size_t(row)];
+				table->setItem(row, 0, new QTableWidgetItem(QString::number(qint64(column.visiblePixels))));
+				const double values[]{column.minLuma, column.meanLuma, column.maxLuma};
+				for (int c = 0; c < 3; ++c)
+					table->setItem(row, c + 1, new QTableWidgetItem(QString::number(values[c], 'f', 8)));
+			}
+			layout->addWidget(table);
+			layout->addWidget(new QLabel(QString("Vectorscope mean Cb %1 | Cr %2 | chroma %3 | max %4")
+				.arg(scopes.vectorscope.meanCb, 0, 'f', 4).arg(scopes.vectorscope.meanCr, 0, 'f', 4)
+				.arg(scopes.vectorscope.meanChroma, 0, 'f', 4).arg(scopes.vectorscope.maxChroma, 0, 'f', 4), dialog));
+			auto* close = new QPushButton("Close", dialog);
+			close->setObjectName("viewportScopesClose");
+			QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+			layout->addWidget(close);
+			dialog->resize(680, 530);
+			dialog->show();
+		});
+		return true;
+	}
+
 	void menu_quality_settings(ScopeAny self)
 	{
 		draw_set_font(sInt(font_label));
@@ -627,6 +720,13 @@ namespace CppProject
 		sVar(content_text) = text_get({ /*"view/renderer/pass/"*/ STR(2315) + DsList(global::render_pass_list).Value(sVar(project_render_pass)) });
 		tab_control_menu(self);
 		draw_button_menu(self, /*"view/renderer/pass"*/ STR(2314), e_menu_LIST, sVar(dx), sVar(dy), sVar(dw), IntType(24), sVar(project_render_pass), sVar(content_text), ID_action_project_render_pass);
+		tab_next(self);
+		tab_control_button_label(self);
+		if (draw_button_label(self, StringType("view/renderer/scopes_snapshot"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+		{
+			if (!QueueViewportScopesSnapshot(sInt(settings_menu_view)))
+				toast_new(self, e_toast_WARNING, StringType("Viewport snapshot unavailable."));
+		}
 		tab_next(self);
 		sVar(settings_menu_w) = (sInt(content_capwid) + IntType(24));
 	}

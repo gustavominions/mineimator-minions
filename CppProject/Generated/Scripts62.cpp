@@ -589,6 +589,22 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	BoolType project_grade_parse_color(const StringType& text, IntType& color)
+	{
+		const QString hex = text.QStr();
+		if (hex.size() != 7 || !hex.startsWith('#'))
+			return false;
+		for (QChar ch : hex.mid(1))
+			if (!QStringLiteral("0123456789abcdefABCDEF").contains(ch))
+				return false;
+		bool ok = false;
+		const uint rgb = hex.mid(1).toUInt(&ok, 16);
+		if (!ok)
+			return false;
+		color = make_color_rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+		return true;
+	}
+	
 	RealType project_load_render(ScopeAny self, VarType map)
 	{
 		if (!ds_map_valid(map))
@@ -601,6 +617,21 @@ namespace CppProject
 		sReal(project_grade_gamma) = std::isfinite(grade_gamma) ? clamp(grade_gamma, 0.1, 4.0) : 1.0;
 		const RealType grade_gain = value_get_real(DsMap(map).Value(StringType("grade_gain")), 1.0).ToReal();
 		sReal(project_grade_gain) = std::isfinite(grade_gain) ? clamp(grade_gain, 0.0, 4.0) : 1.0;
+		const VarType lift_color = DsMap(map).Value(StringType("grade_lift_color"));
+		IntType lift_parsed = c_white;
+		if (is_string(lift_color))
+			project_grade_parse_color(lift_color.ToStr(), lift_parsed);
+		sInt(project_grade_lift_color) = lift_parsed;
+		const VarType gamma_color = DsMap(map).Value(StringType("grade_gamma_color"));
+		IntType gamma_parsed = c_white;
+		if (is_string(gamma_color))
+			project_grade_parse_color(gamma_color.ToStr(), gamma_parsed);
+		sInt(project_grade_gamma_color) = gamma_parsed;
+		const VarType gain_color = DsMap(map).Value(StringType("grade_gain_color"));
+		IntType gain_parsed = c_white;
+		if (is_string(gain_color))
+			project_grade_parse_color(gain_color.ToStr(), gain_parsed);
+		sInt(project_grade_gain_color) = gain_parsed;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)

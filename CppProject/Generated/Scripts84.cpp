@@ -8,6 +8,10 @@
 
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
+#include <cstdio>
+#include "../AppHandler.hpp"
+#include "../AppWindow.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -748,13 +752,207 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	static void trace_channel_curve_control(ScopeAny self, IntType id, RealType x, RealType y, RealType w, RealType h)
+	{
+		if (!qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") || !AppWin)
+			return;
+		static IntType last[5]{-1000,-1000,-1000,-1000,-1000};
+		const IntType now = App->GetMsec();
+		if (now - last[id] < 500)
+			return;
+		last[id] = now;
+		std::fprintf(stderr, "V4_CONTROL id=%lld wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f top=%.1f bottom=%.1f\n",
+			(long long)id, (unsigned long long)AppWin->winId(), (double)((x+w/2)*App->scale),
+			(double)((y+h/2)*App->scale), (double)(w*App->scale), (double)(h*App->scale),
+			(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
+		std::fflush(stderr);
+	}
+
+	static void trace_channel_curve_action(IntType id)
+	{
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
+		{
+			std::fprintf(stderr, "V4_ACTION id=%lld\n", (long long)id);
+			std::fflush(stderr);
+		}
+	}
+
+	static void tab_frame_editor_channel_curve(ScopeAny self, obj_timeline* tl, IntType channel)
+	{
+		const RealType width = (RealType)sVar(dw);
+		tab_control(self, 22);
+		const RealType x = (RealType)sVar(dx), y = (RealType)sVar(dy);
+		obj_keyframe* key = tl->keyframe_select != null_ ? ObjTypeOpt(obj_keyframe, tl->keyframe_select.ToInt()) : nullptr;
+		if (!EditableChannelCurve(tl, key, channel))
+		{
+			draw_label(self, StringType("select an outgoing keyframe"), x, y + 11.0, fa_left, fa_middle,
+				global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+			tab_next(self);
+			return;
+		}
+		ChannelCurves::Set curves{};
+		const VarType original = key->value.Value(e_value_CHANNEL_CURVES);
+		if (!original.IsString() || !ChannelCurves::Decode(original.ToStr().QStr(), curves))
+		{
+			tab_next(self);
+			return;
+		}
+		const bool independent = bool(curves[channel]);
+		const StringType label(QString::fromLatin1(ChannelCurves::Names[channel]).toLower() +
+			(independent ? QStringLiteral(" / independent") : QStringLiteral(" / shared")));
+		const RealType buttonX = x + width * .57, buttonW = width * .43;
+		draw_label(self, string_limit(label, buttonX - x - 4.0), x, y + 11.0, fa_left, fa_middle,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_box(buttonX, y, buttonW, 22, false, global::c_level_top, 1);
+		draw_outline(buttonX, y, buttonW, 22, 1, global::c_border, global::a_border, true);
+		draw_label(self, StringType(independent ? "use shared" : "new bezier"), buttonX + buttonW / 2.0, y + 11.0,
+			fa_center, fa_middle, global::c_text_secondary, 1, sInt(font_label));
+		if (channel == 0)
+			trace_channel_curve_control(self, independent ? 4 : 3, buttonX, y, buttonW, 22);
+		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, buttonX, y, buttonW, 22))
+		{
+			sInt(mouse_cursor) = cr_handpoint;
+			if (sBool(mouse_left_pressed))
+			{
+				if (independent)
+				{
+					if (!StoreChannelCurve(tl, key, channel, std::nullopt))
+						error(StringType("could not clear independent curve"));
+				}
+				else
+				{
+					ChannelCurves::Bezier seed{.25, .25, .75, .75};
+					if (key->value.Value(e_value_TRANSITION) == STR(969))
+					{
+						const ChannelCurves::Bezier shared{
+							key->value.Value(e_value_EASE_IN_X).ToReal(), key->value.Value(e_value_EASE_IN_Y).ToReal(),
+							key->value.Value(e_value_EASE_OUT_X).ToReal(), key->value.Value(e_value_EASE_OUT_Y).ToReal()};
+						if (std::isfinite(shared.inX) && std::isfinite(shared.inY) && std::isfinite(shared.outX) &&
+							std::isfinite(shared.outY) && shared.inX >= 0 && shared.inX <= 1 && shared.outX >= 0 &&
+							shared.outX <= 1 && std::abs(shared.inY) <= 1000000 && std::abs(shared.outY) <= 1000000)
+							seed = shared;
+					}
+					if (!StoreChannelCurve(tl, key, channel, seed))
+						error(StringType("could not set independent curve"));
+				}
+				if (channel == 0)
+					trace_channel_curve_action(independent ? 4 : 3);
+				tab_next(self);
+				return;
+			}
+		}
+		tab_next(self);
+		if (!independent)
+			return;
+
+		tab_control(self, 132);
+		const RealType gx = (RealType)sVar(dx) + 8.0, gy = (RealType)sVar(dy) + 22.0;
+		const RealType gw = width - 16.0, gh = 88.0;
+		auto& drag = ActiveChannelCurveDrag();
+		bool dragging = drag.handle >= 0 && drag.keyframe == key->id && drag.channel == channel;
+		if (dragging && (drag.x != gx || drag.y != gy || drag.w != gw || drag.h != gh))
+		{
+			CancelChannelCurveDrag();
+			dragging = false;
+		}
+		const auto curve = dragging ? drag.draft : *curves[channel];
+		const RealType top = gy - 22.0, bottom = gy + gh + 22.0;
+		draw_box(gx - 8.0, top, width, 132, false, global::c_level_bottom, 1);
+		draw_box(gx, gy, gw, gh, false, global::c_level_top, 1);
+		draw_outline(gx - 8.0, top, width, 132, 1, global::c_border, global::a_border, true);
+		const RealType hx[2]{gx + gw * curve.inX, gx + gw * curve.outX};
+		const RealType rawY[2]{gy + gh * (1.0 - curve.inY), gy + gh * (1.0 - curve.outY)};
+		const RealType hy[2]{std::clamp(rawY[0], top + 6.0, bottom - 6.0),
+			std::clamp(rawY[1], top + 6.0, bottom - 6.0)};
+		auto line = [&](RealType ax, RealType ay, RealType bx, RealType by, IntType color)
+		{
+			if (ax == bx && ay == by)
+				return;
+			draw_image(ID_spr_handle, 0, ax, ay, .75, point_distance(ax, ay, bx, by),
+				color, 1, point_direction(ax, ay, bx, by) - 90);
+		};
+		clip_begin(gx - 8.0, top, width, 132);
+		RealType previousX = gx, previousY = gy + gh;
+		for (IntType step = 1; step <= 48; ++step)
+		{
+			const RealType t = RealType(step) / 48.0;
+			const RealType value = EvaluateChannelBezier(curve, t);
+			const RealType px = gx + gw * t, raw = gy + gh * (1.0 - value);
+			const RealType py = std::clamp(raw, top, bottom);
+			line(previousX, previousY, px, py, raw < top || raw > bottom ? global::c_error : global::c_text_secondary);
+			previousX = px;
+			previousY = py;
+		}
+		line(gx, gy + gh, hx[0], hy[0], global::c_accent);
+		line(gx + gw, gy, hx[1], hy[1], global::c_accent);
+		clip_end();
+		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && channel == 0)
+		{
+			static IntType last = -1000;
+			const IntType now = App->GetMsec();
+			if (now - last >= 500)
+			{
+				last = now;
+				const IntType color = rawY[0] == hy[0] ? global::c_accent : global::c_error;
+				std::fprintf(stderr, "V4_HANDLE wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
+					(unsigned long long)AppWin->winId(), (double)(hx[0]*App->scale), (double)(hy[0]*App->scale),
+					(double)(gw*App->scale), (double)(gh*App->scale), (long long)color_get_red(color),
+					(long long)color_get_green(color), (long long)color_get_blue(color),
+					(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
+				std::fflush(stderr);
+			}
+		}
+		IntType picked = -1;
+		RealType nearest = 1000.0;
+		for (IntType i = 0; i < 2; ++i)
+		{
+			draw_box(hx[i] - 6.0, hy[i] - 6.0, 12, 12, false,
+				rawY[i] == hy[i] ? global::c_accent : global::c_error, 1);
+			draw_box(hx[i] - 3.0, hy[i] - 3.0, 6, 6, false, global::c_level_top, 1);
+			if (sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
+				app_mouse_box(self, hx[i] - 6.0, hy[i] - 6.0, 12, 12))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				const RealType distance = point_distance(hx[i], hy[i], gmlGlobal::mouse_x, gmlGlobal::mouse_y);
+				if (distance < nearest)
+				{
+					nearest = distance;
+					picked = i;
+				}
+			}
+		}
+		if (picked >= 0 && sBool(mouse_left_pressed))
+		{
+			drag.timeline = tl->id;
+			drag.keyframe = key->id;
+			drag.channel = channel;
+			drag.handle = picked;
+			drag.original = original;
+			drag.initial = drag.draft = curve;
+			drag.x = gx; drag.y = gy; drag.w = gw; drag.h = gh;
+			drag.startX = (RealType)gmlGlobal::mouse_x;
+			drag.startY = (RealType)gmlGlobal::mouse_y;
+			drag.offsetX = drag.startX - hx[picked];
+			drag.offsetY = drag.startY - hy[picked];
+			sVar(window_busy) = ChannelCurveDragBusy();
+			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && channel == 0)
+			{
+				std::fprintf(stderr, "V4_BEGIN handle=%lld\n", (long long)picked);
+				std::fflush(stderr);
+			}
+		}
+		if (dragging)
+			sInt(mouse_cursor) = cr_handpoint;
+		tab_next(self);
+	}
+
 	static void tab_frame_editor_value_curves(ScopeAny self, obj_timeline* tl, IntType first, IntType count)
 	{
 		const IntType types[]{ e_value_type_TRANSFORM_POS, e_value_type_TRANSFORM_ROT, e_value_type_TRANSFORM_SCA };
 		const IntType channels[]{ e_value_POS_X, e_value_ROT_X, e_value_SCA_X };
 		const StringType names[]{ STR(4752), STR(4756), STR(4763) };
 		const IntType colors[]{ (IntType)global::c_axisred, (IntType)global::c_axisgreen, (IntType)global::c_axisblue };
-		static IntType group = 0;
+		static IntType group = 0, selectedAxis = -1;
 		static BoolType expanded = false;
 		const RealType width = (RealType)sVar(dw);
 		if (width < 176.0 || count < 1 || count > 3)
@@ -780,11 +978,17 @@ namespace CppProject
 		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
 		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		if (!expanded)
+			trace_channel_curve_control(self, 1, hx, hy, width, 22);
 		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
 			if (sBool(mouse_left_pressed))
+			{
 				expanded = !expanded;
+				if (expanded)
+					trace_channel_curve_action(1);
+			}
 		}
 		tab_next(self);
 		if (!expanded)
@@ -804,15 +1008,35 @@ namespace CppProject
 				app_mouse_box(self, cx, y, chipWidth, 22))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
-				if (sBool(mouse_left_pressed))
+				if (sBool(mouse_left_pressed) && group != i)
+				{
 					group = i;
+					selectedAxis = -1;
+				}
 			}
 		}
 		draw_label(self, StringType("local values"), x, y + 25.0, fa_left, fa_top,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
 		for (IntType axis = 0; axis < 3; ++axis)
-			draw_label(self, StringType(axis == 0 ? "x" : axis == 1 ? "y" : "z"), x + width - (3 - axis) * 14.0,
-				y + 25.0, fa_left, fa_top, colors[axis], 1, sInt(font_label));
+		{
+			const RealType ax = x + width - (3 - axis) * 22.0;
+			if (axis == selectedAxis)
+				draw_box(ax, y + 24.0, 20, 18, false, global::c_level_top, 1);
+			draw_label(self, StringType(axis == 0 ? "x" : axis == 1 ? "y" : "z"), ax + 10.0,
+				y + 33.0, fa_center, fa_middle, colors[axis], 1, sInt(font_label));
+			if (axis == 0 && group == 0)
+				trace_channel_curve_control(self, 2, ax, y + 24.0, 20, 18);
+			if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, ax, y + 24.0, 20, 18))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				if (sBool(mouse_left_pressed))
+				{
+					selectedAxis = selectedAxis == axis ? -1 : axis;
+					if (selectedAxis == 0 && group == 0)
+						trace_channel_curve_action(2);
+				}
+			}
+		}
 
 		RealType frames[4]{}, samples[3][25][3]{};
 		BoolType hold[3]{}, independent[3][3]{};
@@ -854,8 +1078,7 @@ namespace CppProject
 					const IntType vid = channels[group] + axis;
 					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
 					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
-						(av == bv ? av.ToReal() : tl_value_interpolate(vid, ChannelCurveProgress(
-							a->value.Value(e_value_CHANNEL_CURVES), vid, t, eased), av, bv).ToReal());
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, PreviewChannelCurveProgress(a, vid, t, eased), av, bv).ToReal());
 					if (!std::isfinite(value))
 					{
 						tab_next(self);
@@ -925,6 +1148,8 @@ namespace CppProject
 		draw_label(self, string(frames[count]), gx + gw, gy + gh + 3.0, fa_right, fa_top,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
 		tab_next(self);
+		if (selectedAxis >= 0)
+			tab_frame_editor_channel_curve(self, tl, channels[group] + selectedAxis - e_value_POS_X);
 	}
 
 	static void tab_frame_editor_curve_segments(ScopeAny self)
@@ -1015,6 +1240,8 @@ namespace CppProject
 				draw_image(ID_spr_handle, 0, graphX + graphW, graphY + graphH * 5.0 / 6.0, .75,
 					graphH * 2.0 / 3.0, selected ? global::c_accent : global::c_text_secondary, 1, 0);
 
+			if ((RealType)a->position == 10.0)
+				trace_channel_curve_control(self, 0, x, y, cardWidth, cardHeight);
 			if (app_mouse_box(self, x, y, cardWidth, cardHeight) && sBool(content_mouseon) &&
 				sVar(window_busy) == STR(0))
 			{
@@ -1029,6 +1256,8 @@ namespace CppProject
 		{
 			action_tl_keyframe_select_single(self, timeline, chosen);
 			global::_app->timeline_marker = static_cast<obj_keyframe*>(Obj(chosen))->position;
+			if (global::_app->timeline_marker == IntType(10))
+				trace_channel_curve_action(0);
 		}
 	}
 

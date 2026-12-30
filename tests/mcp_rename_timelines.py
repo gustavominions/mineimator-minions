@@ -51,12 +51,15 @@ with tempfile.TemporaryDirectory(prefix="minions-grouped-rename-") as folder:
     b = call("create_object", type="cube", name="b-original", parent_save_id=a,
              values={"POS_X": 12, "POS_Z": 8})["save_id"]
     c = call("create_object", type="sphere", name="keep", values={"POS_Y": 20})["save_id"]
-    d = call("create_object", type="camera", name="d-original")["save_id"]
+    d = call("create_object", type="camera", name="d-original",
+             values={"POS_X": -96, "POS_Y": 0, "POS_Z": 48,
+                     "ROT_X": -20, "ROT_Y": 0, "ROT_Z": 90})["save_id"]
     e = call("create_object", type="cube", name="e-original", values={"POS_Z": 8})["save_id"]
     ids = [a, b, c, d, e]
     call("set_playback", marker=0, playing=False)
     initial = snapshot(ids)
     assert initial[b]["parent_save_id"] == a
+    assert initial[d]["world_pos"] == [-96, 0, 48], initial[d]
     call("rename_timeline", save_id=d, new_name="d-anchor")
     before = snapshot(ids)
     assert before == named(initial, {d: "d-anchor"})

@@ -6,6 +6,18 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMap>
+#include "AppHandler.hpp"
+#include "Mcp/McpServer.hpp"
+#include <QApplication>
+#include <QDialog>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QFile>
 #include <cstdio>
 #include <exception>
 
@@ -739,11 +751,199 @@ namespace CppProject
 
 	bool RunNativeShaderGraphUiTest();
 
+
+	static bool RunNativeRenderQueueDialogTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QString first, second, cameraSaveId;
+		if (!enabled)
+			return false;
+		static QTemporaryDir directory;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native render queue UI failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout in phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mainWindow || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native window, queue or disposable directory");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		auto dialog = []
+		{
+			for (QWidget* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "renderQueueDialog")
+					return qobject_cast<QDialog*>(widget);
+			return static_cast<QDialog*>(nullptr);
+		};
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create project");
+				global::_app->project_name = StringType("queue-ui");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("queue-ui.miproject"));
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				obj_timeline* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("could not create camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				phase = 10;
+			}
+			else if (phase == 10)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				popup_show(scope, global::_app->popup_exportmovie);
+				script_execute(scope, {ID_action_show_render_queue});
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue action did not show its dialog");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				if (!add || !run || global::_app->popup_current == null_ || add->isEnabled() || run->isEnabled())
+					throw QString("queue controls enabled before native popup finished closing");
+				phase = 11;
+			}
+			else if (phase == 11)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("registered native queue dialog disappeared");
+				auto* cameras = window->findChild<QComboBox*>("queueCamera");
+				auto* output = window->findChild<QLineEdit*>("queueOutput");
+				auto* width = window->findChild<QSpinBox*>("queueWidth");
+				auto* height = window->findChild<QSpinBox*>("queueHeight");
+				auto* fps = window->findChild<QSpinBox*>("queueFps");
+				auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+				auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+				auto* add = window->findChild<QPushButton*>("queueAdd");
+				auto* run = window->findChild<QPushButton*>("queueRun");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				if (!cameras || !output || !width || !height || !fps || !end || !renderer || !add || !run || !table)
+					throw QString("native render queue controls missing");
+				if (!add->isEnabled())
+					return true;
+				const int cameraIndex = cameras->findData(cameraSaveId);
+				if (cameraIndex < 0)
+					throw QString("saved camera missing from queue list");
+				cameras->setCurrentIndex(cameraIndex);
+				width->setValue(96);
+				height->setValue(64);
+				fps->setValue(10);
+				end->setValue(12);
+				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				first = QDir(directory.path()).filePath("first.mp4");
+				second = QDir(directory.path()).filePath("second.mp4");
+				for (const QString& path : {first, second})
+				{
+					output->setText(path);
+					add->click();
+				}
+				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
+					table->item(1, 3)->text() != "pending" || !run->isEnabled())
+					throw QString("native queue jobs were not added through controls");
+				run->click();
+				window->close();
+				phase = 1;
+				std::fprintf(stderr, "native render queue UI added jobs and closed while running\n");
+				std::fflush(stderr);
+			}
+			else if (phase == 1)
+			{
+				if (!QFileInfo(first).isFile() || !QFileInfo(second).isFile())
+					return true;
+				for (const QString& path : {first, second})
+				{
+					QFile file(path);
+					if (!file.open(QIODevice::ReadOnly) || file.size() <= 16 || file.read(8).mid(4, 4) != "ftyp")
+						throw QString("native queue UI render file invalid");
+				}
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 2;
+			}
+			else if (phase == 2)
+			{
+				QDialog* window = dialog();
+				if (!window || !window->isVisible())
+					throw QString("native queue dialog did not reopen");
+				auto* table = window->findChild<QTableWidget*>("queueJobs");
+				auto* clear = window->findChild<QPushButton*>("queueClear");
+				if (!table || !clear || table->rowCount() != 2)
+					throw QString("native queue dialog lost session jobs");
+				if (table->item(0, 3)->text() != "succeeded" || table->item(1, 3)->text() != "succeeded")
+					return true;
+				if (!clear->isEnabled())
+					throw QString("finished queue cannot be cleared");
+				clear->click();
+				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
+					throw QString("clearing native queue changed render files");
+				window->close();
+				project_reset(scope);
+				std::fprintf(stderr, "native render queue UI controls, shared autonomous state and files passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
 		if (RunNativeShaderGraphUiTest())
 			return;
-		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest())
+		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

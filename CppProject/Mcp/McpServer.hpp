@@ -12,6 +12,13 @@
 #include <QPointer>
 #include <QTimer>
 #include <QVector>
+#include <QLockFile>
+#include <QElapsedTimer>
+#include <QStringList>
+#include <memory>
+
+class QDialog;
+class QWidget;
 
 namespace CppProject
 {
@@ -28,6 +35,8 @@ namespace CppProject
 		bool IsRunning() const { return server != nullptr && server->isListening(); }
 		quint16 Port() const { return listenPort; }
 		void PumpRenderQueue();
+		void InitializeRenderQueuePersistence();
+		void ShowRenderQueue(QWidget* parent);
 
 		// Standalone stdio <-> HTTP JSON-RPC bridge for CLI MCP clients (--mcp-stdio)
 		static int RunStdioBridge(quint16 port = DefaultPort);
@@ -104,6 +113,7 @@ namespace CppProject
 		struct RenderQueueEntry
 		{
 			QString id, projectPath, outputPath, temporaryPath, error;
+			QStringList retainedTemporaryPaths;
 			QByteArray projectDigest;
 			QJsonObject options;
 			enum class Phase { Pending, Running, Succeeded, Failed, Cancelled };
@@ -116,6 +126,12 @@ namespace CppProject
 		int renderQueueActive = -1;
 		bool renderQueueRunning = false;
 		QString renderQueuePauseReason;
+		QString renderQueueManifestPath, renderQueuePersistenceError;
+		bool renderQueuePersistenceBlocked = false;
+		std::unique_ptr<QLockFile> renderQueueManifestLock;
+		QElapsedTimer renderQueueCheckpoint;
+		bool PersistRenderQueue();
+		QPointer<QDialog> renderQueueDialog;
 		QJsonObject ToolListEnums();
 
 		QTcpServer* server = nullptr;

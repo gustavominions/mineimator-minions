@@ -27,6 +27,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'CppProject/Render/CameraLensService.cpp'
+      - 'tests/camera_lens_ui.cpp'
 
 permissions:
   contents: read

@@ -52,6 +52,8 @@ namespace CppProject
 			};
 			auto* camera = createCamera();
 			auto* other = createCamera();
+			action_tl_keyframe_create(scope, camera->id, IntType(0));
+			action_tl_keyframe_create(scope, other->id, IntType(0));
 			tl_deselect_all();
 			tl_select(ScopeAny(camera->id));
 			app_update_tl_edit(scope);

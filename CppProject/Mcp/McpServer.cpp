@@ -10,7 +10,8 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerService.hpp"
-#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/PoseLibraryService.hpp"
+#include "Animation/NativeTimelineEdit.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -838,17 +839,7 @@ namespace CppProject
 		}
 
 
-		obj_keyframe* FindKeyframe(obj_timeline* tl, RealType frame)
-		{
-			if (List* kfs = FindList(tl->keyframe_list))
-				for (IntType i = 0; i < kfs->vec.size(); i++)
-				{
-					obj_keyframe* kf = ObjTypeOpt(obj_keyframe, kfs->vec[i].value.ToInt());
-					if (kf && kf->position.ToReal() == frame)
-						return kf;
-				}
-			return nullptr;
-		}
+		using NativeTimelineEdit::FindKeyframe;
 
 		QJsonObject SerializeKeyframeCurve(obj_keyframe* kf)
 		{
@@ -860,84 +851,11 @@ namespace CppProject
 			};
 		}
 
-		bool ReadFrame(const QJsonObject& args, RealType& frame, bool required = false)
-		{
-			if (!args.contains("frame"))
-			{
-				if (required)
-					return false;
-				frame = std::round(global::_app->timeline_marker.ToReal());
-			}
-			else
-			{
-				if (!args["frame"].isDouble())
-					return false;
-				frame = args["frame"].toDouble();
-			}
-			return ValidKeyframeFrame(frame);
-		}
-
-		bool IsNumericPoint(const QJsonValue& value, int size)
-		{
-			if (!value.isArray() || value.toArray().size() != size)
-				return false;
-			for (const QJsonValue& element : value.toArray())
-				if (!element.isDouble())
-					return false;
-			return true;
-		}
-
-		void PrepareTimelineEdit(obj_timeline* tl, RealType frame)
-		{
-			action_tl_play_break(ScopeAny(global::_app->id));
-			global::_app->timeline_marker = frame;
-			tl_deselect_all();
-			tl_select(ScopeAny(tl->id));
-			tl_update_values(ScopeAny(tl->id));
-			app_update_tl_edit(ScopeAny(global::_app->id));
-		}
-
-		obj_keyframe* EnsureKeyframe(obj_timeline* tl, RealType frame)
-		{
-			if (obj_keyframe* kf = FindKeyframe(tl, frame))
-			{
-				if (!tl->animated)
-				{
-					tl->animated = true;
-					tl_update_values(ScopeAny(tl->id));
-					global::_app->project_changed = true;
-				}
-				return kf;
-			}
-			action_tl_keyframes_create(ScopeAny(global::_app->id));
-			return FindKeyframe(tl, frame);
-		}
-
-		bool ApplyTimelineEdits(obj_timeline* tl, RealType frame, bool keyframe, const QList<QPair<IntType, VarType>>& edits)
-		{
-			PrepareTimelineEdit(tl, frame);
-			if (keyframe)
-			{
-				obj_keyframe* kf = EnsureKeyframe(tl, frame);
-				if (!kf)
-					return false;
-				tl->keyframe_current = kf->id;
-			}
-			if (edits.isEmpty())
-				return true;
-
-			tl_value_set_start(ScopeAny(global::_app->id), null_, false);
-			for (const auto& edit : edits)
-				tl_value_set(ScopeAny(global::_app->id), edit.first, edit.second, false);
-			VarType record = global::_app->timeline_record_keyframes;
-			global::_app->timeline_record_keyframes = false;
-			tl_value_set_done();
-			global::_app->timeline_record_keyframes = record;
-			tl_update_values(ScopeAny(tl->id));
-			tl_update_matrix(ScopeAny(tl->id));
-			tl_update_length();
-			return true;
-		}
+		using NativeTimelineEdit::ReadFrame;
+		using NativeTimelineEdit::IsNumericPoint;
+		using NativeTimelineEdit::PrepareTimelineEdit;
+		using NativeTimelineEdit::EnsureKeyframe;
+		using NativeTimelineEdit::ApplyTimelineEdits;
 
 		QJsonObject SerializeValues(const VarType& values, const ArrType& defaults)
 		{
@@ -4260,227 +4178,27 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
-	static bool ReadPoseRig(obj_timeline* root, QString& model, QHash<QString, obj_timeline*>& parts)
-	{
-		if (!root || root->type == e_tl_type_MODEL_PART)
-			return false;
-		model = root->model_name.ToStr().QStr();
-		if (model.isEmpty() && root->temp != null_)
-			if (obj_template* tmp = ObjTypeOpt(obj_template, root->temp.ToInt()))
-				model = tmp->model_name.ToStr().QStr();
-		if (model.isEmpty())
-			return false;
-		if (List* tls = FindList(global::_app->project_timeline_list))
-		{
-			for (IntType i = 0; i < tls->vec.size(); ++i)
-			{
-				obj_timeline* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt());
-				if (!tl || tl->type != e_tl_type_MODEL_PART || tl->part_of != root->id)
-					continue;
-				const QString name = tl->model_part_name.ToStr().QStr();
-				if (name.isEmpty() || parts.contains(name) || parts.size() >= 256 ||
-					tl->value.Arr().Size() <= e_value_ROT_Z)
-					return false;
-				parts.insert(name, tl);
-			}
-		}
-		if (parts.isEmpty())
-			return false;
-		for (obj_timeline* tl : parts)
-		{
-			if (tl->parent == root->id)
-				continue;
-			obj_timeline* parent = ObjTypeOpt(obj_timeline, tl->parent.ToInt());
-			if (!parent || parts.value(parent->model_part_name.ToStr().QStr()) != parent)
-				return false;
-		}
-		return true;
-	}
-
-	static QString PosePartParent(obj_timeline* root, obj_timeline* part)
-	{
-		if (part->parent == root->id)
-			return QString();
-		return ObjTypeOpt(obj_timeline, part->parent.ToInt())->model_part_name.ToStr().QStr();
-	}
-
-	static QString CapturePoseRecipe(obj_timeline* root, QJsonObject& pose)
-	{
-		if (global::_app->timeline_playing || global::frame_inline_target != null_)
-			return "Pause playback and finish the active inline edit first.";
-		QString model;
-		QHash<QString, obj_timeline*> parts;
-		if (!ReadPoseRig(root, model, parts))
-			return "Expected a model with 1 to 256 uniquely named model parts and internal parents.";
-		QJsonObject items;
-		for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
-		{
-			obj_timeline* part = it.value();
-			QJsonArray rotation;
-			for (IntType vid : {e_value_ROT_X, e_value_ROT_Y, e_value_ROT_Z})
-			{
-				const double value = part->value.Value(vid).ToReal();
-				if (!std::isfinite(value))
-					return "Nonfinite rotation in model part: " + it.key();
-				rotation.append(value);
-			}
-			items[it.key()] = QJsonObject{{"parent", PosePartParent(root, part)}, {"rotation", rotation}};
-		}
-		pose = QJsonObject{{"version", 1}, {"model", model}, {"parts", items}};
-		return QString();
-	}
-
 	QJsonObject McpServer::ToolCapturePose(const QJsonObject& args)
 	{
-		obj_timeline* root = FindTimelineByArg(args);
-		QJsonObject pose;
-		const QString error = CapturePoseRecipe(root, pose);
-		if (!error.isEmpty())
-			return MakeTextResult(error, true);
-		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()}, {"pose", pose}});
+		const auto result = CaptureNativePose(FindTimelineByArg(args));
+		return result.error.isEmpty() ? MakeJsonResult(result.value) : MakeTextResult(result.error, true);
 	}
 
 	QJsonObject McpServer::ToolApplyPose(const QJsonObject& args)
 	{
-		if (global::frame_inline_target != null_)
-			return MakeTextResult("Finish the active inline edit first.", true);
-		obj_timeline* root = FindTimelineByArg(args);
-		QString model;
-		QHash<QString, obj_timeline*> parts;
-		if (!ReadPoseRig(root, model, parts))
-			return MakeTextResult("Compatible model root not found.", true);
-
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		const QJsonObject pose = args["pose"].toObject();
-		if (pose.size() != 3 || pose["version"].toDouble(-1) != 1 ||
-			pose["model"].toString() != model || !pose["parts"].isObject())
-			return MakeTextResult("Unsupported pose format or model mismatch.", true);
-		const QJsonObject items = pose["parts"].toObject();
-		if (items.size() != parts.size())
-			return MakeTextResult("Pose model part count does not match.", true);
-
-		for (auto it = items.constBegin(); it != items.constEnd(); ++it)
-		{
-			obj_timeline* part = parts.value(it.key());
-			const QJsonObject item = it.value().toObject();
-			const QJsonValue parent = item["parent"];
-			const QJsonValue rotation = item["rotation"];
-			if (!part || item.size() != 2 || !parent.isString() ||
-				parent.toString() != PosePartParent(root, part) || !IsNumericPoint(rotation, 3))
-				return MakeTextResult("Invalid or incompatible pose part: " + it.key(), true);
-			if (part->lock)
-				return MakeTextResult("Unlock model part before applying pose: " + it.key(), true);
-			for (const QJsonValue& value : rotation.toArray())
-				if (!std::isfinite(value.toDouble()))
-					return MakeTextResult("Nonfinite rotation in pose part: " + it.key(), true);
-		}
-
-		QJsonArray completed;
-		for (auto it = items.constBegin(); it != items.constEnd(); ++it)
-		{
-			obj_timeline* part = parts.value(it.key());
-			const QJsonArray rotation = it.value().toObject()["rotation"].toArray();
-			QList<QPair<IntType, VarType>> edits;
-			edits.append(qMakePair(IntType(e_value_ROT_X), VarType(rotation[0].toDouble())));
-			edits.append(qMakePair(IntType(e_value_ROT_Y), VarType(rotation[1].toDouble())));
-			edits.append(qMakePair(IntType(e_value_ROT_Z), VarType(rotation[2].toDouble())));
-			if (!ApplyTimelineEdits(part, frame, true, edits))
-				return MakeJsonResult(QJsonObject{{"completed", completed}, {"failed_part", it.key()},
-					{"error", "Failed to apply pose part."}}, true);
-			completed.append(it.key());
-		}
-		return MakeJsonResult(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
-			{"frame", frame}, {"completed", completed}, {"undo_grouped", false}});
+		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame);
+		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
+			MakeTextResult(result.error, true);
 	}
 
 	QJsonObject McpServer::ToolPoseLibrary(const QJsonObject& args)
 	{
-		const QString action = args["action"].toString();
-		PoseCatalog poses = global::_app->pose_library ? *global::_app->pose_library : PoseCatalog();
-		if (action == "list")
-		{
-			QJsonArray summaries;
-			for (const QJsonValue& value : poses)
-			{
-				QJsonObject entry = value.toObject();
-				const QJsonObject recipe = entry.take("pose").toObject();
-				entry["model"] = recipe["model"];
-				entry["parts"] = recipe["parts"].toObject().size();
-				summaries.append(entry);
-			}
-			return MakeJsonResult(QJsonObject{{"poses", summaries}});
-		}
-		int index = -1;
-		if (action != "capture")
-		{
-			const QString id = args["pose_id"].toString();
-			for (int i = 0; i < poses.size(); ++i)
-				if (poses[i].toObject()["id"].toString() == id)
-				{
-					index = i;
-					break;
-				}
-			if (index < 0)
-				return MakeTextResult("Saved pose not found.", true);
-		}
-		if (action == "get")
-			return MakeJsonResult(poses[index].toObject());
-		if (action == "apply")
-		{
-			QJsonObject edit{{"save_id", args["save_id"]}, {"pose", poses[index].toObject()["pose"]}};
-			if (args.contains("frame"))
-				edit["frame"] = args["frame"];
-			return ToolApplyPose(edit);
-		}
-		if (!AnimationLayerEditorIdle())
-			return MakeTextResult("Finish the current editor operation first.", true);
-		QJsonObject entry;
-		if (action == "delete")
-		{
-			entry = poses.takeAt(index).toObject();
-		}
-		else if (action == "capture" || action == "clone" || action == "rename")
-		{
-			const QString name = args["name"].toString().trimmed();
-			if (!PoseLibraryJson::Name(name, 128))
-				return MakeTextResult("Provide a pose name of 1 to 128 characters.", true);
-			for (int i = 0; i < poses.size(); ++i)
-				if ((action != "rename" || i != index) &&
-					poses[i].toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
-					return MakeTextResult("Pose name already exists.", true);
-			if (action == "rename")
-			{
-				entry = poses[index].toObject();
-				if (entry["name"].toString() == name)
-					return MakeJsonResult(entry);
-				entry["name"] = name;
-				poses[index] = entry;
-			}
-			else
-			{
-				QJsonObject recipe;
-				if (action == "capture")
-				{
-					const QString error = CapturePoseRecipe(FindTimelineByArg(args), recipe);
-					if (!error.isEmpty())
-						return MakeTextResult(error, true);
-				}
-				else
-					recipe = poses[index].toObject()["pose"].toObject();
-				entry = QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", name}, {"pose", recipe}};
-				poses.append(entry);
-			}
-		}
-		else
-			return MakeTextResult("Unknown pose library action.", true);
-
-		PoseCatalog validated;
-		if (!poses.isEmpty() && !PoseLibraryJson::Decode(PoseLibraryJson::Encode(poses), validated))
-			return MakeTextResult("Pose library exceeds limits or contains an invalid recipe.", true);
-		CommitPoseLibrary(std::move(poses));
-		return MakeJsonResult(entry);
+		const auto result = ExecutePoseLibraryAction(args);
+		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
+			MakeTextResult(result.error, true);
 	}
 
 	QJsonObject McpServer::ToolConfigureParticles(const QJsonObject& args)

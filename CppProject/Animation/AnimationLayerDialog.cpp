@@ -1,0 +1,450 @@
+#include "AnimationLayerDialog.hpp"
+#include "AnimationLayerRuntime.hpp"
+#include "AnimationLayerService.hpp"
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPointer>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <cstdio>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <QStyle>
+#include <QStyleOptionButton>
+#endif
+
+namespace CppProject
+{
+	namespace
+	{
+		QString SelectedCube()
+		{
+			QString target;
+			int selected = 0;
+			withAll (obj_timeline, noone)
+			{
+				if (!(self->selected > 0))
+					continue;
+				++selected;
+				if (self->type == e_tl_type_CUBE)
+					target = self->save_id.ToStr().QStr();
+			}
+			return selected == 1 ? target : QString();
+		}
+
+		QString Number(double value)
+		{
+			return QString::number(value, 'g', 17);
+		}
+
+		QString SelectedId(const QListWidget* list)
+		{
+			const auto* item = list->currentItem();
+			return item ? item->data(Qt::UserRole).toString() : QString();
+		}
+
+		void SelectId(QListWidget* list, const QString& id)
+		{
+			for (int i = 0; i < list->count(); ++i)
+				if (list->item(i)->data(Qt::UserRole).toString() == id)
+				{
+					list->setCurrentRow(i);
+					return;
+				}
+			list->setCurrentRow(id.isEmpty() && list->count() ? 0 : -1);
+		}
+
+		class LayerDialog final : public QDialog
+		{
+		public:
+			explicit LayerDialog(QWidget* parent, const QString& target) : QDialog(parent, Qt::Tool)
+			{
+				setWindowTitle("Animation layers and clips");
+				setAttribute(Qt::WA_DeleteOnClose);
+				setObjectName("animationLayersDialog");
+				setModal(false);
+				resize(720, 440);
+
+				auto* root = new QVBoxLayout(this);
+				auto* targetRow = new QHBoxLayout;
+				targetLabel = new QLabel;
+				targetLabel->setWordWrap(true);
+				auto* useSelection = new QPushButton("Use selected cube");
+				TargetName(useSelection, "useSelection");
+				targetRow->addWidget(targetLabel, 1);
+				targetRow->addWidget(useSelection);
+				root->addLayout(targetRow);
+
+				auto* columns = new QHBoxLayout;
+				auto* libraryBox = new QGroupBox("Reusable clips");
+				auto* library = new QVBoxLayout(libraryBox);
+				clips = new QListWidget;
+				TargetName(clips, "clips");
+				library->addWidget(clips, 1);
+				auto* captureForm = new QFormLayout;
+				clipName = new QLineEdit;
+				clipName->setPlaceholderText("Clip name");
+				clipName->setMaxLength(256);
+				captureStart = new QLineEdit("0");
+				captureEnd = new QLineEdit("0");
+				captureForm->addRow("Name", clipName);
+				captureForm->addRow("First frame", captureStart);
+				captureForm->addRow("Last frame", captureEnd);
+				library->addLayout(captureForm);
+				capture = new QPushButton("Capture linear base keyframes");
+				removeClip = new QPushButton("Delete unused clip");
+				TargetName(capture, "capture");
+				TargetName(removeClip, "removeClip");
+				library->addWidget(capture);
+				library->addWidget(removeClip);
+				columns->addWidget(libraryBox, 1);
+
+				auto* tracksBox = new QGroupBox("Live layers (top to bottom)");
+				auto* tracks = new QVBoxLayout(tracksBox);
+				layers = new QListWidget;
+				TargetName(layers, "layers");
+				tracks->addWidget(layers, 1);
+				auto* form = new QFormLayout;
+				start = new QLineEdit("0");
+				speed = new QLineEdit("1");
+				weight = new QLineEdit("1");
+				TargetName(start, "start");
+				TargetName(speed, "speed");
+				TargetName(weight, "weight");
+				mask = new QComboBox;
+				mask->addItem("All transform channels", int(LayerAll));
+				mask->addItem("Position", int(LayerPosition));
+				mask->addItem("Rotation", int(LayerRotation));
+				mask->addItem("Scale", int(LayerScale));
+				mask->addItem("Position and rotation", int(LayerPosition | LayerRotation));
+				mask->addItem("Position and scale", int(LayerPosition | LayerScale));
+				mask->addItem("Rotation and scale", int(LayerRotation | LayerScale));
+				mask->addItem("None", 0);
+				mute = new QCheckBox("Muted");
+				TargetName(mute, "mute");
+				form->addRow("Start frame", start);
+				form->addRow("Speed", speed);
+				form->addRow("Weight", weight);
+				form->addRow("Channels", mask);
+				form->addRow(QString(), mute);
+				tracks->addLayout(form);
+				auto* actions = new QHBoxLayout;
+				add = new QPushButton("Add layer");
+				update = new QPushButton("Update");
+				remove = new QPushButton("Remove");
+				TargetName(add, "add");
+				TargetName(update, "update");
+				TargetName(remove, "remove");
+				actions->addWidget(add);
+				actions->addWidget(update);
+				actions->addWidget(remove);
+				tracks->addLayout(actions);
+				columns->addWidget(tracksBox, 1);
+				root->addLayout(columns, 1);
+				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
+				status->setWordWrap(true);
+				root->addWidget(status);
+
+				connect(useSelection, &QPushButton::clicked, this, [this] { SetTarget(SelectedCube()); });
+				connect(clips, &QListWidget::currentRowChanged, this, [this] { UpdateEnabled(); });
+				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
+				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
+				connect(removeClip, &QPushButton::clicked, this, [this]
+				{
+					Run("delete_animation_layer_clip", {{"clip_id", SelectedId(clips)}});
+				});
+				connect(add, &QPushButton::clicked, this, [this] { EditLayer(false); });
+				connect(update, &QPushButton::clicked, this, [this] { EditLayer(true); });
+				connect(remove, &QPushButton::clicked, this, [this]
+				{
+					if (!CurrentTrack())
+						return;
+					Run("remove_animation_layer", {{"save_id", targetId}, {"layer_id", SelectedId(layers)}});
+				});
+
+				SetTarget(target);
+				auto* timer = new QTimer(this);
+				connect(timer, &QTimer::timeout, this, [this] { Refresh(); Trace(); });
+				timer->start(250);
+			}
+
+		private:
+			static void TargetName(QWidget* widget, const char* name)
+			{
+				widget->setObjectName(QLatin1String(name));
+			}
+
+			void SetTarget(const QString& target)
+			{
+				targetId = target;
+				track.reset();
+				catalog.reset();
+				clipName->clear();
+				captureStart->setText("0");
+				captureEnd->setText(Number(global::_app ? global::_app->timeline_length.ToReal() : 0));
+				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
+				speed->setText("1");
+				weight->setText("1");
+				mask->setCurrentIndex(0);
+				mute->setChecked(false);
+				Refresh(true, QString(), true);
+			}
+
+			void Refresh(bool force = false, const QString& wantedLayer = QString(), bool reset = false)
+			{
+				const auto nextCatalog = global::_app ? global::_app->animation_clip_catalog : nullptr;
+				const auto* tl = FindAnimationLayerTarget(targetId);
+				const auto nextTrack = AnimationTrackOf(tl);
+				if (force || nextCatalog != catalog || nextTrack != track)
+				{
+					const QString clipId = reset ? QString() : SelectedId(clips);
+					const QString layerId = reset ? QString() : wantedLayer.isEmpty() ? SelectedId(layers) : wantedLayer;
+					const bool reloadFields = force || nextTrack != track || reset;
+					const QSignalBlocker clipSignals(clips), layerSignals(layers);
+					catalog = nextCatalog;
+					track = nextTrack;
+					clips->clear();
+					if (catalog)
+						for (auto it = catalog->constBegin(); it != catalog->constEnd(); ++it)
+						{
+							const auto& clip = *it.value().clip;
+							auto* item = new QListWidgetItem(QString("%1\n%2 frames at %3 FPS")
+								.arg(it.value().name, Number(clip.keys.back().frame), Number(clip.tempo)), clips);
+							item->setData(Qt::UserRole, it.key());
+						}
+					SelectId(clips, clipId);
+					layers->clear();
+					if (track)
+						for (int i = 0; i < track->size(); ++i)
+						{
+							const auto& layer = (*track)[i];
+							const auto name = catalog ? catalog->value(layer.clipId).name : layer.clipId;
+							auto* item = new QListWidgetItem(
+								QString("%1. %2%3\nstart %4 | weight %5 | speed %6")
+									.arg(i+1).arg(name, layer.sample.enabled ? QString() : QString(" (muted)"),
+										Number(layer.sample.start), Number(layer.sample.weight), Number(layer.sample.speed)), layers);
+							item->setData(Qt::UserRole, layer.id);
+						}
+					SelectId(layers, layerId);
+					if (reloadFields)
+						LoadSelectedLayer();
+				}
+				UpdateEnabled();
+			}
+
+			void LoadSelectedLayer()
+			{
+				const QString id = SelectedId(layers);
+				if (!track)
+					return;
+				for (const auto& layer : *track)
+				{
+					if (layer.id != id)
+						continue;
+					const QSignalBlocker clipSignals(clips);
+					SelectId(clips, layer.clipId);
+					start->setText(Number(layer.sample.start));
+					speed->setText(Number(layer.sample.speed));
+					weight->setText(Number(layer.sample.weight));
+					int index = mask->findData(int(layer.sample.mask));
+					if (index < 0)
+					{
+						mask->addItem(QString("Custom mask %1").arg(layer.sample.mask), int(layer.sample.mask));
+						index = mask->count() - 1;
+					}
+					mask->setCurrentIndex(index);
+					mute->setChecked(!layer.sample.enabled);
+					break;
+				}
+			}
+
+			void UpdateEnabled()
+			{
+				const auto* tl = FindAnimationLayerTarget(targetId);
+				const bool idle = AnimationLayerEditorIdle();
+				const bool cube = tl && tl->type == e_tl_type_CUBE;
+				const bool supported = cube && AnimationLayerTimelineSupported(tl) &&
+					!AnimationLayerBlockedTargets(tl->id).contains(tl->id);
+				const bool editable = idle && supported && !tl->lock;
+				if (!cube)
+					targetLabel->setText("Select one cube in the timeline, then choose Use selected cube.");
+				else
+				{
+					QString text = "Target: " + tl->display_name.ToStr().QStr();
+					if (!supported)
+						text += " (layers suspended: root cube without constraints required)";
+					else if (tl->lock)
+						text += " (locked)";
+					else if (!idle)
+						text += " (finish current editor operation)";
+					targetLabel->setText(text);
+				}
+				const bool clipSelected = !SelectedId(clips).isEmpty();
+				const bool layerSelected = !SelectedId(layers).isEmpty();
+				capture->setEnabled(idle && cube);
+				removeClip->setEnabled(idle && clipSelected);
+				add->setEnabled(editable && clipSelected);
+				update->setEnabled(editable && clipSelected && layerSelected);
+				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
+			}
+
+			bool CurrentTrack()
+			{
+				if (AnimationTrackOf(FindAnimationLayerTarget(targetId)) == track)
+					return true;
+				Refresh(true);
+				status->setText("Layer changed in the editor. Review the values and retry.");
+				return false;
+			}
+
+			void Run(const QString& action, const QJsonObject& args)
+			{
+				const auto result = ExecuteAnimationLayerAction(action, args);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA"))
+				{
+					std::fprintf(stderr, "ANIM_LAYER_WIDGET_ACTION %s ok=%d enabled=%d\n",
+						action.toUtf8().constData(), result.ok() ? 1 : 0, args.value("enabled").toBool() ? 1 : 0);
+					std::fflush(stderr);
+				}
+#endif
+				if (!result.ok())
+				{
+					status->setText(result.error);
+					return;
+				}
+				Refresh(true, result.value.value("layer_id").toString());
+				if (action == "create_animation_layer_clip")
+					SelectId(clips, result.value.value("clip_id").toString());
+				UpdateEnabled();
+				status->setText("Saved to project history.");
+			}
+
+			void Capture()
+			{
+				bool firstOk = false, lastOk = false;
+				const double first = captureStart->text().toDouble(&firstOk);
+				const double last = captureEnd->text().toDouble(&lastOk);
+				if (!firstOk || !lastOk)
+				{
+					status->setText("Enter valid first and last frames.");
+					return;
+				}
+				Run("create_animation_layer_clip", {{"save_id", targetId}, {"name", clipName->text()},
+					{"start_frame", first}, {"end_frame", last}});
+			}
+
+			void EditLayer(bool existing)
+			{
+				if (existing && !CurrentTrack())
+					return;
+				bool startOk = false, speedOk = false, weightOk = false;
+				const double startValue = start->text().toDouble(&startOk);
+				const double speedValue = speed->text().toDouble(&speedOk);
+				const double weightValue = weight->text().toDouble(&weightOk);
+				if (!startOk || !speedOk || !weightOk)
+				{
+					status->setText("Start, speed and weight must be numbers.");
+					return;
+				}
+				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
+					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
+					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}};
+				if (existing)
+					args["layer_id"] = SelectedId(layers);
+				Run("set_animation_layer", args);
+			}
+
+			void Trace()
+			{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
+					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
+					{
+						QPoint localCenter = widget->rect().center();
+						if (widget == mute)
+						{
+							QStyleOptionButton option;
+							option.initFrom(mute);
+							option.text = mute->text();
+							option.icon = mute->icon();
+							option.iconSize = mute->iconSize();
+							option.state |= mute->isChecked() ? QStyle::State_On : QStyle::State_Off;
+							const QRect hit = mute->style()->subElementRect(QStyle::SE_CheckBoxClickRect, &option, mute);
+							std::fprintf(stderr, "ANIM_LAYER_MUTE checked=%d\n", mute->isChecked() ? 1 : 0);
+							localCenter = hit.center();
+						}
+						const QPoint center = widget->mapToGlobal(localCenter);
+						std::fprintf(stderr, "ANIM_LAYER_UI %s wid=%llu x=%d y=%d enabled=%d\n",
+							widget->objectName().toUtf8().constData(), static_cast<unsigned long long>(winId()),
+							center.x(), center.y(), widget->isEnabled() ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+			}
+
+			QString targetId;
+			std::shared_ptr<const AnimationClipCatalog> catalog;
+			std::shared_ptr<const StoredAnimationTrack> track;
+			QLabel* targetLabel;
+			QLabel* status;
+			QListWidget* clips;
+			QListWidget* layers;
+			QLineEdit* clipName;
+			QLineEdit* captureStart;
+			QLineEdit* captureEnd;
+			QLineEdit* start;
+			QLineEdit* speed;
+			QLineEdit* weight;
+			QComboBox* mask;
+			QCheckBox* mute;
+			QPushButton* capture;
+			QPushButton* removeClip;
+			QPushButton* add;
+			QPushButton* update;
+			QPushButton* remove;
+		};
+
+		QPointer<LayerDialog> layerDialog;
+		quint64 projectGeneration = 0;
+	}
+
+	void QueueAnimationLayerDialog()
+	{
+		if (!App || !App->mainWindow || !global::_app)
+			return;
+		const QString target = SelectedCube();
+		const quint64 generation = projectGeneration;
+		QTimer::singleShot(0, App->mainWindow, [target, generation]
+		{
+			if (!App || !App->mainWindow || App->mainWindow->closing || !global::_app || generation != projectGeneration)
+				return;
+			if (!layerDialog)
+				layerDialog = new LayerDialog(App->mainWindow, target);
+			layerDialog->show();
+			layerDialog->raise();
+			layerDialog->activateWindow();
+		});
+	}
+
+	void CloseAnimationLayerDialog()
+	{
+		++projectGeneration;
+		if (layerDialog)
+		{
+			layerDialog->close();
+			layerDialog.clear();
+		}
+	}
+}

@@ -2070,39 +2070,63 @@ namespace CppProject
 								return tl;
 				throw QString("native pixel scene object creation failed");
 			};
+			global::_app->setting_place_new = false;
 			auto* camera = create(e_bench_tab_CAMERA, e_tl_type_CAMERA);
-			auto* subject = create(e_bench_tab_SHAPE, -1);
-			const VecType origin = point3D_copy(camera->world_pos);
-			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
-			const VecType position = vec3_add(origin, vec3_mul(vec3_normalize(vec3_sub(ahead, origin)), IntType(100)));
+			auto* subject = create(e_bench_tab_SHAPE, e_tl_type_CUBE);
+			global::_app->content_x = 0;
+			global::_app->content_y = 0;
+			global::_app->content_width = width;
+			global::_app->content_height = height;
+			const IntType viewId = global::_app->view_main;
+			auto* view = ObjTypeOpt(obj_view, viewId);
+			check(view != nullptr, "native click fixture has no view");
+			view->renderer = e_renderer_QUICK;
+			view->gizmos = false;
+			tl_deselect_all();
+			app_update_tl_edit(scope);
+			view_update_surface(scope, viewId, camera->id);
+			check(global::render_camera == camera->id, "native click camera setup not active");
+			const VecType origin = point3D_copy(global::cam_from);
+			const VecType ahead = point3D_copy(global::cam_to);
+			const VecType position = vec3_sub(vec3_add(origin, vec3_mul(vec3_normalize(vec3_sub(ahead, origin)), IntType(100))), VecType(0, 0, 4));
 			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position);
 			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position, true);
 			tl_update_values(ScopeAny(subject->id));
 			subject->update_matrix = true;
 			tl_update_matrix(ScopeAny(subject->id));
-			global::_app->content_x = 0;
-			global::_app->content_y = 0;
-			global::_app->content_width = width;
-			global::_app->content_height = height;
+			view_update_surface(scope, viewId, camera->id);
+			check(subject->render_visible > 0 && !subject->placed && !(subject->lock > 0) &&
+				global::render_camera == camera->id, "native click fixture is not render-visible and unlocked");
 			auto pick = [&](QPoint point)
 			{
 				tl_deselect_all();
 				app_update_tl_edit(scope);
 				gmlGlobal::mouse_x = point.x();
 				gmlGlobal::mouse_y = point.y();
-				view_click(scope, global::_app->view_main, camera->id, false);
-				return subject->selected.ToBool();
+				view_click(scope, viewId, camera->id, false);
+				QVector<IntType> selection;
+				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
+					if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (tl->selected > 0)
+							selection.append(tl->id);
+				return selection;
 			};
 			NativePixelLegacy = true;
 			const QPoint center(width / 2, height / 2), corner(0, 0);
-			check(pick(center) && !pick(corner), "legacy native click fixture must hit centered cube and miss background");
+			const QVector<IntType> wanted{subject->id};
+			const auto centerSelection = pick(center);
+			const auto cornerSelection = pick(corner);
+			std::fprintf(stderr, "native legacy pick scene camera %lld cube %lld center count %d center first %lld corner count %d corner first %lld\n",
+				(long long)camera->id, (long long)subject->id, centerSelection.size(),
+				(long long)centerSelection.value(0, -1), cornerSelection.size(), (long long)cornerSelection.value(0, -1));
+			check(centerSelection == wanted && cornerSelection.isEmpty(), "legacy native click fixture must hit centered cube and miss background");
 			for (int trial = 0; trial < 8; ++trial)
 			{
 				NativePixelLegacy = order[trial];
 				const int before = NativePixelDirectCount;
 				QElapsedTimer timer;
 				timer.start();
-				check(pick(center) && !pick(corner), "native click selection differs from full readback");
+				check(pick(center) == wanted && pick(corner).isEmpty(), "native click selection differs from full readback");
 				const qint64 ns = timer.nsecsElapsed();
 				check(NativePixelDirectCount - before == (NativePixelLegacy ? 0 : 2), "native click fast path did not execute twice");
 				std::fprintf(stderr, "native pixel click trial %d %s %lld\n", trial, NativePixelLegacy ? "legacy" : "direct", (long long)ns);

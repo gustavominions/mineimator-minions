@@ -546,6 +546,7 @@ jobs:
           export MINEIMATOR_NATIVE_SINGLE_PIXEL_TEST=1
           cd "$GITHUB_WORKSPACE/build-editor"
           timeout 180 xvfb-run -a -e "$root/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/editor.log" 2>&1 || { cat "$root/editor.log"; exit 1; }
+          grep -F 'native legacy pick scene camera' "$root/editor.log"
           grep -F 'native one-pixel readback: exact generated texture and viewport click parity passed' "$root/editor.log"
 
       - name: compare point shadow render paths

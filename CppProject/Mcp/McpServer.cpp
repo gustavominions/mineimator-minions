@@ -8189,7 +8189,8 @@ namespace CppProject
 			if (camera)
 			{
 				row["camera_save_id"] = camera->save_id.ToStr().QStr();
-				row["distance"] = (track->world_pos - camera->world_pos).GetLength();
+				const VecType offset = track->world_pos - camera->world_pos;
+				row["distance"] = offset.GetLength();
 			}
 			return row;
 		};

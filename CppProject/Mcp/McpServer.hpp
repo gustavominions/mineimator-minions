@@ -70,6 +70,8 @@ namespace CppProject
 		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
+		QJsonObject ToolSetRendererVisibility(const QJsonObject& args);
+		QJsonObject ToolSetLightShadows(const QJsonObject& args);
 		QJsonObject ToolSetAreaLightShape(const QJsonObject& args);
 		QJsonObject ToolSetRotationPivot(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
@@ -77,6 +79,7 @@ namespace CppProject
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolGetCameraLens(const QJsonObject& args);
 		QJsonObject ToolSetCameraLens(const QJsonObject& args);
+		QJsonObject ToolCameraCutSheet(const QJsonObject& args);
 		QJsonObject ToolCameraCut(const QJsonObject& args, bool apply);
 		QJsonObject ToolCameraFocusTarget(const QJsonObject& args, bool apply);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
@@ -109,6 +112,8 @@ namespace CppProject
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolGetShaderGraph(const QJsonObject& args);
 		QJsonObject ToolSetShaderGraph(const QJsonObject& args);
+		QJsonObject ToolExportShaderGraph(const QJsonObject& args);
+		QJsonObject ToolImportShaderGraph(const QJsonObject& args);
 		QJsonObject ToolGetColorGrading();
 		QJsonObject ToolSetColorGrading(const QJsonObject& args);
 		QJsonObject ToolGetGradePreset(const QJsonObject& args);

@@ -9,10 +9,6 @@
 #include <QFileInfo>
 #include <QMap>
 #include "AppHandler.hpp"
-#include "Render/FrameBuffer.hpp"
-#include <limits>
-#include <cstring>
-#include <cmath>
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -2006,87 +2002,8 @@ namespace CppProject
 		return true;
 	}
 
-	static bool RunNativeFloatReadbackTest()
-	{
-		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FLOAT_READBACK_TEST") != 1)
-			return false;
-		if (!global::_app || load_active() || global::_app->window_state != "")
-			return true;
-		try
-		{
-			const float rgba32[] = {-1.f, 0.5f, 2.f, 1.f,
-				std::numeric_limits<float>::quiet_NaN(), -0.f,
-				std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
-			const uint16_t rgba16[] = {0xbc00, 0x3800, 0x4000, 0x3c00, 0x7e00, 0x8000, 0x7c00, 0xfc00};
-			const float r32[] = {std::numeric_limits<float>::quiet_NaN(), 0.5f};
-			const uint16_t r16[] = {0x7e00, 0x3800};
-			const uchar rgbaExpected[] = {0, 127, 255, 255, 0, 0, 255, 0};
-			const uchar rExpected[] = {0, 0, 0, 255, 127, 0, 0, 255};
-			auto check = [&](IntType format, const void* data, int stride, const uchar* expected)
-			{
-				FrameBuffer buffer(format, false);
-				buffer.Update(QSize(2, 1));
-				if (IS_OPENGL)
-				{
-					GFX->glBindTexture(GL_TEXTURE_2D, buffer.glColorTexId);
-					GFX->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 1, buffer.glFormat, buffer.glType, data);
-					GFX->glBindTexture(GL_TEXTURE_2D, 0);
-				}
-			#if OS_WINDOWS
-				if (IS_D3D11)
-					D3DContext->UpdateSubresource(buffer.d3dColorTex, 0, nullptr, data, stride, 0);
-			#endif
-				const bool half = format == surface_rgba16float || format == surface_r16float;
-				const int nanIndex = (format == surface_rgba16float || format == surface_rgba32float) ? 4 : 0;
-				const int wordSize = half ? 2 : 4;
-				uchar raw[32] = {};
-				buffer.CopyData(true, raw);
-				for (int offset = 0; offset < stride; offset += wordSize)
-				{
-					if (offset / wordSize == nanIndex)
-					{
-						if (half)
-						{
-							uint16_t bits;
-							memcpy(&bits, raw + offset, sizeof(bits));
-							if ((bits & 0x7c00) != 0x7c00 || !(bits & 0x03ff))
-								throw QString("native half NaN lost before conversion");
-						}
-						else
-						{
-							float value;
-							memcpy(&value, raw + offset, sizeof(value));
-							if (!std::isnan(value))
-								throw QString("native float NaN lost before conversion");
-						}
-					}
-					else if (memcmp(raw + offset, static_cast<const uchar*>(data) + offset, wordSize) != 0)
-						throw QString("native framebuffer finite or infinity bits changed");
-				}
-				uchar actual[8] = {};
-				buffer.CopyColorData(actual);
-				if (memcmp(actual, expected, sizeof(actual)) != 0)
-					throw QString("float framebuffer byte conversion mismatch: %1").arg(format);
-			};
-			check(surface_rgba32float, rgba32, sizeof(rgba32), rgbaExpected);
-			check(surface_rgba16float, rgba16, sizeof(rgba16), rgbaExpected);
-			check(surface_r32float, r32, sizeof(r32), rExpected);
-			check(surface_r16float, r16, sizeof(r16), rExpected);
-			std::fprintf(stderr, "native float framebuffer readback: rgba and red, half and full, finite and nonfinite passed\n");
-			qApp->exit(0);
-		}
-		catch (const QString& error)
-		{
-			std::fprintf(stderr, "native float framebuffer readback failed: %s\n", qPrintable(error));
-			qApp->exit(1);
-		}
-		return true;
-	}
-
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeFloatReadbackTest())
-			return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

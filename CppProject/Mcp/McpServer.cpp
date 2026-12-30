@@ -1279,6 +1279,9 @@ namespace CppProject
 				{"description", "Inspect this camera instead of the current default preview camera"}};
 			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Planned video start; default 0"}};
 			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Exclusive planned video end; default timeline length"}};
+			p["start_marker_save_id"] = MakeProp("string", "Optional authored cue start, paired with end_marker_save_id");
+			p["end_marker_save_id"] = MakeProp("string", "Exclusive authored cue end; use the marker save_id");
+			p["use_timeline_region"] = MakeProp("boolean", "Use the editor\u0027s selected timeline range instead of frame or marker bounds");
 			p["fps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 240}, {"description", "Planned output FPS; default 30"}};
 			tools.append(MakeToolDef("get_shot_context", "Read the exact default preview camera or an explicit camera, its current local lens settings and authored keyframe span, scene camera/light counts and a non-rendering video range estimate. Readiness fields describe current editor gates, not guaranteed GPU or output-file success.", p));
 		}
@@ -1378,6 +1381,23 @@ namespace CppProject
 			p["lock"] = MakeProp("boolean", "Lock timeline");
 			p["ghost"] = MakeProp("boolean", "Ghost mode");
 			tools.append(MakeToolDef("set_timeline_flags", "Set hide, lock, or ghost flags on one timeline. Each changed flag is a separate undo step.", p));
+		}
+		{
+			QJsonObject p;
+			p["renderer"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"quick", "standard", "realistic"}}};
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Timeline save_id")}, {"visible", MakeProp("boolean", "Native renderer visibility flag")}}},
+				{"required", QJsonArray{"save_id", "visible"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_renderer_visibility", "Set the native visibility mask for one renderer across explicit timelines in one undo action. Other renderer flags, authored visibility, selection and child timelines are unchanged.", p, {"renderer", "targets"}));
+		}
+		{
+			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")}, {"shadows", MakeProp("boolean", "Enable native light shadow casting")}}},
+				{"required", QJsonArray{"save_id", "shadows"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_shadows", "Toggle native shadow casting for up to 256 explicit point, spot or area lights in one undo step. Not recursive; no animation or selection changes.", p, {"targets"}));
 		}
 		{
 			QJsonObject p;
@@ -1644,10 +1664,20 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 5 may also include a single checker or gradient under the same spatial restrictions. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, version 5 RGB channel graph, version 6 scalar range graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Version 5 requires at least one of red, green, blue or rgb_luma (RGB input to scalar), or combine_rgb (three scalar inputs to RGB, in r,g,b order). rgb_luma uses 0.2126/0.7152/0.0722 weights in graph numeric space without gamma conversion. Version 6 requires at least one of remap01 or smoothstep (scalar value, low, high), or step (scalar value, edge). remap01 clamps the normalized position from low to high, including reversed ranges; smoothstep applies t*t*(3-2*t). Equal bounds are rejected. step returns zero below edge and one otherwise. Versions 5 and 6 may include a single checker or gradient under the same spatial restrictions. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"output_path", MakeProp("string", "Absolute path to a new .migraph file in an existing directory")}};
+			tools.append(MakeToolDef("export_shader_graph", "Save the committed validated material graph as canonical JSON for reuse. Existing files are not replaced; scene and history are unchanged.", p, {"save_id", "output_path"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Shape timeline save_id")},
+				{"path", MakeProp("string", "Absolute path to an existing .migraph file (up to 64 KiB)")}};
+			tools.append(MakeToolDef("import_shader_graph", "Validate a reusable material graph file, then apply it as one native undo action. Invalid files leave the current graph untouched.", p, {"save_id", "path"}));
 		}
 		{
 			QJsonObject p;
@@ -1801,6 +1831,12 @@ namespace CppProject
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["offset"] = MakeProp("integer", "Nonnegative offset into sorted authored frames; default 0");
+			p["limit"] = MakeProp("integer", "Page size 1 to 32; default 32");
+			tools.append(MakeToolDef("get_camera_cut_sheet", "List sorted authored camera keyframe positions, missing aligned keys, exclusive or ambiguous visibility, and native selection override at aligned frames. Read-only, no interpolation or evaluated cut ranges.", p));
 		}
 		{
 			QJsonObject p;
@@ -2163,6 +2199,8 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_renderer_visibility") return ToolSetRendererVisibility(args);
+		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2170,6 +2208,7 @@ namespace CppProject
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "get_camera_cut_sheet") return ToolCameraCutSheet(args);
 		if (name == "get_camera_cut") return ToolCameraCut(args, false);
 		if (name == "set_camera_cut") return ToolCameraCut(args, true);
 		if (name == "get_camera_focus_target") return ToolCameraFocusTarget(args, false);
@@ -2204,6 +2243,8 @@ namespace CppProject
 		if (name == "set_render_settings") return ToolSetRenderSettings(args);
 		if (name == "get_shader_graph") return ToolGetShaderGraph(args);
 		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
+		if (name == "export_shader_graph") return ToolExportShaderGraph(args);
+		if (name == "import_shader_graph") return ToolImportShaderGraph(args);
 		if (name == "get_color_grading") return ToolGetColorGrading();
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "get_grade_preset") return ToolGetGradePreset(args);
@@ -2598,6 +2639,11 @@ namespace CppProject
 	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
+		if (tl->mode_visible.Size() > e_renderer_REALISTIC)
+			o["renderer_visibility"] = QJsonObject{{"quick", bool(tl->mode_visible.Value(e_renderer_QUICK))},
+				{"standard", bool(tl->mode_visible.Value(e_renderer_STANDARD))}, {"realistic", bool(tl->mode_visible.Value(e_renderer_REALISTIC))}};
+		if (type_is_light(tl->type))
+			o["casts_shadows"] = bool(tl->shadows > 0);
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3196,6 +3242,68 @@ namespace CppProject
 		return MakeJsonResult(SerializeTimelineSummary(tl));
 	}
 
+	QJsonObject McpServer::ToolSetRendererVisibility(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["renderer"].isString() || !args["targets"].isArray() ||
+			args["targets"].toArray().isEmpty() || args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Specify a renderer and 1 to 256 explicit timeline targets.", true);
+		const QString name = args["renderer"].toString();
+		IntType renderer;
+		if (name == "quick") renderer = e_renderer_QUICK;
+		else if (name == "standard") renderer = e_renderer_STANDARD;
+		else if (name == "realistic") renderer = e_renderer_REALISTIC;
+		else return MakeTextResult("Renderer must be quick, standard or realistic.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing || global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the active editor operation first.", true);
+
+		struct Target
+		{
+			obj_timeline* timeline;
+			bool visible;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 || !item["visible"].isBool())
+				return MakeTextResult("Each target requires save_id and a boolean visible.", true);
+			auto* timeline = FindTimelineByArg(item);
+			if (!timeline || timeline->lock > 0 || seen.contains(timeline->id) || timeline->mode_visible.Size() <= renderer)
+				return MakeTextResult("Choose distinct unlocked timelines with native renderer flags.", true);
+			seen.insert(timeline->id);
+			const bool visible = item["visible"].toBool();
+			const bool differs = bool(timeline->mode_visible.Value(renderer)) != visible;
+			targets.push_back({timeline, visible, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_mode_visible, false);
+			idVar(history, mode_renderer) = renderer;
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.visible;
+				history_save_var(ScopeAny(history.ToInt()), target.timeline->id, target.timeline->mode_visible.Value(renderer), value);
+				target.timeline->mode_visible[renderer] = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray results;
+		for (const auto& target : targets)
+			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
+				{"visible", target.visible}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"renderer", name}, {"changed", changed}, {"targets", results}});
+	}
+
 	QJsonObject McpServer::ToolSetTimelineFlags(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
@@ -3301,6 +3409,64 @@ namespace CppProject
 		global::_app->project_changed = true;
 		view_changed();
 		return result();
+	}
+
+	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Expected 1 to 256 explicit light shadow targets.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing ||
+			global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the active editor operation first.", true);
+
+		struct Target
+		{
+			obj_timeline* light;
+			bool shadows;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 ||
+				!item["shadows"].isBool())
+				return MakeTextResult("Each target requires save_id and a boolean shadows.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool shadows = item["shadows"].toBool();
+			const bool differs = bool(light->shadows > 0) != shadows;
+			targets.push_back({light, shadows, differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_shadows, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.shadows;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->shadows, value);
+				target.light->shadows = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray results;
+		for (const auto& target : targets)
+			results.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"casts_shadows", target.shadows}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
@@ -3496,6 +3662,22 @@ namespace CppProject
 		QJsonObject out = CameraLens::Json(reading);
 		out["camera_save_id"] = camera->save_id.ToStr().QStr();
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolCameraCutSheet(const QJsonObject& args)
+	{
+		for (auto it = args.begin(); it != args.end(); ++it)
+			if (it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown cut sheet field.", true);
+		const auto offset = args.value("offset").isUndefined() ? QJsonValue(0) : args.value("offset");
+		const auto limit = args.value("limit").isUndefined() ? QJsonValue(32) : args.value("limit");
+		const double o = offset.toDouble(-1), l = limit.toDouble(-1);
+		if (!offset.isDouble() || !ValidKeyframeFrame(o) || o > 32768 ||
+			!limit.isDouble() || !ValidKeyframeFrame(l) || l < 1 || l > 32)
+			return MakeTextResult("offset must be an integer from 0 to 32768 and limit from 1 to 32.", true);
+		QJsonObject result;
+		QString error;
+		return CameraLens::ReadCutSheet(int(o), int(l), result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolCameraCut(const QJsonObject& args, bool apply)
@@ -5580,6 +5762,43 @@ namespace CppProject
 			return MakeTextResult("Timeline not found.", true);
 		QJsonObject out = MaterialGraph::Describe(timeline);
 		out["save_id"] = timeline->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolExportShaderGraph(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["output_path"].isString() || args["output_path"].toString().isEmpty())
+			return MakeTextResult("Expected save_id and output_path.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		QString path, error;
+		if (!MaterialGraph::WriteGraphFile(args["output_path"].toString(), timeline->materialGraph, path, error))
+			return MakeTextResult(error, true);
+		const QJsonObject graph = MaterialGraph::GraphJson(*timeline->materialGraph->compiled);
+		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", path}, {"save_id", timeline->save_id.ToStr().QStr()},
+			{"version", graph["version"]}, {"node_count", graph["nodes"].toArray().size()}});
+	}
+
+	QJsonObject McpServer::ToolImportShaderGraph(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() ||
+			!args["path"].isString() || args["path"].toString().isEmpty())
+			return MakeTextResult("Expected save_id and path.", true);
+		auto* timeline = FindTimelineByArg(args);
+		if (!MaterialGraph::Supports(timeline))
+			return MakeTextResult("Shader graph requires a shape timeline.", true);
+		QString error;
+		auto document = MaterialGraph::ReadGraphFile(args["path"].toString(), error);
+		if (!document)
+			return MakeTextResult(error, true);
+		const bool changed = !timeline->materialGraph || timeline->materialGraph->serialized != document->serialized;
+		if (!MaterialGraph::SetDocument(timeline, std::move(document)))
+			return MakeTextResult("Could not apply graph file.", true);
+		QJsonObject out = MaterialGraph::Describe(timeline);
+		out["save_id"] = timeline->save_id.ToStr().QStr();
+		out["changed"] = changed;
 		return MakeJsonResult(out);
 	}
 
@@ -8482,19 +8701,61 @@ namespace CppProject
 			args["camera_save_id"].toString().size() > 256))
 			return MakeTextResult("camera_save_id must be a nonempty string of at most 256 characters.", true);
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
-			if (it.key() != "camera_save_id" && it.key() != "start_frame" && it.key() != "end_frame" && it.key() != "fps")
+			if (it.key() != "camera_save_id" && it.key() != "start_frame" && it.key() != "end_frame" && it.key() != "fps" &&
+				it.key() != "start_marker_save_id" && it.key() != "end_marker_save_id" && it.key() != "use_timeline_region")
 				return MakeTextResult("Unknown shot context property: " + it.key(), true);
 
 		auto* app = global::_app;
-		const double start = args["start_frame"].toDouble(0);
-		const double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
+		double start = args["start_frame"].toDouble(0);
+		double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
 		const double fps = args["fps"].toDouble(30);
+		const bool frameBounds = args.contains("start_frame") || args.contains("end_frame");
+		const bool markerBounds = args.contains("start_marker_save_id") || args.contains("end_marker_save_id");
+		if (args.contains("use_timeline_region") && !args["use_timeline_region"].isBool())
+			return MakeTextResult("use_timeline_region must be boolean.", true);
+		const bool regionBounds = args["use_timeline_region"].toBool();
+		if (int(frameBounds) + int(markerBounds) + int(regionBounds) > 1)
+			return MakeTextResult("Choose frame bounds, marker bounds or the timeline region.", true);
+		QJsonValue region(QJsonValue::Null);
+		const double regionStart = app->timeline_region_start.ToReal(), regionEnd = app->timeline_region_end.ToReal();
+		if (app->timeline_region_start != null_ && app->timeline_region_end != null_ &&
+			std::isfinite(regionStart) && std::isfinite(regionEnd) && regionStart >= 0 && regionEnd > regionStart)
+			region = QJsonObject{{"start_frame", regionStart}, {"end_frame", regionEnd}};
+		QJsonObject markers;
+		if (markerBounds)
+		{
+			auto findMarker = [&](const char* key) -> obj_marker* {
+				if (!args[key].isString() || args[key].toString().isEmpty() || args[key].toString().size() > 256)
+					return nullptr;
+				const VarType found = save_id_find(StringType(args[key].toString()));
+				return found == null_ ? nullptr : ObjTypeOpt(obj_marker, found.ToInt());
+			};
+			obj_marker* first = findMarker("start_marker_save_id");
+			obj_marker* last = findMarker("end_marker_save_id");
+			if (!first || !last)
+				return MakeTextResult("Provide two existing native cue marker save_ids.", true);
+			start = first->pos.ToReal();
+			end = last->pos.ToReal();
+			auto cue = [](obj_marker* marker) {
+				return QJsonObject{{"marker_save_id", marker->save_id.ToStr().QStr()},
+					{"name", marker->name.ToStr().QStr()}, {"frame", marker->pos.ToReal()}};
+			};
+			markers = QJsonObject{{"start", cue(first)}, {"end", cue(last)}};
+		}
+		else if (regionBounds)
+		{
+			if (region.isNull())
+				return MakeTextResult("No native timeline region is selected.", true);
+			start = regionStart;
+			end = regionEnd;
+		}
 		if ((args.contains("start_frame") && (!args["start_frame"].isDouble() || !std::isfinite(start) || start < 0)) ||
 			(args.contains("end_frame") && (!args["end_frame"].isDouble() || !std::isfinite(end) || end < 0)) ||
 			(args.contains("fps") && (!args["fps"].isDouble() || !std::isfinite(fps) || fps < 1 || fps > RenderMaxFps || fps != std::floor(fps))))
 			return MakeTextResult("Frame bounds must be finite nonnegative numbers and fps must be an integer from 1 to 240.", true);
-		if (end <= start && (args.contains("start_frame") || args.contains("end_frame")))
-			return MakeTextResult("end_frame must be greater than start_frame.", true);
+		if ((frameBounds || markerBounds || regionBounds) &&
+			(!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start))
+			return MakeTextResult("Range end must be greater than its nonnegative start.", true);
 		const double tempo = app->project_tempo.ToReal();
 		const uint64_t frames = start >= 0 && end > start ? ExportJob::FrameCount(start, end, tempo, fps) : 0;
 
@@ -8559,6 +8820,10 @@ namespace CppProject
 			{"queue_preconditions", QJsonObject{{"editor_idle", idle}, {"saved_project_present", saved},
 				{"paused", !renderQueueRunning && renderQueueActive < 0}, {"manifest_not_blocked", !renderQueuePersistenceBlocked},
 				{"remaining_slots", qint64(RenderQueueMaxJobs - renderQueue.size())}}}};
+		out["timeline_region"] = region;
+		out["range_source"] = markerBounds ? "markers" : regionBounds ? "timeline_region" : frameBounds ? "frames" : "full";
+		if (markerBounds)
+			out["cue_markers"] = markers;
 		return MakeJsonResult(out);
 	}
 

@@ -13,6 +13,7 @@
 #include "Render/Raycast.hpp"
 #include "Render/VertexBufferRenderer.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <QSaveFile>
@@ -509,6 +510,25 @@ namespace CppProject
 		}
 		
 		return -1;
+	}
+
+	VarType surface_getpixel_once(IntType id, IntType x, IntType y)
+	{
+		if (Surface* surf = FindSurface(id))
+		{
+			if (surf->frameBuffer->format == surface_rgba8unorm && !surf->frameBuffer->depthOnly &&
+				!surf->size.isEmpty() && surf->size == surf->frameBuffer->size && !surf->cacheColorData)
+			{
+				GFX->SubmitBatch();
+				QPoint point{int(x), int(y)};
+				point.rx() = std::clamp(point.x(), 0, surf->size.width() - 1);
+				point.ry() = std::clamp(point.y(), 0, surf->size.height() - 1);
+				uchar rgba[4] = {};
+				if (surf->frameBuffer->ReadRgba8Pixel(point, rgba))
+					return GFX->QColorToInt(QColor(rgba[0], rgba[1], rgba[2], rgba[3]));
+			}
+		}
+		return surface_getpixel(id, x, y);
 	}
 
 	IntType surface_getpixel_ext(IntType id, IntType x, IntType y)

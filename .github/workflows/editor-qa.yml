@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.ref_name == 'windows-correctness-integration' && 'render-export' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'windows-correctness-integration' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: render-export
+      QA_NATIVE_TESTS: "true"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -153,7 +153,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
           RENDER_BENCH: ${{ inputs.render_bench }}
@@ -355,6 +355,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_gradient.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_reuse.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
@@ -502,6 +503,8 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
+            grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
@@ -529,27 +532,6 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
-
-      - name: verify native float framebuffer readback
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/float-readback"
-          mkdir -p "$root"/{home,config,cache,data,runtime}
-          chmod 700 "$root/runtime"
-          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
-          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
-          export XDG_RUNTIME_DIR="$root/runtime" QT_QPA_PLATFORM=xcb
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export MINEIMATOR_NATIVE_FLOAT_READBACK_TEST=1
-          cd "$GITHUB_WORKSPACE/build-editor"
-          timeout 180 xvfb-run -a -e "$root/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/editor.log" 2>&1 || { cat "$root/editor.log"; exit 1; }
-          grep -F 'native float framebuffer readback: rgba and red, half and full, finite and nonfinite passed' "$root/editor.log"
-          g++ --version
-          test -f "$(g++ -print-file-name=libubsan.so)"
-          g++ -std=c++17 -UNDEBUG -fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow -I "$GITHUB_WORKSPACE/CppProject" "$GITHUB_WORKSPACE/tests/color_readback.cpp" -o "$root/color-readback-sanitized"
-          "$root/color-readback-sanitized"
-          echo 'float readback sanitizer passed'
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

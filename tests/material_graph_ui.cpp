@@ -264,6 +264,40 @@ namespace CppProject
 			check(timeline->materialGraph && timeline->materialGraph->compiled && !timeline->materialGraph->compiled->checker &&
 				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 1, "V2 removal did not return to V1");
 
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V3 setup clear failed");
+			const RealType mathHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.25");
+			add(MaterialGraph::Op::OneMinus);
+			pin(1, "output");
+			pin(2, "input");
+			pin(2, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(!timeline->materialGraph && global::_app->history_amount == mathHistory, "V3 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.75 &&
+				global::_app->history_amount == mathHistory + 1, "V3 canvas Apply failed");
+			const auto mathText = timeline->materialGraph->serialized;
+			MaterialGraph::Compiled mathParsed;
+			check(MaterialGraph::ReadGraph(QJsonDocument::fromJson(mathText.toUtf8()).object(), mathParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(mathParsed))->serialized == mathText,
+				"V3 canvas graph does not roundtrip through shared parser");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == mathHistory + 1, "V3 no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.5");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.5 &&
+				global::_app->history_amount == mathHistory + 2, "V3 reload/edit lost version or result");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");

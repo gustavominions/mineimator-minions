@@ -95,4 +95,31 @@ int main()
 		{"id":2,"op":"subtract","inputs":[1,1]}],"outputs":{"metallic":2}})"), roundtrip, error));
 	assert(roundtrip.checker && !roundtrip.checker->spatial && OutputJson(roundtrip)["metallic"].toDouble() == 0);
 	assert(GraphJson(roundtrip)["version"].toInt() == 2);
+
+	assert(ReadGraph(Parse(R"({"version":3,"nodes":[
+		{"id":1,"op":"scalar","value":0.5},{"id":2,"op":"scalar","value":2},
+		{"id":3,"op":"divide","inputs":[1,2]},{"id":4,"op":"one_minus","inputs":[3]}],
+		"outputs":{"roughness":4}})"), compiled, error));
+	assert(GraphJson(compiled)["version"].toInt() == 3 && OutputJson(compiled)["roughness"].toDouble() == .75);
+	const auto math = Canonical(compiled);
+	assert(ReadGraph(Parse(math), roundtrip, error) && Canonical(roundtrip) == math);
+	auto badMath = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty() && Canonical(roundtrip) == math);
+	};
+	badMath(R"({"version":1,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"absolute","inputs":[1]}],"outputs":{}})");
+	badMath(R"({"version":2,"nodes":[{"id":1,"op":"uv_checker","cells":2},{"id":2,"op":"one_minus","inputs":[1]}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"scalar","value":0},{"id":2,"op":"divide","inputs":[1,1]}],"outputs":{}})");
+	badMath(R"({"version":3,"nodes":[{"id":1,"op":"uv_checker","cells":4},{"id":2,"op":"divide","inputs":[1,1]}],"outputs":{}})");
+	assert(ReadGraph(Parse(R"({"version":3,"nodes":[{"id":1,"op":"uv_checker","cells":3},
+		{"id":2,"op":"one_minus","inputs":[1]},{"id":3,"op":"color","value":[1,0,0]},
+		{"id":4,"op":"color","value":[0,0,1]},{"id":5,"op":"mix","inputs":[3,4,2]}],
+		"outputs":{"tint":5}})"), roundtrip, error));
+	assert(roundtrip.checker && roundtrip.checker->spatial && GraphJson(roundtrip)["version"].toInt() == 3);
+	const auto flip = OutputJson(roundtrip)["tint"].toObject();
+	assert(flip["low"].toArray() == QJsonArray({0.0, 0.0, 1.0}));
+	assert(flip["high"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+	const auto spatialMath = Canonical(roundtrip);
+	assert(ReadGraph(Parse(spatialMath), compiled, error) && Canonical(compiled) == spatialMath);
 }

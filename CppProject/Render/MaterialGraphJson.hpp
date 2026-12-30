@@ -8,8 +8,9 @@
 
 namespace CppProject::MaterialGraph
 {
-	inline constexpr std::array<const char*, 8> OpNames{
-		"scalar", "color", "add", "subtract", "multiply", "mix", "clamp01", "scale_color"
+	inline constexpr std::array<const char*, 13> OpNames{
+		"scalar", "color", "add", "subtract", "multiply", "mix", "clamp01", "scale_color",
+		"divide", "minimum", "maximum", "absolute", "one_minus"
 	};
 	inline constexpr std::array<const char*, SocketCount> SocketNames{
 		"tint", "roughness", "metallic", "emissive"
@@ -32,6 +33,7 @@ namespace CppProject::MaterialGraph
 		case Error::TypeMismatch: return "socket type mismatch";
 		case Error::NumericRange: return "numeric value out of range";
 		case Error::InvalidOutput: return "missing output node";
+		case Error::DivisionByZero: return "division by zero";
 		}
 		return "unknown error";
 	}
@@ -92,10 +94,11 @@ namespace CppProject::MaterialGraph
 			return fail("expected version, nodes, and outputs");
 		Graph graph;
 		NodeId version;
-		if (!ReadId(object["version"], version) || (version != Version && version != 2))
+		if (!ReadId(object["version"], version) || (version != Version && version != 2 && version != 3))
 			return fail("unsupported graph version");
 		NodeId mask = 0;
 		NodeId cells = 0;
+		bool extended = false;
 		const QJsonArray nodes = object["nodes"].toArray();
 		if (nodes.size() > int(MaxNodes))
 			return fail("too many nodes");
@@ -112,9 +115,9 @@ namespace CppProject::MaterialGraph
 			const QString name = entry["op"].toString();
 			if (name == "uv_checker")
 			{
-				if (version != 2 || mask || entry.size() != 3 ||
+				if (version == Version || mask || entry.size() != 3 ||
 					!ReadId(entry["cells"], cells) || cells > MaxCheckerCells)
-					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2");
+					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2 or 3");
 				mask = node.id;
 				node.op = Op::Scalar;
 				graph.nodes.push_back(node);
@@ -124,6 +127,12 @@ namespace CppProject::MaterialGraph
 			if (op == OpNames.end())
 				return fail(prefix + "unknown operation");
 			node.op = static_cast<Op>(op - OpNames.begin());
+			if (ExtendedMath(node.op))
+			{
+				if (version != 3)
+					return fail(prefix + "extended math requires version 3");
+				extended = true;
+			}
 			if (entry.size() != 3)
 				return fail(prefix + "unexpected node fields");
 			if (node.op == Op::Scalar)
@@ -168,6 +177,8 @@ namespace CppProject::MaterialGraph
 
 		if (version == 2 && !mask)
 			return fail("version 2 requires one UV checker node");
+		if (version == 3 && !extended)
+			return fail("version 3 requires an extended math node");
 		return CompileDocumentGraph(std::move(graph), mask, cells, output, error);
 	}
 
@@ -199,7 +210,10 @@ namespace CppProject::MaterialGraph
 		for (std::size_t i = 0; i < SocketCount; ++i)
 			if (compiled.graph.outputs[i])
 				outputs[SocketNames[i]] = double(compiled.graph.outputs[i]);
-		return QJsonObject{{"version", compiled.checker ? 2 : int(compiled.graph.version)}, {"nodes", nodes}, {"outputs", outputs}};
+		const bool extended = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return ExtendedMath(node.op); });
+		return QJsonObject{{"version", extended ? 3 : compiled.checker ? 2 : int(compiled.graph.version)},
+			{"nodes", nodes}, {"outputs", outputs}};
 	}
 
 	inline QJsonObject OutputJson(const Compiled& compiled)

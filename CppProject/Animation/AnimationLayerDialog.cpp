@@ -283,7 +283,7 @@ namespace CppProject
 				{
 					QString text = "Target: " + tl->display_name.ToStr().QStr();
 					if (!supported)
-						text += " (layers suspended: root cube without constraints required)";
+						text += " (layers suspended: unconstrained cube/folder ancestry required)";
 					else if (tl->lock)
 						text += " (locked)";
 					else if (!idle)

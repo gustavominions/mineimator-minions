@@ -1940,6 +1940,18 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct light-management effect keyframe");
+			tools.append(MakeToolDef("get_camera_exposure", "Read authored native exposure multiplier and equivalent stops from one direct camera light-management effect keyframe. Zero multiplier has no finite stops.", p, {"camera_save_id", "frame"}));
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"camera_save_id", p["camera_save_id"]}, {"frame", p["frame"]},
+				{"stops", QJsonObject{{"type", "number"}, {"minimum", -8}, {"maximum", 8}}}}},
+				{"required", QJsonArray{"camera_save_id", "frame", "stops"}}, {"additionalProperties", false}};
+			QJsonObject targets{{"targets", QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}}}};
+			tools.append(MakeToolDef("set_camera_exposure_keys", "Author exposure stops on existing direct light-management camera effect keys in one native undo action. Native multiplier is 2^stops rounded to five decimals; no gamma, tone mapper, visibility or selection changes.", targets, {"targets"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2371,6 +2383,8 @@ namespace CppProject
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
+		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
+		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
 		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
@@ -4181,6 +4195,36 @@ namespace CppProject
 		}
 		result["changed"] = changed;
 		return MakeJsonResult(result);
+	}
+
+	QJsonObject McpServer::ToolCameraExposure(const QJsonObject& args, bool apply)
+	{
+		auto valid = [](const QJsonObject& item) {
+			return item["camera_save_id"].isString() && !item["camera_save_id"].toString().isEmpty() &&
+				item["camera_save_id"].toString().size() <= 256 && item["frame"].isDouble() &&
+				ValidKeyframeFrame(item["frame"].toDouble());
+		};
+		QJsonObject result;
+		QString error;
+		if (!apply)
+		{
+			if (args.size() != 2 || !valid(args))
+				return MakeTextResult("Specify camera_save_id and an existing integer effect keyframe.", true);
+			return CameraLens::ReadExposure(FindCameraByArg(args), args["frame"].toDouble(), result, error)
+				? MakeJsonResult(result) : MakeTextResult(error, true);
+		}
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing camera exposure keyframes.", true);
+		QVector<CameraLens::ExposureTarget> targets;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			if (item.size() != 3 || !valid(item) || !item["stops"].isDouble())
+				return MakeTextResult("Each exposure target needs camera_save_id, frame and numeric stops.", true);
+			targets.push_back({FindCameraByArg(item), item["frame"].toDouble(), item["stops"].toDouble()});
+		}
+		return CameraLens::ApplyExposures(targets, result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)

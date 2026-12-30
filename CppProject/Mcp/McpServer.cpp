@@ -1336,6 +1336,13 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
+			p["position"] = MakeArrayProp("number", "Authored native XYZ rotation pivot in local geometry coordinates", 3);
+			p["enabled"] = MakeProp("boolean", "Override the native template pivot; defaults to true when position is provided");
+			tools.append(MakeToolDef("set_rotation_pivot", "Inspect or edit a native rotation pivot. This moves the local geometry relative to the transform origin, without rewriting transform keys. Pivot coordinates and override flag are separate native undo actions when both change.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Optional frame number to create/update a keyframe; defaults to current marker");
 			p["values"] = MakeProp("object", "Map of e_value names (e.g. POS_X, ROT_Y, SCA_Z, ALPHA, RGB_MUL '#RRGGBB', CAM_FOV, LIGHT_STRENGTH, TEXT, TRANSITION) to values");
@@ -2013,6 +2020,7 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
@@ -2889,6 +2897,74 @@ namespace CppProject
 			view_changed();
 		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
+	}
+
+	QJsonObject McpServer::ToolSetRotationPivot(const QJsonObject& args)
+	{
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl)
+			return MakeTextResult("Timeline not found.", true);
+		const bool supported = tl->value_type.IntValue(e_value_type_ROT_POINT) > 0 &&
+			tl->value_type.IntValue(e_value_type_TRANSFORM_ROT) > 0;
+		auto vec = [](const VarType& p) {
+			return QJsonArray{p.Value(X_).ToReal(), p.Value(Y_).ToReal(), p.Value(Z_).ToReal()};
+		};
+		auto result = [&]() {
+			QJsonObject out{{"save_id", tl->save_id.ToStr().QStr()}, {"supported", supported}};
+			if (supported)
+			{
+				out["position"] = vec(tl->rot_point);
+				out["effective_position"] = vec(tl->rot_point_render);
+				out["enabled"] = tl->rot_point_custom > 0;
+				out["template_pivot_available"] = tl->temp != null_ && tl->part_of == null_;
+			}
+			return MakeJsonResult(out);
+		};
+		const bool setPosition = args.contains("position");
+		const bool setEnabled = args.contains("enabled");
+		if (!setPosition && !setEnabled)
+			return result();
+		if (!supported || tl->lock || global::frame_inline_target != null_ ||
+			global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::history_undo || global::history_redo)
+			return MakeTextResult("Timeline must support rotation pivots, be unlocked, and the editor must be idle.", true);
+		if ((setEnabled && !args["enabled"].isBool()) ||
+			(setPosition && (!IsNumericPoint(args["position"], 3) || (setEnabled && !args["enabled"].toBool()))))
+			return MakeTextResult("position requires three native coordinates and an enabled override.", true);
+		const bool enabled = setEnabled ? args["enabled"].toBool() : true;
+		VarType point = tl->rot_point;
+		if (setPosition)
+		{
+			const QJsonArray values = args["position"].toArray();
+			for (const QJsonValue& component : values)
+				if (!std::isfinite(component.toDouble()) || std::abs(component.toDouble()) > no_limit)
+					return MakeTextResult("Rotation pivot coordinate is outside the native range.", true);
+			point = point3D(values[0].toDouble(), values[1].toDouble(), values[2].toDouble());
+		}
+		const bool pointChanged = setPosition && vec(point) != vec(tl->rot_point);
+		const bool flagChanged = enabled != bool(tl->rot_point_custom > 0);
+		if (!pointChanged && !flagChanged)
+			return result();
+
+		QScopedValueRollback<BoolType> separate(global::history_separate, true);
+		const ScopeAny app(global::_app->id);
+		if (pointChanged)
+		{
+			const VarType history = history_save_var_start(app, ID_action_tl_rotpoint_all, false);
+			history_save_var(ScopeAny(history.ToInt()), tl->id, tl->rot_point, point);
+			tl->rot_point = point;
+		}
+		if (flagChanged)
+		{
+			const VarType history = history_save_var_start(app, ID_action_tl_rotpoint_custom, false);
+			history_save_var(ScopeAny(history.ToInt()), tl->id, tl->rot_point_custom, VarType(enabled));
+			tl->rot_point_custom = enabled;
+		}
+		tl_update_rot_point(ScopeAny(tl->id));
+		tl_update_matrix(ScopeAny(global::_app->id));
+		global::_app->project_changed = true;
+		view_changed();
+		return result();
 	}
 
 	QJsonObject McpServer::ToolSetTimelineValues(const QJsonObject& args)

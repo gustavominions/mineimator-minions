@@ -532,6 +532,71 @@ namespace CppProject
 			props["keyframe_limit"] = limit;
 		}
 
+
+		void AddNativeCueProps(QJsonObject& p)
+		{
+			p["start_marker_save_id"] = MakeProp("string", "Optional authored cue start, paired with end_marker_save_id");
+			p["end_marker_save_id"] = MakeProp("string", "Exclusive authored cue end; use the marker save_id");
+			p["use_timeline_region"] = MakeProp("boolean", "Use the editor's selected timeline range instead of frame or marker bounds");
+		}
+
+		struct NativeCueRange
+		{
+			double start = 0, end = 0;
+			bool frameBounds = false, markerBounds = false, regionBounds = false;
+			QJsonValue region{QJsonValue::Null};
+			QJsonObject markers;
+			bool named() const { return markerBounds || regionBounds; }
+		};
+
+		QString ResolveNativeCueRange(const QJsonObject& args, NativeCueRange& range)
+		{
+			auto* app = global::_app;
+			range.start = args["start_frame"].toDouble(0);
+			range.end = args["end_frame"].toDouble(app->timeline_length.ToReal());
+			range.frameBounds = args.contains("start_frame") || args.contains("end_frame");
+			range.markerBounds = args.contains("start_marker_save_id") || args.contains("end_marker_save_id");
+			if (args.contains("use_timeline_region") && !args["use_timeline_region"].isBool())
+				return "use_timeline_region must be boolean.";
+			range.regionBounds = args["use_timeline_region"].toBool();
+			if (int(range.frameBounds) + int(range.markerBounds) + int(range.regionBounds) > 1)
+				return "Choose frame bounds, marker bounds or the timeline region.";
+			const double regionStart = app->timeline_region_start.ToReal(), regionEnd = app->timeline_region_end.ToReal();
+			if (app->timeline_region_start != null_ && app->timeline_region_end != null_ &&
+				std::isfinite(regionStart) && std::isfinite(regionEnd) && regionStart >= 0 && regionEnd > regionStart)
+				range.region = QJsonObject{{"start_frame", regionStart}, {"end_frame", regionEnd}};
+			if (range.markerBounds)
+			{
+				auto findMarker = [&](const char* key) -> obj_marker* {
+					if (!args[key].isString() || args[key].toString().isEmpty() || args[key].toString().size() > 256)
+						return nullptr;
+					const VarType found = save_id_find(StringType(args[key].toString()));
+					return found == null_ ? nullptr : ObjTypeOpt(obj_marker, found.ToInt());
+				};
+				obj_marker* first = findMarker("start_marker_save_id");
+				obj_marker* last = findMarker("end_marker_save_id");
+				if (!first || !last)
+					return "Provide two existing native cue marker save_ids.";
+				range.start = first->pos.ToReal();
+				range.end = last->pos.ToReal();
+				auto cue = [](obj_marker* marker) {
+					return QJsonObject{{"marker_save_id", marker->save_id.ToStr().QStr()},
+						{"name", marker->name.ToStr().QStr()}, {"frame", marker->pos.ToReal()}};
+				};
+				range.markers = QJsonObject{{"start", cue(first)}, {"end", cue(last)}};
+			}
+			else if (range.regionBounds)
+			{
+				if (range.region.isNull())
+					return "No native timeline region is selected.";
+				range.start = regionStart;
+				range.end = regionEnd;
+			}
+			if (range.named() && (!std::isfinite(range.start) || !std::isfinite(range.end) || range.start < 0 || range.end <= range.start))
+				return "Range end must be greater than its nonnegative start.";
+			return {};
+		}
+
 		QJsonObject MakeToolDef(const QString& name, const QString& desc, const QJsonObject& props, const QStringList& required = {})
 		{
 			QJsonObject schema;
@@ -2135,6 +2200,7 @@ namespace CppProject
 			p["bitrate"] = QJsonObject{{"type", "integer"}, {"default", 4000000}, {"description", "Video bitrate in bps"}};
 			p["start_frame"] = QJsonObject{{"type", "number"}, {"default", 0}, {"description", "Optional start frame"}};
 			p["end_frame"] = MakeProp("number", "Optional exclusive end frame (default timeline_length)");
+			AddNativeCueProps(p);
 			p["watermark"] = QJsonObject{{"type", "boolean"}, {"default", false}};
 			p["include_audio"] = QJsonObject{{"type", "boolean"}, {"default", false}};
 			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to keep active for the entire export");
@@ -2162,6 +2228,7 @@ namespace CppProject
 			p["camera_save_id"] = MakeProp("string", "Camera save_id for the entire image sequence");
 			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "First included project frame"}};
 			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Exclusive end greater than start"}};
+			AddNativeCueProps(p);
 			p["width"] = QJsonObject{{"type", "integer"}, {"minimum", RenderMinSide}, {"maximum", RenderMaxWidth}, {"description", "Default project width"}};
 			p["height"] = QJsonObject{{"type", "integer"}, {"minimum", RenderMinSide}, {"maximum", RenderMaxHeight}, {"description", "Default project height"}};
 			p["fps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", RenderMaxFps}, {"default", 30}};
@@ -2171,7 +2238,7 @@ namespace CppProject
 			p["png_compression"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", RenderMaxPngCompression}, {"description", "Optional lossless PNG compression: 0 none, 9 highest; omitted uses encoder default"}};
 			p["watermark"] = QJsonObject{{"type", "boolean"}, {"default", false}};
 			tools.append(MakeToolDef("export_image_sequence", "Render a bounded frame interval to numbered PNGs asynchronously. Poll get_export_status; cancel retains completed images. Restart in a new directory.", p,
-				{"output_directory", "camera_save_id", "start_frame", "end_frame"}));
+				{"output_directory", "camera_save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -6893,7 +6960,8 @@ namespace CppProject
 			outputs.insert(RenderQueuePathKey(entry.outputPath));
 		QVector<RenderQueueEntry> accepted;
 		const QSet<QString> allowed{"output_path", "camera_save_id", "width", "height", "fps", "bitrate",
-			"renderer", "start_frame", "end_frame", "include_audio", "watermark", "project_path", "samples"};
+			"renderer", "start_frame", "end_frame", "include_audio", "watermark", "project_path", "samples",
+			"start_marker_save_id", "end_marker_save_id", "use_timeline_region"};
 		for (const QJsonValue& value : entries)
 		{
 			if (!value.isObject())
@@ -6936,8 +7004,11 @@ namespace CppProject
 			if ((input.contains("start_frame") && !input["start_frame"].isDouble()) ||
 				(input.contains("end_frame") && !input["end_frame"].isDouble()))
 				return MakeTextResult("Queued frame bounds must be numbers.", true);
-			const double start = input["start_frame"].toDouble(0);
-			const double end = input["end_frame"].toDouble(global::_app->timeline_length.ToReal());
+			NativeCueRange range;
+			const QString rangeError = ResolveNativeCueRange(input, range);
+			if (!rangeError.isEmpty())
+				return MakeTextResult(rangeError, true);
+			const double start = range.start, end = range.end;
 			entry.total = ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps);
 			if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start ||
 				!entry.total || entry.total > RenderMaxFrames)
@@ -7654,7 +7725,8 @@ namespace CppProject
 		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
 			return MakeTextResult("Wait for the editor to become idle before exporting a PNG sequence.", true);
 		const QSet<QString> allowed{"output_directory", "camera_save_id", "start_frame", "end_frame",
-			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples", "png_compression"};
+			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples", "png_compression",
+			"start_marker_save_id", "end_marker_save_id", "use_timeline_region"};
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 			if (!allowed.contains(it.key()))
 				return MakeTextResult("Unknown PNG sequence option: " + it.key(), true);
@@ -7678,9 +7750,13 @@ namespace CppProject
 			!integer("height", global::_app->project_video_height.ToReal(), RenderMinSide, RenderMaxHeight, height) ||
 			!integer("fps", 30, 1, RenderMaxFps, fps))
 			return MakeTextResult("Invalid PNG sequence dimensions or fps.", true);
-		if (!args["start_frame"].isDouble() || !args["end_frame"].isDouble())
-			return MakeTextResult("Start and end frames must be numbers.", true);
-		const double start = args["start_frame"].toDouble(), end = args["end_frame"].toDouble();
+		NativeCueRange range;
+		const QString rangeError = ResolveNativeCueRange(args, range);
+		if (!rangeError.isEmpty())
+			return MakeTextResult(rangeError, true);
+		if (!range.named() && (!args["start_frame"].isDouble() || !args["end_frame"].isDouble()))
+			return MakeTextResult("Start and end frames must be numbers, or specify a cue range.", true);
+		const double start = range.start, end = range.end;
 		const uint64_t total = ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps);
 		if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start || !total || total > RenderMaxFrames)
 			return MakeTextResult("Invalid PNG sequence frame range (maximum 100000 output frames).", true);
@@ -7755,6 +7831,10 @@ namespace CppProject
 		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 			return MakeTextResult("An export is already in progress.", true);
 
+		NativeCueRange range;
+		const QString rangeError = ResolveNativeCueRange(args, range);
+		if (!rangeError.isEmpty())
+			return MakeTextResult(rangeError, true);
 		QString outPath = args["output_path"].toString().trimmed();
 		if (outPath.isEmpty())
 			return MakeTextResult("output_path is required.", true);
@@ -7767,7 +7847,6 @@ namespace CppProject
 		if (!ParseExportSamples(args, requestedRenderer, samples))
 			return MakeTextResult("samples must be an integer from 1 to 256 for Realistic rendering only.", true);
 
-		QDir().mkpath(QFileInfo(outPath).absolutePath());
 		QString ext = QFileInfo(outPath).suffix().toLower();
 		if (ext.isEmpty()) { ext = "mp4"; outPath += ".mp4"; }
 
@@ -7802,14 +7881,15 @@ namespace CppProject
 				return MakeTextResult("Camera timeline not found.", true);
 		}
 
-		RealType startFrame = args.contains("start_frame") ? args["start_frame"].toDouble() : 0.0;
-		RealType endFrame = args.contains("end_frame") ? args["end_frame"].toDouble() : global::_app->timeline_length.ToReal();
+		RealType startFrame = range.named() ? range.start : (args.contains("start_frame") ? args["start_frame"].toDouble() : 0.0);
+		RealType endFrame = range.named() ? range.end : (args.contains("end_frame") ? args["end_frame"].toDouble() : global::_app->timeline_length.ToReal());
 		if (endFrame <= startFrame)
 			endFrame = startFrame + global::_app->project_tempo.ToReal() * 3.0;
 
 		uint64_t totalFrames = ExportJob::FrameCount(startFrame, endFrame, global::_app->project_tempo.ToReal(), fps);
-		if (!totalFrames)
+		if (!totalFrames || (range.named() && totalFrames > RenderMaxFrames))
 			return MakeTextResult("Invalid frame range or framerate.", true);
+		QDir().mkpath(QFileInfo(outPath).absolutePath());
 
 		popup_close(ScopeAny(global::_app->id));
 		global::_app->export_filename = StringType(outPath);
@@ -9457,49 +9537,14 @@ namespace CppProject
 				return MakeTextResult("Unknown shot context property: " + it.key(), true);
 
 		auto* app = global::_app;
-		double start = args["start_frame"].toDouble(0);
-		double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
-		const double fps = args["fps"].toDouble(30);
-		const bool frameBounds = args.contains("start_frame") || args.contains("end_frame");
-		const bool markerBounds = args.contains("start_marker_save_id") || args.contains("end_marker_save_id");
-		if (args.contains("use_timeline_region") && !args["use_timeline_region"].isBool())
-			return MakeTextResult("use_timeline_region must be boolean.", true);
-		const bool regionBounds = args["use_timeline_region"].toBool();
-		if (int(frameBounds) + int(markerBounds) + int(regionBounds) > 1)
-			return MakeTextResult("Choose frame bounds, marker bounds or the timeline region.", true);
-		QJsonValue region(QJsonValue::Null);
-		const double regionStart = app->timeline_region_start.ToReal(), regionEnd = app->timeline_region_end.ToReal();
-		if (app->timeline_region_start != null_ && app->timeline_region_end != null_ &&
-			std::isfinite(regionStart) && std::isfinite(regionEnd) && regionStart >= 0 && regionEnd > regionStart)
-			region = QJsonObject{{"start_frame", regionStart}, {"end_frame", regionEnd}};
-		QJsonObject markers;
-		if (markerBounds)
-		{
-			auto findMarker = [&](const char* key) -> obj_marker* {
-				if (!args[key].isString() || args[key].toString().isEmpty() || args[key].toString().size() > 256)
-					return nullptr;
-				const VarType found = save_id_find(StringType(args[key].toString()));
-				return found == null_ ? nullptr : ObjTypeOpt(obj_marker, found.ToInt());
-			};
-			obj_marker* first = findMarker("start_marker_save_id");
-			obj_marker* last = findMarker("end_marker_save_id");
-			if (!first || !last)
-				return MakeTextResult("Provide two existing native cue marker save_ids.", true);
-			start = first->pos.ToReal();
-			end = last->pos.ToReal();
-			auto cue = [](obj_marker* marker) {
-				return QJsonObject{{"marker_save_id", marker->save_id.ToStr().QStr()},
-					{"name", marker->name.ToStr().QStr()}, {"frame", marker->pos.ToReal()}};
-			};
-			markers = QJsonObject{{"start", cue(first)}, {"end", cue(last)}};
-		}
-		else if (regionBounds)
-		{
-			if (region.isNull())
-				return MakeTextResult("No native timeline region is selected.", true);
-			start = regionStart;
-			end = regionEnd;
-		}
+		NativeCueRange range;
+		const QString error = ResolveNativeCueRange(args, range);
+		if (!error.isEmpty())
+			return MakeTextResult(error, true);
+		const double start = range.start, end = range.end, fps = args["fps"].toDouble(30);
+		const bool frameBounds = range.frameBounds, markerBounds = range.markerBounds, regionBounds = range.regionBounds;
+		const auto& region = range.region;
+		const auto& markers = range.markers;
 		if ((args.contains("start_frame") && (!args["start_frame"].isDouble() || !std::isfinite(start) || start < 0)) ||
 			(args.contains("end_frame") && (!args["end_frame"].isDouble() || !std::isfinite(end) || end < 0)) ||
 			(args.contains("fps") && (!args["fps"].isDouble() || !std::isfinite(fps) || fps < 1 || fps > RenderMaxFps || fps != std::floor(fps))))

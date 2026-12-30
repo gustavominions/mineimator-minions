@@ -1870,6 +1870,17 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"camera_save_id", MakeProp("string", "Camera save_id")},
+				{"frame", MakeProp("integer", "Existing camera keyframe")},
+				{"focal_length_mm", MakeProp("number", "Positive focal length in mm")},
+				{"sensor_height_mm", MakeProp("number", "Vertical gate in mm, default 24")}}},
+				{"required", QJsonArray{"camera_save_id", "frame", "focal_length_mm"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_camera_lens_keys", "Author focal lengths across existing camera keyframes in one native undo action. Preserves selection, marker, other channels and keyframe curves.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["target_save_id"] = MakeProp("string", "Spatial timeline whose world pivot will be focused");
 			tools.append(MakeToolDef("get_camera_focus_target", "Preview optical-axis depth at the current paused marker, using one active camera-local DOF effect with an existing keyframe and no camera shake.", p, {"camera_save_id", "target_save_id"}));
@@ -2245,6 +2256,7 @@ namespace CppProject
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
 		if (name == "get_camera_cut_sheet") return ToolCameraCutSheet(args);
 		if (name == "get_camera_cut") return ToolCameraCut(args, false);
 		if (name == "set_camera_cut") return ToolCameraCut(args, true);
@@ -3845,6 +3857,31 @@ namespace CppProject
 		const bool ok = apply ? CameraLens::ApplyCut(FindCameraByArg(args), frame, result, error) :
 			CameraLens::ReadCut(frame, result, error);
 		return ok ? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolSetCameraLensKeys(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing camera lens keyframes.", true);
+		QVector<CameraLens::LensTarget> targets;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || !item["camera_save_id"].isString() || item["camera_save_id"].toString().isEmpty() ||
+				item["camera_save_id"].toString().size() > 256 || !item["frame"].isDouble() ||
+				!ValidKeyframeFrame(item["frame"].toDouble()) || !item["focal_length_mm"].isDouble() ||
+				(item.contains("sensor_height_mm") && !item["sensor_height_mm"].isDouble()))
+				return MakeTextResult("Each target requires a camera save_id, existing integer frame and numeric focal length.", true);
+			for (auto it = item.constBegin(); it != item.constEnd(); ++it)
+				if (it.key() != "camera_save_id" && it.key() != "frame" && it.key() != "focal_length_mm" && it.key() != "sensor_height_mm")
+					return MakeTextResult("Unknown camera lens keyframe field.", true);
+			targets.push_back({FindCameraByArg(item), item["frame"].toDouble(), item["focal_length_mm"].toDouble(),
+				item["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight)});
+		}
+		QJsonObject result;
+		QString error;
+		return CameraLens::ApplyLenses(targets, result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 
 	QJsonObject McpServer::ToolSetCameraLens(const QJsonObject& args)

@@ -361,7 +361,102 @@ namespace CppProject
 		verify(originalOrder, originalA, "initial");
 		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
 		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
+		tl_deselect_all();
+		tl_keyframe_select(af[1]);
+		tl_keyframe_select(af[2]);
+		app_update_tl_edit(appScope);
+		global::_app->timeline_marker = IntType(0);
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_scale_start(appScope);
+		global::_app->timeline_mouse_pos = IntType(5);
+		action_tl_keyframes_scale(appScope);
+		action_tl_keyframes_move_done(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale 1.25");
+		selectOther(false);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale undo");
+		checkSelection(true, false);
+		selectOther(true);
+		action_toolbar_redo(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale redo");
+		checkSelection(true, true);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale final undo");
+		std::fprintf(stderr, "native timeline scale action and history passed\n");
+		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
 		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
+		std::fflush(stderr);
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native no-op move fixture directory failed");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("noop-keyframe-drag");
+		global::_app->project_file = StringType(directory.filePath("noop-keyframe-drag.miproject"));
+		if (!project_save(appScope))
+			throw QString("native no-op move fixture save failed");
+		const RealType savedAmount = global::_app->history_amount;
+		const RealType savedPosition = global::_app->history_pos;
+		if (!(savedPosition > 0) || global::_app->project_changed)
+			throw QString("native no-op move fixture missing clean redo");
+		const VarType redoEntry = global::_app->history.Value(savedPosition - 1);
+		QFile savedFile(directory.filePath("noop-keyframe-drag.miproject"));
+		if (!savedFile.open(QIODevice::ReadOnly))
+			throw QString("native no-op move fixture read failed");
+		const QByteArray originalFile = savedFile.readAll();
+		savedFile.close();
+		auto verifyNoop = [&](const char* phase) {
+			verify(originalOrder, originalA, phase);
+			if (global::_app->history_amount != savedAmount || global::_app->history_pos != savedPosition ||
+				global::_app->history.Value(savedPosition - 1) != redoEntry || global::_app->project_changed ||
+				global::_app->window_busy != "" || global::_app->timeline_move_kf_stretch)
+				throw QString("native no-op keyframe history: %1").arg(phase);
+			if (!savedFile.open(QIODevice::ReadOnly))
+				throw QString("native no-op move fixture reread failed");
+			const QByteArray bytes = savedFile.readAll();
+			savedFile.close();
+			if (bytes != originalFile)
+				throw QString("native no-op keyframe history changed saved bytes");
+		};
+		auto selectMove = [&]() {
+			tl_deselect_all();
+			tl_keyframe_select(af[1]);
+			tl_keyframe_select(af[2]);
+			app_update_tl_edit(appScope);
+			global::_app->timeline_mouse_pos = IntType(4);
+		};
+		selectMove();
+		action_tl_keyframes_move_start(appScope, af[1]);
+		global::_app->timeline_mouse_pos = IntType(6);
+		action_tl_keyframes_move(appScope);
+		verify(originalOrder, {0, 6, 10, 12}, "native no-op drag preview away");
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_move(appScope);
+		verify(originalOrder, originalA, "native no-op drag preview back");
+		std::fprintf(stderr, "native no-op drag returned to exact keys with preexisting redo verified\n");
+		std::fflush(stderr);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("returned drag discarded redo or dirtied project");
+		selectMove();
+		action_tl_keyframes_move_start(appScope, af[1]);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("stationary drag discarded redo or dirtied project");
+		selectMove();
+		global::_app->timeline_marker = IntType(0);
+		action_tl_keyframes_scale_start(appScope);
+		global::_app->timeline_mouse_pos = IntType(5);
+		action_tl_keyframes_scale(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale preview away");
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_scale(appScope);
+		action_tl_keyframes_move_done(appScope);
+		verifyNoop("returned scale discarded redo or dirtied project");
+		selectOther(true);
+		action_toolbar_redo(appScope);
+		verify({0, 1, 3, 2}, {0, 8, 12, 13}, "preserved preexisting redo");
+		checkSelection(true, true);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "preserved preexisting undo");
+		std::fprintf(stderr, "native no-op keyframe move and scale preserve existing redo, clean project and exact keys\n");
 		std::fflush(stderr);
 	}
 
@@ -1372,6 +1467,50 @@ namespace CppProject
 			project_reset(scope);
 			CheckNativeSaveAsMedia(scope);
 			project_reset(scope);
+			const auto* assets = ObjTypeOpt(obj_minecraft_assets, global::mc_assets);
+			const auto* mc = ObjTypeOpt(obj_resource, global::mc_res);
+			if (!assets || !mc)
+				throw QString("native multipart diagnostic missing bundled assets");
+			const IntType blockId = DsMap(assets->block_name_map).Value(StringType("stone"));
+			const auto* block = ObjTypeOpt(obj_block, blockId);
+			if (!block)
+				throw QString("native multipart diagnostic missing stone block");
+			const StringType statePath = block_get_state_path(block->filename);
+			const VarType stateJson = DsMap(mc->block_json_map).Value(statePath);
+			if (!is_string(stateJson))
+				throw QString("native multipart diagnostic missing bundled state JSON");
+			std::fprintf(stderr, "native multipart bundled stone states %lld path %s\n%s\n",
+				static_cast<long long>(block->state_id_amount), qPrintable(statePath.QStr()), qPrintable(stateJson.ToStr().QStr()));
+			const auto document = QJsonDocument::fromJson(stateJson.ToStr().ToUtf8()).object();
+			int resolved = 0;
+			auto printModel = [&](const QJsonObject& row) {
+				const QString model = row.value("model").toString();
+				if (model.isEmpty())
+					return;
+				const StringType path = block_get_model_path(StringType(model), null_);
+				const VarType value = DsMap(mc->block_json_map).Value(path);
+				if (!is_string(value))
+					throw QString("native multipart diagnostic missing resolved model JSON: %1").arg(path.QStr());
+				std::fprintf(stderr, "native multipart bundled model %s -> %s\n%s\n",
+					qPrintable(model), qPrintable(path.QStr()), qPrintable(value.ToStr().QStr()));
+				++resolved;
+			};
+			auto printVariant = [&](const QJsonValue& variant) {
+				if (variant.isArray())
+					for (const auto& row : variant.toArray())
+						printModel(row.toObject());
+				else
+					printModel(variant.toObject());
+			};
+			const auto variants = document.value("variants").toObject();
+			for (auto it = variants.constBegin(); it != variants.constEnd(); ++it)
+				printVariant(it.value());
+			for (const auto& row : document.value("multipart").toArray())
+				printVariant(row.toObject().value("apply"));
+			if (!resolved)
+				throw QString("native multipart diagnostic found no bundled variant models");
+			std::fprintf(stderr, "native multipart bundled dependency diagnostic resolved %d model references\n", resolved);
+			std::fflush(stderr);
 			qApp->exit(0);
 		}
 		catch (const QString& error)
@@ -1536,6 +1675,7 @@ namespace CppProject
 	bool RunNativeGradeFileUiTest();
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
+	bool RunNativeMaterialMapInspectorTest();
 
 
 	static bool RunNativeRenderQueueDialogTest()
@@ -2931,7 +3071,7 @@ namespace CppProject
 			return;
 		if (RunNativeGradeFileUiTest())
 			return;
-		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

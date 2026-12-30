@@ -1106,6 +1106,7 @@
 		"videotip": "Import an H.264 video. Embedded audio is added as a linked Audio Track."
 	},
 	"popup/": {
+		"render_queue": "Render queue",
 		"save": "Save",
 		"confirm": "Confirm",
 		"cancel": "Cancel",
@@ -4787,7 +4788,21 @@
 		"glint": "Enchantment glint",
 		"glint_speed": "Speed",
 		"glint_strength": "Strength",
-		"light_management": "Light management",
+		"light_management": "Color grading",
+		"grade_warmth": "Warmth",
+		"grade_lift": "Lift",
+		"grade_gamma": "Grade gamma",
+		"grade_gain": "Gain",
+		"grade_lift_color": "Lift color",
+		"grade_gamma_color": "Midtone color",
+		"grade_gain_color": "Gain color",
+		"grade_contrast": "Contrast",
+		"grade_pivot": "Contrast pivot",
+		"grade_copy": "Copy grade",
+		"grade_paste": "Paste grade",
+		"grade_reset": "Reset creative grade",
+		"grade_copied": "Creative grade copied.",
+		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",
@@ -6217,13 +6232,24 @@
 		"light": "LIGHT",
 		"light/": {
 			"color": "Color",
+			"temperature": "Set color from temperature",
+			"temperature/": {
+				"2700": "2700 K",
+				"3200": "3200 K",
+				"5600": "5600 K",
+				"6500": "6500 K",
+				"8000": "8000 K"
+			},
 			"strength": "Strength",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",
+			"area_disk": "Circular projection",
+			"area_disk_tip": "Static disk-shaped area projection. Uses the X size as diameter; does not simulate a physical soft-shadow emitter.",
 			"area_size/": {
 				"x": "X size",
-				"z": "Z size"
+				"z": "Z size",
+				"diameter": "Diameter"
 			},
 			"range": "Range",
 			"fade_size": "Fade size",
@@ -6525,6 +6551,8 @@
 		"emissive_tip": "Brightens the object independently of scene lighting.",
 		"metallic": "Metallic",
 		"roughness": "Roughness",
+		"shader_nodes": "Shader nodes",
+		"camera_lens": "Lens and framing",
 		"normal_strength": "Normal strength",
 		"color": "Color properties",
 		"surface": "Surface properties",

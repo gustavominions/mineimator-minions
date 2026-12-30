@@ -79,6 +79,7 @@ namespace CppProject
 		{
 			withOne (Object, global::history_data, self->id)
 			{
+				history_restore_tl_select_new(self);
 				tl_keyframes_remove();
 				history_restore_tl_select(self);
 				for (IntType t = IntType(0); t < sInt(paste_static_amount); t++)
@@ -100,8 +101,12 @@ namespace CppProject
 		else
 		{
 			VarType pos;
+			IntType hobj;
 			if (global::history_redo)
 			{
+				hobj = global::history_data;
+				withOne (Object, hobj, self->id)
+					history_restore_tl_select(self);
 				pos = idVar(global::history_data, paste_pos);
 				sInt(copy_kf_amount) = idInt(global::history_data, copy_kf_amount);
 				sArr(copy_kf_tl_save_id) = array_copy_1d(idArr(global::history_data, copy_kf_tl_save_id));
@@ -113,7 +118,8 @@ namespace CppProject
 			else
 			{
 				pos = position;
-				withOne (obj_history, history_set(self, ID_action_tl_keyframes_paste), self->id)
+				hobj = history_set(self, ID_action_tl_keyframes_paste);
+				withOne (obj_history, hobj, self->id)
 				{
 					self->paste_pos = pos;
 					self->paste_static_amount = IntType(0);
@@ -138,6 +144,8 @@ namespace CppProject
 			}
 			
 			tl_keyframes_paste(self, pos);
+			withOne (obj_history, hobj, self->id)
+				history_save_tl_select_new(self);
 		}
 		
 		withAll (obj_timeline, self->id)
@@ -173,6 +181,9 @@ namespace CppProject
 				}
 				
 			}
+			else
+				withOne (Object, global::history_data, self->id)
+					history_restore_tl_select(self);
 			tl_keyframes_remove();
 		}
 		
@@ -778,21 +789,21 @@ namespace CppProject
 		marker_list_sort(self);
 	}
 	
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color)
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate)
 	{
 		if (global::history_undo)
 		{
 			withOne (Object, save_id_find(idVar(global::history_data, marker_save_id)), self->id)
 			{
-				color = idVar(global::history_data, marker_color_prev);
-				name = idVar(global::history_data, marker_name_prev);
+				sVar(color) = idVar(global::history_data, marker_color_prev);
+				sVar(name) = idVar(global::history_data, marker_name_prev);
 			}
 			
 		}
 		else
 		{
 			VarType marker, hobj;
-			if (sReal(history_amount) > IntType(0) && (idInt(sArr(history).Value(IntType(0)), script) == ID_action_tl_marker_new) && (idVar(sArr(history).Value(IntType(0)), marker_save_id) == save_id_get(sVar(timeline_marker_edit))))
+			if (!global::history_redo && !separate && sReal(history_pos) == IntType(0) && sReal(history_amount) > IntType(0) && (idInt(sArr(history).Value(IntType(0)), script) == ID_action_tl_marker_new) && (idVar(sArr(history).Value(IntType(0)), marker_save_id) == save_id_get(sVar(timeline_marker_edit))))
 			{
 				idVar(sArr(history)[IntType(0)], marker_name) = name;
 				idVar(sArr(history)[IntType(0)], marker_color) = color;
@@ -804,7 +815,7 @@ namespace CppProject
 			if (!global::history_redo)
 			{
 				marker = sVar(timeline_marker_edit);
-				if (sReal(history_amount) > IntType(0) && (idInt(sArr(history).Value(IntType(0)), script) == ID_action_tl_marker_edit) && (idVar(sArr(history).Value(IntType(0)), marker_save_id) == save_id_get(marker)))
+				if (!separate && sReal(history_pos) == IntType(0) && sReal(history_amount) > IntType(0) && (idInt(sArr(history).Value(IntType(0)), script) == ID_action_tl_marker_edit) && (idVar(sArr(history).Value(IntType(0)), marker_save_id) == save_id_get(marker)))
 				{
 					hobj = sArr(history).ValueRef(IntType(0));
 					idVar(hobj, marker_name_new) = name;
@@ -831,8 +842,8 @@ namespace CppProject
 			{
 				withOne (Object, save_id_find(idVar(global::history_data, marker_save_id)), self->id)
 				{
-					name = idVar(global::history_data, marker_name_new);
-					color = idVar(global::history_data, marker_color_new);
+					sVar(name) = idVar(global::history_data, marker_name_new);
+					sVar(color) = idVar(global::history_data, marker_color_new);
 				}
 				
 			}
@@ -850,8 +861,9 @@ namespace CppProject
 		sBool(settings_menu_above) = true;
 	}
 	
-	void action_tl_marker_new(ScopeAny self)
+	IntType action_tl_marker_new(ScopeAny self, VarType pos, VarType name, VarType color, BoolType showeditor)
 	{
+		IntType result = null_;
 		if (global::history_undo)
 			instance_destroy(self, { save_id_find(idVar(global::history_data, marker_save_id)) });
 		else
@@ -861,7 +873,14 @@ namespace CppProject
 			if (!global::history_redo)
 			{
 				hobj = history_set(self, ID_action_tl_marker_new);
-				marker = (new obj_marker)->id;
+				auto* created = new obj_marker;
+				marker = created->id;
+				if (pos != null_)
+					created->pos = pos;
+				if (name != null_)
+					created->name = name;
+				if (color != null_)
+					created->color = color;
 				withOne (obj_history, hobj, self->id)
 				{
 					self->marker_save_id = save_id_get(marker);
@@ -870,13 +889,15 @@ namespace CppProject
 					self->marker_name = static_cast<obj_marker*>(Obj(marker))->name;
 				}
 				
-				action_tl_marker_editor(self, marker);
+				if (showeditor)
+					action_tl_marker_editor(self, marker);
 			}
 			else
 			{
 				marker = (new obj_marker)->id;
 				withOne (obj_marker, marker, self->id)
 				{
+					self->save_id = idVar(global::history_data, marker_save_id);
 					self->pos = idVar(global::history_data, marker_pos);
 					self->color = idVar(global::history_data, marker_color);
 					self->name = idVar(global::history_data, marker_name);
@@ -885,9 +906,11 @@ namespace CppProject
 			}
 			
 			ds_list_add({ sInt(timeline_marker_list), marker });
+			result = marker;
 		}
 		
 		marker_list_sort(self);
+		return result;
 	}
 	
 	void action_tl_marker_pos(ScopeAny self)

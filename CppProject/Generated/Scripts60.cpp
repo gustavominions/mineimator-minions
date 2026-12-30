@@ -7,10 +7,15 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurves.hpp"
+#include <QHash>
 
 namespace CppProject
 {
-	BoolType project_load(ScopeAny self, VarType fn)
+	BoolType project_load(ScopeAny self, VarType fn, BoolType quiet)
 	{
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
@@ -34,13 +39,64 @@ namespace CppProject
 		StringType ext;
 		IntType rootmap, buf;
 		BoolType legacy;
+		AnimationLayerDocument animationLayers;
+		bool hasLayers = false;
+		PoseCatalog poses;
 		ext = filename_ext(fn);
 		if (ext == /*".miproject"*/ STR(1106) || string_contains(ext, /*".backup"*/ STR(54)))
 		{
 			log({ /*"Opening project"*/ STR(3029), fn });
-			rootmap = project_load_start(fn);
+			const VarType previousFormat = global::load_format;
+			rootmap = project_load_start(fn, true, quiet);
 			if (rootmap == null_)
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
+			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+			const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
+			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat) ||
+				(diskProject && ds_map_exists(rootmap, StringType("pose_library")));
+			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses, global::load_format.ToInt()))
+			{
+				ds_map_destroy(rootmap);
+				global::load_format = previousFormat;
+				log({ StringType("Invalid pose library project"), fn });
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
+				((channelCurves || poseLibrary || diskProject) && ds_map_exists(rootmap, StringType("animation_layers")));
+			bool validLayers = true;
+			if (hasLayers && (channelCurves || poseLibrary || diskProject))
+			{
+				QFile file(fn.ToStr().QStr());
+				QJsonParseError parseError;
+				validLayers = file.open(QIODevice::ReadOnly);
+				if (validLayers)
+				{
+					const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+					validLayers = parseError.error == QJsonParseError::NoError && document.isObject();
+					if (validLayers)
+					{
+						QJsonObject layerInput = document.object();
+						layerInput["format"] = AnimationLayerProjectFormat;
+						validLayers = AnimationLayerJson::DecodeProject(layerInput, animationLayers);
+					}
+				}
+			}
+			else if (hasLayers)
+				validLayers = LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers);
+			if (!validLayers)
+			{
+				ds_map_destroy(rootmap);
+				global::load_format = previousFormat;
+				log({ StringType("Invalid animation layer project"), fn });
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
 			legacy = false;
 		}
 		else
@@ -89,6 +145,15 @@ namespace CppProject
 		}
 		
 		project_load_find_save_ids(self, true);
+		if (hasLayers && !InstallLoadedAnimationLayers(animationLayers))
+		{
+			log({ StringType("Could not resolve animation layer targets"), fn });
+			if (!quiet)
+				error(/*"error/file_corrupted"*/ STR(3158));
+			return false;
+		}
+		if (!poses.isEmpty())
+			global::_app->pose_library = std::make_shared<const PoseCatalog>(std::move(poses));
 		project_load_update(self);
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });
@@ -266,25 +331,91 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	namespace
+	{
+		class ProjectLoadIdIndex
+		{
+			QHash<StringType, IntType> ids;
+			int stringQueries = 0;
+			bool indexed = false;
+
+			static IntType liveCount()
+			{
+				return 1 + Object::GetAll(ID_obj_template).size() + Object::GetAll(ID_obj_timeline).size() +
+					Object::GetAll(ID_obj_resource).size() + Object::GetAll(ID_obj_particle_type).size() +
+					Object::GetAll(ID_obj_marker).size();
+			}
+
+			void add(const VarType& value, IntType id)
+			{
+				if (!is_string(value) || value == /*""*/ STR(0))
+					return;
+				StringType key = value.ToStr();
+				if (!ids.contains(key))
+					ids.insert(key, id);
+			}
+
+			void build()
+			{
+				withOne (app, global::_app->id, noone)
+					add(global::_app->save_id, global::_app->id);
+				withAll (obj_template, noone)
+					add(self->save_id, self->id);
+				withAll (obj_timeline, noone)
+					add(self->save_id, self->id);
+				withAll (obj_resource, noone)
+					add(self->save_id, self->id);
+				withAll (obj_particle_type, noone)
+					add(self->save_id, self->id);
+				withAll (obj_marker, noone)
+					add(self->save_id, self->id);
+				indexed = true;
+			}
+
+		public:
+			VarType find(VarType saveid)
+			{
+				if (saveid == particle_sheet || saveid == particle_template || saveid == project_pack_res)
+					return saveid;
+				if (saveid == /*"default"*/ STR(1527))
+					return project_pack_res;
+				if (!is_string(saveid) || saveid == /*""*/ STR(0))
+					return null_;
+				if (!indexed)
+				{
+					if (stringQueries < 32 && ++stringQueries == 32 && liveCount() >= 64)
+						build();
+					else
+						return save_id_find(saveid);
+				}
+				auto entry = ids.constFind(saveid.ToStr());
+				return entry == ids.constEnd() ? VarType(null_) : VarType(entry.value());
+			}
+		};
+	}
+
 	void project_load_find_save_ids(ScopeAny self, BoolType isproject)
 	{
-		VarType key = ds_map_find_first(global::save_id_map);
-		while (!is_undefined(key))
 		{
-			if (DsMap(global::save_id_map).Value(key) != /*"root"*/ STR(3102) && DsMap(global::save_id_map).Value(key) != /*"default"*/ STR(1527))
+			ProjectLoadIdIndex collisionIds;
+			VarType key = ds_map_find_first(global::save_id_map);
+			while (!is_undefined(key))
 			{
-				if (DsMap(global::save_id_map).Value(key) != project_pack_res && (is_real(DsMap(global::save_id_map).Value(key)) || save_id_find(DsMap(global::save_id_map).Value(key)) != null_))
+				if (DsMap(global::save_id_map).Value(key) != /*"root"*/ STR(3102) && DsMap(global::save_id_map).Value(key) != /*"default"*/ STR(1527))
 				{
-					StringType sid;
-					do
-						sid = save_id_create();
-					while (!(is_undefined(ds_map_find_value(global::save_id_map, sid))));
-					DsMap(global::save_id_map)[key] = sid;
+					if (DsMap(global::save_id_map).Value(key) != project_pack_res && (is_real(DsMap(global::save_id_map).Value(key)) || collisionIds.find(DsMap(global::save_id_map).Value(key)) != null_))
+					{
+						StringType sid;
+						do
+							sid = save_id_create();
+						while (!(is_undefined(ds_map_find_value(global::save_id_map, sid))));
+						DsMap(global::save_id_map)[key] = sid;
+					}
 				}
+				key = ds_map_find_next(global::save_id_map, key);
 			}
-			key = ds_map_find_next(global::save_id_map, key);
 		}
-		
+
 		DsMap(global::save_id_map)[null_] = null_;
 		DsMap(global::save_id_map)[/*"root"*/ STR(3102)] = /*"root"*/ STR(3102);
 		DsMap(global::save_id_map)[/*"default"*/ STR(1527)] = project_pack_res;
@@ -361,139 +492,151 @@ namespace CppProject
 				self->pc_spawn_region_path = save_id_find(self->pc_spawn_region_path);
 		}
 		
-		withAll (obj_timeline, self->id)
 		{
-			if (!self->loaded)
-				continue;
-			self->temp = save_id_find(DsMap(global::save_id_map).Value(self->temp));
-			if (self->type == e_tl_type_SPECIAL_BLOCK && self->temp != null_ && idVar(self->temp, type) == e_temp_type_EQUIPMENT)
-				self->type = e_tl_type_EQUIPMENT;
-			tl_update_value_types(ScopeAny(self));
-			self->part_of = save_id_find(DsMap(global::save_id_map).Value(self->part_of));
-			if (self->has_block_tex && self->part_of == null_)
+			ProjectLoadIdIndex referenceIds;
+			const auto reactiveSource = [&](const VarType& saved) -> VarType {
+				if (!saved.IsString())
+					return null_;
+				const VarType source = referenceIds.find(DsMap(global::save_id_map).Value(saved));
+				return source != null_ && AudioReactiveReferenceType(source.ToInt()) ? source : VarType(null_);
+			};
+			withAll (obj_timeline, self->id)
 			{
-				self->block_tex = save_id_find(DsMap(global::save_id_map).Value(self->block_tex));
-				self->block_tex_material = save_id_find(DsMap(global::save_id_map).Value(self->block_tex_material));
-				self->block_tex_normal = save_id_find(DsMap(global::save_id_map).Value(self->block_tex_normal));
-			}
-			else
-				if (self->has_model_tex && self->part_of == null_)
+				if (!self->loaded)
+					continue;
+				self->temp = referenceIds.find(DsMap(global::save_id_map).Value(self->temp));
+				if (self->type == e_tl_type_SPECIAL_BLOCK && self->temp != null_ && idVar(self->temp, type) == e_temp_type_EQUIPMENT)
+					self->type = e_tl_type_EQUIPMENT;
+				tl_update_value_types(ScopeAny(self));
+				self->part_of = referenceIds.find(DsMap(global::save_id_map).Value(self->part_of));
+				if (self->has_block_tex && self->part_of == null_)
 				{
-					self->model_tex = save_id_find(DsMap(global::save_id_map).Value(self->model_tex));
-					self->model_tex_material = save_id_find(DsMap(global::save_id_map).Value(self->model_tex_material));
-					self->model_tex_normal = save_id_find(DsMap(global::save_id_map).Value(self->model_tex_normal));
+					self->block_tex = referenceIds.find(DsMap(global::save_id_map).Value(self->block_tex));
+					self->block_tex_material = referenceIds.find(DsMap(global::save_id_map).Value(self->block_tex_material));
+					self->block_tex_normal = referenceIds.find(DsMap(global::save_id_map).Value(self->block_tex_normal));
 				}
 				else
-					if (self->type == e_tl_type_TEXT && self->part_of == null_ && !(self->has_temp > 0))
-						self->text_font = save_id_find(DsMap(global::save_id_map).Value(self->text_font));
-			
-			
-			if (global::load_format < e_project_FORMAT_122)
-			{
-				if (self->part_root == null_ && self->part_of != null_ && idVar(self->part_of, type) == e_tl_type_SCENERY && self->type == e_tl_type_SPECIAL_BLOCK)
-				{
-					self->part_root = self->part_of;
-					project_load_set_part_root(ScopeAny(self), self->part_of);
-				}
-			}
-			else
-				self->part_root = save_id_find(DsMap(global::save_id_map).Value(self->part_root));
-			
-			if (self->glint_mode == e_glint_NONE)
-			{
-				self->glint_mode = e_glint_ITEM;
-				if (self->type == e_tl_type_EQUIPMENT || (self->part_root != null_ && idVar(self->part_root, type) == e_tl_type_EQUIPMENT) || (self->part_of != null_ && idVar(self->part_of, type) == e_tl_type_EQUIPMENT))
-					self->glint_mode = e_glint_ARMOR;
-			}
-			if (self->type == e_tl_type_TEXT && self->has_temp > 0 && self->temp != null_ && self->text_aa > 0)
-			{
-				idVar(self->temp, text_aa) = true;
-				self->text_aa = false;
-			}
-			if (self->value_default.ValueRef(e_value_TEXTURE_OBJ) == /*"none"*/ STR(1356))
-				self->value_default[e_value_TEXTURE_OBJ] = IntType(0);
-			else
-				if (self->value_default.ValueRef(e_value_TEXTURE_OBJ) != null_)
-					self->value_default[e_value_TEXTURE_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_OBJ)));
-			
-			if (self->value_default.ValueRef(e_value_TEXTURE_MATERIAL_OBJ) == /*"none"*/ STR(1356))
-				self->value_default[e_value_TEXTURE_MATERIAL_OBJ] = IntType(0);
-			else
-				if (self->value_default.ValueRef(e_value_TEXTURE_MATERIAL_OBJ) != null_)
-					self->value_default[e_value_TEXTURE_MATERIAL_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_MATERIAL_OBJ)));
-			
-			if (self->value_default.ValueRef(e_value_TEXTURE_NORMAL_OBJ) == /*"none"*/ STR(1356))
-				self->value_default[e_value_TEXTURE_NORMAL_OBJ] = IntType(0);
-			else
-				if (self->value_default.ValueRef(e_value_TEXTURE_NORMAL_OBJ) != null_)
-					self->value_default[e_value_TEXTURE_NORMAL_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_NORMAL_OBJ)));
-			
-			if (!(self->animated > 0))
-			{
-				for (IntType v = IntType(0); v < e_value_amount; v++)
-				{
-					if (!tl_value_is_obj(v))
-						continue;
-					if (!tl_value_is_texture(v) && self->value_default.ValueRef(v) != null_)
-						self->value_default[v] = save_id_find(DsMap(global::save_id_map).Value(self->value_default.Value(v)));
-					if (tl_value_is_texture(v) && self->value.Value(v) == /*"none"*/ STR(1356))
-						self->value[v] = IntType(0);
+					if (self->has_model_tex && self->part_of == null_)
+					{
+						self->model_tex = referenceIds.find(DsMap(global::save_id_map).Value(self->model_tex));
+						self->model_tex_material = referenceIds.find(DsMap(global::save_id_map).Value(self->model_tex_material));
+						self->model_tex_normal = referenceIds.find(DsMap(global::save_id_map).Value(self->model_tex_normal));
+					}
 					else
-						if (self->value.Value(v) != null_)
-							self->value[v] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(v)));
-					
+						if (self->type == e_tl_type_TEXT && self->part_of == null_ && !(self->has_temp > 0))
+							self->text_font = referenceIds.find(DsMap(global::save_id_map).Value(self->text_font));
+				
+				
+				if (global::load_format < e_project_FORMAT_122)
+				{
+					if (self->part_root == null_ && self->part_of != null_ && idVar(self->part_of, type) == e_tl_type_SCENERY && self->type == e_tl_type_SPECIAL_BLOCK)
+					{
+						self->part_root = self->part_of;
+						project_load_set_part_root(ScopeAny(self), self->part_of);
+					}
 				}
+				else
+					self->part_root = referenceIds.find(DsMap(global::save_id_map).Value(self->part_root));
+				
+				if (self->glint_mode == e_glint_NONE)
+				{
+					self->glint_mode = e_glint_ITEM;
+					if (self->type == e_tl_type_EQUIPMENT || (self->part_root != null_ && idVar(self->part_root, type) == e_tl_type_EQUIPMENT) || (self->part_of != null_ && idVar(self->part_of, type) == e_tl_type_EQUIPMENT))
+						self->glint_mode = e_glint_ARMOR;
+				}
+				if (self->type == e_tl_type_TEXT && self->has_temp > 0 && self->temp != null_ && self->text_aa > 0)
+				{
+					idVar(self->temp, text_aa) = true;
+					self->text_aa = false;
+				}
+				if (self->value_default.ValueRef(e_value_TEXTURE_OBJ) == /*"none"*/ STR(1356))
+					self->value_default[e_value_TEXTURE_OBJ] = IntType(0);
+				else
+					if (self->value_default.ValueRef(e_value_TEXTURE_OBJ) != null_)
+						self->value_default[e_value_TEXTURE_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_OBJ)));
+				
+				if (self->value_default.ValueRef(e_value_TEXTURE_MATERIAL_OBJ) == /*"none"*/ STR(1356))
+					self->value_default[e_value_TEXTURE_MATERIAL_OBJ] = IntType(0);
+				else
+					if (self->value_default.ValueRef(e_value_TEXTURE_MATERIAL_OBJ) != null_)
+						self->value_default[e_value_TEXTURE_MATERIAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_MATERIAL_OBJ)));
+				
+				if (self->value_default.ValueRef(e_value_TEXTURE_NORMAL_OBJ) == /*"none"*/ STR(1356))
+					self->value_default[e_value_TEXTURE_NORMAL_OBJ] = IntType(0);
+				else
+					if (self->value_default.ValueRef(e_value_TEXTURE_NORMAL_OBJ) != null_)
+						self->value_default[e_value_TEXTURE_NORMAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_NORMAL_OBJ)));
+				
+				self->value_default[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE));
+				if (!(self->animated > 0))
+				{
+					self->value[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
+					for (IntType v = IntType(0); v < e_value_amount; v++)
+					{
+						if (!tl_value_is_obj(v) || v == e_value_MODIFIER_AUDIO_SOURCE)
+							continue;
+						if (!tl_value_is_texture(v) && self->value_default.ValueRef(v) != null_)
+							self->value_default[v] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(v)));
+						if (tl_value_is_texture(v) && self->value.Value(v) == /*"none"*/ STR(1356))
+							self->value[v] = IntType(0);
+						else
+							if (self->value.Value(v) != null_)
+								self->value[v] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(v)));
+						
+					}
+				}
+				self->glint_tex = referenceIds.find(DsMap(global::save_id_map).Value(self->glint_tex));
+				if (self->part_list != null_)
+					for (IntType i = IntType(0); i < ds_list_size(self->part_list); i++)
+						DsList(self->part_list)[i] = referenceIds.find(DsMap(global::save_id_map).Value(DsList(self->part_list).Value(i)));
+				self->parent = referenceIds.find(DsMap(global::save_id_map).Value(self->parent));
+				if (self->parent == null_ || self->parent == project_pack_res)
+					self->parent = global::_app->id;
+				if (!is_array(idVar(self->parent, tree_array)))
+					idVar(self->parent, tree_array) = ArrType::From({});
+				if (self->parent_tree_index < IntType(0))
+					idVar(self->parent, tree_array).Arr().Append(self->id);
+				else
+					idVar(self->parent, tree_array)[self->parent_tree_index] = self->id;
+				
 			}
-			self->glint_tex = save_id_find(DsMap(global::save_id_map).Value(self->glint_tex));
-			if (self->part_list != null_)
-				for (IntType i = IntType(0); i < ds_list_size(self->part_list); i++)
-					DsList(self->part_list)[i] = save_id_find(DsMap(global::save_id_map).Value(DsList(self->part_list).Value(i)));
-			self->parent = save_id_find(DsMap(global::save_id_map).Value(self->parent));
-			if (self->parent == null_ || self->parent == project_pack_res)
-				self->parent = global::_app->id;
-			if (!is_array(idVar(self->parent, tree_array)))
-				idVar(self->parent, tree_array) = ArrType::From({});
-			if (self->parent_tree_index < IntType(0))
-				idVar(self->parent, tree_array).Arr().Append(self->id);
-			else
-				idVar(self->parent, tree_array)[self->parent_tree_index] = self->id;
 			
+			withAll (obj_keyframe, self->id)
+			{
+				if (!self->loaded)
+					continue;
+				self->value[e_value_PATH_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_PATH_OBJ)));
+				self->value[e_value_FOG_DENSITY_PATH] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_FOG_DENSITY_PATH)));
+				self->value[e_value_ATTRACTOR] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_ATTRACTOR)));
+				self->value[e_value_IK_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_IK_TARGET)));
+				self->value[e_value_IK_TARGET_ANGLE] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_IK_TARGET_ANGLE)));
+				self->value[e_value_ROT_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_ROT_TARGET)));
+				self->value[e_value_LOOK_AT_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_LOOK_AT_TARGET)));
+				self->value[e_value_POS_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_POS_TARGET)));
+				self->value[e_value_SCALE_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_SCALE_TARGET)));
+				self->value[e_value_BEND_IK_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_BEND_IK_TARGET)));
+				self->value[e_value_COPY_BEND_TARGET] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_COPY_BEND_TARGET)));
+				if (self->value.Value(e_value_TEXTURE_OBJ) == /*"none"*/ STR(1356))
+					self->value[e_value_TEXTURE_OBJ] = IntType(0);
+				else
+					self->value[e_value_TEXTURE_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_OBJ)));
+				
+				if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == /*"none"*/ STR(1356))
+					self->value[e_value_TEXTURE_MATERIAL_OBJ] = IntType(0);
+				else
+					self->value[e_value_TEXTURE_MATERIAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_MATERIAL_OBJ)));
+				
+				if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == /*"none"*/ STR(1356))
+					self->value[e_value_TEXTURE_NORMAL_OBJ] = IntType(0);
+				else
+					self->value[e_value_TEXTURE_NORMAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_NORMAL_OBJ)));
+				
+				self->value[e_value_SOUND_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_SOUND_OBJ)));
+				self->value[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
+				self->value[e_value_TEXT_FONT] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXT_FONT)));
+			}
 		}
-		
-		withAll (obj_keyframe, self->id)
-		{
-			if (!self->loaded)
-				continue;
-			self->value[e_value_PATH_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_PATH_OBJ)));
-			self->value[e_value_FOG_DENSITY_PATH] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_FOG_DENSITY_PATH)));
-			self->value[e_value_ATTRACTOR] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_ATTRACTOR)));
-			self->value[e_value_IK_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_IK_TARGET)));
-			self->value[e_value_IK_TARGET_ANGLE] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_IK_TARGET_ANGLE)));
-			self->value[e_value_ROT_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_ROT_TARGET)));
-			self->value[e_value_LOOK_AT_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_LOOK_AT_TARGET)));
-			self->value[e_value_POS_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_POS_TARGET)));
-			self->value[e_value_SCALE_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_SCALE_TARGET)));
-			self->value[e_value_BEND_IK_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_BEND_IK_TARGET)));
-			self->value[e_value_COPY_BEND_TARGET] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_COPY_BEND_TARGET)));
-			if (self->value.Value(e_value_TEXTURE_OBJ) == /*"none"*/ STR(1356))
-				self->value[e_value_TEXTURE_OBJ] = IntType(0);
-			else
-				self->value[e_value_TEXTURE_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_OBJ)));
-			
-			if (self->value.Value(e_value_TEXTURE_MATERIAL_OBJ) == /*"none"*/ STR(1356))
-				self->value[e_value_TEXTURE_MATERIAL_OBJ] = IntType(0);
-			else
-				self->value[e_value_TEXTURE_MATERIAL_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_MATERIAL_OBJ)));
-			
-			if (self->value.Value(e_value_TEXTURE_NORMAL_OBJ) == /*"none"*/ STR(1356))
-				self->value[e_value_TEXTURE_NORMAL_OBJ] = IntType(0);
-			else
-				self->value[e_value_TEXTURE_NORMAL_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_NORMAL_OBJ)));
-			
-			self->value[e_value_SOUND_OBJ] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_SOUND_OBJ)));
-			self->value[e_value_TEXT_FONT] = save_id_find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXT_FONT)));
-		}
-		
+
 		withAll (obj_particle_type, self->id)
 		{
 			if (!self->loaded)

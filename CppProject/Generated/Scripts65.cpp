@@ -7,15 +7,39 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
-	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	static bool project_save_scalar_direct(const VarType& value)
 	{
+		return !value.IsContainer() && !value.IsRealRef() && !value.IsVariantRef();
+	}
+
+	static bool project_save_scalar_changed(const VarType& arr, const ArrType* fields, const ArrType& defarr, IntType v)
+	{
+		const VarType* value = fields ? &fields->ValueRef(v) : nullptr;
+		if (value && project_save_scalar_direct(*value))
+			return *value != defarr.ValueRef(v);
+		return arr.Value(v) != defarr.ValueRef(v);
+	}
+
+	template<bool DirectScalar = false>
+	static void project_save_values_impl(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		const ArrType* fields = nullptr;
+		if constexpr (DirectScalar)
+			if (arr.IsArray())
+				fields = &arr.Arr();
 		json_save_object_start(name);
 		for (IntType v = IntType(0); v < e_value_amount; v++)
 		{
-			if (arr.Value(v) != defarr.ValueRef(v))
+			bool changed;
+			if constexpr (DirectScalar)
+				changed = project_save_scalar_changed(arr, fields, defarr, v);
+			else
+				changed = arr.Value(v) != defarr.ValueRef(v);
+			if (changed)
 			{
 				if (tl_value_is_bool(v))
 					json_save_var_bool(DsList(global::value_name_list).Value(v), arr.Value(v));
@@ -35,6 +59,16 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		project_save_values_impl<true>(name, arr, defarr);
+	}
+
 	void project_startup(ScopeAny self)
 	{
 		global::load_queue = ds_priority_create();
@@ -130,6 +164,8 @@ namespace CppProject
 		
 		withAll (obj_timeline, noone)
 		{
+			if (self->type == e_tl_type_MODIFIER && self->modifier_type == e_modifier_AUDIO_REACTIVE)
+				CountAudioReactiveSoundReferences(self->id);
 			if (self->temp != null_ && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template && self->part_of == null_)
 				idVar(self->temp, count)++;
 			ArrType refs = ArrType::From({ self->glint_tex });

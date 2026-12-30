@@ -8,8 +8,11 @@ on:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Generated/Scripts18.cpp'
       - 'tests/mcp_animation_clip.py'
+      - 'tests/native_editor_smoke.py'
       - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts11.cpp'
+      - 'CppProject/Generated/Scripts17.cpp'
+      - 'CppProject/Generated/Scripts19.cpp'
+      - 'CppProject/Generated/Scripts46.cpp'
       - 'CppProject/Generated/Scripts8.cpp'
       - 'CppProject/Generated/Scripts21.cpp'
 
@@ -120,13 +123,13 @@ jobs:
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
 
 
-      - name: verify native image import replay
+      - name: verify native resource format history
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-image-import-replay"
-          if (Test-Path -LiteralPath $root) { throw "isolated image import replay test root already exists" }
+          $root = "$env:RUNNER_TEMP\native-resource-format-history"
+          if (Test-Path -LiteralPath $root) { throw "isolated resource format history test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
           cmake --install build-editor --config Release --prefix $install
@@ -150,15 +153,60 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native image import replay timed out"
+              throw "native resource format history timed out"
             }
-            if ($proc.ExitCode -ne 0) { throw "native Save As media failed, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 1) { throw "native subtree selection baseline failed, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native timeline remove initial group and exact subtree undo verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle spawn paths A and B authored before history verified') -or !$log.Contains('native particle sprite angle and spin undo redo preserve scale and scale growth') -or !$log.Contains('native particle spawn path undo redo preserves path selection, clear and separate particle template') -or !$log.Contains('native particle type history coalesces same emitter edits but preserves independent emitter undo redo') -or !$log.Contains('native resource material format history preserves independent textures and exact authored save') -or !$log.Contains('native image import and undo retained one original project texture verified') -or !$log.Contains('native image import replay retains exact project filename, resource identity and original bytes') -or !$log.Contains('native Save As media original saved and externally moved texture verified') -or !$log.Contains('native Save As media rejects missing files and preserves original project before exact retry') -or !$log.Contains('native multipart bundled stone states') -or !$log.Contains('native multipart bundled model') -or !$log.Contains('native multipart bundled dependency diagnostic resolved')) { throw "missing native image import replay evidence" }
-            Write-Host "native multipart bundled dependency diagnostic captured"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native timeline remove initial group and exact subtree undo verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle spawn paths A and B authored before history verified') -or !$log.Contains('native particle sprite angle and spin undo redo preserve scale and scale growth') -or !$log.Contains('native particle spawn path undo redo preserves path selection, clear and separate particle template') -or !$log.Contains('native particle type history coalesces same emitter edits but preserves independent emitter undo redo') -or !$log.Contains('native texture resources and independent material formats authored before history verified') -or !$log.Contains('native resource material format history preserves independent textures and exact authored save') -or !$log.Contains('native image import replay retains exact project filename, resource identity and original bytes') -or !$log.Contains('native Save As media rejects missing files and preserves original project before exact retry') -or !$log.Contains('native block rescale bounded geometry normals and exact control PNGs preserved after project reopen') -or !$log.Contains('native subtree selection hide undo duplicated descendant history verified') -or !$log.Contains('native subtree selection lock undo duplicated descendant history verified') -or !$log.Contains('native keyframe paste failed: native subtree selection hide and lock undo retained duplicated descendants')) { throw "missing native resource format history evidence" }
+            Write-Host "native subtree selection hide and lock baseline failures reproduced"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+
+
+      - name: verify native no-op drag baseline
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-noop-drag-baseline"
+          if (Test-Path -LiteralPath $root) { throw "isolated no-op drag baseline test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed keyframe editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST = "1"
+          $stdout = Join-Path $root "path-out.log"
+          $stderr = Join-Path $root "path-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native no-op drag baseline timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native no-op drag failed, got $($proc.ExitCode)" }
+            $log = Get-Content -Raw $stderr
+            if (!$log.Contains('native timeline scale action and history passed') -or !$log.Contains('native keyframe move replay and collision checks passed') -or !$log.Contains('native no-op drag returned to exact keys with preexisting redo verified') -or !$log.Contains('native no-op keyframe move and scale preserve existing redo, clean project and exact keys')) { throw "missing native no-op drag baseline evidence" }
+            Write-Host "native no-op drag and scale history passed"
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue

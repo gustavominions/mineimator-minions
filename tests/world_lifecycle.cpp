@@ -802,6 +802,175 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeTimelineRemoveHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_FOLDER);
+		const IntType child = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		const IntType c = new_tl(e_tl_type_CAMERA);
+		if (!ObjTypeOpt(obj_timeline, a) || !ObjTypeOpt(obj_timeline, child) ||
+			!ObjTypeOpt(obj_timeline, b) || !ObjTypeOpt(obj_timeline, c))
+			throw QString("native remove fixture creation failed");
+		tl_set_parent(ScopeAny(child), a);
+		const QVector<IntType> ids{a, child, b, c};
+		QVector<VarType> saves;
+		QVector<QVector<VarType>> values;
+		QVector<IntType> keyIds;
+		for (int i = 0; i < ids.size(); ++i)
+		{
+			auto* tl = ObjTypeOpt(obj_timeline, ids[i]);
+			tl->name = StringType(QString("remove fixture %1").arg(i));
+			tl->animated = true;
+			const IntType keyId = tl_keyframe_add(ScopeAny(ids[i]), 5);
+			auto* key = ObjTypeOpt(obj_keyframe, keyId);
+			if (!key)
+				throw QString("native remove fixture key creation failed");
+			key->value[e_value_POS_X] = 16 + i * 4;
+			key->value[e_value_ROT_Z] = 30 + i * 10;
+			ChannelCurves::Set curves{};
+			curves[0] = ChannelCurves::Bezier{.25, double(i) / 4.0, .75, double(i) / 4.0};
+			key->value[e_value_CHANNEL_CURVES] = StringType(ChannelCurves::Encode(curves));
+			QVector<VarType> authored;
+			for (IntType v = 0; v < e_value_amount; ++v)
+				authored.append(tl_value_get_save_id(v, key->value.Value(v)));
+			saves.append(tl->save_id);
+			values.append(authored);
+			keyIds.append(keyId);
+		}
+		tl_update_list(appScope);
+		tl_update_length();
+		tl_update_matrix(appScope);
+		auto select = [&](const QVector<int>& rows) {
+			tl_deselect_all();
+			for (int i : rows)
+				tl_select(ScopeAny(save_id_find(saves[i])));
+			app_update_tl_edit(appScope);
+		};
+		auto verify = [&](const QVector<int>& removed, const char* phase) {
+			for (int i = 0; i < saves.size(); ++i)
+			{
+				const IntType id = save_id_find(saves[i]);
+				if (removed.contains(i))
+				{
+					if (id != null_)
+						throw QString("native timeline remove %1: expected target %2 removed").arg(phase).arg(i);
+					continue;
+				}
+				auto* tl = ObjTypeOpt(obj_timeline, id);
+				if (!tl || (i == 3 && id != ids[i]) ||
+					tl->name.ToStr().QStr() != QString("remove fixture %1").arg(i) ||
+					(i == 1 && tl->parent != save_id_find(saves[0])))
+					throw QString("native timeline remove %1: surviving target %2 or parent changed").arg(phase).arg(i);
+				List* list = FindList(tl->keyframe_list);
+				if (!list || list->vec.size() != 1)
+					throw QString("native timeline remove %1: key count changed").arg(phase);
+				const IntType kid = list->vec[0].value.ToInt();
+				auto* key = ObjTypeOpt(obj_keyframe, kid);
+				if (!key || key->position.ToReal() != 5 || (i == 3 && kid != keyIds[i]))
+					throw QString("native timeline remove %1: key identity or frame changed").arg(phase);
+				for (IntType v = 0; v < e_value_amount; ++v)
+					if (tl_value_get_save_id(v, key->value.Value(v)) != values[i][v])
+						throw QString("native timeline remove %1: authored value changed").arg(phase);
+			}
+		};
+		global::list_item_value = null_;
+		select({0, 2});
+		action_tl_remove(appScope);
+		verify({0,1,2}, "initial group");
+		action_toolbar_undo(appScope);
+		verify({}, "group undo");
+		std::fprintf(stderr, "native timeline remove initial group and exact subtree undo verified\n");
+		std::fflush(stderr);
+		select({3});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after unrelated selection");
+		action_toolbar_undo(appScope);
+		verify({}, "group second undo");
+		select({});
+		action_toolbar_redo(appScope);
+		verify({0,1,2}, "group redo after deselection");
+		action_toolbar_undo(appScope);
+		verify({}, "group final undo");
+		select({3});
+		global::list_item_value = save_id_find(saves[0]);
+		action_tl_remove(appScope);
+		global::list_item_value = null_;
+		verify({0,1}, "initial unselected context target");
+		action_toolbar_undo(appScope);
+		verify({}, "context undo");
+		select({0,3});
+		action_toolbar_redo(appScope);
+		verify({0,1}, "context redo changed selection");
+		action_toolbar_undo(appScope);
+		verify({}, "context final undo");
+		std::fprintf(stderr, "native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeParticleSpriteHistory(ScopeAny appScope)
+	{
+		auto* temp = new obj_template;
+		temp->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(temp->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!particle || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle history fixture creation failed");
+		global::obj_edit = temp->id;
+		global::temp_edit = temp->id;
+		global::ptype_edit = ptype;
+		particle->scale = 1.0;
+		particle->scale_add = .125;
+		particle->sprite_angle = 15;
+		particle->sprite_angle_add = 5;
+		auto capture = [&]() {
+			return QVector<VarType>{particle->scale, particle->scale_add, particle->sprite_angle, particle->sprite_angle_add};
+		};
+		const auto initial = capture();
+		auto scale = initial;
+		scale[0] = 2.0;
+		auto angle = scale;
+		angle[2] = 45;
+		auto scaleAdd = angle;
+		scaleAdd[1] = .25;
+		auto angleAdd = scaleAdd;
+		angleAdd[3] = 20;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_particle_type, ptype) != particle || global::ptype_edit != ptype ||
+				particle->creator != temp->id || capture() != expected)
+				throw QString("native particle sprite history: %1").arg(phase);
+		};
+		action_lib_pc_type_scale(appScope, 2.0, false);
+		verify(scale, "scale edit failed");
+		action_lib_pc_type_sprite_angle(appScope, 30, false);
+		action_lib_pc_type_sprite_angle(appScope, 45, false);
+		verify(angle, "sprite angle edit failed");
+		std::fprintf(stderr, "native particle initial scale and sprite angle edits verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(scale, "sprite angle undo changed scale instead");
+		action_toolbar_undo(appScope);
+		verify(initial, "scale undo failed");
+		action_toolbar_redo(appScope);
+		verify(scale, "scale redo failed");
+		action_toolbar_redo(appScope);
+		verify(angle, "sprite angle redo failed");
+		action_lib_pc_type_scale_add(appScope, .25, false);
+		verify(scaleAdd, "scale add edit failed");
+		action_lib_pc_type_sprite_angle_add(appScope, 10, false);
+		action_lib_pc_type_sprite_angle_add(appScope, 20, false);
+		verify(angleAdd, "sprite angle add edit failed");
+		action_toolbar_undo(appScope);
+		verify(scaleAdd, "sprite angle add undo changed scale add instead");
+		action_toolbar_undo(appScope);
+		verify(angle, "scale add undo failed");
+		action_toolbar_redo(appScope);
+		verify(scaleAdd, "scale add redo failed");
+		action_toolbar_redo(appScope);
+		verify(angleAdd, "sprite angle add redo failed");
+		std::fprintf(stderr, "native particle sprite angle and spin undo redo preserve scale and scale growth\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -836,7 +1005,11 @@ namespace CppProject
 			project_reset(scope);
 			CheckNativeKeyframeCut(scope);
 			project_reset(scope);
+			CheckNativeTimelineRemoveHistory(scope);
+			project_reset(scope);
 			CheckNativeDistortionHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleSpriteHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

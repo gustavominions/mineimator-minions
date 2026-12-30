@@ -2027,6 +2027,17 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct color-correction effect keyframe");
+			p["contrast"] = MakeProp("number", "Native nonnegative contrast");
+			p["brightness"] = MakeProp("number", "Native signed brightness");
+			p["saturation"] = MakeProp("number", "Native saturation multiplier");
+			p["vibrance"] = MakeProp("number", "Native nonnegative vibrance");
+			p["color_burn"] = MakeProp("string", "Native RGB color burn #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_grade", "Read or edit one camera-local color-correction effect keyframe in one undo action. Other cameras, project grade, exposure and tone mapper remain unchanged.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2469,6 +2480,7 @@ namespace CppProject
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
 		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
+		if (name == "configure_camera_grade") return ToolConfigureCameraGrade(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -4623,6 +4635,20 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraGrade(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing color-correction effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureGrade(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 

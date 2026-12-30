@@ -1562,6 +1562,7 @@ namespace CppProject
 			p["layer_id"] = MakeProp("string", "Existing layer id to update; omit to add");
 			p["start_frame"] = MakeProp("number", "Start frame in project time");
 			p["speed"] = MakeProp("number", "Positive playback speed");
+			p["cycles"] = MakeProp("integer", "Finite clip repeat count 1–256; default one for new layers, preserve existing when omitted");
 			p["weight"] = MakeProp("number", "Override blend weight from 0 to 1");
 			p["mask"] = MakeProp("integer", "TRS bitmask: position 7, rotation 56, scale 448, all 511");
 			p["enabled"] = MakeProp("boolean", "Enable layer");

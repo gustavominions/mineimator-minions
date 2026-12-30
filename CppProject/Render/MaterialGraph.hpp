@@ -18,7 +18,7 @@ namespace CppProject::MaterialGraph
 	constexpr double MaxMagnitude = std::numeric_limits<float>::max();
 
 	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
-		Divide, Minimum, Maximum, Absolute, OneMinus };
+		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
@@ -55,11 +55,24 @@ namespace CppProject::MaterialGraph
 		bool spatial = false;
 	};
 
+	enum class GradientAxis { U, V };
+	constexpr std::uint32_t MaxGradientSteps = 256;
+
+	struct GradientTintBinding
+	{
+		NodeId node = 0;
+		GradientAxis axis = GradientAxis::U;
+		std::uint32_t steps = 0;
+		std::array<std::array<std::uint8_t, 3>, 2> tint{};
+		bool spatial = false;
+	};
+
 	struct Compiled
 	{
 		Graph graph;
 		std::array<std::optional<Value>, SocketCount> outputs{};
 		std::optional<CheckerTintBinding> checker;
+		std::optional<GradientTintBinding> gradient;
 		Error error = Error::None;
 		NodeId errorNode = 0;
 		explicit operator bool() const { return error == Error::None; }
@@ -91,6 +104,7 @@ namespace CppProject::MaterialGraph
 		case Op::Divide:
 		case Op::Minimum:
 		case Op::Maximum:
+		case Op::Gradient:
 		case Op::ScaleColor: return 2;
 		case Op::Mix: return 3;
 		}

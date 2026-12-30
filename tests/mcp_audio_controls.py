@@ -246,21 +246,39 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     def meters():
         return [call("get_audio_track_meter", save_id=track, frame=frame, samples=2048)
                 for track, frame in ((audio, 2), (audio, 4), (track2, 5), (track2, 7))]
+    def all_audio_keys():
+        return [[{k: v for k, v in row.items() if k != "selected"}
+                 for row in call("get_timeline", save_id=track)["keyframes"]]
+                for track in (audio, track2)]
     initial = snapshot()
     initial_meter = meters()
-    call("project_action", action="save")
+    initial_keys = all_audio_keys()
+    baseline_path = Path(call("project_action", action="save")["path"])
+    baseline_bytes = baseline_path.read_bytes()
     for item in ranges:
         call("configure_audio_clip", **item)
     serial = snapshot()
     serial_meter = meters()
+    serial_keys = all_audio_keys()
     assert serial[:3] != initial[:3] and all(a != b for a, b in zip(serial[:3], initial[:3]))
     assert serial[3] == initial[3] and serial_meter != initial_meter
-    assert call("project_action", action="open", path=saved)["loaded"]
+    assert Path(call("project_action", action="save")["path"]) == baseline_path
+    assert call("project_action", action="open", path=str(baseline_path))["loaded"]
+    ready(second["filename"])
+    audio = call("get_timeline", name="typed-audio")["save_id"]
+    track2 = call("get_timeline", name="gain-audio")["save_id"]
+    serial_reopened = snapshot()
+    serial_reopened_meter = meters()
+    serial_reopened_keys = all_audio_keys()
+    assert serial[0]["tail_adjustment_seconds"] != serial_reopened[0]["tail_adjustment_seconds"]
+    assert serial_reopened[0]["tail_adjustment_seconds"] == 0.02533
+    baseline_path.write_bytes(baseline_bytes)
+    assert call("project_action", action="open", path=str(baseline_path))["loaded"]
     ready(second["filename"])
     audio = call("get_timeline", name="typed-audio")["save_id"]
     track2 = call("get_timeline", name="gain-audio")["save_id"]
     cube = call("get_timeline", name="gain-control")["save_id"]
-    assert snapshot() == initial and meters() == initial_meter
+    assert snapshot() == initial and meters() == initial_meter and all_audio_keys() == initial_keys
     call("select_timelines", save_ids=[cube])
     call("set_playback", marker=5)
     call("project_action", action="save")
@@ -289,13 +307,15 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     assert observed == serial, ("clip state", [(i, {k: (a.get(k), b.get(k)) for k in a.keys() | b.keys() if a.get(k) != b.get(k)}) for i, (a, b) in enumerate(zip(observed, serial))])
     observed_meter = meters()
     assert observed_meter == serial_meter, ("clip meter", [(i, {k: (a.get(k), b.get(k)) for k in a.keys() | b.keys() if a.get(k) != b.get(k)}) for i, (a, b) in enumerate(zip(observed_meter, serial_meter))])
+    assert all_audio_keys() == serial_keys
     for field in ("timeline_marker", "selected_save_ids"):
         assert call("get_app_state")[field] == state[field]
     assert call("set_audio_clip_ranges", targets=ranges)["changed"] == 0
     call("select_timelines", save_ids=[track2])
     call("history_action", action="undo")
-    assert snapshot() == initial and meters() == initial_meter
+    assert snapshot() == initial and meters() == initial_meter and all_audio_keys() == initial_keys
     call("history_action", action="redo")
+    assert all_audio_keys() == serial_keys
     observed = snapshot()
     assert observed == serial, ("clip state", [(i, {k: (a.get(k), b.get(k)) for k in a.keys() | b.keys() if a.get(k) != b.get(k)}) for i, (a, b) in enumerate(zip(observed, serial))])
     observed_meter = meters()
@@ -306,9 +326,10 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     audio = call("get_timeline", name="typed-audio")["save_id"]
     track2 = call("get_timeline", name="gain-audio")["save_id"]
     observed = snapshot()
-    assert observed == serial, ("clip state", [(i, {k: (a.get(k), b.get(k)) for k in a.keys() | b.keys() if a.get(k) != b.get(k)}) for i, (a, b) in enumerate(zip(observed, serial))])
+    assert observed == serial_reopened, ("persisted clip state", observed, serial_reopened)
     observed_meter = meters()
-    assert observed_meter == serial_meter, ("clip meter", [(i, {k: (a.get(k), b.get(k)) for k in a.keys() | b.keys() if a.get(k) != b.get(k)}) for i, (a, b) in enumerate(zip(observed_meter, serial_meter))])
+    assert observed_meter == serial_reopened_meter, ("persisted clip meter", observed_meter, serial_reopened_meter)
+    assert all_audio_keys() == serial_reopened_keys
     print("native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence")
 
     print("native audio clip interval query, pagination, metadata and read-only scene state verified")

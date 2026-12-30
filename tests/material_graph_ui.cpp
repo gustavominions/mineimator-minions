@@ -3,6 +3,15 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QKeyEvent>
+#include <QTimer>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
 #include <QGraphicsView>
@@ -11,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
+#include <QWheelEvent>
 #include <QSpinBox>
 #include <QJsonDocument>
 #include <cstdio>
@@ -355,13 +365,335 @@ namespace CppProject
 			check(timeline->materialGraph->compiled->gradient->axis == MaterialGraph::GradientAxis::U &&
 				timeline->materialGraph->compiled->gradient->steps == 16 &&
 				global::_app->history_amount == gradientHistory + 2, "gradient reload/edit failed");
+			const auto singletonText = timeline->materialGraph->serialized;
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			button("shaderDuplicateNodes");
+			check(status->text().contains("spatial node cannot be duplicated") &&
+				timeline->materialGraph->serialized == singletonText &&
+				global::_app->history_amount == gradientHistory + 2, "spatial singleton duplicate was not rejected");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V5 setup clear failed");
+			const RealType channelHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0.25"); setValue(1, "0.5"); setValue(2, "0.75");
+			add(MaterialGraph::Op::Scalar);
+			add(MaterialGraph::Op::Red);
+			pin(2, "output");
+			pin(3, "input");
+			check(status->text().contains("types do not match"), "scalar input accepted by red extraction");
+			pin(1, "output");
+			pin(3, "input");
+			add(MaterialGraph::Op::Green);
+			pin(1, "output");
+			pin(4, "input");
+			add(MaterialGraph::Op::Blue);
+			pin(1, "output");
+			pin(5, "input");
+			add(MaterialGraph::Op::CombineRgb);
+			pin(1, "output");
+			pin(6, "input", 0);
+			check(status->text().contains("types do not match"), "RGB input accepted by combine scalar socket");
+			pin(5, "output");
+			pin(6, "input", 0);
+			pin(3, "output");
+			pin(6, "input", 1);
+			pin(4, "output");
+			pin(6, "input", 2);
+			pin(6, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("types do not match"), "combined RGB output accepted by scalar material output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(status->text().contains("types do not match"), "extracted scalar output accepted by tint");
+			pin(0, "input", int(MaterialGraph::Socket::Metallic));
+			pin(4, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			add(MaterialGraph::Op::RgbLuma);
+			pin(1, "output");
+			pin(7, "input");
+			pin(7, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Emissive));
+			check(!timeline->materialGraph && global::_app->history_amount == channelHistory, "V5 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 5 &&
+				global::_app->history_amount == channelHistory + 1, "V5 Apply failed or wrong history count");
+			const auto channelOutputs = timeline->materialGraph->compiled->outputs;
+			for (const auto& output : channelOutputs)
+				check(bool(output), "V5 material output missing");
+			check(channelOutputs[std::size_t(MaterialGraph::Socket::Tint)]->data == std::array<double,3>{.75,.25,.5} &&
+				channelOutputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == .5 &&
+				channelOutputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == .25 &&
+				std::abs(channelOutputs[std::size_t(MaterialGraph::Socket::Emissive)]->data[0]-.4649) < 1e-12,
+				"V5 authored channel outputs differ");
+			const auto channelText = timeline->materialGraph->serialized;
+			MaterialGraph::Compiled channelParsed;
+			check(MaterialGraph::ReadGraph(QJsonDocument::fromJson(channelText.toUtf8()).object(), channelParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(channelParsed))->serialized == channelText, "V5 native canvas graph did not roundtrip");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == channelHistory + 1, "V5 no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.5");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Tint)]->data ==
+				std::array<double,3>{.75,.5,.5} &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == .5 &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 5 &&
+				global::_app->history_amount == channelHistory + 2, "V5 reload/edit lost type, result or history");
+			std::fprintf(stderr, "native V5 shader channel pins and graph checks passed\n");
+			add(MaterialGraph::Op::Remap01);
+			pin(1, "output");
+			pin(8, "input", 2);
+			check(status->text().contains("types do not match"), "RGB entered scalar range bound");
+			pin(4, "output");
+			pin(8, "input", 0);
+			pin(3, "output");
+			pin(8, "input", 1);
+			pin(5, "output");
+			pin(8, "input", 2);
+			pin(8, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			add(MaterialGraph::Op::Smoothstep);
+			pin(5, "output");
+			pin(9, "input", 0);
+			pin(3, "output");
+			pin(9, "input", 1);
+			pin(5, "output");
+			pin(9, "input", 2);
+			pin(9, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Metallic));
+			add(MaterialGraph::Op::Step);
+			pin(3, "output");
+			pin(10, "input", 0);
+			pin(4, "output");
+			pin(10, "input", 1);
+			pin(10, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(status->text().contains("types do not match"), "scalar range output entered tint");
+			pin(0, "input", int(MaterialGraph::Socket::Emissive));
+			check(global::_app->history_amount == channelHistory + 2, "V6 draft mutated history");
+			button("shaderApplyGraph");
+			const auto rangeOutputs = timeline->materialGraph->compiled->outputs;
+			check(rangeOutputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0 &&
+				rangeOutputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == 1 &&
+				rangeOutputs[std::size_t(MaterialGraph::Socket::Emissive)]->data[0] == 1 &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 6 &&
+				global::_app->history_amount == channelHistory + 3, "V6 native range graph Apply failed");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == channelHistory + 3, "V6 reload/no-op added history");
+			std::fprintf(stderr, "native V6 shader range pins and graph checks passed\n");
+
+			QTemporaryDir reuseFolder;
+			check(reuseFolder.isValid(), "could not create native graph reuse fixture");
+			const QString graphPath = reuseFolder.filePath("saved.migraph");
+			auto chooseFile = [&](const char* control, const QString& path) {
+				button(control);
+				QPointer<QFileDialog> picker = dialog->findChild<QFileDialog*>("shaderGraphFileDialog");
+				check(picker && picker->isVisible(), "graph file dialog did not open");
+				const QFileInfo file(path);
+				auto waitFor = [&](auto predicate) {
+					QElapsedTimer timer;
+					timer.start();
+					while (!predicate() && timer.elapsed() < 5000)
+					{
+						QEventLoop events;
+						QTimer::singleShot(10, &events, &QEventLoop::quit);
+						events.exec();
+					}
+					return predicate();
+				};
+				picker->setDirectory(file.absolutePath());
+				QPointer<QLineEdit> edit = picker->findChild<QLineEdit*>("fileNameEdit");
+				QPointer<QDialogButtonBox> buttons = picker->findChild<QDialogButtonBox*>("buttonBox");
+				check(edit && buttons, "native graph chooser filename or button box missing");
+				QPointer<QPushButton> accept = buttons->button(picker->acceptMode() == QFileDialog::AcceptSave ?
+					QDialogButtonBox::Save : QDialogButtonBox::Open);
+				check(accept && waitFor([&] { return picker && edit && accept && edit->isVisible() && accept->isVisible() &&
+					QFileInfo(picker->directory().absolutePath()).canonicalFilePath() == QFileInfo(file.absolutePath()).canonicalFilePath(); }),
+					QString("graph chooser did not enter requested directory: %1").arg(path));
+				edit->setFocus();
+				edit->selectAll();
+				for (const QChar ch : file.fileName())
+				{
+					const int key = ch.toUpper().unicode();
+					QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(ch));
+					QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(ch));
+					qApp->sendEvent(edit.data(), &press);
+					qApp->sendEvent(edit.data(), &release);
+				}
+				const bool ready = waitFor([&] {
+					if (!picker || !accept || !accept->isEnabled())
+						return false;
+					const QStringList selected = picker->selectedFiles();
+					return selected.size() == 1 && QFileInfo(selected.front()).fileName() == file.fileName() &&
+						QFileInfo(selected.front()).absoluteDir().canonicalPath() == file.absoluteDir().canonicalPath();
+				});
+				check(picker && ready, QString("graph chooser selection not ready (%1): requested='%2' edit='%3' selected='%4' enabled=%5 directory='%6'")
+					.arg(control, path, edit ? edit->text() : QString("closed"), picker ? picker->selectedFiles().join("|") : QString("closed"))
+					.arg(accept && accept->isEnabled()).arg(picker ? picker->directory().absolutePath() : QString("closed")));
+				std::fprintf(stderr, "shader file chooser %s selected='%s' enabled=%d\n",
+					control, qPrintable(picker->selectedFiles().front()), int(accept->isEnabled()));
+				std::fflush(stderr);
+				auto accepted = std::make_shared<bool>(false);
+				QObject::connect(picker.data(), &QFileDialog::accepted, dialog.data(), [accepted] { *accepted = true; });
+				const QPoint point = accept->rect().center();
+				QMouseEvent press(QEvent::MouseButtonPress, QPointF(point), QPointF(accept->mapTo(picker.data(), point)),
+					QPointF(accept->mapToGlobal(point)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+				QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point), QPointF(accept->mapTo(picker, point)),
+					QPointF(accept->mapToGlobal(point)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+				qApp->sendEvent(accept.data(), &press);
+				if (accept) qApp->sendEvent(accept.data(), &release);
+				check(waitFor([&] { return *accepted && (!picker || !picker->isVisible()); }),
+					QString("graph file chooser did not emit accepted (%1): %2").arg(control, status->text()));
+				QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+			};
+			const auto committed = timeline->materialGraph->serialized;
+			const RealType reuseHistory = global::_app->history_amount;
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.625");
+			chooseFile("shaderSaveGraphFile", graphPath);
+			check(status->text().contains("Scene unchanged") && timeline->materialGraph->serialized == committed &&
+				global::_app->history_amount == reuseHistory, "saving draft applied it to the scene");
+			QFile graphFile(graphPath);
+			check(graphFile.open(QIODevice::ReadOnly), "graph snapshot file missing");
+			const QByteArray graphBytes = graphFile.readAll();
+			graphFile.close();
+			QString graphFileError;
+			auto savedDraft = MaterialGraph::ReadGraphFile(graphPath, graphFileError);
+			check(savedDraft && savedDraft->compiled && savedDraft->serialized.toUtf8() == graphBytes &&
+				savedDraft->serialized != committed, "saved draft was not canonical or ignored draft edits");
+			chooseFile("shaderSaveGraphFile", graphPath);
+			check(status->text().contains("Save graph:") && graphFile.open(QIODevice::ReadOnly), "overwrite was not rejected");
+			check(graphFile.readAll() == graphBytes, "existing graph snapshot was replaced");
+			graphFile.close();
+			button("shaderLoadGraphFile");
+			check(status->text().contains("Apply or discard") && !dialog->findChild<QFileDialog*>("shaderGraphFileDialog"),
+				"loading a file did not protect unapplied draft");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 1, "applying saved draft differs from snapshot");
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph && global::_app->history_amount == reuseHistory + 2, "clear before graph import failed");
+			chooseFile("shaderLoadGraphFile", graphPath);
+			check(status->text().contains("Draft ready") && !timeline->materialGraph &&
+				global::_app->history_amount == reuseHistory + 2, "loading graph applied it before Apply");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 3, "loaded snapshot did not apply as one exact native history action");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == reuseHistory + 3, "loaded graph no-op added history");
+			const QString badGraphPath = reuseFolder.filePath("malformed.migraph");
+			QFile badGraph(badGraphPath);
+			check(badGraph.open(QIODevice::WriteOnly) && badGraph.write("{broken") == 7, "could not write malformed fixture");
+			badGraph.close();
+			chooseFile("shaderLoadGraphFile", badGraphPath);
+			check(status->text().contains("Load graph:") && timeline->materialGraph->serialized == savedDraft->serialized &&
+				global::_app->history_amount == reuseHistory + 3, "invalid snapshot changed native graph or history");
+			std::fprintf(stderr, "native shader graph snapshot file dialog and draft checks passed\n");
+
+			const auto layoutText = timeline->materialGraph->serialized;
+			const auto layoutHistory = global::_app->history_amount;
+			const auto& layoutGraph = timeline->materialGraph->compiled->graph;
+			item(1, "node")->setPos(-700, 400);
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			button("shaderArrangeGraph");
+			QHash<MaterialGraph::NodeId, QPointF> arranged;
+			for (const auto& node : layoutGraph.nodes)
+			{
+				auto* card = item(node.id, "node");
+				arranged[node.id] = card->pos();
+				for (const auto input : node.inputs)
+					if (input)
+						check(item(input, "node")->pos().x() < card->pos().x(), "arrange did not order dependencies");
+				check(card->pos().x() < item(0, "node")->pos().x(), "material output not after nodes");
+			}
+			arranged[0] = item(0, "node")->pos();
+			check(item(1, "node")->isSelected(), "arrange lost selected node");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				for (auto c = arranged.cbegin(); c != arranged.cend(); ++c)
+					if (a.key() != c.key())
+						check(!item(a.key(), "node")->sceneBoundingRect().intersects(item(c.key(), "node")->sceneBoundingRect()),
+							"arrange produced overlapping nodes");
+			item(1, "node")->setPos(900, -400);
+			button("shaderArrangeGraph");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				check(item(a.key(), "node")->pos() == a.value(), "arrange is not repeatable");
+			button("shaderFitGraph");
+			for (auto a = arranged.cbegin(); a != arranged.cend(); ++a)
+				check(view->viewport()->rect().adjusted(-1, -1, 1, 1).contains(
+					view->mapFromScene(item(a.key(), "node")->sceneBoundingRect()).boundingRect()), "fit left a node offscreen");
+			view->setTransform(QTransform::fromScale(.1, .1));
+			const QPoint center = view->viewport()->rect().center();
+			QWheelEvent zoom(QPointF(center), QPointF(view->viewport()->mapToGlobal(center)), QPoint(),
+				QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+			qApp->sendEvent(view->viewport(), &zoom);
+			check(view->transform().m11() > .1, "wheel cannot zoom back in after fitting large graph");
+			button("shaderFitGraph");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "view-only actions modified graph or history");
+			add(MaterialGraph::Op::Add);
+			const auto incompleteStatus = status->text();
+			button("shaderArrangeGraph");
+			button("shaderFitGraph");
+			check(status->text() == incompleteStatus && timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "arrange/fit altered incomplete draft or history");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->serialized == layoutText &&
+				global::_app->history_amount == layoutHistory, "incomplete arranged draft applied");
+			button("shaderReloadGraph");
+			std::fprintf(stderr, "native shader graph arrange and fit checks passed\n");
+
+			const auto duplicateText = timeline->materialGraph->serialized;
+			const auto duplicateOutputs = MaterialGraph::OutputJson(*timeline->materialGraph->compiled);
+			const auto duplicateHistory = global::_app->history_amount;
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			item(6, "node")->setSelected(true);
+			button("shaderDuplicateNodes");
+			check(item(11, "node")->isSelected() && item(12, "node")->isSelected() &&
+				!item(3, "node")->isSelected() && !item(6, "node")->isSelected(), "node duplicate selection failed");
+			check(item(11, "node")->pos() - item(3, "node")->pos() ==
+				item(12, "node")->pos() - item(6, "node")->pos(), "node clone group lost relative positions");
+			check(timeline->materialGraph->serialized == duplicateText &&
+				global::_app->history_amount == duplicateHistory, "duplicating a draft changed native scene");
+			button("shaderApplyGraph");
+			const auto& duplicateCompilation = *timeline->materialGraph->compiled;
+			check(duplicateCompilation.graph.nodes.size() == 12 &&
+				duplicateCompilation.graph.nodes[10].id == 11 && duplicateCompilation.graph.nodes[11].id == 12 &&
+				duplicateCompilation.graph.nodes[10].inputs == std::array<MaterialGraph::NodeId,3>{1,0,0} &&
+				duplicateCompilation.graph.nodes[11].inputs == std::array<MaterialGraph::NodeId,3>{5,11,4} &&
+				MaterialGraph::OutputJson(duplicateCompilation) == duplicateOutputs &&
+				global::_app->history_amount == duplicateHistory + 1, "native node clone inputs, outputs or history differ");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == duplicateHistory + 1, "node clone reload/no-op added history");
+			add(MaterialGraph::Op::Add);
+			button("shaderDuplicateNodes");
+			check(status->text().startsWith("Duplicate:") && global::_app->history_amount == duplicateHistory + 1,
+				"invalid graph draft was duplicated or changed scene");
+			button("shaderReloadGraph");
+			std::fprintf(stderr, "native shader graph duplicate node group checks passed\n");
 
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");
 			check(!dialog->findChild<QPushButton*>("shaderAddNode")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderDuplicateNodes")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderClearGraph")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderApplyGraph")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderLoadGraphFile")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderSaveGraphFile")->isEnabled() &&
 				timeline->materialGraph && timeline->materialGraph->serialized == future &&
 				!timeline->materialGraph->compiled, "unsupported graph was editable or lost");
 

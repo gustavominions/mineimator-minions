@@ -1521,11 +1521,14 @@ namespace CppProject
 				auto* samples = dialog->findChild<QSpinBox*>("queueSamples");
 				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
 				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* compression = dialog->findChild<QSpinBox*>("sequenceCompression");
 				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
-				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !run)
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !compression || !run)
 					throw QString("native PNG sequence controls missing");
 				if (samples->value() != 0)
 					throw QString("native quality override is not default project quality");
+				if (compression->value() != -1 || compression->minimum() != -1 || compression->maximum() != 9)
+					throw QString("native PNG compression is not default or has wrong bounds");
 				if (!run->isEnabled())
 					return true;
 				const int cameraIndex = cameras->findData(cameraSaveId);
@@ -1544,10 +1547,11 @@ namespace CppProject
 				if (!samples->isEnabled())
 					throw QString("sample override disabled for Realistic renderer");
 				samples->setValue(2);
+				compression->setValue(0);
 				folder->setText(destination);
 				alpha->setChecked(true);
 				run->click();
-				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2)
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2 || lastExport.pngCompression != 0)
 					throw QString("native PNG sequence did not start exact frame interval and quality");
 				phase = 2;
 			}
@@ -1557,7 +1561,7 @@ namespace CppProject
 					return true;
 				const QDir output(destination);
 				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
-					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 ||
+					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 || lastExport.pngCompression != 0 ||
 					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
 					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
 					throw QString("native PNG sequence output count or status differs");
@@ -1574,6 +1578,7 @@ namespace CppProject
 				source.close();
 				project_reset(scope);
 				std::fprintf(stderr, "native per-export quality controls and completed samples passed\n");
+				std::fprintf(stderr, "native PNG compression control and output passed\n");
 				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
 				std::fflush(stderr);
 				phase = -1;

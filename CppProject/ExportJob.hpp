@@ -17,6 +17,7 @@ namespace CppProject
 		std::optional<int64_t> bitrate;
 		std::string renderer;
 		bool includeAudio, removeBackground, watermark;
+		std::optional<int> pngCompression;
 	};
 
 	struct ExportJob
@@ -27,6 +28,7 @@ namespace CppProject
 		uint64_t completedSamples = 0;
 		int lastFrameSamples = 0;
 		int sampleOverride = 0;
+		int pngCompression = -1;
 		uint64_t renderIterations = 0;
 		uint64_t currentFrameIterations = 0;
 		uint64_t lastFrameIterations = 0;
@@ -78,6 +80,7 @@ namespace CppProject
 			completedSamples = 0;
 			lastFrameSamples = 0;
 			sampleOverride = 0;
+			pngCompression = -1;
 			renderIterations = currentFrameIterations = lastFrameIterations = 0;
 			plan.reset();
 			phase = ExportPhase::Starting;
@@ -97,6 +100,16 @@ namespace CppProject
 		{
 			if (phase == ExportPhase::Starting && mcpStarted && count >= 1 && count <= 256)
 				sampleOverride = count;
+		}
+
+		void SetPngCompression(int level)
+		{
+			if (phase == ExportPhase::Starting && mcpStarted && type == "image_sequence" && level >= 0 && level <= 9)
+			{
+				pngCompression = level;
+				if (plan)
+					plan->pngCompression = level;
+			}
 		}
 
 		template<class T> T EffectiveSamples(const T& fallback) const

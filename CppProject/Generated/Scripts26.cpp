@@ -419,7 +419,7 @@ namespace CppProject
 		global::transform_space_name_list = ds_list_create();
 		ds_list_add({ global::transform_space_name_list, /*"gimbal"*/ STR(1050), /*"local"*/ STR(1051), /*"global"*/ STR(1052) });
 		global::composition_guide_list = ds_list_create();
-		ds_list_add({ global::composition_guide_list, /*"ruleofthirds"*/ STR(1053), /*"radial"*/ STR(1054), /*"triangle"*/ STR(1055), /*"circular"*/ STR(1056) });
+		ds_list_add({ global::composition_guide_list, /*"ruleofthirds"*/ STR(1053), /*"radial"*/ STR(1054), /*"triangle"*/ STR(1055), /*"circular"*/ STR(1056), StringType("center"), StringType("safe_area"), StringType("cinema") });
 		global::render_pass_list = ds_list_create();
 		ds_list_add({ global::render_pass_list, /*"combined"*/ STR(1057), /*"depth"*/ STR(1058), /*"normal"*/ STR(1045), /*"material"*/ STR(1059), /*"diffuse"*/ STR(1060), /*"specular"*/ STR(1061), /*"ao"*/ STR(1062), /*"shadows"*/ STR(1063), /*"indirect"*/ STR(1064), /*"indirect_shadows"*/ STR(1065), /*"reflections"*/ STR(1066), /*"fog"*/ STR(1067), /*"mask"*/ STR(1068), /*"glow"*/ STR(1069), /*"subsurface"*/ STR(1070), /*"subsurface_range"*/ STR(1071), /*"emissive"*/ STR(1072), /*"roughness"*/ STR(1073), /*"metallic"*/ STR(1074), /*"fresnel"*/ STR(1075), /*"ssao_mask"*/ STR(1076), /*"bloom_threshold"*/ STR(1077), /*"bloom_blur"*/ STR(1078), /*"all"*/ STR(28) });
 	}

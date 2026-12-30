@@ -1283,6 +1283,7 @@ namespace CppProject
 			AddScript(action_toolbar_exportmovie_framespersecond, { action_toolbar_exportmovie_framespersecond(ScopeAny(s, o), a[0], a[1]); return VarType(); })
 			AddScript(action_toolbar_exportmovie_include_audio, { action_toolbar_exportmovie_include_audio(ScopeAny(s, o)); return VarType(); })
 			AddScript(action_toolbar_exportmovie_save, { return action_toolbar_exportmovie_save(ScopeAny(s, o)); })
+			AddScript(action_show_render_queue, { action_show_render_queue(ScopeAny(s, o)); return VarType(); })
 			AddScript(action_toolbar_import_asset, { return action_toolbar_import_asset(ScopeAny(s, o)); })
 			AddScript(action_toolbar_importimage_do_all, { action_toolbar_importimage_do_all(ScopeAny(s, o)); return VarType(); })
 			AddScript(action_toolbar_importimage_is_sheet, { action_toolbar_importimage_is_sheet(ScopeAny(s, o), a[0]); return VarType(); })
@@ -3242,6 +3243,8 @@ namespace CppProject
 			AddScript(action_project_grade_lift_color, { action_project_grade_lift_color(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_project_grade_gamma_color, { action_project_grade_gamma_color(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_project_grade_gain_color, { action_project_grade_gain_color(ScopeAny(s, o), a[0]); return VarType(); })
+			AddScript(action_project_grade_contrast, { action_project_grade_contrast(ScopeAny(s, o), a[0], a[1]); return VarType(); })
+			AddScript(action_project_grade_pivot, { action_project_grade_pivot(ScopeAny(s, o), a[0], a[1]); return VarType(); })
 			AddScript(action_tl_material_graph, { action_tl_material_graph(ScopeAny(s, o), a[0]); return VarType(); })
 		};
 		

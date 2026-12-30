@@ -21,6 +21,7 @@ varying vec3 vTangentWorld;
 varying vec4 vCustom;
 
 #pragma shady: inline(common_material.MATERIAL_LIB)
+#pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_util.TBN_LIB)
 #pragma shady: inline(common_material.NORMAL_MAP_LIB)
 #pragma shady: inline(common_material.ALPHA_DISCARD_LIB)
@@ -36,7 +37,7 @@ void getGbuffers(
 )
 {
 	vec2 tex = vTexCoord;
-	baseColor = vColor * texture2D(uTexture, tex);
+	baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex);
 
 	handleAlphaDiscard(vPosition, baseColor);
 

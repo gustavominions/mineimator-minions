@@ -488,6 +488,8 @@ namespace CppProject
 		DefineObjectMember(ID_obj_tab, M_tbx_grade_lift, tbx_grade_lift, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_grade_gamma, tbx_grade_gamma, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_grade_gain, tbx_grade_gain, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_contrast, tbx_grade_contrast, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_pivot, tbx_grade_pivot, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_speed, tbx_glint_speed, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_strength, tbx_glint_strength, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_block_emissive, tbx_block_emissive, INTEGER_t);

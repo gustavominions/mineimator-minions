@@ -1848,9 +1848,14 @@ namespace CppProject
 		e_uniform_GRADE_LIFT,
 		e_uniform_GRADE_GAMMA,
 		e_uniform_GRADE_GAIN,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
 		e_uniform_GRADE_LIFT_COLOR,
 		e_uniform_GRADE_GAMMA_COLOR,
 		e_uniform_GRADE_GAIN_COLOR,
+		e_uniform_GRADE_CONTRAST,
+		e_uniform_GRADE_PIVOT,
 		e_uniform_amount
 	};
 	
@@ -3730,6 +3735,8 @@ namespace CppProject
 		IntType project_grade_lift_color = c_white;
 		IntType project_grade_gamma_color = c_white;
 		IntType project_grade_gain_color = c_white;
+		RealType project_grade_contrast = 1.0;
+		RealType project_grade_pivot = 0.5;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -6071,6 +6078,7 @@ namespace CppProject
 	
 	struct obj_list_item: Object
 	{
+		bool animation_layers_action = false;
 		IntType actions_left;
 		IntType actions_right;
 		VarType name;
@@ -7524,6 +7532,8 @@ namespace CppProject
 		IntType tbx_grade_lift;
 		IntType tbx_grade_gamma;
 		IntType tbx_grade_gain;
+		IntType tbx_grade_contrast;
+		IntType tbx_grade_pivot;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8882,6 +8892,8 @@ namespace CppProject
 	void action_project_grade_lift_color(ScopeAny self, VarType color);
 	void action_project_grade_gamma_color(ScopeAny self, VarType color);
 	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
 	BoolType project_grade_color_active(IntType color);
 	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
@@ -9568,6 +9580,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
 	void action_toolbar_importimage_is_sheet(ScopeAny self, VarType enabled);
@@ -14842,6 +14855,7 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_show_render_queue IntType(3295)
 	#define ID_action_project_grade_warmth IntType(3296)
 	#define ID_action_project_grade_lift IntType(3297)
 	#define ID_action_project_grade_gamma IntType(3298)
@@ -14849,6 +14863,8 @@ namespace CppProject
 	#define ID_action_project_grade_lift_color IntType(3300)
 	#define ID_action_project_grade_gamma_color IntType(3301)
 	#define ID_action_project_grade_gain_color IntType(3302)
+	#define ID_action_project_grade_contrast IntType(3303)
+	#define ID_action_project_grade_pivot IntType(3304)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18540,5 +18556,9 @@ namespace CppProject
 	#define M_project_grade_lift_color IntType(3693)
 	#define M_project_grade_gamma_color IntType(3694)
 	#define M_project_grade_gain_color IntType(3695)
+	#define M_project_grade_contrast IntType(3696)
+	#define M_project_grade_pivot IntType(3697)
+	#define M_tbx_grade_contrast IntType(3698)
+	#define M_tbx_grade_pivot IntType(3699)
 	
 }

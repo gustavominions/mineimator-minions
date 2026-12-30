@@ -103,7 +103,7 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 if opts.color_grading:
-                    checks = [("mcp_color_grading.py", ()), ("mcp_color_warmth.py", ()), ("mcp_color_lgg.py", ()), ("mcp_color_rgb.py", ())]
+                    checks = [("mcp_color_grading.py", ()), ("mcp_color_warmth.py", ()), ("mcp_color_lgg.py", ()), ("mcp_color_rgb.py", ()), ("mcp_color_contrast.py", ())]
                 else:
                     checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

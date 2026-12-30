@@ -46,10 +46,19 @@ namespace CppProject::MaterialGraph
 		std::array<double, 3> data{};
 	};
 
+	struct CheckerTintBinding
+	{
+		NodeId mask = 0;
+		std::uint32_t cells = 0;
+		std::array<std::array<std::uint8_t, 3>, 2> tint{};
+		bool spatial = false;
+	};
+
 	struct Compiled
 	{
 		Graph graph;
 		std::array<std::optional<Value>, SocketCount> outputs{};
+		std::optional<CheckerTintBinding> checker;
 		Error error = Error::None;
 		NodeId errorNode = 0;
 		explicit operator bool() const { return error == Error::None; }

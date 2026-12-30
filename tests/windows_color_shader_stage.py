@@ -44,7 +44,7 @@ source_paths.extend(repo / path for path in (
 source = {rel(path): digest(path) for path in source_paths}
 assert "uGradeWarmth" in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
 assert "uGradeCamera" in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
-for name in ("uGradeLift", "uGradeGamma", "uGradeGain", "uGradeLiftColor", "uGradeGammaColor", "uGradeGainColor"):
+for name in ("uGradeLift", "uGradeGamma", "uGradeGain", "uGradeLiftColor", "uGradeGammaColor", "uGradeGainColor", "uGradeContrast", "uGradePivot"):
     assert name in (shaders / "shader_color_correction.fsh").read_text(encoding="utf-8")
 before = {rel(path): digest(path) for path in compiled.glob("*.d3d")}
 old_target = {rel(path): before[rel(path)] for path in targets}

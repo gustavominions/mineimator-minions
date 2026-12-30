@@ -9,7 +9,7 @@ on:
         options:
           - regenerate
           - release
-        default: release
+        default: regenerate
   push:
     branches:
       - legacy-d3d-integration
@@ -24,6 +24,7 @@ on:
       - 'tests/mcp_color_warmth.py'
       - 'tests/mcp_color_lgg.py'
       - 'tests/mcp_color_rgb.py'
+      - 'tests/mcp_color_contrast.py'
 
 permissions:
   contents: read
@@ -43,7 +44,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/legacy-d3d-integration'
     env:
-      MODE: ${{ inputs.mode || 'release' }}
+      MODE: ${{ inputs.mode || 'regenerate' }}
     steps:
       - uses: actions/checkout@v4
 

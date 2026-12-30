@@ -164,7 +164,7 @@ if sys.platform == "win32":
         finally:
             key(0x11, False)
         for ch in value:
-            vk = 0xBE if ch == "." else ord(ch)
+            vk = 0xBE if ch == "." else ord(ch.upper())
             key(vk, True)
             key(vk, False)
         time.sleep(0.15)
@@ -278,6 +278,32 @@ else:
     parser.error("native animation panel fixture requires Windows or Linux X11")
 
 
+def accept_clip_file(window, path, save):
+    path=path.resolve()
+    set_text(window,"fileName",str(path) if sys.platform=="linux" else path.name)
+    trace(r"ANIM_LAYER_FILE_SELECTION wid=(\d+) path=([0-9a-f]+) enabled=(\d+) exists=(\d+)",
+          accept=lambda row: int(row[0])==int(window) and row[2]=="1" and row[3]==("0" if save else "1")
+          and Path(bytes.fromhex(row[1]).decode("utf-8")).resolve()==path)
+    offset=opts.trace.stat().st_size
+    if sys.platform=="linux":
+        command("windowraise",owned(window))
+        focus(window)
+        command("key","--clearmodifiers","Return")
+    else:
+        click_control(window,"fileAccept")
+    try:
+        trace(r"ANIM_LAYER_FILE_ACCEPTED wid=(\d+) save=(\d+)",offset,
+              accept=lambda row: int(row[0])==int(window) and row[1]==("1" if save else "0"))
+        wait_for(lambda: not visible(window),"native animation clip file chooser closed")
+    except AssertionError:
+        if visible(window):
+            try:
+                capture(window,opts.screenshot.with_name("animation-clip-chooser-failure.png"))
+            except Exception:
+                pass
+        raise
+
+
 def wait_editor_idle():
     offset = opts.trace.stat().st_size
     trace(r"(ANIM_LAYER_ACTION_READY idle=1)", offset)
@@ -382,6 +408,31 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("history_action", action="redo")
     assert tracks(target) == [repeat]
     layer = repeat
+    clip_file=Path(call("get_app_state")["project_folder"])/"clipasset.miclip"
+    source_clip=next(item for item in call("list_animation_layers",include_keys=True)["clips"] if item["id"]==clip)
+    content={k:v for k,v in source_clip.items() if k!="id"}
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"saveClip")
+    file_dialog,_,_,_=trace(r"ANIM_LAYER_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+    accept_clip_file(file_dialog,clip_file,True)
+    wait_for(clip_file.is_file,"native saved animation clip")
+    clip_bytes=clip_file.read_bytes()
+    assert json.loads(clip_bytes)=={"format":"mineimator-layer-clip","version":1,"clip":content}
+    assert tracks(target)==[layer]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"loadClip")
+    file_dialog,_,_,_=trace(r"ANIM_LAYER_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+    accept_clip_file(file_dialog,clip_file,False)
+    imported=wait_for(lambda: next((item for item in call("list_animation_layers",include_keys=True)["clips"]
+         if item["id"]!=clip),None),"native imported animation clip")
+    assert imported==dict(content,id=imported["id"]) and tracks(target)==[layer]
+    call("history_action",action="undo")
+    wait_for(lambda: len(call("list_animation_layers")["clips"])==1,"native clip import undo")
+    call("history_action",action="redo")
+    wait_for(lambda: any(item["id"]==imported["id"] for item in call("list_animation_layers")["clips"]),"native clip import redo")
+    call("history_action",action="undo")
+    assert tracks(target)==[layer] and clip_file.read_bytes()==clip_bytes
+    print("native animation layer panel file save/load, source clip and undo passed",flush=True)
     path = call("project_action", action="save")["path"]
     call("project_action", action="open", path=path)
     wait_editor_idle()

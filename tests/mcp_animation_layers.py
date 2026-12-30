@@ -1,5 +1,8 @@
 import argparse
+import base64
+import hashlib
 import json
+import struct
 from pathlib import Path
 import tempfile
 import urllib.request
@@ -161,6 +164,47 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert persistent_keys(reopened) == persistent_keys(baseline), (reopened["keyframes"], baseline["keyframes"])
     assert reopened["values"] == baseline["values"], (reopened["values"], baseline["values"])
 
+    clip_file=root/"walk.miclip"
+    original_clip=next(item for item in document()["clips"] if item["id"]==clip)
+    original_content={k:v for k,v in original_clip.items() if k!="id"}
+    stable=call("get_app_state")
+    exported=call("export_animation_layer_clip",clip_id=clip,path=str(clip_file))
+    assert exported=={"saved":True,"path":exported["path"],"clip_id":clip,"name":original_content["name"]}
+    assert Path(exported["path"]).resolve()==clip_file.resolve()
+    clip_bytes=clip_file.read_bytes()
+    assert json.loads(clip_bytes)=={"format":"mineimator-layer-clip","version":1,"clip":original_content}
+    assert call("get_app_state")==stable
+    copy_file=root/"walk-copy.miclip"
+    call("export_animation_layer_clip",clip_id=clip,path=str(copy_file))
+    assert copy_file.read_bytes()==clip_bytes
+    for bad in (clip_file,root/"wrong.json",root/"missing"/"new.miclip",Path("relative.miclip")):
+        call("export_animation_layer_clip",clip_id=clip,path=str(bad),error=True)
+        assert clip_file.read_bytes()==clip_bytes and call("get_app_state")==stable
+    for filename,data in {
+        "malformed.miclip":b"{broken",
+        "large.miclip":b" "*131073,
+        "bad-utf8.miclip":b"\xff\xfe",
+        "future.miclip":json.dumps(dict(json.loads(clip_bytes),version=2)).encode(),
+        "zero-tempo.miclip":json.dumps(dict(json.loads(clip_bytes),clip=dict(original_content,tempo=0))).encode(),
+        "bad-keys.miclip":json.dumps(dict(json.loads(clip_bytes),clip=dict(original_content,keys=[]))).encode(),
+        "wrong.json":clip_bytes,
+    }.items():
+        bad=root/filename
+        bad.write_bytes(data)
+        call("import_animation_layer_clip",path=str(bad),error=True)
+        assert call("get_app_state")==stable and document()==expected
+    imported=call("import_animation_layer_clip",path=str(clip_file),name="imported walk")
+    imported_id=imported["clip_id"]
+    assert imported_id not in (clip,unused) and imported["tempo"]==original_content["tempo"]
+    assert next(item for item in document()["clips"] if item["id"]==imported_id)==dict(original_content,id=imported_id,name="imported walk")
+    assert track(target)==[layer] and persistent_keys(call("get_timeline",save_id=target))==persistent_keys(baseline)
+    call("history_action",action="undo")
+    assert document()==expected
+    call("history_action",action="redo")
+    assert any(item["id"]==imported_id for item in document()["clips"]) and track(target)==[layer]
+    call("history_action",action="undo")
+    assert document()==expected
+
     call("remove_animation_layer", save_id=target, layer_id=layer)
     call("delete_animation_layer_clip", clip_id=clip)
     call("delete_animation_layer_clip", clip_id=unused)
@@ -184,5 +228,59 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert call("get_app_state")["project_file"] == state["project_file"]
     assert document()["clips"] == [] and document()["tracks"] == []
     assert call("get_timeline", save_id=target) == before_invalid
+    call("project_action",action="new",name="layer-file-target",folder=tmp)
+    call("set_playback",tempo=60,marker=0,playing=False)
+    fresh=call("create_object",type="cube",name="fresh layer target")["save_id"]
+    call("set_timeline_values",save_id=fresh,values={"POS_X":1})
+    camera=call("create_object",type="camera",name="layer camera")["save_id"]
+    call("camera_look_at",save_id=camera,pos=[-100,-70,50],target=[0,0,0])
+    call("set_environment",ground_show=False,sky_clouds_show=False)
+    before_keys=persistent_keys(call("get_timeline",save_id=fresh))
+    before_values=call("get_timeline",save_id=fresh)["values"]
+    imported=call("import_animation_layer_clip",path=str(clip_file))
+    imported_id=imported["clip_id"]
+    assert imported_id!=clip and imported["tempo"]==30 and imported["length"]==10
+    assert document()["tracks"]==[] and persistent_keys(call("get_timeline",save_id=fresh))==before_keys
+    call("history_action",action="undo")
+    assert document()["clips"]==[]
+    call("history_action",action="redo")
+    assert document()["clips"]==[dict(original_content,id=imported_id)]
+    assert document()["tracks"]==[]
+    repeat=call("set_animation_layer",save_id=fresh,clip_id=imported_id,start_frame=4,weight=0.5,mask=1,cycles=3)["layer_id"]
+    assert abs(x_at(fresh,14)-8.5)<1e-6 and abs(x_at(fresh,34)-8.5)<1e-6 and abs(x_at(fresh,54)-8.5)<1e-6
+    def images():
+        hashes={}
+        for renderer in ("standard","realistic"):
+            req=urllib.request.Request(url,json.dumps({"jsonrpc":"2.0","id":99999,"method":"tools/call",
+                "params":{"name":"render_camera_frame","arguments":{"camera_save_id":camera,"renderer":renderer,
+                    "frame":14,"width":192,"height":128,"samples":2}}}).encode(),
+                headers={"Content-Type":"application/json","Accept":"application/json"})
+            with urllib.request.urlopen(req,timeout=120) as response:
+                reply=json.load(response)["result"]
+            assert not reply.get("isError",False),reply
+            png=base64.b64decode(reply["content"][1]["data"],validate=True)
+            assert png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II",png[16:24])==(192,128)
+            hashes[renderer]=hashlib.sha256(png).hexdigest()
+        return hashes
+    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
+    call("set_playback",marker=14,playing=False)
+    layered=images()
+    call("set_animation_layer",save_id=fresh,clip_id=imported_id,layer_id=repeat,start_frame=4,enabled=False)
+    disabled=images()
+    assert all(disabled[mode]!=layered[mode] for mode in layered)
+    call("set_timeline_values",save_id=fresh,values={"POS_X":8.5})
+    assert images()==layered
+    call("history_action",action="undo")
+    call("history_action",action="undo")
+    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
+    assert call("get_timeline",save_id=fresh)["values"]==before_values
+    assert images()==layered and track(fresh)[0]["cycles"]==3
+    saved=call("project_action",action="save")
+    assert json.loads(Path(saved["path"]).read_bytes())["format"]==43
+    call("project_action",action="open",path=saved["path"])
+    assert document()["clips"]==[dict(original_content,id=imported_id)] and track(fresh)[0]["cycles"]==3
+    assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys and images()==layered
+    assert clip_file.read_bytes()==clip_bytes
+    print("native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",flush=True)
     call("project_action", action="new", name="layer-test-finished", folder=tmp)
 print("native animation layers persistence, history and evaluation passed")

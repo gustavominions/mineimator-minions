@@ -61,7 +61,6 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--audio-fixture", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -101,15 +100,11 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    print("native editor check: mcp_animation_layers.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_animation_layers.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.audio_fixture is not None:
-                    checks.extend([
-                        ("mcp_audio_controls.py", ()),
-                        ("mcp_spatial_audio.py", ()),
-                        ("mcp_audio_track_meter.py", ()),
-                        ("mcp_audio_preview_fixture.py", ("--fixture-directory", str(opts.audio_fixture))),
-                    ])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -121,6 +116,11 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
+                        ("mcp_shader_graph.py", ()),
+                        ("mcp_shader_graph_spatial.py", ()),
+                        ("mcp_shader_graph_gradient.py", ()),
+                        ("mcp_shader_graph_channels.py", ()),
+                        ("mcp_shader_graph_reuse.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

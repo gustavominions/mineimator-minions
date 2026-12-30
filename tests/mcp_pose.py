@@ -148,6 +148,46 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     assert call("list_animation_layers", include_keys=True) == layers_before
     curves_after = call("get_timeline", save_id=cube)["keyframes"]
     assert [(x["frame"], x["values"]) for x in curves_after] == [(x["frame"], x["values"]) for x in curve_before]
+    pose_file=Path(directory)/"sample.mipose"
+    stable=call("get_app_state")
+    saved_pose=call("pose_library",action="export_file",pose_id=pose_id,path=str(pose_file))
+    assert saved_pose=={"saved":True,"path":saved_pose["path"],"pose_id":pose_id,"name":entry["name"]}
+    assert Path(saved_pose["path"]).resolve()==pose_file.resolve()
+    pose_bytes=pose_file.read_bytes()
+    assert json.loads(pose_bytes)=={"format":"mineimator-pose","version":1,"name":entry["name"],"pose":actual}
+    assert call("get_app_state")==stable
+    repeat_file=Path(directory)/"repeat.mipose"
+    call("pose_library",action="export_file",pose_id=pose_id,path=str(repeat_file))
+    assert repeat_file.read_bytes()==pose_bytes
+    for path in (pose_file,Path(directory)/"wrong.json",Path(directory)/"absent"/"file.mipose",Path("relative.mipose")):
+        call("pose_library",action="export_file",pose_id=pose_id,path=str(path),error=True)
+        assert pose_file.read_bytes()==pose_bytes and call("get_app_state")==stable
+    call("pose_library",action="import_file",path=str(pose_file),error=True)
+    bad_recipe=copy.deepcopy(actual)
+    bad_recipe["parts"][first]["parent"]=first
+    for filename,data in {
+        "malformed.mipose":b"{broken",
+        "large.mipose":b" "*1048577,
+        "invalid-utf8.mipose":b"\xff\xfe",
+        "future.mipose":json.dumps(dict(json.loads(pose_bytes),version=2)).encode(),
+        "cycle.mipose":json.dumps(dict(json.loads(pose_bytes),pose=bad_recipe)).encode(),
+        "wrong.json":pose_bytes,
+    }.items():
+        path=Path(directory)/filename
+        path.write_bytes(data)
+        call("pose_library",action="import_file",path=str(path),error=True)
+        assert call("pose_library",action="get",pose_id=pose_id)==entry and call("get_app_state")==stable
+    imported=call("pose_library",action="import_file",path=str(pose_file),name="imported-copy")
+    assert imported["id"]!=pose_id and imported["name"]=="imported-copy" and imported["pose"]==actual
+    assert capture(target)==actual
+    call("history_action",action="undo")
+    call("pose_library",action="get",pose_id=imported["id"],error=True)
+    assert call("pose_library",action="get",pose_id=pose_id)==entry
+    call("history_action",action="redo")
+    assert call("pose_library",action="get",pose_id=imported["id"])==imported
+    call("history_action",action="undo")
+    call("pose_library",action="get",pose_id=imported["id"],error=True)
+
     call("pose_library", action="delete", pose_id=pose_id)
     saved = call("project_action", action="save")
     document = json.loads(Path(saved["path"]).read_bytes())
@@ -157,3 +197,23 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     assert call("pose_library", action="list")["poses"] == []
     assert call("list_animation_layers", include_keys=True) == layers_before
     print("pose transfer, catalog history, combined persistence and save/reopen passed")
+    call("project_action",action="new",name="pose-file-target",folder=directory)
+    assert call("pose_library",action="list")["poses"]==[]
+    fresh=call("create_object",type="character",name="fresh rig",values={"POS_X":24,"POS_Y":13})["save_id"]
+    call("set_playback",marker=0,playing=False)
+    initial=capture(fresh)
+    before_root=call("get_timeline",save_id=fresh)["values"]
+    transfer=call("pose_library",action="import_file",path=str(pose_file))
+    assert transfer["id"]!=pose_id and transfer["name"]==entry["name"] and transfer["pose"]==actual
+    assert capture(fresh)==initial
+    call("pose_library",action="apply",pose_id=transfer["id"],save_id=fresh,frame=10)
+    call("set_playback",marker=10,playing=False)
+    assert capture(fresh)==actual
+    after_root=call("get_timeline",save_id=fresh)["values"]
+    assert all(after_root.get(key)==before_root.get(key) for key in ("POS_X","POS_Y","POS_Z","ROT_X","ROT_Y","ROT_Z"))
+    saved=call("project_action",action="save")
+    assert call("project_action",action="open",path=saved["path"])["loaded"]
+    assert call("pose_library",action="get",pose_id=transfer["id"])==transfer and pose_file.read_bytes()==pose_bytes
+    call("set_playback",marker=10,playing=False)
+    assert capture(fresh)==actual
+    print("native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed")

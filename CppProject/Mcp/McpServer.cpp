@@ -2193,12 +2193,13 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete or apply");
+			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete, apply, export_file or import_file");
 			p["pose_id"] = MakeProp("string", "Saved pose identifier");
-			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename; optional new name for imported file");
+			p["path"] = MakeProp("string", "Absolute .mipose path for export_file (new) or import_file (existing, up to 1 MiB)");
 			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
-			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename and delete use native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename, delete and import_file use native undoable catalog changes; apply uses native pose keyframes. export_file writes a reusable version 1 pose without changing scene or history. import_file adds a fresh catalog ID but does not apply rotations.", p, {"action"}));
 		}
 		{
 			QJsonObject p;

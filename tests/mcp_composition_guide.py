@@ -2,6 +2,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import math
 from pathlib import Path
 import struct
@@ -90,39 +91,78 @@ def decode(image):
     return width, height, channels, rows
 
 
-def guide_lines(before, after):
-    width, height, c, oldrows = before
-    w, h, d, rows = after
-    assert (w, h, d) == (width, height, c), (w, h, d, width, height, c)
-    longest_row = longest_col = 0
-    cols = [0] * width
-    for y, (old, new) in enumerate(zip(oldrows, rows)):
-        run = 0
-        for x in range(width):
-            index = x * c
-            delta = (new[index] - old[index], new[index + 1] - old[index + 1], new[index + 2] - old[index + 2])
-            if min(delta) >= 0 and sum(delta) >= 45:
-                run += 1
-                cols[x] += 1
-                longest_row = max(longest_row, run)
-                longest_col = max(longest_col, cols[x])
-            else:
-                run = 0
-                cols[x] = 0
-    return longest_row, longest_col
+def expected(meta):
+    x, y, w, h = [meta[k] for k in ("x", "y", "w", "h")]
+    cx, cy = x + w / 2, y + h / 2
+    if meta["mode"] == 4:
+        lines = [(cx, y, cx, y + h), (x, cy, x + w, cy)]
+    else:
+        def rectangle(width, height):
+            l, r = cx - width / 2, cx + width / 2
+            u, b = cy - height / 2, cy + height / 2
+            return [(l,u,r,u), (r,u,r,b), (r,b,l,b), (l,b,l,u)]
+        if meta["mode"] == 5:
+            lines = rectangle(w*.9,h*.9) + rectangle(w*.8,h*.8)
+        elif w/h < 2.39:
+            lines = rectangle(w,w/2.39)
+        else:
+            lines = rectangle(h*2.39,h)
+    sx, sy = meta["pixel_w"]/meta["window_w"], meta["pixel_h"]/meta["window_h"]
+    return [(x1*sx,y1*sy,x2*sx,y2*sy) for x1,y1,x2,y2 in lines], (sx,sy)
 
 
-def observe(mode, baseline):
-    for _ in range(8):
-        frame = decode(screenshot())
-        row, col = guide_lines(baseline, frame)
-        print("guide pixels", mode, row, col, flush=True)
-        if mode == "cinema":
-            if row >= 64 or col >= 64:
-                return
-        elif row >= 64 and col >= 48:
-            return
-    raise AssertionError(("native viewport guide lines missing", mode, row, col))
+def wait_frame(path):
+    for _ in range(20):
+        if path.is_file():
+            return path
+        call("get_app_state")
+    raise AssertionError(("native compositor capture missing", str(path)))
+
+
+def observe(mode):
+    base_dir = Path(os.environ["MINEIMATOR_COMPOSITION_CAPTURE_DIR"])
+    mode_id = {"center":4,"safe_area":5,"cinema":6}[mode]
+    present = decode(wait_frame(base_dir / f"{mode_id}-present.png").read_bytes())
+    for view in ("main", "second"):
+        base = base_dir / f"{mode_id}-{view}"
+        meta = json.loads(wait_frame(base.with_suffix(".json")).read_text())
+        before = decode(Path(str(base)+"-before.png").read_bytes())
+        after = decode(Path(str(base)+"-after.png").read_bytes())
+        width,height,c,old = before
+        w,h,d,new = after
+        pw,ph,pd,final = present
+        assert (width,height,c)==(w,h,d)==(pw,ph,pd)==(meta["pixel_w"],meta["pixel_h"],c)
+        assert meta["view"] == view and meta["mode"] == mode_id and meta["alpha"] > 0
+        lines, scale = expected(meta)
+        tolerance = max(2, math.ceil(max(scale)) + 1)
+        coverage = [[False]*4 for _ in lines]
+        visible = 0
+        changed = 0
+        for y,(prior,post) in enumerate(zip(old,new)):
+            if prior == post:
+                continue
+            for x in range(width):
+                p = x*c
+                a,b = prior[p:p+3],post[p:p+3]
+                if a == b:
+                    continue
+                changed += 1
+                matches=[]
+                for i,(x1,y1,x2,y2) in enumerate(lines):
+                    if x1 == x2:
+                        on = abs(x+.5-x1)<=tolerance and min(y1,y2)-tolerance<=y+.5<=max(y1,y2)+tolerance
+                        along=(y+.5-min(y1,y2))/abs(y2-y1)
+                    else:
+                        on = abs(y+.5-y1)<=tolerance and min(x1,x2)-tolerance<=x+.5<=max(x1,x2)+tolerance
+                        along=(x+.5-min(x1,x2))/abs(x2-x1)
+                    if on:
+                        matches.append(i)
+                        coverage[i][min(3,max(0,int(along*4)))] = True
+                assert matches, (mode,view,"unexpected changed pixel outside guide",x,y,lines,meta)
+                if b == final[y][p:p+3] and a != b:
+                    visible += 1
+        print("native guide",mode,view,"changed",changed,"presented",visible,"coverage",coverage,"rect",meta,flush=True)
+        assert changed and visible and all(all(quarter) for quarter in coverage), (mode,view,coverage,visible)
 
 
 assert call("get_app_state")["assets_ready"]
@@ -153,10 +193,9 @@ with tempfile.TemporaryDirectory(prefix="minions-composition-") as tmp:
     for mode in ("center", "safe_area", "cinema"):
         call("set_composition_guide", mode=mode, main_enabled=False, second_enabled=False)
         assert {renderer: render(camera, renderer, 0) for renderer in modes} == renders
-        baseline = decode(screenshot())
         actual = call("set_composition_guide", main_enabled=True, second_enabled=True)
         assert actual["mode"] == mode and actual["main_enabled"] and actual["second_enabled"] and actual["changed"]
-        observe(mode, baseline)
+        observe(mode)
         assert {renderer: render(camera, renderer, 0) for renderer in modes} == renders
         assert not call("set_composition_guide", mode=mode, main_enabled=True, second_enabled=True)["changed"]
         assert call("get_app_state")["project_changed"] == (mode != "center")

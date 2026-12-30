@@ -7,6 +7,17 @@
 */
 
 #include "Scripts.hpp"
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include "Asset/Surface.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#endif
 
 namespace CppProject
 {
@@ -1358,7 +1369,51 @@ namespace CppProject
 				gpu_set_blendmode(bm_normal);
 			}
 			if (static_cast<obj_view*>(Obj(view))->grid > 0)
+			{
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+				const QString dir = qEnvironmentVariable("MINEIMATOR_COMPOSITION_CAPTURE_DIR");
+				const int guideMode = int(sVar(project_composition_guide).ToInt());
+				const QString viewName = view == sInt(view_main) ? "main" : "second";
+				const QString base = QDir(dir).filePath(QString("%1-%2").arg(guideMode).arg(viewName));
+				const bool capture = !dir.isEmpty() &&
+					global::_app->project_name.ToStr().QStr() == "composition" &&
+					guideMode >= e_composition_guide_CENTER && guideMode <= e_composition_guide_CINEMA &&
+					App && App->currentWindow == App->mainWindow && GFX->surface &&
+					GFX->surface == App->currentWindow->GetSurface() && !QFileInfo::exists(base + ".json");
+				QImage before;
+				if (capture)
+				{
+					GFX->SubmitBatch();
+					before = GFX->surface->ToImage();
+				}
+#endif
 				draw_composition_guide(sVar(content_x), sVar(content_y), sVar(content_width), sVar(content_height), sVar(project_grid_alpha));
+#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+				if (capture && !before.isNull())
+				{
+					GFX->SubmitBatch();
+					const QImage after = GFX->surface->ToImage();
+					auto saveImage = [](const QImage& image, const QString& path) {
+						QSaveFile file(path);
+						return !image.isNull() && file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
+					};
+					if (saveImage(before, base + "-before.png") && saveImage(after, base + "-after.png"))
+					{
+						QJsonObject meta{{"mode", guideMode}, {"view", viewName},
+							{"x", sVar(content_x).ToReal()}, {"y", sVar(content_y).ToReal()},
+							{"w", sVar(content_width).ToReal()}, {"h", sVar(content_height).ToReal()},
+							{"window_w", sVar(window_width).ToReal()}, {"window_h", sVar(window_height).ToReal()},
+							{"pixel_w", after.width()}, {"pixel_h", after.height()}, {"alpha", sVar(project_grid_alpha).ToReal()}};
+						QSaveFile file(base + ".json");
+						if (file.open(QIODevice::WriteOnly))
+						{
+							file.write(QJsonDocument(meta).toJson(QJsonDocument::Compact));
+							file.commit();
+						}
+					}
+				}
+#endif
+			}
 			view_pick_depth(self, view, cam);
 			view_place(view);
 		}

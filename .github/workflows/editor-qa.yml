@@ -153,6 +153,8 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          mkdir -p "$smoke/composition-captures"
+          export MINEIMATOR_COMPOSITION_CAPTURE_DIR="$smoke/composition-captures"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
@@ -607,6 +609,13 @@ jobs:
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-composition-captures
+          path: ${{ runner.temp }}/editor-smoke/composition-captures
+          if-no-files-found: ignore
 
       - name: report diagnostics
         if: failure()

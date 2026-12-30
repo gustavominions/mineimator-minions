@@ -1403,7 +1403,7 @@ namespace CppProject
 					QJsonObject meta{{"mode", guideMode}, {"view", viewName},
 						{"x", sVar(content_x).ToReal()}, {"y", sVar(content_y).ToReal()},
 						{"w", sVar(content_width).ToReal()}, {"h", sVar(content_height).ToReal()},
-						{"window_w", sVar(window_width).ToReal()}, {"window_h", sVar(window_height).ToReal()},
+						{"window_w", sReal(window_width)}, {"window_h", sReal(window_height)},
 						{"pixel_w", after.width()}, {"pixel_h", after.height()}, {"alpha", sVar(project_grid_alpha).ToReal()}};
 					const QByteArray bytes = QJsonDocument(meta).toJson(QJsonDocument::Compact);
 					QSaveFile file(base + ".json");

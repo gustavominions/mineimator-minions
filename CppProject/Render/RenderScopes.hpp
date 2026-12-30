@@ -43,9 +43,10 @@ namespace CppProject::Render
 		int densitySide = 0;
 		std::vector<std::int64_t> density;
 		std::vector<RgbRange> rgbRange;
+		std::vector<std::array<std::int64_t,256>> histogram;
 	};
 
-	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false)
+	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false, bool toneHistogram = false)
 	{
 		RenderScopes scopes;
 		if (!rgba || width <= 0 || height <= 0)
@@ -54,6 +55,8 @@ namespace CppProject::Render
 		scopes.waveform.resize(static_cast<std::size_t>(cols));
 		if (rgbParade)
 			scopes.rgbRange.resize(std::size_t(cols));
+		if (toneHistogram)
+			scopes.histogram.resize(4);
 		if (densitySide > 0)
 		{
 			scopes.densitySide = std::clamp(densitySide, 3, 257);
@@ -93,6 +96,13 @@ namespace CppProject::Render
 				wc.meanG += g;
 				wc.meanB += b;
 				++wc.visiblePixels;
+				if (toneHistogram)
+				{
+					++scopes.histogram[0][row[0]];
+					++scopes.histogram[1][row[1]];
+					++scopes.histogram[2][row[2]];
+					++scopes.histogram[3][(2126*row[0]+7152*row[1]+722*row[2]+5000)/10000];
+				}
 				if (rgbParade)
 				{
 					auto& range = scopes.rgbRange[std::size_t(col)];

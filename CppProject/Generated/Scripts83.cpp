@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Render/CameraLensService.hpp"
+#include "Asset/Buffer.hpp"
+#include <limits>
 
 namespace CppProject
 {
@@ -335,9 +337,22 @@ namespace CppProject
 		hei = surface_get_height(surf);
 		global::buffer_current = buffer_create((IntType)(wid * hei * IntType(4)), buffer_fixed, IntType(4));
 		buffer_get_surface(global::buffer_current, surf, IntType(0));
-		for (IntType py = IntType(0); py < hei; py++)
-			for (IntType px = IntType(0); px < wid; px++)
-				arr[px][py] = buffer_read_alpha(px, py, wid);
+		const auto* buffer = FindBuffer(global::buffer_current);
+		if (buffer && wid > 0 && hei > 0 && wid <= std::numeric_limits<IntType>::max() / 4 / hei && buffer->data.Size() == wid * hei * 4)
+		{
+			arr.vec.Alloc(wid);
+			for (IntType px = 0; px < wid; ++px)
+			{
+				auto& column = arr[px].Arr();
+				column.vec.Alloc(hei);
+				for (IntType py = 0; py < hei; ++py)
+					column.Append(RealType(buffer->data.data[(px + py * wid) * 4 + 3]) / 255.0);
+			}
+		}
+		else
+			for (IntType py = IntType(0); py < hei; py++)
+				for (IntType px = IntType(0); px < wid; px++)
+					arr[px][py] = buffer_read_alpha(px, py, wid);
 		buffer_delete(global::buffer_current);
 		return arr;
 	}

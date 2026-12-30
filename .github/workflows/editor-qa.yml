@@ -551,9 +551,11 @@ jobs:
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
             grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
             grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
+            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1 || code=$?
             cat "$smoke/keyframe-paste.log"
+            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
@@ -567,6 +569,9 @@ jobs:
             grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
             grep -F 'native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified' "$smoke/keyframe-paste.log"
             grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
+            grep -F 'native newer project asset rejection dialog and unchanged live scene and file verified' "$smoke/keyframe-paste.log"
+            grep -F 'native keyframe paste failed: native rejected asset import discarded redo or dirtied project' "$smoke/keyframe-paste.log"
+            echo "native rejected asset baseline failure reproduced"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -608,6 +613,7 @@ jobs:
             grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re

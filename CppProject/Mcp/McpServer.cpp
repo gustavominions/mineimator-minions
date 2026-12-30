@@ -6,6 +6,7 @@
 #include "Diagnostics.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Generated/Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
@@ -31,6 +32,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QCryptographicHash>
 #include <QMap>
 #include <QScopedValueRollback>
 #include <QUuid>
@@ -1415,7 +1417,7 @@ namespace CppProject
 			p["start_frame"] = MakeProp("integer", "First included source frame");
 			p["end_frame"] = MakeProp("integer", "Last included source frame");
 			p["output_path"] = MakeProp("string", "Absolute path to a new .miframes file");
-			tools.append(MakeToolDef("save_animation_clip", "Save local transform and easing keys from one timeline as a reusable native .miframes clip. Existing files are never replaced.", p, {"save_id","start_frame","end_frame","output_path"}));
+			tools.append(MakeToolDef("save_animation_clip", "Save authored base transform and easing keys from one timeline as a reusable native .miframes clip. Existing files are never replaced.", p, {"save_id","start_frame","end_frame","output_path"}));
 		}
 		{
 			QJsonObject p;
@@ -1442,6 +1444,43 @@ namespace CppProject
 			frames["uniqueItems"] = true;
 			p["frames"] = frames;
 			tools.append(MakeToolDef("delete_keyframes", "Delete existing keyframes on one timeline as one native history action. Validates all frames before editing.", p, {"frames"}));
+		}
+		{
+			QJsonObject p;
+			p["include_keys"] = MakeProp("boolean", "Include clip keyframe poses");
+			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live root cube layers.", p));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Source cube save_id");
+			p["name"] = MakeProp("string", "Reusable clip name");
+			p["start_frame"] = MakeProp("integer", "First base keyframe to capture");
+			p["end_frame"] = MakeProp("integer", "Last base keyframe to capture");
+			tools.append(MakeToolDef("create_animation_layer_clip", "Capture linear base TRS keyframes as an immutable reusable clip in the project.", p, {"save_id", "name", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Unconstrained root cube save_id");
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["layer_id"] = MakeProp("string", "Existing layer id to update; omit to add");
+			p["start_frame"] = MakeProp("number", "Start frame in project time");
+			p["speed"] = MakeProp("number", "Positive playback speed");
+			p["weight"] = MakeProp("number", "Override blend weight from 0 to 1");
+			p["mask"] = MakeProp("integer", "TRS bitmask: position 7, rotation 56, scale 448, all 511");
+			p["enabled"] = MakeProp("boolean", "Enable layer");
+			p["order"] = MakeProp("integer", "Zero-based layer order; omit to preserve or append");
+			tools.append(MakeToolDef("set_animation_layer", "Add or update an ordered live linear TRS override layer without changing base keyframes.", p, {"save_id", "clip_id", "start_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Cube save_id");
+			p["layer_id"] = MakeProp("string", "Layer id");
+			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
+		}
+		{
+			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
+			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
 		}
 		{
 			QJsonObject p;
@@ -1526,6 +1565,13 @@ namespace CppProject
 			p["tonemapper"] = MakeProp("string", "Tone mapper name from get_color_grading");
 			p["exposure"] = MakeProp("number", "Scene exposure multiplier (nonnegative)");
 			p["gamma"] = MakeProp("number", "Gamma (nonnegative; renderer floors effective gamma at 0.01)");
+			p["warmth"] = MakeProp("number", "Display-referred creative warmth from -1 (cool) to 1 (warm); zero is neutral");
+			p["lift"] = MakeProp("number", "Creative shadow lift from -1 to 1; zero is neutral");
+			p["grade_gamma"] = MakeProp("number", "Creative midtone gamma from 0.1 to 4; one is neutral, distinct from technical gamma");
+			p["gain"] = MakeProp("number", "Creative highlight gain from 0 to 4; one is neutral");
+			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
+			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
+			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -1624,7 +1670,8 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Root timeline save_id containing the complete rig");
 			p["output_path"] = MakeProp("string", "Absolute path to a new .miobject file");
-			tools.append(MakeToolDef("export_rig", "Save a complete root hierarchy using native .miobject format. Supports resource-free rigs with internal references only; does not overwrite files or change scene selection.", p, {"save_id", "output_path"}));
+			p["include_resources"] = MakeProp("boolean", "Package local textures, skins and supported .mimodel assets in a new dedicated directory (default false)");
+			tools.append(MakeToolDef("export_rig", "Save a closed root hierarchy in native .miobject format. Optionally package local textures, skins and supported .mimodel assets; output directory must then be new. No overwrite or scene selection changes.", p, {"save_id", "output_path"}));
 		}
 		{
 			QJsonObject p;
@@ -1718,6 +1765,15 @@ namespace CppProject
 			p["include_audio"] = MakeProp("boolean", "Include audio tracks (default false)");
 			p["camera_save_id"] = MakeProp("string", "Optional camera save_id to keep active for the entire export");
 			tools.append(MakeToolDef("export_video", "Render and export the animation to an MP4/MOV/WMV video file asynchronously. Poll get_export_status with the returned job_id.", p, {"output_path"}));
+			QJsonObject queueJob = p;
+			QJsonObject jobSchema{{"type", "object"}, {"properties", queueJob},
+				{"required", QJsonArray{"output_path", "camera_save_id"}}, {"additionalProperties", false}};
+			QJsonObject jobs = MakeArrayProp("object", "Ordered video jobs for the current saved project");
+			jobs["items"] = jobSchema;
+			jobs["minItems"] = 1;
+			jobs["maxItems"] = 64;
+			tools.append(MakeToolDef("render_queue_add", "Add jobs atomically to the session render queue. Requires a saved, unchanged active project and unused destination files.",
+				QJsonObject{{"jobs", jobs}}, {"jobs"}));
 		}
 		{
 			QJsonObject p;
@@ -1728,6 +1784,13 @@ namespace CppProject
 			QJsonObject p;
 			p["job_id"] = MakeProp("string", "Current job_id returned by export_video");
 			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
+		}
+		tools.append(MakeToolDef("render_queue_status", "Get session render queue, progress and terminal status for all jobs.", QJsonObject()));
+		{
+			QJsonObject p;
+			p["action"] = MakeProp("string", "start, pause, resume, cancel, retry or clear; pause finishes the current render, retry restarts a failed or cancelled job");
+			p["job_id"] = MakeProp("string", "Queue job ID for cancel or retry");
+			tools.append(MakeToolDef("render_queue_control", "Control the session render queue. Clear removes records, never output files.", p, {"action"}));
 		}
 		tools.append(MakeToolDef("list_enums", "List all valid e_value, e_tl_type, e_cam_fx, e_modifier, and transition names.", QJsonObject()));
 
@@ -1744,6 +1807,9 @@ namespace CppProject
 		QString name = params["name"].toString();
 		QJsonObject args = params["arguments"].toObject();
 
+		if (name == "render_queue_status") return MakeJsonResult(RenderQueueStatus());
+		if (name == "render_queue_add") return ToolRenderQueueAdd(args);
+		if (name == "render_queue_control") return ToolRenderQueueControl(args);
 		if (name == "get_export_status")
 		{
 			if (args.contains("job_id") && (!args["job_id"].isString() || !lastExport.id ||
@@ -1773,7 +1839,7 @@ namespace CppProject
 		}
 		if (name == "get_app_state") return ToolGetAppState();
 		if (name == "list_enums") return ToolListEnums();
-		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
+		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
 			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
 				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
@@ -1786,6 +1852,7 @@ namespace CppProject
 						return MakeTextResult("Cannot modify the scene or start another render while an export is in progress.", true);
 			}
 		}
+
 		if (name == "get_environment") return ToolGetEnvironment();
 		if (name == "set_environment") return ToolSetEnvironment(args);
 		if (name == "list_timelines") return ToolListTimelines();
@@ -1808,6 +1875,8 @@ namespace CppProject
 		if (name == "set_keyframe_curve") return ToolSetKeyframeCurve(args);
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
+		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -1923,6 +1992,7 @@ namespace CppProject
 		o["window_state"] = global::_app->window_state.QStr();
 		o["placing"] = bool(global::_app->window_place);
 		o["export"] = SerializeExportStatus();
+		o["render_queue"] = RenderQueueStatus();
 		if (global::_app->timeline_camera != null_)
 		{
 			if (obj_timeline* cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt()))
@@ -3351,6 +3421,199 @@ namespace CppProject
 		return MakeJsonResult(out);
 	}
 
+	QJsonObject McpServer::ToolAnimationLayers(const QString& name, const QJsonObject& args)
+	{
+		AnimationLayerDocument document;
+		if (!CollectAnimationLayerDocument(document))
+			return MakeTextResult("Animation layer project state is invalid.", true);
+		if (name == "list_animation_layers")
+		{
+			if (args.contains("include_keys") && !args["include_keys"].isBool())
+				return MakeTextResult("include_keys must be boolean.", true);
+			QJsonObject result = AnimationLayerJson::Encode(document);
+			if (!args["include_keys"].toBool())
+			{
+				QJsonArray clips;
+				for (const QJsonValue& value : result["clips"].toArray())
+				{
+					QJsonObject clip = value.toObject();
+					const QJsonArray keys = clip.take("keys").toArray();
+					clip["keyframes"] = keys.size();
+					clip["length"] = keys.last().toObject()["frame"];
+					clips.append(clip);
+				}
+				result["clips"] = clips;
+			}
+			QJsonArray tracks;
+			const auto blocked = AnimationLayerBlockedTargets();
+			for (const QJsonValue& value : result["tracks"].toArray())
+			{
+				QJsonObject track = value.toObject();
+				const auto* tl = FindAnimationLayerTarget(track["target"].toString());
+				track["supported"] = AnimationLayerTimelineSupported(tl) && !blocked.contains(tl->id);
+				tracks.append(track);
+			}
+			result["tracks"] = tracks;
+			return MakeJsonResult(result);
+		}
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing ||
+			global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the current editor operation first.", true);
+
+		auto validate = [&]()
+		{
+			if (document.clips.isEmpty())
+				return document.tracks.isEmpty();
+			QSet<QString> targets;
+			for (auto it = document.tracks.constBegin(); it != document.tracks.constEnd(); ++it)
+				targets.insert(it.key());
+			AnimationLayerDocument validated;
+			return AnimationLayerJson::Decode(AnimationLayerJson::Encode(document), targets,
+				global::_app->project_tempo.ToReal(), validated);
+		};
+		auto catalog = [&]() -> std::shared_ptr<const AnimationClipCatalog>
+		{
+			return document.clips.isEmpty() ? nullptr :
+				std::make_shared<const AnimationClipCatalog>(document.clips);
+		};
+
+		if (name == "create_animation_layer_clip")
+		{
+			obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+			const QString clipName = args["name"].toString().trimmed();
+			const double start = args["start_frame"].toDouble(-1), end = args["end_frame"].toDouble(-1);
+			if (!tl || tl->type != e_tl_type_CUBE || clipName.isEmpty() || clipName.size() > 256 ||
+				!args["start_frame"].isDouble() || !args["end_frame"].isDouble() ||
+				!ValidKeyframeFrame(start) || !ValidKeyframeFrame(end) || start > end)
+				return MakeTextResult("Choose a cube, clip name and valid keyframe range.", true);
+			AnimationClip clip;
+			clip.tempo = global::_app->project_tempo.ToReal();
+			const std::array<IntType, 9> channels{
+				e_value_POS_X, e_value_POS_Y, e_value_POS_Z, e_value_ROT_X, e_value_ROT_Y, e_value_ROT_Z,
+				e_value_SCA_X, e_value_SCA_Y, e_value_SCA_Z
+			};
+			if (List* list = FindList(tl->keyframe_list))
+				for (const auto& entry : list->vec)
+				{
+					const auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+					if (!key)
+						continue;
+					const double frame = key->position.ToReal();
+					if (frame < start || frame > end)
+						continue;
+					if (!ValidKeyframeFrame(frame) || clip.keys.size() >= 256 ||
+						key->value.Value(e_value_TRANSITION).ToStr().QStr() != "linear")
+						return MakeTextResult("Only up to 256 linear keyframes are supported.", true);
+					AnimationClipKey stored;
+					stored.frame = frame;
+					for (size_t i = 0; i < channels.size(); ++i)
+						stored.pose[i] = key->value.Value(channels[i]).ToReal();
+					clip.keys.push_back(stored);
+				}
+			if (clip.keys.empty())
+				return MakeTextResult("No keyframes in clip range.", true);
+			std::sort(clip.keys.begin(), clip.keys.end(),
+				[](const AnimationClipKey& a, const AnimationClipKey& b) { return a.frame < b.frame; });
+			const double first = clip.keys.front().frame;
+			for (auto& key : clip.keys)
+				key.frame -= first;
+			if (!ValidateAnimationClip(clip))
+				return MakeTextResult("Invalid clip poses or duration.", true);
+			const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			const int count = int(clip.keys.size());
+			const double length = clip.keys.back().frame;
+			document.clips.insert(id, {clipName, std::make_shared<const AnimationClip>(std::move(clip))});
+			if (!validate())
+				return MakeTextResult("Animation clip library limit reached.", true);
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return MakeJsonResult(QJsonObject{{"clip_id", id}, {"keyframes", count}, {"length", length}});
+		}
+
+		if (name == "delete_animation_layer_clip")
+		{
+			const QString id = args["clip_id"].toString();
+			if (!document.clips.contains(id))
+				return MakeTextResult("Animation clip not found.", true);
+			for (const auto& track : document.tracks)
+				for (const auto& layer : *track)
+					if (layer.clipId == id)
+						return MakeTextResult("Remove all layers using this clip first.", true);
+			document.clips.remove(id);
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return MakeJsonResult(QJsonObject{{"clip_id", id}, {"removed", true}});
+		}
+
+		obj_timeline* tl = args["save_id"].isString() ? FindTimelineByArg(args) : nullptr;
+		if (!tl || tl->type != e_tl_type_CUBE || tl->lock)
+			return MakeTextResult("Choose an unlocked cube.", true);
+		const QString target = tl->save_id.ToStr().QStr();
+		const auto previous = document.tracks.value(target);
+		StoredAnimationTrack track = previous ? *previous : StoredAnimationTrack();
+		const QString suppliedId = args["layer_id"].toString();
+		int index = -1;
+		for (int i = 0; i < track.size(); ++i)
+			if (track[i].id == suppliedId)
+			{
+				index = i;
+				break;
+			}
+		if (args.contains("layer_id") && (!args["layer_id"].isString() || index < 0))
+			return MakeTextResult("Animation layer not found.", true);
+		if (name == "remove_animation_layer")
+		{
+			if (index < 0)
+				return MakeTextResult("Specify an existing layer_id.", true);
+			track.removeAt(index);
+			const auto next = track.isEmpty() ? nullptr : std::make_shared<const StoredAnimationTrack>(std::move(track));
+			CommitAnimationLayerHistory(target, catalog(), next);
+			return MakeJsonResult(QJsonObject{{"layer_id", suppliedId}, {"removed", true}});
+		}
+		if (name != "set_animation_layer")
+			return MakeTextResult("Unknown animation layer action.", true);
+		if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets().contains(tl->id))
+			return MakeTextResult("Live layers require an unconstrained root cube.", true);
+		const QString clipId = args["clip_id"].toString();
+		const auto clip = document.clips.constFind(clipId);
+		if (clip == document.clips.constEnd())
+			return MakeTextResult("Animation clip not found.", true);
+		StoredAnimationLayer layer;
+		if (index >= 0)
+			layer = track[index];
+		else
+			layer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		layer.clipId = clipId;
+		layer.sample.clip = clip.value().clip;
+		const auto readNumber = [&](const char* key, double& out)
+		{
+			return !args.contains(key) || AnimationLayerJson::Number(args[key], out);
+		};
+		double mask = layer.sample.mask, order = index < 0 ? track.size() : index;
+		if (!args["start_frame"].isDouble() || !readNumber("start_frame", layer.sample.start) ||
+			!readNumber("speed", layer.sample.speed) || !readNumber("weight", layer.sample.weight) ||
+			!readNumber("mask", mask) || mask < 0 || mask > LayerAll || std::floor(mask) != mask ||
+			!readNumber("order", order) || order < 0 || std::floor(order) != order ||
+			(args.contains("enabled") && !args["enabled"].isBool()))
+			return MakeTextResult("Invalid animation layer parameters.", true);
+		layer.sample.mask = uint16_t(mask);
+		if (args.contains("enabled"))
+			layer.sample.enabled = args["enabled"].toBool();
+		if (!ValidateAnimationClipInstance(layer.sample))
+			return MakeTextResult("Invalid animation layer values.", true);
+		if (index >= 0)
+			track.removeAt(index);
+		if (order > track.size())
+			return MakeTextResult("Invalid animation layer order.", true);
+		track.insert(int(order), layer);
+		const auto next = std::make_shared<const StoredAnimationTrack>(std::move(track));
+		document.tracks.insert(target, next);
+		if (!validate())
+			return MakeTextResult("Animation layer limit or duration exceeded.", true);
+		CommitAnimationLayerHistory(target, catalog(), next);
+		return MakeJsonResult(QJsonObject{{"layer_id", layer.id}, {"clip_id", clipId},
+			{"target", target}, {"order", int(order)}});
+	}
+
 	QJsonObject McpServer::ToolSetPlayback(const QJsonObject& args)
 	{
 		for (const QString& key : {QString("marker"), QString("tempo")})
@@ -3363,6 +3626,8 @@ namespace CppProject
 			(repeat != "off" && repeat != "repeat" && repeat != "seamless")))
 			return MakeTextResult("repeat must be off, repeat or seamless.", true);
 
+		if (args.contains("tempo") && !AnimationLayersFitTempo(std::max(1.0, args["tempo"].toDouble())))
+			return MakeTextResult("Project tempo would exceed the supported animation layer duration.", true);
 		if (args.contains("marker"))
 			global::_app->timeline_marker = RealType(std::max(0.0, args["marker"].toDouble()));
 		if (args.contains("tempo"))
@@ -3991,6 +4256,13 @@ namespace CppProject
 		out["tonemappers"] = tonemappers;
 		out["exposure"] = global::_app->project_render_exposure.ToReal();
 		out["gamma"] = global::_app->project_render_gamma.ToReal();
+		out["warmth"] = global::_app->project_grade_warmth;
+		out["lift"] = global::_app->project_grade_lift;
+		out["grade_gamma"] = global::_app->project_grade_gamma;
+		out["gain"] = global::_app->project_grade_gain;
+		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
+		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
+		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
 		return MakeJsonResult(out);
 	}
 
@@ -4004,6 +4276,13 @@ namespace CppProject
 		const IntType oldTonemapper = tonemapper;
 		double exposure = app->project_render_exposure.ToReal();
 		double gamma = app->project_render_gamma.ToReal();
+		double warmth = app->project_grade_warmth;
+		double lift = app->project_grade_lift;
+		double gradeGamma = app->project_grade_gamma;
+		double gain = app->project_grade_gain;
+		IntType liftColor = app->project_grade_lift_color;
+		IntType gammaColor = app->project_grade_gamma_color;
+		IntType gainColor = app->project_grade_gain_color;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4034,6 +4313,39 @@ namespace CppProject
 				else
 					gamma = value;
 			}
+			else if (it.key() == "warmth")
+			{
+				const double value = it.value().toDouble();
+				if (!it.value().isDouble() || !std::isfinite(value) || value < -1.0 || value > 1.0)
+					return MakeTextResult("warmth must be between -1 and 1.", true);
+				warmth = value;
+			}
+			else if (it.key() == "lift" || it.key() == "grade_gamma" || it.key() == "gain")
+			{
+				const double value = it.value().toDouble();
+				const double minimum = it.key() == "lift" ? -1.0 : (it.key() == "grade_gamma" ? 0.1 : 0.0);
+				const double maximum = it.key() == "lift" ? 1.0 : 4.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < minimum || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "lift")
+					lift = value;
+				else if (it.key() == "grade_gamma")
+					gradeGamma = value;
+				else
+					gain = value;
+			}
+			else if (it.key() == "lift_color" || it.key() == "grade_gamma_color" || it.key() == "gain_color")
+			{
+				IntType color = c_white;
+				if (!it.value().isString() || !project_grade_parse_color(StringType(it.value().toString()), color))
+					return MakeTextResult(it.key() + " must be #RRGGBB.", true);
+				if (it.key() == "lift_color")
+					liftColor = color;
+				else if (it.key() == "grade_gamma_color")
+					gammaColor = color;
+				else
+					gainColor = color;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4041,7 +4353,15 @@ namespace CppProject
 		const bool changeTone = tonemapper != oldTonemapper;
 		const bool changeExposure = exposure != app->project_render_exposure.ToReal();
 		const bool changeGamma = gamma != app->project_render_gamma.ToReal();
-		if (changeTone || changeExposure || changeGamma)
+		const bool changeWarmth = warmth != app->project_grade_warmth;
+		const bool changeLift = lift != app->project_grade_lift;
+		const bool changeGradeGamma = gradeGamma != app->project_grade_gamma;
+		const bool changeGain = gain != app->project_grade_gain;
+		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
+		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
+		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
+			changeLiftColor || changeGammaColor || changeGainColor)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4050,6 +4370,20 @@ namespace CppProject
 				action_project_render_exposure(ScopeAny(app->id), RealType(exposure), IntType(0));
 			if (changeGamma)
 				action_project_render_gamma(ScopeAny(app->id), RealType(gamma), IntType(0));
+			if (changeWarmth)
+				action_project_grade_warmth(ScopeAny(app->id), RealType(warmth), IntType(0));
+			if (changeLift)
+				action_project_grade_lift(ScopeAny(app->id), RealType(lift), IntType(0));
+			if (changeGradeGamma)
+				action_project_grade_gamma(ScopeAny(app->id), RealType(gradeGamma), IntType(0));
+			if (changeGain)
+				action_project_grade_gain(ScopeAny(app->id), RealType(gain), IntType(0));
+			if (changeLiftColor)
+				action_project_grade_lift_color(ScopeAny(app->id), liftColor);
+			if (changeGammaColor)
+				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
+			if (changeGainColor)
+				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
 			app->project_changed = true;
 			view_changed();
 		}
@@ -4375,10 +4709,12 @@ namespace CppProject
 			QString path = args["path"].toString();
 			if (path.isEmpty() || !QFileInfo::exists(path))
 				return MakeTextResult("Project file does not exist: " + path, true);
-			BoolType ok = project_load(ScopeAny(global::_app->id), StringType(path));
+			BoolType ok = project_load(ScopeAny(global::_app->id), StringType(path), true);
 			QJsonObject out;
 			out["loaded"] = bool(ok);
 			out["path"] = path;
+			if (!ok)
+				out["error"] = "Project could not be loaded or its format is unsupported.";
 			return MakeJsonResult(out, !ok);
 		}
 		if (act == "list_presets")
@@ -4434,6 +4770,380 @@ namespace CppProject
 		QJsonObject res;
 		res["content"] = content;
 		return res;
+	}
+
+
+	namespace
+	{
+		QString RenderQueuePathKey(const QString& path)
+		{
+#if OS_WINDOWS
+			return path.toCaseFolded();
+#else
+			return path;
+#endif
+		}
+
+		bool RenderQueueProjectSnapshot(QString& path, QByteArray& digest)
+		{
+			if (!global::_app || global::_app->project_changed || load_active())
+				return false;
+			QFileInfo info(global::_app->project_file.ToStr().QStr());
+			path = info.canonicalFilePath();
+			if (path.isEmpty() || !info.isFile() || info.suffix().compare("miproject", Qt::CaseInsensitive) != 0)
+				return false;
+			QFile file(path);
+			QCryptographicHash hash(QCryptographicHash::Sha256);
+			if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+				return false;
+			digest = hash.result();
+			return true;
+		}
+
+		bool RenderQueueOutputPath(const QString& input, QString& output)
+		{
+			if (input.trimmed().isEmpty())
+				return false;
+			QFileInfo info(input);
+			QString parent = info.absoluteDir().canonicalPath();
+			const QString suffix = info.suffix().toLower();
+			if (parent.isEmpty() || info.fileName().isEmpty() ||
+				(suffix != "mp4" && suffix != "mov" && suffix != "wmv"))
+				return false;
+			output = QDir(parent).filePath(info.fileName());
+			QFileInfo target(output);
+			return !target.exists() && !target.isSymLink();
+		}
+	}
+
+	QJsonObject McpServer::RenderQueueStatus() const
+	{
+		QJsonArray jobs;
+		bool pending = false;
+		for (const RenderQueueEntry& entry : renderQueue)
+		{
+			const char* state = "pending";
+			switch (entry.phase)
+			{
+				case RenderQueueEntry::Phase::Pending: pending = true; break;
+				case RenderQueueEntry::Phase::Running: state = "running"; break;
+				case RenderQueueEntry::Phase::Succeeded: state = "succeeded"; break;
+				case RenderQueueEntry::Phase::Failed: state = "failed"; break;
+				case RenderQueueEntry::Phase::Cancelled: state = "cancelled"; break;
+			}
+			QJsonObject job{{"job_id", entry.id}, {"state", state}, {"project_path", entry.projectPath},
+				{"output_path", entry.outputPath}, {"camera_save_id", entry.options["camera_save_id"]},
+				{"options", entry.options}, {"attempts", entry.attempts},
+				{"frames_done", qint64(entry.frames)}, {"total_frames", qint64(entry.total)}};
+			if (entry.nativeId)
+				job["export_job_id"] = QString::number(entry.nativeId);
+			if (!entry.temporaryPath.isEmpty())
+				job["temporary_path"] = entry.temporaryPath;
+			if (!entry.error.isEmpty())
+				job["error"] = entry.error;
+			if (entry.phase == RenderQueueEntry::Phase::Running && lastExport.id == entry.nativeId)
+			{
+				job["frames_done"] = qint64(lastExport.frames);
+				job["total_frames"] = qint64(lastExport.total);
+				job["cancel_requested"] = lastExport.cancelRequested;
+			}
+			jobs.append(job);
+		}
+		const char* state = renderQueueRunning ? "running" : renderQueueActive >= 0 ? "pausing" :
+			pending ? "paused" : renderQueue.isEmpty() ? "idle" : "finished";
+		QJsonObject result{{"state", state}, {"session_only", true}, {"jobs", jobs}};
+		if (renderQueueActive >= 0)
+			result["active_job_id"] = renderQueue[renderQueueActive].id;
+		if (!renderQueuePauseReason.isEmpty())
+			result["pause_reason"] = renderQueuePauseReason;
+		return result;
+	}
+
+	QJsonObject McpServer::ToolRenderQueueAdd(const QJsonObject& args)
+	{
+		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() ||
+			!global::_app || !IsAssetsReady() || global::_app->window_state.QStr() != "" || global::_app->popup_current != null_ ||
+			bool(global::_app->window_place) || global::_app->place_build || global::_app->place_selection)
+			return MakeTextResult("Pause the render queue and wait for the editor to become idle.", true);
+		QString projectPath;
+		QByteArray projectDigest;
+		if (!RenderQueueProjectSnapshot(projectPath, projectDigest))
+			return MakeTextResult("Save the current project and wait for its assets before queueing renders.", true);
+		if (!args["jobs"].isArray())
+			return MakeTextResult("jobs must be an array.", true);
+		const QJsonArray entries = args["jobs"].toArray();
+		if (entries.isEmpty() || entries.size() > 64 - renderQueue.size())
+			return MakeTextResult("The render queue accepts at most 64 jobs per session. Clear finished jobs first.", true);
+		QSet<QString> outputs;
+		for (const RenderQueueEntry& entry : renderQueue)
+		{
+			if (entry.projectPath != projectPath || entry.projectDigest != projectDigest)
+				return MakeTextResult("This queue belongs to another saved project version. Clear it before adding jobs.", true);
+			outputs.insert(RenderQueuePathKey(entry.outputPath));
+		}
+		QVector<RenderQueueEntry> accepted;
+		const QSet<QString> allowed{"output_path", "camera_save_id", "width", "height", "fps", "bitrate",
+			"renderer", "start_frame", "end_frame", "include_audio", "watermark"};
+		for (const QJsonValue& value : entries)
+		{
+			if (!value.isObject())
+				return MakeTextResult("Each render queue job must be an object.", true);
+			const QJsonObject input = value.toObject();
+			for (auto it = input.constBegin(); it != input.constEnd(); ++it)
+				if (!allowed.contains(it.key()))
+					return MakeTextResult("Unknown render queue job property: " + it.key(), true);
+			RenderQueueEntry entry;
+			entry.projectPath = projectPath;
+			entry.projectDigest = projectDigest;
+			if (!input["output_path"].isString() || !RenderQueueOutputPath(input["output_path"].toString(), entry.outputPath) ||
+				outputs.contains(RenderQueuePathKey(entry.outputPath)))
+				return MakeTextResult("Each job requires a unique new MP4/MOV/WMV file in an existing folder.", true);
+			outputs.insert(RenderQueuePathKey(entry.outputPath));
+			if (!input["camera_save_id"].isString() || input["camera_save_id"].toString().isEmpty() || !FindCameraByArg(input))
+				return MakeTextResult("Each job requires a valid camera_save_id in the current project.", true);
+			auto integer = [&](const char* name, double fallback, double low, double high, int& out)
+			{
+				const QJsonValue raw = input[name];
+				if (input.contains(name) && !raw.isDouble())
+					return false;
+				const double v = input.contains(name) ? raw.toDouble() : fallback;
+				if (!std::isfinite(v) || v != std::floor(v) || v < low || v > high)
+					return false;
+				out = int(v);
+				return true;
+			};
+			int width, height, fps, bitrate;
+			if (!integer("width", global::_app->project_video_width.ToReal(), 64, 3840, width) ||
+				!integer("height", global::_app->project_video_height.ToReal(), 64, 2160, height) ||
+				!integer("fps", 30, 1, 240, fps) || !integer("bitrate", 4000000, 1, 100000000, bitrate))
+				return MakeTextResult("Invalid queued video dimensions, fps or bitrate.", true);
+			width = (width + 1) & ~1;
+			height = (height + 1) & ~1;
+			if ((input.contains("start_frame") && !input["start_frame"].isDouble()) ||
+				(input.contains("end_frame") && !input["end_frame"].isDouble()))
+				return MakeTextResult("Queued frame bounds must be numbers.", true);
+			const double start = input["start_frame"].toDouble(0);
+			const double end = input["end_frame"].toDouble(global::_app->timeline_length.ToReal());
+			entry.total = ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps);
+			if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end <= start ||
+				!entry.total || entry.total > 100000)
+				return MakeTextResult("Invalid queued frame range (maximum 100000 output frames).", true);
+			if ((input.contains("renderer") && !input["renderer"].isString()) ||
+				(input.contains("include_audio") && !input["include_audio"].isBool()) ||
+				(input.contains("watermark") && !input["watermark"].isBool()))
+				return MakeTextResult("Invalid queued renderer or boolean options.", true);
+			QString renderer = input["renderer"].toString("realistic").toLower();
+			if (renderer != "quick" && renderer != "standard" && renderer != "realistic")
+				return MakeTextResult("Queued renderer must be quick, standard or realistic.", true);
+			entry.options = QJsonObject{{"output_path", entry.outputPath}, {"camera_save_id", input["camera_save_id"]},
+				{"width", width}, {"height", height}, {"fps", fps}, {"bitrate", bitrate}, {"renderer", renderer},
+				{"start_frame", start}, {"end_frame", end}, {"include_audio", input["include_audio"].toBool()},
+				{"watermark", input["watermark"].toBool()}};
+			accepted.append(entry);
+		}
+		for (RenderQueueEntry& entry : accepted)
+		{
+			entry.id = QString::number(++renderQueueNextId);
+			renderQueue.append(entry);
+		}
+		renderQueuePauseReason.clear();
+		return MakeJsonResult(RenderQueueStatus());
+	}
+
+	QJsonObject McpServer::ToolRenderQueueControl(const QJsonObject& args)
+	{
+		const QString action = args["action"].toString().toLower();
+		if (action == "start" || action == "resume")
+		{
+			bool pending = false;
+			for (const RenderQueueEntry& entry : renderQueue)
+				pending |= entry.phase == RenderQueueEntry::Phase::Pending;
+			if (!pending && renderQueueActive < 0)
+				return MakeTextResult("No pending render queue jobs.", true);
+			renderQueueRunning = true;
+			renderQueuePauseReason.clear();
+		}
+		else if (action == "pause")
+		{
+			renderQueueRunning = false;
+			renderQueuePauseReason = "paused by user";
+		}
+		else if (action == "clear")
+		{
+			if (renderQueueRunning || renderQueueActive >= 0)
+				return MakeTextResult("Pause the queue and wait for its active render before clearing.", true);
+			renderQueue.clear();
+			renderQueuePauseReason.clear();
+		}
+		else if (action == "cancel" || action == "retry")
+		{
+			const QString id = args["job_id"].toString();
+			int index = -1;
+			for (int i = 0; i < renderQueue.size(); ++i)
+				if (renderQueue[i].id == id)
+				{
+					index = i;
+					break;
+				}
+			if (index < 0)
+				return MakeTextResult("Render queue job not found.", true);
+			RenderQueueEntry& entry = renderQueue[index];
+			if (action == "cancel")
+			{
+				if (entry.phase == RenderQueueEntry::Phase::Pending)
+					entry.phase = RenderQueueEntry::Phase::Cancelled;
+				else if (index == renderQueueActive && lastExport.id == entry.nativeId && lastExport.RequestCancel())
+				{
+					renderQueueRunning = false;
+					renderQueuePauseReason = "cancel requested";
+				}
+				else if (entry.phase != RenderQueueEntry::Phase::Cancelled)
+					return MakeTextResult("Only pending or running queue jobs can be cancelled.", true);
+			}
+			else
+			{
+				if (renderQueueRunning || renderQueueActive >= 0 ||
+					(entry.phase != RenderQueueEntry::Phase::Failed && entry.phase != RenderQueueEntry::Phase::Cancelled))
+					return MakeTextResult("Retry requires a stopped queue and failed or cancelled job.", true);
+				QString output;
+				if (!RenderQueueOutputPath(entry.outputPath, output) || output != entry.outputPath ||
+					(!entry.temporaryPath.isEmpty() && QFileInfo::exists(entry.temporaryPath)))
+					return MakeTextResult("Retry requires an unused output path and no retained temporary file.", true);
+				entry.phase = RenderQueueEntry::Phase::Pending;
+				entry.error.clear();
+				entry.temporaryPath.clear();
+				entry.nativeId = entry.frames = 0;
+				renderQueuePauseReason.clear();
+			}
+		}
+		else
+			return MakeTextResult("Queue action must be start, pause, resume, cancel, retry or clear.", true);
+		return MakeJsonResult(RenderQueueStatus());
+	}
+
+	void McpServer::PumpRenderQueue()
+	{
+		if (!IsRunning() || dispatching || !global::_app)
+			return;
+		QScopedValueRollback<bool> guard(dispatching, true);
+		if (renderQueueActive >= 0)
+		{
+			RenderQueueEntry& entry = renderQueue[renderQueueActive];
+			if (lastExport.id != entry.nativeId)
+			{
+				entry.phase = RenderQueueEntry::Phase::Failed;
+				entry.error = "native export job changed";
+			}
+			else
+			{
+				entry.frames = lastExport.frames;
+				entry.total = lastExport.total;
+				if (lastExport.Active() || global::_app->window_state.QStr() == "export_movie")
+					return;
+				if (lastExport.phase == ExportPhase::Succeeded)
+				{
+					QFileInfo temporary(entry.temporaryPath);
+					QString output;
+					if (!temporary.isFile() || temporary.size() <= 0 ||
+						!RenderQueueOutputPath(entry.outputPath, output) || output != entry.outputPath ||
+						!QFile::rename(entry.temporaryPath, entry.outputPath))
+					{
+						entry.phase = RenderQueueEntry::Phase::Failed;
+						entry.error = "could not publish completed video; temporary output retained";
+					}
+					else
+					{
+						entry.phase = RenderQueueEntry::Phase::Succeeded;
+						entry.temporaryPath.clear();
+						lastExport.path = entry.outputPath.toStdString();
+						ScopeAny scope(global::_app->id);
+						toast_new(scope, e_toast_POSITIVE, text_get({StringType("alert/export_movie")}));
+						toast_add_action(scope, StringType("alert/export_movie_view"), ID_open_url, StringType(entry.outputPath));
+					}
+				}
+				else
+				{
+					entry.phase = lastExport.phase == ExportPhase::Cancelled ?
+						RenderQueueEntry::Phase::Cancelled : RenderQueueEntry::Phase::Failed;
+					entry.error = QString::fromStdString(lastExport.error);
+					if (!entry.temporaryPath.isEmpty() &&
+						(!QFileInfo::exists(entry.temporaryPath) || QFile::remove(entry.temporaryPath)))
+						entry.temporaryPath.clear();
+				}
+			}
+			if (entry.phase != RenderQueueEntry::Phase::Succeeded)
+			{
+				renderQueueRunning = false;
+				renderQueuePauseReason = "job did not complete";
+			}
+			renderQueueActive = -1;
+		}
+		if (!renderQueueRunning || lastExport.Active() || !IsAssetsReady() || load_active() ||
+			global::_app->window_state.QStr() != "" || global::_app->popup_current != null_ ||
+			bool(global::_app->window_place) || global::_app->place_build || global::_app->place_selection)
+			return;
+		int index = -1;
+		for (int i = 0; i < renderQueue.size(); ++i)
+			if (renderQueue[i].phase == RenderQueueEntry::Phase::Pending)
+			{
+				index = i;
+				break;
+			}
+		if (index < 0)
+		{
+			renderQueueRunning = false;
+			return;
+		}
+		RenderQueueEntry& entry = renderQueue[index];
+		QString path;
+		QByteArray digest;
+		if (!RenderQueueProjectSnapshot(path, digest) || path != entry.projectPath || digest != entry.projectDigest)
+		{
+			renderQueueRunning = false;
+			renderQueuePauseReason = "saved project changed or is not active";
+			return;
+		}
+		auto fail = [&](const QString& error)
+		{
+			entry.phase = RenderQueueEntry::Phase::Failed;
+			entry.error = error;
+			renderQueueRunning = false;
+			renderQueuePauseReason = "job did not start";
+		};
+		QString output;
+		if (!FindCameraByArg(entry.options) || !RenderQueueOutputPath(entry.outputPath, output) || output != entry.outputPath)
+		{
+			fail("queued camera or unused output path is no longer available");
+			return;
+		}
+		const QFileInfo destination(entry.outputPath);
+		QTemporaryFile temporary(destination.absoluteDir().filePath(".mineimator-render-XXXXXX." + destination.suffix().toLower()));
+		if (!temporary.open())
+		{
+			fail("could not create temporary video output");
+			return;
+		}
+		entry.temporaryPath = temporary.fileName();
+		temporary.close();
+		temporary.setAutoRemove(false);
+		QJsonObject options = entry.options;
+		options["output_path"] = entry.temporaryPath;
+		++entry.attempts;
+		const QJsonObject result = ToolExportVideo(options);
+		if (result["isError"].toBool() || !lastExport.Active())
+		{
+			const QJsonArray content = result["content"].toArray();
+			fail(content.isEmpty() ? QString("native export did not start") : content[0].toObject()["text"].toString("native export did not start"));
+			if (!QFileInfo::exists(entry.temporaryPath) || QFile::remove(entry.temporaryPath))
+				entry.temporaryPath.clear();
+			return;
+		}
+		entry.nativeId = lastExport.id;
+		entry.frames = lastExport.frames;
+		entry.total = lastExport.total;
+		entry.phase = RenderQueueEntry::Phase::Running;
+		lastExport.queueStarted = true;
+		renderQueueActive = index;
 	}
 
 	QJsonObject McpServer::ToolExportVideo(const QJsonObject& args)
@@ -4676,7 +5386,76 @@ namespace CppProject
 		return MakeJsonResult(QJsonObject{{"path", path}, {"dimension", dimension}, {"saved", true}});
 	}
 
-	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids)
+	static bool RigImageResource(obj_resource* resource)
+	{
+		return resource && (resource->type == e_res_type_TEXTURE || resource->type == e_res_type_SKIN ||
+			resource->type == e_res_type_DOWNLOADED_SKIN);
+	}
+
+	static bool RigModelImage(const QString& name)
+	{
+		const QString suffix = QFileInfo(name).suffix().toLower();
+		return !name.isEmpty() && name == QFileInfo(name).fileName() &&
+			!name.contains('/') && !name.contains('\\') && !name.contains(':') &&
+			(suffix == "png" || suffix == "jpg" || suffix == "jpeg");
+	}
+
+	static bool RigModelDependencies(obj_resource* resource, QSet<QString>& files)
+	{
+		if (resource->model_format != e_model_format_MIMODEL ||
+			QFileInfo(resource->filename.ToStr().QStr()).suffix().compare("mimodel", Qt::CaseInsensitive) != 0)
+			return false;
+		for (IntType map : {resource->model_texture_map, resource->model_texture_material_map, resource->model_texture_normal_map})
+		{
+			if (map == null_)
+				continue;
+			if (!ds_map_valid(map))
+				return false;
+			for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
+			{
+				const QString name = key.ToStr().QStr();
+				if (!RigModelImage(name) || DsMap(map).Value(key) == null_ || files.size() >= 64)
+					return false;
+				files.insert(name);
+			}
+		}
+		return !files.isEmpty();
+	}
+
+	static bool RigModelDeclaredImages(const QJsonValue& value, QSet<QString>& files, int depth = 0)
+	{
+		if (depth > 64)
+			return false;
+		if (value.isObject())
+		{
+			const QJsonObject object = value.toObject();
+			for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+			{
+				if (it.key() == "texture" || it.key() == "texture_material" || it.key() == "texture_normal")
+				{
+					if (!it.value().isString())
+						return false;
+					const QString name = it.value().toString();
+					if (!name.isEmpty())
+					{
+						if (!RigModelImage(name) || files.size() >= 64)
+							return false;
+						files.insert(name);
+					}
+				}
+				else if (!RigModelDeclaredImages(it.value(), files, depth + 1))
+					return false;
+			}
+		}
+		else if (value.isArray())
+			for (const QJsonValue& item : value.toArray())
+				if (!RigModelDeclaredImages(item, files, depth + 1))
+					return false;
+		return true;
+	}
+
+	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids, bool includeResources,
+		QSet<IntType>& resources)
 	{
 		if (values.Arr().Size() < e_value_amount)
 			return false;
@@ -4690,24 +5469,39 @@ namespace CppProject
 			if ((tl_value_is_texture(vid) || vid == e_value_TEXT_FONT) &&
 				(value == IntType(0) || value == project_pack_res || value == global::mc_res))
 				continue;
-			if ((!value.IsInt() && !value.IsReal()) || !ids.contains(value.ToInt()))
+			if (!value.IsInt() && !value.IsReal())
 				return false;
+			if (ids.contains(value.ToInt()))
+				continue;
+			if (!includeResources || !tl_value_is_texture(vid) || !RigImageResource(ObjTypeOpt(obj_resource, value.ToInt())))
+				return false;
+			resources.insert(value.ToInt());
 		}
 		return true;
 	}
 
 	QJsonObject McpServer::ToolExportRig(const QJsonObject& args)
 	{
+		if (HasLiveAnimationTracks())
+			return MakeTextResult("Rig export is unavailable while the project contains animation layers. Save the project instead.", true);
 		if (global::_app->timeline_playing || global::frame_inline_target != null_ || global::_app->window_state.QStr() != "")
 			return MakeTextResult("Pause playback and finish the active edit first.", true);
 		obj_timeline* root = FindTimelineByArg(args);
 		if (!root || root->parent != global::_app->id || root->part_of != null_)
 			return MakeTextResult("Select the top-level root of a complete rig.", true);
+		if (args.contains("include_resources") && !args["include_resources"].isBool())
+			return MakeTextResult("include_resources must be a boolean.", true);
+		const bool includeResources = args["include_resources"].toBool();
 		const QFileInfo destination(args["output_path"].toString());
 		if (!args["output_path"].isString() || !destination.isAbsolute() ||
 			destination.suffix().compare("miobject", Qt::CaseInsensitive) != 0 ||
-			destination.exists() || destination.isSymLink() || !destination.absoluteDir().exists())
-			return MakeTextResult("Specify a new absolute .miobject file in an existing directory.", true);
+			destination.exists() || destination.isSymLink())
+			return MakeTextResult("Specify a new absolute .miobject file.", true);
+		const QFileInfo package(destination.absolutePath());
+		if (includeResources ? (package.exists() || package.isSymLink() || !package.absoluteDir().exists()) :
+			!destination.absoluteDir().exists())
+			return MakeTextResult(includeResources ? "Specify a new dedicated package directory in an existing parent directory." :
+				"Specify an existing output directory.", true);
 
 		QVector<obj_timeline*> nodes{root};
 		QSet<IntType> ids{root->id};
@@ -4740,13 +5534,14 @@ namespace CppProject
 				}
 		}
 
+		QSet<IntType> resources;
 		int keyframes = 0;
 		for (obj_timeline* tl : nodes)
 		{
 			if ((tl->part_of != null_ && !ids.contains(tl->part_of.ToInt())) ||
 				(tl->part_root != null_ && !ids.contains(tl->part_root.ToInt())) ||
-				!RigValueReferencesClosed(VarType(tl->value_default), ids) ||
-				(!tl->animated && !RigValueReferencesClosed(tl->value, ids)))
+				!RigValueReferencesClosed(VarType(tl->value_default), ids, includeResources, resources) ||
+				(!tl->animated && !RigValueReferencesClosed(tl->value, ids, includeResources, resources)))
 				return MakeTextResult("Rig contains references outside its hierarchy: " + tl->display_name.ToStr().QStr(), true);
 			if (List* parts = FindList(tl->part_list))
 				for (IntType j = 0; j < parts->vec.size(); ++j)
@@ -4760,16 +5555,19 @@ namespace CppProject
 				for (IntType j = 0; j < frames->vec.size(); ++j)
 				{
 					obj_keyframe* frame = ObjTypeOpt(obj_keyframe, frames->vec[j].value.ToInt());
-					if (!frame || !RigValueReferencesClosed(frame->value, ids))
+					if (!frame || !RigValueReferencesClosed(frame->value, ids, includeResources, resources))
 						return MakeTextResult("Rig contains keyframe references outside its hierarchy.", true);
 				}
 			}
 		}
 
-		QTemporaryDir stage(destination.absoluteDir().filePath(".minions-rig-XXXXXX"));
+		QDir stageParent = includeResources ? package.absoluteDir() : destination.absoluteDir();
+		QTemporaryDir stage(stageParent.filePath(".minions-rig-XXXXXX"));
 		if (!stage.isValid())
 			return MakeTextResult("Could not create rig export staging directory.", true);
-		const QString staged = stage.filePath("rig.miobject");
+		const QString staged = stage.filePath(includeResources ? destination.fileName() : QString("rig.miobject"));
+		QHash<QString, QString> packageResources;
+		QHash<QString, QSet<QString>> modelDependencies;
 		{
 			QList<QPair<BoolType*, BoolType>> flags;
 			withAll (obj_template, noone)
@@ -4791,12 +5589,33 @@ namespace CppProject
 			QScopedValueRollback<IntType> buffer(global::buffer_current);
 			project_save_start(StringType(staged), false);
 			tl_save(ScopeAny(root->id));
+			for (IntType id : resources)
+				ObjTypeOpt(obj_resource, id)->save = true;
 			project_save_objects(ScopeAny(global::_app->id));
 			if (!project_save_done())
 				return MakeTextResult("Could not serialize rig.", true);
 			withAll (obj_resource, noone)
 				if (self->save && self->id != global::mc_res)
-					return MakeTextResult("External resources cannot be exported by this tool.", true);
+				{
+					if (!includeResources || packageResources.size() >= 64)
+						return MakeTextResult("Rig requires an unsupported external resource.", true);
+					const QString key = self->save_id.ToStr().QStr();
+					if (self->type == e_res_type_MODEL)
+					{
+						QSet<QString> dependencies;
+						if (!RigModelDependencies(ObjTypeOpt(obj_resource, self->id), dependencies))
+							return MakeTextResult("Model requires unsupported or missing texture dependencies.", true);
+						modelDependencies.insert(key, dependencies);
+					}
+					else if (!RigImageResource(ObjTypeOpt(obj_resource, self->id)))
+						return MakeTextResult("Rig requires an unsupported external resource.", true);
+					const QString name = self->filename.ToStr().QStr();
+					if (key.isEmpty() || packageResources.contains(key) || name.isEmpty() ||
+						name != QFileInfo(name).fileName() || name.contains('/') || name.contains('\\') ||
+						name.contains(':') || name == "." || name == "..")
+						return MakeTextResult("Rig contains an invalid resource filename.", true);
+					packageResources.insert(key, name);
+				}
 			withAll (obj_timeline, noone)
 				if (self->save && !ids.contains(self->id))
 					return MakeTextResult("Rig references a timeline outside its hierarchy.", true);
@@ -4809,7 +5628,7 @@ namespace CppProject
 		file.close();
 		const QJsonObject data = document.object();
 		if (!document.isObject() || !data["timelines"].isArray() || !data["resources"].isArray() ||
-			!data["resources"].toArray().isEmpty() || data["timelines"].toArray().size() != nodes.size())
+			data["resources"].toArray().size() != packageResources.size() || data["timelines"].toArray().size() != nodes.size())
 			return MakeTextResult("Rig export contains unexpected dependencies.", true);
 		for (const QJsonValue& value : data["timelines"].toArray())
 		{
@@ -4817,10 +5636,86 @@ namespace CppProject
 			if (!saveIds.remove(id))
 				return MakeTextResult("Serialized rig does not match the requested hierarchy.", true);
 		}
-		if (!saveIds.isEmpty() || !QFile::rename(staged, destination.absoluteFilePath()))
+		if (!saveIds.isEmpty())
+			return MakeTextResult("Serialized rig does not match the requested hierarchy.", true);
+		QHash<QString, QString> filenames;
+		filenames.insert(destination.fileName().toCaseFolded(), QString());
+		qint64 totalBytes = 0;
+		const QDir project(global::_app->project_folder.QStr());
+		const int resourceCount = packageResources.size();
+		auto copyFile = [&](const QString& name, QByteArray* contents) -> QString {
+			const QString folded = name.toCaseFolded();
+			if (filenames.contains(folded))
+			{
+				if (filenames.value(folded) != name || contents)
+					return "Rig resource filenames conflict: " + name;
+				return QString();
+			}
+			if (filenames.size() > 128)
+				return "Rig package has too many files.";
+			const QFileInfo source(project.filePath(name));
+			if (!source.isFile() || source.isSymLink() || source.size() <= 0 || source.size() > 16 * 1024 * 1024 ||
+				source.size() > 64 * 1024 * 1024 - totalBytes)
+				return "Rig resource is missing or exceeds export limits: " + name;
+			QFile input(source.absoluteFilePath());
+			if (!input.open(QIODevice::ReadOnly))
+				return "Could not read rig resource: " + name;
+			const QByteArray bytes = input.read(source.size() + 1);
+			if (bytes.size() != source.size() || !input.atEnd())
+				return "Rig resource changed while reading: " + name;
+			QFile output(stage.filePath(name));
+			if (output.exists() || !output.open(QIODevice::WriteOnly) ||
+				output.write(bytes) != bytes.size() || !output.flush())
+				return "Could not write rig resource: " + name;
+			output.close();
+			if (!output.open(QIODevice::ReadOnly) || output.readAll() != bytes)
+				return "Rig resource copy verification failed: " + name;
+			filenames.insert(folded, name);
+			totalBytes += bytes.size();
+			if (contents)
+				*contents = bytes;
+			return QString();
+		};
+		for (const QJsonValue& value : data["resources"].toArray())
+		{
+			const QJsonObject resource = value.toObject();
+			const QString id = resource["id"].toString();
+			const QString name = packageResources.take(id);
+			if (name.isEmpty() || name != resource["filename"].toString())
+				return MakeTextResult("Rig resource metadata conflicts.", true);
+			QByteArray contents;
+			const bool model = modelDependencies.contains(id);
+			QString error = copyFile(name, model ? &contents : nullptr);
+			if (!error.isEmpty())
+				return MakeTextResult(error, true);
+			if (model)
+			{
+				const QJsonDocument source = QJsonDocument::fromJson(contents);
+				QSet<QString> declared;
+				if (!source.isObject() || !RigModelDeclaredImages(source.object(), declared) || declared != modelDependencies.take(id))
+					return MakeTextResult("Model texture declarations do not match loaded dependencies.", true);
+				for (const QString& dependency : declared)
+				{
+					error = copyFile(dependency, nullptr);
+					if (!error.isEmpty())
+						return MakeTextResult(error, true);
+				}
+			}
+		}
+		if (!modelDependencies.isEmpty())
+			return MakeTextResult("Rig model metadata is incomplete.", true);
+		if (!packageResources.isEmpty())
+			return MakeTextResult("Rig resource metadata is incomplete.", true);
+		if (includeResources)
+		{
+			if (QFileInfo::exists(package.absoluteFilePath()) || !stageParent.rename(stage.path(), package.absoluteFilePath()))
+				return MakeTextResult("Could not publish rig package without overwriting an existing directory.", true);
+			stage.setAutoRemove(false);
+		}
+		else if (!QFile::rename(staged, destination.absoluteFilePath()))
 			return MakeTextResult("Could not publish rig without overwriting an existing file.", true);
 		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", destination.absoluteFilePath()},
-			{"timeline_count", nodes.size()}, {"keyframe_count", keyframes}});
+			{"timeline_count", nodes.size()}, {"keyframe_count", keyframes}, {"resource_count", resourceCount}});
 	}
 
 	QJsonObject McpServer::ToolImportAssetToScene(const QJsonObject& args)

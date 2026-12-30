@@ -17,6 +17,7 @@ namespace CppProject
 		uint64_t total = 0;
 		ExportPhase phase = ExportPhase::Idle;
 		bool mcpStarted = false;
+		bool queueStarted = false;
 		bool cancelRequested = false;
 		std::string type;
 		std::string path;
@@ -60,6 +61,7 @@ namespace CppProject
 			total = count;
 			phase = ExportPhase::Starting;
 			mcpStarted = fromMcp;
+			queueStarted = false;
 			cancelRequested = false;
 			type = std::move(kind);
 			path = std::move(filename);

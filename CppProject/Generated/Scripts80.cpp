@@ -911,6 +911,14 @@ namespace CppProject
 			new_shader_uniform(self, e_uniform_SATURATION);
 			new_shader_uniform(self, e_uniform_VIBRANCE);
 			new_shader_uniform(self, e_uniform_COLOR_BURN);
+			new_shader_uniform(self, e_uniform_GRADE_WARMTH);
+			new_shader_uniform(self, e_uniform_GRADE_CAMERA);
+			new_shader_uniform(self, e_uniform_GRADE_LIFT);
+			new_shader_uniform(self, e_uniform_GRADE_GAMMA);
+			new_shader_uniform(self, e_uniform_GRADE_GAIN);
+			new_shader_uniform(self, e_uniform_GRADE_LIFT_COLOR);
+			new_shader_uniform(self, e_uniform_GRADE_GAMMA_COLOR);
+			new_shader_uniform(self, e_uniform_GRADE_GAIN_COLOR);
 		}
 		
 		withOne (obj_shader, DsMap(global::shader_map).Value(ID_shader_vignette), self->id)

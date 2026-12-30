@@ -283,12 +283,63 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
         call("set_timeline_values", save_id=sid, values={"LIGHT_COLOR": "#FFFFFF"})
 
     show(area)
-    wide = render(camera)
-    call("set_timeline_values", save_id=area, values={"LIGHT_AREA_SIZE_X": 24, "LIGHT_AREA_SIZE_Z": 24})
-    narrow = render(camera)
-    assert all(narrow[r] != wide[r] for r in ("standard", "realistic"))
-    call("set_timeline_values", save_id=area, values={"LIGHT_AREA_SIZE_X": 88, "LIGHT_AREA_SIZE_Z": 88})
-    assert render(camera) == wide
+    call("set_playback",marker=0,playing=False)
+    call("select_timelines",save_ids=[cube])
+    initial_beam=call("get_timeline",save_id=area)["keyframes"]
+    wide=render(camera)
+    call("set_timeline_values",save_id=area,frame=0,values={"LIGHT_AREA_SIZE_X":24,"LIGHT_AREA_SIZE_Z":24,"LIGHT_RANGE":180})
+    narrow=render(camera)
+    serial_beam=call("get_timeline",save_id=area)["keyframes"]
+    assert all(narrow[r]!=wide[r] for r in ("standard","realistic"))
+    call("history_action",action="undo")
+    assert render(camera)==wide
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial_beam=call("get_timeline",save_id=area)["keyframes"]
+    for bad in ({"width":-1},{"width":"24"},{"width":24,"diameter":24},{"spot_radius":70},
+                {"range":180,"fade":2},{"frame":9,"width":24},{"width":24,"size":24}):
+        call_raw("configure_light_beam",dict({"save_id":area,"frame":0},**bad),error=True)
+        assert call("get_app_state")==clean and call("get_timeline",save_id=area)["keyframes"]==initial_beam
+    beam_args={"save_id":area,"frame":0,"width":24,"height":24,"range":180}
+    typed=call("configure_light_beam",**beam_args)
+    assert typed["changed"] and typed["existing_keyframe"] and typed["beam"]["width"]==24 and typed["beam"]["range"]==180
+    def beam_keys(keys,reopened=False):
+        return [{k:v for k,v in key.items() if k!="selected" and (not reopened or k!="id")} for key in keys]
+    actual_beam=call("get_timeline",save_id=area)["keyframes"]
+    assert beam_keys(actual_beam)==beam_keys(serial_beam) and render(camera)==narrow
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_light_beam",**beam_args)["changed"] and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert beam_keys(call("get_timeline",save_id=area)["keyframes"])==beam_keys(initial_beam) and render(camera)==wide
+    call("history_action",action="redo")
+    assert render(camera)==narrow
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert beam_keys(call("get_timeline",save_id=area)["keyframes"],True)==beam_keys(serial_beam,True) and render(camera)==narrow
+    call("configure_light_beam",save_id=area,frame=0,width=88,height=88,range=200)
+    assert render(camera)==wide
+    call("set_area_light_shape",save_id=area,shape="disk")
+    disk_before=call("get_timeline",save_id=area)["keyframes"]
+    disk_values=call("configure_light_beam",save_id=area,frame=0)["beam"]
+    assert disk_values["diameter"]==88 and "width" not in disk_values and "height" not in disk_values
+    call_raw("configure_light_beam",{"save_id":area,"frame":0,"height":24},error=True)
+    assert call("get_timeline",save_id=area)["keyframes"]==disk_before
+    disk_wide=render(camera)
+    call("set_timeline_values",save_id=area,frame=0,values={"LIGHT_AREA_SIZE_X":24})
+    disk_narrow=render(camera)
+    assert all(disk_narrow[r]!=disk_wide[r] for r in ("standard","realistic"))
+    call("history_action",action="undo")
+    call("configure_light_beam",save_id=area,frame=0,diameter=24)
+    assert call("get_timeline",save_id=area)["values"]["LIGHT_AREA_SIZE_Z"]==88 and render(camera)==disk_narrow
+    call("history_action",action="undo")
+    assert render(camera)==disk_wide
+    call("set_area_light_shape",save_id=area,shape="rectangle")
+    assert render(camera)==wide
+    print("native grouped light beam area dimensions and disk diameter match raw keys, exact renders, history and persistence",flush=True)
     gobo = root / "temperature-gobo.png"
     gobo.write_bytes(gobo_png())
     resource = call("import_asset", path=str(gobo), type="texture")
@@ -314,6 +365,31 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     clear=call("configure_light_gobo",save_id=spot)
     assert clear["texture_save_id"] is None and not clear["changed"]
     clear_images=render(camera)
+    spot_initial=call("get_timeline",save_id=spot)["values"]
+    call("set_timeline_values",save_id=spot,values={"LIGHT_SPOT_RADIUS":20,"LIGHT_SPOT_SHARPNESS":0.75,"LIGHT_RANGE":160})
+    spot_serial=call("get_timeline",save_id=spot)["values"]
+    spot_narrow=render(camera)
+    assert all(spot_narrow[r]!=clear_images[r] for r in ("standard","realistic"))
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=spot)["values"]==spot_initial and render(camera)==clear_images
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    for bad in ({"spot_radius":0},{"spot_radius":151},{"spot_sharpness":-1},{"width":24},{"frame":0},{"range":True}):
+        call_raw("configure_light_beam",dict({"save_id":spot},**bad),error=True)
+        assert call("get_app_state")==clean and call("get_timeline",save_id=spot)["values"]==spot_initial
+    typed=call("configure_light_beam",save_id=spot,spot_radius=20,spot_sharpness=0.75,range=160)
+    assert typed["changed"] and not typed["existing_keyframe"] and typed["beam"]["spot_radius"]==20
+    assert call("get_timeline",save_id=spot)["values"]==spot_serial and render(camera)==spot_narrow
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("history_action",action="undo")
+    assert render(camera)==clear_images
+    call("history_action",action="redo")
+    assert render(camera)==spot_narrow
+    call("history_action",action="undo")
+    assert render(camera)==clear_images
+    print("native static spotlight beam radius and edge match raw values, exact render and undo history",flush=True)
     call("set_timeline_values",save_id=spot,values={"TEXTURE_OBJ":resource["save_id"],
          "LIGHT_SPOT_GOBO_H_OFFSET":0.125,"LIGHT_SPOT_GOBO_V_OFFSET":-0.25,
          "LIGHT_SPOT_GOBO_H_REPEAT":2,"LIGHT_SPOT_GOBO_V_REPEAT":1.5})

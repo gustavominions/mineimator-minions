@@ -403,8 +403,47 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
+          cleanup
+          trap - EXIT
+
+      - name: native restart and isolated editor checks
+        if: env.QA_NATIVE_TESTS == 'true'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|project-io|render-export|smoke) ;; *) exit 1;; esac
+          smoke="$RUNNER_TEMP/editor-smoke"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1; fi
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          wrapper=""
+          cleanup() {
+            if [ -n "$wrapper" ]; then
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then
+                  kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else
+                  kill "$wrapper" 2>/dev/null || true
+                fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              wrapper=""
+            fi
+          }
+          trap cleanup EXIT
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
-            cleanup
             queue_fixture="$smoke/render-queue-restart"
             queue_home="$queue_fixture/home"
             mkdir -p "$queue_home"

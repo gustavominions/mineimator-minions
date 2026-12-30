@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -49,8 +50,30 @@ namespace CppProject
 				global::load_format = previousFormat;
 				return false;
 			}
-			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat);
-			if (hasLayers && !LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers))
+			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
+				(channelCurves && ds_map_exists(rootmap, StringType("animation_layers")));
+			bool validLayers = true;
+			if (hasLayers && channelCurves)
+			{
+				QFile file(fn.ToStr().QStr());
+				QJsonParseError parseError;
+				validLayers = file.open(QIODevice::ReadOnly);
+				if (validLayers)
+				{
+					const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+					validLayers = parseError.error == QJsonParseError::NoError && document.isObject();
+					if (validLayers)
+					{
+						QJsonObject layerInput = document.object();
+						layerInput["format"] = AnimationLayerProjectFormat;
+						validLayers = AnimationLayerJson::DecodeProject(layerInput, animationLayers);
+					}
+				}
+			}
+			else if (hasLayers)
+				validLayers = LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers);
+			if (!validLayers)
 			{
 				ds_map_destroy(rootmap);
 				global::load_format = previousFormat;

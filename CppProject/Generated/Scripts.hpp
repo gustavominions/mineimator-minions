@@ -821,6 +821,7 @@ namespace CppProject
 		e_value_COPY_BEND_OFFSET_X,
 		e_value_COPY_BEND_OFFSET_Y,
 		e_value_COPY_BEND_OFFSET_Z,
+		e_value_CHANNEL_CURVES,
 		e_value_amount
 	};
 	

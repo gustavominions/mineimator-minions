@@ -2,6 +2,7 @@
 #include "Animation/ChannelCurves.hpp"
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
+#include "Asset/Sound.hpp"
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -1573,8 +1574,143 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeAudioPreviewPhaseTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message)
+		{
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native audio preview fixture timed out");
+			if (!global::_app || load_active() || global::_app->window_state != "" || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-preview.miproject");
+			if (phase == 0)
+			{
+				check(project_load(scope, StringType(project), true), "native audio preview project open failed");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			obj_timeline* track = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+			{
+				obj_timeline* candidate = ObjTypeOpt(obj_timeline, id);
+				if (candidate && candidate->type == e_tl_type_AUDIO_TRACK && candidate->name == StringType("preview-phase-track"))
+					track = candidate;
+			}
+			if (!track)
+				return true;
+			obj_keyframe* first = nullptr;
+			obj_keyframe* second = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (key && key->timeline == track->id && key->position == IntType(5))
+					first = key;
+				if (key && key->timeline == track->id && key->position == IntType(6))
+					second = key;
+			}
+			check(first && second, "expected two audio clips");
+			obj_resource* resource = ObjTypeOpt(obj_resource, first->value.Value(e_value_SOUND_OBJ).ToInt());
+			if (!resource || !resource->ready)
+				return true;
+			check(resource->sound_samples == 35280 && first->value.Value(e_value_SOUND_PITCH) == RealType(2) &&
+				second->value.Value(e_value_SOUND_OBJ) == resource->id, "unexpected decoded fixture");
+			check(App->audio.supported, "native test requires the OpenAL null output backend");
+			const double tempo = global::_app->project_tempo.ToReal();
+			auto reference = [&](obj_keyframe* key, double marker) {
+				const int64_t start = std::llround(key->value.Value(e_value_SOUND_START).ToReal() * 44100);
+				const int64_t elapsed = std::llround((marker - key->position.ToReal()) / tempo * 44100);
+				const double phase = double(start + elapsed) * key->value.Value(e_value_SOUND_PITCH).ToReal();
+				return double(static_cast<int64_t>(phase) % 35280) / 44100;
+			};
+			auto checkInstance = [&](obj_keyframe* key, double marker) {
+				SoundInstance* instance = FindSoundInstance(key->sound_play_index);
+				check(instance && instance->alSource, "native OpenAL sound instance was not started");
+				check(std::abs(instance->position - reference(key, marker)) < 1e-12 &&
+					instance->pitch == key->value.Value(e_value_SOUND_PITCH).ToReal() &&
+					instance->gain == key->value.Value(e_value_SOUND_VOLUME).ToReal() &&
+					instance->loop == (key->value.Value(e_value_SOUND_END) > IntType(0)),
+					QString("wrong native source phase for frame %1 at marker %2").arg(key->position.ToReal()).arg(marker));
+			};
+
+			global::_app->timeline_marker = IntType(5);
+			action_tl_play_start(scope);
+			checkInstance(first, 5);
+			check(!FindSoundInstance(second->sound_play_index), "future clip started early");
+
+			global::_app->timeline_marker = IntType(8);
+			action_tl_play_start(scope);
+			checkInstance(first, 8);
+			checkInstance(second, 8);
+			tl_audio_stop();
+
+			global::_app->timeline_marker_previous = IntType(4);
+			global::_app->timeline_marker = IntType(8);
+			global::_app->timeline_playing = true;
+			tl_update_values(ScopeAny(track->id));
+			checkInstance(first, 8);
+			checkInstance(second, 8);
+			global::_app->timeline_marker_previous = IntType(8);
+			global::_app->timeline_marker = first->position.ToReal() + tl_keyframe_length(first->id);
+			tl_update_values(ScopeAny(track->id));
+			check(!FindSoundInstance(first->sound_play_index) && !FindSoundInstance(second->sound_play_index),
+				"audio clip remained active at exclusive end");
+			global::_app->timeline_playing = false;
+			tl_audio_stop();
+
+			tl_audio_scrub_end(scope, true);
+			tl_audio_scrub(scope, IntType(8));
+			tl_audio_scrub(scope, IntType(7));
+			const VarType burst = global::_app->timeline_scrub_sounds.Value(IntType(global::_app->timeline_scrub_burst_index));
+			check(burst.Arr().Size() == 2, "reverse scrub did not start both overlapping clips");
+			for (IntType i = 0; i < burst.Arr().Size(); ++i)
+			{
+				SoundInstance* instance = FindSoundInstance(burst.Value(i).Value(0).ToInt());
+				check(instance && instance->alSource, "reverse scrub lost native audio instance");
+				obj_keyframe* key = instance->pitch == 2.0 ? first : second;
+				const double offset = std::clamp(reference(key, 7) - 0.096 * instance->pitch, 0.0, 0.8 - 0.001);
+				check(std::abs(instance->position - offset) < 1e-12 && instance->gain == 0,
+					"reverse scrub envelope or offset changed");
+			}
+			tl_audio_scrub_end(scope, true);
+			project_reset(scope);
+			std::fprintf(stderr, "native preview audio seek, skipped markers, exclusive end and reverse scrub passed\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native audio preview phase failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeAudioPreviewPhaseTest())
+			return;
 		if (RunNativeImageSequenceUiTest())
 			return;
 		if (RunNativeLegacyPackSaveAsTest())

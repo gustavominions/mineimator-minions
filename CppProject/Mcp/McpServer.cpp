@@ -78,6 +78,7 @@ namespace CppProject
 		constexpr int RenderMaxHeight = 2160;
 		constexpr int RenderMaxFps = 240;
 		constexpr int RenderMaxSamples = 256;
+		constexpr int RenderMaxPngCompression = 9;
 		constexpr int RenderMaxFrames = 100000;
 		constexpr int RenderMaxBitrate = 100000000;
 		constexpr int RenderQueueMaxJobs = 64;
@@ -451,6 +452,8 @@ namespace CppProject
 			{
 				status["output_directory"] = QString::fromStdString(lastExport.path);
 				status["filename_pattern"] = QString("frame_%0") + QString::number(QString::number(qulonglong(lastExport.total)).size()) + "d.png";
+				if (lastExport.pngCompression >= 0)
+					status["png_compression"] = lastExport.pngCompression;
 			}
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
@@ -473,6 +476,8 @@ namespace CppProject
 					{"remove_background", p.removeBackground}, {"watermark", p.watermark}};
 				if (p.bitrate)
 					plan["bitrate"] = qint64(*p.bitrate);
+				if (lastExport.type == "image_sequence")
+					plan["png_compression"] = p.pngCompression ? QJsonValue(*p.pngCompression) : QJsonValue(QJsonValue::Null);
 				status["plan"] = plan;
 			}
 			if (lastExport.sampleOverride)
@@ -2038,6 +2043,7 @@ namespace CppProject
 			p["renderer"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"quick","standard","realistic"}}, {"default", "realistic"}};
 			p["samples"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", RenderMaxSamples}, {"description", "Optional override for Realistic only; does not change project preset"}};
 			p["remove_background"] = QJsonObject{{"type", "boolean"}, {"default", false}};
+			p["png_compression"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", RenderMaxPngCompression}, {"description", "Optional lossless PNG compression: 0 none, 9 highest; omitted uses encoder default"}};
 			p["watermark"] = QJsonObject{{"type", "boolean"}, {"default", false}};
 			tools.append(MakeToolDef("export_image_sequence", "Render a bounded frame interval to numbered PNGs asynchronously. Poll get_export_status; cancel retains completed images. Restart in a new directory.", p,
 				{"output_directory", "camera_save_id", "start_frame", "end_frame"}));
@@ -5548,7 +5554,8 @@ namespace CppProject
 				{"range_default", "zero_to_timeline_length"}, {"reversed_range_policy", "legacy_three_second_fallback"},
 				{"camera_required", false}, {"transparent_background", false}}},
 			{"export_image_sequence", QJsonObject{{"width", width}, {"height", height}, {"dimension_policy", "reject_outside_range"}, {"dimension_default", "project"},
-				{"fps", fps}, {"samples", samples}, {"max_output_frames", RenderMaxFrames}, {"async", true},
+				{"fps", fps}, {"samples", samples}, {"png_compression", QJsonObject{{"minimum", 0}, {"maximum", RenderMaxPngCompression}, {"lossless", true}, {"default_policy", "encoder_default"}}},
+				{"max_output_frames", RenderMaxFrames}, {"async", true},
 				{"transparent_background", true}, {"watermark", true}, {"output", "numbered_pngs_in_new_directory"},
 				{"range_required", true}, {"camera_required", true}}},
 			{"render_queue_add", QJsonObject{{"width", width}, {"height", height}, {"dimension_policy", "reject_outside_range_then_round_up_even"}, {"dimension_default", "project"},
@@ -6885,6 +6892,12 @@ namespace CppProject
 		sequenceFolder->setObjectName("sequenceFolder");
 		auto* sequenceAlpha = new QCheckBox("Transparent PNG", dialog);
 		sequenceAlpha->setObjectName("sequenceAlpha");
+		auto* sequenceCompression = new QSpinBox(dialog);
+		sequenceCompression->setObjectName("sequenceCompression");
+		sequenceCompression->setRange(-1, RenderMaxPngCompression);
+		sequenceCompression->setSpecialValueText("Default");
+		sequenceCompression->setValue(-1);
+		sequenceCompression->setToolTip("Lossless PNG compression: 0 is none; 9 is highest. Pixels do not change.");
 		auto* sequenceExport = new QPushButton("Export PNG sequence", dialog);
 		sequenceExport->setObjectName("sequenceExport");
 		auto* sequenceRow = new QHBoxLayout;
@@ -6892,6 +6905,7 @@ namespace CppProject
 		sequenceRow->addWidget(sequenceAlpha);
 		sequenceRow->addWidget(sequenceExport);
 		form->addRow("New PNG folder", sequenceRow);
+		form->addRow("PNG compression (lossless)", sequenceCompression);
 		auto* table = new QTableWidget(0, 7, dialog);
 		table->setObjectName("queueJobs");
 		table->setHorizontalHeaderLabels({"Job", "Camera", "Output", "State", "Progress", "Attempts / error", "Project"});
@@ -7059,6 +7073,8 @@ namespace CppProject
 				{"remove_background", sequenceAlpha->isChecked()}, {"watermark", watermark->isChecked()}};
 			if (renderer->currentData().toString() == "realistic" && samples->value())
 				options["samples"] = samples->value();
+			if (sequenceCompression->value() >= 0)
+				options["png_compression"] = sequenceCompression->value();
 			const QJsonObject result = ToolExportImageSequence(options);
 			showResult(result);
 			if (!result["isError"].toBool())
@@ -7101,7 +7117,7 @@ namespace CppProject
 		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
 			return MakeTextResult("Wait for the editor to become idle before exporting a PNG sequence.", true);
 		const QSet<QString> allowed{"output_directory", "camera_save_id", "start_frame", "end_frame",
-			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples"};
+			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples", "png_compression"};
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 			if (!allowed.contains(it.key()))
 				return MakeTextResult("Unknown PNG sequence option: " + it.key(), true);
@@ -7144,6 +7160,9 @@ namespace CppProject
 		int samples;
 		if (!ParseExportSamples(args, rendererName, samples))
 			return MakeTextResult("samples must be an integer from 1 to 256 for Realistic rendering only.", true);
+		int compression = -1;
+		if (args.contains("png_compression") && !integer("png_compression", -1, 0, RenderMaxPngCompression, compression))
+			return MakeTextResult("png_compression must be an integer from 0 to 9.", true);
 		if (!args["output_directory"].isString() || args["output_directory"].toString().trimmed().isEmpty())
 			return MakeTextResult("output_directory is required.", true);
 		QFileInfo requested(QDir::cleanPath(args["output_directory"].toString().trimmed()));
@@ -7172,6 +7191,7 @@ namespace CppProject
 		lastExport.plan = ExportPlan{start, end, app->project_tempo.ToReal(), double(fps), width, height, std::nullopt,
 			rendererName.toStdString(), false, args["remove_background"].toBool(), args["watermark"].toBool()};
 		lastExport.SetSampleOverride(samples);
+		lastExport.SetPngCompression(compression);
 		global::render_background = !args["remove_background"].toBool();
 		global::render_hidden = false;
 		global::render_watermark = args["watermark"].toBool();
@@ -7203,6 +7223,8 @@ namespace CppProject
 			return MakeTextResult("output_path is required.", true);
 		if (QFileInfo(outPath).suffix().compare("png", Qt::CaseInsensitive) == 0)
 			return MakeTextResult("Use export_image_sequence for PNG frames.", true);
+		if (args.contains("png_compression"))
+			return MakeTextResult("png_compression is only supported by export_image_sequence.", true);
 		int samples;
 		const QString requestedRenderer = args.contains("renderer") ? args["renderer"].toString().toLower() : QString("realistic");
 		if (!ParseExportSamples(args, requestedRenderer, samples))

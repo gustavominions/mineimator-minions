@@ -77,6 +77,10 @@ with tempfile.TemporaryDirectory(prefix="minions-render-capabilities-") as tmp:
     assert schemas["render_camera_frame"]["properties"]["width"]["default"]==preview["default_width"]
     assert schemas["render_camera_frame"]["properties"]["height"]["default"]==preview["default_height"]
     check_range(schemas["export_image_sequence"]["properties"]["fps"],operations["export_image_sequence"]["fps"])
+    compression=operations["export_image_sequence"]["png_compression"]
+    check_range(schemas["export_image_sequence"]["properties"]["png_compression"],compression)
+    assert compression=={"minimum":0,"maximum":9,"lossless":True,"default_policy":"encoder_default"}
+    assert "png_compression" not in schemas["export_video"]["properties"] and "png_compression" not in operations["render_queue_add"]
     queue=operations["render_queue_add"]
     jobs=schemas["render_queue_add"]["properties"]["jobs"]
     assert jobs["maxItems"]==queue["max_jobs"]

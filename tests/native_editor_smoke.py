@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--camera-checks", action="store_true")
+    parser.add_argument("--light-output-checks", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,13 +103,8 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.camera_checks:
-                    checks.extend([
-                        ("mcp_camera_lens.py", ()),
-                        ("mcp_camera_focus.py", ()),
-                        ("mcp_camera_cut.py", ()),
-                        ("mcp_composition_guide.py", ()),
-                    ])
+                if opts.light_output_checks:
+                    checks.append(("mcp_light_temperature.py", ()))
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

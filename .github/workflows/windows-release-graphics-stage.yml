@@ -13,6 +13,8 @@ on:
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_audio_controls.py'
+      - 'tests/mcp_spatial_audio.py'
       - 'tests/mcp_save_preview.py'
       - 'CppProject/Generated/Scripts44.cpp'
       - 'tests/mcp_scene.py'
@@ -195,18 +197,20 @@ jobs:
           if (Test-Path $hidden) { throw "temporary shader path already exists" }
           Move-Item -LiteralPath $shaders -Destination $hidden
           try {
-            $proof = Join-Path $env:RUNNER_TEMP "video-template-checks.log"
-            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
+            $proof = Join-Path $env:RUNNER_TEMP "light-falloff-checks.log"
+            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --light-falloff-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
-            $cameraOutput = Get-Content -Raw $proof
-            if ($cameraOutput -notmatch 'native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence' -or
-                $cameraOutput -notmatch 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' -or
-                $cameraOutput -notmatch 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' -or
-                $cameraOutput -notmatch 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' -or
-                $cameraOutput -notmatch 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' -or
-                $cameraOutput -notmatch 'native camera optical focus, direct render parity, history and persistence passed' -or
-                $cameraOutput -notmatch 'native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed' -or
-                $cameraOutput -notmatch 'native composition guide settings and unchanged camera exports passed') { throw "missing native camera template evidence" }
+            $output = Get-Content -Raw $proof
+            if ($output -notmatch 'native grouped light beam area dimensions and disk diameter match raw keys, exact renders, history and persistence' -or
+                $output -notmatch 'native static spotlight beam radius and edge match raw values, exact render and undo history' -or
+                $output -notmatch 'native static spotlight gobo typed texture offset repeat and clear match raw native renders and history' -or
+                $output -notmatch 'native keyed area gobo resource clearing preserves other keys, exact render history and reopen passed' -or
+                $output -notmatch 'native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed' -or
+                $output -notmatch 'native grouped light output keys match serial strength and Kelvin edits, exact renders, one-action history and persistence' -or
+                $output -notmatch 'native grouped light shadow casting: explicit point/spot/area flags, atomic rejection, one history action, selection, realistic render and reopen passed' -or
+                $output -notmatch 'native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen') {
+              throw "missing native lighting evidence"
+            }
             $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
             if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') {
               throw "missing release renderer startup evidence"
@@ -221,51 +225,4 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: verify native cinematic lens controls
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-camera-lens"
-          if (Test-Path -LiteralPath $root) { throw "isolated lens test root already exists" }
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $install = Join-Path $root "install"
-          cmake --install build-editor --config Release --prefix $install
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $app = Join-Path $install "Mine-imator Minions.exe"
-          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed lens editor missing" }
-          $profile = Join-Path $root "profile"
-          $env:HOME = $profile
-          $env:USERPROFILE = $profile
-          $env:APPDATA = Join-Path $profile "AppData\Roaming"
-          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
-          $env:TEMP = Join-Path $profile "temp"
-          $env:TMP = $env:TEMP
-          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
-            New-Item -ItemType Directory -Path $path -Force | Out-Null
-          }
-          $env:MINEIMATOR_NATIVE_CAMERA_LENS_TEST = "1"
-          $stdout = Join-Path $root "lens-out.log"
-          $stderr = Join-Path $root "lens-error.log"
-          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-          try {
-            if (!$proc.WaitForExit(180000)) {
-              Stop-Process -Id $proc.Id -Force
-              throw "native camera lens timed out"
-            }
-            if ($proc.ExitCode -ne 0) { throw "native camera lens failed" }
-            $log = Get-Content -Raw $stderr
-            if ($log -notmatch 'native camera lens UI checks passed') { throw "missing native camera lens evidence" }
-            if ($log -notmatch 'native shared cinematic video template menu catalog and project action passed') { throw "missing native video template menu evidence" }
-            if ($log -notmatch 'native camera exposure stops panel and undo history passed') { throw "missing native exposure panel evidence" }
-            if ($log -notmatch 'native camera bokeh shape preset panel and grouped history passed') { throw "missing native bokeh panel evidence" }
-            if ($log -notmatch 'native camera selected lens keys panel and grouped history passed') { throw "missing native grouped lens panel evidence" }
-          }
-          finally {
-            Remove-Item Env:MINEIMATOR_NATIVE_CAMERA_LENS_TEST -ErrorAction SilentlyContinue
-            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
-            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
-            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
-          }
 

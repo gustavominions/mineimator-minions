@@ -7,11 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
-#include <QElapsedTimer>
-#include <QFile>
-#include <ctime>
-#include <cstdio>
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
@@ -152,81 +147,8 @@ namespace CppProject
 		sBool(loaded) = false;
 	}
 	
-	namespace
-	{
-		struct ProjectSaveNumberBenchmark
-		{
-			bool enabled = false;
-			int mode = 1;
-			QByteArray phase;
-			qint64 calls = 0, fractions = 0;
-			ProjectSaveNumberBenchmark* previous = nullptr;
-			QElapsedTimer timer;
-			std::clock_t cpuStart = 0;
-
-			ProjectSaveNumberBenchmark();
-			~ProjectSaveNumberBenchmark();
-		};
-		thread_local ProjectSaveNumberBenchmark* activeNumberBenchmark = nullptr;
-
-		ProjectSaveNumberBenchmark::ProjectSaveNumberBenchmark()
-		{
-			const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL");
-			if (path.isEmpty())
-				return;
-			QFile file(QString::fromUtf8(path));
-			if (!file.open(QIODevice::ReadOnly))
-				qFatal("project save number control missing");
-			const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
-			if (fields.size() != 2 || (fields[0] != "legacy" && fields[0] != "adaptive" && fields[0] != "oracle"))
-				qFatal("project save number control invalid");
-			mode = fields[0] == "legacy" ? 0 : fields[0] == "adaptive" ? 1 : 2;
-			phase = fields[1];
-			previous = activeNumberBenchmark;
-			activeNumberBenchmark = this;
-			enabled = true;
-			timer.start();
-			cpuStart = std::clock();
-		}
-
-		ProjectSaveNumberBenchmark::~ProjectSaveNumberBenchmark()
-		{
-			if (!enabled)
-				return;
-			const qint64 wallNs = timer.nsecsElapsed();
-			const std::clock_t cpuEnd = std::clock();
-			const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
-				? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
-			activeNumberBenchmark = previous;
-			std::fprintf(stderr, "native project save number benchmark %s %s wall_ns %lld process_cpu_ns %lld calls %lld fractions %lld\n",
-				mode == 0 ? "legacy" : mode == 1 ? "adaptive" : "oracle", phase.constData(),
-				static_cast<long long>(wallNs), static_cast<long long>(cpuNs),
-				static_cast<long long>(calls), static_cast<long long>(fractions));
-			std::fflush(stderr);
-		}
-	}
-
-	int project_save_number_mode()
-	{
-		if (!activeNumberBenchmark)
-			return 1;
-		++activeNumberBenchmark->calls;
-		return activeNumberBenchmark->mode;
-	}
-
-	void project_save_number_fraction()
-	{
-		if (activeNumberBenchmark)
-			++activeNumberBenchmark->fractions;
-	}
-
-	void project_save_number_oracle();
-
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
-		ProjectSaveNumberBenchmark benchmark;
-		if (benchmark.mode == 2)
-			project_save_number_oracle();
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });

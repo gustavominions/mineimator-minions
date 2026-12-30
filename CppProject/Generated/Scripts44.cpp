@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
+#include "Render/ExportReadbackProbe.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -18,6 +19,7 @@ namespace CppProject
 {
 	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
 	{
+		ExportIoProbe probe("sequence", 0, 0);
 		const int digits = QString::number(qulonglong(lastExport.total)).size();
 		const QString directory = QString::fromStdString(lastExport.path);
 		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
@@ -29,14 +31,20 @@ namespace CppProject
 			failure = "PNG sequence destination is unavailable or occupied: " + target;
 			return false;
 		}
+		probe.Mark(probe.phase1);
 		QTemporaryDir stage(QDir(directory).filePath(".frame-XXXXXX"));
+		probe.Mark(probe.phase2);
 		if (!stage.isValid())
 		{
 			failure = "could not reserve temporary PNG frame";
 			return false;
 		}
 		const QString temp = stage.filePath("frame.png");
-		if (!surface_save_lib(surf, StringType(temp), straightAlpha) || !QFile::rename(temp, target))
+		const bool saved = surface_save_lib(surf, StringType(temp), straightAlpha);
+		probe.Mark(probe.phase3);
+		const bool published = saved && QFile::rename(temp, target);
+		probe.Mark(probe.phase4);
+		if (!published)
 		{
 			stage.setAutoRemove(false);
 			failure = "could not publish PNG frame; temporary frame directory retained: " + stage.path();

@@ -159,8 +159,7 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           if [ "$RENDER_TESTS" = true ]; then
-            export MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL="$smoke/save-number-control"
-            printf '%s\n' 'adaptive setup' > "$MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL"
+            export MINEIMATOR_EXPORT_IO_PROFILE="$smoke/export-io-jobs.json"
           fi
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
@@ -327,6 +326,9 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
           fi
           if [ "$RENDER_BENCH" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
@@ -344,61 +346,12 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
-            python3 - "$smoke/editor.log" <<'PY'
-          import re
-          import statistics
-          import sys
-          schedule = ("legacy", "adaptive", "adaptive", "legacy", "adaptive", "legacy", "legacy", "adaptive") * 3
-          records = {"tiny": {}, "large": {}}
-          oracles = {}
-          prefix = "native project save number benchmark"
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
-              for line in log:
-                  if prefix not in line:
-                      continue
-                  if "-oracle" in line:
-                      match = re.search(r'(oracle).*?(tiny|large)-oracle.*?calls\s+(\d+)\s+fractions\s+(\d+)', line)
-                      assert match, line
-                      _, size, calls, fractions = match.groups()
-                      calls, fractions = int(calls), int(fractions)
-                      assert size not in oracles and calls > 0 and 0 <= fractions <= calls, line
-                      if size == "large":
-                          assert fractions >= 5000, line
-                      oracles[size] = (calls, fractions)
-                      print(line.rstrip())
-                      continue
-                  if "-timed-" not in line:
-                      continue
-                  match = re.search(r'(legacy|adaptive).*?(tiny|large)-timed-(\d+).*?wall_ns\s+(\d+)\s+process_cpu_ns\s+(\d+)\s+calls\s+(\d+)\s+fractions\s+(\d+)', line)
-                  assert match, line
-                  mode, size, index, wall, cpu, calls, fractions = match.groups()
-                  index, wall, cpu, calls, fractions = map(int, (index, wall, cpu, calls, fractions))
-                  assert 0 <= index < len(schedule) and index not in records[size] and schedule[index] == mode, line
-                  assert wall > 0 and cpu >= 0 and calls > 0 and fractions == 0, line
-                  records[size][index] = (mode, wall, cpu, calls, fractions)
-                  print(line.rstrip())
-          for size, values in records.items():
-              assert set(values) == set(range(len(schedule))), (size, sorted(values))
-              assert size in oracles and {v[3] for v in values.values()} == {oracles[size][0]}, (size, oracles, values)
-              assert len({v[3:] for v in values.values()}) == 1, (size, values)
-              for metric, column in (("wall", 1), ("cpu", 2)):
-                  legacy = statistics.median(v[column] for v in values.values() if v[0] == "legacy")
-                  adaptive = statistics.median(v[column] for v in values.values() if v[0] == "adaptive")
-                  blocks = []
-                  for start in range(0, len(schedule), 4):
-                      block = [values[i] for i in range(start, start + 4)]
-                      old = statistics.median(v[column] for v in block if v[0] == "legacy")
-                      new = statistics.median(v[column] for v in block if v[0] == "adaptive")
-                      if old > 0:
-                          blocks.append(100 * (old - new) / old)
-                  print(f"number save {size} {metric} legacy_ms {legacy/1e6:.3f} adaptive_ms {adaptive/1e6:.3f} paired_block_pct {blocks}")
-          PY
-            unset MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/export_io_profile_report.py" "$smoke/editor.log" "$MINEIMATOR_EXPORT_IO_PROFILE"
+            unset MINEIMATOR_EXPORT_IO_PROFILE
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
@@ -450,6 +403,9 @@ jobs:
           if [ "$ASSET_TESTS" = true ]; then
             cleanup
             trap - EXIT
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
+            grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LEGACY_PACK_FIXTURE="$smoke/legacy-pack-fixture" timeout 240 xvfb-run -a -e "$smoke/legacy-pack-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/legacy-pack.log" 2>&1
             grep -F 'native legacy pack Save As and large cache isolation passed' "$smoke/legacy-pack.log"

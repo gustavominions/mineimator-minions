@@ -55,55 +55,6 @@ def wait_ready(proc, opener, url, port, timeout=240):
     raise TimeoutError(f"native editor did not reach assets_ready within {timeout} seconds")
 
 
-def check_number_save_profile(log_path):
-    import re
-    import statistics
-    schedule = ("legacy", "adaptive", "adaptive", "legacy", "adaptive", "legacy", "legacy", "adaptive") * 3
-    records = {"tiny": {}, "large": {}}
-    oracles = {}
-    prefix = "native project save number benchmark"
-    with open(log_path, encoding="utf-8", errors="replace") as log:
-        for line in log:
-            if prefix not in line:
-                continue
-            if "-oracle" in line:
-                match = re.search(r'(oracle).*?(tiny|large)-oracle.*?calls\s+(\d+)\s+fractions\s+(\d+)', line)
-                assert match, line
-                _, size, calls, fractions = match.groups()
-                calls, fractions = int(calls), int(fractions)
-                assert size not in oracles and calls > 0 and 0 <= fractions <= calls, line
-                if size == "large":
-                    assert fractions >= 5000, line
-                oracles[size] = (calls, fractions)
-                print(line.rstrip())
-                continue
-            if "-timed-" not in line:
-                continue
-            match = re.search(r'(legacy|adaptive).*?(tiny|large)-timed-(\d+).*?wall_ns\s+(\d+)\s+process_cpu_ns\s+(\d+)\s+calls\s+(\d+)\s+fractions\s+(\d+)', line)
-            assert match, line
-            mode, size, index, wall, cpu, calls, fractions = match.groups()
-            index, wall, cpu, calls, fractions = map(int, (index, wall, cpu, calls, fractions))
-            assert 0 <= index < len(schedule) and index not in records[size] and schedule[index] == mode, line
-            assert wall > 0 and cpu >= 0 and calls > 0 and fractions == 0, line
-            records[size][index] = (mode, wall, cpu, calls, fractions)
-            print(line.rstrip())
-    for size, values in records.items():
-        assert set(values) == set(range(len(schedule))), (size, sorted(values))
-        assert size in oracles and {v[3] for v in values.values()} == {oracles[size][0]}, (size, oracles, values)
-        assert len({v[3:] for v in values.values()}) == 1, (size, values)
-        for metric, column in (("wall", 1), ("cpu", 2)):
-            legacy = statistics.median(v[column] for v in values.values() if v[0] == "legacy")
-            adaptive = statistics.median(v[column] for v in values.values() if v[0] == "adaptive")
-            blocks = []
-            for start in range(0, len(schedule), 4):
-                block = [values[i] for i in range(start, start + 4)]
-                old = statistics.median(v[column] for v in block if v[0] == "legacy")
-                new = statistics.median(v[column] for v in block if v[0] == "adaptive")
-                if old > 0:
-                    blocks.append(100 * (old - new) / old)
-            print(f"number save {size} {metric} legacy_ms {legacy/1e6:.3f} adaptive_ms {adaptive/1e6:.3f} paired_block_pct {blocks}")
-
-
 def main():
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
@@ -142,9 +93,8 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             env[var] = str(folder)
         if opts.extended_correctness:
-            control = root / "save-number-control"
-            control.write_text("adaptive setup", encoding="ascii")
-            env["MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL"] = str(control)
+            env["MINEIMATOR_EXPORT_IO_PROFILE"] = str(root / "export-io-jobs.json")
+            env["MINEIMATOR_RENDER_QUEUE_MANIFEST"] = str(root / "export-io-queue.json")
         log = root / "editor.log"
         with log.open("wb") as output:
             proc = subprocess.Popen(
@@ -177,8 +127,13 @@ def main():
                         env=env, check=True, timeout=240,
                     )
                 if opts.extended_correctness:
+                    print("native editor check: export I/O profile", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_export_image_sequence.py"),
+                                    "--disposable-editor", str(port)], env=env, check=True, timeout=300)
                     output.flush()
-                    check_number_save_profile(log)
+                    subprocess.run([sys.executable, str(tests / "export_io_profile_report.py"),
+                                    str(log), env["MINEIMATOR_EXPORT_IO_PROFILE"]],
+                                   env=env, check=True, timeout=30)
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

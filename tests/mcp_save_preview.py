@@ -1,9 +1,6 @@
 import argparse
 import base64
 import json
-import hashlib
-import os
-import time
 from pathlib import Path
 import struct
 import tempfile
@@ -73,36 +70,6 @@ def preview(path, camera, **kwargs):
     assert image.startswith(bytes.fromhex("89504e470d0a1a0a"))
     assert struct.unpack(">II", image[16:24]) == (96, 64), meta
     return meta
-
-
-def benchmark_number_save(path, name):
-    control_name = os.environ.get("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL")
-    if not control_name:
-        return
-    control = Path(control_name)
-    assert control.is_file(), control
-    expected = path.read_bytes()
-    warmup = ("legacy", "adaptive", "adaptive", "legacy")
-    schedule = (warmup + ("adaptive", "legacy", "legacy", "adaptive")) * 3
-
-    def trial(mode, phase):
-        control.write_text(f"{mode} {name}-{phase}", encoding="ascii")
-        begin = time.perf_counter()
-        saved = call("project_action", action="save")
-        elapsed = 1000 * (time.perf_counter() - begin)
-        assert saved["saved"] and Path(saved["path"]).resolve() == path.resolve()
-        assert path.read_bytes() == expected, (name, mode, phase, "saved bytes changed")
-        print(f"number save {name} {mode} {phase} client_ms {elapsed:.3f}", flush=True)
-
-    try:
-        trial("oracle", "oracle")
-        for i, mode in enumerate(warmup):
-            trial(mode, f"warmup-{i}")
-        for i, mode in enumerate(schedule):
-            trial(mode, f"timed-{i}")
-        print(f"number save {name} exact file sha256 {hashlib.sha256(expected).hexdigest()} bytes {len(expected)}", flush=True)
-    finally:
-        control.write_text("adaptive setup", encoding="ascii")
 
 
 assert call("get_app_state")["assets_ready"]
@@ -181,13 +148,6 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
     call("render_camera_frame", camera_save_id=cam, renderer="quick", frame=5,
          width=96, height=64, save_path=str(root), error=True)
     assert_restored()
-    if os.environ.get("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL"):
-        preview(out, cam, renderer="quick", frame=10)
-        image = out.read_bytes()
-        benchmark_number_save(path, "tiny")
-        preview(out, cam, renderer="quick", frame=10)
-        assert out.read_bytes() == image
-        assert_restored()
     print("save and preview regression checks passed")
 
 with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
@@ -715,12 +675,6 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
                 values={"SCA_X": 5, "SCA_Y": 5, "SCA_Z": 5})["save_id"]
     call("add_keyframe", save_id=cube, frame=0, values={"POS_X": -10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
     call("add_keyframe", save_id=cube, frame=10, values={"POS_X": 10, "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id})
-    if os.environ.get("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL"):
-        for frame in range(20, 120, 10):
-            call("add_keyframe", save_id=cube, frame=frame, values={
-                "POS_X": -10.125 if frame % 20 == 0 else 10.125, "POS_Z": frame / 10 + 0.375,
-                "ROT_Z": 0.03125 * frame,
-                "LOOK_AT_TARGET": anchor, "TEXTURE_OBJ": texture_id, "TRANSITION": "linear"})
     collision_parent = call("create_object", type="folder", name="collision parent")["save_id"]
     collision_child = call("create_object", type="folder", name="collision child",
                            parent_save_id=collision_parent)["save_id"]
@@ -827,21 +781,6 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     assert reopened_digest == digest
     print(f"large project {len(expected)} cloned timeline references sha256 {digest}", flush=True)
     print(f"large project preview sha256 {hashlib.sha256(seed_image).hexdigest()}", flush=True)
-    if os.environ.get("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL"):
-        frames = sum(len(t.get("keyframes", {})) for t in document["timelines"])
-        assert expected_count == 1030 and frames == 6158, (expected_count, frames)
-        before = large.read_bytes()
-        benchmark_number_save(large, "large")
-        assert large.read_bytes() == before and seed.read_bytes() == original
-        assert texture_copy.read_bytes() == texture_bytes and texture_source.read_bytes() == texture_bytes
-        check_live(expected_count)
-        assert picture(root / "number-save-after.png") == seed_image
-        open_large(large)
-        check_live(expected_count)
-        _, measured_digest = save_check(large)
-        assert measured_digest == digest and large.read_bytes() == before
-        assert picture(root / "number-save-reopen.png") == seed_image
-        print(f"number save exact large scene: {expected_count} timelines {frames} keyframes and preview {hashlib.sha256(seed_image).hexdigest()}", flush=True)
 
     asset = project / "collision.miobject"
     current = {t["id"]: t for t in data["timelines"]}

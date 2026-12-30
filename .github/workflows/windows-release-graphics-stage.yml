@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'tests/mcp_animation_layers.py'
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'tests/mcp_shader_graph_channels.py'
       - 'CppProject/Function/World.cpp'

@@ -1,5 +1,6 @@
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -207,6 +208,7 @@ with tempfile.TemporaryDirectory(prefix="minions-multipart-") as tmp:
             if sid:
                 document = json.loads(scene.read_bytes())
                 block_entry(document, block)["tex"] = sid
+                document["project"]["pack"] = sid
                 scene.write_text(json.dumps(document), encoding="utf-8")
                 assert call("project_action", action="open", path=str(scene))["loaded"]
                 sid = wait_ready(scene, filename)
@@ -214,7 +216,9 @@ with tempfile.TemporaryDirectory(prefix="minions-multipart-") as tmp:
             assert call("project_action", action="save")["saved"]
             persisted = scene.read_bytes()
             if sid:
-                assert block_entry(json.loads(persisted), block)["tex"] == sid
+                persisted_doc = json.loads(persisted)
+                assert block_entry(persisted_doc, block)["tex"] == sid
+                assert persisted_doc["project"]["pack"] == sid
             assert call("project_action", action="open", path=str(scene))["loaded"]
             reopened_sid = wait_ready(scene, filename)
             if sid:
@@ -223,6 +227,7 @@ with tempfile.TemporaryDirectory(prefix="minions-multipart-") as tmp:
             assert render(root / (label + "-reopened.png"), camera) == reference, label
             assert scene.read_bytes() == persisted
             pictures[label] = reference
+            print(f"native multipart {label} png sha256 {hashlib.sha256(reference).hexdigest()}", flush=True)
             if label == "matched":
                 assert pictures["model-only"] != pictures["vanilla"], "model override control did not render"
                 assert pictures["matched-reference"] != pictures["model-only"], "matched override control not distinct"

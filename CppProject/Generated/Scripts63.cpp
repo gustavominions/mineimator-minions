@@ -8,8 +8,10 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -695,7 +697,9 @@ namespace CppProject
 			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
-				if (tl_value_is_bool(index))
+				if (index == e_value_MODIFIER_AUDIO_SOURCE && !DsMap(map).Value(key).IsString())
+					arr.Arr()[index] = null_;
+				else if (tl_value_is_bool(index))
 					arr.Arr()[index] = value_get_real(DsMap(map).Value(key), arr.Value(index));
 				else
 					if (tl_value_is_color(index))
@@ -899,7 +903,9 @@ namespace CppProject
 	void project_reset(ScopeAny self)
 	{
 		CloseAnimationLayerDialog();
+		ClosePoseLibraryDialog();
 		MaterialGraph::CloseEditor();
+		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

@@ -6549,6 +6549,7 @@
 		"metallic": "Metallic",
 		"roughness": "Roughness",
 		"shader_nodes": "Shader nodes",
+		"camera_lens": "Lens and framing",
 		"normal_strength": "Normal strength",
 		"color": "Color properties",
 		"surface": "Surface properties",

@@ -8,6 +8,7 @@
 #include "Asset/Video.hpp"
 #include "AppHandler.hpp"
 
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -236,6 +237,148 @@ namespace CppProject
 		tl_audio_spatial_update(Scope<obj_timeline>(timeline->id), instance, volume);
 		audio_resume_sound(instance);
 		return instance;
+	}
+
+	bool AudioReactiveReferenceType(int64_t id)
+	{
+		if (!instance_exists(IntType(id)))
+			return false;
+		if (obj_timeline* timeline = ObjTypeOpt(obj_timeline, IntType(id)))
+			return timeline->type == e_tl_type_AUDIO_TRACK;
+		if (obj_resource* resource = ObjTypeOpt(obj_resource, IntType(id)))
+			return resource->type == e_res_type_SOUND;
+		return false;
+	}
+
+	static bool reactiveOwner(const obj_timeline* timeline)
+	{
+		return timeline && timeline->type == e_tl_type_MODIFIER && timeline->modifier_type == e_modifier_AUDIO_REACTIVE;
+	}
+
+	static void refreshReactiveOwner(obj_timeline* timeline)
+	{
+		timeline->keyframe_value_cache_valid = false;
+		timeline->update_matrix = true;
+		if (reactiveOwner(timeline) && timeline->parent != global::_app->id)
+		{
+			obj_timeline* parent = ObjTypeOpt(obj_timeline, timeline->parent.ToInt());
+			if (parent)
+			{
+				parent->update_matrix = true;
+				tl_modifier_apply(parent->id, e_modifier_AUDIO_REACTIVE);
+			}
+		}
+	}
+
+	void CaptureAudioReactiveReferences(int64_t source, int64_t history)
+	{
+		obj_history_save* save = ObjTypeOpt(obj_history_save, IntType(history));
+		if (!save || !AudioReactiveReferenceType(source))
+			return;
+		using Ref = obj_history_save::AudioReactiveRef;
+		save->audio_reactive_refs.clear();
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+		{
+			obj_timeline* owner = ObjTypeOpt(obj_timeline, id);
+			if (!reactiveOwner(owner))
+				continue;
+			const QString sid = owner->save_id.ToStr().QStr();
+			if (owner->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+				save->audio_reactive_refs.append(Ref{sid, 0, Ref::Default});
+			if (!owner->animated && owner->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+				save->audio_reactive_refs.append(Ref{sid, 0, Ref::Current});
+			if (List* list = FindList(owner->keyframe_list))
+				for (const auto& entry : list->vec)
+					if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
+						if (key->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+							save->audio_reactive_refs.append(Ref{sid, key->position.ToReal(), Ref::Keyframe});
+		}
+	}
+
+	void RestoreAudioReactiveReferences(int64_t source, int64_t history)
+	{
+		obj_history_save* save = ObjTypeOpt(obj_history_save, IntType(history));
+		if (!save || save->audio_reactive_refs.isEmpty() || !AudioReactiveReferenceType(source) ||
+			save_id_get(IntType(source)) != save->save_id)
+			return;
+		using Ref = obj_history_save::AudioReactiveRef;
+		QSet<IntType> dirty;
+		for (const Ref& ref : save->audio_reactive_refs)
+		{
+			const VarType id = save_id_find(StringType(ref.owner));
+			obj_timeline* owner = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+			if (!reactiveOwner(owner))
+				continue;
+			if (ref.slot == Ref::Default && owner->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_)
+				owner->value_default[e_value_MODIFIER_AUDIO_SOURCE] = IntType(source);
+			else if (ref.slot == Ref::Current && !owner->animated && owner->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_)
+				owner->value[e_value_MODIFIER_AUDIO_SOURCE] = IntType(source);
+			else if (ref.slot == Ref::Keyframe)
+				if (List* list = FindList(owner->keyframe_list))
+					for (const auto& entry : list->vec)
+						if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
+							if (key->position.ToReal() == ref.frame &&
+								key->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_)
+								key->value[e_value_MODIFIER_AUDIO_SOURCE] = IntType(source);
+			dirty.insert(owner->id);
+		}
+		for (IntType id : dirty)
+			if (obj_timeline* owner = ObjTypeOpt(obj_timeline, id))
+				refreshReactiveOwner(owner);
+	}
+
+	void ClearAudioReactiveReferences(int64_t source)
+	{
+		if (!AudioReactiveReferenceType(source))
+			return;
+		QSet<IntType> dirty;
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+		{
+			obj_timeline* owner = ObjTypeOpt(obj_timeline, id);
+			if (!owner)
+				continue;
+			if (owner->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+			{
+				owner->value_default[e_value_MODIFIER_AUDIO_SOURCE] = null_;
+				dirty.insert(id);
+			}
+			if (owner->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+			{
+				owner->value[e_value_MODIFIER_AUDIO_SOURCE] = null_;
+				dirty.insert(id);
+			}
+			if (reactiveOwner(owner))
+				if (List* list = FindList(owner->keyframe_list))
+					for (const auto& entry : list->vec)
+						if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
+							if (key->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == IntType(source))
+							{
+								key->value[e_value_MODIFIER_AUDIO_SOURCE] = null_;
+								dirty.insert(id);
+							}
+		}
+		for (IntType id : dirty)
+			if (obj_timeline* owner = ObjTypeOpt(obj_timeline, id))
+				refreshReactiveOwner(owner);
+	}
+
+	void CountAudioReactiveSoundReferences(int64_t timeline)
+	{
+		obj_timeline* owner = ObjTypeOpt(obj_timeline, IntType(timeline));
+		if (!reactiveOwner(owner))
+			return;
+		auto count = [](const VarType& source) {
+			obj_resource* resource = source == null_ ? nullptr : ObjTypeOpt(obj_resource, source.ToInt());
+			if (resource && resource->type == e_res_type_SOUND)
+				++resource->count;
+		};
+		count(owner->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE));
+		if (!owner->animated)
+			count(owner->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
+		else if (List* list = FindList(owner->keyframe_list))
+			for (const auto& entry : list->vec)
+				if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
+					count(key->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
 	}
 
 	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)

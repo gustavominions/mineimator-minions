@@ -1710,6 +1710,12 @@ namespace CppProject
 			tools.append(MakeToolDef("remove_animation_layer", "Remove one live layer using native undo history.", p, {"save_id", "layer_id"}));
 		}
 		{
+			QJsonObject ids = MakeProp("array", "Complete enabled layer id set; empty mutes all");
+			ids["items"] = QJsonObject{{"type", "string"}};
+			QJsonObject p{{"save_id", MakeProp("string", "Cube save_id")}, {"layer_ids", ids}};
+			tools.append(MakeToolDef("set_animation_layer_active_set", "Enable exactly the listed layers on one cube in one native undo action. Preserves order, clips, base keys and selection.", p, {"save_id", "layer_ids"}));
+		}
+		{
 			QJsonObject p;
 			p["clip_id"] = MakeProp("string", "Unused reusable clip id");
 			tools.append(MakeToolDef("delete_animation_layer_clip", "Delete an unused clip using native undo history.", p, {"clip_id"}));
@@ -2495,7 +2501,7 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "remove_animation_layer" || name == "set_animation_layer_active_set" || name == "delete_animation_layer_clip" ||
 			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
 			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);

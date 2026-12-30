@@ -2190,7 +2190,8 @@ namespace CppProject
 			p["save_id"] = MakeProp("string", "Compatible model root timeline save_id");
 			p["pose"] = MakeProp("object", "Pose object returned by capture_pose");
 			p["frame"] = MakeProp("number", "Destination frame (default current frame)");
-			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match; native undo actions are separate.", p, {"save_id", "pose"}));
+			p["grouped"] = MakeProp("boolean", "Apply as one undo on aligned existing animated part keys; reject missing keys (default false)");
+			tools.append(MakeToolDef("apply_pose", "Keyframe a captured pose on a compatible model. Model part names and parent topology must match. Grouped mode edits aligned existing keys without changing selection; default creates keys with separate undo actions.", p, {"save_id", "pose"}));
 		}
 		{
 			QJsonObject p;
@@ -2198,7 +2199,8 @@ namespace CppProject
 			p["pose"] = MakeProp("object", "Optional captured pose; omit to mirror current authored rotations");
 			p["apply"] = MakeProp("boolean", "Apply the mirrored rotation recipe to the model (default false)");
 			p["frame"] = MakeProp("number", "Destination frame when applying (default current frame)");
-			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Apply uses separate native keyframe undo actions.", p, {"save_id"}));
+			p["grouped"] = MakeProp("boolean", "When applying, use one undo on aligned existing animated part keys (default false)");
+			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Grouped apply edits aligned existing keys; default uses separate native keyframe undo actions.", p, {"save_id"}));
 		}
 		{
 			QJsonObject p;
@@ -2208,6 +2210,7 @@ namespace CppProject
 			p["path"] = MakeProp("string", "Absolute .mipose path for export_file (new) or import_file (existing, up to 1 MiB)");
 			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
+			p["grouped"] = MakeProp("boolean", "For apply, one native undo on aligned existing animated part keys (default false)");
 			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename, delete and import_file use native undoable catalog changes; apply uses native pose keyframes. export_file writes a reusable version 1 pose without changing scene or history. import_file adds a fresh catalog ID but does not apply rotations.", p, {"action"}));
 		}
 		{
@@ -5996,7 +5999,9 @@ namespace CppProject
 		RealType frame;
 		if (!ReadFrame(args, frame))
 			return MakeTextResult("frame must be a nonnegative integer.", true);
-		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame);
+		if (args.contains("grouped") && !args["grouped"].isBool())
+			return MakeTextResult("grouped must be a boolean.", true);
+		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame, args["grouped"].toBool(false));
 		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
 			MakeTextResult(result.error, true);
 	}
@@ -6005,7 +6010,8 @@ namespace CppProject
 	{
 		const bool apply = args["apply"].toBool(false);
 		if ((args.contains("apply") && !args["apply"].isBool()) ||
-			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply))
+			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply) ||
+			(args.contains("grouped") && (!apply || !args["grouped"].isBool())))
 			return MakeTextResult("Provide a pose object and optional apply flag; frame requires apply.", true);
 		RealType frame;
 		if (apply && !ReadFrame(args, frame))
@@ -6024,7 +6030,7 @@ namespace CppProject
 			return MakeTextResult(result.error, true);
 		if (apply)
 		{
-			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame);
+			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame, args["grouped"].toBool(false));
 			if (!applied.error.isEmpty())
 			{
 				result.value["applied"] = applied.value;

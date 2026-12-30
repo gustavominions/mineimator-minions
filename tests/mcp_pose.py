@@ -71,6 +71,57 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     assert set(result["completed"]) == posed["parts"].keys(), result
     call("set_playback", marker=12)
     assert capture(target) == actual
+    part_ids=call("mirror_pose",save_id=target,pose=actual)["part_save_ids"]
+    names=list(actual["parts"])
+    assert len(names)>=2
+    curve_source=call("project_action",action="save")
+    assert curve_source["saved"]
+    curve_path=Path(curve_source["path"]).with_name("grouped-pose-curve.miproject")
+    curve_document=json.loads(Path(curve_source["path"]).read_bytes())
+    curve_document["format"]=40
+    limb=next(row for row in curve_document["timelines"] if row["id"]==part_ids[names[0]])
+    independent_curve={"ROT_X":[[0.2,0.8],[0.7,0.1]]}
+    limb["keyframes"]["12"]["CHANNEL_CURVES"]=json.dumps(independent_curve,separators=(",",":"))
+    curve_path.write_text(json.dumps(curve_document),encoding="utf-8")
+    assert call("project_action",action="open",path=str(curve_path))["loaded"]
+    call("set_playback",marker=12,playing=False)
+    assert capture(target)==actual
+    authored=next(key for key in call("get_timeline",save_id=part_ids[names[0]])["keyframes"] if key["frame"]==12)
+    assert authored["channel_curves"]==independent_curve
+    def native_keys():
+        return {name:[{k:v for k,v in key.items() if k!="selected"} for key in
+                      call("get_timeline",save_id=sid)["keyframes"]] for name,sid in part_ids.items()}
+    before_keys=native_keys()
+    different=copy.deepcopy(actual)
+    different["parts"][names[0]]["rotation"]=[27,14,5]
+    different["parts"][names[1]]["rotation"]=[-11,8,21]
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=5,playing=False)
+    before_selection=call("get_app_state")["selected_save_ids"]
+    failed=call("get_app_state")
+    call("apply_pose",save_id=target,pose=different,frame=999,grouped=True,error=True)
+    call("apply_pose",save_id=target,pose=different,frame=12,grouped="yes",error=True)
+    assert native_keys()==before_keys and call("get_app_state")==failed
+    grouped=call("apply_pose",save_id=target,pose=different,frame=12,grouped=True)
+    assert grouped["undo_grouped"] and grouped["changed_parts"]>=2 and set(grouped["completed"])==set(names)
+    assert call("get_app_state")["selected_save_ids"]==before_selection
+    assert call("get_app_state")["timeline_marker"]==5
+    call("set_playback",marker=12,playing=False)
+    assert capture(target)==different
+    grouped_keys=native_keys()
+    assert call("apply_pose",save_id=target,pose=different,frame=12,grouped=True)["changed_parts"]==0
+    call("history_action",action="undo")
+    assert native_keys()==before_keys and capture(target)==actual
+    call("history_action",action="redo")
+    assert native_keys()==grouped_keys and capture(target)==different
+    call("history_action",action="undo")
+    assert native_keys()==before_keys and capture(target)==actual
+    serial=call("apply_pose",save_id=target,pose=different,frame=12)
+    assert not serial["undo_grouped"] and capture(target)==different
+    assert native_keys()==grouped_keys
+    call("apply_pose",save_id=target,pose=actual,frame=12)
+    assert native_keys()==before_keys and capture(target)==actual
+    print("native grouped pose existing keys, exact serial parity, selection, history and no-op passed",flush=True)
     saved = call("project_action", action="save")
     assert saved["saved"]
     assert call("project_action", action="open", path=saved["path"])["loaded"]

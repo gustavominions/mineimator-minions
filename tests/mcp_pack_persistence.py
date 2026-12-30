@@ -14,6 +14,7 @@ import zipfile
 parser = argparse.ArgumentParser(description="resource persistence regression test for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
 parser.add_argument("--packs-directory", type=Path)
+parser.add_argument("--legacy-fixture-directory", type=Path)
 opts = parser.parse_args()
 if os.name == "nt" and opts.packs_directory is None:
     parser.error("--packs-directory is required on Windows")
@@ -240,6 +241,52 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     saved_reuse = call("project_action", action="save")
     assert serialized_pack(Path(saved_reuse["path"]), filename)["id"] == reuse["save_id"]
     assert shared.read_bytes() == pack_bytes and shared2.read_bytes() == other_bytes
+
+    if opts.legacy_fixture_directory:
+        fixture = opts.legacy_fixture_directory
+        fixture.mkdir(parents=True, exist_ok=False)
+        call("create_object", type="block", block_name="stone", name="legacy pack block")
+        saved_fixture = Path(call("project_action", action="save")["path"])
+        document = json.loads(saved_fixture.read_text(encoding="utf-8"))
+        block_templates = [t for t in document["templates"] if isinstance(t.get("block"), dict)]
+        assert len(block_templates) == 1, block_templates
+        block_templates[0]["block"]["tex"] = reuse["save_id"]
+        name = "legacy-" + uuid.uuid4().hex + ".zip"
+        large_name = "legacy-large-" + uuid.uuid4().hex + ".zip"
+        (fixture / "names.txt").write_text(name + "\n" + large_name + "\n", encoding="utf-8")
+        (fixture / "expected-shared.zip").write_bytes(pack_bytes)
+        (fixture / "expected-local.zip").write_bytes(other_bytes)
+        large = fixture / "expected-large.zip"
+        with zipfile.ZipFile(large, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("pack.mcmeta", json.dumps({"pack": {"pack_format": 5, "description": "large disposable fixture"}}))
+            archive.writestr("assets/minecraft/textures/block/stone.png", texture(241))
+            width, height = 4096, 3328
+            scanline = b"\0" + bytes((18, 32, 64, 255)) * width
+            png = (b"\x89PNG\r\n\x1a\n" +
+                   chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
+                   chunk(b"IDAT", zlib.compress(scanline * height, level=0)) + chunk(b"IEND", b""))
+            archive.writestr("assets/fixture/textures/large.png", png)
+        assert large.stat().st_size > 50 * 1024 * 1024
+        assert zipfile.is_zipfile(large)
+        assert not (packs_directory / name).exists()
+        assert not (packs_directory / large_name).exists()
+        (packs_directory / name).write_bytes(pack_bytes)
+        import shutil
+        shutil.copyfile(large, packs_directory / large_name)
+        for folder, filename, source in (
+            ("legacy-cache", name, None),
+            ("legacy-local", name, fixture / "expected-local.zip"),
+            ("legacy-large", name, large),
+            ("large-cache", large_name, None),
+        ):
+            directory = fixture / folder
+            directory.mkdir()
+            resource = next(r for r in document["resources"] if r["id"] == reuse["save_id"])
+            resource["filename"] = filename
+            (directory / "scene.miproject").write_text(json.dumps(document), encoding="utf-8")
+            if source:
+                shutil.copyfile(source, directory / filename)
+        print("native legacy pack Save As fixtures generated", flush=True)
 
     cleared = call("project_action", action="new", name="pack-teardown")
     assert cleared["assets_ready"] and not cleared["window_state"], cleared

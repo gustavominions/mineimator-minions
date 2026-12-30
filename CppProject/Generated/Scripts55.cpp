@@ -442,7 +442,7 @@ namespace CppProject
 		return IntType(0);
 	}
 	
-	static bool PackImportSameFile(const QString& source, const QString& target)
+	bool PackImportSameFile(const QString& source, const QString& target)
 	{
 		const QFileInfo a(source), b(target);
 		if (!a.isFile() || !b.isFile() || b.isSymLink() || a.size() != b.size())

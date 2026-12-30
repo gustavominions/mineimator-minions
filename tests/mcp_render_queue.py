@@ -104,6 +104,16 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         references[cam] = rgb(path)
     assert difference(references[cam_a], references[cam_b]) > 2
     saved = Path(call("project_action", action="save")["path"])
+
+    def wait_editor_idle():
+        def idle():
+            app = call("get_app_state")
+            if (app["render_queue"]["editor_idle"] and not app["project_changed"] and
+                    Path(app["project_file"]).resolve() == saved.resolve()):
+                return app
+        return wait(idle)
+
+    wait_editor_idle()
     source = saved.read_bytes()
     before = call("get_app_state")
     assert not before["project_changed"]
@@ -126,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         assert app["project_video_width"] == before["project_video_width"]
         assert app["project_video_height"] == before["project_video_height"]
 
-    assert status()["session_only"] and not status()["jobs"]
+    assert status()["persistent"] and not status()["session_only"] and not status()["jobs"]
     existing = root / "existing.mp4"
     existing.write_bytes(b"unrelated disposable file")
     untouched = existing.read_bytes()
@@ -154,6 +164,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
 
     control("clear")
     assert first.is_file() and second.is_file()
+    wait_editor_idle()
     long_output, later_output = root / "retry.mp4", root / "later.mp4"
     queued = call("render_queue_add", jobs=[
         options(long_output, cam_a, end=tempo*10, fps=24), options(later_output, cam_b)])
@@ -171,6 +182,8 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert states[retry_id]["state"] == "cancelled" and states[later_id]["state"] == "pending", cancelled
     assert states[retry_id]["frames_done"] < states[retry_id]["total_frames"]
     assert not long_output.exists() and not later_output.exists()
+    retained = Path(states[retry_id]["temporary_path"]) if states[retry_id].get("temporary_path") else None
+    retained_bytes = retained.read_bytes() if retained and retained.is_file() else None
     check_restored()
     control("retry", job_id=retry_id)
     control("resume")
@@ -179,12 +192,17 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     jobs = jobs_by_id(final)
     assert jobs[retry_id]["state"] == "succeeded" and jobs[retry_id]["attempts"] == 2, final
     assert jobs[later_id]["state"] == "succeeded" and jobs[later_id]["attempts"] == 1
+    if retained:
+        assert retained.resolve() in {Path(path).resolve() for path in jobs[retry_id]["retained_temporary_paths"]}
+        if retained_bytes is not None:
+            assert retained.read_bytes() == retained_bytes
     check_video(long_output, jobs[retry_id]["total_frames"], 24)
     check_video(later_output, jobs[later_id]["total_frames"], 10)
     check_restored()
     print("render queue pause, cancellation, retry from start and resume verified")
 
     control("clear")
+    wait_editor_idle()
     race = root / "later-collision.mp4"
     queued = call("render_queue_add", jobs=[options(race, cam_a)])
     job_id = queued["jobs"][0]["job_id"]
@@ -203,6 +221,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     print("render queue preserves newly occupied destination and retries only after explicit cleanup")
 
     control("clear")
+    wait_editor_idle()
     dirty_output = root / "dirty.mp4"
     queued = call("render_queue_add", jobs=[options(dirty_output, cam_b)])
     call("set_timeline_values", save_id=cube, values={"POS_X": 7})
@@ -214,5 +233,5 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert call("get_app_state")["project_changed"]
     control("clear")
     assert not status()["jobs"] and existing.read_bytes() == untouched
-    assert not list(root.glob(".mineimator-render-*"))
+    assert {path.resolve() for path in root.glob(".mineimator-render-*")} <= ({retained.resolve()} if retained else set())
     print("render queue refuses changed scene without saving or replacing user data")

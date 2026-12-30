@@ -312,6 +312,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -319,7 +321,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
@@ -528,13 +531,12 @@ jobs:
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/particle-type-history-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/particle-type-history.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/particle-type-history.log" 2>&1
             cat "$smoke/particle-type-history.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/particle-type-history.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/particle-type-history.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/particle-type-history.log"
@@ -542,8 +544,7 @@ jobs:
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/particle-type-history.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/particle-type-history.log"
             grep -F 'native two particle types authored independently before history verified' "$smoke/particle-type-history.log"
-            grep -F 'native keyframe paste failed: native particle type history: undo merged separate particle types' "$smoke/particle-type-history.log"
-            echo 'native baseline particle type history failure reproduced'
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/particle-type-history.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -573,6 +574,7 @@ jobs:
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V8 shader UV stripes pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

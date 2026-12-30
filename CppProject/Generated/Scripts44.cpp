@@ -18,6 +18,27 @@ namespace CppProject
 {
 	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level);
 
+	static bool mcp_sequence_frame_valid_on_disk()
+	{
+		const int digits = QString::number(qulonglong(lastExport.total)).size();
+		const QString directory = QString::fromStdString(lastExport.path);
+		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
+		const QString target = QDir(directory).filePath(filename);
+		QFileInfo info(target);
+		if (!info.isFile() || info.isSymLink() || info.size() < 33)
+			return false;
+		QFile file(target);
+		if (!file.open(QIODevice::ReadOnly))
+			return false;
+		const QByteArray head = file.read(8);
+		if (head != QByteArray::fromHex("89504e470d0a1a0a"))
+			return false;
+		if (!file.seek(info.size() - 12))
+			return false;
+		const QByteArray tail = file.read(12);
+		return tail == QByteArray::fromHex("0000000049454e44ae426082");
+	}
+
 	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
 	{
 		const int digits = QString::number(qulonglong(lastExport.total)).size();
@@ -251,6 +272,26 @@ namespace CppProject
 		IntType starttime = current_time();
 		while (current_time() - starttime < 1000.0 / game_get_speed(gamespeed_fps))
 		{
+			if (sStr(window_state) == /*"export_movie"*/ STR(101) && sVar(exportmovie_format) == /*"png"*/ STR(112) &&
+				lastExport.mcpStarted && lastExport.type == "image_sequence" && lastExport.resumeExisting &&
+				mcp_sequence_frame_valid_on_disk())
+			{
+				sReal(exportmovie_frame)++;
+				lastExport.skippedFrames++;
+				lastExport.Frame(0);
+				sVar(exportmovie_frame_last_time) = get_timer();
+				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
+				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+				if (lastExport.frames >= lastExport.total)
+				{
+					export_done_movie(self);
+					window_flash();
+					window_beep();
+					return false;
+				}
+				app_update_animate(self);
+				continue;
+			}
 			if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			{
 				global::render_active = /*"movie"*/ STR(1849);

@@ -122,6 +122,7 @@ def main():
                         ("mcp_export_image_sequence.py", ()),
                         ("mcp_cue_exports.py", ()),
                         ("mcp_render_queue.py", ()),
+                        ("mcp_keyframe_curve.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

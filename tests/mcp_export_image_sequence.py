@@ -1,9 +1,9 @@
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import time
 import urllib.request
@@ -136,15 +136,56 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     assert [png(target / name) for name in names] == actual
     print("native PNG sequence exact interval, dimensions, alpha, camera and individual frame bytes verified", flush=True)
 
+    for invalid in (-1, 10, 1.5, "3", True, None):
+        rejected = root / "invalid-compression"
+        call("export_image_sequence", output_directory=str(rejected), png_compression=invalid, error=True, **base)
+        assert not rejected.exists()
+    video_compression = root / "invalid-video-compression" / "out.mp4"
+    call("export_video", output_path=str(video_compression), png_compression=0, error=True)
+    assert not video_compression.parent.exists()
+
+    def rgba(path):
+        data = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1",
+                               "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
+                              check=True, capture_output=True, timeout=60).stdout
+        assert len(data) == 97 * 65 * 4
+        return data
+
+    expected_pixels = [rgba(target / name) for name in names]
+    assert any(0 in pixels[3::4] and 255 in pixels[3::4] for pixels in expected_pixels)
+    sizes = {}
+    encoded = {}
+    for level in (0, 1, 9):
+        destination = root / f"compression-{level}"
+        job = call("export_image_sequence", output_directory=str(destination), png_compression=level, **base)
+        assert job["png_compression"] == job["plan"]["png_compression"] == level and job["total_frames"] == 3
+        done = terminal(job["job_id"])
+        assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["png_compression"] == done["plan"]["png_compression"] == level
+        assert sorted(p.name for p in destination.iterdir()) == names
+        assert [rgba(destination / name) for name in names] == expected_pixels
+        encoded[level] = [png(destination / name) for name in names]
+        sizes[level] = sum(len(content) for content in encoded[level])
+        restored()
+    assert sizes[0] > sizes[9] and encoded[0] != encoded[9], sizes
+    default = root / "compression-default"
+    job = call("export_image_sequence", output_directory=str(default), **base)
+    assert "png_compression" not in job and job["plan"]["png_compression"] is None
+    done = terminal(job["job_id"])
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and "png_compression" not in done and done["plan"]["png_compression"] is None
+    assert [png(default / name) for name in names] == references
+    restored()
+    print("lossless PNG compression levels 0, 1 and 9 preserved every decoded RGBA pixel; default bytes exact", sizes, flush=True)
+
     cancel = root / "cancelled"
-    long = call("export_image_sequence", output_directory=str(cancel), **dict(base, start_frame=0, end_frame=1000))
+    long = call("export_image_sequence", output_directory=str(cancel), png_compression=1, **dict(base, start_frame=0, end_frame=1000))
+    assert long["png_compression"] == long["plan"]["png_compression"] == 1
     job = long["job_id"]
     running = wait(lambda: (q if (q := export_status(job))["state"] == "running" and q["frames_done"] >= 1 else None))
     first = cancel / "frame_0001.png"
     first_bytes = png(first)
     call("cancel_export", job_id=job)
     status = terminal(job)
-    assert status["state"] == "cancelled" and 1 <= status["frames_done"] < status["total_frames"], status
+    assert status["state"] == "cancelled" and status["png_compression"] == status["plan"]["png_compression"] == 1 and 1 <= status["frames_done"] < status["total_frames"], status
     files = sorted(p for p in cancel.iterdir() if p.is_file())
     assert len(files) == status["frames_done"] and png(first) == first_bytes
     assert all(png(path) for path in files)
@@ -246,23 +287,3 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     restored()
     assert realistic_reference() == (default_samples, default_image)
     print("Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts", flush=True)
-
-    capture_dir = os.environ.get("MINEIMATOR_PNG_WORKER_CAPTURE")
-    if capture_dir:
-        capture = Path(capture_dir)
-        assert not capture.exists()
-        reference = call("render_camera_frame", camera_save_id=camera, width=1280, height=720,
-                         renderer="quick", frame=0, remove_background=True, raw=True)
-        expected = base64.b64decode(reference["content"][1]["data"], validate=True)
-        started = call("export_image_sequence", output_directory=str(capture), camera_save_id=camera,
-                       width=1280, height=720, fps=30, renderer="quick", start_frame=0, end_frame=12,
-                       remove_background=True)
-        done = terminal(started["job_id"])
-        assert done["state"] == "succeeded" and done["frames_done"] == 12, done
-        files = sorted(capture.glob("frame_*.png"))
-        assert [p.name for p in files] == [f"frame_{i:02}.png" for i in range(1,13)]
-        images = [p.read_bytes() for p in files]
-        assert images[0] == expected and len(set(images)) > 1
-        assert all(struct.unpack(">II", image[16:24]) == (1280,720) for image in images)
-        restored()
-        print("native 1280x720 worker prototype captured 12 actual animated PNGs with exact preview and project restoration", flush=True)

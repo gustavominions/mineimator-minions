@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QMap>
 #include "AppHandler.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QSet>
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -1521,11 +1523,14 @@ namespace CppProject
 				auto* samples = dialog->findChild<QSpinBox*>("queueSamples");
 				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
 				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
+				auto* compression = dialog->findChild<QSpinBox*>("sequenceCompression");
 				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
-				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !run)
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !compression || !run)
 					throw QString("native PNG sequence controls missing");
 				if (samples->value() != 0)
 					throw QString("native quality override is not default project quality");
+				if (compression->value() != -1 || compression->minimum() != -1 || compression->maximum() != 9)
+					throw QString("native PNG compression is not default or has wrong bounds");
 				if (!run->isEnabled())
 					return true;
 				const int cameraIndex = cameras->findData(cameraSaveId);
@@ -1544,10 +1549,11 @@ namespace CppProject
 				if (!samples->isEnabled())
 					throw QString("sample override disabled for Realistic renderer");
 				samples->setValue(2);
+				compression->setValue(0);
 				folder->setText(destination);
 				alpha->setChecked(true);
 				run->click();
-				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2)
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2 || lastExport.pngCompression != 0)
 					throw QString("native PNG sequence did not start exact frame interval and quality");
 				phase = 2;
 			}
@@ -1557,7 +1563,7 @@ namespace CppProject
 					return true;
 				const QDir output(destination);
 				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
-					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 ||
+					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 || lastExport.pngCompression != 0 ||
 					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
 					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
 					throw QString("native PNG sequence output count or status differs");
@@ -1574,6 +1580,7 @@ namespace CppProject
 				source.close();
 				project_reset(scope);
 				std::fprintf(stderr, "native per-export quality controls and completed samples passed\n");
+				std::fprintf(stderr, "native PNG compression control and output passed\n");
 				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
 				std::fflush(stderr);
 				phase = -1;
@@ -1997,8 +2004,125 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeSinglePixelTest()
+	{
+		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SINGLE_PIXEL_TEST") != 1)
+			return false;
+		static bool started = false;
+		if (started || !global::_app || load_active() || global::_app->window_state != "")
+			return true;
+		started = true;
+		extern bool NativePixelLegacy;
+		extern int NativePixelDirectCount;
+		auto check = [](bool ok, const QString& why) { if (!ok) throw why; };
+		try
+		{
+			const int width = 960, height = 540;
+			QTemporaryDir dir;
+			check(dir.isValid(), "native pixel fixture directory");
+			QImage image(width, height, QImage::Format_RGBA8888);
+			for (int y = 0; y < height; ++y)
+				for (int x = 0; x < width; ++x)
+					image.setPixelColor(x, y, QColor(x < width / 2 ? 29 : 201, y < height / 2 ? 67 : 149, 173, 255));
+			const QString path = dir.filePath("test.png");
+			check(image.save(path), "native pixel fixture image");
+			const IntType texture = texture_create(StringType(path), true, false);
+			check(texture_width(texture) == width && texture_height(texture) == height, "native pixel texture size");
+			const QPoint points[] = {{100,100},{700,100},{100,400},{700,400},{-1,-1},{width,height},{479,270},{480,269}};
+			QVector<IntType> expected;
+			NativePixelLegacy = true;
+			for (const auto& point : points)
+				expected.append(texture_getpixel(texture, point.x(), point.y()).ToInt());
+			for (int i = 0; i < 4; ++i)
+				check(expected[i] == GFX->QColorToInt(image.pixelColor(points[i])), "legacy texture pixel disagrees with authored quadrant");
+			const bool order[] = {true, false, false, true, false, true, true, false};
+			for (int trial = 0; trial < 8; ++trial)
+			{
+				NativePixelLegacy = order[trial];
+				const int before = NativePixelDirectCount;
+				QElapsedTimer timer;
+				timer.start();
+				for (int j = 0; j < 8; ++j)
+					check(texture_getpixel(texture, points[j].x(), points[j].y()).ToInt() == expected[j],
+						"native texture pixel differs from full readback");
+				const qint64 ns = timer.nsecsElapsed();
+				check(NativePixelDirectCount - before == (NativePixelLegacy ? 0 : 8), "native texture fast path did not execute exactly eight times");
+				std::fprintf(stderr, "native pixel texture trial %d %s %lld\n", trial, NativePixelLegacy ? "legacy" : "direct", (long long)ns);
+			}
+			texture_free(texture);
+
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			auto create = [&](IntType tab, IntType type) -> obj_timeline*
+			{
+				QSet<IntType> previous;
+				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
+					previous.insert(item.value.ToInt());
+				global::_app->bench_tab = tab;
+				if (tab == e_bench_tab_SHAPE)
+					idVar(global::_app->bench_settings, shape_type) = e_shape_type_CUBE;
+				action_bench_create(scope, e_bench_button_CREATE, false);
+				for (const auto& item : FindList(global::_app->project_timeline_list)->vec)
+					if (!previous.contains(item.value.ToInt()))
+						if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+							if (type == -1 || tl->type == type)
+								return tl;
+				throw QString("native pixel scene object creation failed");
+			};
+			auto* camera = create(e_bench_tab_CAMERA, e_tl_type_CAMERA);
+			auto* subject = create(e_bench_tab_SHAPE, -1);
+			const VecType origin = point3D_copy(camera->world_pos);
+			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
+			const VecType position = vec3_add(origin, vec3_mul(vec3_normalize(vec3_sub(ahead, origin)), IntType(100)));
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position);
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position, true);
+			tl_update_values(ScopeAny(subject->id));
+			subject->update_matrix = true;
+			tl_update_matrix(ScopeAny(subject->id));
+			global::_app->content_x = 0;
+			global::_app->content_y = 0;
+			global::_app->content_width = width;
+			global::_app->content_height = height;
+			auto pick = [&](QPoint point)
+			{
+				tl_deselect_all();
+				app_update_tl_edit(scope);
+				gmlGlobal::mouse_x = point.x();
+				gmlGlobal::mouse_y = point.y();
+				view_click(scope, global::_app->view_main, camera->id, false);
+				return subject->selected.ToBool();
+			};
+			NativePixelLegacy = true;
+			const QPoint center(width / 2, height / 2), corner(0, 0);
+			check(pick(center) && !pick(corner), "legacy native click fixture must hit centered cube and miss background");
+			for (int trial = 0; trial < 8; ++trial)
+			{
+				NativePixelLegacy = order[trial];
+				const int before = NativePixelDirectCount;
+				QElapsedTimer timer;
+				timer.start();
+				check(pick(center) && !pick(corner), "native click selection differs from full readback");
+				const qint64 ns = timer.nsecsElapsed();
+				check(NativePixelDirectCount - before == (NativePixelLegacy ? 0 : 2), "native click fast path did not execute twice");
+				std::fprintf(stderr, "native pixel click trial %d %s %lld\n", trial, NativePixelLegacy ? "legacy" : "direct", (long long)ns);
+			}
+			NativePixelLegacy = false;
+			std::fprintf(stderr, "native one-pixel readback: exact generated texture and viewport click parity passed\n");
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native one-pixel readback failed: %s\n", qPrintable(error));
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSinglePixelTest())
+			return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

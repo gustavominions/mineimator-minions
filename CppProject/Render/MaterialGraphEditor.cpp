@@ -7,6 +7,7 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
@@ -216,6 +217,10 @@ namespace CppProject::MaterialGraph
 				});
 				colorButton = button("Choose color", "shaderChooseColor");
 				form->addRow(colorButton);
+				loadButton = button("Load graph...", "shaderLoadGraphFile");
+				saveButton = button("Save draft...", "shaderSaveGraphFile");
+				form->addRow(loadButton);
+				form->addRow(saveButton);
 				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
 				help->setWordWrap(true);
 				form->addRow(help);
@@ -244,6 +249,8 @@ namespace CppProject::MaterialGraph
 				connect(discard, &QPushButton::clicked, this, [this] { ForceClose(); });
 				connect(apply, &QPushButton::clicked, this, [this] { ApplyDraft(); });
 				connect(colorButton, &QPushButton::clicked, this, [this] { ChooseColor(); });
+				connect(loadButton, &QPushButton::clicked, this, [this] { LoadGraphFile(); });
+				connect(saveButton, &QPushButton::clicked, this, [this] { SaveGraphFile(); });
 				connect(scene, &QGraphicsScene::selectionChanged, this, [this] {
 					if (!rebuilding)
 						Inspector();
@@ -318,17 +325,8 @@ namespace CppProject::MaterialGraph
 				else
 					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
 			}
-			void Reload()
+			void UseDocument(const std::shared_ptr<const Document>& document)
 			{
-				auto* timeline = Target();
-				if (!timeline)
-				{
-					Status("The target shape no longer exists.");
-					return;
-				}
-				base = CurrentText(timeline);
-				const auto& document = timeline->materialGraph;
-				unavailable = document && !document->compiled;
 				draft = document && document->compiled ? document->compiled->graph : Graph{};
 				checkerMask = checkerCells = gradientNode = gradientSteps = 0;
 				gradientAxis = GradientAxis::U;
@@ -343,10 +341,25 @@ namespace CppProject::MaterialGraph
 					gradientAxis = document->compiled->gradient->axis;
 					gradientSteps = document->compiled->gradient->steps;
 				}
+			}
+			void Reload()
+			{
+				auto* timeline = Target();
+				if (!timeline)
+				{
+					Status("The target shape no longer exists.");
+					return;
+				}
+				base = CurrentText(timeline);
+				const auto& document = timeline->materialGraph;
+				unavailable = document && !document->compiled;
+				UseDocument(document);
 				addButton->setEnabled(!unavailable);
 				removeButton->setEnabled(!unavailable);
 				clearButton->setEnabled(!unavailable);
 				applyButton->setEnabled(!unavailable);
+				loadButton->setEnabled(!unavailable);
+				saveButton->setEnabled(!unavailable);
 				positions.clear();
 				pending = 0;
 				dirty = false;
@@ -357,6 +370,90 @@ namespace CppProject::MaterialGraph
 				else
 					Validation();
 			}
+			std::shared_ptr<const Document> DraftDocument(QString& error)
+			{
+				if (clearRequested)
+				{
+					error = "No graph to save.";
+					return nullptr;
+				}
+				Compiled compiled;
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps))
+					return nullptr;
+				return MakeDocument(std::move(compiled));
+			}
+			void ChooseGraphFile(bool save, std::function<void(const QString&)> accepted)
+			{
+				auto* picker = new QFileDialog(this);
+				picker->setObjectName("shaderGraphFileDialog");
+				picker->setAttribute(Qt::WA_DeleteOnClose);
+				picker->setOption(QFileDialog::DontUseNativeDialog, true);
+				picker->setWindowTitle(save ? "Save material graph" : "Load material graph");
+				picker->setNameFilter("Material graph (*.migraph)");
+				picker->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+				picker->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+				if (save)
+				{
+					picker->setDefaultSuffix("migraph");
+					picker->setOption(QFileDialog::DontConfirmOverwrite, true);
+				}
+				connect(picker, &QFileDialog::accepted, this, [picker, accepted = std::move(accepted)] {
+					const QString path = picker->selectedFiles().value(0);
+					if (!path.isEmpty())
+						accepted(path);
+				});
+				static_cast<QDialog*>(picker)->open();
+			}
+			void SaveGraphFile()
+			{
+				if (unavailable || !Target())
+					return;
+				QString error;
+				auto document = DraftDocument(error);
+				if (!document)
+				{
+					Status("Draft: " + error);
+					return;
+				}
+				ChooseGraphFile(true, [this, document](const QString& path) {
+					QString written, error;
+					if (!WriteGraphFile(path, document, written, error))
+						Status("Save graph: " + error);
+					else
+						Status("Saved graph file. Scene unchanged.");
+				});
+			}
+			void LoadGraphFile()
+			{
+				if (unavailable || !Target())
+					return;
+				if (dirty)
+				{
+					Status("Apply or discard the current draft before loading a graph.");
+					return;
+				}
+				ChooseGraphFile(false, [this](const QString& path) {
+					auto* timeline = Target();
+					if (!timeline || unavailable || dirty || CurrentText(timeline) != base)
+					{
+						Status("Material changed elsewhere. Reload before loading.");
+						return;
+					}
+					QString error;
+					const auto document = ReadGraphFile(path, error);
+					if (!document)
+					{
+						Status("Load graph: " + error);
+						return;
+					}
+					UseDocument(document);
+					pending = 0;
+					clearRequested = false;
+					dirty = document->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
+			}
 			std::optional<Type> OutputType(NodeId id, unsigned depth = 0)
 			{
 				if (depth >= MaxNodes)
@@ -364,9 +461,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar)
+				if (node->op == Op::Scalar || ChannelExtract(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb)
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -377,8 +474,10 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
-				if (node->op == Op::Gradient)
+				if (node->op == Op::Gradient || ChannelExtract(node->op))
 					return Type::Color;
+				if (node->op == Op::CombineRgb)
+					return Type::Scalar;
 				if (node->op == Op::ScaleColor)
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
@@ -485,11 +584,16 @@ namespace CppProject::MaterialGraph
 				if (auto* label = constantLabels.value(node.id, nullptr))
 					label->setText(ConstantText(node));
 			}
-			void Rebuild()
+			void Rebuild(bool preservePositions = true)
 			{
 				rebuilding = true;
-				for (auto it = cards.begin(); it != cards.end(); ++it)
-					positions[it.key()] = it.value()->pos();
+				if (preservePositions)
+				{
+					for (auto it = cards.begin(); it != cards.end(); ++it)
+						positions[it.key()] = it.value()->pos();
+				}
+				else
+					positions.clear();
 				scene->clear();
 				cards.clear();
 				ports.clear();
@@ -508,7 +612,8 @@ namespace CppProject::MaterialGraph
 					Label(card, QString("%1  #%2").arg(NodeName(node)).arg(node.id), 10, 8);
 					for (int k = 0; k < arity; ++k)
 					{
-						const QString inputName = node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
+						const QString inputName = node.op == Op::CombineRgb ? QString("rgb").mid(k, 1) :
+							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
@@ -798,14 +903,13 @@ namespace CppProject::MaterialGraph
 				std::shared_ptr<const Document> document;
 				if (!clearRequested)
 				{
-					Compiled compiled;
 					QString error;
-					if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps))
+					document = DraftDocument(error);
+					if (!document)
 					{
 						Status("Draft: " + error);
 						return;
 					}
-					document = MakeDocument(std::move(compiled));
 				}
 				if (!SetDocument(timeline, std::move(document)))
 				{
@@ -830,6 +934,8 @@ namespace CppProject::MaterialGraph
 			QLabel* selectedLabel = nullptr;
 			QLabel* status = nullptr;
 			QPushButton* colorButton = nullptr;
+			QPushButton* loadButton = nullptr;
+			QPushButton* saveButton = nullptr;
 			QPushButton* addButton = nullptr;
 			QPushButton* removeButton = nullptr;
 			QPushButton* clearButton = nullptr;

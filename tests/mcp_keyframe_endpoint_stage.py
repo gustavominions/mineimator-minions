@@ -67,6 +67,8 @@ with tempfile.TemporaryDirectory(prefix="native-endpoint-sample-",ignore_cleanup
     seed=records[cube]
     assert len(seed["keyframes"])==3,seed
     occupied=set(records)
+    root_parent=seed.get("parent")
+    root_index=max(t["parent_tree_index"] for t in records.values() if t.get("parent")==root_parent)+1
     clones=[]
     for n in range(520):
         new=idsafe(cube)
@@ -74,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix="native-endpoint-sample-",ignore_cleanup
         occupied.add(new)
         t=copy.deepcopy(seed)
         t["id"]=new
+        t["parent_tree_index"]=root_index+n
         t["name"]="sample "+str(n)
         for key in t["keyframes"].values():
             key["POS_X"]=key.get("POS_X",0)+(n%26-13)*14
@@ -84,7 +87,15 @@ with tempfile.TemporaryDirectory(prefix="native-endpoint-sample-",ignore_cleanup
     source=path.read_bytes()
     assert call("project_action",action="open",path=str(path))["loaded"]
     idle()
-    assert call("list_timelines",compact=True,limit=1)["page"]["total"]>=520
+    loaded={}
+    offset=0
+    while offset is not None:
+        page=call("list_timelines",compact=True,limit=256,offset=offset)
+        loaded.update({t["save_id"]:t for t in page["timelines"]})
+        offset=page["page"]["next_offset"]
+    missing={t["id"] for t in clones}-set(loaded)
+    assert not missing,(len(loaded),len(missing),list(sorted(missing))[:10])
+    assert len(loaded)>=520,len(loaded)
     call("set_playback",marker=0,playing=False)
     near(call("get_timeline",save_id=clones[0]["id"])["world_pos"],[-182,0,0])
     call("set_playback",marker=20,playing=False)

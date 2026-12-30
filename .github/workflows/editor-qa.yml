@@ -574,6 +574,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

@@ -1,4 +1,10 @@
 #include "Render/CameraLensService.hpp"
+#include "Asset/Surface.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QApplication>
+#include <QTableWidget>
+#include <vector>
+#include <cmath>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QCoreApplication>
@@ -12,12 +18,17 @@
 
 namespace CppProject
 {
+	bool QueueViewportScopesSnapshot(IntType viewId);
 	bool RunNativeCameraLensUiTest()
 	{
 		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_CAMERA_LENS_TEST") != 1)
 			return false;
 		static bool started = false;
 		if (started || !global::_app || load_active() || global::_app->window_state != "")
+			return true;
+		auto* viewport = ObjTypeOpt(obj_view, global::_app->view_main);
+		auto* sourceSurface = viewport ? FindSurface(viewport->surface.ToInt()) : nullptr;
+		if (!sourceSurface || sourceSurface->size.isEmpty())
 			return true;
 		started = true;
 		auto check = [](bool condition, const QString& reason) {
@@ -28,6 +39,53 @@ namespace CppProject
 		try
 		{
 			ScopeAny scope(global::_app->id);
+			const auto marker = global::_app->timeline_marker;
+			const auto history = global::_app->history_amount;
+			const auto changed = global::_app->project_changed;
+			GFX->SubmitBatch();
+			const QImage source = sourceSurface->ToImage();
+			check(!source.isNull() && source.format() == QImage::Format_RGBA8888, "Native viewport source unavailable");
+			check(QueueViewportScopesSnapshot(viewport->id), "Native viewport scopes capture failed");
+			check(sourceSurface->ToImage() == source && global::_app->timeline_marker == marker &&
+				global::_app->history_amount == history && global::_app->project_changed == changed,
+				"Viewport snapshot changed source or authored state");
+			qApp->processEvents();
+			QPointer<QDialog> scopeDialog;
+			for (auto* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "viewportScopesDialog")
+					scopeDialog = qobject_cast<QDialog*>(widget);
+			check(scopeDialog && scopeDialog->isVisible(), "Viewport scopes dialog did not open");
+			auto* values = scopeDialog->findChild<QTableWidget*>("viewportScopesValues");
+			auto* close = scopeDialog->findChild<QPushButton*>("viewportScopesClose");
+			auto* plot = scopeDialog->findChild<QLabel*>("viewportScopesWaveform");
+			const int cols = std::min(source.width(), 32);
+			check(values && values->rowCount() == cols && close && plot && plot->isVisible(), "Viewport scopes controls missing");
+			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
+			std::vector<qint64> visible(cols,0);
+			for (int y = 0; y < source.height(); ++y)
+				for (int x = 0; x < source.width(); ++x)
+				{
+					const uchar* pixel = source.constScanLine(y) + x * 4;
+					if (!pixel[3]) continue;
+					const int c = x * cols / source.width();
+					const double luma = (2126 * pixel[0] + 7152 * pixel[1] + 722 * pixel[2]) / 2550000.0;
+					lo[c] = std::min(lo[c],luma);
+					hi[c] = std::max(hi[c],luma);
+					sum[c] += luma;
+					++visible[c];
+				}
+			check(std::any_of(visible.begin(), visible.end(), [](qint64 n) { return n > 0; }), "Viewport source has no visible pixels");
+			for (int c = 0; c < cols; ++c)
+				check(values->item(c,0)->text().toLongLong() == visible[c] &&
+					std::abs(values->item(c,1)->text().toDouble() - (visible[c] ? lo[c] : 0)) < 1e-7 &&
+					std::abs(values->item(c,2)->text().toDouble() - (visible[c] ? sum[c] / visible[c] : 0)) < 1e-7 &&
+					std::abs(values->item(c,3)->text().toDouble() - hi[c]) < 1e-7, "Native viewport waveform differs from source pixels");
+			close->click();
+			qApp->processEvents();
+			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");
+			check(global::_app->timeline_marker == marker && global::_app->history_amount == history &&
+				global::_app->project_changed == changed, "Viewport scopes dialog changed project state");
+			std::fprintf(stderr, "native viewport scope snapshot exact source waveform and read-only dialog passed\n");
 			popup_close(scope);
 			project_reset(scope);
 			auto createCamera = [&]() -> obj_timeline* {

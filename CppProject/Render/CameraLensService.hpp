@@ -36,6 +36,14 @@ namespace CppProject::CameraLens
 	};
 	bool ApplyLenses(const QVector<LensTarget>& targets, QJsonObject& out, QString& error);
 
+	struct ExposureTarget
+	{
+		obj_timeline* camera;
+		double frame, stops;
+	};
+	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error);
+	bool ApplyExposures(const QVector<ExposureTarget>& targets, QJsonObject& out, QString& error);
+
 	bool ReadCutSheet(int offset, int limit, QJsonObject& out, QString& error);
 	bool ReadCut(double frame, QJsonObject& out, QString& error);
 	bool ApplyCut(obj_timeline* camera, double frame, QJsonObject& out, QString& error);

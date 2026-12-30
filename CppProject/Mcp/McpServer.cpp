@@ -16,6 +16,7 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/GradePresetFile.hpp"
 #include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
@@ -1468,6 +1469,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")},
+				{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"legacy", "inverse_square"}}}}}},
+				{"required", QJsonArray{"save_id", "mode"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_falloff", "Select native legacy or realistic inverse-square light falloff for up to 256 explicit lights in one undo action. No animation, child timeline, selection or light strength changes.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Area light timeline save_id");
 			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
 			shape["enum"] = QJsonArray{"rectangle", "disk"};
@@ -1822,6 +1832,14 @@ namespace CppProject
 			tools.append(MakeToolDef("apply_grade_preset", "Apply or reset the creative project grade as one native undo action, without changing technical or camera controls.", p, {"preset"}));
 		}
 		{
+			QJsonObject p{{"output_path", MakeProp("string", "Absolute path to a new .migrade file in an existing directory")}};
+			tools.append(MakeToolDef("export_grade_preset", "Save the current creative grade as a canonical reusable file, without changing scene, history, technical or camera controls. Existing files are not replaced.", p, {"output_path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .migrade file (up to 4096 bytes)")}};
+			tools.append(MakeToolDef("import_grade_preset", "Validate a creative grade file and apply it as one native undo action. Invalid files leave the project unchanged; technical and camera controls are preserved.", p, {"path"}));
+		}
+		{
 			QJsonObject p;
 			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
@@ -1927,6 +1945,18 @@ namespace CppProject
 			p["camera_save_id"] = MakeProp("string", "Optional camera save_id; omit for project resolution");
 			p["frame"] = MakeProp("integer", "Required existing camera keyframe when camera_save_id is provided");
 			tools.append(MakeToolDef("set_video_template", "Apply a native project or camera resolution template in one undo action. Camera use_project preserves stored custom dimensions; selection and other key values are unchanged.", p, {"preset"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct light-management effect keyframe");
+			tools.append(MakeToolDef("get_camera_exposure", "Read authored native exposure multiplier and equivalent stops from one direct camera light-management effect keyframe. Zero multiplier has no finite stops.", p, {"camera_save_id", "frame"}));
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"camera_save_id", p["camera_save_id"]}, {"frame", p["frame"]},
+				{"stops", QJsonObject{{"type", "number"}, {"minimum", -8}, {"maximum", 8}}}}},
+				{"required", QJsonArray{"camera_save_id", "frame", "stops"}}, {"additionalProperties", false}};
+			QJsonObject targets{{"targets", QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}}}};
+			tools.append(MakeToolDef("set_camera_exposure_keys", "Author exposure stops on existing direct light-management camera effect keys in one native undo action. Native multiplier is 2^stops rounded to five decimals; no gamma, tone mapper, visibility or selection changes.", targets, {"targets"}));
 		}
 		{
 			QJsonObject p;
@@ -2354,6 +2384,7 @@ namespace CppProject
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_renderer_visibility") return ToolSetRendererVisibility(args);
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
+		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2363,6 +2394,8 @@ namespace CppProject
 		if (name == "get_camera_framing") return ToolGetCameraFraming(args);
 		if (name == "get_video_templates") return ToolGetVideoTemplates(args);
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
+		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
+		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
 		if (name == "set_camera_lens_keys") return ToolSetCameraLensKeys(args);
@@ -2408,6 +2441,8 @@ namespace CppProject
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
 		if (name == "get_grade_preset") return ToolGetGradePreset(args);
 		if (name == "apply_grade_preset") return ToolApplyGradePreset(args);
+		if (name == "export_grade_preset") return ToolExportGradePreset(args);
+		if (name == "import_grade_preset") return ToolImportGradePreset(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -2806,7 +2841,10 @@ namespace CppProject
 			o["renderer_visibility"] = QJsonObject{{"quick", bool(tl->mode_visible.Value(e_renderer_QUICK))},
 				{"standard", bool(tl->mode_visible.Value(e_renderer_STANDARD))}, {"realistic", bool(tl->mode_visible.Value(e_renderer_REALISTIC))}};
 		if (type_is_light(tl->type))
+		{
 			o["casts_shadows"] = bool(tl->shadows > 0);
+			o["falloff_mode"] = tl->realistic_falloff > 0 ? "inverse_square" : "legacy";
+		}
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3574,6 +3612,60 @@ namespace CppProject
 		return result();
 	}
 
+	QJsonObject McpServer::ToolSetLightFalloff(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Finish the active editor operation first.", true);
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 explicit light falloff targets.", true);
+		struct Target
+		{
+			obj_timeline* light;
+			bool inverseSquare;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			const QString mode = item["mode"].toString();
+			if (item.size() != 2 || !item["save_id"].isString() || item["save_id"].toString().isEmpty() ||
+				item["save_id"].toString().size() > 256 || (mode != "legacy" && mode != "inverse_square"))
+				return MakeTextResult("Each target needs save_id and legacy or inverse_square falloff.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool inverse = mode == "inverse_square";
+			const bool differs = bool(light->realistic_falloff > 0) != inverse;
+			targets.push_back({light, inverse, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_realistic_falloff, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.inverseSquare;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->realistic_falloff, value);
+				target.light->realistic_falloff = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+			rows.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"mode", target.inverseSquare ? "inverse_square" : "legacy"}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", rows}});
+	}
+
 	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)
 	{
 		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
@@ -4173,6 +4265,36 @@ namespace CppProject
 		return MakeJsonResult(result);
 	}
 
+	QJsonObject McpServer::ToolCameraExposure(const QJsonObject& args, bool apply)
+	{
+		auto valid = [](const QJsonObject& item) {
+			return item["camera_save_id"].isString() && !item["camera_save_id"].toString().isEmpty() &&
+				item["camera_save_id"].toString().size() <= 256 && item["frame"].isDouble() &&
+				ValidKeyframeFrame(item["frame"].toDouble());
+		};
+		QJsonObject result;
+		QString error;
+		if (!apply)
+		{
+			if (args.size() != 2 || !valid(args))
+				return MakeTextResult("Specify camera_save_id and an existing integer effect keyframe.", true);
+			return CameraLens::ReadExposure(FindCameraByArg(args), args["frame"].toDouble(), result, error)
+				? MakeJsonResult(result) : MakeTextResult(error, true);
+		}
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 existing camera exposure keyframes.", true);
+		QVector<CameraLens::ExposureTarget> targets;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			if (item.size() != 3 || !valid(item) || !item["stops"].isDouble())
+				return MakeTextResult("Each exposure target needs camera_save_id, frame and numeric stops.", true);
+			targets.push_back({FindCameraByArg(item), item["frame"].toDouble(), item["stops"].toDouble()});
+		}
+		return CameraLens::ApplyExposures(targets, result, error) ? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
 	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)
 	{
 		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())
@@ -4468,6 +4590,8 @@ namespace CppProject
 
 		QVector<QList<QPair<IntType, VarType>>> edits;
 		edits.reserve(frames.size());
+		QHash<QString, IntType> propertyIds;
+		const bool reusePropertyIds = frames.size() > 1;
 		for (int i = 0; i < frames.size(); i++)
 		{
 			QList<QPair<IntType, VarType>> frameEdits;
@@ -4475,7 +4599,20 @@ namespace CppProject
 			const QJsonObject& values = frames[i].values;
 			for (auto it = values.begin(); it != values.end(); ++it)
 			{
-				IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				IntType vid;
+				if (reusePropertyIds)
+				{
+					const auto found = propertyIds.constFind(it.key());
+					if (found != propertyIds.constEnd())
+						vid = found.value();
+					else
+					{
+						vid = FindListIndexCI(global::value_name_list, it.key());
+						propertyIds.insert(it.key(), vid);
+					}
+				}
+				else
+					vid = FindListIndexCI(global::value_name_list, it.key());
 				if (vid < 0)
 					return MakeTextResult(QString("keyframes[%1]: unknown value: %2").arg(i).arg(it.key()), true);
 				if (properties.contains(vid))
@@ -6147,6 +6284,31 @@ namespace CppProject
 			values = project_grade_default();
 		else if (!preset.isObject() || !project_grade_parse_preset(preset.toObject(), values))
 			return MakeTextResult("Invalid version 1 creative grade preset.", true);
+		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
+	}
+
+	QJsonObject McpServer::ToolExportGradePreset(const QJsonObject& args)
+	{
+		if (args.size() != 1 || !args["output_path"].isString() || args["output_path"].toString().isEmpty())
+			return MakeTextResult("Expected output_path.", true);
+		const QJsonObject preset = project_grade_preset();
+		QString written, error;
+		if (!GradePresetFile::Write(args["output_path"].toString(), preset, written, error))
+			return MakeTextResult(error, true);
+		return MakeJsonResult(QJsonObject{{"saved", true}, {"path", written}, {"preset", preset}});
+	}
+
+	QJsonObject McpServer::ToolImportGradePreset(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		if (args.size() != 1 || !args["path"].isString() || args["path"].toString().isEmpty())
+			return MakeTextResult("Expected path.", true);
+		ArrType values;
+		QString error;
+		if (!GradePresetFile::Read(args["path"].toString(), values, error))
+			return MakeTextResult(error, true);
 		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
 		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
 	}

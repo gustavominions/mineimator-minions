@@ -185,6 +185,70 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert reopened_images==serial_images,(reopened_images,serial_images)
     print("native camera lens key batch matches serial lenses, exact renders, one history action and persistence",flush=True)
 
+    effect_a=call("add_camera_effect",camera_save_id=camera,effect="light_management")["effect_save_id"]
+    effect_b=call("add_camera_effect",camera_save_id=other,effect="light_management")["effect_save_id"]
+    for sid,frames in ((effect_a,(0,10)),(effect_b,(0,))):
+        for frame in frames:
+            call("set_timeline_values",save_id=sid,frame=frame,values={"CAM_FX_EXPOSURE":1})
+    def exposure_keys(reopen=False):
+        return {sid:[{k:v for k,v in key.items() if k!="selected" and (not reopen or k!="id")}
+                     for key in call("get_timeline",save_id=sid)["keyframes"]] for sid in (effect_a,effect_b)}
+    def exposure_images():
+        return {(sid,frame,mode):render(sid,mode,frame) for sid,frame in ((camera,0),(camera,10),(other,0)) for mode in modes}
+    targets=[{"camera_save_id":camera,"frame":0,"stops":-1},
+             {"camera_save_id":camera,"frame":10,"stops":1},
+             {"camera_save_id":other,"frame":0,"stops":0.5}]
+    multipliers=[0.5,2,round(math.sqrt(2),5)]
+    for target in targets:
+        read=call("get_camera_exposure",camera_save_id=target["camera_save_id"],frame=target["frame"])
+        assert read["multiplier"]==1 and read["stops"]==0
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    initial=exposure_keys()
+    initial_images=exposure_images()
+    for target,value in zip(targets,multipliers):
+        effect=effect_a if target["camera_save_id"]==camera else effect_b
+        call("set_timeline_values",save_id=effect,frame=target["frame"],values={"CAM_FX_EXPOSURE":value})
+    serial=exposure_keys()
+    serial_images=exposure_images()
+    assert all(serial_images[k]!=initial_images[k] for k in serial_images)
+    for _ in targets:
+        call("history_action",action="undo")
+    assert exposure_keys()==initial and exposure_images()==initial_images
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for bad in ([],targets[:1]+[targets[0]],targets[:1]+[dict(targets[1],frame=9)],
+                targets[:1]+[dict(targets[1],stops=9)],targets[:1]+[dict(targets[1],stops="1")],
+                targets[:1]+[dict(targets[1],camera_save_id=cube)],targets[:1]+[dict(targets[1],extra=True)]):
+        call("set_camera_exposure_keys",targets=bad,error=True)
+        assert call("get_app_state")==state and exposure_keys()==initial
+    result=call("set_camera_exposure_keys",targets=targets)
+    assert result["changed"]==3 and result["undo_grouped"]
+    assert [row["multiplier"] for row in result["targets"]]==multipliers
+    for target,row in zip(targets,result["targets"]):
+        actual=call("get_camera_exposure",camera_save_id=target["camera_save_id"],frame=target["frame"])
+        assert actual=={k:v for k,v in row.items() if k not in ("changed","requested_stops")}
+        assert abs(actual["stops"]-math.log2(actual["multiplier"]))<1e-12
+    assert exposure_keys()==serial and exposure_images()==serial_images
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_camera_exposure_keys",targets=targets)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[other])
+    call("history_action",action="undo")
+    assert exposure_keys()==initial and exposure_images()==initial_images
+    call("history_action",action="redo")
+    assert exposure_keys()==serial and exposure_images()==serial_images
+    authored={sid:[{k:v for k,v in key.items() if k!="id"} for key in keys] for sid,keys in serial.items()}
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert exposure_keys(reopen=True)==authored and exposure_images()==serial_images
+    print("native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence",flush=True)
+
     frame_dir=Path(tmp)/"framing"
     frame_dir.mkdir()
     call("project_action",action="new",name="framing-projection",folder=str(frame_dir))

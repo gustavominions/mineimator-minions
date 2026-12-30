@@ -100,6 +100,40 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     call("history_action", action="redo")
     assert [item["id"] for item in track(target)] == [layer]
 
+    call("set_playback", marker=14, playing=False)
+    call("select_timelines", save_ids=[other])
+    selected_before_rename = call("get_app_state")["selected_save_ids"]
+    before_rename = document()
+    before_x = x_at(target, 14)
+    call("project_action", action="save")
+    assert not call("get_app_state")["project_changed"]
+    for arguments in ({"clip_id": "missing", "new_name": "x"},
+                      {"clip_id": clip, "new_name": "   "},
+                      {"clip_id": clip, "new_name": "x" * 257},
+                      {"clip_id": clip, "new_name": 123},
+                      {"clip_id": 123, "new_name": "x"}):
+        call("rename_animation_layer_clip", error=True, **arguments)
+        assert document() == before_rename and not call("get_app_state")["project_changed"]
+    renamed = call("rename_animation_layer_clip", clip_id=clip, new_name="  walk cycle  ")
+    assert renamed == {"clip_id": clip, "name": "walk cycle", "changed": True}, renamed
+    expected_rename = json.loads(json.dumps(before_rename))
+    for item in expected_rename["clips"]:
+        if item["id"] == clip:
+            item["name"] = "walk cycle"
+    assert document() == expected_rename
+    assert [item["id"] for item in track(target)] == [layer] and x_at(target, 14) == before_x
+    assert call("get_app_state")["selected_save_ids"] == selected_before_rename
+    call("project_action", action="save")
+    no_op = call("rename_animation_layer_clip", clip_id=clip, new_name=" walk cycle ")
+    assert no_op == {"clip_id": clip, "name": "walk cycle", "changed": False}
+    assert not call("get_app_state")["project_changed"] and document() == expected_rename
+    call("select_timelines", save_ids=[source])
+    call("history_action", action="undo")
+    assert document() == before_rename and x_at(target, 14) == before_x
+    call("select_timelines", save_ids=[other])
+    call("history_action", action="redo")
+    assert document() == expected_rename and x_at(target, 14) == before_x
+
     before = document()
     call("delete_animation_layer_clip", clip_id=clip, error=True)
     assert document() == before

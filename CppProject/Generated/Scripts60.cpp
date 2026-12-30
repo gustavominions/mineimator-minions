@@ -7,7 +7,10 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -38,6 +41,7 @@ namespace CppProject
 		BoolType legacy;
 		AnimationLayerDocument animationLayers;
 		bool hasLayers = false;
+		PoseCatalog poses;
 		ext = filename_ext(fn);
 		if (ext == /*".miproject"*/ STR(1106) || string_contains(ext, /*".backup"*/ STR(54)))
 		{
@@ -49,8 +53,40 @@ namespace CppProject
 				global::load_format = previousFormat;
 				return false;
 			}
-			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat);
-			if (hasLayers && !LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers))
+			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
+			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses))
+			{
+				ds_map_destroy(rootmap);
+				global::load_format = previousFormat;
+				log({ StringType("Invalid pose library project"), fn });
+				if (!quiet)
+					error(/*"error/file_corrupted"*/ STR(3158));
+				return false;
+			}
+			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
+				((channelCurves || poseLibrary) && ds_map_exists(rootmap, StringType("animation_layers")));
+			bool validLayers = true;
+			if (hasLayers && (channelCurves || poseLibrary))
+			{
+				QFile file(fn.ToStr().QStr());
+				QJsonParseError parseError;
+				validLayers = file.open(QIODevice::ReadOnly);
+				if (validLayers)
+				{
+					const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+					validLayers = parseError.error == QJsonParseError::NoError && document.isObject();
+					if (validLayers)
+					{
+						QJsonObject layerInput = document.object();
+						layerInput["format"] = AnimationLayerProjectFormat;
+						validLayers = AnimationLayerJson::DecodeProject(layerInput, animationLayers);
+					}
+				}
+			}
+			else if (hasLayers)
+				validLayers = LoadAnimationLayerDocument(fn.ToStr().QStr(), animationLayers);
+			if (!validLayers)
 			{
 				ds_map_destroy(rootmap);
 				global::load_format = previousFormat;
@@ -114,6 +150,8 @@ namespace CppProject
 				error(/*"error/file_corrupted"*/ STR(3158));
 			return false;
 		}
+		if (!poses.isEmpty())
+			global::_app->pose_library = std::make_shared<const PoseCatalog>(std::move(poses));
 		project_load_update(self);
 		project_reset_loaded(self);
 		log({ /*"Project loaded"*/ STR(3033) });
@@ -454,6 +492,12 @@ namespace CppProject
 		
 		{
 			ProjectLoadIdIndex referenceIds;
+			const auto reactiveSource = [&](const VarType& saved) -> VarType {
+				if (!saved.IsString())
+					return null_;
+				const VarType source = referenceIds.find(DsMap(global::save_id_map).Value(saved));
+				return source != null_ && AudioReactiveReferenceType(source.ToInt()) ? source : VarType(null_);
+			};
 			withAll (obj_timeline, self->id)
 			{
 				if (!self->loaded)
@@ -521,11 +565,13 @@ namespace CppProject
 					if (self->value_default.ValueRef(e_value_TEXTURE_NORMAL_OBJ) != null_)
 						self->value_default[e_value_TEXTURE_NORMAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(e_value_TEXTURE_NORMAL_OBJ)));
 				
+				self->value_default[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value_default.Value(e_value_MODIFIER_AUDIO_SOURCE));
 				if (!(self->animated > 0))
 				{
+					self->value[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
 					for (IntType v = IntType(0); v < e_value_amount; v++)
 					{
-						if (!tl_value_is_obj(v))
+						if (!tl_value_is_obj(v) || v == e_value_MODIFIER_AUDIO_SOURCE)
 							continue;
 						if (!tl_value_is_texture(v) && self->value_default.ValueRef(v) != null_)
 							self->value_default[v] = referenceIds.find(DsMap(global::save_id_map).Value(self->value_default.Value(v)));
@@ -584,6 +630,7 @@ namespace CppProject
 					self->value[e_value_TEXTURE_NORMAL_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXTURE_NORMAL_OBJ)));
 				
 				self->value[e_value_SOUND_OBJ] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_SOUND_OBJ)));
+				self->value[e_value_MODIFIER_AUDIO_SOURCE] = reactiveSource(self->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
 				self->value[e_value_TEXT_FONT] = referenceIds.find(DsMap(global::save_id_map).Value(self->value.Value(e_value_TEXT_FONT)));
 			}
 		}

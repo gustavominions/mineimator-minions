@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -190,21 +191,9 @@ namespace CppProject
 					withOne (obj_keyframe, DsList(self->keyframe_list).Value(k), self->id)
 					{
 						self->sound_play_index = null_;
-						if (self->value.Value(e_value_SOUND_OBJ) == null_ || !idBool(self->value.Value(e_value_SOUND_OBJ), ready))
-							continue;
-						if (self->position + tl_keyframe_length(self->id) < global::_app->timeline_marker)
-							continue;
 						if (self->position > global::_app->timeline_marker)
 							break;
-						self->sound_play_index = audio_play_sound(idInt(self->value.Value(e_value_SOUND_OBJ), sound_index), IntType(0), (self->value.Value(e_value_SOUND_END) > IntType(0) ? BoolType(true) : BoolType(false)));
-						audio_pause_sound(self->sound_play_index);
-						audio_sound_pitch(self->sound_play_index, self->value.Value(e_value_SOUND_PITCH));
-						audio_sound_set_track_position(self->sound_play_index, (mod((self->value.Value(e_value_SOUND_START) + (global::_app->timeline_marker - self->position) / global::_app->project_tempo), ((idReal(self->value.Value(e_value_SOUND_OBJ), sound_samples) / self->value.Value(e_value_SOUND_PITCH)) / sample_rate_)) * self->value.Value(e_value_SOUND_PITCH)));
-						audio_sound_gain(self->sound_play_index, self->value.Value(e_value_SOUND_VOLUME), 0.0);
-						withOne (obj_timeline, self.otherId, self->id)
-							tl_audio_spatial_update(self, static_cast<obj_keyframe*>(Obj(self.otherId))->sound_play_index, static_cast<obj_keyframe*>(Obj(self.otherId))->value.Value(e_value_SOUND_VOLUME));
-						
-						audio_resume_sound(self->sound_play_index);
+						self->sound_play_index = StartAudioClipPlayback(self->id, global::_app->timeline_marker.ToReal());
 					}
 					
 				}

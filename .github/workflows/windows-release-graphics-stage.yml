@@ -8,6 +8,8 @@ on:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Mcp/McpServer.cpp'
       - 'tests/mcp_cue_exports.py'
+      - 'tests/mcp_render_queue.py'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
@@ -93,7 +95,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused cue render-export
+      - name: native focused cue and queue render-export
         timeout-minutes: 15
         shell: pwsh
         run: |
@@ -119,7 +121,52 @@ jobs:
           if ($output -notmatch 'save and preview regression checks passed' -or
               $output -notmatch 'native authored cue-pair and selected timeline range resolution verified' -or
               $output -notmatch 'native cue and selected-region exports match exact numeric PNGs, direct video, immutable queued ranges and atomic rejection' -or
+              $output -notmatch 'native queue batch reorder and selective record removal preserved immutable jobs and output files' -or
               $output -notmatch 'async export status and output verified' -or
               $output -notmatch 'Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
+
+      - name: verify native render queue record controls
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-queue-records"
+          if (Test-Path -LiteralPath $root) { throw "isolated queue test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed queue editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST = "1"
+          $stdout = Join-Path $root "queue-out.log"
+          $stderr = Join-Path $root "queue-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native queue controls timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native queue controls failed" }
+            $log = Get-Content -Raw $stderr
+            if ($log -notmatch 'native remove record control retained pending and completed output files' -or $log -notmatch 'native render queue UI controls, shared autonomous state and files passed') { throw "missing native queue UI evidence" }
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+

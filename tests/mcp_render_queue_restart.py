@@ -148,6 +148,32 @@ elif opts.phase == "prepare":
     assert {entry["id"]: entry for entry in after_manifest["jobs"]} == {entry["id"]: entry for entry in before_manifest["jobs"]}
     assert after_manifest["next_id"] == before_manifest["next_id"]
     assert moved["state"] == "paused" and not second_path.exists() and digest(completed_path) == completed_sha
+    extra_paths = [root / "removed-a.mp4", root / "removed-b.mp4"]
+    extra = call("render_queue_add", jobs=[dict(second_options, output_path=str(path)) for path in extra_paths])
+    extra_ids = [entry["job_id"] for entry in extra["jobs"][-2:]]
+    extra_paths[0].write_bytes(b"unrelated output created after queueing")
+    remove_bytes = manifest.read_bytes()
+    for bad in ([extra_ids[0], extra_ids[0]], [extra_ids[0], "missing"], []):
+        control("remove", job_ids=bad, error=True)
+        assert status()["jobs"] == extra["jobs"] and manifest.read_bytes() == remove_bytes
+    removed = control("remove", job_ids=list(reversed(extra_ids)))
+    assert removed["jobs"] == moved["jobs"]
+    reduced = json.loads(manifest.read_bytes())
+    assert reduced["jobs"] == after_manifest["jobs"] and reduced["next_id"] == json.loads(remove_bytes)["next_id"]
+    assert extra_paths[0].read_bytes() == b"unrelated output created after queueing" and not extra_paths[1].exists()
+    old_bytes = manifest.read_bytes()
+    for bad in ([second, pending], [second, second, interrupted], [completed, second, interrupted],
+                [second, pending, "missing"]):
+        control("reorder", job_ids=bad, error=True)
+        assert status()["jobs"] == moved["jobs"] and manifest.read_bytes() == old_bytes
+    ordered = control("reorder", job_ids=[second, pending, interrupted])
+    assert [entry["job_id"] for entry in ordered["jobs"]] == [completed, second, cancelled, pending, interrupted]
+    assert jobs(ordered) == jobs(moved) and Path(ordered["next_project_path"]).resolve() == second_project.resolve()
+    ordered_bytes = manifest.read_bytes()
+    assert control("reorder", job_ids=[second, pending, interrupted]) == ordered
+    assert manifest.read_bytes() == ordered_bytes
+    moved_again = control("reorder", job_ids=[interrupted, second, pending])
+    assert moved_again["jobs"] == moved["jobs"] and manifest.read_bytes() == old_bytes
     assert call("project_action", action="open", path=str(project))["loaded"]
     wait_editor_idle(project)
     control("start")
@@ -157,6 +183,8 @@ elif opts.phase == "prepare":
     assert entry["temporary_path"] and not (root / "interrupted.mp4").exists()
     failure = control("move", job_id=second, direction="down", error=True)
     assert "active render" in failure["content"][0]["text"], failure
+    control("remove", job_ids=[second], error=True)
+    control("reorder", job_ids=[pending, second], error=True)
     on_disk = json.loads(manifest.read_text(encoding="utf-8"))
     assert [job["id"] for job in on_disk["jobs"]] == expected_order
     written = {entry["id"]: entry for entry in on_disk["jobs"]}
@@ -199,6 +227,7 @@ else:
     assert not interrupted_path.exists() and not pending_path.exists() and not cancelled_path.exists()
     partial_sha = digest(temporary) if temporary.is_file() else None
     assert [entry["job_id"] for entry in initial["jobs"]] == info["expected_order"]
+    assert (root / "removed-a.mp4").read_bytes() == b"unrelated output created after queueing" and not (root / "removed-b.mp4").exists()
     assert Path(initial["next_project_path"]).resolve() == second_project.resolve()
     before_bytes = manifest.read_bytes()
     for jid in (info["completed"], info["cancelled"], info["interrupted"]):
@@ -216,6 +245,10 @@ else:
         failure = control("move", job_id=info["second"], direction="down", error=True)
         assert status()["jobs"] == initial["jobs"] and held.read_bytes() == before_bytes
         assert status()["persistence_error"], failure
+        control("reorder", job_ids=[info["pending"], info["second"]], error=True)
+        assert status()["jobs"] == initial["jobs"] and held.read_bytes() == before_bytes
+        control("remove", job_ids=[info["completed"]], error=True)
+        assert status()["jobs"] == initial["jobs"] and held.read_bytes() == before_bytes
     finally:
         if manifest.is_dir():
             manifest.rmdir()
@@ -332,6 +365,18 @@ else:
     assert entries[info["pending"]]["state"] == "succeeded"
     assert entries[info["cancelled"]]["state"] == "cancelled" and not cancelled_path.exists()
     assert digest(project) == info["project_sha"]
+    retained = [completed_path, interrupted_path, pending_path, second_path]
+    hashes = [digest(path) for path in retained]
+    before_remove_manifest = json.loads(manifest.read_bytes())
+    removed = control("remove", job_ids=[info["completed"], info["interrupted"]])
+    assert removed["jobs"] == [entry for entry in final["jobs"] if entry["job_id"] not in (info["completed"], info["interrupted"])]
+    after_remove_manifest = json.loads(manifest.read_bytes())
+    assert after_remove_manifest["next_id"] == before_remove_manifest["next_id"]
+    assert after_remove_manifest["jobs"] == [entry for entry in before_remove_manifest["jobs"] if entry["id"] not in (info["completed"], info["interrupted"])]
+    assert [digest(path) for path in retained] == hashes
+    if partial_sha is not None:
+        assert digest(temporary) == partial_sha
+    print("native queue batch reorder and selective record removal persisted, exact restart state and manifest rollback retained all files")
     control("clear")
     assert not status()["jobs"] and not json.loads(manifest.read_text(encoding="utf-8"))["jobs"]
     assert all(path.is_file() for path in (completed_path, interrupted_path, pending_path, second_path))

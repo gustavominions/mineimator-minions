@@ -58,6 +58,26 @@ namespace CppProject
 			tl_deselect_all();
 			tl_select(ScopeAny(camera->id));
 			app_update_tl_edit(scope);
+			const VarType portrait = find_videotemplate(IntType(720), IntType(1280));
+			const VarType square = find_videotemplate(IntType(1080), IntType(1080));
+			const VarType scopePreset = find_videotemplate(IntType(2390), IntType(1000));
+			check(portrait > 0 && square > 0 && scopePreset > 0, "Native cinematic video templates missing");
+			const VarType projectWidth = global::_app->project_video_width, projectHeight = global::_app->project_video_height;
+			const VarType originalTemplate = find_videotemplate(projectWidth, projectHeight);
+			check(originalTemplate > 0, "Original native video template missing");
+			action_project_video_template(scope, portrait);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template failed");
+			action_toolbar_undo(scope);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight,
+				"Native portrait project template undo failed");
+			action_toolbar_redo(scope);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template redo failed");
+			action_project_video_template(scope, originalTemplate);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight &&
+				global::_app->history_pos == 0, "Native video template fixture did not restore clean history cursor");
+			std::fprintf(stderr, "native shared cinematic video template menu catalog and project action passed\n");
 			CameraLens::Reading original, unrelated;
 			QString error;
 			check(CameraLens::Read(camera, 24, 0.0, original, error) &&

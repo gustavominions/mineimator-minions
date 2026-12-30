@@ -392,21 +392,20 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
           fi
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port" | tee "$smoke/cue-preview.log"
-            grep -F "save and preview regression checks passed" "$smoke/cue-preview.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port" | tee "$smoke/cue-shot.log"
-            grep -F "native authored cue-pair and selected timeline range resolution verified" "$smoke/cue-shot.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port" | tee "$smoke/cue-status.log"
-            grep -F "async export status and output verified" "$smoke/cue-status.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port" | tee "$smoke/queue-preview.log"
+            grep -F "save and preview regression checks passed" "$smoke/queue-preview.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port" | tee "$smoke/queue-shot.log"
+            grep -F "native authored cue-pair and selected timeline range resolution verified" "$smoke/queue-shot.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" | tee "$smoke/cue-sequence.log"
-            grep -F "Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts" "$smoke/cue-sequence.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port" | tee "$smoke/cue-exports.log"
             grep -F "native cue and selected-region exports match exact numeric PNGs, direct video, immutable queued ranges and atomic rejection" "$smoke/cue-exports.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port" | tee "$smoke/queue-edit.log"
+            grep -F "native queue batch reorder and selective record removal preserved immutable jobs and output files" "$smoke/queue-edit.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi
 
@@ -441,7 +440,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase prepare
             cleanup
             queue_start verify
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify | tee "$smoke/queue-edit-restart.log"
+            grep -F "native queue batch reorder and selective record removal persisted, exact restart state and manifest rollback retained all files" "$smoke/queue-edit-restart.log"
             cleanup
             corrupt_fixture="$smoke/render-queue-corrupt"
             queue_home="$corrupt_fixture/home"
@@ -500,6 +500,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/render-queue-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/render-queue-ui.log" 2>&1
             grep -F 'native render queue UI controls, shared autonomous state and files passed' "$smoke/render-queue-ui.log"
+            grep -F "native remove record control retained pending and completed output files" "$smoke/render-queue-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
             grep -F 'native PNG sequence controls, exact frame interval and authored state passed' "$smoke/png-sequence-ui.log"
@@ -515,6 +516,7 @@ jobs:
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

@@ -210,4 +210,20 @@ int main()
 	assert(compiled.checker && compiled.checker->spatial && GraphJson(compiled)["version"].toInt()==6);
 	assert(OutputJson(compiled)["tint"].toObject()["low"].toArray()==QJsonArray({0.0,1.0,0.0}));
 	assert(OutputJson(compiled)["tint"].toObject()["high"].toArray()==QJsonArray({1.0,0.0,1.0}));
+	assert(ReadGraph(Parse(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1,0,0]},
+		{"id":2,"op":"scalar","value":0.25},{"id":3,"op":"hue_shift","inputs":[1,2]},
+		{"id":4,"op":"scalar","value":0.5},{"id":5,"op":"hsv_saturation","inputs":[3,4]}],"outputs":{"tint":5}})"),compiled,error));
+	assert(GraphJson(compiled)["version"].toInt()==7 &&
+		OutputJson(compiled)["tint"].toArray()==QJsonArray({.75,1.0,.5}));
+	const auto hsvJson=Canonical(compiled);
+	assert(ReadGraph(Parse(hsvJson),roundtrip,error) && Canonical(roundtrip)==hsvJson);
+	auto badHsv=[&](const char* source) {
+		assert(!ReadGraph(Parse(source),roundtrip,error));
+		assert(!error.isEmpty() && Canonical(roundtrip)==hsvJson);
+	};
+	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badHsv(R"({"version":6,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"scalar","value":1},{"id":3,"op":"hue_shift","inputs":[1,2]}],"outputs":{"tint":3}})");
+	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1.1,0,0]},{"id":2,"op":"scalar","value":1},{"id":3,"op":"hue_shift","inputs":[1,2]}],"outputs":{"tint":3}})");
+	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"scalar","value":-1},{"id":3,"op":"hsv_saturation","inputs":[1,2]}],"outputs":{"tint":3}})");
+	badHsv(R"({"version":7,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"hue_shift","inputs":[1,1]}],"outputs":{"tint":2}})");
 }

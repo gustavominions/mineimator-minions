@@ -655,14 +655,14 @@ namespace CppProject
 	void action_lib_pc_type_sprite_angle(ScopeAny self, VarType value, VarType add)
 	{
 		if (!global::history_undo && !global::history_redo)
-			history_set_var(self, ID_action_lib_pc_type_scale, idVar(global::ptype_edit, sprite_angle), idVar(global::ptype_edit, sprite_angle) * add + value, true);
+			history_set_var(self, ID_action_lib_pc_type_sprite_angle, idVar(global::ptype_edit, sprite_angle), idVar(global::ptype_edit, sprite_angle) * add + value, true);
 		idVar(global::ptype_edit, sprite_angle) = idVar(global::ptype_edit, sprite_angle) * add + value;
 	}
 	
 	void action_lib_pc_type_sprite_angle_add(ScopeAny self, VarType value, VarType add)
 	{
 		if (!global::history_undo && !global::history_redo)
-			history_set_var(self, ID_action_lib_pc_type_scale_add, idVar(global::ptype_edit, sprite_angle_add), idVar(global::ptype_edit, sprite_angle_add) * add + value, true);
+			history_set_var(self, ID_action_lib_pc_type_sprite_angle_add, idVar(global::ptype_edit, sprite_angle_add), idVar(global::ptype_edit, sprite_angle_add) * add + value, true);
 		idVar(global::ptype_edit, sprite_angle_add) = idVar(global::ptype_edit, sprite_angle_add) * add + value;
 	}
 	

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/GradePresetFile.hpp"
 
 namespace CppProject
 {
@@ -898,6 +899,24 @@ namespace CppProject
 			tab_next(self);
 			tab_control_dragger(self);
 			draw_dragger(self, StringType("render/grade_pivot"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_pivot), 0.01, 0.0, 1.0, 0.5, 0.01, idInt(sVar(tab), tbx_grade_pivot), ID_action_project_grade_pivot);
+			tab_next(self);
+			tab_control_button_label(self);
+			draw_button_label(self, StringType("render/grade_copy"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_copy);
+			tab_next(self);
+			tab_control_button_label(self);
+			draw_button_label(self, StringType("render/grade_paste"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_paste);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_file_save"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				GradePresetFile::QueueDialog(true);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_file_load"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				GradePresetFile::QueueDialog(false);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_reset"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				action_project_grade_apply(self, project_grade_default());
 			tab_next(self);
 			tab_collapse_end(self);
 		}

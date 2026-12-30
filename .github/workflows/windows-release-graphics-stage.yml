@@ -1,0 +1,166 @@
+name: windows release graphics stage
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [new-project-integration]
+    paths:
+      - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Generated/Scripts18.cpp'
+      - 'tests/mcp_animation_clip.py'
+      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts11.cpp'
+      - 'CppProject/Generated/Scripts8.cpp'
+      - 'CppProject/Generated/Scripts21.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-graphics-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config Release --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native focused clip import history
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          Write-Host "native QA scope: project-io revision: $env:GITHUB_SHA"
+          $proof = Join-Path $env:RUNNER_TEMP "clip-import-history.log"
+          $env:PYTHONIOENCODING = "utf-8"
+          $env:PYTHONUTF8 = "1"
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --clip-import-history | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused clip import history failed" }
+          $output = Get-Content -Raw $proof
+          if (!$output.Contains('save and preview regression checks passed') -or
+              !$output.Contains('native file clip initial import and remapping verified before history') -or
+              !$output.Contains('native file import undo and redo preserve destination, unrelated selection and exact clip curves') -or
+              !$output.Contains('native animation clip save, load, remap, undo/redo and persistence passed')) { throw "missing native clip import history evidence" }
+          $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
+          if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
+
+
+      - name: verify native image import replay baseline
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-image-import-replay-baseline"
+          if (Test-Path -LiteralPath $root) { throw "isolated image import replay baseline test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed keyframe editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST = "1"
+          $stdout = Join-Path $root "path-out.log"
+          $stderr = Join-Path $root "path-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native image import replay baseline timed out"
+            }
+            if ($proc.ExitCode -ne 1) { throw "expected native image import replay baseline failure, got $($proc.ExitCode)" }
+            $log = Get-Content -Raw $stderr
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native timeline remove initial group and exact subtree undo verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle spawn paths A and B authored before history verified') -or !$log.Contains('native particle sprite angle and spin undo redo preserve scale and scale growth') -or !$log.Contains('native particle spawn path undo redo preserves path selection, clear and separate particle template') -or !$log.Contains('native particle type history coalesces same emitter edits but preserves independent emitter undo redo') -or !$log.Contains('native image import and undo retained one original project texture verified') -or !$log.Contains('native keyframe paste failed: native image import history: redo duplicated or renamed retained project texture')) { throw "missing native image import replay baseline evidence" }
+            Write-Host "native baseline image import replay failure reproduced"
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+

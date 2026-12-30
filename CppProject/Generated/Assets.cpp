@@ -1211,6 +1211,7 @@ namespace CppProject
 			AddScript(action_tl_path_smooth, { action_tl_path_smooth(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_tl_path_smooth_tree, { action_tl_path_smooth_tree(a[0], a[1], a[2]); return VarType(); })
 			AddScript(action_tl_place, { return action_tl_place(ScopeAny(s, o), a.Size() > 0 ? a[0] : VarType(false)); })
+			AddScript(action_tl_area_disk, { action_tl_area_disk(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_tl_planar_mirror, { action_tl_planar_mirror(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_tl_planar_mirror_mix, { action_tl_planar_mirror_mix(ScopeAny(s, o), a[0], a[1]); return VarType(); })
 			AddScript(action_tl_planar_mirror_roughness, { action_tl_planar_mirror_roughness(ScopeAny(s, o), a[0], a[1]); return VarType(); })
@@ -3245,6 +3246,9 @@ namespace CppProject
 			AddScript(action_project_grade_gain_color, { action_project_grade_gain_color(ScopeAny(s, o), a[0]); return VarType(); })
 			AddScript(action_project_grade_contrast, { action_project_grade_contrast(ScopeAny(s, o), a[0], a[1]); return VarType(); })
 			AddScript(action_project_grade_pivot, { action_project_grade_pivot(ScopeAny(s, o), a[0], a[1]); return VarType(); })
+			AddScript(action_project_grade_apply, { return action_project_grade_apply(ScopeAny(s, o), a[0]); })
+			AddScript(action_project_grade_copy, { action_project_grade_copy(ScopeAny(s, o)); return VarType(); })
+			AddScript(action_project_grade_paste, { action_project_grade_paste(ScopeAny(s, o)); return VarType(); })
 			AddScript(action_tl_material_graph, { action_tl_material_graph(ScopeAny(s, o), a[0]); return VarType(); })
 		};
 		

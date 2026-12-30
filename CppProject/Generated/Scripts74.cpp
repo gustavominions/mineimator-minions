@@ -313,6 +313,11 @@ namespace CppProject
 					areasizez = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_Z) });
 					global::render_light_fov = IntType(90);
 					global::render_light_spot_sharpness = -IntType(1);
+					if (static_cast<obj_timeline*>(Obj(tl))->area_disk > 0)
+					{
+						areasizez = areasizex;
+						global::render_light_spot_sharpness = -IntType(2);
+					}
 					global::render_light_size = IntType(0);
 				}
 		
@@ -488,6 +493,8 @@ namespace CppProject
 				{
 					VarType areasizex = max({ IntType(0), sVar(value).Value(e_value_LIGHT_AREA_SIZE_X) });
 					VarType areasizez = max({ IntType(0), sVar(value).Value(e_value_LIGHT_AREA_SIZE_Z) });
+					if (sVar(area_disk) > 0)
+						areasizez = areasizex;
 					if (areasizex <= view_3d_control_size && areasizez <= view_3d_control_size)
 						vbuffer_render(global::render_click_box, sVar(world_pos));
 					else
@@ -806,7 +813,7 @@ namespace CppProject
 					const MaterialGraph::GradientTintBinding* gradient = graph && graph->compiled &&
 						graph->compiled->gradient && graph->compiled->gradient->spatial ? &*graph->compiled->gradient : nullptr;
 					const IntType spatialMode = checker ? IntType(checker->cells) :
-						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps)) : IntType(0);
+						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps, gradient->pattern)) : IntType(0);
 					const auto uniform = spatialMode ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
 					if (spatialMode && !is_undefined(uniform) && uniform > -IntType(1))
 					{

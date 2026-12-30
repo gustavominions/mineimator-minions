@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 
@@ -228,7 +229,7 @@ namespace CppProject
 		draw_texture(tex, IntType(0), IntType(0));
 	}
 		surface_reset_target();
-		col = surface_getpixel(surf, (IntType)(xx), (IntType)(yy));
+		col = surface_getpixel_once(surf, (IntType)(xx), (IntType)(yy));
 		surface_free(surf);
 		return col;
 	}
@@ -777,14 +778,15 @@ namespace CppProject
 					if (sound == null_ || !idBool(sound, ready))
 						continue;
 					length = tl_keyframe_length(self->id);
-					if (self->position + length < markerpos)
+					if (self->position + length <= markerpos)
 						continue;
 					if (self->position > markerpos)
 						break;
 					soundduration = idReal(sound, sound_samples) / sample_rate_;
 					pitch = self->value.Value(e_value_SOUND_PITCH);
-					offset = (self->value.Value(e_value_SOUND_START) + (markerpos - self->position) / global::_app->project_tempo) * pitch;
-					offset = mod(offset, soundduration);
+					offset = AudioClipSourcePosition(self->id, markerpos.ToReal());
+					if (offset < 0)
+						continue;
 					if (dir < IntType(0))
 						offset = max({ IntType(0), offset - burstms / IntType(1000) * pitch });
 					playindex = audio_play_sound(idInt(sound, sound_index), IntType(0), self->value.Value(e_value_SOUND_END) > IntType(0));
@@ -966,6 +968,7 @@ namespace CppProject
 		idVar(to, video_volume) = sVar(video_volume);
 		idVar(to, video_loop) = sVar(video_loop);
 		idVar(to, video_spatial) = sVar(video_spatial);
+		idVar(to, area_disk) = sVar(area_disk);
 		idVar(to, planar_mirror) = sVar(planar_mirror);
 		idVar(to, planar_mirror_mix) = sVar(planar_mirror_mix);
 		idVar(to, planar_mirror_roughness) = sVar(planar_mirror_roughness);

@@ -685,7 +685,7 @@ namespace CppProject
 	
 	void action_tl_frame_cam_fx_distort_zoom_amount(ScopeAny self, RealType value, VarType add)
 	{
-		tl_value_set_start(self, ID_action_tl_frame_cam_fx_distort_amount, true);
+		tl_value_set_start(self, ID_action_tl_frame_cam_fx_distort_zoom_amount, true);
 		tl_value_set(self, e_value_CAM_FX_DISTORT_ZOOM_AMOUNT, value / 100.0, add);
 		tl_value_set_done();
 	}

@@ -140,6 +140,15 @@ jobs:
           }
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
 
+      - name: install native fixture dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install lz4 xxhash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import lz4.block, xxhash"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: native material stripes shader stage
         timeout-minutes: 22
         shell: pwsh

@@ -190,6 +190,8 @@ void main()
 					if (fragCoord.x > 0.0 && fragCoord.y > 0.0 && fragCoord.x < 1.0 && fragCoord.y < 1.0)
 					{
 						float edgeDistance = min(min(fragCoord.x, 1.0 - fragCoord.x), min(fragCoord.y, 1.0 - fragCoord.y));
+						if (uLightSpotSharpness < -1.5)
+							edgeDistance = 0.5 - distance(fragCoord, vec2(0.5, 0.5));
 						difMask = smoothstep(0.0, 0.025, edgeDistance);
 					}
 					else

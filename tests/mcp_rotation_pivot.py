@@ -79,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="minions-pivot-") as tmp:
     saved = call("project_action", action="save")
     assert saved["saved"]
     clean = call("get_app_state")
+    original_native_keys = next(t for t in json.loads(Path(saved["path"]).read_bytes())["timelines"] if t["id"] == shape)["keyframes"]
     before = render(camera)
 
     for invalid in ({"position": [1, 2]}, {"position": [1, "2", 3]}, {"position": [1, 2, 3], "enabled": False},
@@ -116,11 +117,15 @@ with tempfile.TemporaryDirectory(prefix="minions-pivot-") as tmp:
     path = Path(saved["path"])
     native = next(t for t in json.loads(path.read_bytes())["timelines"] if t["id"] == shape)
     assert native["rot_point_custom"] and native["rot_point"] == [point[0], point[2], point[1]], native
+    assert native["keyframes"] == original_native_keys, (original_native_keys, native["keyframes"])
     assert call("project_action", action="open", path=str(path))["loaded"]
     call("set_playback", marker=10, playing=False)
     assert pivot(shape) == changed and pivot(unrelated) == original_other
     assert location(shape) == original_pos and location(child) == child_pos
-    assert call("get_timeline", save_id=shape)["keyframes"] == original_keys
+    reopened_keys = call("get_timeline", save_id=shape)["keyframes"]
+    def semantic_keys(keys):
+        return [{k: v for k, v in key.items() if k not in ("id", "selected")} for key in keys]
+    assert semantic_keys(reopened_keys) == semantic_keys(original_keys), (original_keys, reopened_keys)
     assert render(camera) == after
 
 print("native rotation pivot: geometry PNG changes, transform and hierarchy invariant, selection-independent history, validation and save/reopen passed")

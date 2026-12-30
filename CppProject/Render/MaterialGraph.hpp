@@ -19,11 +19,11 @@ namespace CppProject::MaterialGraph
 
 	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
 		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient, Red, Green, Blue, CombineRgb, RgbLuma,
-		Remap01, Smoothstep, Step };
+		Remap01, Smoothstep, Step, HueShift, HsvSaturation };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
-		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero, InvalidRange };
+		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero, InvalidRange, InvalidHsv };
 
 	constexpr std::size_t SocketCount = static_cast<std::size_t>(Socket::Count);
 
@@ -105,6 +105,58 @@ namespace CppProject::MaterialGraph
 		return op == Op::Remap01 || op == Op::Smoothstep || op == Op::Step;
 	}
 
+	inline bool HsvMath(Op op)
+	{
+		return op == Op::HueShift || op == Op::HsvSaturation;
+	}
+
+	inline std::array<double, 3> AdjustHsv(Op op, const std::array<double, 3>& rgb, double amount)
+	{
+		const double value = std::max({rgb[0], rgb[1], rgb[2]});
+		const double minimum = std::min({rgb[0], rgb[1], rgb[2]});
+		const double delta = value - minimum;
+		if (delta == 0.0)
+			return rgb;
+		double turns = 0.0;
+		double saturation = delta / value;
+		if (op == Op::HueShift)
+		{
+			turns = amount - std::floor(amount);
+			if (turns == 0.0 || turns == 1.0)
+				return rgb;
+		}
+		else
+		{
+			if (amount == 1.0)
+				return rgb;
+			saturation = std::min(1.0, saturation * amount);
+			if (saturation == 0.0)
+				return {value, value, value};
+		}
+
+		double hue = value == rgb[0] ? (rgb[1] - rgb[2]) / delta :
+			value == rgb[1] ? 2.0 + (rgb[2] - rgb[0]) / delta : 4.0 + (rgb[0] - rgb[1]) / delta;
+		hue += turns * 6.0;
+		if (hue < 0.0)
+			hue += 6.0;
+		if (hue >= 6.0)
+			hue -= 6.0;
+		const int sector = static_cast<int>(hue);
+		const double fraction = hue - sector;
+		const double chroma = value * saturation;
+		const double low = value - chroma;
+		const double middle = low + chroma * ((sector & 1) ? 1.0 - fraction : fraction);
+		switch (sector)
+		{
+		case 0: return {value, middle, low};
+		case 1: return {middle, value, low};
+		case 2: return {low, value, middle};
+		case 3: return {low, middle, value};
+		case 4: return {middle, low, value};
+		default: return {value, low, middle};
+		}
+	}
+
 	inline int Arity(Op op)
 	{
 		switch (op)
@@ -126,7 +178,9 @@ namespace CppProject::MaterialGraph
 		case Op::Maximum:
 		case Op::Gradient:
 		case Op::ScaleColor:
-		case Op::Step: return 2;
+		case Op::Step:
+		case Op::HueShift:
+		case Op::HsvSaturation: return 2;
 		case Op::Mix:
 		case Op::CombineRgb:
 		case Op::Remap01:
@@ -226,6 +280,18 @@ namespace CppProject::MaterialGraph
 			{
 				out.type = node.op == Op::Scalar ? Type::Scalar : Type::Color;
 				out.data = node.constant;
+			}
+			else if (HsvMath(node.op))
+			{
+				if (args[0].type != Type::Color || args[1].type != Type::Scalar)
+					return fail(Error::TypeMismatch, node.id);
+				const auto& rgb = args[0].data;
+				const double amount = args[1].data[0];
+				if (std::any_of(rgb.begin(), rgb.end(), [](double x) { return x < 0.0 || x > 1.0; }) ||
+					(node.op == Op::HsvSaturation && amount < 0.0))
+					return fail(Error::InvalidHsv, node.id);
+				out.type = Type::Color;
+				out.data = AdjustHsv(node.op, rgb, amount);
 			}
 			else if (RangeMath(node.op))
 			{

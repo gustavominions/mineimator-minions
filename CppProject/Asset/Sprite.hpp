@@ -32,9 +32,12 @@ namespace CppProject
 
 			IntType GetTexture();
 			bool MoveToTexturePage();
+			bool ReplaceStandaloneImage(const QImage& next);
 
 			QImage image;
 			bool freeCpuData = false;
+			bool uploadPending = false;
+			bool nativeVideoFrame = false;
 			TexturePageLocation* pageLoc = nullptr;
 			Texture* texture = nullptr;
 			IntType texturePageIndex = -1;

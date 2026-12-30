@@ -286,5 +286,94 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     call("project_action",action="open",path=saved["path"])
     assert call("get_shader_graph",save_id=shape)==g6
     assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    stable=call("get_app_state")
+    for selected in ([],[6,6],[0],[1.5],[999],[6,8]):
+        call("duplicate_shader_graph_nodes",save_id=shape,node_ids=selected,error=True)
+        assert call("get_shader_graph",save_id=shape)==g6 and call("get_app_state")==stable
+    duplicated=call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[7,6])
+    assert duplicated.pop("duplicated")==[{"from":6,"to":9},{"from":7,"to":10}]
+    duplicate_graph=dict(gradient6,nodes=gradient6["nodes"]+[
+        node(9,"smoothstep",[3,4,3]),node(10,"combine_rgb",[5,5,9])])
+    assert duplicated==dict(g6,graph=duplicate_graph)
+    assert call("get_app_state")["selected_save_ids"]==stable["selected_save_ids"]
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=shape)==g6
+    call("history_action",action="redo")
+    assert call("get_shader_graph",save_id=shape)==duplicated
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert call("get_shader_graph",save_id=shape)==duplicated
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    v3=graph(3,[scalar(1,1),scalar(2,2),node(3,"divide",[1,2])],{"roughness":3})
+    for previous in (equal,checker2,v3,gradient4,uniform):
+        committed=call("set_shader_graph",save_id=shape,graph=previous)
+        if previous["version"]==2:
+            call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[1],error=True)
+            assert call("get_shader_graph",save_id=shape)==committed
+        source_id=2 if previous["version"]==2 else 1
+        copied=call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[source_id])
+        source_node=next(n for n in previous["nodes"] if n["id"]==source_id)
+        new_id=min(set(range(1,129))-{n["id"] for n in previous["nodes"]})
+        assert copied.pop("duplicated")==[{"from":source_id,"to":new_id}]
+        assert copied==dict(committed,graph=dict(previous,nodes=previous["nodes"]+[dict(source_node,id=new_id)]))
+        call("history_action",action="undo")
+        assert call("get_shader_graph",save_id=shape)==committed
+    call("set_shader_graph",save_id=shape,graph=duplicate_graph)
+    assert call("get_shader_graph",save_id=shape)==duplicated
+    print("native material graph duplicate nodes exact outputs, rendering, history and versions 1-6 passed")
+    uniform7=graph(7,[color(1,[1,0,0]),scalar(2,.25),node(3,"hue_shift",[1,2]),
+        scalar(4,.5),node(5,"hsv_saturation",[3,4]),node(6,"red",[5])],{"tint":5,"roughness":6})
+    u7=call("set_shader_graph",save_id=shape,graph=uniform7)
+    assert u7["graph"]==uniform7 and u7["outputs"]=={"tint":[.75,1,.5],"roughness":.75}
+    u7_images={mode:render(camera,mode) for mode in modes}
+    old_uniform7=graph(1,[color(1,[.75,1,.5]),scalar(2,.75)],{"tint":1,"roughness":2})
+    call("set_shader_graph",save_id=shape,graph=old_uniform7)
+    assert {mode:render(camera,mode) for mode in modes}==u7_images
+
+    call("set_shader_graph",save_id=shape,graph=gradient4)
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    old_checker7=graph(2,[{"id":1,"op":"uv_checker","cells":3},color(2,[1,0,0]),color(3,[0,1,1]),
+        node(4,"mix",[2,3,1])],{"tint":4})
+    c2h=call("set_shader_graph",save_id=shape,graph=old_checker7)
+    c7_images={mode:render(camera,mode) for mode in modes}
+    checker7=graph(7,[{"id":1,"op":"uv_checker","cells":3},scalar(2,.5),node(3,"multiply",[1,2]),
+        color(4,[1,0,0]),node(5,"hue_shift",[4,3])],{"tint":5})
+    c7=call("set_shader_graph",save_id=shape,graph=checker7)
+    assert c7["graph"]==checker7 and c7["outputs"]==c2h["outputs"]
+    assert {mode:render(camera,mode) for mode in modes}==c7_images
+    assert all(c7_images[mode]!=u7_images[mode] for mode in modes)
+    gradient7=graph(7,[color(1,[1,.5,.5]),color(2,[.5,.5,1]),scalar(3,2),
+        node(4,"hsv_saturation",[1,3]),node(5,"hsv_saturation",[2,3]),scalar(6,0),
+        {"id":7,"op":"uv_gradient","axis":"v","steps":8,"inputs":[4,5]}],{"tint":7,"metallic":6})
+    g7=call("set_shader_graph",save_id=shape,graph=gradient7)
+    assert g7["graph"]==gradient7 and g7["outputs"]==g4["outputs"]
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    assert all(gradient_images[mode]!=c7_images[mode] for mode in modes)
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=shape)==c7
+    call("history_action",action="redo")
+    assert call("get_shader_graph",save_id=shape)==g7
+    saved=call("project_action",action="save")
+    old_state=call("get_app_state")
+    for invalid in (dict(uniform7,version=6),dict(old_uniform7,version=7),
+        graph(7,[color(1,[1.5,0,0]),scalar(2,.5),node(3,"hue_shift",[1,2])],{"tint":3}),
+        graph(7,[color(1,[1,0,0]),scalar(2,-.5),node(3,"hsv_saturation",[1,2])],{"tint":3}),
+        graph(7,[scalar(1,.5),node(2,"hue_shift",[1,1])],{"tint":2})):
+        call("set_shader_graph",save_id=shape,graph=invalid,error=True)
+        assert call("get_shader_graph",save_id=shape)==g7 and call("get_app_state")==old_state
+    call("project_action",action="open",path=saved["path"])
+    assert call("get_shader_graph",save_id=shape)==g7
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    hsv_file=folder/"hsv.migraph"
+    result=call("export_shader_graph",save_id=shape,output_path=str(hsv_file))
+    assert result["version"]==7 and json.loads(hsv_file.read_bytes())==gradient7
+    other_graph=call("get_shader_graph",save_id=other)
+    imported7=call("import_shader_graph",save_id=other,path=str(hsv_file))
+    assert imported7.pop("changed") and imported7==dict(g7,save_id=other)
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=other)==other_graph
+    assert call("get_shader_graph",save_id=shape)==g7
+print("HSV material graph V7 exact uniform/checker/gradient native render parity, history, persistence and reuse passed")
 print("scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed")
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")

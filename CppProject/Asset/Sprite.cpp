@@ -6,10 +6,13 @@
 #include "Surface.hpp"
 
 #include <QtGui/private/qpnghandler_p.h>
+#include <QElapsedTimer>
 
 namespace CppProject
 {
 	QVector<Sprite*> Sprite::allSprites;
+	bool NativeVideoTextureLegacy = false, NativeVideoTextureMeasure = false;
+	qint64 NativeVideoTextureAllocations = 0, NativeVideoTextureReuses = 0, NativeVideoTextureNs = 0, NativeVideoTextureMipUses = 0;
 
 	static QImage LoadImage(const QString& filename)
 	{
@@ -170,11 +173,50 @@ namespace CppProject
 		deleteAndReset(pageLoc);
 	}
 
+	bool Sprite::Frame::ReplaceStandaloneImage(const QImage& next)
+	{
+		if (pageLoc || freeCpuData || image.isNull() || next.isNull() ||
+			image.size() != next.size() || image.format() != QImage::Format_RGBA8888 ||
+			next.format() != QImage::Format_RGBA8888)
+			return false;
+
+		image = next;
+		uploadPending = texture != nullptr;
+		return true;
+	}
+
 	IntType Sprite::Frame::GetTexture()
 	{
 		// Get texture page location ID or texture ID from QImage
 		if (pageLoc)
 			return pageLoc->id;
+
+		const bool measureVideo = NativeVideoTextureMeasure && nativeVideoFrame && (uploadPending || !texture);
+		QElapsedTimer videoTimer;
+		if (measureVideo)
+			videoTimer.start();
+		if (uploadPending)
+		{
+			uploadPending = false;
+			bool updated = false;
+		#if OS_WINDOWS
+			if (IS_D3D11 && texture && texture->d3dTex && texture->d3dSRV)
+			{
+				D3D11_TEXTURE2D_DESC desc = {};
+				texture->d3dTex->GetDesc(&desc);
+				if (desc.Width == UINT(image.width()) && desc.Height == UINT(image.height()) &&
+					desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM)
+					updated = texture->UpdateRegion(image, image.rect());
+			}
+		#endif
+			if (IS_OPENGL && texture && texture->glTexId &&
+				image.width() <= GFX->GetMaxSize() && image.height() <= GFX->GetMaxSize())
+				updated = texture->UpdateRegion(image, image.rect());
+			if (!updated)
+				deleteAndReset(texture);
+			else if (measureVideo)
+				++NativeVideoTextureReuses;
+		}
 
 		if (!texture)
 		{
@@ -182,9 +224,17 @@ namespace CppProject
 				return -1;
 
 			texture = new Texture(image);
+			if (measureVideo)
+				++NativeVideoTextureAllocations;
 		}
 
 		const IntType id = texture->GetId();
+		if (measureVideo)
+		{
+			NativeVideoTextureNs += videoTimer.nsecsElapsed();
+			if (GFX->mipMap && Texture::hasMipMaps.value(id, false))
+				++NativeVideoTextureMipUses;
+		}
 		if (id > 0 && freeCpuData && !image.isNull())
 			image = QImage();
 
@@ -199,6 +249,7 @@ namespace CppProject
 		if (pageLoc = TexturePage::Add(image, texturePageIndex))
 		{
 			deleteAndReset(texture);
+			uploadPending = false;
 			image = QImage(); // Free image
 		}
 

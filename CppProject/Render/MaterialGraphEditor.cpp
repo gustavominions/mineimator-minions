@@ -1,6 +1,7 @@
 #include "Render/MaterialGraphEditor.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphLayout.hpp"
+#include "Render/MaterialGraphEdit.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -141,12 +142,14 @@ namespace CppProject::MaterialGraph
 				};
 				auto* add = addButton = button("Add node", "shaderAddNode");
 				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
+				auto* duplicate = duplicateButton = button("Duplicate selected", "shaderDuplicateNodes");
 				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
 				auto* apply = applyButton = button("Apply", "shaderApplyGraph");
 				tools->addWidget(add);
 				tools->addWidget(remove);
+				tools->addWidget(duplicate);
 				tools->addStretch();
 				tools->addWidget(clear);
 				tools->addWidget(reload);
@@ -246,6 +249,7 @@ namespace CppProject::MaterialGraph
 
 				connect(add, &QPushButton::clicked, this, [this] { AddNode(); });
 				connect(remove, &QPushButton::clicked, this, [this] { RemoveSelected(); });
+				connect(duplicate, &QPushButton::clicked, this, [this] { DuplicateSelected(); });
 				connect(clear, &QPushButton::clicked, this, [this] {
 					if (unavailable)
 						return;
@@ -369,6 +373,7 @@ namespace CppProject::MaterialGraph
 				UseDocument(document);
 				addButton->setEnabled(!unavailable);
 				removeButton->setEnabled(!unavailable);
+				duplicateButton->setEnabled(!unavailable);
 				clearButton->setEnabled(!unavailable);
 				applyButton->setEnabled(!unavailable);
 				loadButton->setEnabled(!unavailable);
@@ -476,7 +481,7 @@ namespace CppProject::MaterialGraph
 					return {};
 				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op))
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -491,7 +496,7 @@ namespace CppProject::MaterialGraph
 					return Type::Color;
 				if (node->op == Op::CombineRgb || RangeMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::ScaleColor)
+				if (node->op == Op::ScaleColor || HsvMath(node->op))
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
 					return Type::Scalar;
@@ -628,6 +633,7 @@ namespace CppProject::MaterialGraph
 						const QString inputName = node.op == Op::CombineRgb ? QString("rgb").mid(k, 1) :
 							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
 							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
+							HsvMath(node.op) ? (k == 0 ? "rgb" : node.op == Op::HueShift ? "turns" : "factor") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
@@ -797,6 +803,51 @@ namespace CppProject::MaterialGraph
 				Rebuild();
 				cards[node.id]->setSelected(true);
 				view->ensureVisible(cards[node.id]);
+				Validation();
+			}
+			void DuplicateSelected()
+			{
+				if (unavailable)
+					return;
+				std::vector<NodeId> selected;
+				QRectF bounds;
+				for (auto* item : scene->selectedItems())
+				{
+					const NodeId id = item->data(0).toUInt();
+					if (id && item->data(1).toString() == "node")
+					{
+						selected.push_back(id);
+						bounds = bounds.united(item->sceneBoundingRect());
+					}
+				}
+				if (selected.empty())
+				{
+					Status("Select nodes to duplicate.");
+					return;
+				}
+				Compiled validated;
+				QString error;
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, validated, error, gradientNode, gradientAxis, gradientSteps))
+				{
+					Status("Duplicate: " + error);
+					return;
+				}
+				const auto result = DuplicateNodes(draft, std::move(selected), checkerMask ? checkerMask : gradientNode);
+				if (!result)
+				{
+					Status(QString::fromLatin1(DuplicateMessage(result.error)));
+					return;
+				}
+				const QPointF offset(scene->itemsBoundingRect().right() - bounds.left() + 40, 0);
+				for (const auto& mapping : result.ids)
+					positions[mapping.second] = cards.value(mapping.first)->pos() + offset;
+				pending = 0;
+				dirty = true;
+				clearRequested = false;
+				Rebuild();
+				for (const auto& mapping : result.ids)
+					cards.value(mapping.second)->setSelected(true);
+				view->ensureVisible(cards.value(result.ids.front().second));
 				Validation();
 			}
 			void RemoveSelected()
@@ -981,6 +1032,7 @@ namespace CppProject::MaterialGraph
 			QPushButton* saveButton = nullptr;
 			QPushButton* addButton = nullptr;
 			QPushButton* removeButton = nullptr;
+			QPushButton* duplicateButton = nullptr;
 			QPushButton* clearButton = nullptr;
 			QPushButton* applyButton = nullptr;
 			QSpinBox* checkerCellsBox = nullptr;

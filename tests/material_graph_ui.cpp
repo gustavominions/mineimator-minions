@@ -365,6 +365,13 @@ namespace CppProject
 			check(timeline->materialGraph->compiled->gradient->axis == MaterialGraph::GradientAxis::U &&
 				timeline->materialGraph->compiled->gradient->steps == 16 &&
 				global::_app->history_amount == gradientHistory + 2, "gradient reload/edit failed");
+			const auto singletonText = timeline->materialGraph->serialized;
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			button("shaderDuplicateNodes");
+			check(status->text().contains("spatial node cannot be duplicated") &&
+				timeline->materialGraph->serialized == singletonText &&
+				global::_app->history_amount == gradientHistory + 2, "spatial singleton duplicate was not rejected");
 
 			button("shaderClearGraph");
 			button("shaderApplyGraph");
@@ -647,10 +654,84 @@ namespace CppProject
 			button("shaderReloadGraph");
 			std::fprintf(stderr, "native shader graph arrange and fit checks passed\n");
 
+			const auto duplicateText = timeline->materialGraph->serialized;
+			const auto duplicateOutputs = MaterialGraph::OutputJson(*timeline->materialGraph->compiled);
+			const auto duplicateHistory = global::_app->history_amount;
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			item(6, "node")->setSelected(true);
+			button("shaderDuplicateNodes");
+			check(item(11, "node")->isSelected() && item(12, "node")->isSelected() &&
+				!item(3, "node")->isSelected() && !item(6, "node")->isSelected(), "node duplicate selection failed");
+			check(item(11, "node")->pos() - item(3, "node")->pos() ==
+				item(12, "node")->pos() - item(6, "node")->pos(), "node clone group lost relative positions");
+			check(timeline->materialGraph->serialized == duplicateText &&
+				global::_app->history_amount == duplicateHistory, "duplicating a draft changed native scene");
+			button("shaderApplyGraph");
+			const auto& duplicateCompilation = *timeline->materialGraph->compiled;
+			check(duplicateCompilation.graph.nodes.size() == 12 &&
+				duplicateCompilation.graph.nodes[10].id == 11 && duplicateCompilation.graph.nodes[11].id == 12 &&
+				duplicateCompilation.graph.nodes[10].inputs == std::array<MaterialGraph::NodeId,3>{1,0,0} &&
+				duplicateCompilation.graph.nodes[11].inputs == std::array<MaterialGraph::NodeId,3>{5,11,4} &&
+				MaterialGraph::OutputJson(duplicateCompilation) == duplicateOutputs &&
+				global::_app->history_amount == duplicateHistory + 1, "native node clone inputs, outputs or history differ");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == duplicateHistory + 1, "node clone reload/no-op added history");
+			add(MaterialGraph::Op::Add);
+			button("shaderDuplicateNodes");
+			check(status->text().startsWith("Duplicate:") && global::_app->history_amount == duplicateHistory + 1,
+				"invalid graph draft was duplicated or changed scene");
+			button("shaderReloadGraph");
+			std::fprintf(stderr, "native shader graph duplicate node group checks passed\n");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V7 setup clear failed");
+			const auto hsvHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.25");
+			add(MaterialGraph::Op::HueShift);
+			pin(2, "output");
+			pin(3, "input", 0);
+			check(status->text().contains("types do not match"), "HSV RGB pin accepted scalar");
+			pin(1, "output");
+			pin(3, "input", 0);
+			pin(1, "output");
+			pin(3, "input", 1);
+			check(status->text().contains("types do not match"), "HSV turns pin accepted RGB");
+			pin(2, "output");
+			pin(3, "input", 1);
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.5");
+			add(MaterialGraph::Op::HsvSaturation);
+			pin(3, "output");
+			pin(5, "input", 0);
+			pin(4, "output");
+			pin(5, "input", 1);
+			pin(5, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("types do not match"), "HSV RGB output accepted by scalar socket");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(!timeline->materialGraph && global::_app->history_amount == hsvHistory, "V7 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 7 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Tint)]->data ==
+					std::array<double,3>{.75,1,.5} &&
+				global::_app->history_amount == hsvHistory + 1, "V7 native HSV graph Apply failed");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == hsvHistory + 1, "V7 reload/no-op added history");
+			std::fprintf(stderr, "native V7 shader HSV pins and graph checks passed\n");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");
 			check(!dialog->findChild<QPushButton*>("shaderAddNode")->isEnabled() &&
+				!dialog->findChild<QPushButton*>("shaderDuplicateNodes")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderClearGraph")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderApplyGraph")->isEnabled() &&
 				!dialog->findChild<QPushButton*>("shaderLoadGraphFile")->isEnabled() &&

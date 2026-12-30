@@ -8,11 +8,11 @@
 
 namespace CppProject::MaterialGraph
 {
-	inline constexpr std::array<const char*, 22> OpNames{
+	inline constexpr std::array<const char*, 24> OpNames{
 		"scalar", "color", "add", "subtract", "multiply", "mix", "clamp01", "scale_color",
 		"divide", "minimum", "maximum", "absolute", "one_minus", "uv_gradient",
 		"red", "green", "blue", "combine_rgb", "rgb_luma",
-		"remap01", "smoothstep", "step"
+		"remap01", "smoothstep", "step", "hue_shift", "hsv_saturation"
 	};
 	inline constexpr std::array<const char*, SocketCount> SocketNames{
 		"tint", "roughness", "metallic", "emissive"
@@ -37,6 +37,7 @@ namespace CppProject::MaterialGraph
 		case Error::InvalidOutput: return "missing output node";
 		case Error::DivisionByZero: return "division by zero";
 		case Error::InvalidRange: return "range bounds must differ";
+		case Error::InvalidHsv: return "HSV adjustment requires RGB in [0,1] and a nonnegative saturation factor";
 		}
 		return "unknown error";
 	}
@@ -115,7 +116,7 @@ namespace CppProject::MaterialGraph
 			return fail("expected version, nodes, and outputs");
 		Graph graph;
 		NodeId version;
-		if (!ReadId(object["version"], version) || (version != Version && version != 2 && version != 3 && version != 4 && version != 5 && version != 6))
+		if (!ReadId(object["version"], version) || (version != Version && version != 2 && version != 3 && version != 4 && version != 5 && version != 6 && version != 7))
 			return fail("unsupported graph version");
 		NodeId mask = 0;
 		NodeId cells = 0;
@@ -124,6 +125,7 @@ namespace CppProject::MaterialGraph
 		bool extended = false;
 		bool channels = false;
 		bool ranges = false;
+		bool hsv = false;
 		const QJsonArray nodes = object["nodes"].toArray();
 		if (nodes.size() > int(MaxNodes))
 			return fail("too many nodes");
@@ -140,9 +142,9 @@ namespace CppProject::MaterialGraph
 			const QString name = entry["op"].toString();
 			if (name == "uv_checker")
 			{
-				if ((version != 2 && version != 3 && version != 5 && version != 6) || mask || entry.size() != 3 ||
+				if ((version != 2 && version != 3 && version != 5 && version != 6 && version != 7) || mask || entry.size() != 3 ||
 					!ReadId(entry["cells"], cells) || cells > MaxCheckerCells)
-					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2, 3, 5 or 6");
+					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2, 3, 5, 6 or 7");
 				mask = node.id;
 				node.op = Op::Scalar;
 				graph.nodes.push_back(node);
@@ -151,11 +153,11 @@ namespace CppProject::MaterialGraph
 			if (name == "uv_gradient")
 			{
 				const QString gradientAxis = entry["axis"].toString();
-				if ((version != 4 && version != 5 && version != 6) || gradientNode || entry.size() != 5 ||
+				if ((version != 4 && version != 5 && version != 6 && version != 7) || gradientNode || entry.size() != 5 ||
 					(gradientAxis != "u" && gradientAxis != "v") ||
 					!ReadId(entry["steps"], steps) || steps < 2 || steps > MaxGradientSteps ||
 					!entry["inputs"].isArray() || entry["inputs"].toArray().size() != 2)
-					return fail(prefix + "expected one UV gradient with axis u or v, 2 to 256 steps and two RGB inputs in version 4, 5 or 6");
+					return fail(prefix + "expected one UV gradient with axis u or v, 2 to 256 steps and two RGB inputs in version 4, 5, 6 or 7");
 				const QJsonArray inputs = entry["inputs"].toArray();
 				for (int k = 0; k < 2; ++k)
 					if (!ReadId(inputs[k], node.inputs[k]))
@@ -172,21 +174,27 @@ namespace CppProject::MaterialGraph
 			node.op = static_cast<Op>(op - OpNames.begin());
 			if (ExtendedMath(node.op))
 			{
-				if (version != 3 && version != 4 && version != 5 && version != 6)
-					return fail(prefix + "extended math requires version 3, 4, 5 or 6");
+				if (version != 3 && version != 4 && version != 5 && version != 6 && version != 7)
+					return fail(prefix + "extended math requires version 3, 4, 5, 6 or 7");
 				extended = true;
 			}
 			if (ChannelMath(node.op))
 			{
-				if (version != 5 && version != 6)
-					return fail(prefix + "RGB channel math requires version 5 or 6");
+				if (version != 5 && version != 6 && version != 7)
+					return fail(prefix + "RGB channel math requires version 5, 6 or 7");
 				channels = true;
 			}
 			if (RangeMath(node.op))
 			{
-				if (version != 6)
-					return fail(prefix + "scalar range math requires version 6");
+				if (version != 6 && version != 7)
+					return fail(prefix + "scalar range math requires version 6 or 7");
 				ranges = true;
+			}
+			if (HsvMath(node.op))
+			{
+				if (version != 7)
+					return fail(prefix + "HSV color math requires version 7");
+				hsv = true;
 			}
 			if (entry.size() != 3)
 				return fail(prefix + "unexpected node fields");
@@ -240,6 +248,8 @@ namespace CppProject::MaterialGraph
 			return fail("version 5 requires an RGB channel math node");
 		if (version == 6 && !ranges)
 			return fail("version 6 requires a scalar range math node");
+		if (version == 7 && !hsv)
+			return fail("version 7 requires an HSV color math node");
 		return CompileDocumentGraph(std::move(graph), mask, cells, output, error, gradientNode, axis, steps);
 	}
 
@@ -284,7 +294,9 @@ namespace CppProject::MaterialGraph
 			[](const Node& node) { return ChannelMath(node.op); });
 		const bool ranges = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
 			[](const Node& node) { return RangeMath(node.op); });
-		return QJsonObject{{"version", ranges ? 6 : channels ? 5 : compiled.gradient ? 4 : extended ? 3 : compiled.checker ? 2 : int(compiled.graph.version)},
+		const bool hsv = std::any_of(compiled.graph.nodes.begin(), compiled.graph.nodes.end(),
+			[](const Node& node) { return HsvMath(node.op); });
+		return QJsonObject{{"version", hsv ? 7 : ranges ? 6 : channels ? 5 : compiled.gradient ? 4 : extended ? 3 : compiled.checker ? 2 : int(compiled.graph.version)},
 			{"nodes", nodes}, {"outputs", outputs}};
 	}
 

@@ -503,17 +503,8 @@ namespace CppProject
 	#endif
 		if (IS_OPENGL)
 		{
-			const bool wasLinked = program->isLinked();
 			if (!program->bind())
 				return false;
-
-			QOpenGLContext* context = QOpenGLContext::currentContext();
-			if (!wasLinked || !context || glScalarContext.data() != context)
-			{
-				for (const UniformState& uniform : qAsConst(uniforms))
-					uniform.glScalarSize = 0;
-				glScalarContext = context;
-			}
 
 			if (GFX->pointMultiview && glPointProjection >= 0)
 			{
@@ -618,34 +609,6 @@ namespace CppProject
 	#endif
 	}
 
-	bool NativeGlScalarLegacy = false;
-	bool NativeGlScalarMeasure = false;
-	qint64 NativeGlScalarAttempts = 0, NativeGlScalarIssued = 0, NativeGlScalarSkipped = 0;
-	static bool NeedsGlScalarUpdate(const Shader::UniformState& uniform, Shader::DataType type, const void* data, size_t size)
-	{
-		const bool measured = NativeGlScalarMeasure && uniform.glLocation >= 0;
-		if (measured)
-			++NativeGlScalarAttempts;
-		if (NativeGlScalarLegacy || uniform.glLocation < 0 || uniform.glScalarDirect || uniform.isArray || uniform.type != type)
-		{
-			uniform.glScalarSize = 0;
-			if (measured)
-				++NativeGlScalarIssued;
-			return true;
-		}
-		if (uniform.glScalarSize == size && !memcmp(uniform.glScalarData, data, size))
-		{
-			if (measured)
-				++NativeGlScalarSkipped;
-			return false;
-		}
-		memcpy(uniform.glScalarData, data, size);
-		uniform.glScalarSize = static_cast<unsigned char>(size);
-		if (measured)
-			++NativeGlScalarIssued;
-		return true;
-	}
-
 	void Shader::SubmitInt(IntType index, int32_t in)
 	{
 		if (!IsLoaded() || index < 0 || index >= numUniforms)
@@ -661,10 +624,7 @@ namespace CppProject
 			WARNING("Shader: Submitting int into " + uni.typeName + " uniform " + uni.name);
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			if (NeedsGlScalarUpdate(uni, INT, &in, sizeof(in)))
-				program->setUniformValue(uni.glLocation, in);
-		}
+			program->setUniformValue(uni.glLocation, in);
 		else
 			WriteUniformValue(uni, &in);
 	}
@@ -684,10 +644,7 @@ namespace CppProject
 			WARNING("Shader: Submitting float into " + uni.typeName + " uniform " + uni.name);
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			if (NeedsGlScalarUpdate(uni, FLOAT, &fl, sizeof(fl)))
-				program->setUniformValue(uni.glLocation, fl);
-		}
+			program->setUniformValue(uni.glLocation, fl);
 		else
 			WriteUniformValue(uni, &fl);
 	}
@@ -745,7 +702,6 @@ namespace CppProject
 
 		if (IS_OPENGL && uni.isStatic)
 		{
-			uni.glScalarSize = 0;
 			if (uni.type == MAT4)
 				GFX->glUniformMatrix4fv(uni.glLocation, floatsNum / tupleSize, GL_FALSE, floats);
 			else
@@ -768,11 +724,7 @@ namespace CppProject
 			x = y = 1.0;
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			float dat[2] = { x, y };
-			if (NeedsGlScalarUpdate(uni, VEC2, dat, sizeof(dat)))
-				program->setUniformValue(uni.glLocation, x, y);
-		}
+			program->setUniformValue(uni.glLocation, x, y);
 		else
 		{
 			float dat[2] = { x, y };
@@ -790,11 +742,7 @@ namespace CppProject
 			WARNING("Shader: Submitting vec3 into " + uni.typeName + " uniform " + uni.name);
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			float dat[3] = { x, y, z };
-			if (NeedsGlScalarUpdate(uni, VEC3, dat, sizeof(dat)))
-				program->setUniformValue(uni.glLocation, x, y, z);
-		}
+			program->setUniformValue(uni.glLocation, x, y, z);
 		else
 		{
 			float dat[3] = { x, y, z };
@@ -812,11 +760,7 @@ namespace CppProject
 			WARNING("Shader: Submitting vec4 into " + uni.typeName + " uniform " + uni.name);
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			float dat[4] = { x, y, z, w };
-			if (NeedsGlScalarUpdate(uni, VEC4, dat, sizeof(dat)))
-				program->setUniformValue(uni.glLocation, x, y, z, w);
-		}
+			program->setUniformValue(uni.glLocation, x, y, z, w);
 		else
 		{
 			float dat[4] = { x, y, z, w };
@@ -837,10 +781,7 @@ namespace CppProject
 		matrix.Copy(floats[0]);
 
 		if (IS_OPENGL && uni.isStatic)
-		{
-			uni.glScalarSize = 0;
 			program->setUniformValue(uni.glLocation, floats);
-		}
 		else
 			WriteUniformValue(uni, floats);
 	}
@@ -856,7 +797,6 @@ namespace CppProject
 
 		if (IS_OPENGL && uni.isStatic)
 		{
-			uni.glScalarSize = 0;
 			matrixData.resize(arr.Size());
 
 			float floats[16];

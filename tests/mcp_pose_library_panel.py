@@ -416,13 +416,27 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     offset=opts.trace.stat().st_size
     row=trace(r"POSE_LIBRARY_ROW "+re.escape(neutral["id"])+r" wid=(\d+) x=(-?\d+) y=(-?\d+)",offset)
     assert row[0]==str(dialog)
+    state_pattern=r"POSE_LIBRARY_STATE target=(\S+) selected=(\S+) frame=([0-9a-f]*) grouped=(\d+) idle=(\d+)"
+    offset=opts.trace.stat().st_size
     click(dialog,int(row[1]),int(row[2]))
+    trace(state_pattern,offset,lambda row: row[0]==target and row[1]==neutral["id"] and row[3]=="0")
+    offset=opts.trace.stat().st_size
     click_control(dialog,"grouped")
+    trace(state_pattern,offset,lambda row: row[0]==target and row[1]==neutral["id"] and row[3]=="1")
     set_text(dialog,"frame","12")
+    call("set_playback",marker=12,playing=False)
     call("select_timelines",save_ids=[neutral_rig])
-    selection=call("get_app_state")["selected_save_ids"]
+    state=call("get_app_state")
+    selection=state["selected_save_ids"]
+    assert state["timeline_marker"]==12 and call("capture_pose",save_id=target)["pose"]==recipe
+    offset=opts.trace.stat().st_size
+    trace(state_pattern,offset,lambda row: row==(target,neutral["id"],"3132","1","1"))
+    offset=opts.trace.stat().st_size
     click_control(dialog,"apply")
-    assert call("capture_pose",save_id=target)["pose"]==original
+    applied=trace(r"POSE_LIBRARY_APPLY target=(\S+) pose=(\S+) frame=(\d+) grouped=(\d+) ok=(\d+) undo_grouped=(\d+) error=([0-9a-f]*)",offset)
+    assert applied==(target,neutral["id"],"12","1","1","1",""),applied
+    actual=call("capture_pose",save_id=target)["pose"]
+    assert actual==original,(actual,original)
     assert call("get_app_state")["selected_save_ids"]==selection
     call("history_action",action="undo")
     assert call("capture_pose",save_id=target)["pose"]==recipe

@@ -198,10 +198,10 @@ jobs:
               Stop-Process -Id $proc.Id -Force
               throw "native no-op drag baseline timed out"
             }
-            if ($proc.ExitCode -ne 1) { throw "native no-op drag baseline failed, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 0) { throw "native no-op drag failed, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native timeline scale action and history passed') -or !$log.Contains('native keyframe move replay and collision checks passed') -or !$log.Contains('native no-op drag returned to exact keys with preexisting redo verified') -or !$log.Contains('native keyframe move failed: native no-op keyframe history: returned drag discarded redo or dirtied project')) { throw "missing native no-op drag baseline evidence" }
-            Write-Host "native no-op drag baseline history failure reproduced"
+            if (!$log.Contains('native timeline scale action and history passed') -or !$log.Contains('native keyframe move replay and collision checks passed') -or !$log.Contains('native no-op drag returned to exact keys with preexisting redo verified') -or !$log.Contains('native no-op keyframe move and scale preserve existing redo, clean project and exact keys')) { throw "missing native no-op drag baseline evidence" }
+            Write-Host "native no-op drag and scale history passed"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST -ErrorAction SilentlyContinue

@@ -525,6 +525,8 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
@@ -553,16 +555,13 @@ jobs:
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/resource-format-history.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/noop-drag-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/noop-drag.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/noop-drag.log" 2>&1
             cat "$smoke/noop-drag.log"
-            test "$code" = 1
             grep -F 'native timeline scale action and history passed' "$smoke/noop-drag.log"
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/noop-drag.log"
             grep -F 'native no-op drag returned to exact keys with preexisting redo verified' "$smoke/noop-drag.log"
-            grep -F 'native keyframe move failed: native no-op keyframe history: returned drag discarded redo or dirtied project' "$smoke/noop-drag.log"
-            echo "native no-op drag baseline history failure reproduced"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/noop-drag.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

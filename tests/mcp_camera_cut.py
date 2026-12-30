@@ -146,7 +146,19 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-cut-") as tmp:
     call("project_action",action="save")
     state=call("get_app_state")
     before={sid:call("get_timeline",save_id=sid) for sid in (a,b)}
-    p1=call("get_camera_cut_sheet",limit=2)
+    try:
+        p1=call("get_camera_cut_sheet",limit=2)
+    except AssertionError:
+        print("cut sheet failure state",json.dumps(call("get_app_state"),sort_keys=True),flush=True)
+        print("cut sheet failure timelines",json.dumps(call("list_timelines",compact=True),sort_keys=True),flush=True)
+        for sid in (a,b):
+            tl=call("get_timeline",save_id=sid)
+            print("cut sheet failure camera",sid,{k:v for k,v in tl.items() if k not in ("keyframes","values")},[key["frame"] for key in tl["keyframes"]],flush=True)
+        try:
+            print("cut sheet failure single cut",cut(0),flush=True)
+        except AssertionError as err:
+            print("cut sheet failure single cut",err,flush=True)
+        raise
     p2=call("get_camera_cut_sheet",offset=p1["next_offset"],limit=2)
     p3=call("get_camera_cut_sheet",offset=p2["next_offset"],limit=2)
     assert p1["camera_save_ids"]==[a,b] and p1["total"]==5 and p1["next_offset"]==2

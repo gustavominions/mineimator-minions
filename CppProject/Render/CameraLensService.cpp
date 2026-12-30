@@ -664,7 +664,10 @@ namespace CppProject::CameraLens
 			if (camera->parent != global::_app->id || camera->hide > 0 || !camera->animated ||
 				camera->lock || camera->modifier_values_applied || cameras.size() >= MaxKeyframeBatch)
 			{
-				error = "Cut sheet requires up to 256 animated, unlocked root cameras without hide flags or applied modifiers.";
+				error = QString("Cut sheet camera %1: root=%2 animated=%3 hidden=%4 locked=%5 applied_modifiers=%6 count=%7.")
+					.arg(camera->save_id.ToStr().QStr()).arg(int(camera->parent == global::_app->id))
+					.arg(int(bool(camera->animated))).arg(int(camera->hide > 0)).arg(int(bool(camera->lock)))
+					.arg(int(bool(camera->modifier_values_applied))).arg(cameras.size());
 				return false;
 			}
 			cameras.push_back(camera);

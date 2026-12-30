@@ -1,5 +1,6 @@
 #include "McpServer.hpp"
 #include "KeyframeBatch.hpp"
+#include "RigPackage.hpp"
 
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
@@ -1590,6 +1591,8 @@ namespace CppProject
 			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
 			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
 			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
+			p["contrast"] = MakeProp("number", "Creative project contrast factor from 0 to 4; one is neutral");
+			p["contrast_pivot"] = MakeProp("number", "Display-referred contrast center from 0 to 1; default 0.5");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -4094,6 +4097,8 @@ namespace CppProject
 		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
 		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
 		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
+		out["contrast"] = global::_app->project_grade_contrast;
+		out["contrast_pivot"] = global::_app->project_grade_pivot;
 		return MakeJsonResult(out);
 	}
 
@@ -4114,6 +4119,8 @@ namespace CppProject
 		IntType liftColor = app->project_grade_lift_color;
 		IntType gammaColor = app->project_grade_gamma_color;
 		IntType gainColor = app->project_grade_gain_color;
+		double contrast = app->project_grade_contrast;
+		double contrastPivot = app->project_grade_pivot;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4177,6 +4184,17 @@ namespace CppProject
 				else
 					gainColor = color;
 			}
+			else if (it.key() == "contrast" || it.key() == "contrast_pivot")
+			{
+				const double value = it.value().toDouble();
+				const double maximum = it.key() == "contrast" ? 4.0 : 1.0;
+				if (!it.value().isDouble() || !std::isfinite(value) || value < 0.0 || value > maximum)
+					return MakeTextResult("Invalid " + it.key() + ".", true);
+				if (it.key() == "contrast")
+					contrast = value;
+				else
+					contrastPivot = value;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4191,8 +4209,10 @@ namespace CppProject
 		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
 		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
 		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		const bool changeContrast = contrast != app->project_grade_contrast;
+		const bool changeContrastPivot = contrastPivot != app->project_grade_pivot;
 		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
-			changeLiftColor || changeGammaColor || changeGainColor)
+			changeLiftColor || changeGammaColor || changeGainColor || changeContrast || changeContrastPivot)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4215,6 +4235,10 @@ namespace CppProject
 				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
 			if (changeGainColor)
 				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
+			if (changeContrast)
+				action_project_grade_contrast(ScopeAny(app->id), RealType(contrast), IntType(0));
+			if (changeContrastPivot)
+				action_project_grade_pivot(ScopeAny(app->id), RealType(contrastPivot), IntType(0));
 			app->project_changed = true;
 			view_changed();
 		}
@@ -5804,13 +5828,6 @@ namespace CppProject
 			resource->type == e_res_type_DOWNLOADED_SKIN);
 	}
 
-	static bool RigModelImage(const QString& name)
-	{
-		const QString suffix = QFileInfo(name).suffix().toLower();
-		return !name.isEmpty() && name == QFileInfo(name).fileName() &&
-			!name.contains('/') && !name.contains('\\') && !name.contains(':') &&
-			(suffix == "png" || suffix == "jpg" || suffix == "jpeg");
-	}
 
 	static bool RigModelDependencies(obj_resource* resource, QSet<QString>& files)
 	{
@@ -5826,7 +5843,8 @@ namespace CppProject
 			for (VarType key = ds_map_find_first(map); !is_undefined(key); key = ds_map_find_next(map, key))
 			{
 				const QString name = key.ToStr().QStr();
-				if (!RigModelImage(name) || DsMap(map).Value(key) == null_ || files.size() >= 64)
+				if (!RigPackage::ImageName(name) || DsMap(map).Value(key) == null_ ||
+					(!files.contains(name) && files.size() >= 64))
 					return false;
 				files.insert(name);
 			}
@@ -5834,37 +5852,6 @@ namespace CppProject
 		return !files.isEmpty();
 	}
 
-	static bool RigModelDeclaredImages(const QJsonValue& value, QSet<QString>& files, int depth = 0)
-	{
-		if (depth > 64)
-			return false;
-		if (value.isObject())
-		{
-			const QJsonObject object = value.toObject();
-			for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-			{
-				if (it.key() == "texture" || it.key() == "texture_material" || it.key() == "texture_normal")
-				{
-					if (!it.value().isString())
-						return false;
-					const QString name = it.value().toString();
-					if (!name.isEmpty())
-					{
-						if (!RigModelImage(name) || files.size() >= 64)
-							return false;
-						files.insert(name);
-					}
-				}
-				else if (!RigModelDeclaredImages(it.value(), files, depth + 1))
-					return false;
-			}
-		}
-		else if (value.isArray())
-			for (const QJsonValue& item : value.toArray())
-				if (!RigModelDeclaredImages(item, files, depth + 1))
-					return false;
-		return true;
-	}
 
 	static bool RigValueReferencesClosed(const VarType& values, const QSet<IntType>& ids, bool includeResources,
 		QSet<IntType>& resources)
@@ -6022,9 +6009,7 @@ namespace CppProject
 					else if (!RigImageResource(ObjTypeOpt(obj_resource, self->id)))
 						return MakeTextResult("Rig requires an unsupported external resource.", true);
 					const QString name = self->filename.ToStr().QStr();
-					if (key.isEmpty() || packageResources.contains(key) || name.isEmpty() ||
-						name != QFileInfo(name).fileName() || name.contains('/') || name.contains('\\') ||
-						name.contains(':') || name == "." || name == "..")
+					if (key.isEmpty() || packageResources.contains(key) || !RigPackage::FlatName(name))
 						return MakeTextResult("Rig contains an invalid resource filename.", true);
 					packageResources.insert(key, name);
 				}
@@ -6059,8 +6044,10 @@ namespace CppProject
 			const QString folded = name.toCaseFolded();
 			if (filenames.contains(folded))
 			{
-				if (filenames.value(folded) != name || contents)
+				if (filenames.value(folded) != name)
 					return "Rig resource filenames conflict: " + name;
+				if (contents && !RigPackage::Read(stage.filePath(name), 16 * 1024 * 1024, *contents))
+					return "Could not read staged rig model: " + name;
 				return QString();
 			}
 			if (filenames.size() > 128)
@@ -6104,7 +6091,7 @@ namespace CppProject
 			{
 				const QJsonDocument source = QJsonDocument::fromJson(contents);
 				QSet<QString> declared;
-				if (!source.isObject() || !RigModelDeclaredImages(source.object(), declared) || declared != modelDependencies.take(id))
+				if (!source.isObject() || !RigPackage::ModelImages(source.object(), declared) || declared != modelDependencies.take(id))
 					return MakeTextResult("Model texture declarations do not match loaded dependencies.", true);
 				for (const QString& dependency : declared)
 				{
@@ -6120,6 +6107,9 @@ namespace CppProject
 			return MakeTextResult("Rig resource metadata is incomplete.", true);
 		if (includeResources)
 		{
+			const QString error = RigPackage::Write(staged);
+			if (!error.isEmpty())
+				return MakeTextResult(error, true);
 			if (QFileInfo::exists(package.absoluteFilePath()) || !stageParent.rename(stage.path(), package.absoluteFilePath()))
 				return MakeTextResult("Could not publish rig package without overwriting an existing directory.", true);
 			stage.setAutoRemove(false);
@@ -6135,6 +6125,9 @@ namespace CppProject
 		QString path = args["path"].toString().trimmed();
 		if (path.isEmpty() || !QFileInfo::exists(path))
 			return MakeTextResult("Asset file does not exist: " + path, true);
+		const QString packageError = RigPackage::Validate(path, global::_app->project_folder.QStr());
+		if (!packageError.isEmpty())
+			return MakeTextResult(packageError, true);
 
 		QSet<IntType> previous = TimelineIds();
 

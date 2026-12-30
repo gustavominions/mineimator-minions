@@ -3152,8 +3152,9 @@ namespace CppProject
 		const bool changed = stored != encoded;
 		if (changed)
 		{
-			const QList<QPair<IntType, VarType>> edits{qMakePair(IntType(e_value_CHANNEL_CURVES), VarType(encoded))};
-			if (!ApplyTimelineEdits(tl, frame, true, edits))
+			PrepareTimelineEdit(tl, frame);
+			kf = FindKeyframe(tl, frame);
+			if (!CommitChannelCurveValue(tl, kf, encoded))
 				return MakeTextResult("Failed to edit independent keyframe curve.", true);
 		}
 		const QJsonObject data = ChannelCurves::EncodeObject(set);

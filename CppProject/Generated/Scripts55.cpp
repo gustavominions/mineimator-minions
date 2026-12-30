@@ -443,7 +443,7 @@ namespace CppProject
 		return IntType(0);
 	}
 	
-	static bool PackImportSameFile(const QString& source, const QString& target)
+	bool PackImportSameFile(const QString& source, const QString& target)
 	{
 		const QFileInfo a(source), b(target);
 		if (!a.isFile() || !b.isFile() || b.isSymLink() || a.size() != b.size())
@@ -839,6 +839,11 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasDiskAreaLights())
+		{
+			error(StringType("Object export cannot preserve circular area lights yet. Save the project instead."));
+			return IntType(0);
+		}
 		if (HasChannelCurves())
 		{
 			error(StringType("Object export cannot preserve independent curves yet. Save the project instead."));

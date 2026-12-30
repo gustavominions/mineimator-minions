@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--keyframe-endpoint", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -114,11 +115,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                if opts.keyframe_endpoint:
+                    checks.extend([("mcp_channel_curves.py", ()), ("mcp_controller.py", ()), ("mcp_keyframe_endpoint_stage.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=600 if filename == "mcp_keyframe_endpoint_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

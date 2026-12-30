@@ -9,8 +9,25 @@ namespace CppProject
 
 	inline bool AnimationLayerTimelineSupported(const obj_timeline* tl)
 	{
-		return tl && tl->type == e_tl_type_CUBE && tl->parent == global::_app->id &&
-			!tl->modifier_values_applied && tl->value.Value(e_value_PATH_OBJ) == null_;
+		if (!tl || tl->type != e_tl_type_CUBE || tl->part_of != null_ ||
+			tl->modifier_values_applied || tl->value.Value(e_value_PATH_OBJ) != null_)
+			return false;
+		VarType parent = tl->parent;
+		if (parent == global::_app->id)
+			return true;
+		const IntType count = ds_list_size(global::_app->project_timeline_list);
+		for (IntType depth = 0; parent != global::_app->id; ++depth)
+		{
+			if (depth >= count || !instance_exists(parent) || Obj(parent)->subAssetId != ID_obj_timeline)
+				return false;
+			const auto* ancestor = static_cast<obj_timeline*>(Obj(parent));
+			if ((ancestor->type != e_tl_type_CUBE && ancestor->type != e_tl_type_FOLDER) ||
+				ancestor->part_of != null_ || ancestor->modifier_values_applied ||
+				ancestor->value.Value(e_value_PATH_OBJ) != null_)
+				return false;
+			parent = ancestor->parent;
+		}
+		return true;
 	}
 
 	inline std::shared_ptr<const StoredAnimationTrack> AnimationTrackOf(const obj_timeline* tl)
@@ -144,8 +161,7 @@ namespace CppProject
 			for (const auto& stored : *track)
 			{
 				const auto& layer = stored.sample;
-				const double end = layer.start + (layer.clip->keys.back().frame * tempo / layer.clip->tempo) / layer.speed;
-				if (!std::isfinite(end) || end > 1000000)
+				if (!AnimationClipEnd(layer, tempo))
 					return false;
 			}
 		}

@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
@@ -159,7 +160,15 @@ namespace CppProject
 		if (!CollectAnimationLayerDocument(animationLayers))
 			return false;
 		debug_timer_start();
-		project_save_start(fn, true, HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, AnimationLayerJson::HasRepeatedLayers(animationLayers) ? IntType(AnimationLayerRepeatProjectFormat) :
+			HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
 			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
@@ -168,6 +177,8 @@ namespace CppProject
 		project_save_markers(self);
 		if (!animationLayers.clips.isEmpty())
 			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -647,6 +658,8 @@ namespace CppProject
 		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
 		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
 		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -983,6 +996,8 @@ namespace CppProject
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
 		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
+		if (sVar(type) == e_tl_type_AREA_LIGHT && sVar(area_disk) > 0)
+			json_save_var_bool(StringType("area_disk"), true);
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));

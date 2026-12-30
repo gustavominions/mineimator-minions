@@ -43,6 +43,11 @@ int main()
 	QTemporaryDir root;
 	check(root.isValid(), "temporary directory");
 	QString base = root.filePath("scene");
+	check(ProjectBackupBase(base + ".miproject") == base, "normal project backup name");
+	check(ProjectBackupBase(root.filePath("scene.variant.miproject")) == root.filePath("scene.variant"), "variant backup name");
+	check(ProjectBackupBase(root.filePath("another.MIPROJECT")) == root.filePath("another"), "case insensitive project suffix");
+	check(ProjectBackupBase("").isEmpty() && ProjectBackupBase(root.filePath("scene.backup")).isEmpty(), "no invalid backup base");
+	check(LatestProjectBackup("").isEmpty(), "empty backup base");
 
 	auto save = [](const QString& file) { return writeFile(file, "new"); };
 	auto old = [&](const QString& suffix, const char* contents) {

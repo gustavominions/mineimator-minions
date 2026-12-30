@@ -129,6 +129,27 @@ namespace CppProject
 			return LayerSuccess(QJsonObject{{"clip_id", id}, {"keyframes", count}, {"length", length}});
 		}
 
+		if (name == "rename_animation_layer_clip")
+		{
+			const QString id = args["clip_id"].toString();
+			const QString newName = args["new_name"].toString().trimmed();
+			if (!args["clip_id"].isString() || id.isEmpty() || !args["new_name"].isString() ||
+				newName.isEmpty() || newName.size() > 256)
+				return LayerError("Specify a clip id and a name of 1 to 256 characters.");
+			auto clip = document.clips.find(id);
+			if (clip == document.clips.end())
+				return LayerError("Animation clip not found.");
+			const bool changed = clip.value().name != newName;
+			if (changed)
+			{
+				clip.value().name = newName;
+				if (!validate())
+					return LayerError("Invalid animation clip name.");
+				CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			}
+			return LayerSuccess(QJsonObject{{"clip_id", id}, {"name", newName}, {"changed", changed}});
+		}
+
 		if (name == "delete_animation_layer_clip")
 		{
 			const QString id = args["clip_id"].toString();
@@ -171,7 +192,7 @@ namespace CppProject
 		if (name != "set_animation_layer")
 			return LayerError("Unknown animation layer action.");
 		if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets(tl->id).contains(tl->id))
-			return LayerError("Live layers require an unconstrained root cube.");
+			return LayerError("Live layers require an unconstrained cube within a cube/folder hierarchy.");
 		const QString clipId = args["clip_id"].toString();
 		const auto clip = document.clips.constFind(clipId);
 		if (clip == document.clips.constEnd())
@@ -187,18 +208,31 @@ namespace CppProject
 		{
 			return !args.contains(key) || AnimationLayerJson::Number(args[key], out);
 		};
-		double mask = layer.sample.mask, order = index < 0 ? track.size() : index;
+		double mask = layer.sample.mask, cycles = layer.sample.cycles, order = index < 0 ? track.size() : index;
 		if (!args["start_frame"].isDouble() || !readNumber("start_frame", layer.sample.start) ||
 			!readNumber("speed", layer.sample.speed) || !readNumber("weight", layer.sample.weight) ||
 			!readNumber("mask", mask) || mask < 0 || mask > LayerAll || std::floor(mask) != mask ||
+			!readNumber("cycles", cycles) || cycles < 1 || cycles > 256 || std::floor(cycles) != cycles ||
 			!readNumber("order", order) || order < 0 || std::floor(order) != order ||
 			(args.contains("enabled") && !args["enabled"].isBool()))
 			return LayerError("Invalid animation layer parameters.");
 		layer.sample.mask = uint16_t(mask);
+		layer.sample.cycles = uint16_t(cycles);
 		if (args.contains("enabled"))
 			layer.sample.enabled = args["enabled"].toBool();
-		if (!ValidateAnimationClipInstance(layer.sample))
-			return LayerError("Invalid animation layer values.");
+		if (!ValidateAnimationClipInstance(layer.sample) || !AnimationClipEnd(layer.sample, global::_app->project_tempo.ToReal()))
+			return LayerError("Invalid animation layer values or duration.");
+		if (index >= 0 && order == index)
+		{
+			const auto& old = track[index];
+			const auto& a = old.sample;
+			const auto& b = layer.sample;
+			if (old.clipId == layer.clipId && a.clip == b.clip && a.start == b.start &&
+				a.speed == b.speed && a.weight == b.weight && a.mask == b.mask &&
+				a.enabled == b.enabled && a.cycles == b.cycles)
+				return LayerSuccess(QJsonObject{{"layer_id", layer.id}, {"clip_id", clipId},
+					{"target", target}, {"order", index}, {"cycles", int(b.cycles)}, {"changed", false}});
+		}
 		if (index >= 0)
 			track.removeAt(index);
 		if (order > track.size())
@@ -210,6 +244,6 @@ namespace CppProject
 			return LayerError("Animation layer limit or duration exceeded.");
 		CommitAnimationLayerHistory(target, catalog(), next);
 		return LayerSuccess(QJsonObject{{"layer_id", layer.id}, {"clip_id", clipId},
-			{"target", target}, {"order", int(order)}});
+			{"target", target}, {"order", int(order)}, {"cycles", int(layer.sample.cycles)}, {"changed", true}});
 	}
 }

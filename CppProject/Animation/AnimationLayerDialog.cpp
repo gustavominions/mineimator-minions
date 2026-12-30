@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cstdio>
@@ -94,6 +95,7 @@ namespace CppProject
 				library->addWidget(clips, 1);
 				auto* captureForm = new QFormLayout;
 				clipName = new QLineEdit;
+				TargetName(clipName, "clipName");
 				clipName->setPlaceholderText("Clip name");
 				clipName->setMaxLength(256);
 				captureStart = new QLineEdit("0");
@@ -103,10 +105,13 @@ namespace CppProject
 				captureForm->addRow("Last frame", captureEnd);
 				library->addLayout(captureForm);
 				capture = new QPushButton("Capture linear base keyframes");
+				renameClip = new QPushButton("Rename selected clip");
 				removeClip = new QPushButton("Delete unused clip");
 				TargetName(capture, "capture");
+				TargetName(renameClip, "renameClip");
 				TargetName(removeClip, "removeClip");
 				library->addWidget(capture);
+				library->addWidget(renameClip);
 				library->addWidget(removeClip);
 				columns->addWidget(libraryBox, 1);
 
@@ -119,9 +124,13 @@ namespace CppProject
 				start = new QLineEdit("0");
 				speed = new QLineEdit("1");
 				weight = new QLineEdit("1");
+				cycles = new QSpinBox;
+				cycles->setRange(1, 256);
+				cycles->setValue(1);
 				TargetName(start, "start");
 				TargetName(speed, "speed");
 				TargetName(weight, "weight");
+				TargetName(cycles, "cycles");
 				mask = new QComboBox;
 				mask->addItem("All transform channels", int(LayerAll));
 				mask->addItem("Position", int(LayerPosition));
@@ -136,6 +145,7 @@ namespace CppProject
 				form->addRow("Start frame", start);
 				form->addRow("Speed", speed);
 				form->addRow("Weight", weight);
+				form->addRow("Cycles", cycles);
 				form->addRow("Channels", mask);
 				form->addRow(QString(), mute);
 				tracks->addLayout(form);
@@ -160,6 +170,10 @@ namespace CppProject
 				connect(clips, &QListWidget::currentRowChanged, this, [this] { UpdateEnabled(); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
+				connect(renameClip, &QPushButton::clicked, this, [this]
+				{
+					Run("rename_animation_layer_clip", {{"clip_id", SelectedId(clips)}, {"new_name", clipName->text()}});
+				});
 				connect(removeClip, &QPushButton::clicked, this, [this]
 				{
 					Run("delete_animation_layer_clip", {{"clip_id", SelectedId(clips)}});
@@ -196,6 +210,7 @@ namespace CppProject
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
 				weight->setText("1");
+				cycles->setValue(1);
 				mask->setCurrentIndex(0);
 				mute->setChecked(false);
 				Refresh(true, QString(), true);
@@ -231,9 +246,10 @@ namespace CppProject
 							const auto& layer = (*track)[i];
 							const auto name = catalog ? catalog->value(layer.clipId).name : layer.clipId;
 							auto* item = new QListWidgetItem(
-								QString("%1. %2%3\nstart %4 | weight %5 | speed %6")
+								QString("%1. %2%3\nstart %4 | weight %5 | speed %6 | cycles %7")
 									.arg(i+1).arg(name, layer.sample.enabled ? QString() : QString(" (muted)"),
-										Number(layer.sample.start), Number(layer.sample.weight), Number(layer.sample.speed)), layers);
+										Number(layer.sample.start), Number(layer.sample.weight), Number(layer.sample.speed))
+									.arg(int(layer.sample.cycles)), layers);
 							item->setData(Qt::UserRole, layer.id);
 						}
 					SelectId(layers, layerId);
@@ -257,6 +273,7 @@ namespace CppProject
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
 					weight->setText(Number(layer.sample.weight));
+					cycles->setValue(int(layer.sample.cycles));
 					int index = mask->findData(int(layer.sample.mask));
 					if (index < 0)
 					{
@@ -283,7 +300,7 @@ namespace CppProject
 				{
 					QString text = "Target: " + tl->display_name.ToStr().QStr();
 					if (!supported)
-						text += " (layers suspended: root cube without constraints required)";
+						text += " (layers suspended: unconstrained cube/folder ancestry required)";
 					else if (tl->lock)
 						text += " (locked)";
 					else if (!idle)
@@ -293,6 +310,7 @@ namespace CppProject
 				const bool clipSelected = !SelectedId(clips).isEmpty();
 				const bool layerSelected = !SelectedId(layers).isEmpty();
 				capture->setEnabled(idle && cube);
+				renameClip->setEnabled(idle && clipSelected);
 				removeClip->setEnabled(idle && clipSelected);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
@@ -322,6 +340,14 @@ namespace CppProject
 				if (!result.ok())
 				{
 					status->setText(result.error);
+					return;
+				}
+				if (action == "rename_animation_layer_clip")
+				{
+					Refresh();
+					SelectId(clips, result.value.value("clip_id").toString());
+					UpdateEnabled();
+					status->setText(result.value.value("changed").toBool() ? "Saved to project history." : "Clip name is unchanged.");
 					return;
 				}
 				Refresh(true, result.value.value("layer_id").toString());
@@ -360,7 +386,7 @@ namespace CppProject
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
-					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}};
+					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()}};
 				if (existing)
 					args["layer_id"] = SelectedId(layers);
 				Run("set_animation_layer", args);
@@ -370,7 +396,8 @@ namespace CppProject
 			{
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
-					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
+				{
+					for (QWidget* widget : std::array<QWidget*, 10>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -391,6 +418,14 @@ namespace CppProject
 							center.x(), center.y(), widget->isEnabled() ? 1 : 0);
 						std::fflush(stderr);
 					}
+					if (const auto* item = clips->currentItem())
+						std::fprintf(stderr, "ANIM_LAYER_CLIP_LABEL id=%s text=%s\n",
+							SelectedId(clips).toUtf8().constData(), item->text().section('\n', 0, 0).toUtf8().constData());
+					if (const auto* item = layers->currentItem())
+						std::fprintf(stderr, "ANIM_LAYER_INSTANCE_LABEL id=%s text=%s\n",
+							SelectedId(layers).toUtf8().constData(), item->text().section('\n', 0, 0).toUtf8().constData());
+					std::fflush(stderr);
+				}
 #endif
 			}
 
@@ -407,9 +442,11 @@ namespace CppProject
 			QLineEdit* start;
 			QLineEdit* speed;
 			QLineEdit* weight;
+			QSpinBox* cycles;
 			QComboBox* mask;
 			QCheckBox* mute;
 			QPushButton* capture;
+			QPushButton* renameClip;
 			QPushButton* removeClip;
 			QPushButton* add;
 			QPushButton* update;

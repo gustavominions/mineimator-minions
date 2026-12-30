@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -84,9 +85,13 @@ namespace CppProject
 			{
 				VarType areasizex = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) });
 				VarType areasizez = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) });
+				if (idVar(light, area_disk) > 0)
+					areasizez = areasizex;
 				if (areasizex > IntType(0) && areasizez > IntType(0))
 				{
 					lightkey = /*"area:"*/ STR(3567) + idVar(light, save_id) + /*":"*/ STR(1187) + string(areasizex) + /*":"*/ STR(1187) + string(areasizez);
+					if (idVar(light, area_disk) > 0)
+						lightkey += StringType(":disk");
 					DsMap(activekeys)[lightkey] = true;
 				}
 			}
@@ -885,7 +890,9 @@ namespace CppProject
 		BoolType isviewport;
 		RealType phase;
 		isviewport = (owner == sInt(view_main) || owner == sInt(view_second));
-		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / sVar(project_render_samples));
+		const VarType targetSamples = owner == /*"movie"*/ STR(1849) ?
+			lastExport.EffectiveSamples(sVar(project_render_samples)) : sVar(project_render_samples);
+		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / targetSamples);
 		return render_time_sample_begin(self, owner, timespan * (phase - 0.5));
 	}
 	

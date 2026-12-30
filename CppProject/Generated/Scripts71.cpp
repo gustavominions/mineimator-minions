@@ -13,6 +13,9 @@
 
 namespace CppProject
 {
+	bool NativeResizeShadowLegacy = false, NativeResizeShadowMeasure = false;
+	qint64 NativeResizeShadowTransfers = 0, NativeResizeShadowMoved = 0, NativeResizeShadowFresh = 0, NativeResizeShadowReused = 0, NativeResizeShadowResized = 0;
+
 	void render_shadow_cache_free()
 	{
 		ArrType keys;
@@ -838,9 +841,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	bool NativeResizeShadowLegacy = false, NativeResizeShadowMeasure = false;
-	qint64 NativeResizeShadowTransfers = 0, NativeResizeShadowMoved = 0, NativeResizeShadowFresh = 0, NativeResizeShadowReused = 0, NativeResizeShadowResized = 0;
-
 	static obj_render_surface_pool* render_view_shadow_donor(VarType owner, VarType width, VarType height)
 	{
 		if (NativeResizeShadowLegacy) return nullptr;

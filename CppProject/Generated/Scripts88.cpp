@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Render/GradePresetFile.hpp"
+#include "Render/MaterialMapInspector.hpp"
 
 namespace CppProject
 {
@@ -533,6 +534,15 @@ namespace CppProject
 			togglebutton_add(self, /*"resources/material_format_seus"*/ STR(5139), null_, e_material_FORMAT_SEUS, idVar(global::res_edit, material_format) == e_material_FORMAT_SEUS, ID_action_res_material_format);
 			draw_togglebutton(self, /*"resources/material_format"*/ STR(5140), sVar(dx), sVar(dy));
 			tab_next(self);
+			const auto* mapResource = ObjTypeOpt(obj_resource, global::res_edit.ToInt());
+			if (mapResource && mapResource->type == e_res_type_TEXTURE && !mapResource->is_video && mapResource->ready)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("resources/material_inspector"), sVar(dx), sVar(dy),
+					sVar(dw), icons_EXTERNAL))
+					QueueMaterialMapInspector(mapResource->id);
+				tab_next(self);
+			}
 		}
 		if (idVar(global::res_edit, type) == e_res_type_SCHEMATIC || idVar(global::res_edit, type) == e_res_type_FROM_WORLD)
 		{

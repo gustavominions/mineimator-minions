@@ -38,5 +38,15 @@ int main()
 	assert(redScopes.vectorscope.visiblePixels == 1);
 	assert(redScopes.vectorscope.meanCr > 0.45 && redScopes.vectorscope.maxChroma > 0.45);
 	assert(redScopes.waveform[1].visiblePixels == 0);
+	assert(redScopes.density.empty() && !redScopes.densitySide);
+	const std::uint8_t swatches[]{255,0,0,255, 0,0,255,127, 128,128,128,255, 0,255,0,0};
+	const auto vector = AnalyzeRgbaScopes(swatches,4,1,4,9);
+	assert(vector.densitySide == 9 && vector.density.size() == 81);
+	assert(vector.density[0 * 9 + 3] == 1);
+	assert(vector.density[4 * 9 + 8] == 1);
+	assert(vector.density[4 * 9 + 4] == 1);
+	int total = 0;
+	for (auto count : vector.density) total += int(count);
+	assert(total == vector.vectorscope.visiblePixels && total == 3);
 	return 0;
 }

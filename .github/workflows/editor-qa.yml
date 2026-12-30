@@ -34,7 +34,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
@@ -277,7 +276,9 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port" | tee "$smoke/material-map-render.log"
+            grep -F 'shape texture, material and normal bindings preserve independent native history, resources, and saved project state' "$smoke/material-map-render.log"
+            grep -F 'native SEUS and LabPBR map channel render semantics, history and reopen passed' "$smoke/material-map-render.log"
             python3 - "$port" "$smoke/scene-project" <<'PY'
           import json
           import sys
@@ -526,6 +527,8 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
@@ -537,13 +540,13 @@ jobs:
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
+            grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/image-import-replay-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/image-import-replay.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/image-import-replay.log" 2>&1
             cat "$smoke/image-import-replay.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/image-import-replay.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/image-import-replay.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/image-import-replay.log"
@@ -555,8 +558,8 @@ jobs:
             grep -F 'native image import and undo retained one original project texture verified' "$smoke/image-import-replay.log"
             grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/image-import-replay.log"
             grep -F 'native block rescale off and legacy controls verified with six-face native mesh and PNG' "$smoke/image-import-replay.log"
-            grep -F 'native keyframe paste failed: native block rescale geometry differs from bounded oracle: right-on' "$smoke/image-import-replay.log"
-            echo "native block rescale baseline failure reproduced"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/image-import-replay.log"
+            grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/image-import-replay.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -589,9 +592,14 @@ jobs:
             grep -F 'native V8 shader UV stripes pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MATERIAL_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/material-map-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/material-map-ui.log" 2>&1
+            grep -F 'native material map inspector loaded standalone and atlas pixels, exact channels and read-only history passed' "$smoke/material-map-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

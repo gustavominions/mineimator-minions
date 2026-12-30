@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_area_disk.py'
 
 permissions:
   contents: read

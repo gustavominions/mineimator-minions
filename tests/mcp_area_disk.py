@@ -256,8 +256,23 @@ with tempfile.TemporaryDirectory(prefix="minions-area-disk-") as tmp:
         for z in (0,190):
             call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_Z":z})
             assert render(camera) == disk
+        call("set_timeline_flags",save_id=area,hide=True)
+        current_off = render(camera)
+        assert current_off == off, (hashes(current_off),hashes(off))
+        call("set_timeline_flags",save_id=area,hide=False)
+        assert render(camera) == disk
         call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_X":0})
-        assert render(camera) == off
+        assert area_shape(area)[1]["LIGHT_AREA_SIZE_X"] == 0
+        zero_disk = render(camera)
+        print("AREA_DISK_ZERO", hashes(zero_disk), hashes(current_off), area_shape(area), flush=True)
+        assert zero_disk == current_off, (hashes(zero_disk),hashes(current_off))
+        set_shape(area,"rectangle",True)
+        zero_rectangle = render(camera)
+        print("AREA_RECTANGLE_ZERO_LEGACY", hashes(zero_rectangle), hashes(current_off), hashes(rect), flush=True)
+        assert all(zero_rectangle[r] == current_off[r] for r in ("standard","realistic"))
+        assert zero_rectangle["quick"] == rect["quick"]
+        set_shape(area,"disk",True)
+        assert render(camera) == current_off
         call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_X":80,"LIGHT_AREA_SIZE_Z":80})
         assert render(camera) == disk
         set_shape(area,"rectangle",True)

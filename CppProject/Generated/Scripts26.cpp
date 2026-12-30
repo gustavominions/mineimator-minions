@@ -900,7 +900,9 @@ namespace CppProject
 			}
 			if (!temppose && self->type == e_temp_type_PARTICLE_SPAWNER)
 				spawnerarr.Append(self->id);
-			if (type_is_light(self->type) && self->value_inherit.ValueRef(e_value_VISIBLE))
+			if (type_is_light(self->type) && self->value_inherit.ValueRef(e_value_VISIBLE) &&
+				!(self->type == e_tl_type_AREA_LIGHT && self->area_disk > 0 &&
+					max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0)))
 			{
 				if ((self->hide > 0 && !(global::render_hidden > 0)) || !self->mode_visible.Value(global::renderer_current))
 					continue;

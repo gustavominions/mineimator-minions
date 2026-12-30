@@ -1,4 +1,6 @@
 #include "Shader.hpp"
+#include <QCryptographicHash>
+#include <QElapsedTimer>
 #include "LegacyVertexInputs.hpp"
 
 #include "Generated/Scripts.hpp"
@@ -21,6 +23,10 @@
 
 namespace CppProject
 {
+	bool NativePaletteLegacy=false,NativePaletteMeasure=false,NativePaletteInCall=false;
+	qint64 NativePaletteCalls=0,NativePaletteCloudCalls=0,NativePaletteNs=0,NativePalettePayloadCalls=0,NativePaletteElements=0,NativePaletteHashNs=0;
+	bool NativePalettePayloadInvalid=false;
+	QCryptographicHash NativePaletteHash(QCryptographicHash::Sha256);
 	QVector<Shader*> Shader::allShaders;
 	bool Shader::saveConverted = false;
 	TexturePage* Shader::currentPage = nullptr;
@@ -700,6 +706,20 @@ namespace CppProject
 			}
 		}
 
+		if(NativePaletteInCall)
+		{
+			QElapsedTimer timer;timer.start();
+			const qint64 bytes=(IS_OPENGL && uni.isStatic) ? qint64(floatsNum/tupleSize*tupleSize*sizeof(float)) : qint64(uni.totalBufferSize);
+			if(bytes<=0 || bytes>qint64(floatsNum*sizeof(float))) NativePalettePayloadInvalid=true;
+			else
+			{
+				const qint64 shape[]={index,tupleSize,bytes};
+				NativePaletteHash.addData(reinterpret_cast<const char*>(shape),sizeof(shape));
+				NativePaletteHash.addData(reinterpret_cast<const char*>(floats),int(bytes));
+				++NativePalettePayloadCalls;NativePaletteElements+=bytes/sizeof(float);
+			}
+			NativePaletteHashNs+=timer.nsecsElapsed();
+		}
 		if (IS_OPENGL && uni.isStatic)
 		{
 			if (uni.type == MAT4)

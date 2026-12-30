@@ -21,6 +21,8 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QTabWidget>
 
 namespace CppProject
 {
@@ -646,7 +648,7 @@ namespace CppProject
 		const QImage image = surface->ToImage();
 		if (image.isNull() || image.format() != QImage::Format_RGBA8888)
 			return false;
-		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height());
+		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height(), 32, 129, true, true);
 		const QSize size = image.size();
 		QTimer::singleShot(0, App->mainWindow, [scopes, size] {
 			if (!App || !App->mainWindow || App->mainWindow->closing)
@@ -686,7 +688,31 @@ namespace CppProject
 			auto* plot = new QLabel(dialog);
 			plot->setObjectName("viewportScopesWaveform");
 			plot->setPixmap(QPixmap::fromImage(chart));
-			layout->addWidget(plot);
+			auto* plots = new QHBoxLayout;
+			plots->addWidget(plot);
+			QImage density(scopes.densitySide, scopes.densitySide, QImage::Format_RGB32);
+			density.fill(qRgb(24,24,24));
+			const double peak = std::log1p(double(*std::max_element(scopes.density.begin(), scopes.density.end())));
+			for (int y = 0; y < scopes.densitySide; ++y)
+				for (int x = 0; x < scopes.densitySide; ++x)
+				{
+					const auto count = scopes.density[std::size_t(y) * scopes.densitySide + x];
+					const int level = count && peak > 0 ? 48 + int(std::round(207 * std::log1p(double(count)) / peak)) :
+						(x == scopes.densitySide / 2 || y == scopes.densitySide / 2 ? 40 : 24);
+					density.setPixel(x, y, qRgb(level,level,level));
+				}
+			auto* vectorPlot = new QLabel(dialog);
+			vectorPlot->setObjectName("viewportScopesVectorscope");
+			vectorPlot->setPixmap(QPixmap::fromImage(density.scaled(258,258,Qt::IgnoreAspectRatio,Qt::FastTransformation)));
+			auto* vectorColumn = new QVBoxLayout;
+			vectorColumn->addWidget(new QLabel("Vectorscope | Cb right, Cr up", dialog));
+			vectorColumn->addWidget(vectorPlot);
+			plots->addLayout(vectorColumn);
+			auto* tabs = new QTabWidget(dialog);
+			tabs->setObjectName("viewportScopesTabs");
+			auto* combined = new QWidget(tabs);
+			auto* combinedLayout = new QVBoxLayout(combined);
+			combinedLayout->addLayout(plots);
 			auto* table = new QTableWidget(int(scopes.waveform.size()), 4, dialog);
 			table->setObjectName("viewportScopesValues");
 			table->setHorizontalHeaderLabels({"Visible", "Min luma", "Mean luma", "Max luma"});
@@ -699,15 +725,112 @@ namespace CppProject
 				for (int c = 0; c < 3; ++c)
 					table->setItem(row, c + 1, new QTableWidgetItem(QString::number(values[c], 'f', 8)));
 			}
-			layout->addWidget(table);
-			layout->addWidget(new QLabel(QString("Vectorscope mean Cb %1 | Cr %2 | chroma %3 | max %4")
+			combinedLayout->addWidget(table);
+			combinedLayout->addWidget(new QLabel(QString("Vectorscope mean Cb %1 | Cr %2 | chroma %3 | max %4")
 				.arg(scopes.vectorscope.meanCb, 0, 'f', 4).arg(scopes.vectorscope.meanCr, 0, 'f', 4)
 				.arg(scopes.vectorscope.meanChroma, 0, 'f', 4).arg(scopes.vectorscope.maxChroma, 0, 'f', 4), dialog));
+			tabs->addTab(combined, "Waveform / vectorscope");
+			auto* parade = new QWidget(tabs);
+			auto* paradeLayout = new QVBoxLayout(parade);
+			QImage rgbChart(864, 220, QImage::Format_RGB32);
+			rgbChart.fill(QColor(24,24,24));
+			const int count = int(scopes.waveform.size());
+			const QColor colors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242)};
+			{
+				QPainter painter(&rgbChart);
+				painter.setPen(QColor(65,65,65));
+				for (int i = 0; i <= 4; ++i)
+					painter.drawLine(0,i*54,863,i*54);
+				for (int channel = 0; channel < 3; ++channel)
+					for (int col = 0; col < count; ++col)
+					{
+						const auto& wc = scopes.waveform[std::size_t(col)];
+						if (!wc.visiblePixels) continue;
+						const auto& range = scopes.rgbRange[std::size_t(col)];
+						const double means[]{wc.meanR,wc.meanG,wc.meanB};
+						const int x = channel*288 + (2*col+1)*288/(2*count);
+						auto y=[](double v) { return int(std::round(216*(1-std::clamp(v,0.0,1.0)))); };
+						painter.setPen(colors[channel]);
+						painter.drawLine(x,y(range.minimum[channel]),x,y(range.maximum[channel]));
+						painter.setPen(QColor(245,245,245));
+						painter.drawLine(x-3,y(means[channel]),x+3,y(means[channel]));
+					}
+			}
+			auto* rgbPlot = new QLabel(parade);
+			rgbPlot->setObjectName("viewportScopesRgbParade");
+			rgbPlot->setPixmap(QPixmap::fromImage(rgbChart));
+			paradeLayout->addWidget(rgbPlot);
+			auto* rgbValues = new QTableWidget(count,9,parade);
+			rgbValues->setObjectName("viewportScopesRgbValues");
+			rgbValues->setHorizontalHeaderLabels({"R min","R mean","R max","G min","G mean","G max","B min","B mean","B max"});
+			rgbValues->setEditTriggers(QAbstractItemView::NoEditTriggers);
+			for (int col=0; col<count; ++col)
+			{
+				const auto& wc=scopes.waveform[std::size_t(col)];
+				const auto& range=scopes.rgbRange[std::size_t(col)];
+				const double means[]{wc.meanR,wc.meanG,wc.meanB};
+				for (int ch=0; ch<3; ++ch)
+				{
+					const double values[]{wc.visiblePixels ? range.minimum[ch] : 0,means[ch],range.maximum[ch]};
+					for (int n=0; n<3; ++n)
+						rgbValues->setItem(col,ch*3+n,new QTableWidgetItem(QString::number(values[n],'f',8)));
+				}
+			}
+			paradeLayout->addWidget(rgbValues);
+			tabs->addTab(parade,"RGB parade");
+			auto* histogram = new QWidget(tabs);
+			auto* histogramLayout = new QVBoxLayout(histogram);
+			QImage histogramPlot(768,256,QImage::Format_RGB32);
+			histogramPlot.fill(QColor(24,24,24));
+			const QColor histogramColors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			{
+				QPainter painter(&histogramPlot);
+				std::int64_t maximum=0;
+				for (const auto& channel : scopes.histogram)
+					maximum=std::max(maximum,*std::max_element(channel.begin(),channel.end()));
+				const double peak=std::log1p(double(maximum));
+				for (int ch=0; ch<4; ++ch)
+				{
+					const int left=(ch%2)*384, bottom=(ch/2)*128+127;
+					painter.setPen(QColor(65,65,65));
+					painter.drawLine(left,bottom,left+383,bottom);
+					for (int i=0; i<256; ++i)
+					{
+						const auto count=scopes.histogram[std::size_t(ch)][i];
+						if (!count || !maximum) continue;
+						const int x=left+i;
+						const int bar=std::max(1,int(std::round(110*std::log1p(double(count))/peak)));
+						painter.setPen(histogramColors[ch]);
+						painter.drawLine(x,bottom-1,x,bottom-bar);
+					}
+					painter.setPen(histogramColors[ch]);
+					const char* names[]{"Red","Green","Blue","Luma"};
+					painter.drawText(left+270,bottom-100,QString::fromLatin1(names[ch]));
+				}
+			}
+			auto* tonePlot = new QLabel(histogram);
+			tonePlot->setObjectName("viewportScopesHistogram");
+			tonePlot->setPixmap(QPixmap::fromImage(histogramPlot));
+			histogramLayout->addWidget(tonePlot);
+			auto* toneValues = new QTableWidget(256,5,histogram);
+			toneValues->setObjectName("viewportScopesHistogramValues");
+			toneValues->setHorizontalHeaderLabels({"Code","Red","Green","Blue","Rec.709 luma"});
+			toneValues->setEditTriggers(QAbstractItemView::NoEditTriggers);
+			for (int i=0; i<256; ++i)
+			{
+				toneValues->setItem(i,0,new QTableWidgetItem(QString::number(i)));
+				for (int ch=0; ch<4; ++ch)
+					toneValues->setItem(i,ch+1,new QTableWidgetItem(QString::number(qint64(scopes.histogram[std::size_t(ch)][i]))));
+			}
+			histogramLayout->addWidget(toneValues);
+			histogramLayout->addWidget(new QLabel("Log-scaled display-code counts. Fully transparent pixels excluded.",histogram));
+			tabs->addTab(histogram,"Histogram");
+			layout->addWidget(tabs);
 			auto* close = new QPushButton("Close", dialog);
 			close->setObjectName("viewportScopesClose");
 			QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::close);
 			layout->addWidget(close);
-			dialog->resize(680, 530);
+			dialog->resize(960, 590);
 			dialog->show();
 		});
 		return true;

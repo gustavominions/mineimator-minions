@@ -225,6 +225,17 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     call("history_action",action="redo")
     assert call("get_shader_graph",save_id=duplicate)==cleared
     assert call("get_shader_graph",save_id=shape)==g5
+    duplicate_gradient={mode:render(camera,mode) for mode in modes}
+    print("V6 baseline duplicate scene changed pixels", {
+        mode:sum(a!=b for a,b in zip(duplicate_gradient[mode],gradient_images[mode])) for mode in modes},flush=True)
+    assert call("delete_timeline",save_id=duplicate)["deleted_save_id"]==duplicate
+    call("get_shader_graph",save_id=duplicate,error=True)
+    call("select_timelines",save_ids=[other])
+    assert call("get_shader_graph",save_id=shape)==g5
+    restored_gradient={mode:render(camera,mode) for mode in modes}
+    assert restored_gradient==gradient_images, {
+        mode:sum(a!=b for a,b in zip(restored_gradient[mode],gradient_images[mode])) for mode in modes}
+    print("V6 original camera baseline restored: exact pixels after duplicate removal",flush=True)
     uniform6=graph(6,[scalar(1,.25),scalar(2,0),scalar(3,1),node(4,"remap01",[1,2,3]),
         node(5,"smoothstep",[1,2,3]),node(6,"step",[1,1]),node(7,"remap01",[1,3,2]),
         node(8,"combine_rgb",[4,5,7])],{"tint":8,"roughness":4,"metallic":5,"emissive":6})
@@ -239,16 +250,28 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
 
     checker6=graph(6,[{"id":1,"op":"uv_checker","cells":3},scalar(2,.5),node(3,"step",[1,2]),
         node(4,"one_minus",[3]),node(5,"combine_rgb",[3,4,3])],{"tint":5})
+    call("set_shader_graph",save_id=shape,graph=gradient4)
+    current_gradient_images={mode:render(camera,mode) for mode in modes}
+    assert current_gradient_images==gradient_images
+    call("set_shader_graph",save_id=shape,graph=checker2)
+    current_checker_images={mode:render(camera,mode) for mode in modes}
+    assert current_checker_images==checker_images
     c6=call("set_shader_graph",save_id=shape,graph=checker6)
     assert c6["graph"]==checker6 and c6["outputs"]==c2["outputs"]
-    assert {mode:render(camera,mode) for mode in modes}==checker_images
+    current_checker6_images={mode:render(camera,mode) for mode in modes}
+    assert current_checker6_images==current_checker_images, {
+        mode:sum(a!=b for a,b in zip(current_checker6_images[mode],current_checker_images[mode])) for mode in modes}
+    assert all(u6_images[mode]!=current_checker6_images[mode] for mode in modes)
 
     gradient6=graph(6,[color(1,[1,0,0]),scalar(2,.25),scalar(3,1),scalar(4,0),
         node(5,"step",[2,3]),node(6,"smoothstep",[3,4,3]),node(7,"combine_rgb",[5,5,6]),
         {"id":8,"op":"uv_gradient","axis":"v","steps":8,"inputs":[1,7]}],{"tint":8,"metallic":5})
     g6=call("set_shader_graph",save_id=shape,graph=gradient6)
     assert g6["graph"]==gradient6 and g6["outputs"]==g4["outputs"]
-    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    current_gradient6_images={mode:render(camera,mode) for mode in modes}
+    assert current_gradient6_images==current_gradient_images, {
+        mode:sum(a!=b for a,b in zip(current_gradient6_images[mode],current_gradient_images[mode])) for mode in modes}
+    assert all(current_gradient6_images[mode]!=current_checker6_images[mode] for mode in modes)
     call("history_action",action="undo")
     assert call("get_shader_graph",save_id=shape)==c6
     call("history_action",action="redo")

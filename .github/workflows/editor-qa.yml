@@ -311,13 +311,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
-            code=0
-            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port" > "$smoke/clip-import-baseline.log" 2>&1 || code=$?
-            cat "$smoke/clip-import-baseline.log"
-            test "$code" = 1
-            grep -F 'native file clip initial import and remapping verified before history' "$smoke/clip-import-baseline.log"
-            grep -F 'AssertionError: native clip import undo left imported keys' "$smoke/clip-import-baseline.log"
-            echo "native baseline clip import undo failure reproduced"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -337,7 +331,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then

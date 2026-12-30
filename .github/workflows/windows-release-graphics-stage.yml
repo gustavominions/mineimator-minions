@@ -6,7 +6,7 @@ on:
     branches: [mcp-flush-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Mcp/McpServer.cpp'
+      - 'CppProject/Generated/Scripts18.cpp'
       - 'tests/mcp_animation_clip.py'
 
 permissions:
@@ -93,7 +93,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused clip import baseline
+      - name: native focused clip import history
         timeout-minutes: 15
         shell: pwsh
         run: |
@@ -101,16 +101,16 @@ jobs:
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
           if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
           Write-Host "native QA scope: project-io revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "clip-import-baseline.log"
+          $proof = Join-Path $env:RUNNER_TEMP "clip-import-history.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --clip-import-baseline | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused clip import baseline failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --clip-import-history | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused clip import history failed" }
           $output = Get-Content -Raw $proof
           if (!$output.Contains('save and preview regression checks passed') -or
               !$output.Contains('native file clip initial import and remapping verified before history') -or
-              !$output.Contains('AssertionError: native clip import undo left imported keys') -or
-              !$output.Contains('native baseline clip import undo failure reproduced')) { throw "missing native clip import baseline evidence" }
+              !$output.Contains('native file import undo and redo preserve destination, unrelated selection and exact clip curves') -or
+              !$output.Contains('native animation clip save, load, remap, undo/redo and persistence passed')) { throw "missing native clip import history evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

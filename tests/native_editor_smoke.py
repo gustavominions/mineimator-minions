@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--clip-import-baseline", action="store_true")
+    parser.add_argument("--clip-import-history", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,7 +103,7 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.clip_import_baseline:
+                if opts.clip_import_history:
                     checks.extend([("mcp_resource_persistence.py", ()), ("mcp_playback_tempo.py", ())])
                 if opts.extended_correctness:
                     checks.extend([
@@ -123,15 +123,17 @@ def main():
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
-                if opts.clip_import_baseline:
+                if opts.clip_import_history:
                     proof = subprocess.run(
                         [sys.executable, str(tests / "mcp_animation_clip.py"), "--disposable-editor", str(port)],
                         env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         encoding="utf-8", errors="replace",
                     )
                     print(proof.stdout, flush=True)
-                    assert proof.returncode == 1 and "native file clip initial import and remapping verified before history" in proof.stdout and "AssertionError: native clip import undo left imported keys" in proof.stdout, proof.returncode
-                    print("native baseline clip import undo failure reproduced", flush=True)
+                    assert proof.returncode == 0, proof.returncode
+                    assert "native file clip initial import and remapping verified before history" in proof.stdout
+                    assert "native file import undo and redo preserve destination, unrelated selection and exact clip curves" in proof.stdout
+                    assert "native animation clip save, load, remap, undo/redo and persistence passed" in proof.stdout
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

@@ -265,7 +265,7 @@ namespace CppProject
 			if (parent)
 			{
 				parent->update_matrix = true;
-				tl_modifier_apply(parent->id, e_modifier_AUDIO_REACTIVE);
+				tl_update_values(ScopeAny(timeline->id), true);
 			}
 		}
 	}

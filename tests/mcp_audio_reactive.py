@@ -220,12 +220,21 @@ with tempfile.TemporaryDirectory(prefix="minions-reactive-") as tmp:
     for marker in (3, 5, 9, 16, 5):
         seek(marker, track_cube, direct_cube, a, b)
 
+    def authored_keys(timeline):
+        return [{k: v for k, v in key.items() if k != "selected"}
+                for key in call("get_timeline", save_id=timeline)["keyframes"]]
+    original_track_keys = authored_keys(track_mod)
+    original_switch_keys = authored_keys(switch_mod)
     call("delete_timeline", save_id=track)
     assert source_ref(track_mod) is None
     seek(5, track_cube, direct_cube, a, b, enabled=False)
     call("history_action", action="undo")
     track = by_name("reactive-source-track")
-    assert source_ref(track_mod) == track
+    actual = call("get_timeline", save_id=track_mod)
+    assert source_ref(track_mod) == track, ("undo current binding", track, actual["values"], actual["keyframes"])
+    assert authored_keys(track_mod) == original_track_keys, ("undo track keys", original_track_keys, actual["keyframes"])
+    switch_after = authored_keys(switch_mod)
+    assert switch_after == original_switch_keys, ("undo switched keys", original_switch_keys, switch_after)
     seek(5, track_cube, direct_cube, a, b)
     call("history_action", action="redo")
     assert source_ref(track_mod) is None

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -377,6 +378,11 @@ namespace CppProject
 	
 	RealType keyframes_save(ScopeAny self)
 	{
+		if (HasChannelCurves())
+		{
+			error(StringType("Keyframe export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		BoolType ismodel;
 		VarType tllast;
 		ismodel = false;

@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'CppProject/Animation/PoseLibraryService.cpp'
       - 'CppProject/Function/World.cpp'
       - 'tests/world_lifecycle_fixture.py'
       - 'CppProject/Generated/Scripts64.cpp'

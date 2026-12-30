@@ -180,7 +180,7 @@ namespace CppProject
 		if (source.size() != parts.size())
 			return PoseError("Pose model part count does not match.");
 
-		auto near = [](double a, double b) {
+		const auto restMatches = [](double a, double b) {
 			return std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= 1e-6;
 		};
 		QHash<QString, obj_model_part*> geometry;
@@ -199,7 +199,7 @@ namespace CppProject
 		{
 			bool matches = std::abs(left->position.Value(candidate).ToReal()) > 1e-6;
 			for (IntType axis = 0; axis < 3; ++axis)
-				matches = matches && near(left->position.Value(axis).ToReal(),
+				matches = matches && restMatches(left->position.Value(axis).ToReal(),
 					right->position.Value(axis).ToReal() * (axis == candidate ? -1 : 1));
 			if (matches)
 			{
@@ -223,8 +223,8 @@ namespace CppProject
 			const obj_model_part* b = geometry.value(opposite);
 			for (IntType axis = 0; axis < 3; ++axis)
 			{
-				if (!near(a->position.Value(axis).ToReal(), b->position.Value(axis).ToReal() * (axis == lateral ? -1 : 1)) ||
-					!near(a->rotation.Value(axis).ToReal(), b->rotation.Value(axis).ToReal() * (axis == lateral ? 1 : -1)))
+				if (!restMatches(a->position.Value(axis).ToReal(), b->position.Value(axis).ToReal() * (axis == lateral ? -1 : 1)) ||
+					!restMatches(a->rotation.Value(axis).ToReal(), b->rotation.Value(axis).ToReal() * (axis == lateral ? 1 : -1)))
 					return PoseError("Model rest transform is not symmetric at part: " + name);
 			}
 			const QJsonObject item = source[opposite].toObject();

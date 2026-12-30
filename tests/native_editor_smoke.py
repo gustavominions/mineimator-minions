@@ -111,6 +111,15 @@ def main():
                 audio.check_returncode()
                 assert "native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence" in audio.stdout
                 assert "native audio clip moves preserve exact authored keys, clip timing, translated meters, one-action undo/redo and persistence" in audio.stdout
+                print("native editor check: mcp_spatial_audio.py", flush=True)
+                spatial = subprocess.run(
+                    [sys.executable, str(tests / "mcp_spatial_audio.py"), "--disposable-editor", str(port)],
+                    env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace",
+                )
+                print(spatial.stdout, flush=True)
+                spatial.check_returncode()
+                assert "native spatial audio grouped controls, exact camera attenuation and pan, unchanged source meters, history and persistence" in spatial.stdout
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

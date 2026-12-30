@@ -365,6 +365,7 @@ jobs:
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_track_meter.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_reactive.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-reactive-fixture"
@@ -387,6 +388,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port" | tee "$smoke/audio-moves.log"
             grep -F "native grouped audio clip ranges match serial native edits, exact meters, one-action history and persistence" "$smoke/audio-moves.log"
             grep -F "native audio clip moves preserve exact authored keys, clip timing, translated meters, one-action undo/redo and persistence" "$smoke/audio-moves.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port" | tee "$smoke/audio-spatial.log"
+            grep -F "native spatial audio grouped controls, exact camera attenuation and pan, unchanged source meters, history and persistence" "$smoke/audio-spatial.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
           fi

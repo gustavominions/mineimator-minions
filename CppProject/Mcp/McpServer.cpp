@@ -23,6 +23,7 @@
 #include "Render/GLWidget.hpp"
 #include "Asset/Surface.hpp"
 #include "Library/AudioTrackMeter.hpp"
+#include "Asset/Sound.hpp"
 #include <QOpenGLContext>
 
 #include <QBuffer>
@@ -1919,6 +1920,21 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Audio track save_id");
+			tools.append(MakeToolDef("get_audio_spatial", "Read native spatial audio settings and current paused camera-relative gain and pan, before clip gain. No playback or render.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["property"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"enabled", "radius", "falloff"}}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Audio track save_id")},
+					{"value", QJsonObject{{"description", "Boolean enabled or native radius/falloff number"}, {"type", QJsonArray{"boolean", "number"}}}}}},
+					{"required", QJsonArray{"save_id", "value"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("set_audio_spatial", "Set one native spatial audio property on explicit tracks in one undo action. Radius uses world units; falloff is 0.01 to 16.", p, {"property", "targets"}));
+		}
+		{
+			QJsonObject p;
 			p["action"] = MakeProp("string", "list, create, move, edit or delete");
 			p["marker_save_id"] = MakeProp("string", "Existing native marker save_id for move, edit or delete");
 			p["frame"] = MakeProp("integer", "Nonnegative cue frame for create or move");
@@ -2293,6 +2309,8 @@ namespace CppProject
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
+		if (name == "get_audio_spatial") return ToolAudioSpatial(args, false);
+		if (name == "set_audio_spatial") return ToolAudioSpatial(args, true);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "get_asset_diagnostics") return ToolGetAssetDiagnostics(args);
 		if (name == "history_action") return ToolHistoryAction(args);
@@ -8153,6 +8171,110 @@ namespace CppProject
 			{"next_offset", end < count ? QJsonValue(qint64(end)) : QJsonValue(QJsonValue::Null)},
 			{"peaks", peaks}
 		});
+	}
+
+
+	QJsonObject McpServer::ToolAudioSpatial(const QJsonObject& args, bool apply)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
+		auto describe = [](obj_timeline* track) {
+			const bool enabled = BoolType(track->audio_spatial);
+			const VecType native = enabled ? SpatialAudioGains(track) : VecType(1, 0);
+			auto* camera = ObjTypeOpt(obj_timeline, global::_app->timeline_camera);
+			QJsonObject row{{"save_id", track->save_id.ToStr().QStr()}, {"enabled", enabled},
+				{"radius", track->audio_radius.ToReal()}, {"falloff", track->audio_falloff.ToReal()},
+				{"gain", native.x}, {"pan", native.y}, {"frame", global::_app->timeline_marker.ToReal()},
+				{"camera_save_id", QJsonValue(QJsonValue::Null)}};
+			if (camera)
+			{
+				row["camera_save_id"] = camera->save_id.ToStr().QStr();
+				row["distance"] = (track->world_pos - camera->world_pos).GetLength();
+			}
+			return row;
+		};
+		if (!apply)
+		{
+			if (args.size() != 1 || !args["save_id"].isString() || args["save_id"].toString().isEmpty())
+				return MakeTextResult("Provide an audio track save_id.", true);
+			auto* track = FindTimelineByArg(args);
+			if (!track || track->type != e_tl_type_AUDIO_TRACK)
+				return MakeTextResult("Audio track not found.", true);
+			return MakeJsonResult(describe(track));
+		}
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 2 || !args["property"].isString() || !args["targets"].isArray() ||
+			inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Specify one spatial property and 1 to 256 explicit audio tracks.", true);
+		const QString property = args["property"].toString();
+		StringType field;
+		IntType script;
+		if (property == "enabled") { field = STR(3413); script = ID_action_tl_audio_spatial; }
+		else if (property == "radius") { field = STR(3414); script = ID_action_tl_audio_radius; }
+		else if (property == "falloff") { field = STR(3415); script = ID_action_tl_audio_falloff; }
+		else return MakeTextResult("Spatial property must be enabled, radius or falloff.", true);
+		struct Target
+		{
+			obj_timeline* track;
+			VarType before, after;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& input : inputs)
+		{
+			const QJsonObject item = input.toObject();
+			if (!input.isObject() || item.size() != 2 || !item["save_id"].isString() || item["save_id"].toString().isEmpty())
+				return MakeTextResult("Each target requires save_id and value.", true);
+			auto* track = FindTimelineByArg(item);
+			if (!track || track->type != e_tl_type_AUDIO_TRACK || track->lock || seen.contains(track->id))
+				return MakeTextResult("Choose distinct unlocked audio tracks.", true);
+			VarType old = tl_media_get(Scope<obj_timeline>(track->id), field);
+			VarType next;
+			if (property == "enabled")
+			{
+				if (!item["value"].isBool())
+					return MakeTextResult("Enabled must be boolean.", true);
+				next = BoolType(item["value"].toBool());
+			}
+			else
+			{
+				const double value = item["value"].toDouble(-1);
+				if (!item["value"].isDouble() || !std::isfinite(value) || value < 0.01 ||
+					(property == "falloff" && value > 16))
+					return MakeTextResult("Radius must be at least 0.01; falloff must be 0.01 to 16.", true);
+				next = RealType(value);
+			}
+			const bool differs = old != next;
+			seen.insert(track->id);
+			targets.push_back({track, old, next, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			ScopeAny app(global::_app->id);
+			QScopedValueRollback<BoolType> separate(global::history_separate, true);
+			const VarType history = history_save_var_start(app, script, false);
+			idVar(history, media_field) = field;
+			for (const Target& target : targets)
+				if (target.changed)
+					history_save_var(ScopeAny(history.ToInt()), target.track->id, target.before, target.after);
+			global::history_data = history.ToInt();
+			{
+				QScopedValueRollback<BoolType> redo(global::history_redo, true);
+				tl_media_setting(app, field, VarType(), false, script);
+			}
+			global::_app->project_changed = true;
+		}
+		QJsonArray results;
+		for (const Target& target : targets)
+		{
+			QJsonObject row = describe(target.track);
+			row["changed"] = target.changed;
+			results.append(row);
+		}
+		return MakeJsonResult(QJsonObject{{"property", property}, {"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolGetAudioTrackMeter(const QJsonObject& args)

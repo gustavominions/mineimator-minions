@@ -99,6 +99,7 @@ namespace CppProject
 		QJsonObject ToolConfigureParticles(const QJsonObject& args);
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
 		QJsonObject ToolConfigureSmokeSimulation(const QJsonObject& args);
+		QJsonObject ToolGetRenderCapabilities(const QJsonObject& args);
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolGetShaderGraph(const QJsonObject& args);
 		QJsonObject ToolSetShaderGraph(const QJsonObject& args);

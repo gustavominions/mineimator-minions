@@ -64,6 +64,9 @@ namespace CppProject
 	{
 		if (global::history_undo)
 		{
+			withOne (Object, global::history_data, self->id)
+				history_restore_tl_select_new(self);
+
 			withAll (obj_timeline, self->id)
 				if (self->selected > 0 && self->part_of == null_)
 					tl_remove_clean(ScopeAny(self));
@@ -111,6 +114,9 @@ namespace CppProject
 			}
 			else
 			{
+				withOne (Object, global::history_data, self->id)
+					history_restore_tl_select(self);
+
 				contexttl = save_id_find(idVar(global::history_data, tl_context_save_id));
 				contextselected = idVar(global::history_data, tl_context_selected);
 			}
@@ -156,6 +162,8 @@ namespace CppProject
 				
 			}
 			
+			withOne (obj_history, global::history_redo ? global::history_data.ToInt() : sArr(history).Value(IntType(0)).ToInt(), self->id)
+				history_save_tl_select_new(ScopeAny(self));
 		}
 		
 		tl_update_list(self);

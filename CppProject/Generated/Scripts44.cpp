@@ -129,7 +129,7 @@ namespace CppProject
 		}
 		if (finalizeFailed)
 			error(/*"error/export_movie"*/ STR(119));
-		if (lastExport.phase != ExportPhase::Succeeded)
+		if (lastExport.phase != ExportPhase::Succeeded || lastExport.queueStarted)
 			return;
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/export_movie"*/ STR(1846) }));
 		toast_add_action(self, /*"alert/export_movie_view"*/ STR(1847), ID_open_url, fn);
@@ -830,12 +830,10 @@ namespace CppProject
 	
 	IntType font_add_lib(StringType fn, RealType size, BoolType bold, BoolType italic, BoolType aa)
 	{
-		StringType tmpfile = file_directory_get() + /*"tmp.ttf"*/ STR(1936);
-		file_copy_lib(fn, tmpfile);
-		if (file_exists_lib(tmpfile))
+		if (file_exists_lib(fn))
 		{
 			font_add_enable_aa(aa);
-			IntType fnt = font_add(tmpfile, size, bold, italic, IntType(32), IntType(1024));
+			IntType fnt = font_add(fn, size, bold, italic, IntType(32), IntType(1024));
 			font_add_enable_aa(true);
 			if (font_exists(fnt))
 				return fnt;

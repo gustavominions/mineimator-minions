@@ -305,6 +305,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"

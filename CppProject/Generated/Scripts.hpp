@@ -1848,6 +1848,9 @@ namespace CppProject
 		e_uniform_GRADE_LIFT,
 		e_uniform_GRADE_GAMMA,
 		e_uniform_GRADE_GAIN,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
 		e_uniform_amount
 	};
 	

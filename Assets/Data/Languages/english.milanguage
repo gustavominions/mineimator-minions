@@ -1353,6 +1353,7 @@
 			"standard": "Standard mode",
 			"realistic": "Realistic mode",
 			"pass": "Render pass",
+			"scopes_snapshot": "Viewport scopes snapshot",
 			"pass/": {
 				"combined": "Combined",
 				"depth": "Depth",

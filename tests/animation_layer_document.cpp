@@ -118,4 +118,36 @@ int main()
 	assert(!DecodeProject(oldRoot, decoded));
 	assert(Encode(decoded) == repeatJson);
 
+	auto fadeTrack = *source.tracks.value("cube_a");
+	fadeTrack[0].sample.fadeIn = .25;
+	fadeTrack[0].sample.fadeOut = .25;
+	fadeTrack[0].sample.fadeCurve = Animation::TransitionCurve::EaseInOutCubic;
+	source.tracks["cube_a"] = std::make_shared<const StoredAnimationTrack>(fadeTrack);
+	const auto fadeJson = Encode(source);
+	assert(fadeJson["version"].toInt() == 3 && HasFadedLayers(source));
+	assert(Decode(fadeJson, targets, 60, decoded) && Encode(decoded) == fadeJson);
+	oldRoot["animation_layers"] = fadeJson;
+	assert(!DecodeProject(oldRoot, decoded));
+	oldRoot["format"] = AnimationLayerFadeProjectFormat;
+	assert(DecodeProject(oldRoot, decoded) && Encode(decoded) == fadeJson);
+	oldRoot["animation_layers"] = repeatJson;
+	assert(!DecodeProject(oldRoot, decoded));
+	for (const QJsonValue badFade : {QJsonValue(-.01), QJsonValue(.8), QJsonValue("0.25"), QJsonValue()})
+	{
+		QJsonObject bad = fadeJson;
+		auto tracks = bad["tracks"].toArray();
+		auto track = tracks[0].toObject();
+		auto layers = track["layers"].toArray();
+		auto layer = layers[0].toObject();
+		layer["fade_in"] = badFade;
+		layers[0] = layer;
+		track["layers"] = layers;
+		tracks[0] = track;
+		bad["tracks"] = tracks;
+		assert(!Decode(bad, targets, 60, decoded) && Encode(decoded) == fadeJson);
+	}
+	fadeTrack[0].sample.fadeIn = fadeTrack[0].sample.fadeOut = 0;
+	source.tracks["cube_a"] = std::make_shared<const StoredAnimationTrack>(fadeTrack);
+	assert(Encode(source) == repeatJson);
+
 }

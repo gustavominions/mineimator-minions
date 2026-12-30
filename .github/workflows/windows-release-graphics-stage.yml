@@ -3,11 +3,32 @@ name: windows release graphics stage
 on:
   workflow_dispatch:
   push:
-    branches: [render-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Generated/Scripts47.cpp'
-      - 'tests/mcp_json_prefix_stage.py'
+      - 'CppProject/Function/World.cpp'
+      - 'tests/world_lifecycle_fixture.py'
+      - 'CppProject/Generated/Scripts64.cpp'
+      - 'CppProject/Generated/Scripts65.cpp'
+      - 'CppProject/Generated/Scripts63.cpp'
+      - 'tests/CMakeLists.txt'
+      - 'tests/legacy_vertex_inputs.cpp'
+      - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_save_preview.py'
+      - 'CppProject/Generated/Scripts44.cpp'
+      - 'tests/mcp_scene.py'
+      - 'tests/mcp_resource_persistence.py'
+      - 'tests/mcp_world_export.py'
+      - 'tests/mcp_mode_visible.py'
+      - 'tests/mcp_light_mode_visible.py'
+      - 'CppProject/Generated/Scripts97.cpp'
+      - 'CppProject/Mcp/McpServer.cpp'
+      - 'CppProject/World/World.cpp'
+      - 'CppProject/World/World.hpp'
+      - 'tests/world_lifecycle.cpp'
+      - 'tests/mcp_transport_backpressure.py'
+      - 'CppProject/Asset/LegacyVertexInputs.hpp'
+      - 'CppProject/Asset/Shader.cpp'
+      - 'CppProject/Asset/Shaders/**'
 
 permissions:
   contents: read
@@ -93,29 +114,165 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused JSON prefix
-        timeout-minutes: 25
+      - name: verify installed editor
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
-          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y --no-progress
-            if ($LASTEXITCODE -ne 0) { throw "ffmpeg install failed" }
+          if (!(Test-Path $app)) { throw "installed editor missing" }
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $imports = dumpbin /dependents $app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $imports
+          if ($imports -match 'Qt5(Core|Gui|Widgets|Network).*\.dll') { throw "dynamic qt dependency" }
+          if ($imports -match 'd3dcompiler.*\.dll') { throw "release imports shader compiler" }
+          $process = Start-Process -FilePath $app -ArgumentList "--ignore-gamingoverlay" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          python tests/mcp_stdio.py $app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: verify embedded shader resource inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $names = @(
+            "shader_alpha_test",
+            "shader_final_depth_normal",
+            "shader_final_emission_strength_gm",
+            "shader_final_fog",
+            "shader_final_gbuffer",
+            "shader_final_gbuffer_gm",
+            "shader_final_glint",
+            "shader_final_light_point_shadowless",
+            "shader_final_light_point_torch",
+            "shader_final_light_spot_torch",
+            "shader_final_light_sun_torch",
+            "shader_final_material",
+            "shader_final_subsurface"
+          )
+          [xml]$resources = Get-Content -Raw build-editor/index.qrc
+          foreach ($name in $names) {
+            foreach ($stage in @("vsh", "fsh")) {
+              $path = "CppProject/Asset/Shaders/Compiled/$name.$stage.d3d"
+              $alias = "Shaders/Compiled/$name.$stage.d3d"
+              $entries = @($resources.SelectNodes("//file[@alias='$alias']"))
+              if ($entries.Count -ne 1) { throw "missing or duplicate resource: $alias" }
+              if ((Resolve-Path $entries[0].InnerText).Path -ne (Resolve-Path $path).Path) {
+                throw "incorrect resource path: $alias"
+              }
+              $source = @($resources.SelectNodes("//file[@alias='Shaders/$name.$stage']"))
+              if ($source.Count -ne 1) { throw "missing shader source: $name.$stage" }
+              $data = [IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+              if ($data.Length -lt 32 -or [Text.Encoding]::ASCII.GetString($data, 0, 4) -ne "DXBC") {
+                throw "invalid shader: $path"
+              }
+              if ([BitConverter]::ToUInt32($data, 24) -ne $data.Length) { throw "invalid shader size: $path" }
+              $chunks = [BitConverter]::ToUInt32($data, 28)
+              $tableEnd = 32 + 4L * $chunks
+              if ($chunks -eq 0 -or $tableEnd -gt $data.Length) { throw "invalid shader chunk table: $path" }
+              for ($i = 0; $i -lt $chunks; ++$i) {
+                $offset = [BitConverter]::ToUInt32($data, 32 + 4 * $i)
+                if ($offset -lt $tableEnd -or $offset + 8L -gt $data.Length) { throw "invalid shader chunk: $path" }
+                $size = [BitConverter]::ToUInt32($data, $offset + 4)
+                if ($offset + 8L + $size -gt $data.Length) { throw "truncated shader chunk: $path" }
+              }
+              (Get-FileHash -Algorithm SHA256 $path) | Format-Table Hash,Path -HideTableHeaders
+            }
           }
-          ffmpeg -version
+
+      - name: native release graphics checks
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --only-binary=:all: lz4==4.4.5 xxhash==3.6.0
+          if ($LASTEXITCODE -ne 0) { throw "world fixture dependencies failed" }
+          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $shaders = (Resolve-Path "CppProject/Asset/Shaders").Path
+          $hidden = Join-Path $env:RUNNER_TEMP "release-shader-sources"
+          if (Test-Path $hidden) { throw "temporary shader path already exists" }
+          Move-Item -LiteralPath $shaders -Destination $hidden
+          try {
+            $proof = Join-Path $env:RUNNER_TEMP "video-template-checks.log"
+            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
+            if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
+            $cameraOutput = Get-Content -Raw $proof
+            if ($cameraOutput -notmatch 'native font binding project released and temporary directory removed') { throw "missing disposable font cleanup evidence" }
+            if ($cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
+                $cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or
+                $cameraOutput -notmatch 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' -or
+                $cameraOutput -notmatch 'native camera local grade matches direct keys, exact isolated renders, grouped history and persistence' -or
+                $cameraOutput -notmatch 'native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence' -or
+                $cameraOutput -notmatch 'native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence' -or
+                $cameraOutput -notmatch 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' -or
+                $cameraOutput -notmatch 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' -or
+                $cameraOutput -notmatch 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' -or
+                $cameraOutput -notmatch 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' -or
+                $cameraOutput -notmatch 'native camera optical focus, direct render parity, history and persistence passed' -or
+                $cameraOutput -notmatch 'native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed' -or
+                $cameraOutput -notmatch 'native composition guide settings and unchanged camera exports passed') { throw "missing native camera template evidence" }
+            $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
+            if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') {
+              throw "missing release renderer startup evidence"
+            }
+            if ($log -match 'Debug mode enabled|No cache found for shader|Could not open shader cache|Compiling .* shader failed|Shader: .*not found|Compiling shader_') {
+              throw "release shader resource error"
+            }
+            if (Test-Path $shaders) { throw "release wrote shader source directory" }
+          }
+          finally {
+            Move-Item -LiteralPath $hidden -Destination $shaders
+          }
+          git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ffprobe -version
+
+      - name: verify native cinematic lens controls
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-camera-lens"
+          if (Test-Path -LiteralPath $root) { throw "isolated lens test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "json-prefix.log"
-          $env:PYTHONIOENCODING = "utf-8"
-          $env:PYTHONUTF8 = "1"
-          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --json-prefix | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused JSON prefix failed" }
-          $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native json prefix exact tiny and large canonical saves, 9600 keys, buffer fallback, PNG and reopen passed') { throw "missing native render-export evidence" }
-          $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
-          if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed lens editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_CAMERA_LENS_TEST = "1"
+          $stdout = Join-Path $root "lens-out.log"
+          $stderr = Join-Path $root "lens-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native camera lens timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native camera lens failed" }
+            $log = Get-Content -Raw $stderr
+            if ($log -notmatch 'native camera lens UI checks passed') { throw "missing native camera lens evidence" }
+            if ($log -notmatch 'native shared cinematic video template menu catalog and project action passed') { throw "missing native video template menu evidence" }
+            if ($log -notmatch 'native camera exposure stops panel and undo history passed') { throw "missing native exposure panel evidence" }
+            if ($log -notmatch 'native camera bokeh shape preset panel and grouped history passed') { throw "missing native bokeh panel evidence" }
+            if ($log -notmatch 'native viewport scope snapshot exact source waveform and read-only dialog passed') { throw "missing native viewport scope evidence" }
+            if ($log -notmatch 'native camera selected lens keys panel and grouped history passed') { throw "missing native grouped lens panel evidence" }
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_CAMERA_LENS_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+

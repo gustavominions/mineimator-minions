@@ -34,7 +34,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_json_prefix_stage.py'
 
 permissions:
   contents: read
@@ -49,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'render-integration' && 'render-export' || github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'render-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: full
+      QA_NATIVE_TESTS: "true"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -180,8 +179,6 @@ jobs:
             mkdir -p "$HOME/Mine-imator"
             printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
           fi
-          export MINEIMATOR_NATIVE_JSON_PREFIX_DIR="$smoke/json-prefix"
-          mkdir -p "$MINEIMATOR_NATIVE_JSON_PREFIX_DIR"
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -324,9 +321,19 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
             grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port" | tee "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' "$smoke/camera-exposure-mcp.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port" | tee "$smoke/camera-focus-mcp.log"
+            grep -F 'native camera optical focus, direct render parity, history and persistence passed' "$smoke/camera-focus-mcp.log"
+            grep -F 'native camera dof and bokeh shape match direct keys and exact renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
+            grep -F 'native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
+            grep -F 'native camera local grade matches direct keys, exact isolated renders, grouped history and persistence' "$smoke/camera-focus-mcp.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
@@ -335,7 +342,9 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/animation-layer-stack.log"
+            grep -F 'native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed' "$smoke/animation-layer-stack.log"
+            grep -F 'native animation layer order and active set exact history and render passed' "$smoke/animation-layer-stack.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
@@ -344,15 +353,24 @@ jobs:
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png" | tee "$smoke/pose-library-panel-proof.log"
+            grep -F 'native pose library panel file save/load, recipe and undo passed' "$smoke/pose-library-panel-proof.log"
+            grep -F 'native pose library panel one undo existing keys and selected target isolation passed' "$smoke/pose-library-panel-proof.log"
+            grep -F 'native pose library panel capture, clone, rename, delete, pinned target, apply and persistence passed' "$smoke/pose-library-panel-proof.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rig_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grade_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port" | tee "$smoke/color-lgg-histogram.log"
+            grep -F 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' "$smoke/color-lgg-histogram.log"
+            grep -F 'project LGG: independent swatch math, alpha, neutral and Quick parity' "$smoke/color-lgg-histogram.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_contrast.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
@@ -398,7 +416,6 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_json_prefix_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
@@ -534,6 +551,8 @@ jobs:
             grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -569,6 +588,11 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera exposure stops panel and undo history passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera selected lens keys panel and grouped history passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native shared cinematic video template menu catalog and project action passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera bokeh shape preset panel and grouped history passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

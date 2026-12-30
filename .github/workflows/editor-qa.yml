@@ -693,7 +693,8 @@ jobs:
           run_mode reuse-1 reuse 1
           run_mode reuse-2 reuse 1
           run_mode clear-2 clear 0
-          python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_compare.py" "$root/clear-1/result.json" "$root/reuse-1/result.json" "$root/reuse-2/result.json" "$root/clear-2/result.json" | tee "$root/comparison.json"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_compare.py" "$root/clear-1/result.json" "$root/reuse-1/result.json" "$root/reuse-2/result.json" "$root/clear-2/result.json" --output "$root/comparison.json"
+          cat "$root/comparison.json"
 
       - uses: actions/upload-artifact@v4
         if: always() && github.ref == 'refs/heads/atlas-optin-integration'

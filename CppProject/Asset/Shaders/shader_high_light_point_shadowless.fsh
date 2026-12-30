@@ -15,6 +15,7 @@ varying vec2 vTexCoord;
 varying vec4 vCustom;
 
 #pragma shady: inline(common_material.MATERIAL_LIB)
+#pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_util.TBN_LIB)
 #pragma shady: inline(common_material.NORMAL_MAP_LIB)
 #pragma shady: inline(common_material.FRESNEL_LIB)
@@ -23,7 +24,7 @@ varying vec4 vCustom;
 void main()
 {
 	vec2 tex = vTexCoord;
-	vec4 baseColor = vColor * texture2D(uTexture, tex); // Get base
+	vec4 baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex); // Get base
 	
 	vec3 lightResult = vec3(0.0);
 	vec3 specResult = vec3(0.0);

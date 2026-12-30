@@ -1,6 +1,5 @@
 #include "AppHandler.hpp"
 #include "Mcp/McpServer.hpp"
-#include "Mcp/McpTimingTrace.hpp"
 #include "Mcp/McpOptions.hpp"
 #include "AppWindow.hpp"
 
@@ -592,10 +591,12 @@ namespace CppProject
 		if (!qApp)
 			return 0;
 
-		if (mcpEnabled)
+		if (mcpEnabled || !headless)
 		{
 			mcpServer = new McpServer();
-			mcpServer->Start(mcpPort);
+			mcpServer->InitializeRenderQueuePersistence();
+			if (mcpEnabled)
+				mcpServer->Start(mcpPort);
 		}
 
 		int result = qApp->exec();
@@ -707,7 +708,6 @@ namespace CppProject
 
 	void AppHandler::timerEvent(QTimerEvent* event)
 	{
-		McpTiming::Scope trace(McpTiming::Timer);
 		stepTimer.stop();
 
 	#if OS_WINDOWS
@@ -797,14 +797,10 @@ namespace CppProject
 				
 				if (drawFrame)
 				{
-					{
-						McpTiming::Scope traceStep(McpTiming::Step);
-						app_event_step(global::_app->id);
-					}
-					{
-						McpTiming::Scope traceDraw(McpTiming::Draw);
-						app_event_draw(global::_app->id);
-					}
+					if (mcpServer && win == mainWindow)
+						mcpServer->PumpRenderQueue();
+					app_event_step(global::_app->id);
+					app_event_draw(global::_app->id);
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
 					if (win == mainWindow)
 						RunWorldLifecycleTest();
@@ -890,11 +886,8 @@ namespace CppProject
 				if (win->mouseUnlock)
 					win->mouseLocked = win->mouseUnlock = false;
 
-				{
-					McpTiming::Scope tracePresent(McpTiming::Present);
-					win->Present();
-					win->UpdateSize();
-				}
+				win->Present();
+				win->UpdateSize();
 			}
 		}
 

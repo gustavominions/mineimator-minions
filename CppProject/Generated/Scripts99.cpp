@@ -7,11 +7,14 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include "Render/MaterialGraphScene.hpp"
 
 namespace CppProject
 {
 	RealType tl_update_ik_calculate(ScopeAny self)
 	{
+		auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
 		if (sVar(value).Value(e_value_IK_TARGET) == null_ && !(global::debug_show_bones && sVar(selected) > 0))
 		{
 			BoolType hadtarget = sVar(ik_target_prev) != null_;
@@ -26,6 +29,7 @@ namespace CppProject
 				sVar(ik_target_pos) = ArrType::From({ IntType(0), IntType(0), IntType(0) });
 				sVar(ik_target_angle_pos) = ArrType::From({ IntType(0), IntType(0), IntType(0) });
 				sVar(ik_matrix_prev) = null_;
+				timeline->ik_solver_parent_matrix = null_;
 				sVar(ik_blend_prev) = sVar(value).Value(e_value_IK_BLEND);
 				sVar(ik_angle_offset_prev) = sVar(value).Value(e_value_IK_ANGLE_OFFSET);
 			}
@@ -61,12 +65,33 @@ namespace CppProject
 		sVar(ik_target_angle_prev) = sVar(value).Value(e_value_IK_TARGET_ANGLE);
 		if (sVar(ik_matrix_prev) != null_)
 			matupdate = (matupdate || !array_equals(VarType::CreateRef(sVar(ik_matrix_prev)), VarType::CreateRef(sVar(matrix))));
+		const VarType modelPart = sVar(model_part);
+		const IntType bendPart = idInt(modelPart, bend_part);
+		const VarType bendOffset = idVar(modelPart, bend_offset);
+		const BoolType bendInvert = idArr(modelPart, bend_invert).RealValue(X_) > 0;
+		bool sameParentMatrix = timeline->ik_solver_parent_matrix != null_;
+		if (sameParentMatrix)
+		{
+			MatrixType& previous = timeline->ik_solver_parent_matrix.Mat();
+			for (IntType i = 0; i < 16 && sameParentMatrix; ++i)
+				sameParentMatrix = previous.Real(i) == mat.Real(i);
+		}
+		matupdate = matupdate || !sameParentMatrix ||
+			timeline->ik_solver_model_part != modelPart || timeline->ik_solver_bend_part != bendPart ||
+			timeline->ik_solver_bend_offset != bendOffset || timeline->ik_solver_bend_end_offset != offset ||
+			timeline->ik_solver_bend_invert != bendInvert;
 		blendupdate = (sVar(ik_blend_prev) != sVar(value).Value(e_value_IK_BLEND));
 		sVar(ik_blend_prev) = sVar(value).Value(e_value_IK_BLEND);
 		if (!blendupdate && !targetupdate && !poleupdate && !matupdate && (sVar(value).Value(e_value_IK_ANGLE_OFFSET) == sVar(ik_angle_offset_prev)))
 			return IntType(0);
 		sVar(ik_angle_offset_prev) = sVar(value).Value(e_value_IK_ANGLE_OFFSET);
 		sVar(ik_matrix_prev) = sVar(matrix);
+		timeline->ik_solver_parent_matrix = matrix_copy(mat);
+		timeline->ik_solver_model_part = modelPart;
+		timeline->ik_solver_bend_part = bendPart;
+		timeline->ik_solver_bend_offset = bendOffset;
+		timeline->ik_solver_bend_end_offset = offset;
+		timeline->ik_solver_bend_invert = bendInvert;
 		haspole = (sVar(value).Value(e_value_IK_TARGET_ANGLE) != null_ && sVar(value).Value(e_value_IK_TARGET) != null_);
 		if (haspole)
 		{
@@ -129,9 +154,9 @@ namespace CppProject
 		if (sVar(value).Value(e_value_IK_TARGET) != null_)
 		{
 			endpos = idVar(sVar(value).Value(e_value_IK_TARGET), world_pos);
+			sVar(ik_target_pos) = point3D_copy(endpos);
 			for (IntType i = IntType(0); i <= Z_; i++)
 				endpos[i] = lerp(jointpos[IntType(2)].Value(i), endpos.Value(i), sVar(value).Value(e_value_IK_BLEND));
-			sVar(ik_target_pos) = endpos;
 			jointlength[IntType(0)] = point3D_distance(jointpos.ValueRef(IntType(0)), jointpos.ValueRef(IntType(1)));
 			jointlength[IntType(1)] = point3D_distance(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(2)));
 			jointlength[IntType(2)] = IntType(0);
@@ -249,6 +274,18 @@ namespace CppProject
 		VarType len = IntType(0);
 		withAll (obj_timeline, noone)
 		{
+			if (const auto* track = self->animation_layer_track.get(); track && track->instances)
+			{
+				for (const auto& stored : *track->instances)
+				{
+					const auto& layer = stored.sample;
+					if (!layer.enabled || !layer.clip || layer.clip->keys.empty() || !layer.mask || layer.weight == 0)
+						continue;
+					const double end = layer.start + (layer.clip->keys.back().frame * global::_app->project_tempo.ToReal() / layer.clip->tempo) / layer.speed;
+					if (std::isfinite(end))
+						len = max({ len, RealType(std::ceil(end)) });
+				}
+			}
 			if (ds_list_size(self->keyframe_list) == IntType(0))
 				continue;
 			if (self->type == e_tl_type_AUDIO_TRACK)
@@ -628,10 +665,32 @@ namespace CppProject
 		if (start == -IntType(1))
 			return IntType(0);
 		matrix_order = tl_update_matrix_order(tlamount);
+		const auto animationLayerBlocked = AnimationLayerBlockedTargets();
 		matrixorderlength = (matrix_order != null_ ? RealType(array_length(VarType::CreateRef(matrix_order))) : RealType(tlamount - start));
 		for (IntType i = IntType(0); i < matrixorderlength; i++)
 		{
 			VarType curtl = (matrix_order != null_ ? VarType(matrix_order.Value(i)) : VarType(DsList(global::_app->project_timeline_list).Value(start + i)));
+			auto* layer_tl = static_cast<obj_timeline*>(Obj(curtl));
+			if (auto* layer_track = layer_tl->animation_layer_track.get())
+			{
+				const auto& v = layer_tl->value;
+				LayerPose base{
+					v.Value(e_value_POS_X).ToReal(), v.Value(e_value_POS_Y).ToReal(), v.Value(e_value_POS_Z).ToReal(),
+					v.Value(e_value_ROT_X).ToReal(), v.Value(e_value_ROT_Y).ToReal(), v.Value(e_value_ROT_Z).ToReal(),
+					v.Value(e_value_SCA_X).ToReal(), v.Value(e_value_SCA_Y).ToReal(), v.Value(e_value_SCA_Z).ToReal()
+				};
+				LayerPose composed{};
+				const bool active = layer_track->instances && !layer_track->instances->isEmpty() &&
+					AnimationLayerTimelineSupported(layer_tl) && !animationLayerBlocked.contains(layer_tl->id) &&
+					EvaluateStoredAnimationTrack(base, *layer_track->instances,
+						global::_app->timeline_marker.ToReal(), global::_app->project_tempo.ToReal(), composed) &&
+					composed != base;
+				if (active != layer_track->active || (active && layer_track->composed != composed))
+					layer_tl->update_matrix = true;
+				layer_track->active = active;
+				if (active)
+					layer_track->composed = composed;
+			}
 			if (idVar(curtl, type) == e_tl_type_MODIFIER)
 			{
 				idBool(curtl, update_matrix) = false;
@@ -654,6 +713,11 @@ namespace CppProject
 				idBool(curtl, update_matrix) = true;
 				idBool(curtl, modifier_shake_update) = false;
 			}
+			if (idBool(curtl, modifier_values_applied) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_REACTIVE) > 0 &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_STRENGTH) != IntType(0) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_SOURCE) != null_)
+				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
 			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl)))
@@ -702,6 +766,7 @@ namespace CppProject
 				if (transformupdate)
 				{
 					posebend = tl_update_transform(self, usepaths, updatepose, hasik);
+					BoolType audioReactiveApplied = false;
 					if (sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_INTENSITY) != IntType(0))
 					{
 						RealType shaketime;
@@ -749,6 +814,7 @@ namespace CppProject
 							RealType s_boost = max({ 0.01, IntType(1) + resp * 0.5 });
 							MatrixType audiomat = matrix_create(vec3(IntType(0), IntType(0), resp * IntType(4)), vec3(IntType(0)), vec3(s_boost, s_boost, s_boost));
 							sVar(matrix) = matrix_multiply(audiomat, sVar(matrix));
+							audioReactiveApplied = true;
 						}
 					}
 					BoolType copyrotation = false;
@@ -879,7 +945,7 @@ namespace CppProject
 						sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
 						sMat(matrix_rotation) = lookrot;
 					}
-					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0)
+					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
 					{
 						sVar(world_pos) = matrix_position(sVar(matrix));
 						if (!copyrotation)
@@ -1080,6 +1146,9 @@ namespace CppProject
 				
 				if (appearanceupdate)
 				{
+					auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
+					if (timeline->materialGraph)
+						MaterialGraph::Apply(timeline);
 					if (lastalpha != sArr(value_inherit).ValueRef(e_value_ALPHA))
 						global::render_list_default_update = true;
 					sBool(colors_ext) = (sArr(value_inherit).ValueRef(e_value_ALPHA) < IntType(1) || sArr(value_inherit).ValueRef(e_value_RGB_ADD) - sArr(value_inherit).ValueRef(e_value_RGB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_ADD) - sArr(value_inherit).ValueRef(e_value_HSB_SUB) != c_black || sArr(value_inherit).ValueRef(e_value_HSB_MUL) < c_white || sArr(value_inherit).ValueRef(e_value_MIX_PERCENT) > IntType(0) || sBool(part_mixing_shapes));

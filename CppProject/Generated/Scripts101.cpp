@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -19,6 +21,8 @@ namespace CppProject
 	
 	RealType tl_update_values(ScopeAny self, BoolType temppose)
 	{
+		if (sVar(value).Value(e_value_CHANNEL_CURVES) != STR(0))
+			sVar(value)[e_value_CHANNEL_CURVES] = STR(0);
 		if (!(sVar(animated) > 0))
 		{
 			sVar(keyframe_prev) = null_;
@@ -79,33 +83,26 @@ namespace CppProject
 		sInt(keyframe_value_cache_start) = global::_app->timeline_playing_start_time;
 		if (sVar(type) == e_tl_type_MODIFIER && sVar(parent) != global::_app->id)
 			tl_modifier_apply(sVar(parent));
-		if (!temppose && sVar(type) == e_tl_type_AUDIO_TRACK && !(sVar(hide) > 0) && global::_app->timeline_marker > global::_app->timeline_marker_previous && global::_app->timeline_playing && global::_app->window_busy != /*"timeline/marker"*/ STR(1099))
+		if (!temppose && sVar(type) == e_tl_type_AUDIO_TRACK && !(sVar(hide) > 0) &&
+			global::_app->timeline_marker > global::_app->timeline_marker_previous && global::_app->timeline_playing &&
+			global::_app->window_busy != /*"timeline/marker"*/ STR(1099) && global::_app->window_state != /*"export_movie"*/ STR(101))
 		{
-			if (sVar(keyframe_current) > 0)
+			for (IntType k = 0; k < ds_list_size(sInt(keyframe_list)); ++k)
 			{
-				if (sVar(value).Value(e_value_SOUND_OBJ) > 0 && idBool(sVar(value).Value(e_value_SOUND_OBJ), ready) && sVar(keyframe_prev) != sVar(keyframe_current) && idInt(sVar(keyframe_current), sound_play_index) == null_)
+				withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 				{
-					idInt(sVar(keyframe_current), sound_play_index) = audio_play_sound(idInt(sVar(value).Value(e_value_SOUND_OBJ), sound_index), IntType(0), (sVar(value).Value(e_value_SOUND_END) > IntType(0) ? BoolType(true) : BoolType(false)));
-					audio_pause_sound(idInt(sVar(keyframe_current), sound_play_index));
-					audio_sound_pitch(idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_PITCH));
-					audio_sound_set_track_position(idInt(sVar(keyframe_current), sound_play_index), (mod(sVar(value).Value(e_value_SOUND_START), (idReal(sVar(value).Value(e_value_SOUND_OBJ), sound_samples) / sample_rate_))) * sVar(value).Value(e_value_SOUND_PITCH));
-					audio_sound_gain(idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_VOLUME), 0.0);
-					tl_audio_spatial_update(Scope<obj_timeline>(self), idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_VOLUME));
-					audio_resume_sound(idInt(sVar(keyframe_current), sound_play_index));
-				}
-				for (IntType k = IntType(0); k < ds_list_size(sInt(keyframe_list)); k++)
-				{
-					withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
+					if (self->position > global::_app->timeline_marker)
+						break;
+					if (self->sound_play_index > 0)
 					{
-						if (self->sound_play_index > 0 && global::_app->timeline_marker > self->position + tl_keyframe_length(self->id))
+						if (global::_app->timeline_marker >= self->position + tl_keyframe_length(self->id))
 						{
 							audio_stop_sound(self->sound_play_index);
 							self->sound_play_index = null_;
 						}
 					}
-					
-					if (sVar(keyframe_current) == DsList(sInt(keyframe_list)).Value(k))
-						break;
+					else if (self->position > global::_app->timeline_marker_previous)
+						self->sound_play_index = StartAudioClipPlayback(self->id, global::_app->timeline_marker.ToReal());
 				}
 			}
 		}
@@ -150,8 +147,8 @@ namespace CppProject
 		}
 		if (sVar(type) == e_tl_type_MODIFIER)
 		{
-			ArrType range = tl_modifier_value_range(sInt(modifier_type));
-			for (IntType vid = range.IntValue(IntType(0)); vid <= range.IntValue(IntType(1)); vid++)
+			const auto bounds = tl_modifier_value_bounds(sInt(modifier_type));
+			for (IntType vid = bounds.first; vid <= bounds.last; vid++)
 				tl_update_values_ease(self, vid, true);
 			return IntType(0);
 		}
@@ -249,6 +246,9 @@ namespace CppProject
 				sArr(keyframe_value_cache_channels).Append(vid);
 			if (curval == nextval)
 				val = curval;
+			else if (vid >= e_value_POS_X && vid <= e_value_SCA_Z)
+				val = tl_value_interpolate(vid, ChannelCurveProgress(idVar(sVar(keyframe_current), value).Value(e_value_CHANNEL_CURVES),
+					(IntType)vid, sReal(keyframe_progress), sVar(keyframe_progress_ease)), curval, nextval);
 			else
 				val = tl_value_interpolate(vid, sVar(keyframe_progress_ease), curval, nextval);
 			
@@ -651,6 +651,8 @@ namespace CppProject
 	
 	VarType tl_value_default(VarType valueid)
 	{
+		if (valueid == e_value_CHANNEL_CURVES)
+			return STR(0);
 		if (valueid >= e_value_ENV_GRASS_COLOR && valueid <= e_value_ENV_LEAVES_MANGROVE_COLOR)
 			return global::_app->env_color_list.Value(valueid - e_value_ENV_GRASS_COLOR);
 		switch ((IntType)(valueid))

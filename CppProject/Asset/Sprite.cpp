@@ -214,7 +214,9 @@ namespace CppProject
 				image.width() <= GFX->GetMaxSize() && image.height() <= GFX->GetMaxSize())
 				updated = texture->UpdateRegion(image, image.rect());
 			if (!updated)
+			{
 				deleteAndReset(texture);
+			}
 			else if (measureVideo)
 				++NativeVideoTextureReuses;
 		}

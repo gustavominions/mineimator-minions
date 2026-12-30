@@ -245,12 +245,13 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     if opts.legacy_fixture_directory:
         fixture = opts.legacy_fixture_directory
         fixture.mkdir(parents=True, exist_ok=False)
-        call("create_object", type="block", block_name="stone", name="legacy pack block")
+        created = call("create_object", type="block", block_name="stone", name="legacy pack block")
         saved_fixture = Path(call("project_action", action="save")["path"])
         document = json.loads(saved_fixture.read_text(encoding="utf-8"))
-        block_templates = [t for t in document["templates"] if isinstance(t.get("block"), dict)]
-        assert len(block_templates) == 1, block_templates
-        block_templates[0]["block"]["tex"] = reuse["save_id"]
+        blocks = [t for t in document["timelines"] if t["id"] == created["save_id"]]
+        assert len(blocks) == 1 and isinstance(blocks[0].get("block"), dict), (created, blocks, document["timelines"])
+        assert "tex" in blocks[0]["block"], blocks[0]
+        blocks[0]["block"]["tex"] = reuse["save_id"]
         name = "legacy-" + uuid.uuid4().hex + ".zip"
         large_name = "legacy-large-" + uuid.uuid4().hex + ".zip"
         (fixture / "names.txt").write_text(name + "\n" + large_name + "\n", encoding="utf-8")

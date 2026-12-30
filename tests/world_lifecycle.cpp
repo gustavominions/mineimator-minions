@@ -1015,10 +1015,11 @@ namespace CppProject
 				if (!resource || !resource->ready)
 					return false;
 				bool bound = false;
-				for (IntType id : Object::GetAll(ID_obj_template))
+				for (IntType id : Object::GetAll(ID_obj_timeline))
 				{
-					obj_template* model = ObjTypeOpt(obj_template, id);
-					if (model && model->type == e_temp_type_BLOCK && model->block_tex == resource->id)
+					obj_timeline* block = ObjTypeOpt(obj_timeline, id);
+					if (block && block->type == e_tl_type_BLOCK && !block->has_temp &&
+						block->part_of == null_ && block->block_tex == resource->id)
 						bound = true;
 				}
 				check(bound, "native block lost resource pack binding");

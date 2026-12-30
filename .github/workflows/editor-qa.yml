@@ -153,8 +153,6 @@ jobs:
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
-          mkdir -p "$smoke/composition-captures"
-          export MINEIMATOR_COMPOSITION_CAPTURE_DIR="$smoke/composition-captures"
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
@@ -435,6 +433,10 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            capture="$smoke/composition-ui-captures"
+            mkdir -p "$capture"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_COMPOSITION_GUIDE_TEST=1 MINEIMATOR_COMPOSITION_CAPTURE_DIR="$capture" timeout 240 xvfb-run -a -e "$smoke/composition-ui-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/composition-ui.log" 2>&1
+            python3 "$GITHUB_WORKSPACE/tests/composition_guide_pixel_oracle.py" "$capture"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -614,7 +616,9 @@ jobs:
         if: always()
         with:
           name: native-composition-captures
-          path: ${{ runner.temp }}/editor-smoke/composition-captures
+          path: |
+            ${{ runner.temp }}/editor-smoke/composition-ui-captures
+            ${{ runner.temp }}/editor-smoke/composition-ui.log
           if-no-files-found: ignore
 
       - name: report diagnostics

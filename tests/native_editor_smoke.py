@@ -115,6 +115,27 @@ def main():
                         print(result.stdout,flush=True)
                         result.check_returncode()
                         assert all(marker in result.stdout for marker in markers),filename
+                if opts.extended_correctness:
+                    for filename, markers in (
+                        ("mcp_smooth_keyframes.py", (
+                            "native smooth keyframe authored values and independent curves verified",
+                            "native smooth baseline observed",
+                            "AssertionError: native smooth invalid transition not rejected without mutation")),
+                        ("mcp_retarget_pose.py", (
+                            "native retarget source pose and locked target authored before edit verified",
+                            "native retarget baseline observed",
+                            "AssertionError: native retarget locked rig not rejected without mutation")),
+                    ):
+                        print(f"native authoring baseline check: {filename}", flush=True)
+                        result = subprocess.run(
+                            [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=300,
+                        )
+                        print(result.stdout, flush=True)
+                        assert result.returncode == 1, (filename, result.returncode)
+                        assert all(marker in result.stdout for marker in markers), filename
+                    print("native authoring baseline failures reproduced", flush=True)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:

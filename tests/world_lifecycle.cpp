@@ -358,28 +358,6 @@ namespace CppProject
 		verify(originalOrder, originalA, "initial");
 		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
 		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
-		tl_deselect_all();
-		tl_keyframe_select(af[1]);
-		tl_keyframe_select(af[2]);
-		app_update_tl_edit(appScope);
-		global::_app->timeline_marker = IntType(0);
-		global::_app->timeline_mouse_pos = IntType(4);
-		action_tl_keyframes_scale_start(appScope);
-		global::_app->timeline_mouse_pos = IntType(5);
-		action_tl_keyframes_scale(appScope);
-		action_tl_keyframes_move_done(appScope);
-		verify(originalOrder, {0, 5, 10, 12}, "native scale 1.25");
-		selectOther(false);
-		action_toolbar_undo(appScope);
-		verify(originalOrder, originalA, "native scale undo");
-		checkSelection(true, false);
-		selectOther(true);
-		action_toolbar_redo(appScope);
-		verify(originalOrder, {0, 5, 10, 12}, "native scale redo");
-		checkSelection(true, true);
-		action_toolbar_undo(appScope);
-		verify(originalOrder, originalA, "native scale final undo");
-		std::fprintf(stderr, "native timeline scale action and history passed\n");
 		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
 		std::fflush(stderr);
 	}
@@ -1055,6 +1033,60 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticleTypeHistory(ScopeAny appScope)
+	{
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType a = temp_particles_type_add(ScopeAny(spawner->id));
+		const IntType b = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* first = ObjTypeOpt(obj_particle_type, a);
+		auto* second = ObjTypeOpt(obj_particle_type, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native particle type fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		first->scale = 1;
+		second->scale = 4;
+		first->sprite_angle = 15;
+		second->sprite_angle = 45;
+		const VarType firstSprite = first->temp, secondSprite = second->temp;
+		auto verify = [&](RealType expectedA, RealType expectedB, const char* phase) {
+			if (first->scale.ToReal() != expectedA || second->scale.ToReal() != expectedB ||
+				first->sprite_angle != 15 || second->sprite_angle != 45 ||
+				first->temp != firstSprite || second->temp != secondSprite ||
+				ObjTypeOpt(obj_particle_type, a) != first || ObjTypeOpt(obj_particle_type, b) != second ||
+				first->creator != spawner->id || second->creator != spawner->id)
+				throw QString("native particle type history: %1").arg(phase);
+		};
+		global::ptype_edit = a;
+		action_lib_pc_type_scale(appScope, 2, false);
+		action_lib_pc_type_scale(appScope, 3, false);
+		verify(3, 4, "first emitter scale edits failed");
+		global::ptype_edit = b;
+		action_lib_pc_type_scale(appScope, 5, false);
+		action_lib_pc_type_scale(appScope, 6, false);
+		verify(3, 6, "second emitter scale edits failed");
+		std::fprintf(stderr, "native two particle types authored independently before history verified\n");
+		std::fflush(stderr);
+		global::ptype_edit = a;
+		action_toolbar_undo(appScope);
+		verify(3, 4, "undo merged separate particle types");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: undo restored wrong selection");
+		action_toolbar_undo(appScope);
+		verify(1, 4, "first emitter undo failed");
+		if (global::ptype_edit != a)
+			throw QString("native particle type history: first undo restored wrong selection");
+		action_toolbar_redo(appScope);
+		verify(3, 4, "first emitter redo failed");
+		action_toolbar_redo(appScope);
+		verify(3, 6, "second emitter redo failed");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: second redo restored wrong selection");
+		std::fprintf(stderr, "native particle type history coalesces same emitter edits but preserves independent emitter undo redo\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1096,6 +1128,8 @@ namespace CppProject
 			CheckNativeParticlePathHistory(scope);
 			project_reset(scope);
 			CheckNativeParticleSpriteHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleTypeHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

@@ -46,6 +46,33 @@ int main()
 				}
 			}
 		}
+	for (const auto axis : {GradientAxis::U, GradientAxis::V})
+		for (std::uint32_t cells = 1; cells <= MaxStripeCells; ++cells)
+		{
+			auto stripes = Example(cells, axis);
+			stripes.pattern = GradientPattern::Stripes;
+			const auto compiled = CompileGradient(stripes);
+			assert(compiled && compiled.spatialTint && compiled.tint[0] == low && compiled.tint[1] == high);
+			const int mode = GradientMode(axis, cells, GradientPattern::Stripes);
+			assert(-mode == 512 + int(cells) + (axis == GradientAxis::V ? 64 : 0));
+			for (std::uint32_t bin = 0; bin < cells * 2; ++bin)
+				for (const float offset : {-2.0f, 0.0f, 3.0f})
+				{
+					const float center = (float(bin) + .5f) / float(cells * 2) + offset;
+					assert(GradientSample(compiled, axis == GradientAxis::U ? center : .123f,
+						axis == GradientAxis::V ? center : .789f) == (bin & 1 ? high : low));
+				}
+			if (cells == 1)
+			{
+				const auto ramp = CompileGradient(Example(2, axis));
+				for (int i = -512; i <= 512; ++i)
+					assert(GradientSample(compiled, i / 128.f, i / 128.f) ==
+						GradientSample(ramp, i / 128.f, i / 128.f));
+			}
+		}
+	assert(GradientMode(GradientAxis::U, 0, GradientPattern::Stripes) == 0);
+	assert(GradientMode(GradientAxis::V, 65, GradientPattern::Stripes) == 0);
+	assert(GradientMode(static_cast<GradientAxis>(9), 2, GradientPattern::Stripes) == 0);
 	assert(GradientMode(GradientAxis::U, 1) == 0 && GradientMode(GradientAxis::V, 257) == 0);
 	assert(GradientMode(static_cast<GradientAxis>(9), 2) == 0);
 	assert(GradientBin(std::numeric_limits<float>::quiet_NaN(), 0, GradientAxis::U, 8) == 0);

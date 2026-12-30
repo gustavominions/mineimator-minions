@@ -1724,8 +1724,135 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeMovieHiddenAudioTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QByteArray original;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native movie hidden audio timed out");
+			if (!global::_app || load_active() || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready || lastExport.Active())
+				return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-hidden.miproject");
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				QFile file(project);
+				check(file.open(QIODevice::ReadOnly), "cannot read audio fixture");
+				original = file.readAll();
+				check(project_load(scope, StringType(project), true), "audio fixture project did not open");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			if (global::_app->window_state != "")
+				return true;
+			if (phase == 1)
+			{
+				int ready = 0;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					obj_resource* res = ObjTypeOpt(obj_resource, id);
+					if (res && res->type == e_res_type_SOUND && res->ready && res->sound_samples == 44100)
+						++ready;
+				}
+				if (ready != 1)
+					return true;
+				int visible = 0, hidden = 0;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* track = ObjTypeOpt(obj_timeline, id);
+					if (track && track->type == e_tl_type_AUDIO_TRACK)
+						track->hide ? ++hidden : ++visible;
+				}
+				check(visible == 1 && hidden == 1, "expected visible and hidden audio tracks");
+				global::_app->project_video_width = IntType(64);
+				global::_app->project_video_height = IntType(64);
+				global::_app->timeline_region_start = IntType(0);
+				global::_app->timeline_region_end = IntType(20);
+				global::_app->timeline_marker = IntType(7);
+				action_toolbar_export_movie(scope);
+				phase = 2;
+				return true;
+			}
+			if (phase == 2 || phase == 4)
+			{
+				obj_popup* popup = ObjTypeOpt(obj_popup, global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current != popup->id)
+					return true;
+				const bool include = phase == 4;
+				action_toolbar_exportmovie_format(scope, StringType("mp4"));
+				action_toolbar_exportmovie_frame_rate(scope, IntType(20));
+				action_toolbar_export_renderer(scope, e_renderer_STANDARD);
+				if (bool(popup->include_audio) != true)
+					action_toolbar_exportmovie_include_audio(scope);
+				if (bool(popup->include_hidden) != include)
+					action_toolbar_export_include_hidden(scope);
+				check(bool(popup->include_hidden) == include && bool(popup->include_audio), "native movie popup toggles failed");
+				global::render_hidden = !include;
+				const QString path = QDir(root).filePath(include ? "included.mp4" : "excluded.mp4");
+				check(!QFileInfo::exists(path), "native output already exists");
+				StartNativeMovieExport(scope, StringType(path));
+				check(lastExport.Active() && lastExport.total == 20 && bool(global::render_hidden) == include,
+					"native movie export did not start with chosen visibility and interval");
+				phase++;
+				return true;
+			}
+			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == 20 &&
+				global::_app->timeline_marker == IntType(7), "native movie failed or marker changed");
+			if (phase == 3)
+			{
+				action_toolbar_export_movie(scope);
+				phase = 4;
+				return true;
+			}
+			QFile file(project);
+			check(file.open(QIODevice::ReadOnly) && file.readAll() == original, "native movie changed authored project bytes");
+			check(QFileInfo(QDir(root).filePath("excluded.mp4")).size() > 0 &&
+				QFileInfo(QDir(root).filePath("included.mp4")).size() > 0, "missing native movie outputs");
+			project_reset(scope);
+			std::fprintf(stderr, "native GUI movie hidden audio toggle and authored project passed\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native GUI movie hidden audio failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeMovieHiddenAudioTest())
+			return;
 		if (RunNativeAudioPreviewPhaseTest())
 			return;
 		if (RunNativeImageSequenceUiTest())

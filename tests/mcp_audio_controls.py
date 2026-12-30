@@ -152,4 +152,42 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     audio = call("get_timeline", name="typed-audio")["save_id"]
     compare(inspect(audio), b, sb, 0.4, 1.5, 0.005, -0.02, tempo)
     waveform(b, second_samples, second["filename"])
+    work = call("create_object", type="audio_track", name="query-audio")["save_id"]
+    for frame, duration in ((10, 0.1), (11, 0.15), (20, 0.1)):
+        call("add_keyframe", save_id=work, frame=frame, values={"sound_obj": b})
+        call("configure_audio_clip", save_id=work, frame=frame, duration_seconds=duration)
+    call("set_timeline_flags", save_id=work, hide=True, lock=True)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    all_rows = call("list_audio_clips", save_id=work)["clips"]
+    resolved = [r for r in all_rows if r["timing_resolved"]]
+    assert [r["frame"] for r in resolved] == [10, 11, 20], all_rows
+    for row in resolved:
+        assert row["save_id"] == work and row["source_ready"] and row["resource_save_id"] == b, row
+        assert row["hidden"] and row["locked"], row
+        native = call("configure_audio_clip", save_id=work, frame=row["frame"])
+        for field in ("duration_frames", "duration_seconds", "end_frame", "pitch", "volume",
+                      "source_duration_seconds", "trim_start_seconds", "tail_adjustment_seconds", "loop"):
+            assert row[field] == native[field], (row, native, field)
+    first = resolved[0]
+    query = dict(save_id=work, start_frame=10, end_frame=first["end_frame"])
+    intersection = call("list_audio_clips", **query)["clips"]
+    expected = [r for r in resolved if r["frame"] < first["end_frame"] and r["end_frame"] > 10]
+    assert intersection == expected, intersection
+    page1 = call("list_audio_clips", **query, limit=1)
+    assert page1["clips"] == expected[:1], page1
+    if len(expected) > 1:
+        assert page1["page"]["next_offset"] == 1, page1
+        page2 = call("list_audio_clips", **query, limit=1, offset=1)
+        assert page2["clips"] == expected[1:2], page2
+    boundary = call("list_audio_clips", save_id=work, start_frame=first["end_frame"], end_frame=20)
+    assert all(r["frame"] != 10 and r["frame"] != 20 for r in boundary["clips"]), boundary
+    full = call("list_audio_clips")["clips"]
+    assert {r["save_id"] for r in full if r["timing_resolved"]} == {audio, work}, full
+    for args in ({"start_frame": 10}, {"start_frame": 10, "end_frame": 10}, {"limit": 257}, {"save_id": "minecraft"}):
+        call("list_audio_clips", error=True, **args)
+    after = call("get_app_state")
+    for field in ("project_changed", "timeline_marker", "selected_save_ids"):
+        assert after[field] == state[field], (field, state, after)
     print("native bounded waveform, one-action audio clip edit history, trims, loop and persistence verified")
+    print("native audio clip interval query, pagination, metadata and read-only scene state verified")

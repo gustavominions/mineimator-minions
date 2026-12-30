@@ -729,7 +729,7 @@ namespace CppProject
 				VarType hobj = history_save_var_start(self, ID_action_tl_lock_select, false);
 				withAll (obj_timeline, self->id)
 				{
-					if (!(self->selected > 0))
+					if (!(self->selected > 0) || self->parent_is_selected)
 						continue;
 					action_tl_lock_tree(self->id, lock, hobj);
 				}

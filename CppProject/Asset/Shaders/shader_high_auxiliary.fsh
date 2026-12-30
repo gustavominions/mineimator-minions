@@ -15,6 +15,7 @@ varying vec2 vTexCoord;
 varying vec4 vCustom;
 
 #pragma shady: inline(common_material.MATERIAL_LIB)
+#pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_material.ALPHA_DISCARD_LIB)
 #pragma shady: inline(common_color.COLOR_ADJUST_LIB)
 #pragma shady: inline(common_effect.EFFECT_FOG_LIB)
@@ -22,7 +23,7 @@ varying vec4 vCustom;
 void main()
 {
 	vec2 tex = vTexCoord;
-	vec4 baseColor = vColor * texture2D(uTexture, tex);
+	vec4 baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex);
 	
 	handleAlphaDiscard(vPosition, baseColor);
 	

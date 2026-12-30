@@ -152,10 +152,10 @@ namespace CppProject
 		return true;
 	}
 
-	inline QSet<IntType> AnimationLayerBlockedTargets()
+	inline QSet<IntType> AnimationLayerBlockedTargets(IntType candidate = null_)
 	{
 		QSet<IntType> blocked;
-		if (!global::_app->animation_clip_catalog)
+		if (!global::_app->animation_clip_catalog && candidate == null_)
 			return blocked;
 		withAll (obj_timeline, noone)
 		{
@@ -164,7 +164,7 @@ namespace CppProject
 			{
 				const VarType target = self->value.Value(channel);
 				if (instance_exists(target) && Obj(target)->subAssetId == ID_obj_timeline &&
-					static_cast<obj_timeline*>(Obj(target))->animation_layer_track)
+					(static_cast<obj_timeline*>(Obj(target))->animation_layer_track || target.ToInt() == candidate))
 					blocked.insert(target.ToInt());
 			}
 		}

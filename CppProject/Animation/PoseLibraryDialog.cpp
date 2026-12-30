@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QDir>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -203,6 +204,14 @@ namespace CppProject
 					picker->selectFile("pose.mipose");
 				const QPointer<QFileDialog> active(picker);
 				connect(picker, &QFileDialog::accepted, this, [this, active, snapshot, id, overrideName, save] {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (active && qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA"))
+					{
+						std::fprintf(stderr, "POSE_LIBRARY_FILE_ACCEPTED wid=%llu save=%d\n",
+							static_cast<unsigned long long>(active->winId()), save ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
 					if (!isVisible() || !active || active.data() != fileDialog.data() || !PoseLibraryEditorIdle() ||
 						global::_app->pose_library != snapshot)
 					{
@@ -279,6 +288,15 @@ namespace CppProject
 					auto* box = fileDialog->findChild<QDialogButtonBox*>("buttonBox");
 					auto* accept = box ? box->button(fileDialog->acceptMode() == QFileDialog::AcceptSave ?
 						QDialogButtonBox::Save : QDialogButtonBox::Open) : nullptr;
+					const auto selected = fileDialog->selectedFiles();
+					if (selected.size() == 1 && accept)
+					{
+						const QFileInfo info(selected.front());
+						std::fprintf(stderr, "POSE_LIBRARY_FILE_SELECTION wid=%llu path=%s enabled=%d exists=%d\n",
+							static_cast<unsigned long long>(fileDialog->winId()),
+							info.absoluteFilePath().toUtf8().toHex().constData(),
+							accept->isEnabled() ? 1 : 0, info.isFile() ? 1 : 0);
+					}
 					for (QWidget* control : std::array<QWidget*,2>{edit, accept})
 						if (control && control->isVisible())
 						{

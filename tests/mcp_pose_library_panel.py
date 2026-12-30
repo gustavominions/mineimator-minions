@@ -278,6 +278,32 @@ else:
     parser.error("native pose library fixture requires Windows or Linux X11")
 
 
+def accept_pose_file(window, path, save):
+    path=path.resolve()
+    set_text(window,"fileName",str(path) if sys.platform=="linux" else path.name)
+    trace(r"POSE_LIBRARY_FILE_SELECTION wid=(\d+) path=([0-9a-f]+) enabled=(\d+) exists=(\d+)",
+          accept=lambda row: int(row[0])==int(window) and row[2]=="1" and row[3]==("0" if save else "1")
+          and Path(bytes.fromhex(row[1]).decode("utf-8")).resolve()==path)
+    offset=opts.trace.stat().st_size
+    if sys.platform=="linux":
+        command("windowraise",owned(window))
+        focus(window)
+        command("key","--clearmodifiers","Return")
+    else:
+        click_control(window,"fileAccept")
+    try:
+        trace(r"POSE_LIBRARY_FILE_ACCEPTED wid=(\d+) save=(\d+)",offset,
+              accept=lambda row: int(row[0])==int(window) and row[1]==("1" if save else "0"))
+        wait_for(lambda: not visible(window),"native pose file chooser closed")
+    except AssertionError:
+        if visible(window):
+            try:
+                capture(window,opts.screenshot.with_name("pose-file-chooser-failure.png"))
+            except Exception:
+                pass
+        raise
+
+
 def wait_editor_idle():
     offset = opts.trace.stat().st_size
     trace(r"(POSE_LIBRARY_ACTION_READY idle=1)", offset)
@@ -350,10 +376,9 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     click_control(dialog,"exportFile")
     file_dialog,_,_,_=trace(r"POSE_LIBRARY_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
     assert file_dialog!=dialog
-    set_text(file_dialog,"fileName","poseasset.mipose")
-    click_control(file_dialog,"fileAccept")
-    pose_file=wait_for(lambda: next(iter(Path(tmp).rglob("poseasset.mipose")),None),"native saved pose file")
-    wait_for(lambda: not visible(file_dialog),"native save chooser closed")
+    pose_file=Path(call("get_app_state")["project_folder"])/"poseasset.mipose"
+    accept_pose_file(file_dialog,pose_file,True)
+    wait_for(pose_file.is_file,"native saved pose file")
     file_bytes=pose_file.read_bytes()
     assert json.loads(file_bytes)=={"format":"mineimator-pose","version":1,"name":"pose1","pose":recipe}
     assert len(library())==1
@@ -361,10 +386,8 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     offset=opts.trace.stat().st_size
     click_control(dialog,"importFile")
     file_dialog,_,_,_=trace(r"POSE_LIBRARY_UI fileName wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
-    set_text(file_dialog,"fileName","poseasset.mipose")
-    click_control(file_dialog,"fileAccept")
+    accept_pose_file(file_dialog,pose_file,False)
     imported=wait_for(lambda: has_name("importedpose"),"native imported pose")
-    wait_for(lambda: not visible(file_dialog),"native import chooser closed")
     assert imported["id"]!=first["id"] and entry(imported["id"])["pose"]==recipe
     assert call("capture_pose",save_id=target)["pose"]==original and pose_file.read_bytes()==file_bytes
     call("history_action",action="undo")

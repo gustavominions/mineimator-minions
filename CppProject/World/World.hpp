@@ -179,7 +179,7 @@ namespace CppProject
 		IntType version, dataVersion = 0;
 		BoolType hasPlayer = false;
 		VecType spawnPos, playerPos, playerRot;
-		QString playerDim;
+		QString playerDim, spawnDim = "overworld";
 		QHash<QString, QDir> dimDir;
 	};
 

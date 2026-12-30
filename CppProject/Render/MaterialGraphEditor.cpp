@@ -343,7 +343,7 @@ namespace CppProject::MaterialGraph
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
 					return Type::Scalar;
-				if (node->op == Op::Clamp01)
+				if (Arity(node->op) == 1)
 					return {};
 				return OutputType(node->inputs[index == 0 ? 1 : 0]);
 			}
@@ -465,7 +465,7 @@ namespace CppProject::MaterialGraph
 					{
 						const QString inputName = node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
-							node.op == Op::Clamp01 ? "value" : k == 0 ? "a" : "b";
+							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
 						Label(card, inputName, 13, 37 + k * 24);
 						auto* pin = new Pin(card, node.id, k, false, QPointF(0, 45 + k * 24), PinColor(Expected(node.id, k)));
 						pin->clicked = [this, id = node.id, k](Qt::MouseButton button) { ConnectInput(id, k, button); };

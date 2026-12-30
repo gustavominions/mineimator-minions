@@ -278,7 +278,7 @@ namespace CppProject
 					auto* edit = fileDialog->findChild<QLineEdit*>("fileNameEdit");
 					auto* box = fileDialog->findChild<QDialogButtonBox*>("buttonBox");
 					auto* accept = box ? box->button(fileDialog->acceptMode() == QFileDialog::AcceptSave ?
-						QDialogButtonBox::Save : QFileDialog::Open) : nullptr;
+						QDialogButtonBox::Save : QDialogButtonBox::Open) : nullptr;
 					for (QWidget* control : std::array<QWidget*,2>{edit, accept})
 						if (control && control->isVisible())
 						{

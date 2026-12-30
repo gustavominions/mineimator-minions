@@ -8,6 +8,9 @@
 
 #include "Scripts.hpp"
 #include <cmath>
+#include <QClipboard>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 namespace CppProject
 {
@@ -888,6 +891,173 @@ namespace CppProject
 		project_grade_set(self, sReal(project_grade_gain), ID_action_project_grade_gain, value, add, 0.0, 4.0);
 	}
 	
+	static void project_grade_color_set(ScopeAny self, IntType& control, IntType action, VarType color)
+	{
+		const IntType next = color.ToInt();
+		if (next < 0 || next > 0xffffff || next == control)
+			return;
+		if (!global::history_undo && !global::history_redo)
+			history_set_var(self, action, control, next, true);
+		control = next;
+		sInt(project_changed) = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+	}
+	
+	void action_project_grade_lift_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_lift_color), ID_action_project_grade_lift_color, color);
+	}
+	
+	void action_project_grade_gamma_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gamma_color), ID_action_project_grade_gamma_color, color);
+	}
+	
+	void action_project_grade_gain_color(ScopeAny self, VarType color)
+	{
+		project_grade_color_set(self, sInt(project_grade_gain_color), ID_action_project_grade_gain_color, color);
+	}
+	
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_contrast), ID_action_project_grade_contrast, value, add, 0.0, 4.0);
+	}
+	
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add)
+	{
+		project_grade_set(self, sReal(project_grade_pivot), ID_action_project_grade_pivot, value, add, 0.0, 1.0);
+	}
+	
+	static ArrType project_grade_values()
+	{
+		const auto* app = global::_app;
+		return ArrType::From({ app->project_grade_warmth, app->project_grade_lift, app->project_grade_gamma,
+			app->project_grade_gain, app->project_grade_contrast, app->project_grade_pivot,
+			app->project_grade_lift_color, app->project_grade_gamma_color, app->project_grade_gain_color });
+	}
+
+	ArrType project_grade_default()
+	{
+		return ArrType::From({ 0.0, 0.0, 1.0, 1.0, 1.0, 0.5, IntType(c_white), IntType(c_white), IntType(c_white) });
+	}
+
+	static const char* const grade_scalar_names[] = { "warmth", "lift", "grade_gamma", "gain", "contrast", "contrast_pivot" };
+	static const RealType grade_scalar_min[] = { -1.0, -1.0, 0.1, 0.0, 0.0, 0.0 };
+	static const RealType grade_scalar_max[] = { 1.0, 1.0, 4.0, 4.0, 4.0, 1.0 };
+	static const char* const grade_color_names[] = { "lift_color", "grade_gamma_color", "gain_color" };
+
+	QJsonObject project_grade_preset()
+	{
+		const ArrType values = project_grade_values();
+		QJsonObject preset{{"format", "mineimator-grade"}, {"version", 1}};
+		for (IntType i = 0; i < 6; ++i)
+			preset[QString::fromLatin1(grade_scalar_names[i])] = values.RealValue(i);
+		for (IntType i = 0; i < 3; ++i)
+			preset[QString::fromLatin1(grade_color_names[i])] = QStringLiteral("#") + color_to_hex(values.Value(i + 6)).QStr();
+		return preset;
+	}
+
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values)
+	{
+		if (preset.size() != 11 || preset.value("format").toString() != "mineimator-grade" ||
+			!preset.value("version").isDouble() || preset.value("version").toDouble() != 1.0)
+			return false;
+		ArrType next = project_grade_default();
+		for (IntType i = 0; i < 6; ++i)
+		{
+			const QJsonValue value = preset.value(QString::fromLatin1(grade_scalar_names[i]));
+			const RealType scalar = value.toDouble();
+			if (!value.isDouble() || !std::isfinite(scalar) || scalar < grade_scalar_min[i] || scalar > grade_scalar_max[i])
+				return false;
+			next[i] = scalar;
+		}
+		for (IntType i = 0; i < 3; ++i)
+		{
+			const QJsonValue value = preset.value(QString::fromLatin1(grade_color_names[i]));
+			IntType color = c_white;
+			if (!value.isString() || !project_grade_parse_color(StringType(value.toString()), color))
+				return false;
+			next[i + 6] = color;
+		}
+		values = next;
+		return true;
+	}
+
+	BoolType action_project_grade_apply(ScopeAny self, VarType values)
+	{
+		if (!is_array(values))
+			return false;
+		const ArrType next = values.ToArr();
+		if (next.Size() != 9)
+			return false;
+		for (IntType i = 0; i < 6; ++i)
+		{
+			const VarType& value = next.ValueRef(i);
+			if (!value.IsReal() && !value.IsInt())
+				return false;
+			const RealType scalar = value.ToReal();
+			if (!std::isfinite(scalar) || scalar < grade_scalar_min[i] || scalar > grade_scalar_max[i])
+				return false;
+		}
+		for (IntType i = 6; i < 9; ++i)
+		{
+			const VarType& value = next.ValueRef(i);
+			if (!value.IsInt() || value.ToInt() < 0 || value.ToInt() > 0xffffff)
+				return false;
+		}
+		const ArrType old = project_grade_values();
+		BoolType changed = false;
+		for (IntType i = 0; i < 9; ++i)
+			changed = changed || old.RealValue(i) != next.RealValue(i);
+		if (!changed)
+			return false;
+		auto* app = global::_app;
+		if (!global::history_undo && !global::history_redo)
+		{
+			const IntType hobj = history_set(ScopeAny(app->id), ID_action_project_grade_apply);
+			idVar(hobj, old_value) = old;
+			idVar(hobj, new_value) = next;
+			idBool(hobj, save_set_var) = true;
+		}
+		app->project_grade_warmth = next.RealValue(0);
+		app->project_grade_lift = next.RealValue(1);
+		app->project_grade_gamma = next.RealValue(2);
+		app->project_grade_gain = next.RealValue(3);
+		app->project_grade_contrast = next.RealValue(4);
+		app->project_grade_pivot = next.RealValue(5);
+		app->project_grade_lift_color = next.Value(6).ToInt();
+		app->project_grade_gamma_color = next.Value(7).ToInt();
+		app->project_grade_gain_color = next.Value(8).ToInt();
+		app->project_changed = true;
+		global::render_samples = -IntType(1);
+		view_changed();
+		return true;
+	}
+
+	void action_project_grade_copy(ScopeAny self)
+	{
+		QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(project_grade_preset()).toJson(QJsonDocument::Compact)));
+		toast_new(self, e_toast_POSITIVE, text_get({ StringType("render/grade_copied") }));
+	}
+
+	void action_project_grade_paste(ScopeAny self)
+	{
+		const QString text = QApplication::clipboard()->text();
+		ArrType values;
+		if (text.size() <= 4096)
+		{
+			QJsonParseError error;
+			const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &error);
+			if (error.error == QJsonParseError::NoError && doc.isObject() && project_grade_parse_preset(doc.object(), values))
+			{
+				action_project_grade_apply(self, values);
+				return;
+			}
+		}
+		toast_new(self, e_toast_WARNING, text_get({ StringType("render/grade_invalid_clipboard") }));
+	}
+
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add)
 	{
 		if (!global::history_undo && !global::history_redo)

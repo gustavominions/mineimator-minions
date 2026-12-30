@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "Render/RenderPassProfile.hpp"
 #include <cmath>
 #include <vector>
 
@@ -54,7 +53,6 @@ namespace CppProject
 			VarType prev = sVar(render_list_camera_from);
 			if (!sBool(render_list_update) && prev != null_ && vec3_equals(prev, global::cam_from))
 				return IntType(0);
-			RenderPassProfile::DepthClock depthClock;
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_NEGATIVE));
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_POSITIVE));
 			ArrType customcount = array_create({ e_depth_list_amount, IntType(0) });
@@ -63,7 +61,7 @@ namespace CppProject
 				VarType timeline;
 				RealType distance;
 			};
-			const BoolType bulk = qEnvironmentVariableIntValue("MINEIMATOR_BULK_DEPTH_SORT") == 1 && ds_list_size(global::render_list_custom) >= 64;
+			const BoolType bulk = ds_list_size(global::render_list_custom) >= 64;
 			std::vector<DepthEntry> automatic;
 			BoolType finite = true;
 			for (IntType i = IntType(0); i < ds_list_size(global::render_list_custom); i++)
@@ -151,16 +149,6 @@ namespace CppProject
 			}
 			sVar(render_list_camera_from) = point3D_copy(global::cam_from);
 			sBool(render_list_update) = false;
-			const IntType negative = sVar(render_depth_list).Value(e_depth_list_NEGATIVE);
-			const IntType positive = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
-			if (auto* event = depthClock.Finish(ds_list_size(positive) - customcount.RealValue(e_depth_list_POSITIVE),
-				bulk && finite && !automatic.empty(), ds_list_size(negative), customcount.RealValue(e_depth_list_POSITIVE)))
-			{
-				for (IntType i = 0; i < ds_list_size(negative); ++i)
-					event->negative.push_back(idVar(DsList(negative).Value(i), name).ToStr().QStr().toUtf8().toStdString());
-				for (IntType i = 0; i < ds_list_size(positive); ++i)
-					event->positive.push_back(idVar(DsList(positive).Value(i), name).ToStr().QStr().toUtf8().toStdString());
-			}
 		}
 		
 		return 0.0;

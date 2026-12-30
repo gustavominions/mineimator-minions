@@ -196,6 +196,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          python -m pip install --only-binary=:all: lz4==4.4.5 xxhash==3.6.0
+          if ($LASTEXITCODE -ne 0) { throw "world fixture dependencies failed" }
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
           $shaders = (Resolve-Path "CppProject/Asset/Shaders").Path

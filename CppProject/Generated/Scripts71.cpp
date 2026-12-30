@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -886,9 +885,7 @@ namespace CppProject
 		BoolType isviewport;
 		RealType phase;
 		isviewport = (owner == sInt(view_main) || owner == sInt(view_second));
-		const VarType targetSamples = owner == /*"movie"*/ STR(1849) ?
-			lastExport.EffectiveSamples(sVar(project_render_samples)) : sVar(project_render_samples);
-		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / targetSamples);
+		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / sVar(project_render_samples));
 		return render_time_sample_begin(self, owner, timespan * (phase - 0.5));
 	}
 	

@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -474,9 +473,7 @@ namespace CppProject
 		if (!global::render_samples_done)
 		{
 			global::render_samples++;
-			const VarType targetSamples = global::render_active == /*"movie"*/ STR(1849) ?
-				lastExport.EffectiveSamples(global::_app->project_render_samples) : global::_app->project_render_samples;
-			if (global::render_samples > targetSamples)
+			if (global::render_samples > global::_app->project_render_samples)
 			{
 				global::render_samples_done = true;
 				global::render_samples--;

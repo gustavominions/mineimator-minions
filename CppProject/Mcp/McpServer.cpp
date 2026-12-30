@@ -15,6 +15,7 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -443,12 +444,6 @@ namespace CppProject
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
 			status["success"] = lastExport.phase == ExportPhase::Succeeded;
-			if (lastExport.sampleOverride)
-			{
-				status["samples_override"] = lastExport.sampleOverride;
-				status["last_frame_samples"] = lastExport.lastFrameSamples;
-				status["completed_samples"] = qint64(lastExport.completedSamples);
-			}
 			if (lastExport.cancelRequested)
 				status["cancel_requested"] = true;
 			if (!lastExport.cameraSaveId.empty())
@@ -1315,6 +1310,15 @@ namespace CppProject
 		tools.append(MakeToolDef("get_app_state", "Get live Mine-imator project, playback, renderer, and selection state.", QJsonObject()));
 		{
 			QJsonObject p;
+			p["camera_save_id"] = QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256},
+				{"description", "Inspect this camera instead of the current default preview camera"}};
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Planned video start; default 0"}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Exclusive planned video end; default timeline length"}};
+			p["fps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 240}, {"description", "Planned output FPS; default 30"}};
+			tools.append(MakeToolDef("get_shot_context", "Read the exact default preview camera or an explicit camera, its current local lens settings and authored keyframe span, scene camera/light counts and a non-rendering video range estimate. Readiness fields describe current editor gates, not guaranteed GPU or output-file success.", p));
+		}
+		{
+			QJsonObject p;
 			p["offset"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}, {"description", "Skip matching timelines in native list order"}};
 			p["limit"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "Return at most this many matching timelines; default 128 for queries"}};
 			p["type_ids"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 32}, {"uniqueItems", true},
@@ -1349,7 +1353,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["type"] = MakeProp("string", "Object type: character, camera, cube, sphere, cylinder, cone, surface, point_light, spot_light, text, item, block, particle_spawner, folder, audio_track, path");
+			p["type"] = MakeProp("string", "Object type: character, camera, cube, sphere, cylinder, cone, surface, point_light, spot_light, area_light, text, item, block, particle_spawner, folder, controller (null), audio_track, path");
 			p["name"] = MakeProp("string", "Optional custom display name");
 			p["parent_save_id"] = MakeProp("string", "Optional parent timeline save_id");
 			p["values"] = MakeProp("object", "Optional map of e_value names to initial values (e.g. POS_X, POS_Y, POS_Z, ROT_Z, SCA_X, LIGHT_COLOR)");
@@ -1414,6 +1418,14 @@ namespace CppProject
 			p["ease_in"] = MakeArrayProp("number", "Optional Bezier input control point [x,y]", 2);
 			p["ease_out"] = MakeArrayProp("number", "Optional Bezier output control point [x,y]", 2);
 			tools.append(MakeToolDef("set_timeline_values", "Set one or more keyframeable properties on a timeline at any frame.", p, {"values"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Point, spot or area light timeline save_id");
+			p["kelvin"] = QJsonObject{{"type", "number"}, {"minimum", 1000}, {"maximum", 20000},
+				{"description", "Approximate artistic color temperature in kelvin; 6500 sets exact white. Replaces LIGHT_COLOR, not light intensity."}};
+			p["frame"] = MakeProp("number", "Optional nonnegative integer frame; creates or edits native color keyframe");
+			tools.append(MakeToolDef("set_light_temperature", "Set the existing editable light color from an approximate Kelvin conversion.", p, {"save_id", "kelvin"}));
 		}
 		{
 			QJsonObject p;
@@ -1663,6 +1675,30 @@ namespace CppProject
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
+			tools.append(MakeToolDef("get_grade_preset", "Read a version 1 creative project grade for reuse; excludes tone mapping, technical exposure/gamma and camera effects.", QJsonObject{}));
+			QJsonObject fields;
+			fields["format"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mineimator-grade"}}};
+			fields["version"] = QJsonObject{{"type", "integer"}, {"enum", QJsonArray{1}}};
+			for (const QString& name : {QString("warmth"), QString("lift")})
+				fields[name] = QJsonObject{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
+			fields["grade_gamma"] = QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"maximum", 4}};
+			for (const QString& name : {QString("gain"), QString("contrast")})
+				fields[name] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 4}};
+			fields["contrast_pivot"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+			for (const QString& name : {QString("lift_color"), QString("grade_gamma_color"), QString("gain_color")})
+				fields[name] = QJsonObject{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}};
+			QJsonArray required;
+			for (auto it = fields.constBegin(); it != fields.constEnd(); ++it)
+				required.append(it.key());
+			QJsonObject p;
+			p["preset"] = QJsonObject{
+				{"description", "Complete version 1 grade from get_grade_preset, or null to reset the creative grade."},
+				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}, {"properties", fields},
+					{"required", required}, {"additionalProperties", false}}, QJsonObject{{"type", "null"}}}}
+			};
+			tools.append(MakeToolDef("apply_grade_preset", "Apply or reset the creative project grade as one native undo action, without changing technical or camera controls.", p, {"preset"}));
+		}
+		{
 			QJsonObject p;
 			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
@@ -1745,6 +1781,28 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
+			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
+			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing camera keyframe");
+			p["focal_length_mm"] = MakeProp("number", "Positive focal length in mm (e.g. 24, 35, 50, 85, 135)");
+			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
+			tools.append(MakeToolDef("set_camera_lens", "Convert a focal length and sensor gate to native vertical FOV at an existing camera keyframe, in one native undo action.", p, {"camera_save_id", "frame", "focal_length_mm"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["target_save_id"] = MakeProp("string", "Spatial timeline whose world pivot will be focused");
+			tools.append(MakeToolDef("get_camera_focus_target", "Preview optical-axis depth at the current paused marker, using one active camera-local DOF effect with an existing keyframe and no camera shake.", p, {"camera_save_id", "target_save_id"}));
+			tools.append(MakeToolDef("set_camera_focus_target", "Set the existing DOF depth keyframe at the current paused marker to the target pivot's native rounded optical depth; one undo action, no tracking constraint.", p, {"camera_save_id", "target_save_id"}));
+		}
+		{
+			QJsonObject p;
 			p["path"] = MakeProp("string", "Absolute file path to import (.png, .schem, .schematic, .mimodel, .ogg, .mp3, .wav, .ttf, .zip)");
 			p["type"] = MakeProp("string", "Resource type: skin, texture, schematic, model, sound, font, pack");
 			tools.append(MakeToolDef("import_asset", "Import an external asset (skin, texture, schematic, model, audio, font, resource pack) into the project.", p, {"path", "type"}));
@@ -1777,6 +1835,25 @@ namespace CppProject
 			p["slot"] = MakeProp("string", "Target slot: skin, texture, material, normal, font, or sound");
 			p["frame"] = MakeProp("number", "Optional frame (used when slot='sound' on an audio_track timeline)");
 			tools.append(MakeToolDef("bind_resource", "Bind an already-imported resource (skin, texture, material, normal, font, or sound) to an existing timeline/template.", p, {"save_id", "resource_save_id", "slot"}));
+		}
+		{
+			QJsonObject p;
+			p["resource_save_id"] = MakeProp("string", "Imported, ready sound resource save_id");
+			p["offset"] = MakeProp("integer", "First native peak bucket (default 0)");
+			p["limit"] = MakeProp("integer", "Maximum peak buckets, 1 to 1024 (default 256)");
+			tools.append(MakeToolDef("get_audio_waveform", "Inspect decoded sound duration and paginated native stereo min/max waveform buckets. Does not re-decode or edit audio.", p, {"resource_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing audio keyframe");
+			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
+			p["volume"] = MakeProp("number", "Linear gain, 0 to 1");
+			p["pitch"] = MakeProp("number", "Playback pitch, 0.5 to 2");
+			p["trim_start_seconds"] = MakeProp("number", "Nonnegative start offset in playback seconds");
+			p["tail_adjustment_seconds"] = MakeProp("number", "Signed adjustment to pitched source duration; positive repeats, negative trims");
+			p["duration_seconds"] = MakeProp("number", "Positive desired clip duration; alternative to tail_adjustment_seconds");
+			tools.append(MakeToolDef("configure_audio_clip", "Inspect or edit an existing audio keyframe, preserving native clip semantics, project persistence and one native history action. Create keyframes with add_keyframe first.", p, {"save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -1855,7 +1932,6 @@ namespace CppProject
 			p["height"] = MakeProp("integer", "Video height in pixels (default 720)");
 			p["fps"] = MakeProp("integer", "Framerate in frames per second (default 30)");
 			p["renderer"] = MakeProp("string", "Renderer mode: realistic, standard, or quick (default realistic)");
-			p["samples"] = MakeProp("integer", "Optional 1–256 samples per frame for Realistic only; does not change the project preset");
 			p["bitrate"] = MakeProp("integer", "Video bitrate in bps (default 4000000)");
 			p["start_frame"] = MakeProp("number", "Optional start frame (default 0)");
 			p["end_frame"] = MakeProp("number", "Optional end frame (default timeline_length)");
@@ -1884,7 +1960,6 @@ namespace CppProject
 			p["height"] = MakeProp("integer", "PNG height in pixels, 64 to 2160 (default project height)");
 			p["fps"] = MakeProp("integer", "Output frames per second, 1 to 240 (default 30)");
 			p["renderer"] = MakeProp("string", "quick, standard or realistic; uses project render quality");
-			p["samples"] = MakeProp("integer", "Optional 1–256 samples per frame for Realistic only; does not change the project preset");
 			p["remove_background"] = MakeProp("boolean", "Transparent background (default false)");
 			p["watermark"] = MakeProp("boolean", "Include watermark (default false)");
 			tools.append(MakeToolDef("export_image_sequence", "Render a bounded frame interval to numbered PNGs asynchronously. Poll get_export_status; cancel retains completed images. Restart in a new directory.", p,
@@ -1954,11 +2029,12 @@ namespace CppProject
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
 		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "get_shot_context") return ToolGetShotContext(args);
 		if (name == "list_enums") return ToolListEnums();
 		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
 			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
-				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
+				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" && name != "get_audio_waveform" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
 			{
@@ -1983,7 +2059,12 @@ namespace CppProject
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
+		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
+		if (name == "get_camera_lens") return ToolGetCameraLens(args);
+		if (name == "set_camera_lens") return ToolSetCameraLens(args);
+		if (name == "get_camera_focus_target") return ToolCameraFocusTarget(args, false);
+		if (name == "set_camera_focus_target") return ToolCameraFocusTarget(args, true);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "save_animation_clip") return ToolSaveAnimationClip(args);
@@ -2013,12 +2094,16 @@ namespace CppProject
 		if (name == "set_shader_graph") return ToolSetShaderGraph(args);
 		if (name == "get_color_grading") return ToolGetColorGrading();
 		if (name == "set_color_grading") return ToolSetColorGrading(args);
+		if (name == "get_grade_preset") return ToolGetGradePreset(args);
+		if (name == "apply_grade_preset") return ToolApplyGradePreset(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
 		if (name == "import_asset_to_scene") return ToolImportAssetToScene(args);
 		if (name == "export_rig") return ToolExportRig(args);
 		if (name == "bind_resource") return ToolBindResource(args);
+		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
+		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "history_action") return ToolHistoryAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
@@ -2472,17 +2557,42 @@ namespace CppProject
 				return MakeTextResult("Parent timeline not found.", true);
 		}
 
-		obj_timeline* created = nullptr;
-		if (typeStr == "folder")
+		const bool controller = typeStr == "controller" || typeStr == "null";
+		const bool folder = typeStr == "folder" || controller;
+		if (controller)
 		{
-			IntType tlId = new_tl(e_tl_type_FOLDER);
-			created = ObjTypeOpt(obj_timeline, tlId);
-			if (created)
+			if ((args.contains("name") && !args["name"].isString()) ||
+				args.contains("skin_path") || args.contains("texture_path") || args.contains("look_at") ||
+				args.contains("text") || args.contains("character_model") ||
+				(args.contains("values") && !args["values"].isObject()))
+				return MakeTextResult("Controllers accept a name, parent and local transform values only.", true);
+			if (parent != global::_app->id)
 			{
-				tl_deselect_all();
-				tl_select(ScopeAny(created->id));
-				app_update_tl_edit(ScopeAny(global::_app->id));
+				obj_timeline* owner = ObjTypeOpt(obj_timeline, parent.ToInt());
+				if (!owner || owner->type == e_tl_type_MODIFIER || !owner->value_type.IntValue(e_value_type_HIERARCHY))
+					return MakeTextResult("Controller parent must support hierarchy.", true);
 			}
+			const QJsonObject values = args["values"].toObject();
+			QSet<IntType> channels;
+			for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+			{
+				const IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				if (vid < e_value_POS_X || vid > e_value_SCA_Z || channels.contains(vid) ||
+					!it.value().isDouble() || !std::isfinite(it.value().toDouble()))
+					return MakeTextResult("Invalid controller transform: " + it.key(), true);
+				channels.insert(vid);
+			}
+		}
+
+		obj_timeline* created = nullptr;
+		if (folder)
+		{
+			const QSet<IntType> previous = TimelineIds();
+			const VarType name = args["name"].isString() ? VarType(StringType(args["name"].toString())) :
+				(controller ? VarType(StringType("Controller")) : VarType(null_));
+			action_tl_folder(ScopeAny(global::_app->id), parent, name);
+			if (global::tl_edit != null_ && !previous.contains(global::tl_edit.ToInt()))
+				created = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
 		}
 		else
 		{
@@ -2495,6 +2605,7 @@ namespace CppProject
 			else if (typeStr == "camera") { benchTab = e_bench_tab_CAMERA; }
 			else if (typeStr == "point_light" || typeStr == "pointlight") { benchTab = e_bench_tab_LIGHT_SOURCE; bench->light_type = e_tl_type_POINT_LIGHT; }
 			else if (typeStr == "spot_light" || typeStr == "spotlight") { benchTab = e_bench_tab_LIGHT_SOURCE; bench->light_type = e_tl_type_SPOT_LIGHT; }
+			else if (typeStr == "area_light" || typeStr == "arealight") { benchTab = e_bench_tab_LIGHT_SOURCE; bench->light_type = e_tl_type_AREA_LIGHT; }
 			else if (typeStr == "character" || typeStr == "char") { benchTab = e_bench_tab_CHARACTER; }
 			else if (typeStr == "equipment") { benchTab = e_bench_tab_EQUIPMENT; }
 			else if (typeStr == "item") { benchTab = e_bench_tab_ITEM; }
@@ -2544,12 +2655,12 @@ namespace CppProject
 			return MakeTextResult("Failed to create object of type: " + typeStr, true);
 
 		global::_app->project_changed = true;
-		if (args.contains("name") && args["name"].isString())
+		if (!folder && args.contains("name") && args["name"].isString())
 		{
 			created->name = StringType(args["name"].toString());
 			tl_update_display_name(ScopeAny(created->id));
 		}
-		if (args.contains("parent_save_id") && args["parent_save_id"].isString())
+		if (!folder && args.contains("parent_save_id") && args["parent_save_id"].isString())
 		{
 			tl_set_parent(ScopeAny(created->id), parent);
 		}
@@ -2938,6 +3049,110 @@ namespace CppProject
 		out["applied"] = applied;
 		if (!unknown.isEmpty())
 			out["unknown"] = unknown;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetLightTemperature(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "kelvin" && it.key() != "frame")
+				return MakeTextResult("Unknown light temperature argument: " + it.key(), true);
+		if (!args.value("save_id").isString() || args.value("save_id").toString().isEmpty())
+			return MakeTextResult("A light save_id is required.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl || !type_is_light(tl->type))
+			return MakeTextResult("Point, spot or area light timeline not found.", true);
+		const QJsonValue value = args.value("kelvin");
+		const RealType kelvin = value.toDouble();
+		IntType color;
+		if (!value.isDouble() || !light_temperature_rgb(kelvin, color))
+			return MakeTextResult("kelvin must be between 1000 and 20000.", true);
+		RealType frame;
+		if (!ReadFrame(args, frame))
+			return MakeTextResult("frame must be a nonnegative integer.", true);
+		const bool keyframe = args.contains("frame") || tl->animated;
+		const obj_keyframe* existing = keyframe ? FindKeyframe(tl, frame) : nullptr;
+		const bool unchanged = keyframe ? (existing && existing->value.Value(e_value_LIGHT_COLOR) == color) :
+			tl->value.Value(e_value_LIGHT_COLOR) == color;
+		if (!unchanged)
+		{
+			QList<QPair<IntType, VarType>> edits;
+			edits.append(qMakePair(IntType(e_value_LIGHT_COLOR), VarType(color)));
+			if (!ApplyTimelineEdits(tl, frame, keyframe, edits))
+				return MakeTextResult("Failed to edit light color.", true);
+		}
+		return MakeJsonResult(QJsonObject{{"save_id", tl->save_id.ToStr().QStr()}, {"frame", frame},
+			{"kelvin", kelvin}, {"color", ColorToHex(color)}, {"changed", !unchanged}});
+	}
+
+	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())
+			return MakeTextResult("camera_save_id is required.", true);
+		if (args.contains("sensor_height_mm") && !args["sensor_height_mm"].isDouble())
+			return MakeTextResult("sensor_height_mm must be a number.", true);
+		std::optional<double> frame;
+		if (args.contains("frame"))
+		{
+			if (!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+				return MakeTextResult("frame must be a nonnegative integer.", true);
+			frame = args["frame"].toDouble();
+		}
+		auto* camera = FindCameraByArg(args);
+		const double sensor = args["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight);
+		CameraLens::Reading reading;
+		QString error;
+		if (!CameraLens::Read(camera, sensor, frame, reading, error))
+			return MakeTextResult(error, true);
+		QJsonObject out = CameraLens::Json(reading);
+		out["camera_save_id"] = camera->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetCameraLens(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()) ||
+			!args["focal_length_mm"].isDouble() ||
+			(args.contains("sensor_height_mm") && !args["sensor_height_mm"].isDouble()))
+			return MakeTextResult("Specify camera_save_id, an existing integer keyframe, and numeric focal length.", true);
+		auto* camera = FindCameraByArg(args);
+		const double frame = args["frame"].toDouble();
+		const double focal = args["focal_length_mm"].toDouble();
+		const double sensor = args["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight);
+		CameraLens::Reading reading;
+		QString error;
+		bool changed = false;
+		if (!CameraLens::Apply(camera, frame, focal, sensor, reading, changed, error))
+			return MakeTextResult(error, true);
+		QJsonObject out = CameraLens::Json(reading);
+		out["camera_save_id"] = camera->save_id.ToStr().QStr();
+		out["requested_focal_length_mm"] = focal;
+		out["changed"] = changed;
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolCameraFocusTarget(const QJsonObject& args, bool apply)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["target_save_id"].isString() || args["target_save_id"].toString().isEmpty())
+			return MakeTextResult("Specify camera_save_id and target_save_id.", true);
+		auto* camera = FindCameraByArg(args);
+		const VarType found = save_id_find(StringType(args["target_save_id"].toString()));
+		auto* target = found != null_ ? ObjTypeOpt(obj_timeline, found.ToInt()) : nullptr;
+		CameraLens::FocusReading reading;
+		QString error;
+		bool changed = false;
+		const bool ok = apply ? CameraLens::ApplyFocus(camera, target, reading, changed, error) :
+			CameraLens::ReadFocus(camera, target, reading, error);
+		if (!ok)
+			return MakeTextResult(error, true);
+		QJsonObject out = CameraLens::Json(reading);
+		out["camera_save_id"] = camera->save_id.ToStr().QStr();
+		out["target_save_id"] = target->save_id.ToStr().QStr();
+		out["changed"] = changed;
 		return MakeJsonResult(out);
 	}
 
@@ -3893,6 +4108,27 @@ namespace CppProject
 		IntType modType = FindListIndexCI(global::modifier_name_list, modName);
 		if (modType < 0)
 			return MakeTextResult("Unknown modifier: " + modName, true);
+		if (tl->type == e_tl_type_FOLDER)
+		{
+			if (!tl_modifier_supported(tl->id, modType))
+				return MakeTextResult("Modifier is not supported by a transform controller.", true);
+			if (args.contains("values") && !args["values"].isObject())
+				return MakeTextResult("values must be an object.", true);
+			const QJsonObject values = args["values"].toObject();
+			QSet<IntType> seen;
+			for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+			{
+				const IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				VarType value;
+				if (vid < 0 || seen.contains(vid) || !tl_modifier_value_supported(modType, vid) ||
+					!JsonToGmlVar(vid, it.value(), value))
+					return MakeTextResult("Invalid controller modifier value: " + it.key(), true);
+				if (tl_value_is_obj(vid) && value != null_ &&
+					(value == tl->id || tl_has_child(ScopeAny(tl->id), value)))
+					return MakeTextResult("Controller constraint cannot target itself or its descendants.", true);
+				seen.insert(vid);
+			}
+		}
 
 		QSet<IntType> previous = TimelineIds();
 
@@ -4634,6 +4870,29 @@ namespace CppProject
 		return ToolGetColorGrading();
 	}
 
+	QJsonObject McpServer::ToolGetGradePreset(const QJsonObject& args)
+	{
+		if (!args.isEmpty())
+			return MakeTextResult("get_grade_preset takes no arguments.", true);
+		return MakeJsonResult(project_grade_preset());
+	}
+
+	QJsonObject McpServer::ToolApplyGradePreset(const QJsonObject& args)
+	{
+		if (global::frame_inline_target != null_)
+			return MakeTextResult("Finish the active inline edit first.", true);
+		if (args.size() != 1 || !args.contains("preset"))
+			return MakeTextResult("Expected one preset object or null to reset.", true);
+		const QJsonValue preset = args.value("preset");
+		ArrType values;
+		if (preset.isNull())
+			values = project_grade_default();
+		else if (!preset.isObject() || !project_grade_parse_preset(preset.toObject(), values))
+			return MakeTextResult("Invalid version 1 creative grade preset.", true);
+		const BoolType changed = action_project_grade_apply(ScopeAny(global::_app->id), values);
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"preset", project_grade_preset()}});
+	}
+
 	QJsonObject McpServer::ToolSetRenderSettings(const QJsonObject& args)
 	{
 		QString presetName;
@@ -5100,32 +5359,15 @@ namespace CppProject
 			return true;
 		}
 
-		bool ParseExportSamples(const QJsonObject& options, const QString& renderer, int& samples)
-		{
-			samples = 0;
-			if (!options.contains("samples"))
-				return true;
-			const QJsonValue raw = options["samples"];
-			const double count = raw.toDouble();
-			if (renderer != "realistic" || !raw.isDouble() || !std::isfinite(count) ||
-				count != std::floor(count) || count < 1 || count > 256)
-				return false;
-			samples = int(count);
-			return true;
-		}
-
 		bool QueueManifestOptions(const QJsonObject& options, const QString& output)
 		{
-			if (options.size() != (options.contains("samples") ? 12 : 11) || !options["output_path"].isString() || options["output_path"].toString() != output ||
+			if (options.size() != 11 || !options["output_path"].isString() || options["output_path"].toString() != output ||
 				!options["camera_save_id"].isString() || options["camera_save_id"].toString().isEmpty() ||
 				options["camera_save_id"].toString().size() > 256 || !options["renderer"].isString() ||
 				!options["include_audio"].isBool() || !options["watermark"].isBool())
 				return false;
 			const QString renderer = options["renderer"].toString();
 			if (renderer != "quick" && renderer != "standard" && renderer != "realistic")
-				return false;
-			int samples;
-			if (!ParseExportSamples(options, renderer, samples))
 				return false;
 			auto integer = [&](const char* name, double low, double high)
 			{
@@ -5409,7 +5651,7 @@ namespace CppProject
 			outputs.insert(RenderQueuePathKey(entry.outputPath));
 		QVector<RenderQueueEntry> accepted;
 		const QSet<QString> allowed{"output_path", "camera_save_id", "width", "height", "fps", "bitrate",
-			"renderer", "start_frame", "end_frame", "include_audio", "watermark", "project_path", "samples"};
+			"renderer", "start_frame", "end_frame", "include_audio", "watermark", "project_path"};
 		for (const QJsonValue& value : entries)
 		{
 			if (!value.isObject())
@@ -5465,15 +5707,10 @@ namespace CppProject
 			QString renderer = input["renderer"].toString("realistic").toLower();
 			if (renderer != "quick" && renderer != "standard" && renderer != "realistic")
 				return MakeTextResult("Queued renderer must be quick, standard or realistic.", true);
-			int samples;
-			if (!ParseExportSamples(input, renderer, samples))
-				return MakeTextResult("samples must be an integer from 1 to 256 for Realistic rendering only.", true);
 			entry.options = QJsonObject{{"output_path", entry.outputPath}, {"camera_save_id", input["camera_save_id"]},
 				{"width", width}, {"height", height}, {"fps", fps}, {"bitrate", bitrate}, {"renderer", renderer},
 				{"start_frame", start}, {"end_frame", end}, {"include_audio", input["include_audio"].toBool()},
 				{"watermark", input["watermark"].toBool()}};
-			if (samples)
-				entry.options["samples"] = samples;
 			accepted.append(entry);
 		}
 		const auto previousSize = renderQueue.size();
@@ -5886,21 +6123,10 @@ namespace CppProject
 		renderer->addItem("Realistic", "realistic");
 		renderer->addItem("Standard", "standard");
 		renderer->addItem("Quick", "quick");
-		auto* samples = new QSpinBox(dialog);
-		samples->setObjectName("queueSamples");
-		samples->setRange(0, 256);
-		samples->setSpecialValueText("Project");
-		samples->setValue(0);
-		QObject::connect(renderer, QOverload<int>::of(&QComboBox::currentIndexChanged), dialog, [renderer, samples](int)
-		{
-			samples->setEnabled(renderer->currentData().toString() == "realistic");
-		});
 		auto* audio = new QCheckBox("Include audio", dialog);
 		auto* watermark = new QCheckBox("Watermark", dialog);
 		auto* settingRow = new QHBoxLayout;
 		settingRow->addWidget(renderer);
-		settingRow->addWidget(new QLabel("Samples", dialog));
-		settingRow->addWidget(samples);
 		settingRow->addWidget(audio);
 		settingRow->addWidget(watermark);
 		settingRow->addStretch();
@@ -6052,12 +6278,10 @@ namespace CppProject
 		});
 		QObject::connect(add, &QPushButton::clicked, dialog, [=]()
 		{
-			QJsonObject job{{"output_path", output->text()}, {"camera_save_id", cameras->currentData().toString()},
+			const QJsonObject job{{"output_path", output->text()}, {"camera_save_id", cameras->currentData().toString()},
 				{"width", width->value()}, {"height", height->value()}, {"fps", fps->value()}, {"bitrate", bitrate->value()},
 				{"start_frame", start->value()}, {"end_frame", end->value()}, {"renderer", renderer->currentData().toString()},
 				{"include_audio", audio->isChecked()}, {"watermark", watermark->isChecked()}};
-			if (renderer->currentData().toString() == "realistic" && samples->value())
-				job["samples"] = samples->value();
 			const QJsonObject result = ToolRenderQueueAdd(QJsonObject{{"jobs", QJsonArray{job}}});
 			showResult(result);
 			if (!result["isError"].toBool())
@@ -6066,12 +6290,10 @@ namespace CppProject
 		});
 		QObject::connect(sequenceExport, &QPushButton::clicked, dialog, [=]()
 		{
-			QJsonObject options{{"output_directory", sequenceFolder->text()}, {"camera_save_id", cameras->currentData().toString()},
+			const QJsonObject options{{"output_directory", sequenceFolder->text()}, {"camera_save_id", cameras->currentData().toString()},
 				{"width", width->value()}, {"height", height->value()}, {"fps", fps->value()},
 				{"start_frame", start->value()}, {"end_frame", end->value()}, {"renderer", renderer->currentData().toString()},
 				{"remove_background", sequenceAlpha->isChecked()}, {"watermark", watermark->isChecked()}};
-			if (renderer->currentData().toString() == "realistic" && samples->value())
-				options["samples"] = samples->value();
 			const QJsonObject result = ToolExportImageSequence(options);
 			showResult(result);
 			if (!result["isError"].toBool())
@@ -6107,7 +6329,7 @@ namespace CppProject
 		if (renderQueueRunning || renderQueueActive >= 0 || lastExport.Active() || !RenderQueueEditorIdle())
 			return MakeTextResult("Wait for the editor to become idle before exporting a PNG sequence.", true);
 		const QSet<QString> allowed{"output_directory", "camera_save_id", "start_frame", "end_frame",
-			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples"};
+			"width", "height", "fps", "renderer", "remove_background", "watermark"};
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 			if (!allowed.contains(it.key()))
 				return MakeTextResult("Unknown PNG sequence option: " + it.key(), true);
@@ -6147,9 +6369,6 @@ namespace CppProject
 		else if (rendererName == "standard") renderer = e_renderer_STANDARD;
 		else if (rendererName == "realistic") renderer = e_renderer_REALISTIC;
 		else return MakeTextResult("Unknown renderer: " + rendererName, true);
-		int samples;
-		if (!ParseExportSamples(args, rendererName, samples))
-			return MakeTextResult("samples must be an integer from 1 to 256 for Realistic rendering only.", true);
 		if (!args["output_directory"].isString() || args["output_directory"].toString().trimmed().isEmpty())
 			return MakeTextResult("output_directory is required.", true);
 		QFileInfo requested(QDir::cleanPath(args["output_directory"].toString().trimmed()));
@@ -6175,7 +6394,6 @@ namespace CppProject
 		app->exportmovie_width = RealType(width);
 		app->exportmovie_height = RealType(height);
 		lastExport.Begin("image_sequence", directory.toStdString(), total, true);
-		lastExport.SetSampleOverride(samples);
 		global::render_background = !args["remove_background"].toBool();
 		global::render_hidden = false;
 		global::render_watermark = args["watermark"].toBool();
@@ -6207,10 +6425,6 @@ namespace CppProject
 			return MakeTextResult("output_path is required.", true);
 		if (QFileInfo(outPath).suffix().compare("png", Qt::CaseInsensitive) == 0)
 			return MakeTextResult("Use export_image_sequence for PNG frames.", true);
-		int samples;
-		const QString requestedRenderer = args.contains("renderer") ? args["renderer"].toString().toLower() : QString("realistic");
-		if (!ParseExportSamples(args, requestedRenderer, samples))
-			return MakeTextResult("samples must be an integer from 1 to 256 for Realistic rendering only.", true);
 
 		QDir().mkpath(QFileInfo(outPath).absolutePath());
 		QString ext = QFileInfo(outPath).suffix().toLower();
@@ -6270,7 +6484,6 @@ namespace CppProject
 		global::_app->exportmovie_height = RealType(height);
 
 		lastExport.Begin("video", outPath.toStdString(), totalFrames, true);
-		lastExport.SetSampleOverride(samples);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);
 		VarType err = movie_start(StringType(outPath), StringType(fmt));
@@ -6779,6 +6992,161 @@ namespace CppProject
 		return MakeJsonResult(out, !ok);
 	}
 
+	QJsonObject McpServer::ToolGetAudioWaveform(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "resource_save_id" && it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown audio waveform argument.", true);
+		if (!args["resource_save_id"].isString() || args["resource_save_id"].toString().isEmpty())
+			return MakeTextResult("Provide an imported sound resource save_id.", true);
+		const VarType found = save_id_find(StringType(args["resource_save_id"].toString()));
+		obj_resource* resource = found == null_ ? nullptr : ObjTypeOpt(obj_resource, found.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || resource->sound_samples <= 0)
+			return MakeTextResult("A ready sound resource is required.", true);
+
+		const IntType bucketSamples = sample_rate_ / sample_avg_per_sec;
+		const IntType samples = IntType(resource->sound_samples);
+		const IntType count = samples / bucketSamples + (samples % bucketSamples != 0);
+		if (resource->sound_min_sample.Size() < count || resource->sound_max_sample.Size() < count)
+			return MakeTextResult("Sound waveform is not available.", true);
+
+		auto integer = [&](const QString& name, IntType fallback, IntType minimum, IntType maximum, IntType& out) {
+			if (!args.contains(name))
+			{
+				out = fallback;
+				return true;
+			}
+			const QJsonValue v = args[name];
+			const double n = v.toDouble();
+			if (!v.isDouble() || !std::isfinite(n) || n != std::floor(n) || n < double(minimum) || n > double(maximum))
+				return false;
+			out = IntType(n);
+			return true;
+		};
+		IntType offset, limit;
+		if (!integer("offset", 0, 0, count, offset) || !integer("limit", 256, 1, 1024, limit))
+			return MakeTextResult("Invalid waveform offset or limit (1 to 1024).", true);
+
+		const IntType end = offset + std::min(limit, count - offset);
+		QJsonArray peaks;
+		for (IntType i = offset; i < end; ++i)
+			peaks.append(QJsonArray{resource->sound_min_sample.Value(i).ToReal(), resource->sound_max_sample.Value(i).ToReal()});
+		return MakeJsonResult(QJsonObject{
+			{"resource_save_id", resource->save_id.ToStr().QStr()},
+			{"filename", resource->filename.ToStr().QStr()},
+			{"sample_rate", qint64(sample_rate_)},
+			{"samples", qint64(samples)},
+			{"duration_seconds", double(samples) / sample_rate_},
+			{"bucket_samples", qint64(bucketSamples)},
+			{"bucket_count", qint64(count)},
+			{"offset", qint64(offset)},
+			{"next_offset", end < count ? QJsonValue(qint64(end)) : QJsonValue(QJsonValue::Null)},
+			{"peaks", peaks}
+		});
+	}
+
+	QJsonObject McpServer::ToolConfigureAudioClip(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "resource_save_id" &&
+				it.key() != "volume" && it.key() != "pitch" && it.key() != "trim_start_seconds" &&
+				it.key() != "tail_adjustment_seconds" && it.key() != "duration_seconds")
+				return MakeTextResult("Unknown audio clip argument.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Provide an audio track save_id.", true);
+		RealType frame;
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl || tl->type != e_tl_type_AUDIO_TRACK || !tl->animated || !ReadFrame(args, frame, true))
+			return MakeTextResult("An existing animated audio track keyframe is required.", true);
+		obj_keyframe* kf = FindKeyframe(tl, frame);
+		if (!kf)
+			return MakeTextResult("Audio keyframe not found.", true);
+
+		const bool edit = args.size() > 2;
+		if (edit && (tl->lock || global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::_app->window_state != "" || load_active()))
+			return MakeTextResult("Pause playback and finish the current editor operation before editing audio.", true);
+		if (args.contains("duration_seconds") && args.contains("tail_adjustment_seconds"))
+			return MakeTextResult("Provide duration_seconds or tail_adjustment_seconds, not both.", true);
+
+		VarType resourceId = kf->value.Value(e_value_SOUND_OBJ);
+		if (args.contains("resource_save_id"))
+		{
+			if (!args["resource_save_id"].isString() || args["resource_save_id"].toString().isEmpty())
+				return MakeTextResult("resource_save_id must identify a ready sound.", true);
+			resourceId = save_id_find(StringType(args["resource_save_id"].toString()));
+		}
+		obj_resource* resource = resourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, resourceId.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || !(resource->sound_samples > 0))
+			return MakeTextResult("An imported, ready sound resource is required.", true);
+
+		const double sourceSeconds = resource->sound_samples / sample_rate_;
+		double volume = kf->value.Value(e_value_SOUND_VOLUME).ToReal();
+		double pitch = kf->value.Value(e_value_SOUND_PITCH).ToReal();
+		double trim = kf->value.Value(e_value_SOUND_START).ToReal();
+		double tail = kf->value.Value(e_value_SOUND_END).ToReal();
+		auto number = [&](const QString& key, double& out) {
+			if (!args.contains(key))
+				return true;
+			if (!args[key].isDouble() || !std::isfinite(args[key].toDouble()))
+				return false;
+			out = args[key].toDouble();
+			return true;
+		};
+		if (!number("volume", volume) || !number("pitch", pitch) || !number("trim_start_seconds", trim) ||
+			!number("tail_adjustment_seconds", tail) || !std::isfinite(volume) || !std::isfinite(pitch) ||
+			!std::isfinite(trim) || !std::isfinite(tail) || volume < 0 || volume > 1 ||
+			pitch < 0.5 || pitch > 2 || trim < 0)
+			return MakeTextResult("Require finite volume 0..1, pitch 0.5..2 and nonnegative trim.", true);
+		if (args.contains("duration_seconds"))
+		{
+			double duration = 0;
+			if (!number("duration_seconds", duration) || !(duration > 0))
+				return MakeTextResult("duration_seconds must be positive.", true);
+			tail = duration - sourceSeconds / pitch + trim;
+		}
+		const double duration = sourceSeconds / pitch + tail - trim;
+		const double tempo = global::_app->project_tempo.ToReal();
+		if (!std::isfinite(tail) || !std::isfinite(duration) || !(duration > 0) ||
+			!(tempo > 0) || !std::isfinite(frame + duration * tempo))
+			return MakeTextResult("Audio settings must leave a positive finite clip duration.", true);
+
+		QList<QPair<IntType, VarType>> edits;
+		auto append = [&](IntType id, const VarType& value) {
+			if (kf->value.Value(id) != value)
+				edits.append(qMakePair(id, value));
+		};
+		if (edit)
+		{
+			append(e_value_SOUND_OBJ, resourceId);
+			append(e_value_SOUND_VOLUME, RealType(volume));
+			append(e_value_SOUND_PITCH, RealType(pitch));
+			append(e_value_SOUND_START, RealType(trim));
+			append(e_value_SOUND_END, RealType(tail));
+		}
+		const bool changed = !edits.isEmpty();
+		if (changed)
+		{
+			if (!ApplyTimelineEdits(tl, frame, true, edits))
+				return MakeTextResult("Could not edit audio keyframe.", true);
+			kf = FindKeyframe(tl, frame);
+			if (!kf)
+				return MakeTextResult("Could not resolve audio keyframe.", true);
+		}
+		const double length = tl_keyframe_length(kf->id);
+		return MakeJsonResult(QJsonObject{
+			{"save_id", tl->save_id.ToStr().QStr()}, {"frame", frame}, {"changed", changed},
+			{"resource_save_id", resource->save_id.ToStr().QStr()},
+			{"source_duration_seconds", sourceSeconds},
+			{"volume", kf->value.Value(e_value_SOUND_VOLUME).ToReal()},
+			{"pitch", kf->value.Value(e_value_SOUND_PITCH).ToReal()},
+			{"trim_start_seconds", kf->value.Value(e_value_SOUND_START).ToReal()},
+			{"tail_adjustment_seconds", kf->value.Value(e_value_SOUND_END).ToReal()},
+			{"loop", kf->value.Value(e_value_SOUND_END) > IntType(0)},
+			{"duration_seconds", length / tempo}, {"duration_frames", length}, {"end_frame", frame + length}
+		});
+	}
+
 	QJsonObject McpServer::ToolBindResource(const QJsonObject& args)
 	{
 		obj_timeline* tl = FindTimelineByArg(args);
@@ -6903,6 +7271,93 @@ namespace CppProject
 			return MakeJsonResult(out);
 		}
 		return MakeTextResult("Unknown history action (use undo or redo): " + act, true);
+	}
+
+	QJsonObject McpServer::ToolGetShotContext(const QJsonObject& args)
+	{
+		const bool explicitCamera = args.contains("camera_save_id");
+		if (explicitCamera && (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			args["camera_save_id"].toString().size() > 256))
+			return MakeTextResult("camera_save_id must be a nonempty string of at most 256 characters.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "camera_save_id" && it.key() != "start_frame" && it.key() != "end_frame" && it.key() != "fps")
+				return MakeTextResult("Unknown shot context property: " + it.key(), true);
+
+		auto* app = global::_app;
+		const double start = args["start_frame"].toDouble(0);
+		const double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
+		const double fps = args["fps"].toDouble(30);
+		if ((args.contains("start_frame") && (!args["start_frame"].isDouble() || !std::isfinite(start) || start < 0)) ||
+			(args.contains("end_frame") && (!args["end_frame"].isDouble() || !std::isfinite(end) || end < 0)) ||
+			(args.contains("fps") && (!args["fps"].isDouble() || !std::isfinite(fps) || fps < 1 || fps > 240 || fps != std::floor(fps))))
+			return MakeTextResult("Frame bounds must be finite nonnegative numbers and fps must be an integer from 1 to 240.", true);
+		if (end <= start && (args.contains("start_frame") || args.contains("end_frame")))
+			return MakeTextResult("end_frame must be greater than start_frame.", true);
+		const double tempo = app->project_tempo.ToReal();
+		const uint64_t frames = start >= 0 && end > start ? ExportJob::FrameCount(start, end, tempo, fps) : 0;
+
+		auto* cam = FindCameraByArg(args);
+		if (explicitCamera && !cam)
+			return MakeTextResult("Camera timeline not found.", true);
+		const char* source = !cam ? "none" : explicitCamera ? "explicit" :
+			(app->timeline_camera == cam->id ? "active" : "first_camera");
+		QJsonValue camera(QJsonValue::Null);
+		if (cam)
+		{
+			QJsonObject c = SerializeTimelineSummary(cam);
+			double first = std::numeric_limits<double>::infinity(), last = -first;
+			qint64 count = 0;
+			if (List* keys = FindList(cam->keyframe_list))
+				for (IntType i = 0; i < keys->vec.size(); ++i)
+					if (auto* key = ObjTypeOpt(obj_keyframe, keys->vec[i].value.ToInt()))
+					{
+						const double frame = key->position.ToReal();
+						if (std::isfinite(frame))
+						{
+							first = std::min(first, frame);
+							last = std::max(last, frame);
+							++count;
+						}
+					}
+			c["keyframes"] = QJsonObject{{"count", count},
+				{"first_frame", count ? QJsonValue(first) : QJsonValue(QJsonValue::Null)},
+				{"last_frame", count ? QJsonValue(last) : QJsonValue(QJsonValue::Null)}};
+			c["local_lens"] = QJsonObject{{"fov_degrees", cam->value.Value(e_value_CAM_FOV).ToReal()},
+				{"use_project_size", bool(cam->value.Value(e_value_CAM_SIZE_USE_PROJECT))},
+				{"keep_aspect_ratio", bool(cam->value.Value(e_value_CAM_SIZE_KEEP_ASPECT_RATIO))},
+				{"width", cam->value.Value(e_value_CAM_WIDTH).ToReal()}, {"height", cam->value.Value(e_value_CAM_HEIGHT).ToReal()}};
+			camera = c;
+		}
+		qint64 cameras = 0, pointLights = 0, spotLights = 0;
+		if (List* tls = FindList(app->project_timeline_list))
+			for (IntType i = 0; i < tls->vec.size(); ++i)
+				if (auto* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt()))
+				{
+					if (tl->type == e_tl_type_CAMERA) ++cameras;
+					else if (tl->type == e_tl_type_POINT_LIGHT) ++pointLights;
+					else if (tl->type == e_tl_type_SPOT_LIGHT) ++spotLights;
+				}
+		const QString state = app->window_state.QStr();
+		const bool exportBlocked = renderQueueRunning || state == "export_movie" || state == "export_image";
+		const bool idle = RenderQueueEditorIdle() && !lastExport.Active();
+		const QFileInfo project(app->project_file.ToStr().QStr());
+		const bool saved = !app->project_changed && project.isFile() &&
+			project.suffix().compare("miproject", Qt::CaseInsensitive) == 0;
+		QJsonObject out{{"camera", camera}, {"camera_source", source}, {"timeline_marker", app->timeline_marker.ToReal()},
+			{"timeline_length", app->timeline_length.ToReal()}, {"project_tempo", tempo},
+			{"timeline_playing", bool(app->timeline_playing)}, {"project_width", app->project_video_width.ToReal()},
+			{"project_height", app->project_video_height.ToReal()},
+			{"scene_counts", QJsonObject{{"cameras", cameras}, {"point_lights", pointLights}, {"spot_lights", spotLights}}},
+			{"preview", QJsonObject{{"dispatch_allowed", !exportBlocked && cam != nullptr},
+				{"renderers", QJsonArray{"realistic", "standard", "quick"}}, {"window_state", state}}},
+			{"video_range", QJsonObject{{"start_frame", start}, {"end_frame", end}, {"fps", fps},
+				{"output_frames", frames ? QJsonValue(qint64(frames)) : QJsonValue(QJsonValue::Null)},
+				{"seconds", frames ? QJsonValue((end - start) / tempo) : QJsonValue(QJsonValue::Null)},
+				{"queue_range_valid", frames > 0 && frames <= 100000}}},
+			{"queue_preconditions", QJsonObject{{"editor_idle", idle}, {"saved_project_present", saved},
+				{"paused", !renderQueueRunning && renderQueueActive < 0}, {"manifest_not_blocked", !renderQueuePersistenceBlocked},
+				{"remaining_slots", qint64(64 - renderQueue.size())}}}};
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolRenderCameraFrame(const QJsonObject& args)

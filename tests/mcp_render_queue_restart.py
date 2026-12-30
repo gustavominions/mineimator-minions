@@ -110,7 +110,7 @@ elif opts.phase == "prepare":
 
     queued = call("render_queue_add", jobs=[
         options("cancelled.mp4"), options("interrupted.mp4", end=tempo*20, fps=30),
-        dict(options("pending.mp4"), renderer="realistic", samples=2)])
+        options("pending.mp4")])
     cancelled, interrupted, pending = [entry["job_id"] for entry in queued["jobs"] if entry["job_id"] != completed]
     control("cancel", job_id=cancelled)
     call("project_action", action="new", name="restart-second", folder=str(root / "second-project"))
@@ -169,7 +169,6 @@ else:
     assert interrupted["state"] == "failed" and interrupted["attempts"] == 1, interrupted
     assert "interrupted" in interrupted["error"] and Path(interrupted["temporary_path"]).resolve() == temporary.resolve(), interrupted
     assert restored[info["pending"]]["state"] == "pending"
-    assert restored[info["pending"]]["options"]["samples"] == 2
     assert restored[info["second"]]["state"] == "pending"
     assert initial["project_switch_mode"] == "manual"
     assert Path(restored[info["second"]]["project_path"]).resolve() == second_project.resolve()
@@ -208,10 +207,6 @@ else:
     control("resume")
     wait(lambda: interrupted_path.is_file() and pending_path.is_file())
     paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
-    completed_quality = call("get_export_status")
-    assert completed_quality["state"] == "succeeded" and completed_quality["samples_override"] == 2
-    assert completed_quality["completed_samples"] == completed_quality["frames_done"] * 2
-    assert completed_quality["last_frame_samples"] == 2
     assert Path(paused["next_project_path"]).resolve() == second_project.resolve()
     assert jobs(paused)[info["second"]]["state"] == "pending" and not second_path.exists()
     assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()

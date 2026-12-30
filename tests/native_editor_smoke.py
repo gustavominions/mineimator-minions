@@ -100,12 +100,8 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                if opts.extended_correctness:
-                    for filename in ("mcp_audio_clip_export.py", "mcp_export_image_sequence.py"):
-                        print(f"native editor check: {filename}", flush=True)
-                        subprocess.run([sys.executable, str(tests / filename), "--disposable-editor", str(port)], env=env, check=True, timeout=360)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ()), ("mcp_camera_lens.py", ()), ("mcp_camera_focus.py", ()), ("mcp_shot_context.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

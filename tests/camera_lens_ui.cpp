@@ -512,6 +512,28 @@ namespace CppProject
 			shotRefresh->click();
 			checkPage(0);
 			std::fprintf(stderr,"native camera cut sheet panel paginated authored frames, missing keys and read-only state passed\n");
+			auto* go=shotDialog->findChild<QPushButton*>("cameraShotListGo");
+			auto* shotStatus=shotDialog->findChild<QLabel*>("cameraShotListStatus");
+			check(go && shotStatus && !go->isEnabled(), "Native cut sheet jump controls missing");
+			shotNext->click();
+			QJsonObject beforeJump;
+			check(CameraLens::ReadCutSheet(8,8,beforeJump,error), "Native shot jump oracle failed");
+			rows->selectRow(0);
+			const double destination=rows->item(0,0)->text().toDouble();
+			check(destination!=shotMarker && go->isEnabled(), "Native shot jump fixture has no distinct destination");
+			go->click();
+			QJsonObject afterJump;
+			check(global::_app->timeline_marker==destination && !global::_app->timeline_playing &&
+				global::_app->history_amount==shotHistory && global::_app->project_changed==shotChanged &&
+				firstCamera->selected && !lastCamera->selected && CameraLens::ReadCutSheet(8,8,afterJump,error) &&
+				beforeJump==afterJump && shotStatus->text().contains("Timeline marker at frame"), "Native shot jump changed authored state");
+			shotPrevious->click();
+			rows->selectRow(0);
+			go->click();
+			check(global::_app->timeline_marker==0 && global::_app->history_amount==shotHistory &&
+				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
+				"Native shot jump to start changed authored state");
+			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

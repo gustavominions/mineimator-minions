@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: full
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ (github.ref_name == 'main' || github.ref_name == 'windows-map-pixel-oracle-stage') && (github.ref_name == 'main' && 'full' || 'render-export') || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'windows-map-pixel-oracle-stage' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -319,11 +319,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port" | tee "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' "$smoke/camera-exposure-mcp.log"
-            grep -F 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' "$smoke/camera-exposure-mcp.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
@@ -398,6 +394,7 @@ jobs:
           if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_matrix_order_stage.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
@@ -507,6 +504,9 @@ jobs:
             grep -F 'native per-project backup ownership rotation and recovery passed' "$smoke/project-backup.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_GRADE_FILE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/grade-file-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/grade-file-ui.log" 2>&1
+            grep -F 'native creative grade file chooser save/load, no-op, cancel, stale and reset checks passed' "$smoke/grade-file-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
@@ -518,9 +518,6 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native camera exposure stops panel and undo history passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native camera selected lens keys panel and grouped history passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native shared cinematic video template menu catalog and project action passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

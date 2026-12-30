@@ -782,6 +782,7 @@ namespace CppProject
 		return true;
 	}
 
+	bool RunNativeGradeFileUiTest();
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
 
@@ -948,6 +949,23 @@ namespace CppProject
 					throw QString("native pending move up changed files or selection");
 				std::fprintf(stderr, "native pending queue controls reordered jobs and preserved selected id\n");
 				std::fflush(stderr);
+				const QString dropped = QDir(directory.path()).filePath("removed-pending.mp4");
+				output->setText(dropped);
+				add->click();
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled() || table->rowCount() != 3)
+					throw QString("native remove record control missing");
+				QFile sentinel(dropped);
+				if (!sentinel.open(QIODevice::WriteOnly) || sentinel.write("keep output") != 11)
+					throw QString("could not write unrelated queue output");
+				sentinel.close();
+				table->selectRow(2);
+				remove->click();
+				if (table->rowCount() != 2 || table->item(0, 0)->text() != firstId ||
+					table->item(1, 0)->text() != secondId || !sentinel.open(QIODevice::ReadOnly) ||
+					sentinel.readAll() != "keep output")
+					throw QString("native pending record removal changed unrelated output or jobs");
+				sentinel.close();
 				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
 				if (!openNext || !openNext->isEnabled())
 					throw QString("explicit next project control missing");
@@ -989,6 +1007,19 @@ namespace CppProject
 					return true;
 				if (!clear->isEnabled())
 					throw QString("finished queue cannot be cleared");
+				auto* remove = window->findChild<QPushButton*>("queueRemove");
+				if (!remove || !remove->isEnabled())
+					throw QString("finished queue record cannot be removed");
+				const auto firstHash = projectDigest(first);
+				const auto secondHash = projectDigest(second);
+				const QString remainingId = table->item(1, 0)->text();
+				table->selectRow(0);
+				remove->click();
+				if (table->rowCount() != 1 || table->item(0, 0)->text() != remainingId ||
+					projectDigest(first) != firstHash || projectDigest(second) != secondHash)
+					throw QString("native completed record removal changed output files or other records");
+				std::fprintf(stderr, "native remove record control retained pending and completed output files\n");
+				std::fflush(stderr);
 				clear->click();
 				if (table->rowCount() || !QFileInfo(first).isFile() || !QFileInfo(second).isFile())
 					throw QString("clearing native queue changed render files");
@@ -2013,6 +2044,8 @@ namespace CppProject
 		if (RunNativeImageSequenceUiTest())
 			return;
 		if (RunNativeLegacyPackSaveAsTest())
+			return;
+		if (RunNativeGradeFileUiTest())
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
 			return;

@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include <QElapsedTimer>
 
 namespace CppProject
 {
@@ -516,7 +517,10 @@ namespace CppProject
 		return false;
 	}
 	
-	VarType tl_update_matrix_order(IntType tlamount)
+	bool NativeMatrixLegacy = false, NativeMatrixMeasure = false;
+	qint64 NativeMatrixCalls = 0, NativeMatrixHits = 0, NativeMatrixBuilds = 0, NativeMatrixNs = 0;
+
+	static VarType NativeMatrixOrderImpl(IntType tlamount)
 	{
 		BoolType hasmatrixtarget;
 		ArrType matrix_order, matrix_ordered, matrix_dependencies, orderkey, matrixtargets;
@@ -530,6 +534,39 @@ namespace CppProject
 			}
 		if (!hasmatrixtarget)
 			return null_;
+		if (!NativeMatrixLegacy && global::_app->project_matrix_order_key.IsArray())
+		{
+			const ArrType& key = global::_app->project_matrix_order_key.Arr();
+			IntType index = 0;
+			bool matches = true;
+			auto match = [&](const VarType& value) {
+				return index < key.Size() && !(key.ValueRef(index++) != value);
+			};
+			for (IntType i = 0; i < tlamount; ++i)
+			{
+				const VarType curtl = DsList(global::_app->project_timeline_list).Value(i);
+				const ArrType targets = tl_constraint_matrix_targets(curtl);
+				if (!match(curtl) || !match(idVar(curtl, parent)) || !match(VarType(targets.Size())))
+				{
+					matches = false;
+					break;
+				}
+				for (IntType j = 0; j < targets.Size(); ++j)
+					if (!match(targets.ValueRef(j)))
+					{
+						matches = false;
+						break;
+					}
+				if (!matches)
+					break;
+			}
+			if (matches && index == key.Size())
+			{
+				if (NativeMatrixMeasure) ++NativeMatrixHits;
+				return global::_app->project_matrix_order_cache;
+			}
+		}
+		if (NativeMatrixMeasure) ++NativeMatrixBuilds;
 		orderkey = ArrType::From({});
 		matrixtargets = ArrType::From({});
 		for (IntType i = IntType(0); i < tlamount; i++)
@@ -647,6 +684,18 @@ namespace CppProject
 		return matrix_order;
 	}
 	
+	VarType tl_update_matrix_order(IntType tlamount)
+	{
+		if (!NativeMatrixMeasure)
+			return NativeMatrixOrderImpl(tlamount);
+		QElapsedTimer timer;
+		timer.start();
+		VarType result = NativeMatrixOrderImpl(tlamount);
+		NativeMatrixNs += timer.nsecsElapsed();
+		++NativeMatrixCalls;
+		return result;
+	}
+
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
 		IntType tlamount, start;

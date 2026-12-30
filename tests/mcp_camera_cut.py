@@ -137,4 +137,34 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-cut-") as tmp:
     assert active(10)==b and {m:render(None,m,10) for m in modes}==close
     for sid in (a,b):
         assert values_without_visibility(call("get_timeline",save_id=sid))==values_without_visibility(before[sid])
+    call("set_timeline_values",save_id=a,frame=20,values={"VISIBLE":True})
+    call("set_timeline_values",save_id=a,frame=30,values={"VISIBLE":False})
+    call("set_timeline_values",save_id=b,frame=30,values={"VISIBLE":False})
+    call("set_timeline_values",save_id=a,frame=40,values={"VISIBLE":True})
+    call("set_timeline_values",save_id=b,frame=40,values={"VISIBLE":True})
+    call("select_timelines",save_ids=[a])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    before={sid:call("get_timeline",save_id=sid) for sid in (a,b)}
+    p1=call("get_camera_cut_sheet",limit=2)
+    p2=call("get_camera_cut_sheet",offset=p1["next_offset"],limit=2)
+    p3=call("get_camera_cut_sheet",offset=p2["next_offset"],limit=2)
+    assert p1["camera_save_ids"]==[a,b] and p1["total"]==5 and p1["next_offset"]==2
+    assert p2["next_offset"]==4 and p3["next_offset"] is None
+    rows=p1["frames"]+p2["frames"]+p3["frames"]
+    assert [row["frame"] for row in rows]==[0,10,20,30,40] and [row["status"] for row in rows]==["exclusive","exclusive","unaligned","no_visible","multiple_visible"]
+    assert rows[2]=={"frame":20,"status":"unaligned","missing_camera_save_ids":[b]}
+    assert rows[1]["selection_override"] and rows[1]["authored_camera_save_id"]==b
+    for row in (rows[0],rows[1],rows[3],rows[4]):
+        direct=cut(row["frame"])
+        direct.pop("cameras")
+        direct.pop("changed")
+        assert {k:v for k,v in row.items() if k!="status"}==direct
+    assert call("get_camera_cut_sheet",offset=100)["frames"]==[]
+    assert call("get_camera_cut_sheet")["frames"]==rows
+    for invalid in ({"offset":-1},{"offset":0.5},{"limit":0},{"limit":33},{"limit":"2"},{"extra":True}):
+        call("get_camera_cut_sheet",error=True,**invalid)
+    assert call("get_app_state")==state
+    assert {sid:call("get_timeline",save_id=sid) for sid in (a,b)}==before
 print("native aligned camera cut, preview selection policy, one history action, exact renders and reopen passed",flush=True)
+print("native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed",flush=True)

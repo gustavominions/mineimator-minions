@@ -356,6 +356,81 @@ namespace CppProject
 				timeline->materialGraph->compiled->gradient->steps == 16 &&
 				global::_app->history_amount == gradientHistory + 2, "gradient reload/edit failed");
 
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V5 setup clear failed");
+			const RealType channelHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0.25"); setValue(1, "0.5"); setValue(2, "0.75");
+			add(MaterialGraph::Op::Scalar);
+			add(MaterialGraph::Op::Red);
+			pin(2, "output");
+			pin(3, "input");
+			check(status->text().contains("types do not match"), "scalar input accepted by red extraction");
+			pin(1, "output");
+			pin(3, "input");
+			add(MaterialGraph::Op::Green);
+			pin(1, "output");
+			pin(4, "input");
+			add(MaterialGraph::Op::Blue);
+			pin(1, "output");
+			pin(5, "input");
+			add(MaterialGraph::Op::CombineRgb);
+			pin(1, "output");
+			pin(6, "input", 0);
+			check(status->text().contains("types do not match"), "RGB input accepted by combine scalar socket");
+			pin(5, "output");
+			pin(6, "input", 0);
+			pin(3, "output");
+			pin(6, "input", 1);
+			pin(4, "output");
+			pin(6, "input", 2);
+			pin(6, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("types do not match"), "combined RGB output accepted by scalar material output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(status->text().contains("types do not match"), "extracted scalar output accepted by tint");
+			pin(0, "input", int(MaterialGraph::Socket::Metallic));
+			pin(4, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			add(MaterialGraph::Op::RgbLuma);
+			pin(1, "output");
+			pin(7, "input");
+			pin(7, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Emissive));
+			check(!timeline->materialGraph && global::_app->history_amount == channelHistory, "V5 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 5 &&
+				global::_app->history_amount == channelHistory + 1, "V5 Apply failed or wrong history count");
+			const auto channelOutputs = timeline->materialGraph->compiled->outputs;
+			for (const auto& output : channelOutputs)
+				check(bool(output), "V5 material output missing");
+			check(channelOutputs[std::size_t(MaterialGraph::Socket::Tint)]->data == std::array<double,3>{.75,.25,.5} &&
+				channelOutputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == .5 &&
+				channelOutputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == .25 &&
+				std::abs(channelOutputs[std::size_t(MaterialGraph::Socket::Emissive)]->data[0]-.4649) < 1e-12,
+				"V5 authored channel outputs differ");
+			const auto channelText = timeline->materialGraph->serialized;
+			MaterialGraph::Compiled channelParsed;
+			check(MaterialGraph::ReadGraph(QJsonDocument::fromJson(channelText.toUtf8()).object(), channelParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(channelParsed))->serialized == channelText, "V5 native canvas graph did not roundtrip");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == channelHistory + 1, "V5 no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.5");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Tint)]->data ==
+				std::array<double,3>{.75,.5,.5} &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Metallic)]->data[0] == .5 &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 5 &&
+				global::_app->history_amount == channelHistory + 2, "V5 reload/edit lost type, result or history");
+			std::fprintf(stderr, "native V5 shader channel pins and graph checks passed\n");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");

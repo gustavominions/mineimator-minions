@@ -6,6 +6,7 @@
 #include "Mcp/KeyframeBatch.hpp"
 #include <QComboBox>
 #include <QJsonArray>
+#include <QMap>
 #include <QSet>
 #include <QDialog>
 #include <QFormLayout>
@@ -636,6 +637,100 @@ namespace CppProject::CameraLens
 	{
 		return QJsonObject{{"frame", state.frame}, {"optical_depth", state.opticalDepth},
 			{"depth", state.depth}, {"previous_depth", state.previousDepth}};
+	}
+
+	bool ReadCutSheet(int offset, int limit, QJsonObject& out, QString& error)
+	{
+		if (!global::_app || offset < 0 || limit < 1 || limit > 32)
+		{
+			error = "Invalid camera cut sheet page.";
+			return false;
+		}
+		const auto* list = FindList(global::_app->project_timeline_list);
+		if (!list)
+		{
+			error = "No camera timelines.";
+			return false;
+		}
+		QVector<obj_timeline*> cameras;
+		QJsonArray cameraIds;
+		QMap<double, QVector<Selection::Target>> frames;
+		int inspected = 0;
+		for (const auto& entry : list->vec)
+		{
+			auto* camera = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+			if (!Supports(camera))
+				continue;
+			if (camera->parent != global::_app->id || camera->hide > 0 || !camera->animated ||
+				camera->lock || camera->modifier_values_applied || cameras.size() >= MaxKeyframeBatch)
+			{
+				error = "Cut sheet requires up to 256 animated, unlocked root cameras without hide flags or applied modifiers.";
+				return false;
+			}
+			cameras.push_back(camera);
+			cameraIds.append(camera->save_id.ToStr().QStr());
+			const auto* keys = FindList(camera->keyframe_list);
+			if (!keys)
+				continue;
+			for (const auto& item : keys->vec)
+			{
+				if (++inspected > 32768)
+				{
+					error = "Cut sheet exceeds 32768 authored camera keyframes.";
+					return false;
+				}
+				auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt());
+				if (!key || !ValidKeyframeFrame(key->position.ToReal()))
+				{
+					error = "Camera keyframe is not an existing integer frame.";
+					return false;
+				}
+				auto& targets = frames[key->position.ToReal()];
+				if (!targets.isEmpty() && targets.back().first == camera)
+				{
+					error = "Duplicate camera keyframe at one frame.";
+					return false;
+				}
+				targets.push_back({camera, key});
+			}
+		}
+		if (cameras.size() < 2)
+		{
+			error = "Choose at least two scene cameras.";
+			return false;
+		}
+
+		QJsonArray rows;
+		int index = 0;
+		for (auto it = frames.cbegin(); it != frames.cend() && rows.size() < limit; ++it, ++index)
+		{
+			if (index < offset)
+				continue;
+			const auto& targets = it.value();
+			if (targets.size() != cameras.size())
+			{
+				QJsonArray missing;
+				int target = 0;
+				for (auto* camera : cameras)
+					if (target < targets.size() && targets[target].first == camera)
+						++target;
+					else
+						missing.append(camera->save_id.ToStr().QStr());
+				rows.append(QJsonObject{{"frame", it.key()}, {"status", "unaligned"}, {"missing_camera_save_ids", missing}});
+				continue;
+			}
+			QJsonObject row = CutJson(targets, it.key(), 0);
+			row.remove("cameras");
+			row.remove("changed");
+			const int visible = row["visible_camera_save_ids"].toArray().size();
+			row["status"] = visible == 1 ? "exclusive" : (visible == 0 ? "no_visible" : "multiple_visible");
+			rows.append(row);
+		}
+		const int total = frames.size();
+		out = QJsonObject{{"camera_save_ids", cameraIds}, {"frames", rows}, {"total", total}, {"offset", offset},
+			{"next_offset", index < total ? QJsonValue(index) : QJsonValue(QJsonValue::Null)}};
+		error.clear();
+		return true;
 	}
 
 	bool ReadCut(double frame, QJsonObject& out, QString& error)

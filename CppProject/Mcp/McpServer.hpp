@@ -56,6 +56,7 @@ namespace CppProject
 
 		// Tool executors
 		QJsonObject ToolGetAppState();
+		QJsonObject ToolCompositionGuide(const QJsonObject& args, bool apply);
 		QJsonObject ToolGetEnvironment();
 		QJsonObject ToolSetEnvironment(const QJsonObject& args);
 		QJsonObject ToolListTimelines(const QJsonObject& args = {});
@@ -76,12 +77,14 @@ namespace CppProject
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolGetCameraLens(const QJsonObject& args);
 		QJsonObject ToolSetCameraLens(const QJsonObject& args);
+		QJsonObject ToolCameraCutSheet(const QJsonObject& args);
 		QJsonObject ToolCameraCut(const QJsonObject& args, bool apply);
 		QJsonObject ToolCameraFocusTarget(const QJsonObject& args, bool apply);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeTransforms(const QJsonObject& args);
+		QJsonObject ToolEditExistingTransformKeys(const QJsonObject& args, bool positionsOnly);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);

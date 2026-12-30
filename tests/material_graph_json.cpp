@@ -152,4 +152,41 @@ int main()
 		roundtrip, error));
 	assert(roundtrip.gradient && !roundtrip.gradient->spatial && GraphJson(roundtrip)["version"].toInt() == 4);
 	assert(OutputJson(roundtrip)["tint"].toArray() == QJsonArray({1.0, 0.0, 0.0}));
+
+	assert(ReadGraph(Parse(R"({"version":5,"nodes":[{"id":6,"op":"combine_rgb","inputs":[3,2,4]},
+		{"id":1,"op":"color","value":[0.25,0.5,0.75]},{"id":2,"op":"red","inputs":[1]},
+		{"id":3,"op":"green","inputs":[1]},{"id":4,"op":"blue","inputs":[1]},
+		{"id":5,"op":"rgb_luma","inputs":[1]}],"outputs":{"tint":6,"roughness":5}})"), compiled, error));
+	assert(GraphJson(compiled)["version"].toInt() == 5);
+	assert(OutputJson(compiled)["tint"].toArray() == QJsonArray({.5,.25,.75}));
+	assert(std::abs(OutputJson(compiled)["roughness"].toDouble() - .4649) < 1e-12);
+	const auto channelJson = Canonical(compiled);
+	assert(ReadGraph(Parse(channelJson), roundtrip, error) && Canonical(roundtrip) == channelJson);
+	auto badChannels = [&](const char* json) {
+		assert(!ReadGraph(Parse(json), roundtrip, error));
+		assert(!error.isEmpty() && Canonical(roundtrip) == channelJson);
+	};
+	badChannels(R"({"version":1,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"red","inputs":[1]}],"outputs":{"roughness":2}})");
+	badChannels(R"({"version":5,"nodes":[{"id":1,"op":"scalar","value":1}],"outputs":{}})");
+	badChannels(R"({"version":5,"nodes":[{"id":1,"op":"scalar","value":1},{"id":2,"op":"blue","inputs":[1]}],"outputs":{"roughness":2}})");
+	badChannels(R"({"version":5,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"combine_rgb","inputs":[1,1,1]}],"outputs":{"tint":2}})");
+	badChannels(R"({"version":5,"nodes":[{"id":1,"op":"uv_checker","cells":2},{"id":2,"op":"combine_rgb","inputs":[1,1,1]},
+		{"id":3,"op":"red","inputs":[2]}],"outputs":{"roughness":3}})");
+	badChannels(R"({"version":5,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"uv_gradient","axis":"u","steps":2,"inputs":[1,1]},
+		{"id":3,"op":"red","inputs":[2]}],"outputs":{"tint":2,"roughness":3}})");
+	assert(ReadGraph(Parse(R"({"version":5,"nodes":[{"id":1,"op":"uv_checker","cells":3},{"id":2,"op":"one_minus","inputs":[1]},
+		{"id":3,"op":"combine_rgb","inputs":[1,2,1]}],"outputs":{"tint":3}})"), compiled, error));
+	assert(compiled.checker && compiled.checker->spatial && GraphJson(compiled)["version"].toInt()==5);
+	assert(OutputJson(compiled)["tint"].toObject()["low"].toArray()==QJsonArray({0.0,1.0,0.0}));
+	assert(OutputJson(compiled)["tint"].toObject()["high"].toArray()==QJsonArray({1.0,0.0,1.0}));
+	const auto channelChecker=Canonical(compiled);
+	assert(ReadGraph(Parse(channelChecker),roundtrip,error) && Canonical(roundtrip)==channelChecker);
+	assert(ReadGraph(Parse(R"({"version":5,"nodes":[{"id":1,"op":"color","value":[1,0,0]},{"id":2,"op":"red","inputs":[1]},
+		{"id":3,"op":"green","inputs":[1]},{"id":4,"op":"combine_rgb","inputs":[3,3,2]},
+		{"id":5,"op":"uv_gradient","axis":"v","steps":8,"inputs":[1,4]}],"outputs":{"tint":5,"metallic":3}})"), compiled, error));
+	assert(compiled.gradient && compiled.gradient->spatial && GraphJson(compiled)["version"].toInt()==5);
+	assert(OutputJson(compiled)["tint"].toObject()["low"].toArray()==QJsonArray({1.0,0.0,0.0}));
+	assert(OutputJson(compiled)["tint"].toObject()["high"].toArray()==QJsonArray({0.0,0.0,1.0}));
+	const auto channelGradient=Canonical(compiled);
+	assert(ReadGraph(Parse(channelGradient),roundtrip,error) && Canonical(roundtrip)==channelGradient);
 }

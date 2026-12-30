@@ -364,6 +364,21 @@ jobs:
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
+      - name: verify native pose library panel
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\pose_panel_windows_stage.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pose-panel
+          path: ${{ runner.temp }}/pose-panel-editor/pose-library-panel.png
+          if-no-files-found: ignore
+
       - name: verify native project backup ownership
         timeout-minutes: 5
         shell: pwsh

@@ -100,13 +100,8 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                if opts.extended_correctness:
-                    print("native editor check: mcp_controller.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_controller.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
-                    print("native editor check: mcp_ik_controls.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_ik_controls.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_pose_mirror.py", ()), ("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

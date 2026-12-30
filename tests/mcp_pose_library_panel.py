@@ -337,6 +337,15 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     call("history_action", action="redo")
     assert len(library()) == 1
 
+    expected_mirror = call("mirror_pose", save_id=source, pose=recipe)["pose"]
+    set_text(dialog, "name", "mirror1")
+    click_control(dialog, "mirror")
+    mirrored = wait_for(lambda: has_name("mirror1"), "real Mirror clone widget")
+    assert mirrored["id"] != first["id"] and entry(mirrored["id"])["pose"] == expected_mirror
+    click_control(dialog, "delete")
+    wait_for(lambda: len(library()) == 1, "real Delete mirrored pose widget")
+    assert entry(first["id"])["pose"] == recipe
+
     call("select_timelines", save_ids=[target])
     set_text(dialog, "frame", "10")
     click_control(dialog, "apply")

@@ -42,6 +42,8 @@ namespace CppProject::CameraLens
 		double frame, stops;
 	};
 	bool ConfigureDof(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error);
+	bool ConfigureBloom(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error);
+	bool ConfigureGrade(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error);
 	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error);
 	bool ApplyExposures(const QVector<ExposureTarget>& targets, QJsonObject& out, QString& error);
 

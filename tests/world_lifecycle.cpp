@@ -732,6 +732,76 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeDistortionHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_CAMERA);
+		const IntType b = new_tl(e_tl_type_CAMERA);
+		auto* camera = ObjTypeOpt(obj_timeline, a);
+		auto* other = ObjTypeOpt(obj_timeline, b);
+		if (!camera || !other)
+			throw QString("native distortion fixture timeline creation failed");
+		camera->animated = true;
+		other->animated = true;
+		const IntType id = tl_keyframe_add(ScopeAny(a), 4);
+		const IntType otherId = tl_keyframe_add(ScopeAny(b), 4);
+		auto* key = ObjTypeOpt(obj_keyframe, id);
+		auto* otherKey = ObjTypeOpt(obj_keyframe, otherId);
+		if (!key || !otherKey)
+			throw QString("native distortion fixture key creation failed");
+		key->value[e_value_CAM_FX_DISTORT_AMOUNT] = .125;
+		key->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.0;
+		otherKey->value[e_value_CAM_FX_DISTORT_AMOUNT] = .375;
+		otherKey->value[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 2.0;
+		tl_update_list(appScope);
+		global::_app->timeline_marker = 4;
+		tl_update_values(ScopeAny(a));
+		tl_update_values(ScopeAny(b));
+		tl_update_matrix(appScope);
+		tl_deselect_all();
+		tl_keyframe_select(id);
+		app_update_tl_edit(appScope);
+		auto capture = [](obj_keyframe* k) {
+			QVector<VarType> values;
+			values.reserve(e_value_amount);
+			for (IntType v = 0; v < e_value_amount; ++v)
+				values.append(tl_value_get_save_id(v, k->value.Value(v)));
+			return values;
+		};
+		const auto initial = capture(key);
+		const auto unrelated = capture(otherKey);
+		auto amount = initial;
+		amount[e_value_CAM_FX_DISTORT_AMOUNT] = .5;
+		auto final = amount;
+		final[e_value_CAM_FX_DISTORT_ZOOM_AMOUNT] = 1.5;
+		auto verify = [&](const QVector<VarType>& expected, const char* phase) {
+			if (ObjTypeOpt(obj_keyframe, id) != key || ObjTypeOpt(obj_keyframe, otherId) != otherKey ||
+				key->position.ToReal() != 4 || otherKey->position.ToReal() != 4 ||
+				capture(key) != expected || capture(otherKey) != unrelated)
+				throw QString("native distortion history: %1").arg(phase);
+		};
+		action_tl_frame_cam_fx_distort_amount(appScope, 25, false);
+		action_tl_frame_cam_fx_distort_amount(appScope, 50, false);
+		verify(amount, "distortion amount edit mismatch");
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 125, false);
+		action_tl_frame_cam_fx_distort_zoom_amount(appScope, 150, false);
+		verify(final, "distortion zoom edit mismatch");
+		std::fprintf(stderr, "native distortion amount and zoom authored before history verified\n");
+		std::fflush(stderr);
+		tl_deselect_all();
+		tl_keyframe_select(otherId);
+		app_update_tl_edit(appScope);
+		action_toolbar_undo(appScope);
+		verify(amount, "zoom undo changed the wrong history value");
+		action_toolbar_undo(appScope);
+		verify(initial, "amount undo failed");
+		action_toolbar_redo(appScope);
+		verify(amount, "amount redo failed");
+		action_toolbar_redo(appScope);
+		verify(final, "zoom redo failed");
+		std::fprintf(stderr, "native distortion amount and zoom undo redo preserve independent channels and unrelated camera\n");
+		std::fflush(stderr);
+	}
+
 	static void CheckNativeTimelineRemoveHistory(ScopeAny appScope)
 	{
 		const IntType a = new_tl(e_tl_type_FOLDER);
@@ -837,6 +907,68 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticlePathHistory(ScopeAny appScope)
+	{
+		const IntType a = new_tl(e_tl_type_PATH);
+		const IntType b = new_tl(e_tl_type_PATH);
+		auto* first = ObjTypeOpt(obj_timeline, a);
+		auto* second = ObjTypeOpt(obj_timeline, b);
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType ptype = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* particle = ObjTypeOpt(obj_particle_type, ptype);
+		if (!first || !second || !particle || first->type != e_tl_type_PATH || second->type != e_tl_type_PATH ||
+			save_id_find(first->save_id) != a || save_id_find(second->save_id) != b ||
+			save_id_find(spawner->save_id) != spawner->id || save_id_find(particle->save_id) != ptype)
+			throw QString("native particle path fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		global::ptype_edit = ptype;
+		spawner->pc_spawn_region_path = null_;
+		const VarType particleTemplate = particle->temp;
+		if (particleTemplate == null_)
+			throw QString("native particle path fixture missing particle template");
+		const VarType spriteTex = particle->sprite_tex;
+		const VarType firstSave = first->save_id, secondSave = second->save_id;
+		auto verify = [&](IntType expected, const char* phase) {
+			if (spawner->pc_spawn_region_path != expected || particle->temp != particleTemplate ||
+				particle->sprite_tex != spriteTex || global::ptype_edit != ptype ||
+				ObjTypeOpt(obj_particle_type, ptype) != particle || particle->creator != spawner->id ||
+				save_id_find(firstSave) != a || save_id_find(secondSave) != b)
+				throw QString("native particle path history: %1").arg(phase);
+		};
+		action_lib_pc_spawn_region_path(appScope, a);
+		verify(a, "initial path selection failed");
+		action_lib_pc_spawn_region_path(appScope, b);
+		verify(b, "second path selection failed");
+		std::fprintf(stderr, "native particle spawn paths A and B authored before history verified\n");
+		std::fflush(stderr);
+		action_toolbar_undo(appScope);
+		verify(a, "undo did not restore path without changing particle template");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo first path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_lib_pc_spawn_region_path(appScope, null_);
+		verify(null_, "clear path failed");
+		action_toolbar_undo(appScope);
+		verify(b, "undo clear path failed");
+		action_toolbar_undo(appScope);
+		verify(a, "undo second path failed");
+		action_toolbar_undo(appScope);
+		verify(null_, "undo first path failed");
+		action_toolbar_redo(appScope);
+		verify(a, "redo initial path failed");
+		action_toolbar_redo(appScope);
+		verify(b, "redo second path failed");
+		action_toolbar_redo(appScope);
+		verify(null_, "redo clear path failed");
+		std::fprintf(stderr, "native particle spawn path undo redo preserves path selection, clear and separate particle template\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -872,6 +1004,10 @@ namespace CppProject
 			CheckNativeKeyframeCut(scope);
 			project_reset(scope);
 			CheckNativeTimelineRemoveHistory(scope);
+			project_reset(scope);
+			CheckNativeDistortionHistory(scope);
+			project_reset(scope);
+			CheckNativeParticlePathHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

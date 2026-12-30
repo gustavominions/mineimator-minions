@@ -45,7 +45,11 @@ namespace CppProject
 				return -1;
 			double source = (progress + double(offset)) * pitch;
 			if (source >= double(samples))
+			{
+				if (samples > 0 && samples <= (int64_t(1) << 53) && source < 0x1p63)
+					return static_cast<int64_t>(source) % samples;
 				source = std::fmod(source, double(samples));
+			}
 			if (!(source >= 0 && source < double(samples)))
 				return -1;
 			return static_cast<int64_t>(source);

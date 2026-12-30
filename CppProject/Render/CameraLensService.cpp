@@ -4,6 +4,7 @@
 #include "AppWindow.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Mcp/KeyframeBatch.hpp"
+#include <QColor>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QMap>
@@ -642,13 +643,23 @@ namespace CppProject::CameraLens
 		return true;
 	}
 
-	bool ConfigureDof(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	struct EffectField
 	{
-		auto* effect = DirectCameraEffect(camera, e_cam_fx_DOF);
+		const char* name;
+		IntType channel;
+		double minimum, maximum;
+		bool integer;
+		bool color = false;
+	};
+
+	static bool ConfigureEffectFields(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out,
+		QString& error, IntType type, const QString& label, const EffectField* fields, int fieldCount)
+	{
+		auto* effect = DirectCameraEffect(camera, type);
 		auto* key = effect ? FindKeyframe(effect, frame) : nullptr;
 		if (!key)
 		{
-			error = "Choose an existing keyframe on one direct depth-of-field camera effect.";
+			error = "Choose an existing keyframe on one direct " + label + " camera effect.";
 			return false;
 		}
 		if (!edits.isEmpty() && (!global::_app || load_active() || camera->lock || effect->lock || !effect->animated ||
@@ -658,55 +669,54 @@ namespace CppProject::CameraLens
 			error = "Choose an unlocked effect keyframe in an idle editor.";
 			return false;
 		}
-		struct Field
-		{
-			const char* name;
-			IntType channel;
-			double minimum, maximum;
-			bool integer;
-		};
-		const Field fields[]{
-			{"depth", e_value_CAM_FX_DOF_DEPTH, 0, global::_app->project_render_distance.ToReal(), false},
-			{"range", e_value_CAM_FX_DOF_RANGE, 0, no_limit, false},
-			{"fade_size", e_value_CAM_FX_DOF_FADE_SIZE, 0, no_limit, false},
-			{"blur_size", e_value_CAM_FX_DOF_BLUR_SIZE, 0, 0.1, false},
-			{"blur_ratio", e_value_CAM_FX_DOF_BLUR_RATIO, -1, 1, false},
-			{"blades", e_value_CAM_FX_BLADE_AMOUNT, 0, 16, true},
-			{"blade_angle", e_value_CAM_FX_BLADE_ANGLE, -no_limit, no_limit, false},
-			{"blade_stretch", e_value_CAM_FX_BLADE_STRETCH, -1, 1, false}
-		};
 		ArrType vids, previous, next;
 		int accepted = 0;
-		for (const auto& field : fields)
+		for (int n = 0; n < fieldCount; ++n)
 		{
+			const auto& field = fields[n];
 			if (!edits.contains(field.name))
 				continue;
 			++accepted;
 			const QJsonValue input = edits[field.name];
-			const double value = input.toDouble();
-			if (!input.isDouble() || !std::isfinite(value) || value < field.minimum || value > field.maximum ||
-				(field.integer && value != std::floor(value)))
+			VarType value;
+			if (field.color)
 			{
-				error = QString("Invalid native depth-of-field value: ") + field.name;
+				const QString hex = input.toString();
+				const QColor color(hex);
+				if (!input.isString() || hex.size() != 7 || !hex.startsWith('#') || !color.isValid())
+				{
+					error = "Invalid native effect color: " + QString(field.name);
+					return false;
+				}
+				value = IntType(color.red() | (color.green() << 8) | (color.blue() << 16));
+			}
+			else
+			{
+				const double number = input.toDouble();
+				if (!input.isDouble() || !std::isfinite(number) || number < field.minimum || number > field.maximum ||
+					(field.integer && number != std::floor(number)))
+				{
+					error = "Invalid native " + label + " value: " + QString(field.name);
+					return false;
+				}
+				value = RealType(std::round(number * 100000.0) / 100000.0);
+			}
+			if (tl_value_clamp_constraint(ScopeAny(effect->id), field.channel,
+				tl_value_clamp(field.channel, value)).ToReal() != value.ToReal())
+			{
+				error = "Camera effect value is outside native limits.";
 				return false;
 			}
-			const double rounded = std::round(value * 100000.0) / 100000.0;
-			if (!std::isfinite(rounded) || tl_value_clamp_constraint(ScopeAny(effect->id), field.channel,
-				tl_value_clamp(field.channel, RealType(rounded))).ToReal() != rounded)
-			{
-				error = "Depth-of-field value is outside native limits.";
-				return false;
-			}
-			if (key->value.Value(field.channel).ToReal() != rounded)
+			if (key->value.Value(field.channel).ToReal() != value.ToReal())
 			{
 				vids.Append(field.channel);
 				previous.Append(key->value.Value(field.channel));
-				next.Append(RealType(rounded));
+				next.Append(value);
 			}
 		}
 		if (accepted != edits.size())
 		{
-			error = "Unknown depth-of-field field.";
+			error = "Unknown " + label + " field.";
 			return false;
 		}
 		const bool changed = vids.Size() > 0;
@@ -715,7 +725,7 @@ namespace CppProject::CameraLens
 			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
 			if (index < 0)
 			{
-				error = "Depth-of-field keyframe is missing from native list.";
+				error = "Camera effect keyframe is missing from native list.";
 				return false;
 			}
 			ScopeAny app(global::_app->id);
@@ -744,10 +754,60 @@ namespace CppProject::CameraLens
 		}
 		out = QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()}, {"effect_save_id", effect->save_id.ToStr().QStr()},
 			{"frame", frame}, {"changed", changed}};
-		for (const auto& field : fields)
-			out[field.name] = key->value.Value(field.channel).ToReal();
+		for (int n = 0; n < fieldCount; ++n)
+		{
+			const auto& field = fields[n];
+			const VarType value = key->value.Value(field.channel);
+			if (field.color)
+			{
+				const IntType bgr = value.ToInt();
+				out[field.name] = QColor(bgr & 255, (bgr >> 8) & 255, (bgr >> 16) & 255).name().toUpper();
+			}
+			else
+				out[field.name] = value.ToReal();
+		}
 		error.clear();
 		return true;
+	}
+
+	bool ConfigureDof(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"depth", e_value_CAM_FX_DOF_DEPTH, 0, global::_app ? global::_app->project_render_distance.ToReal() : 0, false},
+			{"range", e_value_CAM_FX_DOF_RANGE, 0, no_limit, false},
+			{"fade_size", e_value_CAM_FX_DOF_FADE_SIZE, 0, no_limit, false},
+			{"blur_size", e_value_CAM_FX_DOF_BLUR_SIZE, 0, 0.1, false},
+			{"blur_ratio", e_value_CAM_FX_DOF_BLUR_RATIO, -1, 1, false},
+			{"blades", e_value_CAM_FX_BLADE_AMOUNT, 0, 16, true},
+			{"blade_angle", e_value_CAM_FX_BLADE_ANGLE, -no_limit, no_limit, false},
+			{"blade_stretch", e_value_CAM_FX_BLADE_STRETCH, -1, 1, false}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_DOF, "depth-of-field", fields, sizeof fields / sizeof fields[0]);
+	}
+
+	bool ConfigureBloom(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"radius", e_value_CAM_FX_BLOOM_RADIUS, 0, no_limit / 100.0, false},
+			{"intensity", e_value_CAM_FX_BLOOM_INTENSITY, 0, no_limit / 100.0, false},
+			{"threshold", e_value_CAM_FX_BLOOM_THRESHOLD, 0, no_limit, false},
+			{"transition", e_value_CAM_FX_BLOOM_TRANSITION, 0, no_limit, false},
+			{"ratio", e_value_CAM_FX_BLOOM_RATIO, 0, 1, false},
+			{"tint", e_value_CAM_FX_BLOOM_BLEND, 0, 0, false, true}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_BLOOM, "bloom", fields, sizeof fields / sizeof fields[0]);
+	}
+
+	bool ConfigureGrade(obj_timeline* camera, double frame, const QJsonObject& edits, QJsonObject& out, QString& error)
+	{
+		const EffectField fields[]{
+			{"contrast", e_value_CAM_FX_CONTRAST, 0, no_limit, false},
+			{"brightness", e_value_CAM_FX_BRIGHTNESS, -no_limit, no_limit, false},
+			{"saturation", e_value_CAM_FX_SATURATION, 0, no_limit, false},
+			{"vibrance", e_value_CAM_FX_VIBRANCE, 0, no_limit, false},
+			{"color_burn", e_value_CAM_FX_COLOR_BURN, 0, 0, false, true}
+		};
+		return ConfigureEffectFields(camera, frame, edits, out, error, e_cam_fx_COLOR_CORRECTION, "color-correction", fields, sizeof fields / sizeof fields[0]);
 	}
 
 	bool ReadExposure(obj_timeline* camera, double frame, QJsonObject& out, QString& error)

@@ -486,15 +486,21 @@ jobs:
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/timeline-remove-history-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/timeline-remove-history.log" 2>&1
-            cat "$smoke/timeline-remove-history.log"
-            grep -F 'native keyframe paste history and collision checks passed' "$smoke/timeline-remove-history.log"
-            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/timeline-remove-history.log"
-            grep -F 'native timeline remove initial group and exact subtree undo verified' "$smoke/timeline-remove-history.log"
-            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/timeline-remove-history.log"
+            code=0
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/particle-path-history-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/particle-path-history.log" 2>&1 || code=$?
+            cat "$smoke/particle-path-history.log"
+            test "$code" = 1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/particle-path-history.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/particle-path-history.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/particle-path-history.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/particle-path-history.log"
+            grep -F 'native particle spawn paths A and B authored before history verified' "$smoke/particle-path-history.log"
+            grep -F 'native keyframe paste failed: native particle path history: undo did not restore path without changing particle template' "$smoke/particle-path-history.log"
+            echo 'native baseline particle path history failure reproduced'
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

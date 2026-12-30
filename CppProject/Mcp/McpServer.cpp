@@ -1721,6 +1721,16 @@ namespace CppProject
 			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
 		}
 		{
+			QJsonObject p{{"clip_id", MakeProp("string", "Reusable live animation clip id")},
+				{"path", MakeProp("string", "Absolute path to a new .miclip file in an existing directory")}};
+			tools.append(MakeToolDef("export_animation_layer_clip", "Save a reusable linear TRS live-layer clip with original source tempo. Does not change project, layer instances or base keys.", p, {"clip_id", "path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .miclip file (up to 128 KiB)")},
+				{"name", MakeProp("string", "Optional new clip name")}};
+			tools.append(MakeToolDef("import_animation_layer_clip", "Validate and import a live-layer clip as one library undo action. Source tempo and keys are preserved. Does not attach a layer or change base keys.", p, {"path"}));
+		}
+		{
 			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
@@ -1959,7 +1969,8 @@ namespace CppProject
 			p["target_save_ids"] = MakeArrayProp("string", "1 to 32 distinct spatial timeline pivots");
 			p["width"] = MakeProp("integer", "Optional export width, with height");
 			p["height"] = MakeProp("integer", "Optional export height, with width");
-			tools.append(MakeToolDef("get_camera_framing", "Project evaluated world pivots into the camera's unshaken perspective at the current paused marker. Returns top-left normalized coordinates, optical depth, clip/frame status and 90/80 percent safe areas. Optional export aspect; no render, occlusion or post-effect prediction.", p, {"camera_save_id", "target_save_ids"}));
+			p["fit_fraction"] = MakeProp("number", "Optional centered frame fraction 0.1 to 1 for a tight native lens recommendation (pivots only)");
+			tools.append(MakeToolDef("get_camera_framing", "Project evaluated world pivots into the camera's unshaken perspective at the current paused marker. Returns top-left normalized coordinates, optical depth, clip/frame status and 90/80 percent safe areas. Optional export aspect and read-only tightest lens fit within a centered fraction; no geometry bounds, render, occlusion or post-effect prediction.", p, {"camera_save_id", "target_save_ids"}));
 		}
 		{
 			tools.append(MakeToolDef("get_video_templates", "List native resolution templates shared by project and camera menus, with MCP export dimension support.", QJsonObject{}));
@@ -1994,6 +2005,29 @@ namespace CppProject
 			p["blade_angle"] = MakeProp("number", "Native blade rotation in degrees");
 			p["blade_stretch"] = MakeProp("number", "Native blade stretch -1 to 1");
 			tools.append(MakeToolDef("configure_camera_dof", "Read or edit authored native focus depth, range, blur and bokeh aperture properties on one direct depth-of-field camera effect keyframe. One undo action for changes; no physical f-stop claim.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct bloom effect keyframe");
+			p["radius"] = MakeProp("number", "Native bloom radius multiplier");
+			p["intensity"] = MakeProp("number", "Native bloom intensity multiplier");
+			p["threshold"] = MakeProp("number", "Native highlight threshold");
+			p["transition"] = MakeProp("number", "Native highlight threshold transition");
+			p["ratio"] = MakeProp("number", "Native bloom ratio 0 to 1");
+			p["tint"] = MakeProp("string", "Native RGB bloom blend color #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_bloom", "Read or edit native highlight bloom radius, intensity, threshold, transition, ratio and tint on one direct camera bloom keyframe, as one undo action.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct color-correction effect keyframe");
+			p["contrast"] = MakeProp("number", "Native nonnegative contrast");
+			p["brightness"] = MakeProp("number", "Native signed brightness");
+			p["saturation"] = MakeProp("number", "Native saturation multiplier");
+			p["vibrance"] = MakeProp("number", "Native nonnegative vibrance");
+			p["color_burn"] = MakeProp("string", "Native RGB color burn #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_grade", "Read or edit one camera-local color-correction effect keyframe in one undo action. Other cameras, project grade, exposure and tone mapper remain unchanged.", p, {"camera_save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -2439,6 +2473,8 @@ namespace CppProject
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
+		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
+		if (name == "configure_camera_grade") return ToolConfigureCameraGrade(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -2460,7 +2496,8 @@ namespace CppProject
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
 			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
-			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
+			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -4280,7 +4317,7 @@ namespace CppProject
 	{
 		for (auto it = args.begin(); it != args.end(); ++it)
 			if (it.key() != "camera_save_id" && it.key() != "target_save_ids" &&
-				it.key() != "width" && it.key() != "height")
+				it.key() != "width" && it.key() != "height" && it.key() != "fit_fraction")
 				return MakeTextResult("Unknown camera framing field.", true);
 		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
 			!args["target_save_ids"].isArray() || args["target_save_ids"].toArray().isEmpty() ||
@@ -4290,6 +4327,10 @@ namespace CppProject
 			global::_app->window_busy != "" || global::_app->timeline_playing)
 			return MakeTextResult("Pause playback and finish the active editor operation first.", true);
 
+		const bool fitting = args.contains("fit_fraction");
+		const double fraction = args["fit_fraction"].toDouble();
+		if (fitting && (!args["fit_fraction"].isDouble() || !std::isfinite(fraction) || fraction < 0.1 || fraction > 1))
+			return MakeTextResult("Fit fraction must be between 0.1 and 1.", true);
 		auto* camera = FindCameraByArg(args);
 		CameraLens::Reading lens;
 		QString error;
@@ -4343,7 +4384,8 @@ namespace CppProject
 			return MakeTextResult("Invalid camera projection or clip range.", true);
 
 		QSet<QString> seen;
-		QJsonArray targets;
+		QJsonArray targets, blockers;
+		double extent = 0;
 		for (const QJsonValue& entry : args["target_save_ids"].toArray())
 		{
 			const QString id = entry.toString();
@@ -4381,12 +4423,67 @@ namespace CppProject
 					safe80 = x >= 0.1 && x <= 0.9 && y >= 0.1 && y <= 0.9;
 				}
 			}
+			if (fitting)
+			{
+				if (depth < nearDepth || depth > farDepth)
+					blockers.append(id);
+				else
+				{
+					const auto coordinates = uv.toArray();
+					extent = std::max(extent, std::max(std::abs(coordinates[0].toDouble()-0.5),
+						std::abs(coordinates[1].toDouble()-0.5)));
+				}
+			}
 			targets.append(QJsonObject{{"save_id", id}, {"optical_depth", depth}, {"uv", uv},
 				{"status", status}, {"safe90", safe90}, {"safe80", safe80}});
 		}
-		return MakeJsonResult(QJsonObject{{"camera_save_id", camera->save_id.ToStr().QStr()},
+		QJsonObject result{{"camera_save_id", camera->save_id.ToStr().QStr()},
 			{"frame", lens.frame}, {"width", lens.width}, {"height", lens.height}, {"vertical_fov", lens.verticalFov},
-			{"near_clip", nearDepth}, {"far_clip", farDepth}, {"projection", "unshaken_perspective"}, {"targets", targets}});
+			{"near_clip", nearDepth}, {"far_clip", farDepth}, {"projection", "unshaken_perspective"}, {"targets", targets}};
+		if (fitting)
+		{
+			QJsonObject fit{{"fraction", fraction}, {"current_fits", blockers.isEmpty() && extent <= fraction * 0.5},
+				{"blocking_save_ids", blockers}, {"recommended_vertical_fov", QJsonValue(QJsonValue::Null)},
+				{"focal_length_mm", QJsonValue(QJsonValue::Null)}, {"sensor_height_mm", CameraLens::DefaultSensorHeight}};
+			QString status;
+			if (!blockers.isEmpty())
+				status = "clip_blocked";
+			else if (extent == 0)
+				status = "centered";
+			else
+			{
+				const double required = 2 * std::atan2(extent * ty, fraction * 0.5) * 180 / CameraLens::Pi;
+				fit["required_vertical_fov"] = required;
+				const double recommended = std::max(1.0, std::ceil(required * 100000.0) / 100000.0);
+				if (recommended > 170)
+					status = "outside_native_fov";
+				else
+				{
+					status = "fit";
+					fit["recommended_vertical_fov"] = recommended;
+					const auto focal = CameraLens::EquivalentFocal(recommended, CameraLens::DefaultSensorHeight);
+					if (focal)
+					{
+						const auto roundtrip = CameraLens::VerticalFov(*focal, CameraLens::DefaultSensorHeight);
+						if (roundtrip && *roundtrip == recommended)
+							fit["focal_length_mm"] = *focal;
+					}
+					const double scale = ty / std::tan(recommended * CameraLens::Pi / 360.0);
+					QJsonArray predicted;
+					for (const auto& item : targets)
+					{
+						const auto row = item.toObject();
+						const auto uv = row["uv"].toArray();
+						predicted.append(QJsonObject{{"save_id", row["save_id"]},
+							{"uv", QJsonArray{0.5 + (uv[0].toDouble()-0.5) * scale, 0.5 + (uv[1].toDouble()-0.5) * scale}}});
+					}
+					fit["targets"] = predicted;
+				}
+			}
+			fit["status"] = status;
+			result["fit"] = fit;
+		}
+		return MakeJsonResult(result);
 	}
 
 	QJsonObject McpServer::ToolGetVideoTemplates(const QJsonObject& args)
@@ -4518,6 +4615,34 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraBloom(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing bloom effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraGrade(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing color-correction effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureGrade(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 

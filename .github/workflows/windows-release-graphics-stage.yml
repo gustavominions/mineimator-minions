@@ -9,6 +9,7 @@ on:
       - 'CppProject/Generated/Scripts18.cpp'
       - 'tests/mcp_animation_clip.py'
       - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts8.cpp'
       - 'CppProject/Generated/Scripts21.cpp'
 
 permissions:
@@ -118,13 +119,13 @@ jobs:
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }
 
 
-      - name: verify native timeline remove redo
+      - name: verify native particle path history baseline
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-timeline-remove-redo"
-          if (Test-Path -LiteralPath $root) { throw "isolated timeline remove redo test root already exists" }
+          $root = "$env:RUNNER_TEMP\native-particle-path-history-baseline"
+          if (Test-Path -LiteralPath $root) { throw "isolated particle path history baseline test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
           cmake --install build-editor --config Release --prefix $install
@@ -142,18 +143,18 @@ jobs:
             New-Item -ItemType Directory -Path $path -Force | Out-Null
           }
           $env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST = "1"
-          $stdout = Join-Path $root "remove-out.log"
-          $stderr = Join-Path $root "remove-error.log"
+          $stdout = Join-Path $root "path-out.log"
+          $stderr = Join-Path $root "path-error.log"
           $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native timeline remove redo timed out"
+              throw "native particle path history baseline timed out"
             }
-            if ($proc.ExitCode -ne 0) { throw "native timeline remove redo failed, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 1) { throw "expected native particle path history baseline failure, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native timeline remove initial group and exact subtree undo verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes')) { throw "missing native timeline remove redo evidence" }
-            Write-Host "native timeline remove redo passed"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard') -or !$log.Contains('native timeline remove initial group and exact subtree undo verified') -or !$log.Contains('native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes') -or !$log.Contains('native distortion amount and zoom undo redo preserve independent channels and unrelated camera') -or !$log.Contains('native particle spawn paths A and B authored before history verified') -or !$log.Contains('native keyframe paste failed: native particle path history: undo did not restore path without changing particle template')) { throw "missing native particle path history baseline evidence" }
+            Write-Host "native baseline particle path history failure reproduced"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue

@@ -59,7 +59,7 @@ namespace CppProject
 		playerPos = save.playerPos;
 		playerRot = save.playerRot;
 		spawnPos = save.spawnPos;
-		worldOriginPos = hasPlayer ? playerPos : (dimension == "overworld" ? spawnPos : VecType(0, 80, 0));
+		worldOriginPos = hasPlayer ? playerPos : (dimension == save.spawnDim ? spawnPos : VecType(0, 80, 0));
 
 		RealType playerHeadScale = 1.0 / 16.0;
 		playerM =

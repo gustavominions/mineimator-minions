@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Library/ProjectBackup.hpp"
 
@@ -134,10 +135,7 @@ namespace CppProject
 	
 	RealType action_toolbar_open_last_backup(ScopeAny self)
 	{
-		if (sStr(project_folder) == /*""*/ STR(0))
-			return IntType(0);
-		StringType base = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
-		QString backup = LatestProjectBackup(base.QStr());
+		QString backup = LatestProjectBackup(ProjectBackupBase(sVar(project_file).ToStr().QStr()));
 		if (backup.isEmpty())
 			return IntType(0);
 		action_toolbar_open(self, StringType(backup));
@@ -730,6 +728,8 @@ namespace CppProject
 		app_update_window();
 		if (window_mouse_is_active(window_get_current()))
 			app_update_mouse();
+		if (window_get_current() == e_window_MAIN)
+			UpdateChannelCurveDrag(window_mouse_is_active(window_get_current()));
 		if (window_get_current() == e_window_MAIN || (window_get_current() != e_window_MAIN && gmlGlobal::debug_mode && !is_cpp()))
 		{
 			sStr(textbox_input) = gmlGlobal::keyboard_string;

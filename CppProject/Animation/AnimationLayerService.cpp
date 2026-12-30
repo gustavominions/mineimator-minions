@@ -129,6 +129,27 @@ namespace CppProject
 			return LayerSuccess(QJsonObject{{"clip_id", id}, {"keyframes", count}, {"length", length}});
 		}
 
+		if (name == "rename_animation_layer_clip")
+		{
+			const QString id = args["clip_id"].toString();
+			const QString newName = args["new_name"].toString().trimmed();
+			if (!args["clip_id"].isString() || id.isEmpty() || !args["new_name"].isString() ||
+				newName.isEmpty() || newName.size() > 256)
+				return LayerError("Specify a clip id and a name of 1 to 256 characters.");
+			auto clip = document.clips.find(id);
+			if (clip == document.clips.end())
+				return LayerError("Animation clip not found.");
+			const bool changed = clip.value().name != newName;
+			if (changed)
+			{
+				clip.value().name = newName;
+				if (!validate())
+					return LayerError("Invalid animation clip name.");
+				CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			}
+			return LayerSuccess(QJsonObject{{"clip_id", id}, {"name", newName}, {"changed", changed}});
+		}
+
 		if (name == "delete_animation_layer_clip")
 		{
 			const QString id = args["clip_id"].toString();
@@ -171,7 +192,7 @@ namespace CppProject
 		if (name != "set_animation_layer")
 			return LayerError("Unknown animation layer action.");
 		if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets(tl->id).contains(tl->id))
-			return LayerError("Live layers require an unconstrained root cube.");
+			return LayerError("Live layers require an unconstrained cube within a cube/folder hierarchy.");
 		const QString clipId = args["clip_id"].toString();
 		const auto clip = document.clips.constFind(clipId);
 		if (clip == document.clips.constEnd())

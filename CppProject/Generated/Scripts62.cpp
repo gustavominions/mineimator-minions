@@ -632,6 +632,10 @@ namespace CppProject
 		if (is_string(gain_color))
 			project_grade_parse_color(gain_color.ToStr(), gain_parsed);
 		sInt(project_grade_gain_color) = gain_parsed;
+		const RealType contrast = value_get_real(DsMap(map).Value(StringType("grade_contrast")), 1.0).ToReal();
+		sReal(project_grade_contrast) = std::isfinite(contrast) ? clamp(contrast, 0.0, 4.0) : 1.0;
+		const RealType pivot = value_get_real(DsMap(map).Value(StringType("grade_pivot")), 0.5).ToReal();
+		sReal(project_grade_pivot) = std::isfinite(pivot) ? clamp(pivot, 0.0, 1.0) : 0.5;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)

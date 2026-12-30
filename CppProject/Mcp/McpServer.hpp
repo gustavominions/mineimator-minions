@@ -66,6 +66,7 @@ namespace CppProject
 		QJsonObject ToolDuplicateTimeline(const QJsonObject& args);
 		QJsonObject ToolSelectTimelines(const QJsonObject& args);
 		QJsonObject ToolRenameTimeline(const QJsonObject& args);
+		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);

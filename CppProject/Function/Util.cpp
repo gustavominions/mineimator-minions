@@ -227,12 +227,12 @@ namespace CppProject
 	{
 #if RELEASE_MODE
 #if OS_WINDOWS
-		if (qEnvironmentVariableIsSet("MINEIMATOR_INDEPENDENT_CURVES_QA"))
+		if (qEnvironmentVariable("MINEIMATOR_CURVE_CARDS_QA") == QStringLiteral("channel-editor"))
 		{
 			const QString root = qEnvironmentVariable("RUNNER_TEMP");
-			if (!QDir::isAbsolutePath(root) || !QDir(root).exists(QStringLiteral("independent-curves/cache")))
-				qFatal("missing disposable independent curve cache");
-			return QDir(root).filePath(QStringLiteral("independent-curves/cache/"));
+			if (!QDir::isAbsolutePath(root) || !QDir(root).exists(QStringLiteral("channel-curve-editor/cache")))
+				qFatal("missing disposable channel editor cache");
+			return QDir(root).filePath(QStringLiteral("channel-curve-editor/cache/"));
 		}
 		return QStandardPaths::standardLocations(QStandardPaths::AppDataLocation)[0] + "_tmp/";
 #else

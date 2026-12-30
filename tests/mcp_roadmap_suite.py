@@ -140,7 +140,49 @@ with tempfile.TemporaryDirectory(prefix="minions-roadmap-suite-") as tmp:
     assert call("get_scene_snapshot")["total_timelines"] == before_count
     print("6. render_preflight, get_scene_snapshot, and batch_execute rollback passed", flush=True)
 
-    # 7. Real GPU Benchmark (1080p & 4K)
+    # 7. Native GPU render passes, selective HSL, bilateral denoiser, HDRI env, retarget_pose, smooth_keyframes, PNG resume
+    pass_dir = root / "passes"
+    ep = call("export_render_passes", camera_save_id=cam, output_directory=str(pass_dir), prefix="shot1",
+              passes=["combined", "depth", "normal", "shadows"], width=128, height=72, renderer="standard", frame=0)
+    assert len(ep["exported"]) == 4
+    for item in ep["exported"]:
+        p = Path(item["path"])
+        assert p.is_file() and p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    hsl_raw = call("render_camera_frame", raw=True, camera_save_id=cam, renderer="standard", width=128, height=72, frame=0,
+                   selective_hsl={"target_hue_deg": 200, "hue_width_deg": 60, "hue_shift_deg": 90, "saturation_mul": 1.3},
+                   denoise={"strength": 0.5, "radius": 1, "color_sigma": 0.15})
+    assert png_size(base64.b64decode(hsl_raw["content"][1]["data"])) == (128, 72)
+
+    hdri = call("configure_hdri_environment", rotation=45.0, indirect_lighting=True, indirect_bounces=2, fog_show=True)
+    assert hdri["background_image_rotation"] == 45.0 and hdri["indirect_lighting"] is True
+
+    ch1 = call("create_object", type="character", name="char-src")["save_id"]
+    ch2 = call("create_object", type="character", name="char-dst", values={"POS_X": 30})["save_id"]
+    rt = call("retarget_pose", source_save_id=ch1, target_save_id=ch2)
+    assert rt["matched_count"] >= 4, rt
+
+    sm = call("smooth_keyframes", save_id=c1, start_frame=0, end_frame=30, transition="easeinoutcubic")
+    assert sm["updated"] >= 2, sm
+
+    # PNG sequence resume without overwriting existing valid frame_1.png
+    seq_dir = root / "resume-seq"
+    seq_dir.mkdir()
+    sentinel_png = Path(ep["exported"][0]["path"]).read_bytes()
+    (seq_dir / "frame_1.png").write_bytes(sentinel_png)
+    job = call("export_image_sequence", camera_save_id=cam, output_directory=str(seq_dir),
+               start_frame=0, end_frame=2, fps=30, width=96, height=64, renderer="quick", resume_existing=True)
+    import time
+    for _ in range(120):
+        st = call("get_export_status", job_id=job["job_id"])
+        if st["terminal"]:
+            break
+        time.sleep(0.2)
+    assert st["success"] and st["skipped_frames"] >= 1, st
+    assert (seq_dir / "frame_1.png").read_bytes() == sentinel_png
+    print("7. render passes, selective HSL, denoiser, HDRI, retarget_pose, smooth_keyframes, and PNG resume passed", flush=True)
+
+    # 8. Real GPU Benchmark (1080p & 4K)
     if opts.benchmark_4k:
         for label, w, h, mode, samples in (
             ("1080p_quick", 1920, 1080, "quick", 1),

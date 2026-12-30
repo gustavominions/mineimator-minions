@@ -19,6 +19,8 @@
 #include "Render/MaterialPresetLibrary.hpp"
 #include "Render/Lut3D.hpp"
 #include "Render/RenderScopes.hpp"
+#include "Render/SelectiveColorGrade.hpp"
+#include "Animation/AnimationClipTransition.hpp"
 #include "Render/GradePresetFile.hpp"
 #include "Render/MaterialGraphEdit.hpp"
 #include "Render/CameraLensService.hpp"
@@ -460,6 +462,11 @@ namespace CppProject
 				status["filename_pattern"] = QString("frame_%0") + QString::number(QString::number(qulonglong(lastExport.total)).size()) + "d.png";
 				if (lastExport.pngCompression >= 0)
 					status["png_compression"] = lastExport.pngCompression;
+				if (lastExport.resumeExisting)
+				{
+					status["resume_existing"] = true;
+					status["skipped_frames"] = qint64(lastExport.skippedFrames);
+				}
 			}
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
@@ -1982,6 +1989,31 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["image_path"] = MakeProp("string", "Optional absolute path to an equirectangular/HDRI sky image to import and bind");
+			p["rotation"] = MakeProp("number", "Sky/HDRI background rotation in degrees");
+			p["ambient_color"] = MakeProp("string", "Ambient light color #RRGGBB");
+			p["fog_show"] = MakeProp("boolean", "Enable atmospheric fog");
+			p["fog_color"] = MakeProp("string", "Fog color #RRGGBB");
+			p["fog_distance"] = MakeProp("number", "Fog distance");
+			p["fog_size"] = MakeProp("number", "Fog thickness/size");
+			p["indirect_lighting"] = MakeProp("boolean", "Enable Realistic indirect lighting / GI");
+			p["indirect_bounces"] = MakeProp("integer", "Indirect lighting bounce count");
+			tools.append(MakeToolDef("configure_hdri_environment", "Configure HDRI/sky background image, ambient lighting, atmospheric fog, and indirect lighting in one call.", p));
+		}
+		{
+			QJsonObject p{{"source_save_id", MakeProp("string", "Source character/rig root timeline save_id")},
+				{"target_save_id", MakeProp("string", "Target character/rig root timeline save_id")}};
+			tools.append(MakeToolDef("retarget_pose", "Retarget current bone rotations/bends from a source rig to a target rig by matching normalized bone names, returning matched and unmatched bones.", p, {"source_save_id", "target_save_id"}));
+		}
+		{
+			QJsonObject p{{"save_id", MakeProp("string", "Animated timeline save_id")},
+				{"start_frame", MakeProp("integer", "Inclusive start frame")},
+				{"end_frame", MakeProp("integer", "Inclusive end frame")},
+				{"transition", QJsonObject{{"type", "string"}, {"default", "easeinoutquad"}, {"description", "Smooth transition curve name (e.g. easeinoutquad, easeinoutcubic, easeinoutsine)"}}}};
+			tools.append(MakeToolDef("smooth_keyframes", "Apply smooth easing transitions across all keyframes in [start_frame, end_frame] on a timeline.", p, {"save_id", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
 			p["action"] = MakeProp("string", "Action: new, save, save_as, open, list_presets");
 			p["path"] = MakeProp("string", "File path for open/save");
 			p["name"] = MakeProp("string", "Optional project name for new or save_as");
@@ -2010,7 +2042,23 @@ namespace CppProject
 			p["lut_path"] = MakeProp("string", "Optional absolute path to a 1D or 3D .cube LUT file to apply to the rendered frame.");
 			p["lut_intensity"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 1}, {"description", "Blend intensity for lut_path (0 to 1)."}};
 			p["region"] = QJsonObject{{"type", "array"}, {"minItems", 4}, {"maxItems", 4}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional normalized crop region [x, y, w, h] in [0,1] for sub-region preview inspection."}};
+			p["render_pass"] = QJsonObject{{"type", "string"}, {"default", "combined"}, {"enum", QJsonArray{"combined", "depth", "normal", "material", "diffuse", "specular", "ao", "shadows", "indirect", "reflections", "fog", "mask", "glow", "subsurface", "emissive", "roughness", "metallic", "fresnel", "ssao_mask", "bloom_threshold", "bloom_blur"}}, {"description", "Native GPU render pass to output (effective in Standard and Realistic renderers)."}};
+			p["selective_hsl"] = QJsonObject{{"type", "object"}, {"description", "Optional selective HSL color grade: target_hue_deg, hue_width_deg, feather_deg, hue_shift_deg, saturation_mul, lightness_add."}};
+			p["denoise"] = QJsonObject{{"type", "object"}, {"description", "Optional edge-preserving bilateral denoiser: strength (0..1), radius (1..4), color_sigma (0.01..1)."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id");
+			p["output_directory"] = MakeProp("string", "Absolute output directory for pass PNGs");
+			p["prefix"] = QJsonObject{{"type", "string"}, {"default", "pass"}, {"description", "Filename prefix (<prefix>_<pass>.png)"}};
+			p["passes"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 16}, {"items", QJsonObject{{"type", "string"}}}, {"description", "List of GPU render pass names (e.g. combined, depth, normal, shadows, ao, mask, emissive)"}};
+			p["frame"] = MakeProp("number", "Timeline frame");
+			p["width"] = MakeProp("integer", "Render width");
+			p["height"] = MakeProp("integer", "Render height");
+			p["renderer"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"standard", "realistic"}}, {"default", "realistic"}};
+			p["samples"] = MakeProp("integer", "Optional Realistic sample count");
+			tools.append(MakeToolDef("export_render_passes", "Render and save separate GPU render pass PNG files (beauty/combined, depth, normal, shadows, ao, mask, emissive, etc.) for compositing.", p, {"output_directory", "passes"}));
 		}
 		{
 			QJsonObject p;
@@ -2670,6 +2718,9 @@ namespace CppProject
 		if (name == "introspect_capabilities") return ToolIntrospectCapabilities();
 		if (name == "get_scene_snapshot") return ToolGetSceneSnapshot(args);
 		if (name == "batch_execute") return ToolBatchExecute(args);
+		if (name == "configure_hdri_environment") return ToolConfigureHdriEnvironment(args);
+		if (name == "retarget_pose") return ToolRetargetPose(args);
+		if (name == "smooth_keyframes") return ToolSmoothKeyframes(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -2693,6 +2744,7 @@ namespace CppProject
 		if (name == "history_action") return ToolHistoryAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
 		if (name == "render_camera_frame") return ToolRenderCameraFrame(args);
+		if (name == "export_render_passes") return ToolExportRenderPasses(args);
 		if (name == "export_video") return ToolExportVideo(args);
 		if (name == "export_image_sequence") return ToolExportImageSequence(args);
 		throw RpcError{-32602, "Unknown tool: " + name};
@@ -8642,7 +8694,7 @@ namespace CppProject
 			return MakeTextResult("Wait for the editor to become idle before exporting a PNG sequence.", true);
 		const QSet<QString> allowed{"output_directory", "camera_save_id", "start_frame", "end_frame",
 			"width", "height", "fps", "renderer", "remove_background", "watermark", "samples", "png_compression",
-			"start_marker_save_id", "end_marker_save_id", "use_timeline_region"};
+			"start_marker_save_id", "end_marker_save_id", "use_timeline_region", "resume_existing"};
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 			if (!allowed.contains(it.key()))
 				return MakeTextResult("Unknown PNG sequence option: " + it.key(), true);
@@ -8692,13 +8744,27 @@ namespace CppProject
 		int compression = -1;
 		if (args.contains("png_compression") && !integer("png_compression", -1, 0, RenderMaxPngCompression, compression))
 			return MakeTextResult("png_compression must be an integer from 0 to 9.", true);
+		if (args.contains("resume_existing") && !args["resume_existing"].isBool())
+			return MakeTextResult("resume_existing must be a boolean.", true);
+		const bool resumeExisting = args["resume_existing"].toBool(false);
 		if (!args["output_directory"].isString() || args["output_directory"].toString().trimmed().isEmpty())
 			return MakeTextResult("output_directory is required.", true);
 		QFileInfo requested(QDir::cleanPath(args["output_directory"].toString().trimmed()));
 		const QString parent = requested.absoluteDir().canonicalPath();
-		if (!requested.isAbsolute() || parent.isEmpty() || requested.fileName().isEmpty() ||
-			requested.exists() || requested.isSymLink() || !QDir(parent).mkdir(requested.fileName()))
-			return MakeTextResult("PNG export requires a new directory in an existing parent.", true);
+		if (!requested.isAbsolute() || parent.isEmpty() || requested.fileName().isEmpty() || requested.isSymLink())
+			return MakeTextResult("PNG export requires an absolute directory in an existing parent.", true);
+		if (resumeExisting)
+		{
+			if (requested.exists() && !requested.isDir())
+				return MakeTextResult("PNG resume target exists and is not a directory.", true);
+			if (!requested.exists() && !QDir(parent).mkdir(requested.fileName()))
+				return MakeTextResult("Could not create PNG output directory.", true);
+		}
+		else
+		{
+			if (requested.exists() || !QDir(parent).mkdir(requested.fileName()))
+				return MakeTextResult("PNG export requires a new directory in an existing parent.", true);
+		}
 		const QString directory = QFileInfo(QDir(parent).filePath(requested.fileName())).canonicalFilePath();
 		if (directory.isEmpty())
 			return MakeTextResult("Could not resolve the newly created PNG output directory.", true);
@@ -8721,6 +8787,7 @@ namespace CppProject
 			rendererName.toStdString(), false, args["remove_background"].toBool(), args["watermark"].toBool()};
 		lastExport.SetSampleOverride(samples);
 		lastExport.SetPngCompression(compression);
+		lastExport.resumeExisting = resumeExisting;
 		global::render_background = !args["remove_background"].toBool();
 		global::render_hidden = false;
 		global::render_watermark = args["watermark"].toBool();
@@ -10736,7 +10803,31 @@ namespace CppProject
 
 		QString savePath = args["save_path"].toString().trimmed();
 
+		IntType renderPass = e_render_pass_COMBINED;
+		QString renderPassName = "combined";
+		if (args.contains("render_pass") && !args["render_pass"].toString().trimmed().isEmpty())
+		{
+			renderPassName = args["render_pass"].toString().trimmed().toLower();
+			static const QMap<QString, IntType> passMap{
+				{"combined", e_render_pass_COMBINED}, {"beauty", e_render_pass_COMBINED},
+				{"depth", e_render_pass_DEPTH}, {"normal", e_render_pass_NORMAL},
+				{"material", e_render_pass_MATERIAL}, {"diffuse", e_render_pass_DIFFUSE},
+				{"specular", e_render_pass_SPECULAR}, {"ao", e_render_pass_AO},
+				{"shadows", e_render_pass_SHADOWS}, {"indirect", e_render_pass_INDIRECT},
+				{"reflections", e_render_pass_REFLECTIONS}, {"fog", e_render_pass_FOG},
+				{"mask", e_render_pass_MASK}, {"glow", e_render_pass_GLOW},
+				{"subsurface", e_render_pass_SUBSURFACE}, {"emissive", e_render_pass_EMISSIVE},
+				{"roughness", e_render_pass_ROUGHNESS}, {"metallic", e_render_pass_METALLIC},
+				{"fresnel", e_render_pass_FRESNEL}, {"ssao_mask", e_render_pass_SSAO_MASK},
+				{"bloom_threshold", e_render_pass_BLOOM_THRESHOLD}, {"bloom_blur", e_render_pass_BLOOM_BLUR}
+			};
+			if (!passMap.contains(renderPassName))
+				return MakeTextResult("Unknown render_pass: " + renderPassName, true);
+			renderPass = passMap[renderPassName];
+		}
+
 		auto settings = std::tie(
+			app->project_render_pass,
 			app->project_render_ssao,
 			app->project_render_ssao_blur_passes,
 			app->project_render_shadows,
@@ -10823,6 +10914,8 @@ namespace CppProject
 			app->project_render_samples = sampleOverride;
 
 		mark("setup");
+		app->project_render_pass = renderPass;
+		global::render_pass = renderPass;
 		global::renderer_current = renderer;
 		global::render_hidden = false;
 		app->timeline_marker = frame;
@@ -10906,6 +10999,39 @@ namespace CppProject
 					}
 				}
 			}
+			if (args.contains("selective_hsl") && args["selective_hsl"].isObject())
+			{
+				const QJsonObject ho = args["selective_hsl"].toObject();
+				Render::SelectiveHslParams hp;
+				hp.targetHueDeg = ho["target_hue_deg"].toDouble(0.0);
+				hp.hueWidthDeg = std::clamp(ho["hue_width_deg"].toDouble(30.0), 1.0, 180.0);
+				hp.featherDeg = std::clamp(ho["feather_deg"].toDouble(15.0), 0.0, 90.0);
+				hp.hueShiftDeg = std::clamp(ho["hue_shift_deg"].toDouble(0.0), -180.0, 180.0);
+				hp.saturationMul = std::clamp(ho["saturation_mul"].toDouble(1.0), 0.0, 3.0);
+				hp.lightnessAdd = std::clamp(ho["lightness_add"].toDouble(0.0), -1.0, 1.0);
+				image = image.convertToFormat(QImage::Format_RGBA8888);
+				for (int y = 0; y < image.height(); ++y)
+				{
+					uchar* row = image.scanLine(y);
+					for (int x = 0; x < image.width(); ++x, row += 4)
+					{
+						if (!row[3]) continue;
+						const auto outRgb = Render::ApplySelectiveHsl(row[0] / 255.0, row[1] / 255.0, row[2] / 255.0, hp);
+						row[0] = uchar(std::clamp(std::lround(outRgb[0] * 255.0), 0L, 255L));
+						row[1] = uchar(std::clamp(std::lround(outRgb[1] * 255.0), 0L, 255L));
+						row[2] = uchar(std::clamp(std::lround(outRgb[2] * 255.0), 0L, 255L));
+					}
+				}
+			}
+			if (args.contains("denoise") && args["denoise"].isObject())
+			{
+				const QJsonObject dn = args["denoise"].toObject();
+				const double strength = std::clamp(dn["strength"].toDouble(0.5), 0.0, 1.0);
+				const int radius = std::clamp(dn["radius"].toInt(2), 1, 4);
+				const double colorSigma = std::clamp(dn["color_sigma"].toDouble(0.12), 0.01, 1.0);
+				image = image.convertToFormat(QImage::Format_RGBA8888);
+				Render::DenoiseRgbaBilateral(image.bits(), image.width(), image.height(), strength, radius, colorSigma);
+			}
 			if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "png", 95))
 				return MakeTextResult("Failed to encode rendered frame PNG.", true);
 			mark("readback_encode");
@@ -10983,6 +11109,8 @@ namespace CppProject
 		}
 		if (hasRegion)
 			meta["region"] = QJsonArray{regionNorm[0], regionNorm[1], regionNorm[2], regionNorm[3]};
+		if (renderPass != e_render_pass_COMBINED)
+			meta["render_pass"] = renderPassName;
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())
@@ -11656,6 +11784,171 @@ namespace CppProject
 			}
 		}
 		return MakeJsonResult(QJsonObject{{"ok", true}, {"completed_steps", steps.size()}, {"results", results}});
+	}
+
+	QJsonObject McpServer::ToolExportRenderPasses(const QJsonObject& args)
+	{
+		const QString outDir = args["output_directory"].toString().trimmed();
+		const QJsonArray passes = args["passes"].toArray();
+		if (outDir.isEmpty() || !QFileInfo(outDir).isAbsolute() || passes.isEmpty() || passes.size() > 16)
+			return MakeTextResult("Provide an absolute output_directory and 1 to 16 render pass names.", true);
+		if (!QDir().mkpath(outDir))
+			return MakeTextResult("Could not create output_directory: " + outDir, true);
+		const QString prefix = args["prefix"].toString("pass").trimmed();
+		QJsonArray exported;
+		for (const auto& pVal : passes)
+		{
+			const QString passName = pVal.toString().trimmed().toLower();
+			if (passName.isEmpty())
+				return MakeTextResult("Pass names must be non-empty strings.", true);
+			QJsonObject callArgs;
+			for (const char* k : {"camera_save_id", "frame", "width", "height", "renderer", "samples"})
+				if (args.contains(k))
+					callArgs[k] = args[k];
+			if (!callArgs.contains("renderer"))
+				callArgs["renderer"] = "realistic";
+			callArgs["render_pass"] = passName;
+			const QString filePath = QDir(outDir).filePath((prefix.isEmpty() ? "pass" : prefix) + "_" + passName + ".png");
+			callArgs["save_path"] = filePath;
+			QJsonObject res = ToolRenderCameraFrame(callArgs);
+			if (res["isError"].toBool())
+				return res;
+			exported.append(QJsonObject{{"pass", passName}, {"path", filePath}});
+		}
+		return MakeJsonResult(QJsonObject{{"output_directory", outDir}, {"exported", exported}});
+	}
+
+	QJsonObject McpServer::ToolConfigureHdriEnvironment(const QJsonObject& args)
+	{
+		QJsonObject envArgs;
+		if (args.contains("ambient_color")) envArgs["ambient_color"] = args["ambient_color"];
+		if (args.contains("fog_show")) envArgs["fog_show"] = args["fog_show"];
+		if (args.contains("fog_color")) envArgs["fog_color"] = args["fog_color"];
+		if (args.contains("fog_distance")) envArgs["fog_distance"] = args["fog_distance"];
+		if (args.contains("fog_size")) envArgs["fog_size"] = args["fog_size"];
+		if (!envArgs.isEmpty())
+		{
+			QJsonObject r = ToolSetEnvironment(envArgs);
+			if (r["isError"].toBool()) return r;
+		}
+		if (args.contains("rotation") && args["rotation"].isDouble())
+		{
+			global::_app->env_background_image_rotation = args["rotation"].toDouble();
+			global::_app->project_changed = true;
+		}
+		if (args.contains("indirect_lighting") && args["indirect_lighting"].isBool())
+		{
+			global::_app->project_render_indirect = args["indirect_lighting"].toBool();
+			global::_app->project_changed = true;
+		}
+		if (args.contains("indirect_bounces") && args["indirect_bounces"].isDouble())
+		{
+			global::_app->project_render_indirect_bounces = std::clamp(args["indirect_bounces"].toInt(), 1, 8);
+			global::_app->project_changed = true;
+		}
+		if (args.contains("image_path") && !args["image_path"].toString().trimmed().isEmpty())
+		{
+			QJsonObject imp = ToolImportAsset(QJsonObject{{"path", args["image_path"].toString().trimmed()}});
+			if (imp["isError"].toBool()) return imp;
+			const QString resId = QJsonDocument::fromJson(imp["content"].toArray()[0].toObject()["text"].toString().toUtf8()).object()["save_id"].toString();
+			withAll (obj_resource, noone)
+			{
+				if (self->save_id.ToStr().QStr() == resId)
+				{
+					global::_app->env_background_image = self->id;
+					global::_app->env_background_image_show = true;
+					global::_app->env_background_image_type = StringType("sphere");
+					global::_app->project_changed = true;
+					break;
+				}
+			}
+		}
+		render_world_changed();
+		return MakeJsonResult(QJsonObject{
+			{"background_image_show", bool(global::_app->env_background_image_show > 0)},
+			{"background_image_rotation", global::_app->env_background_image_rotation.ToReal()},
+			{"indirect_lighting", bool(global::_app->project_render_indirect > 0)},
+			{"indirect_bounces", qint64(global::_app->project_render_indirect_bounces)}
+		});
+	}
+
+	QJsonObject McpServer::ToolRetargetPose(const QJsonObject& args)
+	{
+		obj_timeline* srcRoot = FindTimelineBySaveId(args["source_save_id"].toString());
+		obj_timeline* dstRoot = FindTimelineBySaveId(args["target_save_id"].toString());
+		if (!srcRoot || !dstRoot)
+			return MakeTextResult("source_save_id and target_save_id must exist.", true);
+		QMap<QString, obj_timeline*> srcBones, dstBones;
+		std::vector<std::string> srcNames, dstNames;
+		withAll (obj_timeline, noone)
+		{
+			if (self->part_of == srcRoot->id)
+			{
+				const QString n = self->model_part_name.ToStr().QStr().isEmpty() ? self->display_name.ToStr().QStr() : self->model_part_name.ToStr().QStr();
+				srcBones[n] = ObjTypeOpt(obj_timeline, self->id);
+				srcNames.push_back(n.toStdString());
+			}
+			else if (self->part_of == dstRoot->id)
+			{
+				const QString n = self->model_part_name.ToStr().QStr().isEmpty() ? self->display_name.ToStr().QStr() : self->model_part_name.ToStr().QStr();
+				dstBones[n] = ObjTypeOpt(obj_timeline, self->id);
+				dstNames.push_back(n.toStdString());
+			}
+		}
+		const auto mapping = Animation::MatchRigBones(srcNames, dstNames);
+		QJsonArray matchedArr, unmatchedArr;
+		for (const auto& [dstKey, srcKey] : mapping.matched)
+		{
+			obj_timeline* s = srcBones.value(QString::fromStdString(srcKey), nullptr);
+			obj_timeline* d = dstBones.value(QString::fromStdString(dstKey), nullptr);
+			if (!s || !d) continue;
+			QJsonObject vals{
+				{"ROT_X", s->value.Value(e_value_ROT_X).ToReal()},
+				{"ROT_Y", s->value.Value(e_value_ROT_Y).ToReal()},
+				{"ROT_Z", s->value.Value(e_value_ROT_Z).ToReal()},
+				{"BEND_ANGLE_X", s->value.Value(e_value_BEND_ANGLE_X).ToReal()},
+				{"BEND_ANGLE_Y", s->value.Value(e_value_BEND_ANGLE_Y).ToReal()},
+				{"BEND_ANGLE_Z", s->value.Value(e_value_BEND_ANGLE_Z).ToReal()}
+			};
+			ToolSetTimelineValues(QJsonObject{{"save_id", d->save_id.ToStr().QStr()}, {"values", vals}});
+			matchedArr.append(QJsonObject{{"target", QString::fromStdString(dstKey)}, {"source", QString::fromStdString(srcKey)}});
+		}
+		for (const auto& u : mapping.unmatchedTargets)
+			unmatchedArr.append(QString::fromStdString(u));
+		return MakeJsonResult(QJsonObject{
+			{"matched_count", matchedArr.size()},
+			{"unmatched_count", unmatchedArr.size()},
+			{"matched", matchedArr},
+			{"unmatched", unmatchedArr}
+		});
+	}
+
+	QJsonObject McpServer::ToolSmoothKeyframes(const QJsonObject& args)
+	{
+		obj_timeline* tl = FindTimelineBySaveId(args["save_id"].toString());
+		if (!tl || !tl->animated || tl->lock)
+			return MakeTextResult("An unlocked animated timeline is required.", true);
+		const double startF = args["start_frame"].toDouble(-1), endF = args["end_frame"].toDouble(-1);
+		if (!ValidKeyframeFrame(startF) || !ValidKeyframeFrame(endF) || startF > endF)
+			return MakeTextResult("Invalid start_frame / end_frame.", true);
+		const QString transition = args["transition"].toString("easeinoutquad").trimmed().toLower();
+		List* keys = FindList(tl->keyframe_list);
+		if (!keys)
+			return MakeJsonResult(QJsonObject{{"updated", 0}});
+		QJsonArray frames;
+		for (IntType n = 0; n < keys->vec.size(); ++n)
+		{
+			auto* key = ObjTypeOpt(obj_keyframe, keys->vec[n].value.ToInt());
+			if (!key) continue;
+			const double pos = key->position.ToReal();
+			if (pos >= startF && pos <= endF)
+			{
+				QJsonObject r = ToolAddKeyframe(QJsonObject{{"save_id", args["save_id"].toString()}, {"frame", pos}, {"values", QJsonObject{{"TRANSITION", transition}}}});
+				if (r["isError"].toBool()) return r;
+				frames.append(pos);
+			}
+		}
+		return MakeJsonResult(QJsonObject{{"save_id", args["save_id"].toString()}, {"transition", transition}, {"updated", frames.size()}, {"frames", frames}});
 	}
 
 	QJsonObject McpServer::ToolListEnums()

@@ -148,6 +148,9 @@ namespace CppProject
 		QJsonObject ToolIntrospectCapabilities();
 		QJsonObject ToolGetSceneSnapshot(const QJsonObject& args);
 		QJsonObject ToolBatchExecute(const QJsonObject& args);
+		QJsonObject ToolConfigureHdriEnvironment(const QJsonObject& args);
+		QJsonObject ToolRetargetPose(const QJsonObject& args);
+		QJsonObject ToolSmoothKeyframes(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);
@@ -171,6 +174,7 @@ namespace CppProject
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);
 		QJsonObject ToolGetShotContext(const QJsonObject& args);
 		QJsonObject ToolRenderCameraFrame(const QJsonObject& args);
+		QJsonObject ToolExportRenderPasses(const QJsonObject& args);
 		QJsonObject ToolExportVideo(const QJsonObject& args);
 		QJsonObject ToolExportImageSequence(const QJsonObject& args);
 		QJsonObject ToolRenderQueueAdd(const QJsonObject& args);

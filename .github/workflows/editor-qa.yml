@@ -34,7 +34,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/material_map_inspector_ui.cpp'
 
 permissions:
   contents: read
@@ -49,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'native-view-timing-integration' && 'render-export' || github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'native-view-timing-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -403,6 +402,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_signal_chamber.py" --disposable-editor "$port" --output-directory "$smoke/signal-chamber"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -498,13 +498,6 @@ jobs:
             cleanup
             trap - EXIT
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = render-export ] && [ "$GITHUB_REF_NAME" = native-view-timing-integration ]; then
-            if ! env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MATERIAL_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/material-map-ui-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/material-map-ui.log" 2>&1; then
-              tail -150 "$smoke/material-map-ui.log"; exit 1
-            fi
-            grep -F 'native alpha gradient and exact extruded mesh passed' "$smoke/material-map-ui.log"
-            grep -F 'native material map inspector loaded standalone and atlas pixels, exact channels and read-only history passed' "$smoke/material-map-ui.log"
-          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
@@ -552,6 +545,8 @@ jobs:
             grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
             grep -F 'native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified' "$smoke/keyframe-paste.log"
             grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
+            grep -F 'native planar mirror mix roughness tint record grouped history and exact persisted controls' "$smoke/keyframe-paste.log"
+            grep -F 'native rejected asset import preserves clean project redo and load format before valid retry' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -596,6 +591,7 @@ jobs:
             grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -769,6 +765,14 @@ jobs:
           path: |
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
+          if-no-files-found: warn
+
+      - name: save signal chamber
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-signal-chamber
+          path: ${{ runner.temp }}/editor-smoke/signal-chamber
           if-no-files-found: warn
 
       - name: report diagnostics

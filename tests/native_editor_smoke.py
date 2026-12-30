@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--signal-chamber-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -119,6 +120,13 @@ def main():
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
+                    )
+                if opts.signal_chamber_output is not None:
+                    print("native editor check: mcp_signal_chamber.py", flush=True)
+                    subprocess.run(
+                        [sys.executable, str(tests / "mcp_signal_chamber.py"), "--disposable-editor", str(port),
+                         "--output-directory", str(opts.signal_chamber_output.resolve())],
+                        env=env, check=True, timeout=600,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

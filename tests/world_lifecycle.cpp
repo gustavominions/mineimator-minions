@@ -14,6 +14,8 @@
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
+#include <QMessageBox>
+#include <QTimer>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QSpinBox>
@@ -1745,6 +1747,204 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativePlanarMirrorHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native mirror fixture directory failed");
+		const QString file = directory.filePath("mirror.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("mirror");
+		global::_app->project_file = StringType(file);
+		auto create = [&]() {
+			const auto before = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			if (!bench)
+				throw QString("native mirror fixture bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			bench->shape_type = e_shape_type_SURFACE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(appScope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+				{
+					auto* tl = ObjTypeOpt(obj_timeline, id);
+					if (tl && tl->type == e_tl_type_SURFACE)
+						return id;
+				}
+			throw QString("native mirror fixture surface missing");
+		};
+		const QVector<IntType> ids{create(), create(), create()};
+		QVector<VarType> saves;
+		for (IntType id : ids)
+			saves.append(ObjTypeOpt(obj_timeline, id)->save_id);
+		auto select = [&](const QVector<int>& selected) {
+			tl_deselect_all();
+			for (int i : selected)
+				tl_select(ScopeAny(ids[i]));
+			app_update_tl_edit(appScope);
+		};
+		select({0, 1});
+		action_tl_planar_mirror(appScope, true);
+		if (!project_save(appScope) || global::_app->project_changed)
+			throw QString("native mirror fixture clean save failed");
+		const RealType history = global::_app->history_amount;
+		using State = QVector<VarType>;
+		auto state = [&]() {
+			State out;
+			for (int i = 0; i < saves.size(); ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(saves[i]));
+				if (!tl || tl->type != e_tl_type_SURFACE || bool(tl->planar_mirror) != (i < 2))
+					throw QString("native mirror fixture timeline or enabled state changed");
+				out << tl->planar_mirror_mix << tl->planar_mirror_roughness << tl->planar_mirror_tint;
+			}
+			return out;
+		};
+		const State initial = state();
+		action_tl_planar_mirror_mix(appScope, 25, false);
+		action_tl_planar_mirror_mix(appScope, 40, false);
+		const State mix = state();
+		action_tl_planar_mirror_roughness(appScope, 35, false);
+		const State rough = state();
+		const IntType tint = make_color_rgb(31, 95, 183);
+		action_tl_planar_mirror_tint(appScope, tint);
+		const State changed = state();
+		if (mix[0] != 0.4 || mix[3] != 0.4 || rough[1] != 0.35 || rough[4] != 0.35 ||
+			changed[2] != tint || changed[5] != tint ||
+			changed[6] != initial[6] || changed[7] != initial[7] || changed[8] != initial[8])
+			throw QString("native mirror fixture authored controls failed");
+		std::fprintf(stderr, "native mirror mix roughness tint authored on two surfaces with unrelated control verified\n");
+		std::fflush(stderr);
+		if (!global::_app->project_changed || global::_app->history_amount != history + 3)
+			throw QString("native planar mirror controls changed saved project without dirty state or history");
+		select({2});
+		for (const State& expected : {rough, mix, initial})
+		{
+			action_toolbar_undo(appScope);
+			if (state() != expected || !ObjTypeOpt(obj_timeline, ids[2])->selected)
+				throw QString("native mirror fixture independent control undo failed");
+		}
+		for (const State& expected : {mix, rough, changed})
+		{
+			action_toolbar_redo(appScope);
+			if (state() != expected || !ObjTypeOpt(obj_timeline, ids[2])->selected)
+				throw QString("native mirror fixture independent control redo failed");
+		}
+		if (!project_save(appScope))
+			throw QString("native mirror fixture final save failed");
+		select({0, 1});
+		const RealType cleanHistory = global::_app->history_amount;
+		action_tl_planar_mirror_mix(appScope, 40, false);
+		if (global::_app->project_changed || global::_app->history_amount != cleanHistory || state() != changed)
+			throw QString("native mirror fixture no-op changed clean project");
+		if (!project_load(appScope, StringType(file), true) || state() != changed)
+			throw QString("native mirror fixture persisted controls differ");
+		std::fprintf(stderr, "native planar mirror mix roughness tint record grouped history and exact persisted controls\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeRejectedAssetHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native rejected asset fixture directory failed");
+		const QString file = directory.filePath("asset-history.miproject");
+		const QString rejected = directory.filePath("newer.miproject");
+		const QString valid = directory.filePath("valid.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("asset-history");
+		global::_app->project_file = StringType(file);
+		const IntType camera = new_tl(e_tl_type_CAMERA);
+		auto* timeline = ObjTypeOpt(obj_timeline, camera);
+		if (!timeline)
+			throw QString("native rejected asset fixture camera failed");
+		timeline->name = StringType("asset import camera");
+		tl_update_list(appScope);
+		tl_update_length();
+		tl_update_matrix(appScope);
+		const VarType cameraId = timeline->save_id;
+		const RealType originalTempo = global::_app->project_tempo.ToReal();
+		const RealType editedTempo = originalTempo == 32 ? 48 : 32;
+		action_project_tempo(appScope, editedTempo, false);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != originalTempo || global::_app->history_pos != 1 ||
+			!project_save(appScope) || global::_app->project_changed)
+			throw QString("native rejected asset fixture clean saved redo missing");
+		auto bytes = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native rejected asset fixture read failed");
+			return file.readAll();
+		};
+		auto write = [](const QString& path, const QByteArray& data) {
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
+				throw QString("native rejected asset fixture write failed");
+		};
+		const QByteArray initial = bytes(file);
+		const QJsonObject document = QJsonDocument::fromJson(initial).object();
+		if (!document.value("format").isDouble())
+			throw QString("native rejected asset fixture native format missing");
+		QJsonObject newer = document;
+		newer["format"] = document["format"].toInt() + 100;
+		write(rejected, QJsonDocument(newer).toJson(QJsonDocument::Compact));
+		write(valid, initial);
+		const VarType oldFormat = global::load_format;
+		const RealType amount = global::_app->history_amount;
+		const VarType redo = global::_app->history.Value(0);
+		const auto timelines = Object::GetAll(ID_obj_timeline);
+		const auto templates = Object::GetAll(ID_obj_template);
+		const auto resources = Object::GetAll(ID_obj_resource);
+		bool seen = false, expected = false;
+		QTimer dismiss;
+		QObject::connect(&dismiss, &QTimer::timeout, [&]() {
+			if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+			{
+				seen = true;
+				expected = box->text() == text_get({ StringType("error/open_project_newer") }).ToStr().QStr();
+				box->accept();
+			}
+		});
+		dismiss.start(20);
+		const bool loaded = asset_load(appScope, StringType(rejected));
+		dismiss.stop();
+		if (loaded || !seen || !expected || Object::GetAll(ID_obj_timeline) != timelines ||
+			Object::GetAll(ID_obj_template) != templates || Object::GetAll(ID_obj_resource) != resources ||
+			global::_app->project_file != StringType(file) || global::_app->project_tempo != originalTempo ||
+			save_id_find(cameraId) != camera || bytes(file) != initial)
+			throw QString("native rejected asset fixture failed to reject newer file without object mutation");
+		std::fprintf(stderr, "native newer project asset rejection dialog and unchanged live scene and file verified\n");
+		std::fflush(stderr);
+		if (global::_app->history_amount != amount || global::_app->history_pos != 1 ||
+			global::_app->history.Value(0) != redo || global::_app->project_changed)
+			throw QString("native rejected asset import discarded redo or dirtied project");
+		if (global::load_format != oldFormat)
+			throw QString("native rejected asset import changed previous load format");
+		action_toolbar_redo(appScope);
+		if (global::_app->project_tempo != editedTempo || !global::_app->project_changed)
+			throw QString("native rejected asset fixture preserved redo failed");
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != originalTempo || !project_save(appScope))
+			throw QString("native rejected asset fixture preserved undo failed");
+		if (!asset_load(appScope, StringType(valid)) || !global::_app->project_changed)
+			throw QString("native rejected asset fixture valid retry failed");
+		int cameras = 0;
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+		{
+			auto* tl = ObjTypeOpt(obj_timeline, id);
+			if (tl && tl->type == e_tl_type_CAMERA && tl->name == "asset import camera")
+				++cameras;
+		}
+		if (cameras != 2 || save_id_find(cameraId) != camera || bytes(valid) != initial)
+			throw QString("native rejected asset fixture valid retry changed original");
+		std::fprintf(stderr, "native rejected asset import preserves clean project redo and load format before valid retry\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1800,6 +2000,10 @@ namespace CppProject
 			CheckNativeHistoryDirtySave(scope);
 			project_reset(scope);
 			CheckNativeSubtreeVisibilityLock(scope);
+			project_reset(scope);
+			CheckNativePlanarMirrorHistory(scope);
+			project_reset(scope);
+			CheckNativeRejectedAssetHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

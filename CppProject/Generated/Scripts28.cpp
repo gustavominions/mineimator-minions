@@ -340,22 +340,29 @@ namespace CppProject
 			}
 		}
 		IntType hobj = null_;
-		if (!global::history_redo)
-			hobj = history_set(self, ID_asset_load);
+		const VarType previousFormat = global::load_format;
 		IntType rootmap;
 		if (!legacy)
 		{
 			log({ /*"Opening asset"*/ STR(1132), fn });
 			rootmap = project_load_start(fn);
 			if (rootmap == null_)
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
 		}
 		else
 		{
 			log({ /*"Opening legacy asset"*/ STR(1133), fn });
 			if (!project_load_legacy_start(fn))
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
 		}
+		if (!global::history_redo)
+			hobj = history_set(self, ID_asset_load);
 		
 		project_reset_loaded(self);
 		project_update_counts();

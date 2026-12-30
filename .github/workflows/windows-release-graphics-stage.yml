@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'tests/material_map_inspector_ui.cpp'
+      - 'tests/mcp_signal_chamber.py'
+      - 'tests/native_editor_smoke.py'
 
 permissions:
   contents: read
@@ -92,8 +94,8 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused alpha geometry and material map
-        timeout-minutes: 15
+      - name: native smoke, signal chamber and material map
+        timeout-minutes: 25
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -101,7 +103,8 @@ jobs:
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d
+          $chamber = "$env:RUNNER_TEMP\signal-chamber-d3d"
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --signal-chamber-output $chamber
           if ($LASTEXITCODE -ne 0) { throw "native smoke failed" }
           $stdout = "$env:RUNNER_TEMP\material-map-stdout.log"
           $stderr = "$env:RUNNER_TEMP\material-map-stderr.log"
@@ -117,3 +120,11 @@ jobs:
             Get-Content -LiteralPath $stdout -Tail 80 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
           }
+
+      - name: save native D3D signal chamber
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-signal-chamber
+          path: ${{ runner.temp }}/signal-chamber-d3d
+          if-no-files-found: warn

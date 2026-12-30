@@ -10,7 +10,7 @@ on:
         options:
           - regenerate
           - release
-        default: regenerate
+        default: release
 
   push:
     branches:
@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: spatial-shader-d3d-${{ github.ref }}-${{ inputs.mode || 'regenerate' }}
+  group: spatial-shader-d3d-${{ github.ref }}-${{ inputs.mode || 'release' }}
   cancel-in-progress: true
 
 env:
@@ -98,7 +98,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           . .\WinUtils.ps1
           Import-VisualStudioEnvironment -TargetArchitecture x64
-          $config = if ("${{ inputs.mode || 'regenerate' }}" -eq "regenerate") { "RelWithDebInfo" } else { "Release" }
+          $config = if ("${{ inputs.mode || 'release' }}" -eq "regenerate") { "RelWithDebInfo" } else { "Release" }
           cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" "-DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-editor --config $config --parallel $env:JOBS
@@ -115,19 +115,19 @@ jobs:
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
           if (!(Test-Path $app)) { throw "installed editor missing" }
-          if ("${{ inputs.mode || 'regenerate' }}" -eq "release") {
+          if ("${{ inputs.mode || 'release' }}" -eq "release") {
             . .\WinUtils.ps1
             Import-VisualStudioEnvironment -TargetArchitecture x64
             $imports = dumpbin /dependents "$app"
             if ($LASTEXITCODE -ne 0 -or $imports -match 'd3dcompiler.*\.dll') { throw "release imports shader compiler" }
           }
-          python tests/spatial_shader_stage.py --app "$app" --repo "$env:GITHUB_WORKSPACE" --mode "${{ inputs.mode || 'regenerate' }}" --output "$env:RUNNER_TEMP\spatial-shader-stage" --qrc "$env:GITHUB_WORKSPACE\build-editor\index.qrc"
+          python tests/spatial_shader_stage.py --app "$app" --repo "$env:GITHUB_WORKSPACE" --mode "${{ inputs.mode || 'release' }}" --output "$env:RUNNER_TEMP\spatial-shader-stage" --qrc "$env:GITHUB_WORKSPACE\build-editor\index.qrc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spatial-shader-${{ inputs.mode || 'regenerate' }}-${{ github.sha }}
+          name: spatial-shader-${{ inputs.mode || 'release' }}-${{ github.sha }}
           path: ${{ runner.temp }}/spatial-shader-stage
           if-no-files-found: warn
           retention-days: 7

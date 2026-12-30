@@ -1784,6 +1784,29 @@ namespace CppProject
 				check(sound->type == e_res_type_SOUND && switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
 					"wrong direct sound source binding");
 				sourceSaveId = sound->save_id;
+				tl_deselect_all();
+				tl_select(ScopeAny(direct->id));
+				app_update_tl_edit(scope);
+				if (direct->animated)
+				{
+					check(ds_list_size(direct->keyframe_list) <= 1, "direct source cannot become nonanimated");
+					action_tl_animated(scope, false);
+				}
+				check(!direct->animated && ds_list_size(direct->keyframe_list) == 0 &&
+					direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
+					"native unanimated direct source conversion failed");
+				check(project_save(scope), "native static audio source save failed");
+				check(project_load(scope, StringType(project), true), "native static audio source reopen failed");
+				phase = 2;
+				return true;
+			}
+			else if (phase == 2)
+			{
+				if (!sound || !sound->ready)
+					return true;
+				check(!direct->animated && sound->save_id == sourceSaveId &&
+					switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
+					"static and keyed durable sources did not reopen");
 				global::_app->timeline_marker = IntType(5);
 				app_update_animate(scope, false, null_, true);
 				originalZ = cube->world_pos.Value(Z_).ToReal();
@@ -1798,9 +1821,9 @@ namespace CppProject
 				app_update_animate(scope, false, null_, true);
 				check(std::abs(cube->world_pos.Value(Z_).ToReal()) < 1e-6, "deleted direct source still moves matrix");
 				action_toolbar_undo(scope);
-				phase = 2;
+				phase = 3;
 			}
-			else if (phase == 2)
+			else if (phase == 3)
 			{
 				const VarType restored = save_id_find(sourceSaveId);
 				obj_resource* replacement = restored == null_ ? nullptr : ObjTypeOpt(obj_resource, restored.ToInt());

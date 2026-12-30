@@ -26,6 +26,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_audio_reactive.py'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

@@ -191,10 +191,19 @@ with tempfile.TemporaryDirectory(prefix="minions-reactive-") as tmp:
     document = json.loads(saved.read_text(encoding="utf-8"))
     mod_records = [t for t in document["timelines"] if t["id"] in (track_mod, direct_mod)]
     assert len(mod_records) == 2
+    def source_fields(record):
+        if record.get("animated", False):
+            assert "current_values" not in record and record["keyframes"], record
+            maps = [record.get("default_values", {}), *record["keyframes"].values()]
+        else:
+            maps = [record.get("default_values", {}), record.get("current_values", {})]
+        return [(values, k) for values in maps for k in values if k.lower() == "modifier_audio_source"]
+
     for record, expected in ((next(t for t in mod_records if t["id"] == track_mod), track),
                              (next(t for t in mod_records if t["id"] == direct_mod), rb["save_id"])):
-        refs = {k.lower(): v for k, v in record["current_values"].items()}
-        assert refs["modifier_audio_source"] == expected, record
+        fields = source_fields(record)
+        assert fields and any(values[key] == expected for values, key in fields), record
+        assert all(values[key] in (None, expected) for values, key in fields), record
     assert call("project_action", action="open", path=str(saved))["loaded"]
     ra = ready(ra["filename"])
     rb = ready(rb["filename"])
@@ -239,9 +248,10 @@ with tempfile.TemporaryDirectory(prefix="minions-reactive-") as tmp:
     for record in document["timelines"]:
         if record["id"] not in (track_mod, direct_mod):
             continue
-        values = record["current_values"]
-        key = next(k for k in values if k.lower() == "modifier_audio_source")
-        values[key] = rb["id"] if record["id"] == direct_mod else direct_cube
+        fields = source_fields(record)
+        assert fields, record
+        for values, key in fields:
+            values[key] = rb["id"] if record["id"] == direct_mod else direct_cube
     old_file.write_text(json.dumps(document), encoding="utf-8")
     assert call("project_action", action="open", path=str(old_file))["loaded"]
     ready(ra["filename"])

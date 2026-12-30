@@ -199,6 +199,7 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
+            if ($cameraOutput -notmatch 'native font binding project released and temporary directory removed') { throw "missing disposable font cleanup evidence" }
             if ($cameraOutput -notmatch 'native 3d cube LUT baseline rejects BOM and truncates quoted title' -or
                 $cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
                 $cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or

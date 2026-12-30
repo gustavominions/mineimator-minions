@@ -56,6 +56,8 @@ def wait_ready(proc, opener, url, port, timeout=240):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8",errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8",errors="backslashreplace")
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
@@ -80,6 +82,8 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["MINEIMATOR_NATIVE_RELEASE_FOLDER"] = str(root / "release-font-binding")
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",

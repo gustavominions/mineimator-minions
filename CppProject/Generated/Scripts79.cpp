@@ -812,6 +812,9 @@ namespace CppProject
 		render_set_uniform(e_uniform_GRADE_LIFT, project ? global::_app->project_grade_lift : 0.0);
 		render_set_uniform(e_uniform_GRADE_GAMMA, project ? global::_app->project_grade_gamma : 1.0);
 		render_set_uniform(e_uniform_GRADE_GAIN, project ? global::_app->project_grade_gain : 1.0);
+		render_set_uniform_color(e_uniform_GRADE_LIFT_COLOR, project && project_grade_color_active(global::_app->project_grade_lift_color) ? global::_app->project_grade_lift_color : c_white, IntType(1));
+		render_set_uniform_color(e_uniform_GRADE_GAMMA_COLOR, project && project_grade_color_active(global::_app->project_grade_gamma_color) ? global::_app->project_grade_gamma_color : c_white, IntType(1));
+		render_set_uniform_color(e_uniform_GRADE_GAIN_COLOR, project && project_grade_color_active(global::_app->project_grade_gain_color) ? global::_app->project_grade_gain_color : c_white, IntType(1));
 		if (!camera)
 			return;
 		render_set_uniform(e_uniform_CONTRAST, global::render_camera_effects.Value(e_value_CAM_FX_CONTRAST) + IntType(1));

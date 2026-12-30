@@ -1587,6 +1587,9 @@ namespace CppProject
 			p["lift"] = MakeProp("number", "Creative shadow lift from -1 to 1; zero is neutral");
 			p["grade_gamma"] = MakeProp("number", "Creative midtone gamma from 0.1 to 4; one is neutral, distinct from technical gamma");
 			p["gain"] = MakeProp("number", "Creative highlight gain from 0 to 4; one is neutral");
+			p["lift_color"] = MakeProp("string", "Creative shadow color #RRGGBB; any grayscale is neutral");
+			p["grade_gamma_color"] = MakeProp("string", "Creative midtone color #RRGGBB; any grayscale is neutral");
+			p["gain_color"] = MakeProp("string", "Creative highlight color #RRGGBB; any grayscale is neutral");
 			tools.append(MakeToolDef("set_color_grading", "Set project grading controls. All values are validated before editing; each changed control has its own native undo entry.", p));
 		}
 		{
@@ -4088,6 +4091,9 @@ namespace CppProject
 		out["lift"] = global::_app->project_grade_lift;
 		out["grade_gamma"] = global::_app->project_grade_gamma;
 		out["gain"] = global::_app->project_grade_gain;
+		out["lift_color"] = ColorToHex(global::_app->project_grade_lift_color);
+		out["grade_gamma_color"] = ColorToHex(global::_app->project_grade_gamma_color);
+		out["gain_color"] = ColorToHex(global::_app->project_grade_gain_color);
 		return MakeJsonResult(out);
 	}
 
@@ -4105,6 +4111,9 @@ namespace CppProject
 		double lift = app->project_grade_lift;
 		double gradeGamma = app->project_grade_gamma;
 		double gain = app->project_grade_gain;
+		IntType liftColor = app->project_grade_lift_color;
+		IntType gammaColor = app->project_grade_gamma_color;
+		IntType gainColor = app->project_grade_gain_color;
 
 		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
 		{
@@ -4156,6 +4165,18 @@ namespace CppProject
 				else
 					gain = value;
 			}
+			else if (it.key() == "lift_color" || it.key() == "grade_gamma_color" || it.key() == "gain_color")
+			{
+				IntType color = c_white;
+				if (!it.value().isString() || !project_grade_parse_color(StringType(it.value().toString()), color))
+					return MakeTextResult(it.key() + " must be #RRGGBB.", true);
+				if (it.key() == "lift_color")
+					liftColor = color;
+				else if (it.key() == "grade_gamma_color")
+					gammaColor = color;
+				else
+					gainColor = color;
+			}
 			else
 				return MakeTextResult("Unknown grading control: " + it.key(), true);
 		}
@@ -4167,7 +4188,11 @@ namespace CppProject
 		const bool changeLift = lift != app->project_grade_lift;
 		const bool changeGradeGamma = gradeGamma != app->project_grade_gamma;
 		const bool changeGain = gain != app->project_grade_gain;
-		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain)
+		const bool changeLiftColor = liftColor != app->project_grade_lift_color;
+		const bool changeGammaColor = gammaColor != app->project_grade_gamma_color;
+		const bool changeGainColor = gainColor != app->project_grade_gain_color;
+		if (changeTone || changeExposure || changeGamma || changeWarmth || changeLift || changeGradeGamma || changeGain ||
+			changeLiftColor || changeGammaColor || changeGainColor)
 		{
 			QScopedValueRollback<BoolType> separate(global::history_separate, true);
 			if (changeTone)
@@ -4184,6 +4209,12 @@ namespace CppProject
 				action_project_grade_gamma(ScopeAny(app->id), RealType(gradeGamma), IntType(0));
 			if (changeGain)
 				action_project_grade_gain(ScopeAny(app->id), RealType(gain), IntType(0));
+			if (changeLiftColor)
+				action_project_grade_lift_color(ScopeAny(app->id), liftColor);
+			if (changeGammaColor)
+				action_project_grade_gamma_color(ScopeAny(app->id), gammaColor);
+			if (changeGainColor)
+				action_project_grade_gain_color(ScopeAny(app->id), gainColor);
 			app->project_changed = true;
 			view_changed();
 		}

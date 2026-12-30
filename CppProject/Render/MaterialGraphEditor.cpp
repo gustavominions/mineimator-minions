@@ -1,4 +1,5 @@
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialPresetLibrary.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphLayout.hpp"
 #include "Render/MaterialGraphEdit.hpp"
@@ -145,6 +146,37 @@ namespace CppProject::MaterialGraph
 				auto* add = addButton = button("Add node", "shaderAddNode");
 				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
 				auto* duplicate = duplicateButton = button("Duplicate selected", "shaderDuplicateNodes");
+				auto* searchBox = new QLineEdit;
+				searchBox->setObjectName("shaderNodeSearch");
+				searchBox->setPlaceholderText("Filter nodes...");
+				searchBox->setMaximumWidth(140);
+				connect(searchBox, &QLineEdit::textChanged, this, [this](const QString& query) {
+					const QString q = query.trimmed().toLower();
+					for (auto it = cards.constBegin(); it != cards.constEnd(); ++it)
+					{
+						const Node* n = Find(it.key());
+						const bool match = q.isEmpty() || (n && NodeName(*n).toLower().contains(q));
+						it.value()->setOpacity(match ? 1.0 : 0.25);
+					}
+				});
+				auto* presetCombo = new QComboBox;
+				presetCombo->setObjectName("shaderPresetCombo");
+				for (const auto& p : BuiltinMaterialPresets())
+					presetCombo->addItem(QString::fromLatin1(p.name), QString::fromLatin1(p.id));
+				auto* loadPreset = button("Load preset", "shaderLoadPreset");
+				connect(loadPreset, &QPushButton::clicked, this, [this, presetCombo] {
+					if (unavailable) return;
+					const auto* p = FindMaterialPreset(presetCombo->currentData().toString());
+					if (!p) return;
+					auto doc = LoadDocument(QString::fromLatin1(p->graphJson));
+					if (!doc || !doc->compiled) return;
+					UseDocument(doc);
+					pending = 0;
+					clearRequested = false;
+					dirty = doc->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
 				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
@@ -152,6 +184,9 @@ namespace CppProject::MaterialGraph
 				tools->addWidget(add);
 				tools->addWidget(remove);
 				tools->addWidget(duplicate);
+				tools->addWidget(searchBox);
+				tools->addWidget(presetCombo);
+				tools->addWidget(loadPreset);
 				tools->addStretch();
 				tools->addWidget(clear);
 				tools->addWidget(reload);

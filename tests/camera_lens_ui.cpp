@@ -97,6 +97,62 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			auto* subject = createCamera();
+			const VecType origin = point3D_copy(camera->world_pos);
+			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
+			const VecType direction = vec3_normalize(vec3_sub(ahead, origin));
+			const VecType position = vec3_add(origin, vec3_mul(direction, IntType(100)));
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position);
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position, true);
+			tl_update_values(ScopeAny(subject->id));
+			subject->update_matrix = true;
+			tl_update_matrix(ScopeAny(subject->id));
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_DOF), "Native DOF creation failed");
+			obj_timeline* effect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_DOF)
+							effect = child;
+			check(effect, "Native DOF child missing");
+			action_tl_keyframe_create(scope, effect->id, IntType(0));
+			tl_camera_effects_reset();
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			CameraLens::FocusReading focus;
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.depth == 100,
+				"Native optical target depth invalid: " + error);
+			const double previous = focus.previousDepth;
+			check(previous != focus.depth, "Native DOF fixture already focused");
+			const RealType focusHistory = global::_app->history_amount;
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Focus dialog did not open");
+			auto* target = dialog->findChild<QComboBox*>("cameraFocusTarget");
+			auto* focusApply = dialog->findChild<QPushButton*>("cameraFocusApply");
+			auto* focusStatus = dialog->findChild<QLabel*>("cameraFocusStatus");
+			check(target && focusApply && focusStatus && !focusApply->isEnabled(), "Native focus controls missing");
+			target->setCurrentIndex(target->findData(subject->save_id.ToStr().QStr()));
+			check(focusApply->isEnabled(), "Native focus target not selectable");
+			focusApply->click();
+			qApp->processEvents();
+			check(focusStatus->text().contains("saved") &&
+				CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100 &&
+				global::_app->history_amount == focusHistory + 1 &&
+				other->selected && !camera->selected, "Native focus apply failed: " + focusStatus->text());
+			focusApply->click();
+			check(global::_app->history_amount == focusHistory + 1, "Focus no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == previous,
+				"Native focus undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
+				"Native focus redo failed");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -152,4 +152,89 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     audio = call("get_timeline", name="typed-audio")["save_id"]
     compare(inspect(audio), b, sb, 0.4, 1.5, 0.005, -0.02, tempo)
     waveform(b, second_samples, second["filename"])
+    work = call("create_object", type="audio_track", name="query-audio")["save_id"]
+    for frame, duration in ((10, 0.1), (11, 0.15), (20, 0.1)):
+        call("add_keyframe", save_id=work, frame=frame, values={"sound_obj": b})
+        call("configure_audio_clip", save_id=work, frame=frame, duration_seconds=duration)
+    call("set_timeline_flags", save_id=work, hide=True, lock=True)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    all_rows = call("list_audio_clips", save_id=work)["clips"]
+    resolved = [r for r in all_rows if r["timing_resolved"]]
+    assert [r["frame"] for r in resolved] == [10, 11, 20], all_rows
+    for row in resolved:
+        assert row["save_id"] == work and row["source_ready"] and row["resource_save_id"] == b, row
+        assert row["hidden"] and row["locked"], row
+        native = call("configure_audio_clip", save_id=work, frame=row["frame"])
+        for field in ("duration_frames", "duration_seconds", "end_frame", "pitch", "volume",
+                      "source_duration_seconds", "trim_start_seconds", "tail_adjustment_seconds", "loop"):
+            assert row[field] == native[field], (row, native, field)
+    first = resolved[0]
+    query = dict(save_id=work, start_frame=10, end_frame=first["end_frame"])
+    intersection = call("list_audio_clips", **query)["clips"]
+    expected = [r for r in resolved if r["frame"] < first["end_frame"] and r["end_frame"] > 10]
+    assert intersection == expected, intersection
+    page1 = call("list_audio_clips", **query, limit=1)
+    assert page1["clips"] == expected[:1], page1
+    if len(expected) > 1:
+        assert page1["page"]["next_offset"] == 1, page1
+        page2 = call("list_audio_clips", **query, limit=1, offset=1)
+        assert page2["clips"] == expected[1:2], page2
+    boundary = call("list_audio_clips", save_id=work, start_frame=first["end_frame"], end_frame=20)
+    assert all(r["frame"] != 10 and r["frame"] != 20 for r in boundary["clips"]), boundary
+    full = call("list_audio_clips")["clips"]
+    assert {r["save_id"] for r in full if r["timing_resolved"]} == {audio, work}, full
+    for args in ({"start_frame": 10}, {"start_frame": 10, "end_frame": 10}, {"limit": 257}, {"save_id": "minecraft"}):
+        call("list_audio_clips", error=True, **args)
+    after = call("get_app_state")
+    for field in ("project_changed", "timeline_marker", "selected_save_ids"):
+        assert after[field] == state[field], (field, state, after)
     print("native bounded waveform, one-action audio clip edit history, trims, loop and persistence verified")
+    track2 = call("create_object", type="audio_track", name="gain-audio")["save_id"]
+    cube = call("create_object", type="cube", name="gain-control")["save_id"]
+    for target, frame, gain in ((audio, 4, 0.75), (track2, 5, 0.8), (track2, 7, 0.9)):
+        call("add_keyframe", save_id=target, frame=frame, values={
+            "sound_obj": b, "sound_volume": gain, "sound_pitch": 1.2,
+            "sound_start": 0.015, "sound_end": 0.03,
+        })
+    targets = [
+        {"save_id": audio, "frame": 2, "volume": 0.1},
+        {"save_id": audio, "frame": 4, "volume": 0.2},
+        {"save_id": track2, "frame": 5, "volume": 0.3},
+    ]
+    def snapshot():
+        result = []
+        for target, frame in ((audio, 2), (audio, 4), (track2, 5), (track2, 7)):
+            result.append(call("configure_audio_clip", save_id=target, frame=frame))
+        return result
+    call("select_timelines", save_ids=[cube])
+    call("set_playback", marker=5)
+    call("project_action", action="save")
+    state = call("get_app_state")
+    baseline = snapshot()
+    call("set_audio_clip_gains", targets=[targets[0], targets[0]], error=True)
+    call("set_audio_clip_gains", targets=[targets[0], dict(targets[1], frame=777)], error=True)
+    call("set_audio_clip_gains", targets=[targets[0], dict(targets[1], volume=1.1)], error=True)
+    assert snapshot() == baseline and not call("get_app_state")["project_changed"]
+    result = call("set_audio_clip_gains", targets=targets)
+    assert result["changed"] == 3 and result["undo_grouped"], result
+    assert [r["volume"] for r in result["targets"]] == [0.1, 0.2, 0.3], result
+    changed = snapshot()
+    expected = [dict(row, volume=gain) for row, gain in zip(baseline, (0.1, 0.2, 0.3, 0.9))]
+    assert changed == expected, (changed, expected)
+    assert call("get_app_state")["selected_save_ids"] == state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"] == state["timeline_marker"]
+    assert call("set_audio_clip_gains", targets=targets)["changed"] == 0
+    call("select_timelines", save_ids=[track2])
+    call("history_action", action="undo")
+    assert snapshot() == baseline
+    call("history_action", action="redo")
+    assert snapshot() == expected
+    saved = call("project_action", action="save")["path"]
+    assert call("project_action", action="open", path=saved)["loaded"]
+    ready(second["filename"])
+    audio = call("get_timeline", name="typed-audio")["save_id"]
+    track2 = call("get_timeline", name="gain-audio")["save_id"]
+    assert snapshot() == expected
+    print("native grouped audio gain edit, rejection, selection, undo/redo and persistence verified")
+    print("native audio clip interval query, pagination, metadata and read-only scene state verified")

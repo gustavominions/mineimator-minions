@@ -260,6 +260,30 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
 				"Native focus redo failed");
+			auto* bokeh = dialog->findChild<QComboBox*>("cameraBokehShape");
+			auto* bokehApply = dialog->findChild<QPushButton*>("cameraBokehApply");
+			auto* bokehStatus = dialog->findChild<QLabel*>("cameraBokehStatus");
+			check(bokeh && bokehApply && bokehStatus, "Native bokeh controls missing");
+			QJsonObject originalDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, originalDof, error), "Native DOF key unavailable");
+			const RealType bokehHistory = global::_app->history_amount;
+			bokeh->setCurrentIndex(bokeh->findData(6));
+			bokehApply->click();
+			QJsonObject shapedDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) &&
+				shapedDof["blades"].toInt() == 6 && bokehStatus->text().contains("saved") &&
+				global::_app->history_amount == bokehHistory + 1 && other->selected && !camera->selected,
+				"Native bokeh preset apply failed");
+			for (auto it = originalDof.constBegin(); it != originalDof.constEnd(); ++it)
+				if (it.key() != "blades")
+					check(shapedDof[it.key()] == it.value(), "Bokeh preset changed unrelated native setting");
+			bokehApply->click();
+			check(global::_app->history_amount == bokehHistory + 1, "Native bokeh no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof == originalDof, "Native bokeh undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof["blades"].toInt() == 6, "Native bokeh redo failed");
+			std::fprintf(stderr, "native camera bokeh shape preset panel and grouped history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			QJsonObject cut;

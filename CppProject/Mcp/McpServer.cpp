@@ -1998,6 +1998,18 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing direct bloom effect keyframe");
+			p["radius"] = MakeProp("number", "Native bloom radius multiplier");
+			p["intensity"] = MakeProp("number", "Native bloom intensity multiplier");
+			p["threshold"] = MakeProp("number", "Native highlight threshold");
+			p["transition"] = MakeProp("number", "Native highlight threshold transition");
+			p["ratio"] = MakeProp("number", "Native bloom ratio 0 to 1");
+			p["tint"] = MakeProp("string", "Native RGB bloom blend color #RRGGBB");
+			tools.append(MakeToolDef("configure_camera_bloom", "Read or edit native highlight bloom radius, intensity, threshold, transition, ratio and tint on one direct camera bloom keyframe, as one undo action.", p, {"camera_save_id", "frame"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
 			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
 			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
 			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
@@ -2439,6 +2451,7 @@ namespace CppProject
 		if (name == "set_video_template") return ToolSetVideoTemplate(args);
 		if (name == "get_camera_exposure") return ToolCameraExposure(args, false);
 		if (name == "configure_camera_dof") return ToolConfigureCameraDof(args);
+		if (name == "configure_camera_bloom") return ToolConfigureCameraBloom(args);
 		if (name == "set_camera_exposure_keys") return ToolCameraExposure(args, true);
 		if (name == "get_camera_lens") return ToolGetCameraLens(args);
 		if (name == "set_camera_lens") return ToolSetCameraLens(args);
@@ -4518,6 +4531,20 @@ namespace CppProject
 		QJsonObject result;
 		QString error;
 		return CameraLens::ConfigureDof(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
+			? MakeJsonResult(result) : MakeTextResult(error, true);
+	}
+
+	QJsonObject McpServer::ToolConfigureCameraBloom(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+			return MakeTextResult("Specify camera_save_id and an existing bloom effect keyframe.", true);
+		QJsonObject edits = args;
+		edits.remove("camera_save_id");
+		edits.remove("frame");
+		QJsonObject result;
+		QString error;
+		return CameraLens::ConfigureBloom(FindCameraByArg(args), args["frame"].toDouble(), edits, result, error)
 			? MakeJsonResult(result) : MakeTextResult(error, true);
 	}
 

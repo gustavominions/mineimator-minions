@@ -26,6 +26,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_pack_resource_index_bench.py'
 
 permissions:
   contents: read

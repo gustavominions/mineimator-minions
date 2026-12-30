@@ -63,10 +63,17 @@ def ready(filenames, timeout=180):
         time.sleep(0.25)
     raise AssertionError(("resource readiness", filenames))
 
-def snapshot(expected):
+def snapshot(custom_names=(), min_resources=None):
     result = call("stage_pack_texture_snapshot")
-    assert result["valid"] and result["active_count"] == expected, result
-    assert len(result["packs"]) == expected and result["resource_count"] >= opts.resources
+    assert result["valid"], result
+    builtin = [entry for entry in result["packs"] if entry["builtin"]]
+    custom = [entry for entry in result["packs"] if not entry["builtin"]]
+    assert len(builtin) == 1 and builtin[0]["filename"] == "", result
+    assert sorted(entry["filename"] for entry in custom) == sorted(custom_names), result
+    assert result["active_count"] == len(result["packs"]) == 1 + len(custom_names), result
+    if min_resources is None:
+        min_resources = opts.resources + 1 + len(custom_names)
+    assert result["resource_count"] >= min_resources
     for entry in result["packs"]:
         assert entry["entries"] > 0 and entry["pages"]
         assert all(page["locations"] > 0 and len(page["rgba_sha256"]) == 64 for page in entry["pages"])
@@ -120,6 +127,10 @@ def measure(camera, phase, active, resource_count, groups):
     return rows, expected
 
 assert call("get_app_state")["assets_ready"]
+initial_resources = call("list_resources")["resources"]
+assert len(initial_resources) == 1 and initial_resources[0]["save_id"] == "minecraft" and initial_resources[0]["ready"]
+initial = snapshot(min_resources=1)
+assert initial["resource_count"] == 1
 with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     root = Path(tmp)
     project = root / "project"
@@ -164,9 +175,10 @@ with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     no_pack_path.write_bytes(path.read_bytes())
     assert call("project_action", action="open", path=str(path))["loaded"]
     ready(filenames)
-    snapshots = {"no_pack_before": snapshot(0)}
-    rows, no_pack = measure(camera, "no_pack", 0, snapshots["no_pack_before"]["resource_count"], opts.groups)
-    snapshots["no_pack_after"] = snapshot(0)
+    snapshots = {"initial_builtin": initial, "vanilla_before": snapshot()}
+    rows, no_pack = measure(camera, "vanilla", snapshots["vanilla_before"]["active_count"],
+                            snapshots["vanilla_before"]["resource_count"], opts.groups)
+    snapshots["vanilla_after"] = snapshot()
 
     pack_names = ("texture-index-pack-a.zip", "texture-index-pack-b.zip")
     pack_ids = []
@@ -177,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
         assert loaded["filename"] == name, loaded
         pack_ids.append(loaded["save_id"])
         ready(filenames | set(pack_names[:len(pack_ids)]))
-        snapshots[f"import_{len(pack_ids)}"] = snapshot(len(pack_ids))
+        snapshots[f"import_{len(pack_ids)}"] = snapshot(pack_names[:len(pack_ids)])
         assert (project / name).read_bytes() == source.read_bytes()
     assert call("project_action", action="save")["saved"]
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -185,16 +197,18 @@ with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     assert call("project_action", action="open", path=str(path))["loaded"]
     ready(filenames | set(pack_names))
-    snapshots["two_pack_before"] = snapshot(2)
-    more, pack_a = measure(camera, "two_pack", 2, snapshots["two_pack_before"]["resource_count"], opts.groups)
+    snapshots["two_pack_before"] = snapshot(pack_names)
+    more, pack_a = measure(camera, "two_pack", snapshots["two_pack_before"]["active_count"],
+                           snapshots["two_pack_before"]["resource_count"], opts.groups)
     rows.extend(more)
-    snapshots["two_pack_after"] = snapshot(2)
+    snapshots["two_pack_after"] = snapshot(pack_names)
     assert any(pack_a[k] != no_pack[k] for k in no_pack if k[0] != "quick")
 
     assert call("stage_pack_texture_reload") == {"queued": True}
     ready(filenames | set(pack_names))
-    snapshots["reload_pack_b"] = snapshot(2)
-    more, reloaded_a = measure(camera, "reloaded_pack_b", 2, snapshots["reload_pack_b"]["resource_count"], 1)
+    snapshots["reload_pack_b"] = snapshot(pack_names)
+    more, reloaded_a = measure(camera, "reloaded_pack_b", snapshots["reload_pack_b"]["active_count"],
+                               snapshots["reload_pack_b"]["resource_count"], 1)
     rows.extend(more)
     assert reloaded_a == pack_a
     assert call("project_action", action="save")["saved"]
@@ -204,21 +218,25 @@ with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     assert call("project_action", action="open", path=str(path))["loaded"]
     ready(filenames | set(pack_names))
-    snapshots["switch_pack_b"] = snapshot(2)
-    more, pack_b = measure(camera, "pack_b", 2, snapshots["switch_pack_b"]["resource_count"], 1)
+    snapshots["switch_pack_b"] = snapshot(pack_names)
+    more, pack_b = measure(camera, "pack_b", snapshots["switch_pack_b"]["active_count"],
+                           snapshots["switch_pack_b"]["resource_count"], 1)
     rows.extend(more)
     assert any(pack_b[k] != pack_a[k] for k in pack_a if k[0] != "quick")
 
     assert call("project_action", action="open", path=str(no_pack_path))["loaded"]
     ready(filenames)
-    snapshots["reopen_no_pack"] = snapshot(0)
-    more, final_no_pack = measure(camera, "reopen_no_pack", 0, snapshots["reopen_no_pack"]["resource_count"], 1)
+    snapshots["reopen_vanilla"] = snapshot()
+    more, final_no_pack = measure(camera, "reopen_vanilla", snapshots["reopen_vanilla"]["active_count"],
+                                  snapshots["reopen_vanilla"]["resource_count"], 1)
     rows.extend(more)
     assert final_no_pack == no_pack
     state = call("project_action", action="new", name="texture index teardown")
     assert state["assets_ready"] and not state["window_state"]
-    teardown = call("stage_pack_texture_snapshot")
-    assert teardown["valid"] and teardown["active_count"] == 0 and not teardown["packs"]
+    teardown = snapshot(min_resources=1)
+    resources = call("list_resources")["resources"]
+    assert len(resources) == 1 and resources[0]["save_id"] == "minecraft" and resources[0]["ready"]
+    assert teardown["resource_count"] == initial["resource_count"] == 1
     snapshots["teardown"] = teardown
     opts.output.write_text(json.dumps({"mode": opts.mode, "resources": opts.resources,
                                        "groups": opts.groups, "snapshots": snapshots, "rows": rows}), encoding="utf-8")

@@ -30,7 +30,7 @@ def metrics(row):
             "wall_ms": sum(item["wall_ms"] for item in records)}
 
 results = {}
-for phase in ("no_pack", "two_pack", "reloaded_pack_b", "pack_b", "reopen_no_pack"):
+for phase in ("vanilla", "two_pack", "reloaded_pack_b", "pack_b", "reopen_vanilla"):
     results[phase] = {}
     for renderer in ("quick", "standard", "realistic"):
         output = {}

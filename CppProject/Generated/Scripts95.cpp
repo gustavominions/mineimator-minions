@@ -280,7 +280,8 @@ namespace CppProject
 						TexturePageLocation::Find(frame->pageLoc->id) != frame->pageLoc))
 						valid = false;
 			}
-			packs.append(QJsonObject{{"filename", self->filename.ToStr().QStr()}, {"entries", qint64(entries)}, {"pages", pages}});
+			packs.append(QJsonObject{{"filename", self->filename.ToStr().QStr()}, {"builtin", self->id == global::mc_res},
+				{"entries", qint64(entries)}, {"pages", pages}});
 		}
 		return QJsonObject{{"valid", valid}, {"resource_count", Object::GetAll(ID_obj_resource).size()},
 			{"active_count", actual.size()}, {"packs", packs}};

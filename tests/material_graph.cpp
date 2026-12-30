@@ -1,4 +1,5 @@
 #include "Render/MaterialGraph.hpp"
+#include "Render/MaterialGraphLayout.hpp"
 
 #include <cassert>
 #include <limits>
@@ -38,6 +39,41 @@ static void Reject(Graph graph, Error error)
 
 int main()
 {
+	Graph layoutGraph;
+	layoutGraph.nodes = {
+		{4, Op::Add, {5,1,0}, {}},
+		{2, Op::Add, {1,1,0}, {}},
+		{6, Op::Clamp01, {4,0,0}, {}},
+		{1, Op::Scalar, {}, {.25,0,0}},
+		{3, Op::Clamp01, {999,0,0}, {}},
+		{5, Op::Clamp01, {4,0,0}, {}}
+	};
+	const auto layout = ArrangeGraph(layoutGraph);
+	assert(layout.size() == 7);
+	const std::array<LayoutSlot,7> expected{{
+		{1,0,0},{2,1,0},{3,0,1},{4,2,0},{5,2,1},{6,2,2},{0,3,0}
+	}};
+	auto checkLayout = [&](const std::vector<LayoutSlot>& actual) {
+		assert(actual.size() == expected.size());
+		for (std::size_t i = 0; i < actual.size(); ++i)
+			assert(actual[i].id == expected[i].id && actual[i].column == expected[i].column &&
+				actual[i].row == expected[i].row);
+	};
+	checkLayout(layout);
+	std::reverse(layoutGraph.nodes.begin(), layoutGraph.nodes.end());
+	checkLayout(ArrangeGraph(layoutGraph));
+	layoutGraph.nodes.clear();
+	for (NodeId id = 1; id <= MaxNodes; ++id)
+		layoutGraph.nodes.push_back(id == 1 ? Node{id, Op::Scalar, {}, {.25,0,0}} :
+			Node{id, Op::Clamp01, {id - 1, 0, 0}, {}});
+	const auto chain = ArrangeGraph(layoutGraph);
+	assert(chain.size() == MaxNodes + 1);
+	for (std::size_t i = 0; i < chain.size(); ++i)
+		assert(chain[i].column == i && chain[i].row == 0);
+	layoutGraph.nodes.push_back({NodeId(MaxNodes + 1), Op::Scalar, {}, {}});
+	assert(ArrangeGraph(layoutGraph).empty());
+	const auto emptyLayout = ArrangeGraph(Graph{});
+	assert(emptyLayout.size() == 1 && emptyLayout[0].id == 0 && emptyLayout[0].column == 0);
 	const auto empty = Compile({});
 	assert(empty && empty.graph.nodes.empty());
 	for (const auto& slot : empty.outputs)
@@ -127,4 +163,31 @@ int main()
 	graph = channels; graph.nodes[4].inputs[2] = 0; Reject(graph, Error::InvalidArity);
 	graph = channels; graph.nodes[1].inputs[0] = 5; Reject(graph, Error::Cycle);
 	graph = channels; graph.outputs[Slot(Socket::Tint)] = 2; Reject(graph, Error::TypeMismatch);
+	Graph ranges;
+	ranges.nodes = {
+		{1, Op::Scalar, {}, {.25,0,0}},
+		{2, Op::Scalar, {}, {0,0,0}},
+		{3, Op::Scalar, {}, {1,0,0}},
+		{4, Op::Remap01, {1,2,3}, {}},
+		{5, Op::Smoothstep, {1,2,3}, {}},
+		{6, Op::Step, {1,1,0}, {}},
+		{7, Op::Remap01, {1,3,2}, {}},
+		{8, Op::CombineRgb, {4,5,7}, {}}
+	};
+	ranges.outputs = {8,4,5,6};
+	const auto mapped = Compile(ranges);
+	assert(mapped);
+	assert((mapped.outputs[0]->data == std::array<double,3>{.25,.15625,.75}));
+	assert(mapped.outputs[1]->data[0] == .25 && mapped.outputs[2]->data[0] == .15625 && mapped.outputs[3]->data[0] == 1);
+	graph = ranges; graph.nodes[0].constant[0] = -MaxMagnitude;
+	auto below = Compile(graph); assert(below && (below.outputs[0]->data == std::array<double,3>{0,0,1}));
+	graph = ranges; graph.nodes[0].constant[0] = MaxMagnitude;
+	auto above = Compile(graph); assert(above && (above.outputs[0]->data == std::array<double,3>{1,1,0}));
+	graph = ranges; graph.nodes[3].inputs[2] = 2; Reject(graph, Error::InvalidRange);
+	graph = ranges; graph.nodes[4].inputs[2] = 2; Reject(graph, Error::InvalidRange);
+	graph = ranges; graph.nodes[0].op = Op::Color; Reject(graph, Error::TypeMismatch);
+	graph = ranges; graph.nodes[3].inputs[1] = 0; Reject(graph, Error::InvalidArity);
+	graph = ranges; graph.nodes[3].inputs[1] = 8; Reject(graph, Error::Cycle);
+	graph = ranges; graph.nodes[5].inputs[1] = 3;
+	auto stepped = Compile(graph); assert(stepped && stepped.outputs[3]->data[0] == 0);
 }

@@ -107,4 +107,39 @@ with tempfile.TemporaryDirectory(prefix="minions-material-reuse-") as tmp:
     assert material(source)==original
     imported(target,file,original,True)
     assert material(target)==applied and material(source)==original and file.read_bytes()==contents
+    graph6={"version":6,"nodes":[{"id":1,"op":"scalar","value":.25},
+           {"id":2,"op":"scalar","value":0},{"id":3,"op":"scalar","value":1},
+           {"id":4,"op":"smoothstep","inputs":[1,2,3]},{"id":5,"op":"remap01","inputs":[1,3,2]},
+           {"id":6,"op":"step","inputs":[1,1]},{"id":7,"op":"combine_rgb","inputs":[4,5,6]}],
+           "outputs":{"tint":7,"roughness":4}}
+    current=call("set_shader_graph",save_id=source,graph=graph6)
+    assert current["outputs"]=={"tint":[.15625,.75,1],"roughness":.15625}
+    file6=root/"range.migraph"
+    exported6=call("export_shader_graph",save_id=source,output_path=str(file6))
+    assert exported6["version"]==6 and exported6["node_count"]==7
+    contents6=file6.read_bytes()
+    assert json.loads(contents6)==graph6
+    range_target=imported(target,file6,current,True)
+    file6b=root/"range-copy.migraph"
+    call("export_shader_graph",save_id=target,output_path=str(file6b))
+    assert file6b.read_bytes()==contents6 and file.read_bytes()==contents
+    call("project_action",action="save")
+    stable=call("get_app_state")
+    imported(target,file6,current,False)
+    assert call("get_app_state")==stable
+    bad6=root/"wrong-range-version.migraph"
+    bad6.write_text(json.dumps(dict(graph6,version=5)),encoding="utf-8")
+    call("import_shader_graph",save_id=target,path=str(bad6),error=True)
+    assert material(target)==range_target and material(source)==current and call("get_app_state")==stable
+    imported(target,file,original,True)
+    assert material(target)==applied and material(source)==current
+    call("history_action",action="undo")
+    assert material(target)==range_target
+    call("history_action",action="redo")
+    assert material(target)==applied
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert material(source)==current and material(target)==applied and material(other)==empty_other
+    assert file.read_bytes()==contents and file6.read_bytes()==contents6
+print("native material graph V6 reusable file exact versioning and backward import passed")
 print("native material graph snapshot file canonical export, strict import, independent history and persistence passed")

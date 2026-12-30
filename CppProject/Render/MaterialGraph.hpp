@@ -18,11 +18,12 @@ namespace CppProject::MaterialGraph
 	constexpr double MaxMagnitude = std::numeric_limits<float>::max();
 
 	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
-		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient, Red, Green, Blue, CombineRgb, RgbLuma };
+		Divide, Minimum, Maximum, Absolute, OneMinus, Gradient, Red, Green, Blue, CombineRgb, RgbLuma,
+		Remap01, Smoothstep, Step };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
-		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero };
+		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero, InvalidRange };
 
 	constexpr std::size_t SocketCount = static_cast<std::size_t>(Socket::Count);
 
@@ -99,6 +100,11 @@ namespace CppProject::MaterialGraph
 		return ChannelExtract(op) || op == Op::CombineRgb;
 	}
 
+	inline bool RangeMath(Op op)
+	{
+		return op == Op::Remap01 || op == Op::Smoothstep || op == Op::Step;
+	}
+
 	inline int Arity(Op op)
 	{
 		switch (op)
@@ -119,9 +125,12 @@ namespace CppProject::MaterialGraph
 		case Op::Minimum:
 		case Op::Maximum:
 		case Op::Gradient:
-		case Op::ScaleColor: return 2;
+		case Op::ScaleColor:
+		case Op::Step: return 2;
 		case Op::Mix:
-		case Op::CombineRgb: return 3;
+		case Op::CombineRgb:
+		case Op::Remap01:
+		case Op::Smoothstep: return 3;
 		}
 		return -1;
 	}
@@ -217,6 +226,24 @@ namespace CppProject::MaterialGraph
 			{
 				out.type = node.op == Op::Scalar ? Type::Scalar : Type::Color;
 				out.data = node.constant;
+			}
+			else if (RangeMath(node.op))
+			{
+				for (int k = 0; k < Arity(node.op); ++k)
+					if (args[k].type != Type::Scalar)
+						return fail(Error::TypeMismatch, node.id);
+				const double value = args[0].data[0], low = args[1].data[0];
+				if (node.op == Op::Step)
+					out.data[0] = value < low ? 0.0 : 1.0;
+				else
+				{
+					const double high = args[2].data[0];
+					if (low == high)
+						return fail(Error::InvalidRange, node.id);
+					const double t = (low < high ? value <= low : value >= low) ? 0.0 :
+						(low < high ? value >= high : value <= high) ? 1.0 : (value - low) / (high - low);
+					out.data[0] = node.op == Op::Smoothstep ? t * t * (3.0 - 2.0 * t) : t;
+				}
 			}
 			else if (ChannelMath(node.op))
 			{

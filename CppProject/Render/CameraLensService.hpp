@@ -3,6 +3,7 @@
 #include "Generated/Scripts.hpp"
 #include "Render/CameraLensMath.hpp"
 #include <QJsonObject>
+#include <QVector>
 
 class QDialog;
 
@@ -27,6 +28,13 @@ namespace CppProject::CameraLens
 		double depth = 0;
 		double previousDepth = 0;
 	};
+
+	struct LensTarget
+	{
+		obj_timeline* camera;
+		double frame, focal, sensorHeight;
+	};
+	bool ApplyLenses(const QVector<LensTarget>& targets, QJsonObject& out, QString& error);
 
 	bool ReadCutSheet(int offset, int limit, QJsonObject& out, QString& error);
 	bool ReadCut(double frame, QJsonObject& out, QString& error);

@@ -15,8 +15,12 @@ namespace CppProject
 		uint64_t id = 0;
 		uint64_t frames = 0;
 		uint64_t total = 0;
+		uint64_t completedSamples = 0;
+		int lastFrameSamples = 0;
+		int sampleOverride = 0;
 		ExportPhase phase = ExportPhase::Idle;
 		bool mcpStarted = false;
+		bool queueStarted = false;
 		bool cancelRequested = false;
 		std::string type;
 		std::string path;
@@ -58,8 +62,12 @@ namespace CppProject
 			++id;
 			frames = 0;
 			total = count;
+			completedSamples = 0;
+			lastFrameSamples = 0;
+			sampleOverride = 0;
 			phase = ExportPhase::Starting;
 			mcpStarted = fromMcp;
+			queueStarted = false;
 			cancelRequested = false;
 			type = std::move(kind);
 			path = std::move(filename);
@@ -68,6 +76,17 @@ namespace CppProject
 			cameraSaveId.clear();
 			camera.reset();
 			previousCamera.reset();
+		}
+
+		void SetSampleOverride(int count)
+		{
+			if (phase == ExportPhase::Starting && mcpStarted && count >= 1 && count <= 256)
+				sampleOverride = count;
+		}
+
+		template<class T> T EffectiveSamples(const T& fallback) const
+		{
+			return Active() && mcpStarted && sampleOverride ? T(sampleOverride) : fallback;
 		}
 
 		void PinCamera(int64_t id, int64_t previous, std::string saveId)
@@ -96,10 +115,17 @@ namespace CppProject
 				phase = ExportPhase::Running;
 		}
 
-		void Frame()
+		void Frame(int samples = 0)
 		{
 			if (phase == ExportPhase::Running)
+			{
 				++frames;
+				if (sampleOverride && samples > 0)
+				{
+					lastFrameSamples = samples;
+					completedSamples += uint64_t(samples);
+				}
+			}
 		}
 
 		void Fail(std::string message, int64_t code = -1)

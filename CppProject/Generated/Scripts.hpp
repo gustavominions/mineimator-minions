@@ -11224,6 +11224,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);

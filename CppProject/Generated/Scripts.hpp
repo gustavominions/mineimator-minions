@@ -11,6 +11,8 @@
 #include "Animation/AnimationLayerDocument.hpp"
 #include <memory>
 
+class QJsonObject;
+
 namespace CppProject
 {
 	namespace MaterialGraph { struct Document; }
@@ -8895,6 +8897,12 @@ namespace CppProject
 	void action_project_grade_gain_color(ScopeAny self, VarType color);
 	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
+	QJsonObject project_grade_preset();
+	ArrType project_grade_default();
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values);
+	BoolType action_project_grade_apply(ScopeAny self, VarType values);
+	void action_project_grade_copy(ScopeAny self);
+	void action_project_grade_paste(ScopeAny self);
 	BoolType project_grade_color_active(IntType color);
 	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
@@ -14866,6 +14874,9 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_project_grade_apply IntType(3305)
+	#define ID_action_project_grade_copy IntType(3306)
+	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)

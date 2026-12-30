@@ -4,20 +4,60 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
 #include <QTemporaryFile>
 #include <QScopedValueRollback>
 
 namespace CppProject::MaterialGraph
 {
 	constexpr int MaxDocumentBytes = 65536;
+	constexpr int MaxCacheEntries = 256;
+
+	namespace
+	{
+		QMutex CompileCacheMutex;
+		QHash<QString, std::shared_ptr<const Document>> CompileCache;
+		qint64 CompileCacheHits = 0;
+		qint64 CompileCacheMisses = 0;
+	}
+
+	CompileCacheStats CacheStats()
+	{
+		QMutexLocker lock(&CompileCacheMutex);
+		return { CompileCacheHits, CompileCacheMisses, CompileCache.size() };
+	}
+
+	void ClearCompileCache()
+	{
+		QMutexLocker lock(&CompileCacheMutex);
+		CompileCache.clear();
+		CompileCacheHits = 0;
+		CompileCacheMisses = 0;
+	}
 
 	std::shared_ptr<const Document> MakeDocument(Compiled compiled)
 	{
 		if (!compiled)
 			return nullptr;
+		const QString serialized = QString::fromUtf8(QJsonDocument(GraphJson(compiled)).toJson(QJsonDocument::Compact));
+		{
+			QMutexLocker lock(&CompileCacheMutex);
+			if (auto it = CompileCache.constFind(serialized); it != CompileCache.constEnd())
+			{
+				++CompileCacheHits;
+				return it.value();
+			}
+		}
 		auto document = std::make_shared<Document>();
-		document->serialized = QString::fromUtf8(QJsonDocument(GraphJson(compiled)).toJson(QJsonDocument::Compact));
+		document->serialized = serialized;
 		document->compiled = std::move(compiled);
+		{
+			QMutexLocker lock(&CompileCacheMutex);
+			if (CompileCache.size() >= MaxCacheEntries)
+				CompileCache.clear();
+			CompileCache.insert(serialized, document);
+		}
 		return document;
 	}
 
@@ -25,6 +65,15 @@ namespace CppProject::MaterialGraph
 	{
 		if (text.isEmpty())
 			return nullptr;
+		{
+			QMutexLocker lock(&CompileCacheMutex);
+			if (auto it = CompileCache.constFind(text); it != CompileCache.constEnd())
+			{
+				++CompileCacheHits;
+				return it.value();
+			}
+			++CompileCacheMisses;
+		}
 		auto document = std::make_shared<Document>();
 		document->serialized = text;
 		const QByteArray bytes = text.toUtf8();
@@ -43,7 +92,15 @@ namespace CppProject::MaterialGraph
 		Compiled compiled;
 		if (!ReadGraph(json.object(), compiled, document->error))
 			return document;
-		return MakeDocument(std::move(compiled));
+		auto result = MakeDocument(std::move(compiled));
+		if (result && text != result->serialized)
+		{
+			QMutexLocker lock(&CompileCacheMutex);
+			if (CompileCache.size() >= MaxCacheEntries)
+				CompileCache.clear();
+			CompileCache.insert(text, result);
+		}
+		return result;
 	}
 
 	static bool GraphFilePath(const QFileInfo& info)

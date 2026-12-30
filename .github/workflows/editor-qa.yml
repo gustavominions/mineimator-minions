@@ -490,16 +490,14 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = render-export ]; then
-            code=0
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-cut-baseline-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/keyframe-cut-baseline.log" 2>&1 || code=$?
-            cat "$smoke/keyframe-cut-baseline.log"
-            test "$code" = 1
-            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-cut-baseline.log"
-            grep -F 'native keyframe paste failed: native cut redo unrelated selection: track a expected 2 keys got 4' "$smoke/keyframe-cut-baseline.log"
-            echo "native baseline keyframe cut redo failure reproduced"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-cut-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-cut.log" 2>&1
+            cat "$smoke/keyframe-cut.log"
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-cut.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-cut.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

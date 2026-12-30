@@ -171,12 +171,12 @@ jobs:
           }
 
 
-      - name: verify native keyframe cut baseline
+      - name: verify native keyframe cut history
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-keyframe-cut-baseline"
+          $root = "$env:RUNNER_TEMP\native-keyframe-cut-history"
           if (Test-Path -LiteralPath $root) { throw "isolated keyframe cut test root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = Join-Path $root "install"
@@ -201,12 +201,12 @@ jobs:
           try {
             if (!$proc.WaitForExit(180000)) {
               Stop-Process -Id $proc.Id -Force
-              throw "native keyframe cut baseline timed out"
+              throw "native keyframe cut history timed out"
             }
-            if ($proc.ExitCode -ne 1) { throw "expected native keyframe cut baseline failure, got $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 0) { throw "native keyframe cut history failed, got $($proc.ExitCode)" }
             $log = Get-Content -Raw $stderr
-            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native keyframe paste failed: native cut redo unrelated selection: track a expected 2 keys got 4')) { throw "wrong native keyframe cut baseline failure" }
-            Write-Host "native baseline keyframe cut redo failure reproduced"
+            if (!$log.Contains('native keyframe paste history and collision checks passed') -or !$log.Contains('native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard')) { throw "missing native keyframe cut history evidence" }
+            Write-Host "native keyframe cut history passed"
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST -ErrorAction SilentlyContinue

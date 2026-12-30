@@ -71,6 +71,8 @@ with tempfile.TemporaryDirectory(prefix="native-matrix-order-",ignore_cleanup_er
     doc=json.loads(path.read_bytes())
     records={t["id"]:t for t in doc["timelines"]}
     occupied=set(records)
+    root_parent=records[controller].get("parent")
+    root_index=max(t["parent_tree_index"] for t in records.values() if t.get("parent")==root_parent)+1
     clones=[]
     for n in range(180):
         remap={}
@@ -84,17 +86,31 @@ with tempfile.TemporaryDirectory(prefix="native-matrix-order-",ignore_cleanup_er
             t["id"]=remap[sid]
             t["name"]="matrix "+str(n)+" "+str(sid)
             if t.get("parent") in remap: t["parent"]=remap[t["parent"]]
+            if sid==controller: t["parent_tree_index"]=root_index+n
             if sid==cube:
-                assert not t["keyframes"],t
-                t.setdefault("current_values",{})["POS_X"]=(n%18-9)*12
-                t["current_values"]["POS_Z"]=(n//18)*10
+                assert len(t["keyframes"])==1,t
+                key=next(iter(t["keyframes"].values()))
+                assert key["POS_X"]==3 and key["POS_Z"]==4,t
+                key["POS_X"]=(n%18-9)*12
+                key["POS_Z"]=(n//18)*10
             clones.append(t)
     doc["timelines"].extend(clones)
     path.write_text(json.dumps(doc),encoding="utf-8")
     source=path.read_bytes()
     assert call("project_action",action="open",path=str(path))["loaded"]
     idle()
-    assert call("list_timelines",compact=True,limit=1)["page"]["total"]>=540
+    loaded={}
+    offset=0
+    while offset is not None:
+        page=call("list_timelines",compact=True,limit=256,offset=offset)
+        loaded.update({t["save_id"]:t for t in page["timelines"]})
+        offset=page["page"]["next_offset"]
+    missing={t["id"] for t in clones}-set(loaded)
+    assert not missing,(len(loaded),len(missing),list(sorted(missing))[:10])
+    for t in clones:
+        if t.get("parent") in loaded:
+            assert loaded[t["id"]].get("parent_save_id")==t["parent"],(t,loaded[t["id"]])
+    assert len(loaded)>=540,len(loaded)
     call("set_playback",marker=0,playing=False)
     near(call("get_timeline",save_id=clones[1]["id"])["world_pos"],[-123,0,2])
     call("set_playback",marker=20,playing=False)

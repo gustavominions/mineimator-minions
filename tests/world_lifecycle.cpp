@@ -2,6 +2,7 @@
 #include "Animation/ChannelCurves.hpp"
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
+#include "Asset/Sound.hpp"
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -930,6 +931,23 @@ namespace CppProject
 				if (table->rowCount() != 2 || table->item(0, 3)->text() != "pending" ||
 					table->item(1, 3)->text() != "pending" || !run->isEnabled())
 					throw QString("native queue jobs were not added through controls");
+				auto* moveUp = window->findChild<QPushButton*>("queueMoveUp");
+				auto* moveDown = window->findChild<QPushButton*>("queueMoveDown");
+				if (!moveUp || !moveDown || moveUp->isEnabled() || !moveDown->isEnabled() || table->currentRow() != 0)
+					throw QString("native pending reorder controls or bounds missing");
+				const QString firstId = table->item(0, 0)->text();
+				const QString secondId = table->item(1, 0)->text();
+				moveDown->click();
+				if (table->item(0, 0)->text() != secondId || table->item(1, 0)->text() != firstId ||
+					table->currentRow() != 1 || !moveUp->isEnabled() || moveDown->isEnabled())
+					throw QString("native pending move down lost job order or selection");
+				moveUp->click();
+				if (table->item(0, 0)->text() != firstId || table->item(1, 0)->text() != secondId ||
+					table->currentRow() != 0 || moveUp->isEnabled() || !moveDown->isEnabled() ||
+					QFileInfo::exists(first) || QFileInfo::exists(second) || projectDigest(projectA) != digestA)
+					throw QString("native pending move up changed files or selection");
+				std::fprintf(stderr, "native pending queue controls reordered jobs and preserved selected id\n");
+				std::fflush(stderr);
 				auto* openNext = window->findChild<QPushButton*>("queueOpenNextProject");
 				if (!openNext || !openNext->isEnabled())
 					throw QString("explicit next project control missing");
@@ -1500,11 +1518,14 @@ namespace CppProject
 				auto* start = dialog->findChild<QDoubleSpinBox*>("queueStartFrame");
 				auto* end = dialog->findChild<QDoubleSpinBox*>("queueEndFrame");
 				auto* renderer = dialog->findChild<QComboBox*>("queueRenderer");
+				auto* samples = dialog->findChild<QSpinBox*>("queueSamples");
 				auto* folder = dialog->findChild<QLineEdit*>("sequenceFolder");
 				auto* alpha = dialog->findChild<QCheckBox*>("sequenceAlpha");
 				auto* run = dialog->findChild<QPushButton*>("sequenceExport");
-				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !folder || !alpha || !run)
+				if (!cameras || !width || !height || !fps || !start || !end || !renderer || !samples || !folder || !alpha || !run)
 					throw QString("native PNG sequence controls missing");
+				if (samples->value() != 0)
+					throw QString("native quality override is not default project quality");
 				if (!run->isEnabled())
 					return true;
 				const int cameraIndex = cameras->findData(cameraSaveId);
@@ -1517,11 +1538,17 @@ namespace CppProject
 				start->setValue(2);
 				end->setValue(5);
 				renderer->setCurrentIndex(renderer->findData(QString("quick")));
+				if (samples->isEnabled())
+					throw QString("sample override enabled for Quick renderer");
+				renderer->setCurrentIndex(renderer->findData(QString("realistic")));
+				if (!samples->isEnabled())
+					throw QString("sample override disabled for Realistic renderer");
+				samples->setValue(2);
 				folder->setText(destination);
 				alpha->setChecked(true);
 				run->click();
-				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3)
-					throw QString("native PNG sequence did not start exact frame interval");
+				if (!lastExport.Active() || lastExport.type != "image_sequence" || lastExport.total != 3 || lastExport.sampleOverride != 2)
+					throw QString("native PNG sequence did not start exact frame interval and quality");
 				phase = 2;
 			}
 			else if (phase == 2)
@@ -1530,6 +1557,7 @@ namespace CppProject
 					return true;
 				const QDir output(destination);
 				if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 3 ||
+					lastExport.completedSamples != 6 || lastExport.lastFrameSamples != 2 ||
 					output.entryList(QDir::Files, QDir::Name) != QStringList{"frame_1.png", "frame_2.png", "frame_3.png"} ||
 					!output.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
 					throw QString("native PNG sequence output count or status differs");
@@ -1545,6 +1573,7 @@ namespace CppProject
 					throw QString("PNG sequence changed authored project or marker");
 				source.close();
 				project_reset(scope);
+				std::fprintf(stderr, "native per-export quality controls and completed samples passed\n");
 				std::fprintf(stderr, "native PNG sequence controls, exact frame interval and authored state passed\n");
 				std::fflush(stderr);
 				phase = -1;
@@ -1562,8 +1591,420 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeAudioPreviewPhaseTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message)
+		{
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native audio preview fixture timed out");
+			if (!global::_app || load_active() || global::_app->window_state != "" || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-preview.miproject");
+			if (phase == 0)
+			{
+				check(project_load(scope, StringType(project), true), "native audio preview project open failed");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			obj_timeline* track = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+			{
+				obj_timeline* candidate = ObjTypeOpt(obj_timeline, id);
+				if (candidate && candidate->type == e_tl_type_AUDIO_TRACK && candidate->name == StringType("preview-phase-track"))
+					track = candidate;
+			}
+			if (!track)
+				return true;
+			obj_keyframe* first = nullptr;
+			obj_keyframe* second = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (key && key->timeline == track->id && key->position == IntType(5))
+					first = key;
+				if (key && key->timeline == track->id && key->position == IntType(6))
+					second = key;
+			}
+			check(first && second, "expected two audio clips");
+			obj_resource* resource = ObjTypeOpt(obj_resource, first->value.Value(e_value_SOUND_OBJ).ToInt());
+			if (!resource || !resource->ready)
+				return true;
+			check(resource->sound_samples == 35280 && first->value.Value(e_value_SOUND_PITCH) == RealType(2) &&
+				second->value.Value(e_value_SOUND_OBJ) == resource->id, "unexpected decoded fixture");
+			check(App->audio.supported, "native test requires the OpenAL null output backend");
+			const double tempo = global::_app->project_tempo.ToReal();
+			auto reference = [&](obj_keyframe* key, double marker) {
+				const int64_t start = std::llround(key->value.Value(e_value_SOUND_START).ToReal() * 44100);
+				const int64_t elapsed = std::llround((marker - key->position.ToReal()) / tempo * 44100);
+				const double phase = double(start + elapsed) * key->value.Value(e_value_SOUND_PITCH).ToReal();
+				return double(static_cast<int64_t>(phase) % 35280) / 44100;
+			};
+			auto checkInstance = [&](obj_keyframe* key, double marker) {
+				SoundInstance* instance = FindSoundInstance(key->sound_play_index);
+				check(instance && instance->alSource, "native OpenAL sound instance was not started");
+				check(std::abs(instance->position - reference(key, marker)) < 1e-12 &&
+					instance->pitch == key->value.Value(e_value_SOUND_PITCH).ToReal() &&
+					instance->gain == key->value.Value(e_value_SOUND_VOLUME).ToReal() &&
+					instance->loop == (key->value.Value(e_value_SOUND_END) > IntType(0)),
+					QString("wrong native source phase for frame %1 at marker %2").arg(key->position.ToReal()).arg(marker));
+			};
+
+			global::_app->timeline_marker = IntType(5);
+			action_tl_play_start(scope);
+			checkInstance(first, 5);
+			check(!FindSoundInstance(second->sound_play_index), "future clip started early");
+
+			global::_app->timeline_marker = IntType(8);
+			action_tl_play_start(scope);
+			checkInstance(first, 8);
+			checkInstance(second, 8);
+			tl_audio_stop();
+
+			global::_app->timeline_marker_previous = IntType(4);
+			global::_app->timeline_marker = IntType(8);
+			global::_app->timeline_playing = true;
+			tl_update_values(ScopeAny(track->id));
+			checkInstance(first, 8);
+			checkInstance(second, 8);
+			global::_app->timeline_marker_previous = IntType(8);
+			global::_app->timeline_marker = first->position.ToReal() + tl_keyframe_length(first->id);
+			tl_update_values(ScopeAny(track->id));
+			check(!FindSoundInstance(first->sound_play_index) && !FindSoundInstance(second->sound_play_index),
+				"audio clip remained active at exclusive end");
+			global::_app->timeline_playing = false;
+			tl_audio_stop();
+
+			tl_audio_scrub_end(scope, true);
+			tl_audio_scrub(scope, IntType(8));
+			tl_audio_scrub(scope, IntType(7));
+			const VarType burst = global::_app->timeline_scrub_sounds.Value(IntType(global::_app->timeline_scrub_burst_index));
+			check(burst.Arr().Size() == 2, "reverse scrub did not start both overlapping clips");
+			for (IntType i = 0; i < burst.Arr().Size(); ++i)
+			{
+				SoundInstance* instance = FindSoundInstance(burst.Value(i).Value(0).ToInt());
+				check(instance && instance->alSource, "reverse scrub lost native audio instance");
+				obj_keyframe* key = instance->pitch == 2.0 ? first : second;
+				const double offset = std::clamp(reference(key, 7) - 0.096 * instance->pitch, 0.0, 0.8 - 0.001);
+				check(std::abs(instance->position - offset) < 1e-12 && instance->gain == 0,
+					"reverse scrub envelope or offset changed");
+			}
+			tl_audio_scrub_end(scope, true);
+			project_reset(scope);
+			std::fprintf(stderr, "native preview audio seek, skipped markers, exclusive end and reverse scrub passed\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native audio preview phase failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static bool RunNativeReactiveResourceHistoryTest()
+	{
+		static const QString fixture = qEnvironmentVariable("MINEIMATOR_NATIVE_REACTIVE_FIXTURE");
+		if (fixture.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static IntType phase = 0;
+		static VarType sourceSaveId;
+		static RealType originalZ = 0;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message)
+		{
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "audio reactive resource history timed out");
+			if (!global::_app || load_active() || global::_app->window_state != "" || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			const QString project = QDir(fixture).filePath("audio-reactive.miproject");
+			ScopeAny scope(global::_app->id);
+			if (phase == 0)
+			{
+				check(project_load(scope, StringType(project), true), "reactive fixture project did not open");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			obj_timeline* cube = nullptr;
+			obj_timeline* switchCube = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+			{
+				obj_timeline* timeline = ObjTypeOpt(obj_timeline, id);
+				if (timeline && timeline->name == StringType("direct-reactive-cube"))
+					cube = timeline;
+				if (timeline && timeline->name == StringType("switch-reactive-cube"))
+					switchCube = timeline;
+			}
+			if (!cube || !switchCube)
+				return true;
+			auto modifier = [](obj_timeline* owner) -> obj_timeline* {
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* candidate = ObjTypeOpt(obj_timeline, id);
+					if (candidate && candidate->parent == owner->id && candidate->type == e_tl_type_MODIFIER &&
+						candidate->modifier_type == e_modifier_AUDIO_REACTIVE)
+						return candidate;
+				}
+				return nullptr;
+			};
+			obj_timeline* direct = modifier(cube);
+			obj_timeline* switched = modifier(switchCube);
+			check(direct && switched, "reactive modifier missing");
+			obj_keyframe* switchedKey = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, id);
+				if (key && key->timeline == switched->id && key->position == IntType(10))
+					switchedKey = key;
+			}
+			check(switchedKey, "animated direct source binding missing");
+			obj_resource* sound = ObjTypeOpt(obj_resource, direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE).ToInt());
+			if (phase == 1)
+			{
+				if (!sound || !sound->ready)
+					return true;
+				check(sound->type == e_res_type_SOUND && switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
+					"wrong direct sound source binding");
+				sourceSaveId = sound->save_id;
+				tl_deselect_all();
+				tl_select(ScopeAny(direct->id));
+				app_update_tl_edit(scope);
+				if (direct->animated)
+				{
+					check(ds_list_size(direct->keyframe_list) <= 1, "direct source cannot become nonanimated");
+					action_tl_animated(scope, false);
+				}
+				check(!direct->animated && ds_list_size(direct->keyframe_list) == 0 &&
+					direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
+					"native unanimated direct source conversion failed");
+				check(project_save(scope), "native static audio source save failed");
+				check(project_load(scope, StringType(project), true), "native static audio source reopen failed");
+				phase = 2;
+				return true;
+			}
+			else if (phase == 2)
+			{
+				if (!sound || !sound->ready)
+					return true;
+				check(!direct->animated && sound->save_id == sourceSaveId &&
+					switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == sound->id,
+					"static and keyed durable sources did not reopen");
+				global::_app->timeline_marker = IntType(5);
+				app_update_animate(scope, false, null_, true);
+				originalZ = cube->world_pos.Value(Z_).ToReal();
+				check(originalZ > 0, "reactive direct matrix did not move");
+				project_update_counts();
+				check(sound->count > 0, "referenced direct audio was reported unused");
+				history_clear(scope);
+				global::res_edit = sound->id;
+				action_res_remove(scope);
+				check(save_id_find(sourceSaveId) == null_ && direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_ &&
+					switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_, "resource deletion left stale audio references");
+				app_update_animate(scope, false, null_, true);
+				check(std::abs(cube->world_pos.Value(Z_).ToReal()) < 1e-6, "deleted direct source still moves matrix");
+				action_toolbar_undo(scope);
+				phase = 3;
+			}
+			else if (phase == 3)
+			{
+				const VarType restored = save_id_find(sourceSaveId);
+				obj_resource* replacement = restored == null_ ? nullptr : ObjTypeOpt(obj_resource, restored.ToInt());
+				if (!replacement || !replacement->ready)
+					return true;
+				check(direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == restored &&
+					switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == restored, "sound undo failed to restore static and keyed refs");
+				app_update_animate(scope, false, null_, true);
+				check(std::abs(cube->world_pos.Value(Z_).ToReal() - originalZ) < 2e-5, "sound undo changed direct matrix");
+				action_toolbar_redo(scope);
+				check(save_id_find(sourceSaveId) == null_ && direct->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_ &&
+					switchedKey->value.Value(e_value_MODIFIER_AUDIO_SOURCE) == null_, "sound redo left stale references");
+				app_update_animate(scope, false, null_, true);
+				check(std::abs(cube->world_pos.Value(Z_).ToReal()) < 1e-6, "sound redo left matrix displacement");
+				project_reset(scope);
+				std::fprintf(stderr, "native reactive sound resource removal, undo/redo, static and keyed refs passed\n");
+				std::fflush(stderr);
+				phase = -1;
+				qApp->exit(0);
+			}
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native reactive resource history failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static bool RunNativeMovieHiddenAudioTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE");
+		if (root.isEmpty())
+			return false;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QByteArray original;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native movie hidden audio timed out");
+			if (!global::_app || load_active() || global::mc_res == null_)
+				return true;
+			obj_resource* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready || lastExport.Active())
+				return true;
+			ScopeAny scope(global::_app->id);
+			const QString project = QDir(root).filePath("project/audio-hidden.miproject");
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				QFile file(project);
+				check(file.open(QIODevice::ReadOnly), "cannot read audio fixture");
+				original = file.readAll();
+				check(project_load(scope, StringType(project), true), "audio fixture project did not open");
+				phase = 1;
+				return true;
+			}
+			if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(project).canonicalFilePath())
+				return true;
+			if (global::_app->window_state != "")
+				return true;
+			if (phase == 1)
+			{
+				int ready = 0;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					obj_resource* res = ObjTypeOpt(obj_resource, id);
+					if (res && res->type == e_res_type_SOUND && res->ready && res->sound_samples == 44100)
+						++ready;
+				}
+				if (ready != 1)
+					return true;
+				int visible = 0, hidden = 0;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+				{
+					obj_timeline* track = ObjTypeOpt(obj_timeline, id);
+					if (track && track->type == e_tl_type_AUDIO_TRACK)
+						track->hide ? ++hidden : ++visible;
+				}
+				check(visible == 1 && hidden == 1, "expected visible and hidden audio tracks");
+				global::_app->project_video_width = IntType(64);
+				global::_app->project_video_height = IntType(64);
+				global::_app->timeline_region_start = IntType(0);
+				global::_app->timeline_region_end = IntType(20);
+				global::_app->timeline_marker = IntType(7);
+				action_toolbar_export_movie(scope);
+				phase = 2;
+				return true;
+			}
+			if (phase == 2 || phase == 4)
+			{
+				obj_popup* popup = ObjTypeOpt(obj_popup, global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current != popup->id)
+					return true;
+				const bool include = phase == 4;
+				action_toolbar_exportmovie_format(scope, StringType("mp4"));
+				action_toolbar_exportmovie_frame_rate(scope, IntType(20));
+				action_toolbar_export_renderer(scope, e_renderer_STANDARD);
+				if (bool(popup->include_audio) != true)
+					action_toolbar_exportmovie_include_audio(scope);
+				if (bool(popup->include_hidden) != include)
+					action_toolbar_export_include_hidden(scope);
+				check(bool(popup->include_hidden) == include && bool(popup->include_audio), "native movie popup toggles failed");
+				global::render_hidden = !include;
+				const QString path = QDir(root).filePath(include ? "included.mp4" : "excluded.mp4");
+				check(!QFileInfo::exists(path), "native output already exists");
+				StartNativeMovieExport(scope, StringType(path));
+				check(lastExport.Active() && lastExport.total == 20 && bool(global::render_hidden) == include,
+					"native movie export did not start with chosen visibility and interval");
+				phase++;
+				return true;
+			}
+			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == 20 &&
+				global::_app->timeline_marker == IntType(7), "native movie failed or marker changed");
+			if (phase == 3)
+			{
+				action_toolbar_export_movie(scope);
+				phase = 4;
+				return true;
+			}
+			QFile file(project);
+			check(file.open(QIODevice::ReadOnly) && file.readAll() == original, "native movie changed authored project bytes");
+			check(QFileInfo(QDir(root).filePath("excluded.mp4")).size() > 0 &&
+				QFileInfo(QDir(root).filePath("included.mp4")).size() > 0, "missing native movie outputs");
+			project_reset(scope);
+			std::fprintf(stderr, "native GUI movie hidden audio toggle and authored project passed\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native GUI movie hidden audio failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeMovieHiddenAudioTest())
+			return;
+		if (RunNativeAudioPreviewPhaseTest())
+			return;
+		if (RunNativeReactiveResourceHistoryTest())
+			return;
 		if (RunNativeImageSequenceUiTest())
 			return;
 		if (RunNativeLegacyPackSaveAsTest())

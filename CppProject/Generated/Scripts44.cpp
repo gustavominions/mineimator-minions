@@ -277,6 +277,7 @@ namespace CppProject
 				return false;
 			}
 			sReal(export_sample)++;
+			lastExport.ObserveRenderIterations(uint64_t(sReal(export_sample)));
 			if (global::renderer_current == e_renderer_REALISTIC)
 			{
 				sInt(export_sample_rate_count)++;
@@ -288,10 +289,11 @@ namespace CppProject
 					sInt(export_sample_rate_count) = IntType(0);
 				}
 			}
-			if (global::renderer_current == e_renderer_STANDARD || (global::renderer_current == e_renderer_REALISTIC && global::render_samples == global::_app->project_render_samples))
+			if (global::renderer_current == e_renderer_STANDARD || (global::renderer_current == e_renderer_REALISTIC && global::render_samples == lastExport.EffectiveSamples(global::_app->project_render_samples)))
 				global::render_samples_done = true;
 			if (!global::render_samples_done)
 				continue;
+			const int completedSamples = int(global::render_samples);
 			global::render_active = null_;
 			global::render_samples = -IntType(1);
 			if (sStr(window_state) == /*"export_movie"*/ STR(101))
@@ -367,7 +369,7 @@ namespace CppProject
 					sVar(export_surface) = prevsurf;
 				}
 				sReal(exportmovie_frame)++;
-				lastExport.Frame();
+				lastExport.Frame(completedSamples);
 				sVar(exportmovie_frame_last_time) = get_timer();
 				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
 				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);

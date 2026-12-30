@@ -16,6 +16,7 @@ on:
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
+      - 'tests/clip_panel_windows_stage.ps1'
       - 'tests/mcp_smooth_keyframes.py'
       - 'tests/mcp_retarget_pose.py'
       - 'tests/mcp_shader_graph_channels.py'

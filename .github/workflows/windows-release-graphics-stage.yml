@@ -6,8 +6,8 @@ on:
     branches: [native-view-timing-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'tests/mcp_export_image_sequence.py'
-      - 'CppProject/Generated/Scripts44.cpp'
+      - 'CppProject/Generated/Scripts99.cpp'
+      - 'tests/mcp_hierarchy_indent_stage.py'
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused PNG resume
+      - name: native focused hierarchy indent
         timeout-minutes: 25
         shell: pwsh
         run: |
@@ -109,13 +109,13 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "png-resume.log"
+          $proof = Join-Path $env:RUNNER_TEMP "hierarchy-indent.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --png-resume | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused PNG resume failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --hierarchy-indent | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused JSON prefix failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native hierarchy indent exact tiny and wide 700x8 rig, native tree digest, canonical reparent undo, PNG and reopen passed') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

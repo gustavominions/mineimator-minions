@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--png-resume", action="store_true")
+    parser.add_argument("--hierarchy-indent", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -80,6 +80,10 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
+        if opts.hierarchy_indent:
+            control=root/"hierarchy-indent"
+            control.mkdir()
+            env["MINEIMATOR_NATIVE_INDENT_DIR"]=str(control)
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -115,13 +119,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.png_resume:
-                    checks.append(("mcp_export_image_sequence.py", ()))
+                if opts.hierarchy_indent:
+                    checks.extend([("mcp_reparent.py", ()), ("mcp_hierarchy_indent_stage.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=900 if filename == "mcp_export_image_sequence.py" else 240,
+                        env=env, check=True, timeout=900 if filename=="mcp_hierarchy_indent_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

@@ -121,7 +121,7 @@ jobs:
 
       - name: build and test editor
         run: |
-          build_type=Debug
+          build_type=RelWithDebInfo
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \

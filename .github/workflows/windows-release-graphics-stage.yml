@@ -458,7 +458,7 @@ jobs:
           }
 
 
-      - name: verify native shader graph V5 and V6 UI
+      - name: verify native shader graph layout and UI
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -497,8 +497,9 @@ jobs:
             if ($evidence -notmatch 'native V5 shader channel pins and graph checks passed' -or
                 $evidence -notmatch 'native V6 shader range pins and graph checks passed' -or
                 $evidence -notmatch 'native shader graph snapshot file dialog and draft checks passed' -or
+                $evidence -notmatch 'native shader graph arrange and fit checks passed' -or
                 $evidence -notmatch 'native shader graph UI checks passed') {
-              throw "missing V5 or V6 native shader UI evidence"
+              throw "missing native shader layout or UI evidence"
             }
             $log = Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
             if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') {

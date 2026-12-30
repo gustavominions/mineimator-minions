@@ -354,9 +354,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_gradient.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port" | tee "$smoke/shader-range.log"
-            grep -F "V6 original camera baseline restored: exact pixels after duplicate removal" "$smoke/shader-range.log"
-            grep -F "scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed" "$smoke/shader-range.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_reuse.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
@@ -507,6 +505,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1

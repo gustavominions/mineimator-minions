@@ -229,7 +229,7 @@ namespace CppProject
 		draw_texture(tex, IntType(0), IntType(0));
 	}
 		surface_reset_target();
-		col = surface_getpixel(surf, (IntType)(xx), (IntType)(yy));
+		col = surface_getpixel_once(surf, (IntType)(xx), (IntType)(yy));
 		surface_free(surf);
 		return col;
 	}

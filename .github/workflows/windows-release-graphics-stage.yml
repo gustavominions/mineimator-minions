@@ -181,6 +181,29 @@ jobs:
             }
           }
 
+      - name: install pinned native movie oracle
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $root = Join-Path $env:RUNNER_TEMP "ffmpeg-oracle-7.1.1"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $archive = Join-Path $root "ffmpeg.zip"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-full_build.zip" -OutFile $archive
+          $expected = "D760E1B3574402ED18B4865851F87D87E73965A982E6453212DF8621FED1C508"
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) { throw "ffmpeg oracle archive checksum mismatch" }
+          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          $bin = Join-Path $root "ffmpeg-7.1.1-full_build\bin"
+          foreach ($tool in @("ffmpeg", "ffprobe")) {
+            $exe = Join-Path $bin "$tool.exe"
+            if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "missing pinned oracle $tool" }
+            $version = & $exe -version
+            if ($LASTEXITCODE -ne 0 -or $version[0] -notmatch "^$tool version 7\.1\.1-") { throw "wrong pinned oracle $tool" }
+            $version[0]
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: native release graphics checks
         timeout-minutes: 25
         shell: pwsh

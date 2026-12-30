@@ -335,7 +335,7 @@ jobs:
             queue_start() {
               local phase="$1"
               rm -f "$smoke/editor.pid"
-              env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$queue_home" xvfb-run -a -e "$smoke/queue-$phase-xvfb.log" -s "$display_args" sh -c 'echo $ > "$1"; shift; exec "$@"' \
+              env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$queue_home" xvfb-run -a -e "$smoke/queue-$phase-xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
                 sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/queue-$phase.log" 2>&1 &
               wrapper=$!
               local started=$SECONDS

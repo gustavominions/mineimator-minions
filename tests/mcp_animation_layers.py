@@ -240,11 +240,12 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     call("project_action",action="new",name="layer-file-target",folder=tmp)
     call("set_playback",tempo=60,marker=0,playing=False)
     fresh=call("create_object",type="cube",name="fresh layer target")["save_id"]
-    call("set_timeline_values",save_id=fresh,values={"POS_X":1})
+    call("set_timeline_values",save_id=fresh,frame=0,values={"POS_X":1})
     camera=call("create_object",type="camera",name="layer camera")["save_id"]
     call("camera_look_at",save_id=camera,pos=[-100,-70,50],target=[0,0,0])
     call("set_environment",ground_show=False,sky_clouds_show=False)
     before_keys=persistent_keys(call("get_timeline",save_id=fresh))
+    assert [frame for frame,_ in before_keys]==[0],before_keys
     before_values=call("get_timeline",save_id=fresh)["values"]
     imported=call("import_animation_layer_clip",path=str(clip_file))
     imported_id=imported["clip_id"]
@@ -281,11 +282,18 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     call("set_animation_layer",save_id=fresh,clip_id=imported_id,layer_id=repeat,start_frame=4,enabled=False)
     disabled=images()
     assert all(disabled[mode]!=layered[mode] for mode in layered)
-    call("set_timeline_values",save_id=fresh,values={"POS_X":8.5})
+    disabled_document=document()
+    call("set_timeline_values",save_id=fresh,frame=0,values={"POS_X":8.5})
+    baked_keys=persistent_keys(call("get_timeline",save_id=fresh))
+    assert [frame for frame,_ in baked_keys]==[0],baked_keys
+    assert baked_keys!=before_keys
     assert images()==layered
     call("history_action",action="undo")
     undo_base_track=track(fresh)
-    undo_base_world=call("get_timeline",save_id=fresh)["world_pos"]
+    undo_base=call("get_timeline",save_id=fresh)
+    undo_base_world=undo_base["world_pos"]
+    assert persistent_keys(undo_base)==before_keys and undo_base["values"]==before_values
+    assert document()==disabled_document and images()==disabled
     call("history_action",action="undo")
     restored=call("get_timeline",save_id=fresh)
     restored_track=track(fresh)

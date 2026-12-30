@@ -1,5 +1,7 @@
 import argparse
 import base64
+import hashlib
+import os
 import json
 from pathlib import Path
 import struct
@@ -12,6 +14,7 @@ parser.add_argument("--disposable-editor", required=True, type=int, metavar="POR
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
+legacy_manifest=[]
 
 
 def call(name, /, *, error=False, raw=False, **args):
@@ -108,7 +111,9 @@ def render(camera, mode):
     if mode == "realistic":
         kwargs["samples"] = 2
     result = call("render_camera_frame", raw=True, **kwargs)
-    return decode_png(base64.b64decode(result["content"][1]["data"], validate=True))
+    pixels=decode_png(base64.b64decode(result["content"][1]["data"], validate=True))
+    legacy_manifest.append([mode,hashlib.sha256(bytes(x for pixel in pixels for x in pixel)).hexdigest()])
+    return pixels
 
 
 
@@ -377,3 +382,10 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
 print("HSV material graph V7 exact uniform/checker/gradient native render parity, history, persistence and reuse passed")
 print("scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed")
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")
+legacy_out=os.environ.get("MINEIMATOR_GRAPH_LEGACY_OUT")
+legacy_reference=os.environ.get("MINEIMATOR_GRAPH_LEGACY_REFERENCE")
+if legacy_out:
+    Path(legacy_out).write_text(json.dumps(legacy_manifest,indent=2),encoding="utf-8")
+if legacy_reference:
+    assert legacy_manifest==json.loads(Path(legacy_reference).read_text(encoding="utf-8")), "legacy V1-7 native RGBA digests changed"
+print("native V1-7 legacy RGBA reference",len(legacy_manifest),"verified" if legacy_reference else "captured",flush=True)

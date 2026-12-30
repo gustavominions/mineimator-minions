@@ -354,7 +354,11 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_gradient.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
+            if [ -f "$GITHUB_WORKSPACE/tests/graph_legacy_gl.json" ]; then
+              export MINEIMATOR_GRAPH_LEGACY_REFERENCE="$GITHUB_WORKSPACE/tests/graph_legacy_gl.json"
+            fi
+            MINEIMATOR_GRAPH_LEGACY_OUT="$smoke/graph-legacy-gl.json" python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
+            unset MINEIMATOR_GRAPH_LEGACY_REFERENCE
             python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_reuse.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
@@ -484,6 +488,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
@@ -692,6 +697,14 @@ jobs:
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
+
+      - name: save native legacy graph reference
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-graph-legacy-gl
+          path: ${{ runner.temp }}/editor-smoke/graph-legacy-gl.json
+          if-no-files-found: error
 
       - name: report diagnostics
         if: failure()

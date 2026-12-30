@@ -104,7 +104,7 @@ def main():
                     print("native editor check: mcp_pose.py", flush=True)
                     subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_timeline_markers.py", ()), ("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

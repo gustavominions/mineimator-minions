@@ -5406,6 +5406,12 @@ namespace CppProject
 		BoolType first;
 		BoolType folder_shift;
 		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -5621,6 +5627,13 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
@@ -8205,6 +8218,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -9492,9 +9511,9 @@ namespace CppProject
 	void action_tl_lock_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_marker_color(ScopeAny self, VarType color);
 	void action_tl_marker_delete(ScopeAny self);
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color);
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate = false);
 	void action_tl_marker_editor(ScopeAny self, IntType marker);
-	void action_tl_marker_new(ScopeAny self);
+	IntType action_tl_marker_new(ScopeAny self, VarType pos = null_, VarType name = null_, VarType color = null_, BoolType showeditor = true);
 	void action_tl_marker_pos(ScopeAny self);
 	void action_tl_mode_visible(ScopeAny self, VarType enabled, VarType tl = null_, VarType hobj = null_);
 	BoolType action_tl_modifier_add(ScopeAny self, IntType modifiertype = e_modifier_PATH);
@@ -9506,6 +9525,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);
@@ -9594,7 +9614,6 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
-	RealType StartNativeMovieExport(ScopeAny self, StringType fn);
 	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);

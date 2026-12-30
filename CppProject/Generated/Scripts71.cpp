@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include <utility>
+#include "Asset/DataStructure.hpp"
 #include "ExportJob.hpp"
 
 namespace CppProject
@@ -47,7 +49,16 @@ namespace CppProject
 		VarType surf = ds_map_exists(global::render_shadow_cache, key) ? VarType(DsMap(global::render_shadow_cache).Value(key)) : VarType(null_);
 		if (!surface_exists((IntType)(surf)) || surface_get_width((IntType)(surf)) != width || surface_get_height((IntType)(surf)) != height)
 			ds_map_delete(global::render_shadow_cache_ready, key);
+		const VarType previous = surf;
+		const bool existing = surface_exists(previous.ToInt());
+		const bool same = existing && surface_get_width(previous.ToInt()) == width && surface_get_height(previous.ToInt()) == height;
 		surf = surface_require(surf, width, height, true, surface_r32float, depthonly);
+		if (NativeResizeShadowMeasure && surface_exists(surf.ToInt()))
+		{
+			if (!existing || previous != surf) ++NativeResizeShadowFresh;
+			else if (same) ++NativeResizeShadowReused;
+			else ++NativeResizeShadowResized;
+		}
 		DsMap(global::render_shadow_cache)[key] = surf;
 		return surf;
 	}
@@ -827,6 +838,65 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	bool NativeResizeShadowLegacy = false, NativeResizeShadowMeasure = false;
+	qint64 NativeResizeShadowTransfers = 0, NativeResizeShadowMoved = 0, NativeResizeShadowFresh = 0, NativeResizeShadowReused = 0, NativeResizeShadowResized = 0;
+
+	static obj_render_surface_pool* render_view_shadow_donor(VarType owner, VarType width, VarType height)
+	{
+		if (NativeResizeShadowLegacy) return nullptr;
+		if ((owner != global::_app->view_main && owner != global::_app->view_second) ||
+			global::renderer_current != e_renderer_REALISTIC || !(global::_app->project_render_shadows > 0) ||
+			global::_app->project_render_shadows_transparent > 0 || global::_app->project_render_shadows_jittered > 0)
+			return nullptr;
+		const auto* view = ObjTypeOpt(obj_view, owner.ToInt());
+		if (!view || !view->show || view->surface_renderer != e_renderer_REALISTIC ||
+			(view->surface_width == width && view->surface_height == height))
+			return nullptr;
+		const auto* preset = ObjTypeOpt(obj_render_preset, DsMap(global::render_preset_map).Value(
+			global::_app->project_render_preset.Value(e_renderer_REALISTIC)).ToInt());
+		if (!preset || !render_high_get_realistic_optimizations(preset->renderer.Value(e_renderer_REALISTIC)).BoolValue(0))
+			return nullptr;
+		const auto* list = FindList(global::render_surface_pool_list);
+		if (!list)
+			return nullptr;
+		for (const auto& entry : list->vec)
+		{
+			auto* candidate = ObjTypeOpt(obj_render_surface_pool, entry.value.ToInt());
+			if (candidate && !candidate->used && candidate->owner == owner &&
+				candidate->width == view->surface_width && candidate->height == view->surface_height &&
+				ds_map_valid(candidate->shadow_cache) && ds_map_size(candidate->shadow_cache) > 0 &&
+				ds_map_valid(candidate->shadow_cache_ready))
+				return candidate;
+		}
+		return nullptr;
+	}
+
+	static void render_view_shadow_transfer(obj_render_surface_pool* from, obj_render_surface_pool* to)
+	{
+		if (NativeResizeShadowMeasure)
+		{
+			++NativeResizeShadowTransfers;
+			NativeResizeShadowMoved += ds_map_size(from->shadow_cache);
+		}
+		VarType key = ds_map_find_first(from->shadow_cache);
+		while (!is_undefined(key))
+		{
+			const VarType cache = DsMap(from->shadow_cache).Value(key);
+			for (IntType i = 0; i < from->surface_sun_buffer.Size(); ++i)
+				if (from->surface_sun_buffer.Value(i) == cache)
+					from->surface_sun_buffer[i] = null_;
+			if (from->surface_spot_buffer == cache)
+				from->surface_spot_buffer = null_;
+			if (from->surface_point_atlas_buffer == cache)
+				from->surface_point_atlas_buffer = null_;
+			if (from->surface_point_buffer == cache)
+				from->surface_point_buffer = null_;
+			key = ds_map_find_next(from->shadow_cache, key);
+		}
+		std::swap(from->shadow_cache, to->shadow_cache);
+		ds_map_clear(from->shadow_cache_ready);
+	}
+
 	void render_surface_pool_set(VarType owner, VarType width, VarType height)
 	{
 		render_surface_pool_save();
@@ -842,7 +912,10 @@ namespace CppProject
 		}
 		if (pool == null_)
 		{
+			auto* donor = render_view_shadow_donor(owner, width, height);
 			pool = (new obj_render_surface_pool)->id;
+			if (donor)
+				render_view_shadow_transfer(donor, static_cast<obj_render_surface_pool*>(Obj(pool)));
 			idVar(pool, owner) = owner;
 			if (is_string(owner))
 				idVar(pool, owner_label) = owner;

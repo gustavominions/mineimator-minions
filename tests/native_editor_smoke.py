@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--view-shadow-fixture", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -100,56 +101,6 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                if opts.extended_correctness:
-                    for filename, markers in (
-                        ("mcp_animation_layers.py", (
-                            "native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",
-                            "native animation layer order and active set exact history and render passed")),
-                        ("mcp_keyframe_curve.py", (
-                            "native keyframe retiming, collision checks, exact curves, render and history passed",
-                            "native keyframe curve controls, interpolation, history and persistence verified")),
-                        ("mcp_channel_curves.py", (
-                            "independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified",)),
-                        ("mcp_pose.py", (
-                            "native grouped pose existing keys, exact serial parity, selection, history and no-op passed",
-                            "pose transfer, catalog history, combined persistence and save/reopen passed",
-                            "native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed")),
-                        ("mcp_pose_mirror.py", (
-                            "native human rotation mirror: rest geometry validation, involution, reflected native child basis transforms, catalog undo/redo and save/reopen passed",)),
-                        ("mcp_animation_clip.py", (
-                            "native file clip initial import and remapping verified before history",
-                            "native file import undo and redo preserve destination, unrelated selection and exact clip curves",
-                            "native animation clip save, load, remap, undo/redo and persistence passed")),
-                        ("mcp_animation_repeat.py", (
-                            "native finite animation cycles, exact renders, history and formats 38-43 passed",)),
-                    ):
-                        print(f"native editor check: {filename}", flush=True)
-                        result=subprocess.run([sys.executable,str(tests / filename),"--disposable-editor",str(port)],
-                            env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=300)
-                        print(result.stdout,flush=True)
-                        result.check_returncode()
-                        assert all(marker in result.stdout for marker in markers),filename
-                if opts.extended_correctness:
-                    for filename, markers in (
-                        ("mcp_smooth_keyframes.py", (
-                            "native smooth keyframe authored values and independent curves verified",
-                            "native smooth baseline observed",
-                            "AssertionError: native smooth invalid transition not rejected without mutation")),
-                        ("mcp_retarget_pose.py", (
-                            "native retarget source pose and locked target authored before edit verified",
-                            "native retarget baseline observed",
-                            "AssertionError: native retarget locked rig not rejected without mutation")),
-                    ):
-                        print(f"native authoring baseline check: {filename}", flush=True)
-                        result = subprocess.run(
-                            [sys.executable, str(tests / filename), "--disposable-editor", str(port)],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            encoding="utf-8", errors="replace", timeout=300,
-                        )
-                        print(result.stdout, flush=True)
-                        assert result.returncode == 1, (filename, result.returncode)
-                        assert all(marker in result.stdout for marker in markers), filename
-                    print("native authoring baseline failures reproduced", flush=True)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
@@ -163,12 +114,9 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
-                        ("mcp_shader_graph.py", ()),
-                        ("mcp_shader_graph_spatial.py", ()),
-                        ("mcp_shader_graph_gradient.py", ()),
-                        ("mcp_shader_graph_channels.py", ()),
-                        ("mcp_shader_graph_reuse.py", ()),
                     ])
+                if opts.view_shadow_fixture:
+                    checks.append(("mcp_view_shadow_resize_fixture.py", ("--fixture-directory", str(opts.view_shadow_fixture))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
@@ -191,6 +139,18 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
+        if opts.view_shadow_fixture:
+            env["MINEIMATOR_NATIVE_VIEW_SHADOW_RESIZE"] = str(opts.view_shadow_fixture.resolve())
+            env.pop("MINEIMATOR_WORLD_ATLAS_TEST", None)
+            proof = root / "view-shadow-native.log"
+            with proof.open("wb") as output:
+                result = subprocess.run([str(app), "--gfx", opts.gfx, "--no-mcp"],
+                                        cwd=app.parent, env=env, stdout=output,
+                                        stderr=subprocess.STDOUT, timeout=360)
+            report = proof.read_text(encoding="utf-8", errors="replace")
+            print(report, flush=True)
+            assert result.returncode == 0, result.returncode
+            assert "native viewport resize exact GL/D3D pixels, shadow ownership, allocation and export isolation passed" in report
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

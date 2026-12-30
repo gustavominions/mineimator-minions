@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Asset/DataStructure.hpp"
 
 namespace CppProject
 {
@@ -391,6 +392,16 @@ namespace CppProject
 		return true;
 	}
 	
+	static bool tl_filter_last(IntType listId, VarType value)
+	{
+		const List* list = FindList(listId);
+		if (!list || list->vec.empty())
+			return true;
+		if (!(list->vec.back().value == value))
+			return false;
+		return ds_list_find_index(listId, value) == IntType(list->vec.size() - 1);
+	}
+
 	void tl_update_list_indent(ScopeAny self, RealType tllevel)
 	{
 		sReal(indent_level) = tllevel;
@@ -400,7 +411,7 @@ namespace CppProject
 			sArr(level_display).Append(true);
 			if (idInt(sInt(parent_filter), parent_filter) != global::_app->id)
 			{
-				if (ds_list_find_index(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter), sInt(parent_filter)) == (ds_list_size(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter)) - IntType(1)))
+				if (tl_filter_last(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter), sInt(parent_filter)))
 					sArr(level_display)[sInt(level) - IntType(2)] = false;
 			}
 		}

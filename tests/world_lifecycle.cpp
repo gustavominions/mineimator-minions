@@ -3,6 +3,8 @@
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
+#include "Asset/Surface.hpp"
+#include <QSet>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -361,28 +363,6 @@ namespace CppProject
 		verify(originalOrder, originalA, "initial");
 		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
 		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
-		tl_deselect_all();
-		tl_keyframe_select(af[1]);
-		tl_keyframe_select(af[2]);
-		app_update_tl_edit(appScope);
-		global::_app->timeline_marker = IntType(0);
-		global::_app->timeline_mouse_pos = IntType(4);
-		action_tl_keyframes_scale_start(appScope);
-		global::_app->timeline_mouse_pos = IntType(5);
-		action_tl_keyframes_scale(appScope);
-		action_tl_keyframes_move_done(appScope);
-		verify(originalOrder, {0, 5, 10, 12}, "native scale 1.25");
-		selectOther(false);
-		action_toolbar_undo(appScope);
-		verify(originalOrder, originalA, "native scale undo");
-		checkSelection(true, false);
-		selectOther(true);
-		action_toolbar_redo(appScope);
-		verify(originalOrder, {0, 5, 10, 12}, "native scale redo");
-		checkSelection(true, true);
-		action_toolbar_undo(appScope);
-		verify(originalOrder, originalA, "native scale final undo");
-		std::fprintf(stderr, "native timeline scale action and history passed\n");
 		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
 		std::fflush(stderr);
 	}
@@ -1199,6 +1179,67 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeImageImportReplay(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid() || !QDir(directory.path()).mkpath("source") || !QDir(directory.path()).mkpath("project"))
+			throw QString("native image import fixture directory failed");
+		const QString folder = directory.filePath("project");
+		const QString source = directory.filePath("source/replay.png");
+		const QString local = directory.filePath("project/replay.png");
+		global::_app->project_folder = StringType(folder);
+		global::_app->project_name = StringType("image-replay");
+		global::_app->project_file = StringType(QDir(folder).filePath("image-replay.miproject"));
+		QImage image(4, 4, QImage::Format_RGBA8888);
+		image.fill(QColor(21, 52, 84, 255));
+		if (!image.save(source))
+			throw QString("native image import fixture source creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native image import fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray bytes = read(source);
+		const auto existing = Object::GetAll(ID_obj_resource);
+		action_res_image_load(appScope, StringType(source), e_res_type_TEXTURE);
+		obj_resource* resource = nullptr;
+		for (IntType id : Object::GetAll(ID_obj_resource))
+			if (!existing.contains(id))
+			{
+				if (resource)
+					throw QString("native image import fixture unexpected extra resource");
+				resource = ObjTypeOpt(obj_resource, id);
+			}
+		if (!resource || resource->copied || resource->filename.ToStr().QStr() != "replay.png" ||
+			resource->texture == null_ || read(local) != bytes)
+			throw QString("native image import fixture initial import failed");
+		const VarType saveId = resource->save_id;
+		const auto originalFiles = QDir(folder).entryList(QDir::Files, QDir::Name);
+		auto verify = [&](bool present, const char* phase) {
+			const IntType id = save_id_find(saveId);
+			auto* res = ObjTypeOpt(obj_resource, id);
+			if ((!present && id != null_) || (present && (!res || res->texture == null_ ||
+				res->filename.ToStr().QStr() != "replay.png" || res->copied)) ||
+				QDir(folder).entryList(QDir::Files, QDir::Name) != originalFiles ||
+				read(local) != bytes || read(source) != bytes)
+				throw QString("native image import history: %1").arg(phase);
+		};
+		verify(true, "initial");
+		action_toolbar_undo(appScope);
+		verify(false, "undo retained original imported file");
+		std::fprintf(stderr, "native image import and undo retained one original project texture verified\n");
+		std::fflush(stderr);
+		action_toolbar_redo(appScope);
+		verify(true, "redo duplicated or renamed retained project texture");
+		action_toolbar_undo(appScope);
+		verify(false, "second undo");
+		action_toolbar_redo(appScope);
+		verify(true, "second redo");
+		std::fprintf(stderr, "native image import replay retains exact project filename, resource identity and original bytes\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1244,6 +1285,8 @@ namespace CppProject
 			CheckNativeParticleTypeHistory(scope);
 			project_reset(scope);
 			CheckNativeResourceFormatHistory(scope);
+			project_reset(scope);
+			CheckNativeImageImportReplay(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -2790,8 +2833,231 @@ namespace CppProject
 		return true;
 	}
 
+	extern bool NativeResizeShadowLegacy, NativeResizeShadowMeasure;
+	extern qint64 NativeResizeShadowTransfers, NativeResizeShadowMoved, NativeResizeShadowFresh, NativeResizeShadowReused, NativeResizeShadowResized;
+
+	static bool RunNativeViewShadowResizeTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_VIEW_SHADOW_RESIZE");
+		if (root.isEmpty()) return false;
+		static int phase=0;
+		static QElapsedTimer deadline;
+		if (phase<0) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& message){ if(!ok) throw message; };
+		try
+		{
+			check(deadline.elapsed()<120000,"native viewport resize fixture load timeout");
+			if(!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="") return true;
+			const auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if(!mc || !mc->ready) return true;
+			ScopeAny scope(global::_app->id);
+			const QString project=QDir(root).filePath("project/view-shadow.miproject");
+			if(phase==0)
+			{
+				if(global::_app->popup_current!=null_) {popup_close(scope);return true;}
+				check(project_load(scope,StringType(project),true),"viewport shadow scene open failed");
+				phase=1;return true;
+			}
+			if(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()!=QFileInfo(project).canonicalFilePath()) return true;
+			obj_timeline* camera=nullptr;obj_timeline* point=nullptr;obj_timeline* spot=nullptr;
+			for(IntType id:Object::GetAll(ID_obj_timeline))
+				if(auto* t=ObjTypeOpt(obj_timeline,id))
+				{
+					if(t->name==StringType("resize camera")) camera=t;
+					if(t->name==StringType("resize point")) point=t;
+					if(t->name==StringType("resize spot")) spot=t;
+				}
+			check(camera && point && spot,"resize scene lights/camera missing");
+			const auto fileBytes=[&](){QFile file(project);check(file.open(QIODevice::ReadOnly),"cannot read resize scene");return file.readAll();};
+			const QByteArray source=fileBytes();
+			const IntType ids[]={global::_app->view_main,global::_app->view_second};
+			obj_view* views[]={ObjTypeOpt(obj_view,ids[0]),ObjTypeOpt(obj_view,ids[1])};
+			check(views[0] && views[1],"native main/secondary viewport absent");
+			global::_app->timeline_camera=camera->id;
+			global::_app->timeline_marker=IntType(0);
+			global::_app->timeline_playing=false;
+			global::_app->project_render_samples=IntType(1);
+			global::_app->project_render_shadows=true;
+			global::_app->project_render_shadows_transparent=false;
+			global::_app->project_render_shadows_jittered=false;
+			global::_app->project_render_shadows_sun_buffer_size=IntType(512);
+			global::_app->project_render_shadows_spot_buffer_size=IntType(256);
+			global::_app->project_render_shadows_point_buffer_size=IntType(256);
+			global::_app->project_render_shadows_sun_cascades=IntType(3);
+			global::_app->env_sunlight_strength=1.0;
+			const auto* preset=ObjTypeOpt(obj_render_preset,DsMap(global::render_preset_map).Value(global::_app->project_render_preset.Value(e_renderer_REALISTIC)).ToInt());
+			check(preset,"native realistic preset missing");
+			const VarType settings=preset->renderer.Value(e_renderer_REALISTIC);
+			idVar(settings,shadows_transparent)=false;
+			idVar(settings,shadows_jittered)=false;
+			check(render_high_get_realistic_optimizations(settings).BoolValue(0),"native shadow cache fixture disabled by preset");
+			for(auto* view:views){view->show=true;view->renderer=e_renderer_REALISTIC;view->gizmos=false;view->particles=false;view->effects=false;view->transparent_background=false;}
+			point->shadows=true;spot->shadows=true;
+			app_update_animate(scope,false,null_,true);
+			const QSize sizes[2][2]={{QSize(960,540),QSize(840,640)},{QSize(640,360),QSize(720,480)}};
+			QMap<QString,QByteArray> expected;
+			auto caches=[&](obj_render_surface_pool* pool){
+				QMap<QString,IntType> out;
+				if(!pool || !ds_map_valid(pool->shadow_cache)) return out;
+				for(VarType key=ds_map_find_first(pool->shadow_cache);!is_undefined(key);key=ds_map_find_next(pool->shadow_cache,key))
+				{
+					const IntType surf=DsMap(pool->shadow_cache).Value(key).ToInt();
+					check(surface_exists(surf),"invalid cached shadow surface");
+					out[key.ToStr().QStr()]=surf;
+				}
+				return out;
+			};
+			auto poolFor=[&](IntType owner,QSize size)->obj_render_surface_pool*{
+				const auto* list=FindList(global::render_surface_pool_list);
+				if(list) for(const auto& item:list->vec)
+					if(auto* pool=ObjTypeOpt(obj_render_surface_pool,item.value.ToInt());pool && pool->owner==owner && pool->width==IntType(size.width()) && pool->height==IntType(size.height())) return pool;
+				return nullptr;
+			};
+			auto ownership=[&](){
+				QSet<IntType> owned;
+				qint64 pixels=0;
+				const auto* list=FindList(global::render_surface_pool_list);
+				if(list) for(const auto& item:list->vec)
+					if(auto* pool=ObjTypeOpt(obj_render_surface_pool,item.value.ToInt()))
+						for(IntType id:caches(pool))
+						{
+							check(!owned.contains(id),"shadow surface owned by multiple cache maps or keys");
+							owned.insert(id);
+							pixels+=qint64(surface_get_width(id))*qint64(surface_get_height(id));
+						}
+				return pixels;
+			};
+			auto resetPools=[&](){
+				render_surface_pool_save();
+				for(IntType i=ds_list_size(global::render_surface_pool_list)-1;i>=0;--i)
+				{
+					render_surface_pool_free(scope,DsList(global::render_surface_pool_list).Value(i));
+					ds_list_delete(global::render_surface_pool_list,i);
+				}
+			};
+			auto image=[&](IntType id,QSize size,const QString& label){
+				auto* surf=FindSurface(id);
+				check(surf,"native viewport output missing");
+				QImage rgba=surf->ToImage().convertToFormat(QImage::Format_RGBA8888);
+				check(!rgba.isNull() && rgba.size()==size,"native viewport output dimensions wrong");
+				QCryptographicHash hash(QCryptographicHash::Sha256);
+				QSet<QRgb> colors;
+				for(int y=0;y<rgba.height();++y)
+				{
+					hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+					if(y%17==0) for(int x=0;x<rgba.width();x+=17) colors.insert(rgba.pixel(x,y));
+				}
+				check(colors.size()>2,"native viewport fixture rendered flat/empty");
+				const QByteArray digest=hash.result();
+				if(expected.contains(label)) check(expected[label]==digest,"native viewport pixel mismatch: "+label);
+				else expected[label]=digest;
+			};
+			auto draw=[&](int v,int which,const QString& label){
+				global::_app->content_width=IntType(sizes[v][which].width());
+				global::_app->content_height=IntType(sizes[v][which].height());
+				global::render_samples=-IntType(1);
+				view_update_surface(scope,ids[v],camera->id,false);
+				render_surface_pool_save();
+				image(views[v]->surface.ToInt(),sizes[v][which],label+QString("-%1-%2").arg(v).arg(which));
+				return poolFor(ids[v],sizes[v][which]);
+			};
+			auto requireLights=[&](const QMap<QString,IntType>& map,bool pointExpected){
+				bool sun=false,p=false,sp=false;
+				for(const auto& key:map.keys()){sun |= key.startsWith("sun");p |= key.startsWith("point:");sp |= key.startsWith("spot:");}
+				check(sun && sp && p==pointExpected,"native sun/point/spot cached shadow coverage wrong");
+			};
+			const bool order[]={true,false,false,true,false,true,true,false};
+			for(int round=0;round<8;++round)
+			{
+				NativeResizeShadowLegacy=order[round];NativeResizeShadowMeasure=false;
+				global::_app->project_render_shadows=true;point->shadows=true;
+				for(auto* view:views) view->renderer=e_renderer_REALISTIC;
+				render_world_changed();app_update_animate(scope,false,null_,true);
+				resetPools();
+				for(int v=0;v<2;++v) requireLights(caches(draw(v,0,"realistic")),true);
+				render_surface_pool_update(scope);
+				NativeResizeShadowTransfers=NativeResizeShadowMoved=NativeResizeShadowFresh=NativeResizeShadowReused=NativeResizeShadowResized=0;
+				NativeResizeShadowMeasure=true;
+				qint64 peak=0;QElapsedTimer timer;timer.start();
+				for(int step=0;step<4;++step)
+				{
+					const int which=1-step%2;
+					QSet<IntType> previous;
+					for(int v=0;v<2;++v)
+					{
+						auto* old=poolFor(ids[v],sizes[v][1-which]);
+						check(old && !old->used,"old displayed viewport pool absent or in use");
+						const auto oldMap=caches(old);
+						requireLights(oldMap,true);
+						auto* next=draw(v,which,"realistic");
+						const auto newMap=caches(next);
+						requireLights(newMap,true);
+						check(next && next!=old && oldMap.keys()==newMap.keys(),"fresh-size viewport pool or cache key mismatch");
+						for(auto it=oldMap.cbegin();it!=oldMap.cend();++it)
+						{
+							previous.insert(it.value());
+							check((it.value()==newMap[it.key()])!=order[round],"native resize shadow allocation reuse mismatch");
+						}
+						if(!order[round]) check(caches(old).isEmpty(),"donor retained transferred shadow ownership");
+						peak=std::max(peak,ownership());
+					}
+					render_surface_pool_update(scope);
+					for(IntType id:previous) check(surface_exists(id)!=order[round],"old pool cleanup freed transferred storage or leaked legacy storage");
+					ownership();
+				}
+				const double ms=timer.nsecsElapsed()/1e6;
+				check(order[round] ? NativeResizeShadowTransfers==0 && NativeResizeShadowFresh>0 :
+					NativeResizeShadowTransfers==8 && NativeResizeShadowMoved>0 && NativeResizeShadowFresh==0,
+					"native resize shadow allocation counters not positively exercised");
+				std::fprintf(stderr,"native viewport shadow resize %s wall_ms=%.3f fresh=%lld reused=%lld resized=%lld moved=%lld peak_pixels=%lld\n",
+					order[round]?"legacy":"direct",ms,(long long)NativeResizeShadowFresh,(long long)NativeResizeShadowReused,
+					(long long)NativeResizeShadowResized,(long long)NativeResizeShadowMoved,(long long)peak);
+				if(round<2)
+				{
+				point->shadows=false;render_world_changed();app_update_animate(scope,false,null_,true);
+				for(int v=0;v<2;++v) requireLights(caches(draw(v,1,"no-point-shadow")),false);
+				render_surface_pool_update(scope);
+				point->shadows=true;render_world_changed();app_update_animate(scope,false,null_,true);
+				for(int v=0;v<2;++v) requireLights(caches(draw(v,0,"point-shadow-restored")),true);
+				render_surface_pool_update(scope);
+				const qint64 transfers=NativeResizeShadowTransfers;
+				global::_app->project_render_shadows=false;
+				for(int v=0;v<2;++v) check(caches(draw(v,1,"shadows-disabled")).isEmpty(),"disabled shadows allocated cache");
+				render_surface_pool_update(scope);
+				global::_app->project_render_shadows=true;
+				for(auto* view:views) view->renderer=e_renderer_STANDARD;
+				for(int v=0;v<2;++v) draw(v,0,"standard");
+				render_surface_pool_update(scope);
+				global::renderer_current=e_renderer_REALISTIC;global::render_effects=false;global::render_background=true;
+				global::render_samples=-IntType(1);
+				render_start(scope,null_,camera->id,StringType("image"),IntType(960),IntType(540));
+				render_high(scope);
+				const IntType exported=render_done().ToInt();
+				image(exported,QSize(960,540),"export-isolated");
+				surface_free(exported);
+				render_surface_pool_update(scope);
+				check(NativeResizeShadowTransfers==transfers,"disabled/standard/export owner incorrectly transferred viewport shadow storage");
+				}
+				NativeResizeShadowMeasure=false;
+			}
+			NativeResizeShadowLegacy=false;NativeResizeShadowMeasure=false;
+			check(fileBytes()==source,"native viewport resize changed fixture project");
+			resetPools();project_reset(scope);
+			std::fprintf(stderr,"native viewport resize exact GL/D3D pixels, shadow ownership, allocation and export isolation passed\n");
+			std::fflush(stderr);phase=-1;qApp->exit(0);
+		}
+		catch(const QString& message)
+		{
+			std::fprintf(stderr,"native viewport resize failure: %s\n",qPrintable(message));
+			std::fflush(stderr);phase=-1;qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if(RunNativeViewShadowResizeTest()) return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

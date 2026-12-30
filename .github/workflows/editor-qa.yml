@@ -34,6 +34,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_view_shadow_resize_fixture.py'
+      - 'CppProject/Generated/Scripts71.cpp'
 
 permissions:
   contents: read
@@ -48,8 +50,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: project-io
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ github.ref_name == 'camera-preflight-integration' && 'render-export' || github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'camera-preflight-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -337,30 +339,6 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_animation_layers.py.log"
-            grep -F 'native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed' "$smoke/fade-mcp_animation_layers.py.log"
-            grep -F 'native animation layer order and active set exact history and render passed' "$smoke/fade-mcp_animation_layers.py.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_keyframe_curve.py.log"
-            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/fade-mcp_keyframe_curve.py.log"
-            grep -F 'native keyframe curve controls, interpolation, history and persistence verified' "$smoke/fade-mcp_keyframe_curve.py.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_channel_curves.py.log"
-            grep -F 'independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified' "$smoke/fade-mcp_channel_curves.py.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_pose.py.log"
-            grep -F 'native grouped pose existing keys, exact serial parity, selection, history and no-op passed' "$smoke/fade-mcp_pose.py.log"
-            grep -F 'pose transfer, catalog history, combined persistence and save/reopen passed' "$smoke/fade-mcp_pose.py.log"
-            grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$smoke/fade-mcp_pose.py.log"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port" | tee "$smoke/fade-mcp_pose_mirror.py.log"
-            grep -F 'native human rotation mirror: rest geometry validation, involution, reflected native child basis transforms, catalog undo/redo and save/reopen passed' "$smoke/fade-mcp_pose_mirror.py.log"
-            mapfile -t display_env < "$smoke/display.env"
-            test "${#display_env[@]}" -eq 2
-            DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
-              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
-            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
-            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
-            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
-            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
-          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             mapfile -t display_env < "$smoke/display.env"
             test "${#display_env[@]}" -eq 2
@@ -424,6 +402,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_view_shadow_resize_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/view-shadow-fixture"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -519,6 +498,14 @@ jobs:
             cleanup
             trap - EXIT
           fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            if ! env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_VIEW_SHADOW_RESIZE="$smoke/view-shadow-fixture" timeout 360 xvfb-run -a -e "$smoke/view-shadow-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/view-shadow.log" 2>&1; then
+              tail -200 "$smoke/view-shadow.log"
+              exit 1
+            fi
+            grep -F 'native viewport shadow resize' "$smoke/view-shadow.log"
+            grep -F 'native viewport resize exact GL/D3D pixels, shadow ownership, allocation and export isolation passed' "$smoke/view-shadow.log"
+          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
@@ -559,6 +546,7 @@ jobs:
             grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
             grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
             grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

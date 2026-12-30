@@ -38,9 +38,19 @@ namespace CppProject::Render
 			while (std::getline(stream, line))
 			{
 				++lineNo;
-				const auto hash = line.find('#');
-				if (hash != std::string::npos)
-					line.erase(hash);
+				if (lineNo == 1 && line.compare(0, 3, "\xef\xbb\xbf") == 0)
+					line.erase(0, 3);
+				bool quoted = false;
+				for (std::size_t pos = 0; pos < line.size(); ++pos)
+				{
+					if (line[pos] == '"')
+						quoted = !quoted;
+					else if (line[pos] == '#' && !quoted)
+					{
+						line.erase(pos);
+						break;
+					}
+				}
 				const auto first = line.find_first_not_of(" \t\r\n");
 				if (first == std::string::npos)
 					continue;

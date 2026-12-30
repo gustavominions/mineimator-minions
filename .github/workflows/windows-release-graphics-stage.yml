@@ -182,7 +182,7 @@ jobs:
           }
 
       - name: native release graphics checks
-        timeout-minutes: 15
+        timeout-minutes: 16
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"

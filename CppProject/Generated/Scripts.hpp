@@ -5627,6 +5627,13 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
@@ -8211,6 +8218,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -9601,6 +9614,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	RealType StartNativeMovieExport(ScopeAny self, StringType fn);
 	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);

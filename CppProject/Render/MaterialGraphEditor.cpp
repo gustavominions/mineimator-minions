@@ -364,9 +364,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar)
+				if (node->op == Op::Scalar || ChannelExtract(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb)
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -377,8 +377,10 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
-				if (node->op == Op::Gradient)
+				if (node->op == Op::Gradient || ChannelExtract(node->op))
 					return Type::Color;
+				if (node->op == Op::CombineRgb)
+					return Type::Scalar;
 				if (node->op == Op::ScaleColor)
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
@@ -508,7 +510,8 @@ namespace CppProject::MaterialGraph
 					Label(card, QString("%1  #%2").arg(NodeName(node)).arg(node.id), 10, 8);
 					for (int k = 0; k < arity; ++k)
 					{
-						const QString inputName = node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
+						const QString inputName = node.op == Op::CombineRgb ? QString("rgb").mid(k, 1) :
+							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";

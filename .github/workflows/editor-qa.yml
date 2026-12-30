@@ -336,8 +336,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --disposable-editor "$port" --baseline --neutral-output "$smoke/area-disk-neutral-old.json"
-            cat "$smoke/area-disk-neutral-old.json"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/area_disk_baseline_stage.json" --neutral-output "$smoke/area-disk-neutral-new.json"
+            cat "$smoke/area-disk-neutral-new.json"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
@@ -605,8 +605,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-area-disk-baseline
-          path: ${{ runner.temp }}/editor-smoke/area-disk-neutral-old.json
+          name: native-area-disk-candidate
+          path: ${{ runner.temp }}/editor-smoke/area-disk-neutral-new.json
           if-no-files-found: error
 
       - name: report diagnostics

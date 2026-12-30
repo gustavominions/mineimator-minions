@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+import time
 import urllib.request
 import zlib
 
@@ -36,6 +37,21 @@ def call(name, /, *, raw=False, error=False, **args):
 WIDTH = HEIGHT = 256
 def render(camera):
     state = call("get_app_state")
+    if not state["render_queue"]["editor_idle"]:
+        initial = state
+        expected_idle = copy.deepcopy(initial)
+        expected_idle["render_queue"]["editor_idle"] = True
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            time.sleep(.1)
+            state = call("get_app_state")
+            if state["render_queue"]["editor_idle"]:
+                assert state == expected_idle, (initial,state)
+                break
+            assert state == initial, (initial,state)
+        else:
+            raise AssertionError(("editor did not become idle", state))
+    assert state["render_queue"]["editor_idle"]
     images = {}
     for renderer in ("standard", "realistic", "quick"):
         result = call("render_camera_frame", raw=True, renderer=renderer, camera_save_id=camera,

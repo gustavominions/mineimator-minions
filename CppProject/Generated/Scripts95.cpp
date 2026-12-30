@@ -966,6 +966,7 @@ namespace CppProject
 		idVar(to, video_volume) = sVar(video_volume);
 		idVar(to, video_loop) = sVar(video_loop);
 		idVar(to, video_spatial) = sVar(video_spatial);
+		idVar(to, area_disk) = sVar(area_disk);
 		idVar(to, planar_mirror) = sVar(planar_mirror);
 		idVar(to, planar_mirror_mix) = sVar(planar_mirror_mix);
 		idVar(to, planar_mirror_roughness) = sVar(planar_mirror_roughness);

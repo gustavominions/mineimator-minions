@@ -131,6 +131,60 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     call("set_timeline_values", save_id=camera, frame=10, values={"CAM_FOV": 37.84929})
     assert {mode: render(camera, mode, 10) for mode in modes} == shaded
 
+    def lens_snapshot():
+        return {sid:call("get_timeline",save_id=sid)["keyframes"] for sid in (camera,other)}
+    def lens_renders():
+        return {(sid,frame,mode):render(sid,mode,frame) for sid,frame in ((camera,0),(camera,10),(other,0)) for mode in modes}
+    call("set_playback",marker=0,playing=False)
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    initial=lens_snapshot()
+    initial_images=lens_renders()
+    group=[
+        {"camera_save_id":camera,"frame":0,"focal_length_mm":24},
+        {"camera_save_id":camera,"frame":10,"focal_length_mm":50},
+        {"camera_save_id":other,"frame":0,"focal_length_mm":35,"sensor_height_mm":36},
+    ]
+    serial=[call("set_camera_lens",**row) for row in group]
+    assert all(row["changed"] for row in serial)
+    serial_keys=lens_snapshot()
+    serial_images=lens_renders()
+    assert all(serial_images[k]!=initial_images[k] for k in initial_images)
+    for _ in group:
+        call("history_action",action="undo")
+    assert lens_snapshot()==initial and lens_renders()==initial_images
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for bad in ([],group[:1]+[group[0]],group[:1]+[dict(group[1],frame=9)],
+                group[:1]+[dict(group[1],focal_length_mm=0)],group[:1]+[dict(group[1],sensor_height_mm="24")],
+                group[:1]+[dict(group[1],camera_save_id=cube)],group[:1]+[dict(group[1],extra=True)]):
+        call("set_camera_lens_keys",targets=bad,error=True)
+        assert call("get_app_state")==state and lens_snapshot()==initial
+    result=call("set_camera_lens_keys",targets=group)
+    assert result["changed"]==3 and result["undo_grouped"] and result["targets"]==serial
+    assert lens_snapshot()==serial_keys and lens_renders()==serial_images
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_camera_lens_keys",targets=group)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[other])
+    call("history_action",action="undo")
+    assert lens_snapshot()==initial and lens_renders()==initial_images
+    call("history_action",action="redo")
+    assert lens_snapshot()==serial_keys and lens_renders()==serial_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    def authored_keys(snapshot):
+        return {sid:[{k:v for k,v in key.items() if k not in ("id","selected")} for key in keys]
+                for sid,keys in snapshot.items()}
+    reopened=lens_snapshot()
+    assert authored_keys(reopened)==authored_keys(serial_keys),(reopened,serial_keys)
+    reopened_images=lens_renders()
+    assert reopened_images==serial_images,(reopened_images,serial_images)
+    print("native camera lens key batch matches serial lenses, exact renders, one history action and persistence",flush=True)
+
     frame_dir=Path(tmp)/"framing"
     frame_dir.mkdir()
     call("project_action",action="new",name="framing-projection",folder=str(frame_dir))

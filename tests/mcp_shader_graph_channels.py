@@ -286,5 +286,41 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
     call("project_action",action="open",path=saved["path"])
     assert call("get_shader_graph",save_id=shape)==g6
     assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    stable=call("get_app_state")
+    for selected in ([],[6,6],[0],[1.5],[999],[6,8]):
+        call("duplicate_shader_graph_nodes",save_id=shape,node_ids=selected,error=True)
+        assert call("get_shader_graph",save_id=shape)==g6 and call("get_app_state")==stable
+    duplicated=call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[7,6])
+    assert duplicated.pop("duplicated")==[{"from":6,"to":9},{"from":7,"to":10}]
+    duplicate_graph=dict(gradient6,nodes=gradient6["nodes"]+[
+        node(9,"smoothstep",[3,4,3]),node(10,"combine_rgb",[5,5,9])])
+    assert duplicated==dict(g6,graph=duplicate_graph)
+    assert call("get_app_state")["selected_save_ids"]==stable["selected_save_ids"]
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    call("history_action",action="undo")
+    assert call("get_shader_graph",save_id=shape)==g6
+    call("history_action",action="redo")
+    assert call("get_shader_graph",save_id=shape)==duplicated
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert call("get_shader_graph",save_id=shape)==duplicated
+    assert {mode:render(camera,mode) for mode in modes}==gradient_images
+    v3=graph(3,[scalar(1,1),scalar(2,2),node(3,"divide",[1,2])],{"roughness":3})
+    for previous in (equal,checker2,v3,gradient4,uniform):
+        committed=call("set_shader_graph",save_id=shape,graph=previous)
+        if previous["version"]==2:
+            call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[1],error=True)
+            assert call("get_shader_graph",save_id=shape)==committed
+        source_id=2 if previous["version"]==2 else 1
+        copied=call("duplicate_shader_graph_nodes",save_id=shape,node_ids=[source_id])
+        source_node=next(n for n in previous["nodes"] if n["id"]==source_id)
+        new_id=min(set(range(1,129))-{n["id"] for n in previous["nodes"]})
+        assert copied.pop("duplicated")==[{"from":source_id,"to":new_id}]
+        assert copied==dict(committed,graph=dict(previous,nodes=previous["nodes"]+[dict(source_node,id=new_id)]))
+        call("history_action",action="undo")
+        assert call("get_shader_graph",save_id=shape)==committed
+    call("set_shader_graph",save_id=shape,graph=duplicate_graph)
+    assert call("get_shader_graph",save_id=shape)==duplicated
+print("native material graph duplicate nodes exact outputs, rendering, history and versions 1-6 passed")
 print("scalar range graph V6 exact uniform/checker/gradient native render parity, history and persistence passed")
 print("RGB channel graph V5 exact uniform/checker/gradient native render parity, history and persistence passed")

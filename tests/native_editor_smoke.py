@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--preview-png-memory", action="store_true")
+    parser.add_argument("--cue-exports", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -115,11 +115,12 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.preview_png_memory:
+                if opts.cue_exports:
                     checks.extend([
-                        ("mcp_preview_png_memory_stage.py", ()),
+                        ("mcp_shot_context.py", ()),
                         ("mcp_export_status.py", ()),
                         ("mcp_export_image_sequence.py", ()),
+                        ("mcp_cue_exports.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

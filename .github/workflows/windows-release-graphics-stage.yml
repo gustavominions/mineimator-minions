@@ -7,7 +7,7 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_preview_png_memory_stage.py'
+      - 'tests/mcp_cue_exports.py'
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused render-export preview memory
+      - name: native focused cue render-export
         timeout-minutes: 15
         shell: pwsh
         run: |
@@ -109,14 +109,16 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "preview-png-memory.log"
+          $proof = Join-Path $env:RUNNER_TEMP "cue-exports.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --preview-png-memory | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused preview memory render-export failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --cue-exports | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused cue render-export failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native preview PNG memory: exact quick standard realistic alpha previews and saved files, native timings and restoration passed' -or
+          if ($output -notmatch 'save and preview regression checks passed' -or
+              $output -notmatch 'native authored cue-pair and selected timeline range resolution verified' -or
+              $output -notmatch 'native cue and selected-region exports match exact numeric PNGs, direct video, immutable queued ranges and atomic rejection' -or
               $output -notmatch 'async export status and output verified' -or
               $output -notmatch 'Realistic queued video kept its sample override across actual cancellation and retry, with exact completed sample counts') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"

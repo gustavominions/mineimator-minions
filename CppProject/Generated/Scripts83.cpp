@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -865,6 +866,17 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/camera/fov"*/ STR(4398), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_CAM_FOV), IntType(1), IntType(1), IntType(170), IntType(45), IntType(0), idInt(idVar(sVar(tab), camera), tbx_fov), ID_action_tl_frame_cam_fov);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+		{
+			auto* target = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+			if (target && target->type == e_tl_type_CAMERA)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, "frame_editor/camera_lens", sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					CameraLens::RequestEditor(target);
+				tab_next(self);
+			}
+		}
 		if (sVar(setting_advanced_mode) > 0)
 		{
 			if (idVar(global::tl_edit, value).Value(e_value_CAM_SIZE_USE_PROJECT) > 0)

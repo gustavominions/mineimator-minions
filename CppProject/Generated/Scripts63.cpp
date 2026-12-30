@@ -10,6 +10,7 @@
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -900,6 +901,7 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		MaterialGraph::CloseEditor();
+		CameraLens::CloseEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

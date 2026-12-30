@@ -15,6 +15,7 @@
 #include "World/World.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/CameraLensService.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/VertexBufferRenderer.hpp"
@@ -1309,6 +1310,15 @@ namespace CppProject
 		tools.append(MakeToolDef("get_app_state", "Get live Mine-imator project, playback, renderer, and selection state.", QJsonObject()));
 		{
 			QJsonObject p;
+			p["camera_save_id"] = QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256},
+				{"description", "Inspect this camera instead of the current default preview camera"}};
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Planned video start; default 0"}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Exclusive planned video end; default timeline length"}};
+			p["fps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 240}, {"description", "Planned output FPS; default 30"}};
+			tools.append(MakeToolDef("get_shot_context", "Read the exact default preview camera or an explicit camera, its current local lens settings and authored keyframe span, scene camera/light counts and a non-rendering video range estimate. Readiness fields describe current editor gates, not guaranteed GPU or output-file success.", p));
+		}
+		{
+			QJsonObject p;
 			p["offset"] = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<int>::max()}, {"description", "Skip matching timelines in native list order"}};
 			p["limit"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "Return at most this many matching timelines; default 128 for queries"}};
 			p["type_ids"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 32}, {"uniqueItems", true},
@@ -1771,6 +1781,21 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing keyframe to inspect; omit for current evaluated camera");
+			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
+			tools.append(MakeToolDef("get_camera_lens", "Read native vertical FOV, equivalent focal length and horizontal framing for the configured camera aspect.", p, {"camera_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Camera save_id");
+			p["frame"] = MakeProp("integer", "Existing camera keyframe");
+			p["focal_length_mm"] = MakeProp("number", "Positive focal length in mm (e.g. 24, 35, 50, 85, 135)");
+			p["sensor_height_mm"] = MakeProp("number", "Vertical sensor gate in mm, default 24");
+			tools.append(MakeToolDef("set_camera_lens", "Convert a focal length and sensor gate to native vertical FOV at an existing camera keyframe, in one native undo action.", p, {"camera_save_id", "frame", "focal_length_mm"}));
+		}
+		{
+			QJsonObject p;
 			p["path"] = MakeProp("string", "Absolute file path to import (.png, .schem, .schematic, .mimodel, .ogg, .mp3, .wav, .ttf, .zip)");
 			p["type"] = MakeProp("string", "Resource type: skin, texture, schematic, model, sound, font, pack");
 			tools.append(MakeToolDef("import_asset", "Import an external asset (skin, texture, schematic, model, audio, font, resource pack) into the project.", p, {"path", "type"}));
@@ -1997,6 +2022,7 @@ namespace CppProject
 			throw RpcError{-32602, "Unknown tool: " + name};
 		}
 		if (name == "get_app_state") return ToolGetAppState();
+		if (name == "get_shot_context") return ToolGetShotContext(args);
 		if (name == "list_enums") return ToolListEnums();
 		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
@@ -2028,6 +2054,8 @@ namespace CppProject
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
+		if (name == "get_camera_lens") return ToolGetCameraLens(args);
+		if (name == "set_camera_lens") return ToolSetCameraLens(args);
 		if (name == "add_keyframe") return ToolAddKeyframe(args);
 		if (name == "set_keyframes") return ToolSetKeyframes(args);
 		if (name == "save_animation_clip") return ToolSaveAnimationClip(args);
@@ -3048,6 +3076,53 @@ namespace CppProject
 		}
 		return MakeJsonResult(QJsonObject{{"save_id", tl->save_id.ToStr().QStr()}, {"frame", frame},
 			{"kelvin", kelvin}, {"color", ColorToHex(color)}, {"changed", !unchanged}});
+	}
+
+	QJsonObject McpServer::ToolGetCameraLens(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty())
+			return MakeTextResult("camera_save_id is required.", true);
+		if (args.contains("sensor_height_mm") && !args["sensor_height_mm"].isDouble())
+			return MakeTextResult("sensor_height_mm must be a number.", true);
+		std::optional<double> frame;
+		if (args.contains("frame"))
+		{
+			if (!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()))
+				return MakeTextResult("frame must be a nonnegative integer.", true);
+			frame = args["frame"].toDouble();
+		}
+		auto* camera = FindCameraByArg(args);
+		const double sensor = args["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight);
+		CameraLens::Reading reading;
+		QString error;
+		if (!CameraLens::Read(camera, sensor, frame, reading, error))
+			return MakeTextResult(error, true);
+		QJsonObject out = CameraLens::Json(reading);
+		out["camera_save_id"] = camera->save_id.ToStr().QStr();
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolSetCameraLens(const QJsonObject& args)
+	{
+		if (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			!args["frame"].isDouble() || !ValidKeyframeFrame(args["frame"].toDouble()) ||
+			!args["focal_length_mm"].isDouble() ||
+			(args.contains("sensor_height_mm") && !args["sensor_height_mm"].isDouble()))
+			return MakeTextResult("Specify camera_save_id, an existing integer keyframe, and numeric focal length.", true);
+		auto* camera = FindCameraByArg(args);
+		const double frame = args["frame"].toDouble();
+		const double focal = args["focal_length_mm"].toDouble();
+		const double sensor = args["sensor_height_mm"].toDouble(CameraLens::DefaultSensorHeight);
+		CameraLens::Reading reading;
+		QString error;
+		bool changed = false;
+		if (!CameraLens::Apply(camera, frame, focal, sensor, reading, changed, error))
+			return MakeTextResult(error, true);
+		QJsonObject out = CameraLens::Json(reading);
+		out["camera_save_id"] = camera->save_id.ToStr().QStr();
+		out["requested_focal_length_mm"] = focal;
+		out["changed"] = changed;
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolCameraLookAt(const QJsonObject& args)
@@ -7165,6 +7240,93 @@ namespace CppProject
 			return MakeJsonResult(out);
 		}
 		return MakeTextResult("Unknown history action (use undo or redo): " + act, true);
+	}
+
+	QJsonObject McpServer::ToolGetShotContext(const QJsonObject& args)
+	{
+		const bool explicitCamera = args.contains("camera_save_id");
+		if (explicitCamera && (!args["camera_save_id"].isString() || args["camera_save_id"].toString().isEmpty() ||
+			args["camera_save_id"].toString().size() > 256))
+			return MakeTextResult("camera_save_id must be a nonempty string of at most 256 characters.", true);
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "camera_save_id" && it.key() != "start_frame" && it.key() != "end_frame" && it.key() != "fps")
+				return MakeTextResult("Unknown shot context property: " + it.key(), true);
+
+		auto* app = global::_app;
+		const double start = args["start_frame"].toDouble(0);
+		const double end = args["end_frame"].toDouble(app->timeline_length.ToReal());
+		const double fps = args["fps"].toDouble(30);
+		if ((args.contains("start_frame") && (!args["start_frame"].isDouble() || !std::isfinite(start) || start < 0)) ||
+			(args.contains("end_frame") && (!args["end_frame"].isDouble() || !std::isfinite(end) || end < 0)) ||
+			(args.contains("fps") && (!args["fps"].isDouble() || !std::isfinite(fps) || fps < 1 || fps > 240 || fps != std::floor(fps))))
+			return MakeTextResult("Frame bounds must be finite nonnegative numbers and fps must be an integer from 1 to 240.", true);
+		if (end <= start && (args.contains("start_frame") || args.contains("end_frame")))
+			return MakeTextResult("end_frame must be greater than start_frame.", true);
+		const double tempo = app->project_tempo.ToReal();
+		const uint64_t frames = start >= 0 && end > start ? ExportJob::FrameCount(start, end, tempo, fps) : 0;
+
+		auto* cam = FindCameraByArg(args);
+		if (explicitCamera && !cam)
+			return MakeTextResult("Camera timeline not found.", true);
+		const char* source = !cam ? "none" : explicitCamera ? "explicit" :
+			(app->timeline_camera == cam->id ? "active" : "first_camera");
+		QJsonValue camera(QJsonValue::Null);
+		if (cam)
+		{
+			QJsonObject c = SerializeTimelineSummary(cam);
+			double first = std::numeric_limits<double>::infinity(), last = -first;
+			qint64 count = 0;
+			if (List* keys = FindList(cam->keyframe_list))
+				for (IntType i = 0; i < keys->vec.size(); ++i)
+					if (auto* key = ObjTypeOpt(obj_keyframe, keys->vec[i].value.ToInt()))
+					{
+						const double frame = key->position.ToReal();
+						if (std::isfinite(frame))
+						{
+							first = std::min(first, frame);
+							last = std::max(last, frame);
+							++count;
+						}
+					}
+			c["keyframes"] = QJsonObject{{"count", count},
+				{"first_frame", count ? QJsonValue(first) : QJsonValue(QJsonValue::Null)},
+				{"last_frame", count ? QJsonValue(last) : QJsonValue(QJsonValue::Null)}};
+			c["local_lens"] = QJsonObject{{"fov_degrees", cam->value.Value(e_value_CAM_FOV).ToReal()},
+				{"use_project_size", bool(cam->value.Value(e_value_CAM_SIZE_USE_PROJECT))},
+				{"keep_aspect_ratio", bool(cam->value.Value(e_value_CAM_SIZE_KEEP_ASPECT_RATIO))},
+				{"width", cam->value.Value(e_value_CAM_WIDTH).ToReal()}, {"height", cam->value.Value(e_value_CAM_HEIGHT).ToReal()}};
+			camera = c;
+		}
+		qint64 cameras = 0, pointLights = 0, spotLights = 0;
+		if (List* tls = FindList(app->project_timeline_list))
+			for (IntType i = 0; i < tls->vec.size(); ++i)
+				if (auto* tl = ObjTypeOpt(obj_timeline, tls->vec[i].value.ToInt()))
+				{
+					if (tl->type == e_tl_type_CAMERA) ++cameras;
+					else if (tl->type == e_tl_type_POINT_LIGHT) ++pointLights;
+					else if (tl->type == e_tl_type_SPOT_LIGHT) ++spotLights;
+				}
+		const QString state = app->window_state.QStr();
+		const bool exportBlocked = renderQueueRunning || state == "export_movie" || state == "export_image";
+		const bool idle = RenderQueueEditorIdle() && !lastExport.Active();
+		const QFileInfo project(app->project_file.ToStr().QStr());
+		const bool saved = !app->project_changed && project.isFile() &&
+			project.suffix().compare("miproject", Qt::CaseInsensitive) == 0;
+		QJsonObject out{{"camera", camera}, {"camera_source", source}, {"timeline_marker", app->timeline_marker.ToReal()},
+			{"timeline_length", app->timeline_length.ToReal()}, {"project_tempo", tempo},
+			{"timeline_playing", bool(app->timeline_playing)}, {"project_width", app->project_video_width.ToReal()},
+			{"project_height", app->project_video_height.ToReal()},
+			{"scene_counts", QJsonObject{{"cameras", cameras}, {"point_lights", pointLights}, {"spot_lights", spotLights}}},
+			{"preview", QJsonObject{{"dispatch_allowed", !exportBlocked && cam != nullptr},
+				{"renderers", QJsonArray{"realistic", "standard", "quick"}}, {"window_state", state}}},
+			{"video_range", QJsonObject{{"start_frame", start}, {"end_frame", end}, {"fps", fps},
+				{"output_frames", frames ? QJsonValue(qint64(frames)) : QJsonValue(QJsonValue::Null)},
+				{"seconds", frames ? QJsonValue((end - start) / tempo) : QJsonValue(QJsonValue::Null)},
+				{"queue_range_valid", frames > 0 && frames <= 100000}}},
+			{"queue_preconditions", QJsonObject{{"editor_idle", idle}, {"saved_project_present", saved},
+				{"paused", !renderQueueRunning && renderQueueActive < 0}, {"manifest_not_blocked", !renderQueuePersistenceBlocked},
+				{"remaining_slots", qint64(64 - renderQueue.size())}}}};
+		return MakeJsonResult(out);
 	}
 
 	QJsonObject McpServer::ToolRenderCameraFrame(const QJsonObject& args)

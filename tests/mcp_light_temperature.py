@@ -338,4 +338,63 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
         report_pixels(images10, post10, 10)
     assert after0 == frame0 and after10 == frame10, (frame0, after0, frame10, after10)
 
+    for sid in lights:
+        call("set_timeline_flags",save_id=sid,hide=False)
+    call("set_timeline_values",save_id=point,frame=0,values={"LIGHT_STRENGTH":3})
+    call("set_timeline_values",save_id=spot,frame=0,values={"LIGHT_STRENGTH":3})
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    def output_keys(reopened=False):
+        return {sid:[{k:v for k,v in key.items() if k!="selected" and (not reopened or k!="id")}
+                     for key in call("get_timeline",save_id=sid)["keyframes"]] for sid in lights}
+    def output_images():
+        return {frame:render(camera,frame) for frame in (0,10)}
+    initial=output_keys()
+    initial_images=output_images()
+    group=[
+        {"save_id":point,"frame":0,"strength":1.5,"color":"#ff4020"},
+        {"save_id":spot,"frame":0,"specular_strength":0.5,"strength":2.25},
+        {"save_id":area,"frame":10,"kelvin":3200,"volume_strength":0.5},
+    ]
+    call("set_timeline_values",save_id=point,frame=0,values={"LIGHT_STRENGTH":1.5,"LIGHT_COLOR":"#ff4020"})
+    call("set_timeline_values",save_id=spot,frame=0,values={"LIGHT_SPECULAR_STRENGTH":0.5,"LIGHT_STRENGTH":2.25})
+    call("set_timeline_values",save_id=area,frame=10,values={"LIGHT_VOLUME_STRENGTH":0.5})
+    warm=set_temperature(area,3200,frame=10)
+    assert warm["changed"]
+    serial=output_keys()
+    serial_images=output_images()
+    assert all(initial_images[frame][mode]!=serial_images[frame][mode] for frame in (0,10) for mode in ("standard","realistic"))
+    for _ in range(4):
+        call("history_action",action="undo")
+    assert output_keys()==initial and output_images()==initial_images
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for bad in ([],group[:1]+[group[0]],group[:1]+[dict(group[1],frame=99)],
+                group[:1]+[dict(group[1],strength=-1)],group[:1]+[dict(group[1],color="#xx0000")],
+                group[:1]+[dict(group[2],color="#ffffff")],group[:1]+[dict(group[2],kelvin=20001)],
+                group[:1]+[dict(group[1],save_id=cube)],group[:1]+[dict(group[1],extra=True)]):
+        call_raw("set_light_output_keys",{"targets":bad},error=True)
+        assert call("get_app_state")==state and output_keys()==initial
+    result=call("set_light_output_keys",targets=group)
+    assert result["changed"]==3 and result["undo_grouped"] and result["targets"][2]["color"]==warm["color"]
+    assert output_keys()==serial and output_images()==serial_images
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_light_output_keys",targets=group)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[spot])
+    call("history_action",action="undo")
+    assert output_keys()==initial and output_images()==initial_images
+    call("history_action",action="redo")
+    assert output_keys()==serial and output_images()==serial_images
+    authored={sid:[{k:v for k,v in key.items() if k!="id"} for key in keys] for sid,keys in serial.items()}
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert output_keys(reopened=True)==authored and output_images()==serial_images
+    print("native grouped light output keys match serial strength and Kelvin edits, exact renders, one-action history and persistence",flush=True)
+
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

@@ -126,7 +126,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=420 if filename == "mcp_camera_lens.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

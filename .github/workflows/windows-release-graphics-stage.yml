@@ -199,7 +199,8 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
-            if ($cameraOutput -notmatch 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' -or
+            if ($cameraOutput -notmatch 'native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence' -or
+                $cameraOutput -notmatch 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' -or
                 $cameraOutput -notmatch 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' -or
                 $cameraOutput -notmatch 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' -or
                 $cameraOutput -notmatch 'native camera optical focus, direct render parity, history and persistence passed' -or
@@ -256,6 +257,7 @@ jobs:
             $log = Get-Content -Raw $stderr
             if ($log -notmatch 'native camera lens UI checks passed') { throw "missing native camera lens evidence" }
             if ($log -notmatch 'native shared cinematic video template menu catalog and project action passed') { throw "missing native video template menu evidence" }
+            if ($log -notmatch 'native camera exposure stops panel and undo history passed') { throw "missing native exposure panel evidence" }
             if ($log -notmatch 'native camera selected lens keys panel and grouped history passed') { throw "missing native grouped lens panel evidence" }
           }
           finally {

@@ -142,8 +142,8 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
         if color:
             values.update(RGB_MUL=color)
         return call("create_object",type="cube" if color else "controller",name=name,values=values)["save_id"]
-    red=subject("lower right",(30,100,-20),"#ff0000")
-    green=subject("upper left",(-30,100,20),"#00ff00")
+    red=subject("lower left",(30,100,-20),"#ff0000")
+    green=subject("upper right",(-30,100,20),"#00ff00")
     center=subject("center",(0,100,0))
     edge=subject("outside",(300,100,0))
     behind=subject("behind",(0,-20,0))
@@ -164,11 +164,11 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert [r["status"] for r in rows]==["in_frame","in_frame","in_frame","outside_frame","behind","near_clip","far_clip"],rows
     assert rows[4]["uv"] is None and rows[4]["optical_depth"]==-20
     assert rows[5]["optical_depth"]==0.5 and rows[6]["optical_depth"]>result["far_clip"]
-    for row,expected in zip(rows[:3],[(0.5+30/200/(320/180),0.6),(0.5-30/200/(320/180),0.4),(0.5,0.5)]):
+    for row,expected in zip(rows[:3],[(0.5-30/200/(320/180),0.6),(0.5+30/200/(320/180),0.4),(0.5,0.5)]):
         assert all(abs(x-y)<1e-8 for x,y in zip(row["uv"],expected)),(row,expected)
         assert row["safe90"] and row["safe80"] and row["optical_depth"]==100
     square=project(128,128)
-    assert abs(square["targets"][0]["uv"][0]-0.65)<1e-8 and square["targets"][0]["uv"][1]==rows[0]["uv"][1]
+    assert abs(square["targets"][0]["uv"][0]-0.35)<1e-8 and square["targets"][0]["uv"][1]==rows[0]["uv"][1]
     default=call("get_camera_framing",camera_save_id=cam,target_save_ids=[red])
     assert default["width"]==lens(cam)["width"] and default["height"]==lens(cam)["height"]
     for bad in ({"target_save_ids":[red,red]}, {"target_save_ids":[cam]}, {"target_save_ids":["missing"]},

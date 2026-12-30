@@ -3560,10 +3560,10 @@ namespace CppProject
 		Point up = sub(point(point3D_mul_matrix(point3D(IntType(0), IntType(0), IntType(1)), camera->matrix)), matrixOrigin);
 		if (!normalize(forward) || !normalize(up))
 			return MakeTextResult("Degenerate native camera orientation.", true);
-		Point right = cross(forward, up);
+		Point right = cross(up, forward);
 		if (!normalize(right))
 			return MakeTextResult("Degenerate native camera orientation.", true);
-		up = cross(right, forward);
+		up = cross(forward, right);
 		const double ty = std::tan(lens.verticalFov * std::acos(-1.0) / 360.0);
 		const double tx = ty * lens.width / lens.height;
 		const double nearDepth = clip_near;

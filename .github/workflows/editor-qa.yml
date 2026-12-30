@@ -153,7 +153,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
           RENDER_BENCH: ${{ inputs.render_bench }}

@@ -138,4 +138,30 @@ with tempfile.TemporaryDirectory(prefix="minions-reparent-") as tmp:
     assert keyframes(obj,persistent=True) == persistent_keys
     equal_positions(base, positions([obj, child, unrelated]))
 
-print("native explicit reparent: local/world animated keys, child transforms, sibling order, independent undo/redo, cycle validation and save/reopen passed")
+    rig = call("create_object", type="controller", name="pole dependency rig")["save_id"]
+    previous = scene()
+    character = call("create_object", type="character", name="pole dependency character", parent_save_id=rig)["save_id"]
+    parts = [sid for sid in scene() if sid not in previous and sid != character]
+    limb = next(sid for sid in parts if call("configure_ik", save_id=sid)["ik_supported"])
+    origin = call("get_timeline", save_id=limb)["world_pos"]
+    endpoint = call("create_object", type="controller", name="independent endpoint",
+                    values={"POS_X": origin[0]+2, "POS_Y": origin[1]+3, "POS_Z": origin[2]-6})["save_id"]
+    pole = call("create_object", type="controller", name="future pole",
+                values={"POS_X": origin[0]+8, "POS_Y": origin[1]-5, "POS_Z": origin[2]-2})["save_id"]
+    spare = call("create_object", type="controller", name="independent child")["save_id"]
+    ik = call("configure_ik", save_id=limb, frame=0, ik_target_save_id=endpoint, ik_blend=.5)["ik_modifier_save_id"]
+    call("configure_ik", save_id=limb, frame=20, ik_target_angle_save_id=pole)
+    call("set_playback", marker=0, playing=False)
+    detail = call("get_timeline", save_id=ik)
+    assert detail["values"].get("IK_TARGET_ANGLE") != pole, detail
+    assert next(k for k in detail["keyframes"] if k["frame"] == 20)["values"]["IK_TARGET_ANGLE"] == pole, detail
+    call("set_timeline_parent", save_id=spare, parent_save_id=limb, space="local")
+    parent(spare, limb)
+    assert call("history_action", action="undo")["ok"]
+    parent(spare, "root")
+    snapshot = scene()
+    raw("set_timeline_parent", {"save_id": pole, "parent_save_id": limb, "space": "local"}, error=True)
+    assert scene() == snapshot
+    parent(pole, "root")
+
+print("native explicit reparent: local/world animated keys, child transforms, sibling order, independent undo/redo, authored IK pole cycle validation and save/reopen passed")

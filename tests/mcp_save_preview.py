@@ -1,5 +1,6 @@
 import argparse
 import base64
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import struct
@@ -9,9 +10,21 @@ import urllib.request
 
 parser = argparse.ArgumentParser(description="save and preview regression test for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--fixture-root", type=Path)
 opts = parser.parse_args()
+if opts.fixture_root is not None:
+    opts.fixture_root.mkdir(parents=False, exist_ok=False)
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
+
+
+@contextmanager
+def fixture_directory(prefix):
+    if opts.fixture_root is not None:
+        yield tempfile.mkdtemp(prefix=prefix, dir=opts.fixture_root)
+    else:
+        with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+            yield tmp
 
 
 def call(name, /, *, error=False, raw=False, **args):
@@ -73,7 +86,7 @@ def preview(path, camera, **kwargs):
 
 
 assert call("get_app_state")["assets_ready"]
-with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
+with fixture_directory("minions-mcp-") as tmp:
     root = Path(tmp)
     call("project_action", action="new", name="save-preview", folder=tmp)
     cam = call("create_object", type="camera", name="preview camera")["save_id"]
@@ -150,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-") as tmp:
     assert_restored()
     print("save and preview regression checks passed")
 
-with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
+with fixture_directory("minions-mcp-light-") as tmp:
     call("project_action", action="new", name="animated light", folder=tmp)
     cam = call("create_object", type="camera", name="light camera")["save_id"]
     cube = call("create_object", type="cube", name="lit cube",
@@ -222,7 +235,7 @@ with tempfile.TemporaryDirectory(prefix="minions-mcp-light-") as tmp:
     check_light(call("get_timeline", save_id=light), 0)
     print("animated light explicit frame regression passed")
 
-with tempfile.TemporaryDirectory(prefix="minions-map-surface-") as tmp:
+with fixture_directory("minions-map-surface-") as tmp:
     import gzip
     import hashlib
     import time
@@ -363,7 +376,7 @@ with tempfile.TemporaryDirectory(prefix="minions-map-surface-") as tmp:
     assert len(set(renders)) == 3, "distinct map textures produced identical previews"
     print("minecraft map import and rendered persistence verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-map-cube-") as tmp:
+with fixture_directory("minions-map-cube-") as tmp:
     root = Path(tmp)
     project = root / "project"
     call("project_action", action="new", name="map-cube", folder=str(project))
@@ -412,7 +425,7 @@ with tempfile.TemporaryDirectory(prefix="minions-map-cube-") as tmp:
     assert source.read_bytes() == original and (project / source.name).read_bytes() == original
     print("minecraft map cube persistence verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-custom-font-") as tmp:
+with fixture_directory("minions-custom-font-") as tmp:
     root = Path(tmp)
     bundled = Path(__file__).resolve().parents[1] / "Assets/Data/Fonts"
     assert bundled.is_dir(), bundled
@@ -523,7 +536,7 @@ with tempfile.TemporaryDirectory(prefix="minions-custom-font-") as tmp:
     assert not any(r["save_id"] == previous_sid for r in call("list_resources")["resources"])
     print("custom font import, rendering and persistence verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
+with fixture_directory("minions-font-binding-") as tmp:
     root = Path(tmp)
     project = root / "project"
     bundled = Path(__file__).resolve().parents[1] / "Assets/Data/Fonts"
@@ -646,7 +659,7 @@ with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
     assert any(t.get("shape", {}).get("tex") == tex["save_id"] for t in persisted["templates"]), persisted["templates"]
     print("existing templated texture binding verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
+with fixture_directory("minions-project-index-") as tmp:
     import copy
     import hashlib
     import time
@@ -810,7 +823,7 @@ with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     assert seed.read_bytes() == original
     print("large project reference resolution and collision remap verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
+with fixture_directory("minions-value-alias-") as tmp:
     import copy
 
     root = Path(tmp)
@@ -868,7 +881,7 @@ with tempfile.TemporaryDirectory(prefix="minions-value-alias-") as tmp:
     assert scene.read_bytes() == source
     print("legacy value alias and unknown/numeric-string value names roundtrip verified")
 
-with tempfile.TemporaryDirectory(prefix="minions-reset-delete-") as tmp:
+with fixture_directory("minions-reset-delete-") as tmp:
     root = Path(tmp)
     call("project_action", action="new", name="reset-delete", folder=str(root / "project"))
     target = call("create_object", type="folder", name="look target")["save_id"]

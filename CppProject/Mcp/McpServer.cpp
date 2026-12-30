@@ -2816,7 +2816,8 @@ namespace CppProject
 		QSet<IntType> seen;
 		QVector<IntType> pending{tl->id};
 		const IntType channels[]{e_value_POS_TARGET, e_value_ROT_TARGET, e_value_SCALE_TARGET,
-			e_value_LOOK_AT_TARGET, e_value_PATH_OBJ, e_value_BEND_IK_TARGET, e_value_IK_TARGET, e_value_COPY_BEND_TARGET};
+			e_value_LOOK_AT_TARGET, e_value_PATH_OBJ, e_value_BEND_IK_TARGET, e_value_IK_TARGET, e_value_IK_TARGET_ANGLE,
+			e_value_COPY_BEND_TARGET};
 		auto collect = [&](const auto& values) {
 			for (const IntType channel : channels)
 			{

@@ -108,7 +108,8 @@ def main():
                     print("native editor check: mcp_live_look_at.py", flush=True)
                     subprocess.run([sys.executable, str(tests / "mcp_live_look_at.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_scene.py", ()),
+                          ("mcp_save_preview.py", ("--fixture-root", str(root / "save-preview-fixtures")))]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -142,7 +143,9 @@ def main():
                         print(path, flush=True)
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
-                            print(report.read().decode("utf-8", errors="replace"), flush=True)
+                            text = report.read().decode("utf-8", errors="replace")
+                            encoding = sys.stdout.encoding or "utf-8"
+                            print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

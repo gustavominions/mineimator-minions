@@ -1,6 +1,7 @@
 #include "World.hpp"
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
+#include "PreviewFaceScan.hpp"
 
 namespace CppProject
 {
@@ -432,56 +433,17 @@ namespace CppProject
 				if (!directions)
 					continue;
 
-				// Right/Left face in XYZ order
-				if (directions & ((1 << RIGHT) | (1 << LEFT)))
-				{
-					for (uint8_t x = startPos.x; x < endPos.x; x++)
-					for (uint8_t y = 0; y < SECTION_SIZE; y++)
-					for (uint8_t z = startPos.z; z < endPos.z; z++)
-					{
-						const FaceData& face = faceData[y * faceDataSizeXZ + (z - startPos.z) * faceDataSizeX + (x - startPos.x)];
-
-						if (face.blockData[RIGHT])
-							GenerateFaceTriangles(mesh, RIGHT, face, x, sy + y, z, startPos, endPos);
-
-						if (face.blockData[LEFT])
-							GenerateFaceTriangles(mesh, LEFT, face, x, sy + y, z, startPos, endPos);
-					}
-				}
-
-				// Top/Bottom face in YZX order
-				if (directions & ((1 << TOP) | (1 << BOTTOM)))
-				{
-					for (uint8_t y = 0; y < SECTION_SIZE; y++)
-					for (uint8_t z = startPos.z; z < endPos.z; z++)
-					for (uint8_t x = startPos.x; x < endPos.x; x++)
-					{
-						const FaceData& face = faceData[y * faceDataSizeXZ + (z - startPos.z) * faceDataSizeX + (x - startPos.x)];
-
-						if (face.blockData[TOP])
-							GenerateFaceTriangles(mesh, TOP, face, x, sy + y, z, startPos, endPos);
-
-						if (face.blockData[BOTTOM])
-							GenerateFaceTriangles(mesh, BOTTOM, face, x, sy + y, z, startPos, endPos);
-					}
-				}
-
-				// Front/Back face in ZYX order
-				if (directions & ((1 << FRONT) | (1 << BACK)))
-				{
-					for (uint8_t z = startPos.z; z < endPos.z; z++)
-					for (uint8_t y = 0; y < SECTION_SIZE; y++)
-					for (uint8_t x = startPos.x; x < endPos.x; x++)
-					{
-						const FaceData& face = faceData[y * faceDataSizeXZ + (z - startPos.z) * faceDataSizeX + (x - startPos.x)];
-
-						if (face.blockData[FRONT])
-							GenerateFaceTriangles(mesh, FRONT, face, x, sy + y, z, startPos, endPos);
-
-						if (face.blockData[BACK])
-							GenerateFaceTriangles(mesh, BACK, face, x, sy + y, z, startPos, endPos);
-					}
-				}
+				const Section* section = sections[s];
+				const bool boundary = section && !section->preview.blockStyleIndices.Size() &&
+					!(section->preview.singleState.IsWaterlogged() && !section->preview.singleState.IsBlock());
+				auto generate = [&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+					GenerateFaceTriangles(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+				};
+				static_assert(RIGHT == 0 && LEFT == 1 && TOP == 2 && BOTTOM == 3 && FRONT == 4 && BACK == 5);
+				if (boundary)
+					ScanPreviewFaces<true>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
+				else
+					ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
 			}
 
 			// Release views before another chunk reuses the worker storage

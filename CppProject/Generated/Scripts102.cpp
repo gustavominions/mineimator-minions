@@ -206,6 +206,7 @@ namespace CppProject
 			case e_value_EASE_IN_Y:
 			case e_value_EASE_OUT_X:
 			case e_value_EASE_OUT_Y:
+			case e_value_CHANNEL_CURVES:
 			{
 				return valuestart;
 			}
@@ -226,12 +227,12 @@ namespace CppProject
 	
 	BoolType tl_value_is_obj(VarType vid)
 	{
-		return (vid == e_value_TEXT_FONT || vid == e_value_SOUND_OBJ || vid == e_value_PATH_OBJ || vid == e_value_FOG_DENSITY_PATH || vid == e_value_ATTRACTOR || vid == e_value_IK_TARGET || vid == e_value_IK_TARGET_ANGLE || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || vid == e_value_POS_TARGET || vid == e_value_SCALE_TARGET || vid == e_value_COPY_BEND_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || tl_value_is_texture(vid));
+		return (vid == e_value_TEXT_FONT || vid == e_value_SOUND_OBJ || vid == e_value_PATH_OBJ || vid == e_value_FOG_DENSITY_PATH || vid == e_value_ATTRACTOR || vid == e_value_IK_TARGET || vid == e_value_IK_TARGET_ANGLE || vid == e_value_BEND_IK_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || vid == e_value_POS_TARGET || vid == e_value_SCALE_TARGET || vid == e_value_COPY_BEND_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || tl_value_is_texture(vid));
 	}
 	
 	BoolType tl_value_is_string(VarType vid)
 	{
-		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP);
+		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP || vid == e_value_CHANNEL_CURVES);
 	}
 	
 	BoolType tl_value_is_texture(VarType vid)

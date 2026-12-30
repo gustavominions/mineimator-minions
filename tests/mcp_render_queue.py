@@ -162,6 +162,30 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert same["jobs"] == queued["jobs"]
     assert manifest.read_bytes() == original_manifest and existing.read_bytes() == untouched
     assert not first.exists() and not second.exists()
+    drop_a, drop_b = root / "drop-a.mp4", root / "drop-b.mp4"
+    added = call("render_queue_add", jobs=[options(drop_a, cam_a), options(drop_b, cam_b)])
+    drop_ids = [job["job_id"] for job in added["jobs"][-2:]]
+    drop_a.write_bytes(b"keep unrelated file")
+    before_edit = manifest.read_bytes()
+    for bad in ([first_id], [first_id, second_id, *drop_ids[:1], first_id],
+                [first_id, second_id, *drop_ids[:1], "missing"]):
+        control("reorder", job_ids=bad, error=True)
+        assert status()["jobs"] == added["jobs"] and manifest.read_bytes() == before_edit
+    swapped = control("reorder", job_ids=[drop_ids[1], second_id, drop_ids[0], first_id])
+    assert [job["job_id"] for job in swapped["jobs"]] == [drop_ids[1], second_id, drop_ids[0], first_id]
+    assert jobs_by_id(swapped) == jobs_by_id(added)
+    swapped_bytes = manifest.read_bytes()
+    assert control("reorder", job_ids=[drop_ids[1], second_id, drop_ids[0], first_id]) == swapped
+    assert manifest.read_bytes() == swapped_bytes
+    for bad in ([drop_ids[0], "missing"], [drop_ids[0], drop_ids[0]], []):
+        control("remove", job_ids=bad, error=True)
+        assert status()["jobs"] == swapped["jobs"] and manifest.read_bytes() == swapped_bytes
+    removed = control("remove", job_ids=drop_ids)
+    assert [job["job_id"] for job in removed["jobs"]] == [second_id, first_id]
+    assert drop_a.read_bytes() == b"keep unrelated file" and not drop_b.exists()
+    assert json.loads(manifest.read_bytes())["next_id"] == json.loads(before_edit)["next_id"]
+    restored = control("reorder", job_ids=[first_id, second_id])
+    assert restored["jobs"] == queued["jobs"]
     control("start")
     wait(lambda: first.is_file() and second.is_file())  # no MCP status polling advances the queue
     finished = wait(lambda: (q if (q := status())["state"] == "finished" else None))
@@ -174,6 +198,15 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         assert difference(actual, references[cam]) < difference(actual, references[other])
     check_restored()
     print("render queue advanced without polling and both native camera outputs verified")
+    output_bytes = [path.read_bytes() for path in (first, second)]
+    manifest_before = json.loads(manifest.read_bytes())
+    removed = control("remove", job_ids=[first_id, second_id])
+    assert not removed["jobs"] and not json.loads(manifest.read_bytes())["jobs"]
+    assert json.loads(manifest.read_bytes())["next_id"] == manifest_before["next_id"]
+    assert [path.read_bytes() for path in (first, second)] == output_bytes
+    assert drop_a.read_bytes() == b"keep unrelated file" and not drop_b.exists()
+    check_restored()
+    print("native queue batch reorder and selective record removal preserved immutable jobs and output files")
 
     control("clear")
     assert first.is_file() and second.is_file()

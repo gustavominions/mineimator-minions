@@ -201,7 +201,9 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --light-falloff-checks | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $output = Get-Content -Raw $proof
-            if ($output -notmatch 'native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed' -or
+            if ($output -notmatch 'native static spotlight gobo typed texture offset repeat and clear match raw native renders and history' -or
+                $output -notmatch 'native keyed area gobo resource clearing preserves other keys, exact render history and reopen passed' -or
+                $output -notmatch 'native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed' -or
                 $output -notmatch 'native grouped light output keys match serial strength and Kelvin edits, exact renders, one-action history and persistence' -or
                 $output -notmatch 'native grouped light shadow casting: explicit point/spot/area flags, atomic rejection, one history action, selection, realistic render and reopen passed' -or
                 $output -notmatch 'native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen') {

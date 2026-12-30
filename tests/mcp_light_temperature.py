@@ -297,6 +297,64 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
          "LIGHT_SPOT_GOBO_H_OFFSET": 0.2, "LIGHT_SPOT_GOBO_V_REPEAT": 2})
     native_gobo = render(camera)
     assert all(native_gobo[r] != wide[r] for r in ("standard", "realistic"))
+    show(spot)
+    call("set_playback",marker=0,playing=False)
+    original_gobo_path=Path(call("project_action",action="save")["path"])
+    static_doc=json.loads(original_gobo_path.read_text(encoding="utf-8"))
+    static_spot=next(t for t in static_doc["timelines"] if t["id"]==spot)
+    if static_spot.get("animated",True):
+        static_spot["animated"]=False
+        static_spot["current_values"]=static_spot["keyframes"]["0"]
+    static_path=original_gobo_path.with_name("static-gobo-reference.miproject")
+    assert not static_path.exists()
+    static_path.write_text(json.dumps(static_doc),encoding="utf-8")
+    call("project_action",action="open",path=str(static_path))
+    spot_before=call("get_timeline",save_id=spot)
+    assert not spot_before["animated"],spot_before
+    clear=call("configure_light_gobo",save_id=spot)
+    assert clear["texture_save_id"] is None and not clear["changed"]
+    clear_images=render(camera)
+    call("set_timeline_values",save_id=spot,values={"TEXTURE_OBJ":resource["save_id"],
+         "LIGHT_SPOT_GOBO_H_OFFSET":0.125,"LIGHT_SPOT_GOBO_V_OFFSET":-0.25,
+         "LIGHT_SPOT_GOBO_H_REPEAT":2,"LIGHT_SPOT_GOBO_V_REPEAT":1.5})
+    serial_spot=call("get_timeline",save_id=spot)
+    spot_images=render(camera)
+    assert all(clear_images[r]!=spot_images[r] for r in ("standard","realistic"))
+    call("history_action",action="undo")
+    assert render(camera)==clear_images
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    initial_spot=call("get_timeline",save_id=spot)
+    for bad in ({"save_id":point},{"texture_save_id":"missing"},{"texture_save_id":cube},{"repeat":[1,-1]},
+                {"offset":[1]},{"offset":[1,"2"]},{"frame":0},{"extra":1}):
+        call_raw("configure_light_gobo",dict({"save_id":spot,"texture_save_id":resource["save_id"]},**bad),error=True)
+        assert call("get_app_state")==clean and call("get_timeline",save_id=spot)==initial_spot
+    gobo_args={"save_id":spot,"texture_save_id":resource["save_id"],"offset":[0.125,-0.25],"repeat":[2,1.5]}
+    typed=call("configure_light_gobo",**gobo_args)
+    assert typed["changed"] and typed["texture_ready"] and typed["texture_save_id"]==resource["save_id"]
+    assert typed["offset"]==[0.125,-0.25] and typed["repeat"]==[2,1.5]
+    assert call("get_timeline",save_id=spot)["values"]==serial_spot["values"] and render(camera)==spot_images
+    assert call("get_app_state")["selected_save_ids"]==clean["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==clean["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_light_gobo",**gobo_args)["changed"] and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert render(camera)==clear_images and call("configure_light_gobo",save_id=spot)["texture_save_id"] is None
+    call("history_action",action="redo")
+    assert render(camera)==spot_images
+    cleared=call("configure_light_gobo",save_id=spot,texture_save_id=None)
+    assert cleared["changed"] and cleared["texture_save_id"] is None and cleared["offset"]==typed["offset"] and cleared["repeat"]==typed["repeat"]
+    assert render(camera)==clear_images
+    call("history_action",action="undo")
+    assert render(camera)==spot_images
+    call("history_action",action="redo")
+    assert render(camera)==clear_images
+    call("project_action",action="open",path=str(original_gobo_path))
+    show(area)
+    assert render(camera)==native_gobo
+    print("native static spotlight gobo typed texture offset repeat and clear match raw native renders and history",flush=True)
     before = call("get_timeline", save_id=area)["values"]
     for kelvin in (1000, 2700, 5600, 10000, 20000):
         result = set_temperature(area, kelvin)
@@ -460,5 +518,38 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     call("project_action",action="open",path=saved["path"])
     assert falloff_state()==inverse and output_images()==reference_images
     print("native inverse-square light falloff matches saved-file shader oracle, grouped history and reopen passed",flush=True)
+
+    show(area)
+    call("set_playback",marker=10,playing=False)
+    call("select_timelines",save_ids=[cube])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    orig=call("get_timeline",save_id=area)["keyframes"]
+    before_images=render(camera,10)
+    read=call("configure_light_gobo",save_id=area,frame=10)
+    assert read["texture_save_id"]==resource["save_id"] and read["existing_keyframe"]
+    call_raw("configure_light_gobo",{"save_id":area,"offset":[0.25,0.25]},error=True)
+    call_raw("configure_light_gobo",{"save_id":area,"frame":9,"offset":[0.25,0.25]},error=True)
+    assert call("get_app_state")==state and call("get_timeline",save_id=area)["keyframes"]==orig
+    typed=call("configure_light_gobo",save_id=area,frame=10,texture_save_id=None,offset=[0.25,0.25],repeat=[3,2])
+    assert typed["changed"] and typed["texture_save_id"] is None and typed["offset"]==[0.25,0.25] and typed["repeat"]==[3,2]
+    cleared_keys=call("get_timeline",save_id=area)["keyframes"]
+    cleared_images=render(camera,10)
+    assert all(before_images[r]!=cleared_images[r] for r in ("standard","realistic"))
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=area)["keyframes"]==orig and render(camera,10)==before_images
+    call("history_action",action="redo")
+    assert call("get_timeline",save_id=area)["keyframes"]==cleared_keys and render(camera,10)==cleared_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    def authored_gobo_keys(keys):
+        return [{k:v for k,v in key.items() if k not in ("id","selected")} for key in keys]
+    assert authored_gobo_keys(call("get_timeline",save_id=area)["keyframes"])==authored_gobo_keys(cleared_keys)
+    assert render(camera,10)==cleared_images
+    assert call("configure_light_gobo",save_id=area,frame=0)["texture_save_id"]==resource["save_id"]
+    assert call("configure_light_gobo",save_id=area,frame=10)["texture_save_id"] is None
+    print("native keyed area gobo resource clearing preserves other keys, exact render history and reopen passed",flush=True)
 
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

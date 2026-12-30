@@ -121,7 +121,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=420 if filename == "mcp_light_temperature.py" else 240,
+                        env=env, check=True, timeout=600 if filename == "mcp_light_temperature.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

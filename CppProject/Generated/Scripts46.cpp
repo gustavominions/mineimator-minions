@@ -986,25 +986,20 @@ namespace CppProject
 		return saved;
 	}
 	
-	bool project_save_use_batch_indent(IntType count);
-
 	void json_save_indent()
 	{
 		const IntType count = global::json_indent;
 		if (count <= 0)
 			return;
-		if (project_save_use_batch_indent(count))
+		if (Buffer* buf = FindBuffer(global::buffer_current); buf && buf->grow && buf->align == 1 &&
+			buf->pos >= 0 && buf->pos <= std::numeric_limits<IntType>::max() - count)
 		{
-			if (Buffer* buf = FindBuffer(global::buffer_current); buf && buf->grow && buf->align == 1 &&
-				buf->pos >= 0 && buf->pos <= std::numeric_limits<IntType>::max() - count)
+			const IntType end = buf->pos + count;
+			if (buf->EnsureWritable(end))
 			{
-				const IntType end = buf->pos + count;
-				if (buf->EnsureWritable(end))
-				{
-					std::memset(buf->data.data + buf->pos, static_cast<unsigned char>(e_json_char_TAB), size_t(count));
-					buf->pos = end;
-					return;
-				}
+				std::memset(buf->data.data + buf->pos, static_cast<unsigned char>(e_json_char_TAB), size_t(count));
+				buf->pos = end;
+				return;
 			}
 		}
 		for (IntType i = 0; i < count; ++i)

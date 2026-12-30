@@ -9,7 +9,10 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDocument.hpp"
 #include <memory>
+
+class QJsonObject;
 
 namespace CppProject
 {
@@ -821,6 +824,7 @@ namespace CppProject
 		e_value_COPY_BEND_OFFSET_X,
 		e_value_COPY_BEND_OFFSET_Y,
 		e_value_COPY_BEND_OFFSET_Z,
+		e_value_CHANNEL_CURVES,
 		e_value_amount
 	};
 	
@@ -1851,6 +1855,11 @@ namespace CppProject
 		e_uniform_GRAPH_CHECKER_CELLS,
 		e_uniform_GRAPH_TINT_LOW,
 		e_uniform_GRAPH_TINT_HIGH,
+		e_uniform_GRADE_LIFT_COLOR,
+		e_uniform_GRADE_GAMMA_COLOR,
+		e_uniform_GRADE_GAIN_COLOR,
+		e_uniform_GRADE_CONTRAST,
+		e_uniform_GRADE_PIVOT,
 		e_uniform_amount
 	};
 	
@@ -2973,6 +2982,7 @@ namespace CppProject
 	struct app: Object
 	{
 		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
+		std::shared_ptr<const PoseCatalog> pose_library;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -3727,6 +3737,11 @@ namespace CppProject
 		RealType project_grade_lift = 0.0;
 		RealType project_grade_gamma = 1.0;
 		RealType project_grade_gain = 1.0;
+		IntType project_grade_lift_color = c_white;
+		IntType project_grade_gamma_color = c_white;
+		IntType project_grade_gain_color = c_white;
+		RealType project_grade_contrast = 1.0;
+		RealType project_grade_pivot = 0.5;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -5150,6 +5165,7 @@ namespace CppProject
 	struct obj_history: Object
 	{
 		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
+		std::shared_ptr<const PoseLibraryHistory> pose_library_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -5389,6 +5405,7 @@ namespace CppProject
 		IntType new_index;
 		BoolType first;
 		BoolType folder_shift;
+		BoolType folder_explicit = false;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -7522,6 +7539,8 @@ namespace CppProject
 		IntType tbx_grade_lift;
 		IntType tbx_grade_gamma;
 		IntType tbx_grade_gain;
+		IntType tbx_grade_contrast;
+		IntType tbx_grade_pivot;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8877,6 +8896,19 @@ namespace CppProject
 	void action_project_grade_lift(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_gamma(ScopeAny self, RealType value, VarType add);
 	void action_project_grade_gain(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_lift_color(ScopeAny self, VarType color);
+	void action_project_grade_gamma_color(ScopeAny self, VarType color);
+	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	void action_project_grade_contrast(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_pivot(ScopeAny self, RealType value, VarType add);
+	QJsonObject project_grade_preset();
+	ArrType project_grade_default();
+	BoolType project_grade_parse_preset(const QJsonObject& preset, ArrType& values);
+	BoolType action_project_grade_apply(ScopeAny self, VarType values);
+	void action_project_grade_copy(ScopeAny self);
+	void action_project_grade_paste(ScopeAny self);
+	BoolType project_grade_color_active(IntType color);
+	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_strength(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glow(ScopeAny self, VarType enabled);
@@ -9068,7 +9100,7 @@ namespace CppProject
 	void action_tl_extend_children_tree(VarType tl, BoolType nval, VarType hobj);
 	void action_tl_fog(ScopeAny self, VarType enabled);
 	void action_tl_fog_tree(VarType tl, VarType nval, VarType hobj);
-	void action_tl_folder(ScopeAny self);
+	void action_tl_folder(ScopeAny self, VarType explicitParent = null_, VarType explicitName = null_);
 	void action_tl_frame_alpha(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_attractor(ScopeAny self, VarType attractor);
 	void action_tl_frame_bend_angle(ScopeAny self, RealType value, BoolType add);
@@ -9316,6 +9348,7 @@ namespace CppProject
 	void action_tl_frame_item_slot(ScopeAny self, VarType slot, BoolType add = false);
 	void action_tl_frame_light_area_size(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_color(ScopeAny self, VarType color);
+	BoolType light_temperature_rgb(RealType kelvin, IntType& color);
 	void action_tl_frame_light_fade_size(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_light_range(ScopeAny self, VarType value, VarType add);
 	void action_tl_frame_light_size(ScopeAny self, VarType value, VarType add);
@@ -10780,6 +10813,7 @@ namespace CppProject
 	void res_load_skulls(ScopeAny self);
 	void res_load_start(ScopeAny self);
 	void res_remove_lists(ScopeAny self);
+	bool PackImportSameFile(const QString& source, const QString& target);
 	RealType res_save(ScopeAny self);
 	void res_save_block_cache(Scope<obj_resource>, StringType);
 	void res_save_pack_cache(Scope<obj_resource>, StringType);
@@ -11203,6 +11237,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);
@@ -14841,6 +14877,14 @@ namespace CppProject
 	#define ID_action_project_grade_lift IntType(3297)
 	#define ID_action_project_grade_gamma IntType(3298)
 	#define ID_action_project_grade_gain IntType(3299)
+	#define ID_action_project_grade_lift_color IntType(3300)
+	#define ID_action_project_grade_gamma_color IntType(3301)
+	#define ID_action_project_grade_gain_color IntType(3302)
+	#define ID_action_project_grade_contrast IntType(3303)
+	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_project_grade_apply IntType(3305)
+	#define ID_action_project_grade_copy IntType(3306)
+	#define ID_action_project_grade_paste IntType(3307)
 	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
@@ -18529,5 +18573,12 @@ namespace CppProject
 	#define M_tbx_grade_lift IntType(3690)
 	#define M_tbx_grade_gamma IntType(3691)
 	#define M_tbx_grade_gain IntType(3692)
+	#define M_project_grade_lift_color IntType(3693)
+	#define M_project_grade_gamma_color IntType(3694)
+	#define M_project_grade_gain_color IntType(3695)
+	#define M_project_grade_contrast IntType(3696)
+	#define M_project_grade_pivot IntType(3697)
+	#define M_tbx_grade_contrast IntType(3698)
+	#define M_tbx_grade_pivot IntType(3699)
 	
 }

@@ -12,6 +12,8 @@
 #include <QFile>
 #include <ctime>
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
@@ -151,42 +153,42 @@ namespace CppProject
 	
 	namespace
 	{
-		struct ProjectSaveIndentBenchmark
+		struct ProjectSaveNumberBenchmark
 		{
 			bool enabled = false;
-			bool adaptive = true;
+			int mode = 1;
 			QByteArray phase;
-			qint64 calls = 0, tabs = 0;
-			ProjectSaveIndentBenchmark* previous = nullptr;
+			qint64 calls = 0, fractions = 0;
+			ProjectSaveNumberBenchmark* previous = nullptr;
 			QElapsedTimer timer;
 			std::clock_t cpuStart = 0;
 
-			ProjectSaveIndentBenchmark();
-			~ProjectSaveIndentBenchmark();
+			ProjectSaveNumberBenchmark();
+			~ProjectSaveNumberBenchmark();
 		};
-		thread_local ProjectSaveIndentBenchmark* activeIndentBenchmark = nullptr;
+		thread_local ProjectSaveNumberBenchmark* activeNumberBenchmark = nullptr;
 
-		ProjectSaveIndentBenchmark::ProjectSaveIndentBenchmark()
+		ProjectSaveNumberBenchmark::ProjectSaveNumberBenchmark()
 		{
-			const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_INDENT_CONTROL");
+			const QByteArray path = qgetenv("MINEIMATOR_PROJECT_SAVE_NUMBER_CONTROL");
 			if (path.isEmpty())
 				return;
 			QFile file(QString::fromUtf8(path));
 			if (!file.open(QIODevice::ReadOnly))
-				qFatal("project save indent control missing");
+				qFatal("project save number control missing");
 			const QList<QByteArray> fields = file.readAll().trimmed().split(' ');
-			if (fields.size() != 2 || (fields[0] != "legacy" && fields[0] != "adaptive"))
-				qFatal("project save indent control invalid");
-			adaptive = fields[0] == "adaptive";
+			if (fields.size() != 2 || (fields[0] != "legacy" && fields[0] != "adaptive" && fields[0] != "oracle"))
+				qFatal("project save number control invalid");
+			mode = fields[0] == "legacy" ? 0 : fields[0] == "adaptive" ? 1 : 2;
 			phase = fields[1];
-			previous = activeIndentBenchmark;
-			activeIndentBenchmark = this;
+			previous = activeNumberBenchmark;
+			activeNumberBenchmark = this;
 			enabled = true;
 			timer.start();
 			cpuStart = std::clock();
 		}
 
-		ProjectSaveIndentBenchmark::~ProjectSaveIndentBenchmark()
+		ProjectSaveNumberBenchmark::~ProjectSaveNumberBenchmark()
 		{
 			if (!enabled)
 				return;
@@ -194,27 +196,33 @@ namespace CppProject
 			const std::clock_t cpuEnd = std::clock();
 			const qint64 cpuNs = cpuStart == std::clock_t(-1) || cpuEnd == std::clock_t(-1)
 				? -1 : qint64(double(cpuEnd - cpuStart) * 1000000000.0 / CLOCKS_PER_SEC);
-			activeIndentBenchmark = previous;
-			qInfo() << "native project save indent benchmark" << (adaptive ? "adaptive" : "legacy") << phase
-				<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs << "calls" << calls << "tabs" << tabs;
+			activeNumberBenchmark = previous;
+			qInfo() << "native project save number benchmark" << (mode == 0 ? "legacy" : mode == 1 ? "adaptive" : "oracle") << phase
+				<< "wall_ns" << wallNs << "process_cpu_ns" << cpuNs << "calls" << calls << "fractions" << fractions;
 		}
 	}
 
-	bool project_save_use_batch_indent(IntType count)
+	int project_save_number_mode()
 	{
-		if (!activeIndentBenchmark)
-			return true;
-		if (count > 0)
-		{
-			++activeIndentBenchmark->calls;
-			activeIndentBenchmark->tabs += count;
-		}
-		return activeIndentBenchmark->adaptive;
+		if (!activeNumberBenchmark)
+			return 1;
+		++activeNumberBenchmark->calls;
+		return activeNumberBenchmark->mode;
 	}
+
+	void project_save_number_fraction()
+	{
+		if (activeNumberBenchmark)
+			++activeNumberBenchmark->fractions;
+	}
+
+	void project_save_number_oracle();
 
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
-		ProjectSaveIndentBenchmark benchmark;
+		ProjectSaveNumberBenchmark benchmark;
+		if (benchmark.mode == 2)
+			project_save_number_oracle();
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });
@@ -226,7 +234,15 @@ namespace CppProject
 		if (!CollectAnimationLayerDocument(animationLayers))
 			return false;
 		debug_timer_start();
-		project_save_start(fn, true, animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat));
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
@@ -234,6 +250,8 @@ namespace CppProject
 		project_save_markers(self);
 		if (!animationLayers.clips.isEmpty())
 			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -710,6 +728,11 @@ namespace CppProject
 		json_save_var(StringType("grade_lift"), sReal(project_grade_lift));
 		json_save_var(StringType("grade_gamma"), sReal(project_grade_gamma));
 		json_save_var(StringType("grade_gain"), sReal(project_grade_gain));
+		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
+		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
+		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);

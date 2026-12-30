@@ -264,6 +264,98 @@ namespace CppProject
 			check(timeline->materialGraph && timeline->materialGraph->compiled && !timeline->materialGraph->compiled->checker &&
 				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 1, "V2 removal did not return to V1");
 
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V3 setup clear failed");
+			const RealType mathHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.25");
+			add(MaterialGraph::Op::OneMinus);
+			pin(1, "output");
+			pin(2, "input");
+			pin(2, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(!timeline->materialGraph && global::_app->history_amount == mathHistory, "V3 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.75 &&
+				global::_app->history_amount == mathHistory + 1, "V3 canvas Apply failed");
+			const auto mathText = timeline->materialGraph->serialized;
+			MaterialGraph::Compiled mathParsed;
+			check(MaterialGraph::ReadGraph(QJsonDocument::fromJson(mathText.toUtf8()).object(), mathParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(mathParsed))->serialized == mathText,
+				"V3 canvas graph does not roundtrip through shared parser");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == mathHistory + 1, "V3 no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(1, "node")->setSelected(true);
+			setValue(0, "0.5");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 3 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Roughness)]->data[0] == 0.5 &&
+				global::_app->history_amount == mathHistory + 2, "V3 reload/edit lost version or result");
+
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V4 setup clear failed");
+			const RealType gradientHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Color);
+			setValue(0, "0"); setValue(1, "0"); setValue(2, "1");
+			add(MaterialGraph::Op::Gradient);
+			auto* gradientAxis = dialog->findChild<QComboBox*>("shaderGradientAxis");
+			auto* gradientSteps = dialog->findChild<QSpinBox*>("shaderGradientSteps");
+			check(gradientAxis && gradientAxis->isVisible() && gradientSteps && gradientSteps->isVisible() &&
+				gradientSteps->value() == 256 && gradientSteps->minimum() == 2 && gradientSteps->maximum() == 256,
+				"UV gradient inspector missing or invalid");
+			gradientAxis->setCurrentIndex(gradientAxis->findText("v"));
+			gradientSteps->setValue(1);
+			check(gradientSteps->value() == 2, "UV gradient lower bound");
+			gradientSteps->setValue(257);
+			check(gradientSteps->value() == 256, "UV gradient upper bound");
+			gradientSteps->setValue(8);
+			type->setCurrentIndex(type->findText("uv_checker"));
+			button("shaderAddNode");
+			check(status->text().contains("Only one spatial node"), "multiple spatial nodes accepted");
+			pin(1, "output");
+			pin(3, "input", 0);
+			pin(2, "output");
+			pin(3, "input", 1);
+			pin(3, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("directly to tint"), "gradient scalar connection accepted");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(!timeline->materialGraph && global::_app->history_amount == gradientHistory, "gradient draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				timeline->materialGraph->compiled->gradient && timeline->materialGraph->compiled->gradient->spatial &&
+				global::_app->history_amount == gradientHistory + 1, "gradient Apply or history failed");
+			const auto rampText = timeline->materialGraph->serialized;
+			const QJsonObject rampGraph = MaterialGraph::GraphJson(*timeline->materialGraph->compiled);
+			check(rampGraph["version"].toInt() == 4 &&
+				rampGraph["nodes"].toArray()[2].toObject()["axis"].toString() == "v" &&
+				rampGraph["nodes"].toArray()[2].toObject()["steps"].toInt() == 8, "gradient graph version or fields lost");
+			MaterialGraph::Compiled rampParsed;
+			check(MaterialGraph::ReadGraph(rampGraph, rampParsed, graphError) &&
+				MaterialGraph::MakeDocument(std::move(rampParsed))->serialized == rampText, "gradient canvas graph did not roundtrip");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == gradientHistory + 1, "gradient no-op Apply added history");
+			button("shaderReloadGraph");
+			view->scene()->clearSelection();
+			item(3, "node")->setSelected(true);
+			check(gradientAxis->isVisible() && gradientAxis->currentText() == "v" &&
+				gradientSteps->isVisible() && gradientSteps->value() == 8, "gradient reload lost metadata");
+			gradientAxis->setCurrentIndex(gradientAxis->findText("u"));
+			gradientSteps->setValue(16);
+			button("shaderApplyGraph");
+			check(timeline->materialGraph->compiled->gradient->axis == MaterialGraph::GradientAxis::U &&
+				timeline->materialGraph->compiled->gradient->steps == 16 &&
+				global::_app->history_amount == gradientHistory + 2, "gradient reload/edit failed");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");

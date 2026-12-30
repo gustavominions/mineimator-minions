@@ -340,6 +340,8 @@ namespace CppProject::CameraLens
 				table->setObjectName("cameraShotListRows");
 				table->setHorizontalHeaderLabels({"Frame","Status","Visible cameras","Native preview","Missing keys"});
 				table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+				table->setSelectionBehavior(QAbstractItemView::SelectRows);
+				table->setSelectionMode(QAbstractItemView::SingleSelection);
 				layout->addWidget(table);
 				status = new QLabel(this);
 				status->setObjectName("cameraShotListStatus");
@@ -355,10 +357,16 @@ namespace CppProject::CameraLens
 				buttons->addWidget(previous);
 				buttons->addWidget(next);
 				buttons->addWidget(refresh);
+				go = new QPushButton("Go to selected frame",this);
+				go->setObjectName("cameraShotListGo");
+				go->setToolTip("Move the paused timeline marker without changing the selected cameras or the pinned lens key.");
+				buttons->addWidget(go);
 				layout->addLayout(buttons);
 				connect(previous,&QPushButton::clicked,this,[this] { offset=std::max(0,offset-PageSize); Refresh(); });
 				connect(next,&QPushButton::clicked,this,[this] { offset+=PageSize; Refresh(); });
 				connect(refresh,&QPushButton::clicked,this,[this] { Refresh(); });
+				connect(table,&QTableWidget::itemSelectionChanged,this,[this] { go->setEnabled(table->currentRow()>=0 && !table->selectedItems().isEmpty()); });
+				connect(go,&QPushButton::clicked,this,[this] { Go(); });
 				resize(840,420);
 				Refresh();
 			}
@@ -380,6 +388,42 @@ namespace CppProject::CameraLens
 				return names.join(", ");
 			}
 
+			void Go()
+			{
+				if (!global::_app || load_active() || global::frame_inline_target != null_ ||
+					global::_app->window_state != "" || global::_app->window_busy != "" ||
+					global::_app->timeline_playing || global::history_undo || global::history_redo)
+				{
+					status->setText("Pause playback and finish the editor operation before going to a frame.");
+					return;
+				}
+				const int index=table->currentRow();
+				auto* cell=index>=0 && !table->selectedItems().isEmpty() ? table->item(index,0) : nullptr;
+				bool ok=false;
+				const double frame=cell ? cell->text().toDouble(&ok) : 0;
+				if (!ok || !ValidKeyframeFrame(frame))
+					return;
+				QJsonObject current;
+				QString error;
+				if (!ReadCutSheet(offset, PageSize, current, error))
+				{
+					Refresh();
+					return;
+				}
+				const auto frames=current["frames"].toArray();
+				if (index>=frames.size() || frames[index].toObject()["frame"].toDouble(-1)!=frame)
+				{
+					Refresh();
+					status->setText("Shot list changed. Select the current frame again.");
+					return;
+				}
+				ScopeAny app(global::_app->id);
+				global::_app->timeline_marker=RealType(frame);
+				app_update_animate(app,false,null_,true);
+				view_changed();
+				status->setText(QString("Timeline marker at frame %1. Camera selection and pinned lens key unchanged.").arg(frame));
+			}
+
 			void Refresh()
 			{
 				QJsonObject result;
@@ -387,6 +431,7 @@ namespace CppProject::CameraLens
 				table->setRowCount(0);
 				previous->setEnabled(false);
 				next->setEnabled(false);
+				go->setEnabled(false);
 				if (!ReadCutSheet(offset, PageSize, result, error))
 				{
 					status->setText(error);
@@ -425,6 +470,7 @@ namespace CppProject::CameraLens
 			QLabel* status;
 			QPushButton* previous;
 			QPushButton* next;
+			QPushButton* go;
 		};
 
 		class Editor final : public QDialog

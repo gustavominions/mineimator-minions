@@ -685,6 +685,48 @@ namespace CppProject
 			button("shaderReloadGraph");
 			std::fprintf(stderr, "native shader graph duplicate node group checks passed\n");
 
+			button("shaderClearGraph");
+			button("shaderApplyGraph");
+			check(!timeline->materialGraph, "V7 setup clear failed");
+			const auto hsvHistory = global::_app->history_amount;
+			add(MaterialGraph::Op::Color);
+			setValue(0, "1"); setValue(1, "0"); setValue(2, "0");
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.25");
+			add(MaterialGraph::Op::HueShift);
+			pin(2, "output");
+			pin(3, "input", 0);
+			check(status->text().contains("types do not match"), "HSV RGB pin accepted scalar");
+			pin(1, "output");
+			pin(3, "input", 0);
+			pin(1, "output");
+			pin(3, "input", 1);
+			check(status->text().contains("types do not match"), "HSV turns pin accepted RGB");
+			pin(2, "output");
+			pin(3, "input", 1);
+			add(MaterialGraph::Op::Scalar);
+			setValue(0, "0.5");
+			add(MaterialGraph::Op::HsvSaturation);
+			pin(3, "output");
+			pin(5, "input", 0);
+			pin(4, "output");
+			pin(5, "input", 1);
+			pin(5, "output");
+			pin(0, "input", int(MaterialGraph::Socket::Roughness));
+			check(status->text().contains("types do not match"), "HSV RGB output accepted by scalar socket");
+			pin(0, "input", int(MaterialGraph::Socket::Tint));
+			check(!timeline->materialGraph && global::_app->history_amount == hsvHistory, "V7 draft mutated scene");
+			button("shaderApplyGraph");
+			check(timeline->materialGraph && timeline->materialGraph->compiled &&
+				MaterialGraph::GraphJson(*timeline->materialGraph->compiled)["version"].toInt() == 7 &&
+				timeline->materialGraph->compiled->outputs[std::size_t(MaterialGraph::Socket::Tint)]->data ==
+					std::array<double,3>{.75,1,.5} &&
+				global::_app->history_amount == hsvHistory + 1, "V7 native HSV graph Apply failed");
+			button("shaderReloadGraph");
+			button("shaderApplyGraph");
+			check(global::_app->history_amount == hsvHistory + 1, "V7 reload/no-op added history");
+			std::fprintf(stderr, "native V7 shader HSV pins and graph checks passed\n");
+
 			const QString future = "{\"version\":99,\"nodes\":[],\"outputs\":{}}";
 			MaterialGraph::Load(timeline, StringType(future));
 			button("shaderReloadGraph");

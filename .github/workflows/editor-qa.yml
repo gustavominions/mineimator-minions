@@ -34,8 +34,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_batch_property_lookup_stage.py'
 
 permissions:
   contents: read
@@ -50,7 +48,7 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.ref_name == 'keyframe-bulk-integration' && 'project-io' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_SCOPE: ${{ (github.ref_name == 'main' || github.ref_name == 'keyframe-bulk-integration') && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
       QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.ref_name == 'keyframe-bulk-integration' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -315,10 +313,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_batch_property_lookup_stage.py" --disposable-editor "$port"
-          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
@@ -402,6 +396,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
@@ -508,11 +503,15 @@ jobs:
             grep -F 'native per-project backup ownership rotation and recovery passed' "$smoke/project-backup.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_GRADE_FILE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/grade-file-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/grade-file-ui.log" 2>&1
+            grep -F 'native creative grade file chooser save/load, no-op, cancel, stale and reset checks passed' "$smoke/grade-file-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

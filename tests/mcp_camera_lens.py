@@ -185,6 +185,70 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert reopened_images==serial_images,(reopened_images,serial_images)
     print("native camera lens key batch matches serial lenses, exact renders, one history action and persistence",flush=True)
 
+    effect_a=call("add_camera_effect",camera_save_id=camera,effect="light_management")["effect_save_id"]
+    effect_b=call("add_camera_effect",camera_save_id=other,effect="light_management")["effect_save_id"]
+    for sid,frames in ((effect_a,(0,10)),(effect_b,(0,))):
+        for frame in frames:
+            call("set_timeline_values",save_id=sid,frame=frame,values={"CAM_FX_EXPOSURE":1})
+    def exposure_keys(reopen=False):
+        return {sid:[{k:v for k,v in key.items() if k!="selected" and (not reopen or k!="id")}
+                     for key in call("get_timeline",save_id=sid)["keyframes"]] for sid in (effect_a,effect_b)}
+    def exposure_images():
+        return {(sid,frame,mode):render(sid,mode,frame) for sid,frame in ((camera,0),(camera,10),(other,0)) for mode in modes}
+    targets=[{"camera_save_id":camera,"frame":0,"stops":-1},
+             {"camera_save_id":camera,"frame":10,"stops":1},
+             {"camera_save_id":other,"frame":0,"stops":0.5}]
+    multipliers=[0.5,2,round(math.sqrt(2),5)]
+    for target in targets:
+        read=call("get_camera_exposure",camera_save_id=target["camera_save_id"],frame=target["frame"])
+        assert read["multiplier"]==1 and read["stops"]==0
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    initial=exposure_keys()
+    initial_images=exposure_images()
+    for target,value in zip(targets,multipliers):
+        effect=effect_a if target["camera_save_id"]==camera else effect_b
+        call("set_timeline_values",save_id=effect,frame=target["frame"],values={"CAM_FX_EXPOSURE":value})
+    serial=exposure_keys()
+    serial_images=exposure_images()
+    assert all(serial_images[k]!=initial_images[k] for k in serial_images)
+    for _ in targets:
+        call("history_action",action="undo")
+    assert exposure_keys()==initial and exposure_images()==initial_images
+    call("select_timelines",save_ids=[cube])
+    call("set_playback",marker=0,playing=False)
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for bad in ([],targets[:1]+[targets[0]],targets[:1]+[dict(targets[1],frame=9)],
+                targets[:1]+[dict(targets[1],stops=9)],targets[:1]+[dict(targets[1],stops="1")],
+                targets[:1]+[dict(targets[1],camera_save_id=cube)],targets[:1]+[dict(targets[1],extra=True)]):
+        call("set_camera_exposure_keys",targets=bad,error=True)
+        assert call("get_app_state")==state and exposure_keys()==initial
+    result=call("set_camera_exposure_keys",targets=targets)
+    assert result["changed"]==3 and result["undo_grouped"]
+    assert [row["multiplier"] for row in result["targets"]]==multipliers
+    for target,row in zip(targets,result["targets"]):
+        actual=call("get_camera_exposure",camera_save_id=target["camera_save_id"],frame=target["frame"])
+        assert actual=={k:v for k,v in row.items() if k not in ("changed","requested_stops")}
+        assert abs(actual["stops"]-math.log2(actual["multiplier"]))<1e-12
+    assert exposure_keys()==serial and exposure_images()==serial_images
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert call("set_camera_exposure_keys",targets=targets)["changed"]==0 and call("get_app_state")==clean
+    call("select_timelines",save_ids=[other])
+    call("history_action",action="undo")
+    assert exposure_keys()==initial and exposure_images()==initial_images
+    call("history_action",action="redo")
+    assert exposure_keys()==serial and exposure_images()==serial_images
+    authored={sid:[{k:v for k,v in key.items() if k!="id"} for key in keys] for sid,keys in serial.items()}
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert exposure_keys(reopen=True)==authored and exposure_images()==serial_images
+    print("native camera exposure stops match serial native multipliers, exact renders, grouped history and persistence",flush=True)
+
     frame_dir=Path(tmp)/"framing"
     frame_dir.mkdir()
     call("project_action",action="new",name="framing-projection",folder=str(frame_dir))
@@ -280,5 +344,59 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
         x,y=row["uv"][0]*320,row["uv"][1]*180
         assert box[0]-4<=x<=box[2]+4 and box[1]-4<=y<=box[3]+4,(row,box)
     print("native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed",flush=True)
+    catalog={row["id"]:row for row in call("get_video_templates")["presets"]}
+    for name,size in {"portrait_720p":(720,1280),"portrait_1080p":(1080,1920),"square_1080p":(1080,1080),"scope_239":(2390,1000)}.items():
+        assert (catalog[name]["width"],catalog[name]["height"])==size and catalog[name]["mcp_export_dimensions_supported"]
+    assert catalog["uhd_4k_cinematic"]["width"]==5120 and not catalog["uhd_4k_cinematic"]["mcp_export_dimensions_supported"]
+    call("set_timeline_values",save_id=cam,frame=0,values={"CAM_FOV":90})
+    call("select_timelines",save_ids=[green])
+    call("project_action",action="save")
+    before=call("get_app_state")
+    assert call("set_video_template",preset="portrait_720p")["changed"]
+    state=call("get_app_state")
+    assert (state["project_video_width"],state["project_video_height"])==(720,1280)
+    assert state["selected_save_ids"]==before["selected_save_ids"] and state["timeline_marker"]==before["timeline_marker"]
+    assert lens(cam,0)["width"]==720 and lens(cam,0)["height"]==1280
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("set_video_template",preset="portrait_720p")["changed"] and call("get_app_state")==clean
+    call("history_action",action="undo")
+    assert (call("get_app_state")["project_video_width"],call("get_app_state")["project_video_height"])==(before["project_video_width"],before["project_video_height"])
+    call("history_action",action="redo")
+    assert lens(cam,0)["width"]==720 and lens(cam,0)["height"]==1280
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    before_key=call("get_timeline",save_id=cam)["keyframes"]
+    for bad in ({"preset":"missing"},{"preset":"use_project"},{"preset":"scope_239","camera_save_id":cam},
+                {"preset":"scope_239","camera_save_id":cam,"frame":3},
+                {"preset":"scope_239","camera_save_id":red,"frame":0}):
+        call("set_video_template",error=True,**bad)
+        assert call("get_app_state")==clean and call("get_timeline",save_id=cam)["keyframes"]==before_key
+    call("set_video_template",preset="scope_239",camera_save_id=cam,frame=0)
+    reading=lens(cam,0)
+    assert (reading["width"],reading["height"],reading["vertical_fov"])==(2390,1000,90)
+    key=call("get_timeline",save_id=cam)["keyframes"]
+    assert len(key)==len(before_key)==1 and key[0]["id"]==before_key[0]["id"] and key[0]["curve"]==before_key[0]["curve"]
+    assert {k:v for k,v in key[0]["values"].items() if k not in ("CAM_SIZE_USE_PROJECT","CAM_WIDTH","CAM_HEIGHT")}=={k:v for k,v in before_key[0]["values"].items() if k not in ("CAM_SIZE_USE_PROJECT","CAM_WIDTH","CAM_HEIGHT")}
+    state=call("get_app_state")
+    assert state["selected_save_ids"]==clean["selected_save_ids"] and state["timeline_marker"]==clean["timeline_marker"]
+    projected=call("get_camera_framing",camera_save_id=cam,target_save_ids=[red])
+    assert (projected["width"],projected["height"])==(2390,1000) and abs(projected["targets"][0]["uv"][0]-(0.5-30/200/2.39))<1e-8
+    actual=call("set_video_template",preset="use_project",camera_save_id=cam,frame=0)
+    assert actual["changed"] and lens(cam,0)["width"]==720
+    assert call("get_timeline",save_id=cam)["keyframes"][0]["values"]["CAM_WIDTH"]==2390
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=cam)["keyframes"]==key and lens(cam,0)["width"]==2390
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=cam)["keyframes"]==before_key and lens(cam,0)["width"]==720
+    call("history_action",action="redo")
+    assert call("get_timeline",save_id=cam)["keyframes"]==key
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert (lens(cam,0)["width"],lens(cam,0)["height"])==(2390,1000)
+    assert (call("get_app_state")["project_video_width"],call("get_app_state")["project_video_height"])==(720,1280)
+    assert call("get_camera_framing",camera_save_id=cam,target_save_ids=[red])==projected
+    print("native portrait square and scope template catalog, project and camera history, exact framing and persistence passed",flush=True)
+
 
 print("camera lens framing exact native FOV, history, keyframe isolation and project reload")

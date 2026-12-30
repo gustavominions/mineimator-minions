@@ -4,6 +4,7 @@
 #include "AppWindow.hpp"
 
 #include <QDialog>
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -54,6 +55,10 @@ namespace CppProject
 				frame->setObjectName("frame");
 				form->addRow("Name", name);
 				form->addRow("Frame", frame);
+				grouped = new QCheckBox("One undo (existing keys)");
+				grouped->setObjectName("grouped");
+				grouped->setToolTip("All model parts must have an existing animated rotation key at the destination frame.");
+				form->addRow(grouped);
 				layout->addLayout(form);
 
 				auto* row = new QHBoxLayout;
@@ -181,6 +186,8 @@ namespace CppProject
 						return;
 					}
 					args["frame"] = value;
+					if (grouped->isChecked())
+						args["grouped"] = true;
 				}
 				const auto result = ExecutePoseLibraryAction(args);
 				if (!result.error.isEmpty())
@@ -190,7 +197,8 @@ namespace CppProject
 					return;
 				}
 				const QString id = result.value["id"].toString();
-				status->setText(action == "apply" ? "Pose applied. Undo uses native keyframe actions." : "Pose library updated.");
+				status->setText(action == "apply" ? (result.value["undo_grouped"].toBool() ?
+					"Pose applied. One undo restores all changed keys." : "Pose applied. Undo uses native keyframe actions.") : "Pose library updated.");
 				Refresh(true, id);
 			}
 
@@ -199,6 +207,9 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (!qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA") || !isVisible())
 					return;
+				const QPoint checkCenter = grouped->mapToGlobal(QPoint(8, grouped->height() / 2));
+				std::fprintf(stderr, "POSE_LIBRARY_UI grouped wid=%llu x=%d y=%d enabled=%d\n",
+					static_cast<unsigned long long>(winId()), checkCenter.x(), checkCenter.y(), grouped->isEnabled() ? 1 : 0);
 				for (QWidget* control : std::array<QWidget*, 9>{useSelection, name, frame, capture, clone, rename, remove, apply, mirror})
 				{
 					const QPoint center = control->mapToGlobal(control->rect().center());
@@ -228,6 +239,7 @@ namespace CppProject
 			QListWidget* poses;
 			QLineEdit* name;
 			QLineEdit* frame;
+			QCheckBox* grouped;
 			QPushButton* useSelection;
 			QPushButton* capture;
 			QPushButton* clone;

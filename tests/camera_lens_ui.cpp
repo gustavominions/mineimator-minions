@@ -58,6 +58,26 @@ namespace CppProject
 			tl_deselect_all();
 			tl_select(ScopeAny(camera->id));
 			app_update_tl_edit(scope);
+			const VarType portrait = find_videotemplate(IntType(720), IntType(1280));
+			const VarType square = find_videotemplate(IntType(1080), IntType(1080));
+			const VarType scopePreset = find_videotemplate(IntType(2390), IntType(1000));
+			check(portrait > 0 && square > 0 && scopePreset > 0, "Native cinematic video templates missing");
+			const VarType projectWidth = global::_app->project_video_width, projectHeight = global::_app->project_video_height;
+			const VarType originalTemplate = find_videotemplate(projectWidth, projectHeight);
+			check(originalTemplate > 0, "Original native video template missing");
+			action_project_video_template(scope, portrait);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template failed");
+			action_toolbar_undo(scope);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight,
+				"Native portrait project template undo failed");
+			action_toolbar_redo(scope);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template redo failed");
+			action_project_video_template(scope, originalTemplate);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight &&
+				global::_app->history_pos == 0, "Native video template fixture did not restore clean history cursor");
+			std::fprintf(stderr, "native shared cinematic video template menu catalog and project action passed\n");
 			CameraLens::Reading original, unrelated;
 			QString error;
 			check(CameraLens::Read(camera, 24, 0.0, original, error) &&
@@ -137,6 +157,53 @@ namespace CppProject
 				"Native batch lens redo failed");
 			action_toolbar_undo(scope);
 			std::fprintf(stderr, "native camera selected lens keys panel and grouped history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native light-management creation failed");
+			obj_timeline* exposureEffect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+							exposureEffect = child;
+			check(exposureEffect, "Native exposure effect missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(0));
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			QJsonObject beforeExposure;
+			check(CameraLens::ReadExposure(camera, 0, beforeExposure, error), "Native exposure key missing");
+			const double previousExposure = beforeExposure["multiplier"].toDouble();
+			const RealType exposureHistory = global::_app->history_amount;
+			const RealType exposureMarker = global::_app->timeline_marker.ToReal();
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Exposure dialog did not open");
+			auto* exposure = dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* exposureApply = dialog->findChild<QPushButton*>("cameraExposureApply");
+			auto* exposureStatus = dialog->findChild<QLabel*>("cameraExposureStatus");
+			check(exposure && exposureApply && exposureStatus, "Exposure controls missing");
+			exposure->setText("9");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory, "Invalid exposure changed history");
+			exposure->setText("1");
+			exposureApply->click();
+			QJsonObject resultExposure;
+			check(exposureStatus->text().contains("saved") && CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0 && resultExposure["stops"].toDouble() == 1.0 &&
+				global::_app->history_amount == exposureHistory + 1 && other->selected && !camera->selected &&
+				global::_app->timeline_marker.ToReal() == exposureMarker, "Native exposure panel failed");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory + 1, "Native exposure no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == previousExposure, "Native exposure undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
+			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			auto* subject = createCamera();

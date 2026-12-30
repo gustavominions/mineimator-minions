@@ -140,3 +140,81 @@ with tempfile.TemporaryDirectory(prefix="minions-shape-binding-") as tmp:
     assert {entry["save_id"] for entry in call("list_resources")["resources"]} == resources
 
 print("shape texture, material and normal bindings preserve independent native history, resources, and saved project state")
+
+with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp:
+    folder=Path(tmp)
+    call("project_action",action="new",name="material map channels",folder=tmp)
+    camera=call("create_object",type="camera",name="camera")["save_id"]
+    shape=call("create_object",type="cube",name="material swatch",values={"POS_Z":8})["save_id"]
+    call("camera_look_at",save_id=camera,pos=[-65,0,8],target=[0,0,8])
+    call("set_environment",ground_show=False,sky_clouds_show=False)
+    call("create_object",type="point_light",name="material light",values={"POS_X":-35,"POS_Y":-20,"POS_Z":40,"LIGHT_RANGE":200,"LIGHT_STRENGTH":3})
+    call("set_playback",marker=0,playing=False)
+    def material_png(path, rgba):
+        def chunk(tag,data):
+            return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data)&0xffffffff)
+        rows=(b"\0"+bytes(rgba)*16)*16
+        path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",16,16,8,6,0,0,0))+
+                         chunk(b"IDAT",zlib.compress(rows))+chunk(b"IEND",b""))
+    maps={
+        "seus-a":(128,0,255,255),"seus-b":(128,0,255,0),"seus-dark":(128,0,0,255),
+        "lab-a":(128,229,0,255),"lab-b":(128,255,255,255),"lab-rough":(0,229,0,255),
+    }
+    ids={}
+    for name,rgba in maps.items():
+        path=folder/(name+".png")
+        material_png(path,rgba)
+        resource=call("import_asset",type="texture",path=str(path))
+        assert resource["ready"]
+        ids[name]=resource["save_id"]
+        bind(shape,"material",ids[name])
+    saved=Path(call("project_action",action="save")["path"])
+    document=json.loads(saved.read_bytes())
+    resources={res["id"]:res for res in document["resources"]}
+    assert set(ids.values())<=set(resources)
+    for name,sid in ids.items():
+        resources[sid]["material_format"]=1 if name.startswith("seus") else 2
+    document["render"]["materials"]["material_maps"]=True
+    document["render"]["materials"]["block_emissive"]=1.0
+    reference=saved.with_name("explicit-map-formats.miproject")
+    reference.write_text(json.dumps(document),encoding="utf-8")
+    call("project_action",action="open",path=str(reference))
+    def renders():
+        global rid
+        result={}
+        for mode in ("standard","realistic"):
+            rid+=1
+            request=urllib.request.Request(url,json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call",
+                "params":{"name":"render_camera_frame","arguments":{"camera_save_id":camera,"renderer":mode,
+                    "frame":0,"width":192,"height":192,"samples":2}}}).encode(),
+                headers={"Content-Type":"application/json","Accept":"application/json"})
+            with urllib.request.urlopen(request,timeout=120) as response:
+                reply=json.load(response)["result"]
+            assert not reply.get("isError",False),reply
+            result[mode]=reply["content"][1]["data"]
+        return result
+    bind(shape,"material",ids["seus-a"])
+    seus=renders()
+    bind(shape,"material",ids["seus-b"])
+    assert renders()==seus
+    bind(shape,"material",ids["seus-dark"])
+    dark=renders()
+    assert dark["realistic"]!=seus["realistic"]
+    call("history_action",action="undo")
+    assert renders()==seus
+    bind(shape,"material",ids["lab-a"])
+    lab=renders()
+    bind(shape,"material",ids["lab-b"])
+    assert renders()==lab
+    bind(shape,"material",ids["lab-rough"])
+    rough=renders()
+    assert rough["realistic"]!=lab["realistic"]
+    call("history_action",action="undo")
+    assert renders()==lab
+    saved=Path(call("project_action",action="save")["path"])
+    reopened=json.loads(saved.read_bytes())
+    native_formats={res["id"]:res.get("material_format",2) for res in reopened["resources"]}
+    assert all(native_formats[sid]==(1 if name.startswith("seus") else 2) for name,sid in ids.items())
+    call("project_action",action="open",path=str(saved))
+    assert renders()==lab
+print("native SEUS and LabPBR map channel render semantics, history and reopen passed")

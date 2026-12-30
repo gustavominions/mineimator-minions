@@ -1,4 +1,5 @@
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialPresetLibrary.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphLayout.hpp"
 #include "Render/MaterialGraphEdit.hpp"
@@ -145,6 +146,37 @@ namespace CppProject::MaterialGraph
 				auto* add = addButton = button("Add node", "shaderAddNode");
 				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
 				auto* duplicate = duplicateButton = button("Duplicate selected", "shaderDuplicateNodes");
+				auto* searchBox = new QLineEdit;
+				searchBox->setObjectName("shaderNodeSearch");
+				searchBox->setPlaceholderText("Filter nodes...");
+				searchBox->setMaximumWidth(140);
+				connect(searchBox, &QLineEdit::textChanged, this, [this](const QString& query) {
+					const QString q = query.trimmed().toLower();
+					for (auto it = cards.constBegin(); it != cards.constEnd(); ++it)
+					{
+						const Node* n = Find(it.key());
+						const bool match = q.isEmpty() || (n && NodeName(*n).toLower().contains(q));
+						it.value()->setOpacity(match ? 1.0 : 0.25);
+					}
+				});
+				auto* presetCombo = new QComboBox;
+				presetCombo->setObjectName("shaderPresetCombo");
+				for (const auto& p : BuiltinMaterialPresets())
+					presetCombo->addItem(QString::fromLatin1(p.name), QString::fromLatin1(p.id));
+				auto* loadPreset = button("Load preset", "shaderLoadPreset");
+				connect(loadPreset, &QPushButton::clicked, this, [this, presetCombo] {
+					if (unavailable) return;
+					const auto* p = FindMaterialPreset(presetCombo->currentData().toString());
+					if (!p) return;
+					auto doc = LoadDocument(QString::fromLatin1(p->graphJson));
+					if (!doc || !doc->compiled) return;
+					UseDocument(doc);
+					pending = 0;
+					clearRequested = false;
+					dirty = doc->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
 				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
@@ -152,6 +184,9 @@ namespace CppProject::MaterialGraph
 				tools->addWidget(add);
 				tools->addWidget(remove);
 				tools->addWidget(duplicate);
+				tools->addWidget(searchBox);
+				tools->addWidget(presetCombo);
+				tools->addWidget(loadPreset);
 				tools->addStretch();
 				tools->addWidget(clear);
 				tools->addWidget(reload);
@@ -482,9 +517,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op))
+				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op) || NoiseMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op) || node->op == Op::ColorTemperature)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op) || node->op == Op::ColorTemperature || BlendMath(node->op))
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -495,9 +530,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
-				if (node->op == Op::Gradient || ChannelExtract(node->op))
+				if (node->op == Op::Gradient || ChannelExtract(node->op) || BlendMath(node->op))
 					return Type::Color;
-				if (node->op == Op::CombineRgb || RangeMath(node->op) || node->op == Op::ColorTemperature)
+				if (node->op == Op::CombineRgb || RangeMath(node->op) || node->op == Op::ColorTemperature || NoiseMath(node->op))
 					return Type::Scalar;
 				if (node->op == Op::ScaleColor || HsvMath(node->op))
 					return index == 0 ? Type::Color : Type::Scalar;
@@ -640,6 +675,8 @@ namespace CppProject::MaterialGraph
 							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
 							HsvMath(node.op) ? (k == 0 ? "rgb" : node.op == Op::HueShift ? "turns" : "factor") :
 							node.op == Op::ColorTemperature ? "kelvin" :
+							NoiseMath(node.op) ? (k == 0 ? "x" : k == 1 ? "y" : node.op == Op::ValueNoise ? "seed" : "lacunarity") :
+							node.op == Op::Power ? (k == 0 ? "base" : "exp") :
 							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";

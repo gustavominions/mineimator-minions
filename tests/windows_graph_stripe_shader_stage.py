@@ -47,7 +47,8 @@ source_paths.extend(repo / path for path in (
     "CppProject/Render/ColorTemperature.hpp", "CppProject/Generated/Scripts16.cpp",
     "CppProject/Render/MaterialGraph.hpp", "CppProject/Render/MaterialGraphGradient.hpp",
     "CppProject/Render/MaterialGraphJson.hpp", "CppProject/Render/MaterialGraphEditor.cpp",
-    "CppProject/Mcp/McpServer.cpp",
+    "CppProject/Mcp/McpServer.cpp", "CppProject/Render/MaterialMapInspector.hpp",
+    "CppProject/Render/MaterialMapInspector.cpp", "CppProject/Generated/Scripts88.cpp",
 ))
 source = {rel(path): digest(path) for path in source_paths}
 if opts.mode != "baseline":

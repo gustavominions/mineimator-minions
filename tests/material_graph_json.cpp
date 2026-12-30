@@ -1,4 +1,5 @@
 #include "Render/MaterialGraphJson.hpp"
+#include "Render/MaterialPresetLibrary.hpp"
 
 #include <QJsonDocument>
 #include <cassert>
@@ -264,4 +265,19 @@ int main()
 		(compiled.gradient->tint[1]==std::array<std::uint8_t,3>{194,215,255}));
 	const auto thermalStripe=Canonical(compiled);
 	assert(ReadGraph(Parse(thermalStripe),roundtrip,error) && Canonical(roundtrip)==thermalStripe);
+
+	// V10 procedural/blend JSON roundtrip + built-in material presets validation
+	assert(ReadGraph(Parse(R"({"version":10,"nodes":[{"id":1,"op":"scalar","value":2.5},{"id":2,"op":"scalar","value":1.5},{"id":3,"op":"scalar","value":2.0},{"id":4,"op":"fbm_noise","inputs":[1,2,3]}],"outputs":{"roughness":4}})"),compiled,error));
+	assert(GraphJson(compiled)["version"].toInt()==10);
+	const auto v10Json=Canonical(compiled);
+	assert(ReadGraph(Parse(v10Json),roundtrip,error) && Canonical(roundtrip)==v10Json);
+	assert(!ReadGraph(Parse(R"({"version":10,"nodes":[{"id":1,"op":"scalar","value":0.5}],"outputs":{"roughness":1}})"),roundtrip,error));
+	assert(!ReadGraph(Parse(R"({"version":9,"nodes":[{"id":1,"op":"scalar","value":2.5},{"id":2,"op":"scalar","value":1.5},{"id":3,"op":"scalar","value":2.0},{"id":4,"op":"fbm_noise","inputs":[1,2,3]}],"outputs":{"roughness":4}})"),roundtrip,error));
+	for (const auto& preset : BuiltinMaterialPresets())
+	{
+		Compiled presetCompiled;
+		QString presetErr;
+		assert(ReadGraph(Parse(preset.graphJson), presetCompiled, presetErr));
+		assert(presetCompiled);
+	}
 }

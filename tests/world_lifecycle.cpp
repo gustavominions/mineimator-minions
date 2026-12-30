@@ -19,6 +19,9 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include "ExportJob.hpp"
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1033,6 +1036,147 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeParticleTypeHistory(ScopeAny appScope)
+	{
+		auto* spawner = new obj_template;
+		spawner->type = e_temp_type_PARTICLE_SPAWNER;
+		const IntType a = temp_particles_type_add(ScopeAny(spawner->id));
+		const IntType b = temp_particles_type_add(ScopeAny(spawner->id));
+		auto* first = ObjTypeOpt(obj_particle_type, a);
+		auto* second = ObjTypeOpt(obj_particle_type, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native particle type fixture creation failed");
+		global::obj_edit = spawner->id;
+		global::temp_edit = spawner->id;
+		first->scale = 1;
+		second->scale = 4;
+		first->sprite_angle = 15;
+		second->sprite_angle = 45;
+		const VarType firstSprite = first->temp, secondSprite = second->temp;
+		auto verify = [&](RealType expectedA, RealType expectedB, const char* phase) {
+			if (first->scale.ToReal() != expectedA || second->scale.ToReal() != expectedB ||
+				first->sprite_angle != 15 || second->sprite_angle != 45 ||
+				first->temp != firstSprite || second->temp != secondSprite ||
+				ObjTypeOpt(obj_particle_type, a) != first || ObjTypeOpt(obj_particle_type, b) != second ||
+				first->creator != spawner->id || second->creator != spawner->id)
+				throw QString("native particle type history: %1").arg(phase);
+		};
+		global::ptype_edit = a;
+		action_lib_pc_type_scale(appScope, 2, false);
+		action_lib_pc_type_scale(appScope, 3, false);
+		verify(3, 4, "first emitter scale edits failed");
+		global::ptype_edit = b;
+		action_lib_pc_type_scale(appScope, 5, false);
+		action_lib_pc_type_scale(appScope, 6, false);
+		verify(3, 6, "second emitter scale edits failed");
+		std::fprintf(stderr, "native two particle types authored independently before history verified\n");
+		std::fflush(stderr);
+		global::ptype_edit = a;
+		action_toolbar_undo(appScope);
+		verify(3, 4, "undo merged separate particle types");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: undo restored wrong selection");
+		action_toolbar_undo(appScope);
+		verify(1, 4, "first emitter undo failed");
+		if (global::ptype_edit != a)
+			throw QString("native particle type history: first undo restored wrong selection");
+		action_toolbar_redo(appScope);
+		verify(3, 4, "first emitter redo failed");
+		action_toolbar_redo(appScope);
+		verify(3, 6, "second emitter redo failed");
+		if (global::ptype_edit != b)
+			throw QString("native particle type history: second redo restored wrong selection");
+		std::fprintf(stderr, "native particle type history coalesces same emitter edits but preserves independent emitter undo redo\n");
+		std::fflush(stderr);
+	}
+
+	static void CheckNativeResourceFormatHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native resource format fixture directory failed");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("resource-format");
+		global::_app->project_file = StringType(directory.filePath("resource-format.miproject"));
+		const QString aPath = directory.filePath("format-a.png");
+		const QString bPath = directory.filePath("format-b.png");
+		QImage aImage(4, 4, QImage::Format_RGBA8888);
+		QImage bImage(4, 4, QImage::Format_RGBA8888);
+		aImage.fill(QColor(12, 34, 56, 255));
+		bImage.fill(QColor(78, 90, 123, 255));
+		if (!aImage.save(aPath) || !bImage.save(bPath))
+			throw QString("native resource format fixture image creation failed");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native resource format fixture file read failed");
+			return file.readAll();
+		};
+		const QByteArray aBytes = read(aPath), bBytes = read(bPath);
+		const IntType a = new_res(appScope, StringType(aPath), e_res_type_TEXTURE);
+		const IntType b = new_res(appScope, StringType(bPath), e_res_type_TEXTURE);
+		auto* first = ObjTypeOpt(obj_resource, a);
+		auto* second = ObjTypeOpt(obj_resource, b);
+		if (!first || !second || a == b || save_id_find(first->save_id) != a || save_id_find(second->save_id) != b)
+			throw QString("native resource format fixture import failed");
+		res_load(ScopeAny(a));
+		res_load(ScopeAny(b));
+		const VarType aTexture = first->texture, bTexture = second->texture;
+		if (aTexture == null_ || bTexture == null_ || aTexture == bTexture)
+			throw QString("native resource format fixture texture load failed");
+		first->material_format = e_material_FORMAT_LABPBR;
+		second->material_format = e_material_FORMAT_SEUS;
+		auto verify = [&](IntType expectedA, IntType expectedB, const char* phase) {
+			if (first->material_format != expectedA || second->material_format != expectedB ||
+				first->texture != aTexture || second->texture != bTexture ||
+				ObjTypeOpt(obj_resource, a) != first || ObjTypeOpt(obj_resource, b) != second ||
+				read(aPath) != aBytes || read(bPath) != bBytes)
+				throw QString("native resource format history: %1").arg(phase);
+		};
+		global::res_edit = a;
+		action_res_material_format(appScope, e_material_FORMAT_SEUS);
+		action_res_material_format(appScope, e_material_FORMAT_LABPBR);
+		action_res_material_format(appScope, e_material_FORMAT_SEUS);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "first texture format edits failed");
+		global::res_edit = b;
+		action_res_material_format(appScope, e_material_FORMAT_LABPBR);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "second texture format edit failed");
+		std::fprintf(stderr, "native texture resources and independent material formats authored before history verified\n");
+		std::fflush(stderr);
+		global::res_edit = a;
+		action_toolbar_undo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "undo merged separate texture resources");
+		if (global::res_edit != b)
+			throw QString("native resource format history: undo restored wrong resource selection");
+		action_toolbar_undo(appScope);
+		verify(e_material_FORMAT_LABPBR, e_material_FORMAT_SEUS, "first texture undo failed");
+		action_toolbar_redo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_SEUS, "first texture redo failed");
+		action_toolbar_redo(appScope);
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "second texture redo failed");
+		if (global::res_edit != b)
+			throw QString("native resource format history: redo restored wrong resource selection");
+		if (!project_save(appScope))
+			throw QString("native resource format fixture project save failed");
+		const auto document = QJsonDocument::fromJson(read(directory.filePath("resource-format.miproject")));
+		QJsonObject aSaved, bSaved;
+		for (const auto& entry : document.object().value("resources").toArray())
+		{
+			const auto row = entry.toObject();
+			if (row.value("id").toString() == first->save_id.ToStr().QStr())
+				aSaved = row;
+			if (row.value("id").toString() == second->save_id.ToStr().QStr())
+				bSaved = row;
+		}
+		if (aSaved.isEmpty() || bSaved.isEmpty() ||
+			aSaved.value("material_format").toInt(-1) != e_material_FORMAT_SEUS ||
+			bSaved.value("material_format").toInt(e_material_FORMAT_LABPBR) != e_material_FORMAT_LABPBR)
+			throw QString("native resource format history: authored format persistence failed");
+		verify(e_material_FORMAT_SEUS, e_material_FORMAT_LABPBR, "save changed resources or texture bytes");
+		std::fprintf(stderr, "native resource material format history preserves independent textures and exact authored save\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1074,6 +1218,10 @@ namespace CppProject
 			CheckNativeParticlePathHistory(scope);
 			project_reset(scope);
 			CheckNativeParticleSpriteHistory(scope);
+			project_reset(scope);
+			CheckNativeParticleTypeHistory(scope);
+			project_reset(scope);
+			CheckNativeResourceFormatHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -1239,6 +1387,7 @@ namespace CppProject
 	bool RunNativeGradeFileUiTest();
 	bool RunNativeShaderGraphUiTest();
 	bool RunNativeCameraLensUiTest();
+	bool RunNativeMaterialMapInspectorTest();
 
 
 	static bool RunNativeRenderQueueDialogTest()
@@ -2634,7 +2783,7 @@ namespace CppProject
 			return;
 		if (RunNativeGradeFileUiTest())
 			return;
-		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

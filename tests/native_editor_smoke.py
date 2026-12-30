@@ -118,6 +118,7 @@ def main():
                         ("mcp_shader_graph_gradient.py", ()),
                         ("mcp_shader_graph_channels.py", ()),
                         ("mcp_shader_graph_reuse.py", ()),
+                        ("mcp_shape_binding_history.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

@@ -279,4 +279,45 @@ int main()
 	graph=temperature; graph.nodes[0].op=Op::Color; Reject(graph,Error::TypeMismatch);
 	graph=temperature; graph.nodes[1].inputs[0]=2; Reject(graph,Error::Cycle);
 	graph=temperature; graph.outputs={0,2,0,0}; Reject(graph,Error::TypeMismatch);
+
+	// V10 procedural noise, advanced math, and color blend ops
+	Graph v10;
+	v10.nodes = {
+		{1, Op::Scalar, {}, {4.0, 0, 0}},
+		{2, Op::Scalar, {}, {0.5, 0, 0}},
+		{3, Op::Power, {1, 2, 0}, {}},
+		{4, Op::Sqrt, {1, 0, 0}, {}},
+		{5, Op::Scalar, {}, {1.25, 0, 0}},
+		{6, Op::Fract, {5, 0, 0}, {}},
+		{7, Op::Floor, {5, 0, 0}, {}},
+		{8, Op::Scalar, {}, {0.0, 0, 0}},
+		{9, Op::Sin, {8, 0, 0}, {}},
+		{10, Op::Cos, {8, 0, 0}, {}},
+		{11, Op::ValueNoise, {1, 5, 2}, {}},
+		{12, Op::FbmNoise, {1, 5, 1}, {}},
+		{13, Op::Color, {}, {0.2, 0.5, 0.8}},
+		{14, Op::Color, {}, {0.6, 0.4, 0.2}},
+		{15, Op::BlendScreen, {13, 14, 0}, {}},
+		{16, Op::BlendOverlay, {13, 14, 0}, {}}
+	};
+	v10.outputs = {15, 11, 12, 3};
+	const auto v10Compiled = Compile(v10);
+	assert(v10Compiled);
+	assert(std::abs(v10Compiled.outputs[3]->data[0] - 2.0) < 1e-12);
+	assert(v10Compiled.outputs[1]->data[0] >= 0.0 && v10Compiled.outputs[1]->data[0] <= 1.0);
+	assert(v10Compiled.outputs[2]->data[0] >= 0.0 && v10Compiled.outputs[2]->data[0] <= 1.0);
+	assert(std::abs(v10Compiled.outputs[0]->data[0] - (1.0 - 0.8 * 0.4)) < 1e-12);
+	assert(std::abs(v10Compiled.outputs[0]->data[1] - (1.0 - 0.5 * 0.6)) < 1e-12);
+	assert(std::abs(v10Compiled.outputs[0]->data[2] - (1.0 - 0.2 * 0.8)) < 1e-12);
+	// Deterministic noise check
+	const auto v10Again = Compile(v10);
+	assert(v10Again && v10Again.outputs[1]->data[0] == v10Compiled.outputs[1]->data[0]);
+	assert(v10Again.outputs[2]->data[0] == v10Compiled.outputs[2]->data[0]);
+	// Error checks
+	Graph badSqrt; badSqrt.nodes = {{1, Op::Scalar, {}, {-1.0, 0, 0}}, {2, Op::Sqrt, {1, 0, 0}, {}}};
+	badSqrt.outputs = {0, 2, 0, 0}; Reject(badSqrt, Error::NumericRange);
+	Graph badFbm; badFbm.nodes = {{1, Op::Scalar, {}, {1.0, 0, 0}}, {2, Op::Scalar, {}, {0.0, 0, 0}}, {3, Op::FbmNoise, {1, 1, 2}, {}}};
+	badFbm.outputs = {0, 3, 0, 0}; Reject(badFbm, Error::NumericRange);
+	Graph badBlend; badBlend.nodes = {{1, Op::Color, {}, {1.5, 0, 0}}, {2, Op::Color, {}, {0.5, 0.5, 0.5}}, {3, Op::BlendOverlay, {1, 2, 0}, {}}};
+	badBlend.outputs = {3, 0, 0, 0}; Reject(badBlend, Error::NumericRange);
 }

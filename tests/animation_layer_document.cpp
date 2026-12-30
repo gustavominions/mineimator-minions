@@ -92,4 +92,30 @@ int main()
 	assert(DecodeProject(oldRoot, decoded));
 	assert(Encode(decoded) == json);
 
+	oldRoot["format"] = AnimationLayerRepeatProjectFormat;
+	assert(!DecodeProject(oldRoot, decoded));
+	assert(Encode(decoded) == json);
+	oldRoot["animation_layers"] = repeatJson;
+	assert(DecodeProject(oldRoot, decoded));
+	assert(Encode(decoded) == repeatJson);
+	QJsonObject unrepeated = repeatJson;
+	QJsonArray repeatTracks = unrepeated["tracks"].toArray();
+	for (int t = 0; t < repeatTracks.size(); ++t)
+	{
+		auto track = repeatTracks[t].toObject();
+		QJsonArray layers = track["layers"].toArray();
+		for (int n = 0; n < layers.size(); ++n)
+		{
+			auto layer = layers[n].toObject();
+			layer["cycles"] = 1;
+			layers[n] = layer;
+		}
+		track["layers"] = layers;
+		repeatTracks[t] = track;
+	}
+	unrepeated["tracks"] = repeatTracks;
+	oldRoot["animation_layers"] = unrepeated;
+	assert(!DecodeProject(oldRoot, decoded));
+	assert(Encode(decoded) == repeatJson);
+
 }

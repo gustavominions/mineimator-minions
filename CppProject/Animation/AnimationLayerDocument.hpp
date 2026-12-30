@@ -10,6 +10,7 @@
 
 namespace CppProject
 {
+	inline constexpr int AnimationLayerRepeatProjectFormat = 43;
 	struct NamedAnimationClip
 	{
 		QString name;
@@ -228,11 +229,22 @@ namespace CppProject
 			return true;
 		}
 
+		inline bool HasRepeatedLayers(const AnimationLayerDocument& document)
+		{
+			for (const auto& track : document.tracks)
+				for (const auto& layer : *track)
+					if (layer.sample.cycles > 1)
+						return true;
+			return false;
+		}
+
 		inline bool DecodeProject(const QJsonObject& root, AnimationLayerDocument& output)
 		{
 			double format, tempo;
-			if (!Number(root.value("format"), format) || format != 39 ||
-				!root.value("animation_layers").isObject() || root.value("animation_layers").toObject().value("version") != QJsonValue(1) ||
+			if (!Number(root.value("format"), format) ||
+				(format != 39 && format != AnimationLayerRepeatProjectFormat) ||
+				!root.value("animation_layers").isObject() ||
+				root.value("animation_layers").toObject().value("version") != QJsonValue(format == AnimationLayerRepeatProjectFormat ? 2 : 1) ||
 				!root.value("project").isObject() ||
 				!Number(root.value("project").toObject().value("tempo"), tempo))
 				return false;
@@ -265,16 +277,12 @@ namespace CppProject
 					it = targets.erase(it);
 				else
 					++it;
-			return Decode(root.value("animation_layers").toObject(), targets, tempo, output);
-		}
-
-		inline bool HasRepeatedLayers(const AnimationLayerDocument& document)
-		{
-			for (const auto& track : document.tracks)
-				for (const auto& layer : *track)
-					if (layer.sample.cycles > 1)
-						return true;
-			return false;
+			AnimationLayerDocument decoded;
+			if (!Decode(root.value("animation_layers").toObject(), targets, tempo, decoded) ||
+				(format == AnimationLayerRepeatProjectFormat && !HasRepeatedLayers(decoded)))
+				return false;
+			output = std::move(decoded);
+			return true;
 		}
 
 		inline QJsonObject Encode(const AnimationLayerDocument& document)

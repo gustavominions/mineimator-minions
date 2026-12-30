@@ -1343,7 +1343,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["type"] = MakeProp("string", "Object type: character, camera, cube, sphere, cylinder, cone, surface, point_light, spot_light, text, item, block, particle_spawner, folder, audio_track, path");
+			p["type"] = MakeProp("string", "Object type: character, camera, cube, sphere, cylinder, cone, surface, point_light, spot_light, text, item, block, particle_spawner, folder, controller (null), audio_track, path");
 			p["name"] = MakeProp("string", "Optional custom display name");
 			p["parent_save_id"] = MakeProp("string", "Optional parent timeline save_id");
 			p["values"] = MakeProp("object", "Optional map of e_value names to initial values (e.g. POS_X, POS_Y, POS_Z, ROT_Z, SCA_X, LIGHT_COLOR)");
@@ -2464,17 +2464,42 @@ namespace CppProject
 				return MakeTextResult("Parent timeline not found.", true);
 		}
 
-		obj_timeline* created = nullptr;
-		if (typeStr == "folder")
+		const bool controller = typeStr == "controller" || typeStr == "null";
+		const bool folder = typeStr == "folder" || controller;
+		if (controller)
 		{
-			IntType tlId = new_tl(e_tl_type_FOLDER);
-			created = ObjTypeOpt(obj_timeline, tlId);
-			if (created)
+			if ((args.contains("name") && !args["name"].isString()) ||
+				args.contains("skin_path") || args.contains("texture_path") || args.contains("look_at") ||
+				args.contains("text") || args.contains("character_model") ||
+				(args.contains("values") && !args["values"].isObject()))
+				return MakeTextResult("Controllers accept a name, parent and local transform values only.", true);
+			if (parent != global::_app->id)
 			{
-				tl_deselect_all();
-				tl_select(ScopeAny(created->id));
-				app_update_tl_edit(ScopeAny(global::_app->id));
+				obj_timeline* owner = ObjTypeOpt(obj_timeline, parent.ToInt());
+				if (!owner || owner->type == e_tl_type_MODIFIER || !owner->value_type.IntValue(e_value_type_HIERARCHY))
+					return MakeTextResult("Controller parent must support hierarchy.", true);
 			}
+			const QJsonObject values = args["values"].toObject();
+			QSet<IntType> channels;
+			for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+			{
+				const IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				if (vid < e_value_POS_X || vid > e_value_SCA_Z || channels.contains(vid) ||
+					!it.value().isDouble() || !std::isfinite(it.value().toDouble()))
+					return MakeTextResult("Invalid controller transform: " + it.key(), true);
+				channels.insert(vid);
+			}
+		}
+
+		obj_timeline* created = nullptr;
+		if (folder)
+		{
+			const QSet<IntType> previous = TimelineIds();
+			const VarType name = args["name"].isString() ? VarType(StringType(args["name"].toString())) :
+				(controller ? VarType(StringType("Controller")) : VarType(null_));
+			action_tl_folder(ScopeAny(global::_app->id), parent, name);
+			if (global::tl_edit != null_ && !previous.contains(global::tl_edit.ToInt()))
+				created = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
 		}
 		else
 		{
@@ -2536,12 +2561,12 @@ namespace CppProject
 			return MakeTextResult("Failed to create object of type: " + typeStr, true);
 
 		global::_app->project_changed = true;
-		if (args.contains("name") && args["name"].isString())
+		if (!folder && args.contains("name") && args["name"].isString())
 		{
 			created->name = StringType(args["name"].toString());
 			tl_update_display_name(ScopeAny(created->id));
 		}
-		if (args.contains("parent_save_id") && args["parent_save_id"].isString())
+		if (!folder && args.contains("parent_save_id") && args["parent_save_id"].isString())
 		{
 			tl_set_parent(ScopeAny(created->id), parent);
 		}
@@ -3885,6 +3910,27 @@ namespace CppProject
 		IntType modType = FindListIndexCI(global::modifier_name_list, modName);
 		if (modType < 0)
 			return MakeTextResult("Unknown modifier: " + modName, true);
+		if (tl->type == e_tl_type_FOLDER)
+		{
+			if (!tl_modifier_supported(tl->id, modType))
+				return MakeTextResult("Modifier is not supported by a transform controller.", true);
+			if (args.contains("values") && !args["values"].isObject())
+				return MakeTextResult("values must be an object.", true);
+			const QJsonObject values = args["values"].toObject();
+			QSet<IntType> seen;
+			for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+			{
+				const IntType vid = FindListIndexCI(global::value_name_list, it.key());
+				VarType value;
+				if (vid < 0 || seen.contains(vid) || !tl_modifier_value_supported(modType, vid) ||
+					!JsonToGmlVar(vid, it.value(), value))
+					return MakeTextResult("Invalid controller modifier value: " + it.key(), true);
+				if (tl_value_is_obj(vid) && value != null_ &&
+					(value == tl->id || tl_has_child(ScopeAny(tl->id), value)))
+					return MakeTextResult("Controller constraint cannot target itself or its descendants.", true);
+				seen.insert(vid);
+			}
+		}
 
 		QSet<IntType> previous = TimelineIds();
 

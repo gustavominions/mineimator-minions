@@ -3,12 +3,16 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/SpatialAudio.hpp"
+#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioTrackMeter.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Sprite.hpp"
 #include "Asset/Video.hpp"
 #include "AppHandler.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <unordered_map>
 
@@ -195,6 +199,122 @@ namespace CppProject
 			return sound->IsReady();
 		
 		return false;
+	}
+
+	double AudioClipSourcePosition(int64_t keyframe, double marker)
+	{
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		if (!key || !global::_app || !(global::_app->project_tempo > 0) ||
+			marker < key->position.ToReal() || marker >= key->position.ToReal() + tl_keyframe_length(key->id))
+			return -1;
+		const VarType soundId = key->value.Value(e_value_SOUND_OBJ);
+		obj_resource* resource = soundId == null_ ? nullptr : ObjTypeOpt(obj_resource, soundId.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || !(resource->sound_samples > 0))
+			return -1;
+		const int64_t sample = AudioClipSourceSampleAt(IntType(resource->sound_samples), int(sample_rate_),
+			key->value.Value(e_value_SOUND_START).ToReal(), key->value.Value(e_value_SOUND_END).ToReal(),
+			key->value.Value(e_value_SOUND_PITCH).ToReal(),
+			(marker - key->position.ToReal()) / global::_app->project_tempo.ToReal());
+		return sample < 0 ? -1.0 : double(sample) / sample_rate_;
+	}
+
+	int64_t StartAudioClipPlayback(int64_t keyframe, double marker)
+	{
+		const double position = AudioClipSourcePosition(keyframe, marker);
+		if (position < 0)
+			return null_;
+		obj_keyframe* key = ObjTypeOpt(obj_keyframe, IntType(keyframe));
+		obj_timeline* timeline = key ? ObjTypeOpt(obj_timeline, key->timeline.ToInt()) : nullptr;
+		if (!timeline)
+			return null_;
+		const VarType sound = key->value.Value(e_value_SOUND_OBJ);
+		const IntType instance = audio_play_sound(idInt(sound, sound_index), 0, key->value.Value(e_value_SOUND_END) > IntType(0));
+		if (instance < 0)
+			return null_;
+		audio_pause_sound(instance);
+		audio_sound_pitch(instance, key->value.Value(e_value_SOUND_PITCH).ToReal());
+		audio_sound_set_track_position(instance, position);
+		const RealType volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+		audio_sound_gain(instance, volume, 0.0);
+		tl_audio_spatial_update(Scope<obj_timeline>(timeline->id), instance, volume);
+		audio_resume_sound(instance);
+		return instance;
+	}
+
+	bool MeasureAudioTrack(int64_t id, double frame, int count, AudioTrackMeter& result)
+	{
+		obj_timeline* track = ObjTypeOpt(obj_timeline, IntType(id));
+		const double tempo = global::_app->project_tempo.ToReal();
+		AudioTrackMeter meter{};
+		if (!track || track->type != e_tl_type_AUDIO_TRACK || count < 1 || count > 4096 ||
+			!(tempo > 0) || !std::isfinite(tempo) || !(frame >= 0) ||
+			!AudioClipSampleTime(frame / tempo, sample_rate_, meter.firstSample) ||
+			meter.firstSample > std::numeric_limits<int64_t>::max() - count)
+			return false;
+		if (track->hide || !track->animated)
+		{
+			result = meter;
+			return true;
+		}
+		QVector<float> mixed(count * 2, 0.f);
+		if (List* keys = FindList(track->keyframe_list))
+		{
+			for (const auto& entry : keys->vec)
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (!key)
+					continue;
+				const double volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+				const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+				if (!(volume > 0) || sourceId == null_)
+					continue;
+				AudioClipTiming timing;
+				if (!MakeAudioClipTiming(key->position.ToReal() / tempo,
+					key->value.Value(e_value_SOUND_START).ToReal(), key->value.Value(e_value_SOUND_END).ToReal(),
+					key->value.Value(e_value_SOUND_PITCH).ToReal(), sample_rate_, timing))
+					continue;
+				if (timing.first >= meter.firstSample + count)
+					break;
+				obj_resource* source = ObjTypeOpt(obj_resource, sourceId.ToInt());
+				Sound* sound = source && source->type == e_res_type_SOUND && source->ready ? FindSound(source->sound_index) : nullptr;
+				if (!sound || !sound->IsReady() || sound->samples <= 0 ||
+					sound->samples > sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
+				{
+					++meter.unresolvedClips;
+					continue;
+				}
+				const auto window = GetAudioClipWindow(timing, sound->samples, meter.firstSample, count);
+				if (window.first >= window.last)
+					continue;
+				if (++meter.activeClips > 128)
+					return false;
+				const int16_t* data = reinterpret_cast<const int16_t*>(sound->pcm.constData());
+				for (int64_t i = window.first; i < window.last; ++i)
+				{
+					const int64_t sample = window.SourceSample(i);
+					if (sample < 0 || sample >= sound->samples)
+						continue;
+					for (int channel = 0; channel < 2; ++channel)
+					{
+						float& target = mixed[int(2 * i + channel)];
+						const float next = target + (float(data[2 * sample + channel]) / sample_max) * float(volume);
+						meter.clippingEvents += next < -1.f || next > 1.f;
+						target = std::clamp(next, -1.f, 1.f);
+					}
+				}
+			}
+		}
+		for (int i = 0; i < count; ++i)
+			for (int channel = 0; channel < 2; ++channel)
+			{
+				const double value = mixed[i * 2 + channel];
+				meter.peak[channel] = std::max(meter.peak[channel], std::abs(value));
+				meter.rms[channel] += value * value;
+			}
+		for (int channel = 0; channel < 2; ++channel)
+			meter.rms[channel] = std::sqrt(meter.rms[channel] / count);
+		result = meter;
+		return true;
 	}
 
 	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)

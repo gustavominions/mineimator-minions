@@ -1,4 +1,7 @@
 import argparse
+import base64
+import hashlib
+import time
 import json
 from pathlib import Path
 import struct
@@ -145,10 +148,11 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     folder=Path(tmp)
     call("project_action",action="new",name="material map channels",folder=tmp)
     camera=call("create_object",type="camera",name="camera")["save_id"]
-    shape=call("create_object",type="cube",name="material swatch",values={"POS_Z":8})["save_id"]
-    call("camera_look_at",save_id=camera,pos=[-65,0,8],target=[0,0,8])
-    call("set_environment",ground_show=False,sky_clouds_show=False)
-    call("create_object",type="point_light",name="material light",values={"POS_X":-35,"POS_Y":-20,"POS_Z":40,"LIGHT_RANGE":200,"LIGHT_STRENGTH":3})
+    shape=call("create_object",type="cube",name="material swatch",values={"POS_Z":8,"SCA_X":3,"SCA_Y":3,"SCA_Z":3,"RGB_MUL":"#806040"})["save_id"]
+    call("camera_look_at",save_id=camera,pos=[-100,0,50],target=[0,0,10])
+    call("set_environment",sky_time=45,twilight=False,sky_clouds_show=False,ground_show=False,
+         fog_show=False,sunlight_strength=0,sunlight_color="#000000",ambient_color="#202020")
+    call("create_object",type="point_light",name="material light",values={"POS_X":-50,"POS_Y":-20,"POS_Z":80,"LIGHT_RANGE":240,"LIGHT_STRENGTH":1,"LIGHT_COLOR":"#FFFFFF"})
     call("set_playback",marker=0,playing=False)
     def material_png(path, rgba):
         def chunk(tag,data):
@@ -157,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
         path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",16,16,8,6,0,0,0))+
                          chunk(b"IDAT",zlib.compress(rows))+chunk(b"IEND",b""))
     maps={
-        "seus-a":(128,0,255,255),"seus-b":(128,0,255,0),"seus-dark":(128,0,0,255),
+        "seus-a":(128,0,255,255),"seus-b":(128,0,255,64),"seus-dark":(128,0,0,255),
         "lab-a":(128,229,0,255),"lab-b":(128,255,255,255),"lab-rough":(0,229,0,255),
     }
     ids={}
@@ -178,37 +182,69 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     document["render"]["materials"]["block_emissive"]=1.0
     reference=saved.with_name("explicit-map-formats.miproject")
     reference.write_text(json.dumps(document),encoding="utf-8")
-    call("project_action",action="open",path=str(reference))
+    assert call("project_action",action="open",path=str(reference))["loaded"]
+    deadline=time.monotonic()+90
+    while True:
+        diagnostics=call("get_asset_diagnostics")
+        alive={entry["save_id"]:entry for entry in diagnostics["resources"]}
+        if diagnostics["assets_ready"] and all(sid in alive and alive[sid]["native_ready"] for sid in ids.values()):
+            break
+        assert time.monotonic()<deadline, diagnostics
+        time.sleep(.2)
+    def assert_binding(name):
+        current=Path(call("project_action",action="save")["path"])
+        doc=json.loads(current.read_bytes())
+        resources={entry["id"]:entry for entry in doc["resources"]}
+        timelines={entry["id"]:entry for entry in doc["timelines"]}
+        templates={entry["id"]:entry for entry in doc["templates"]}
+        sid=ids[name]
+        assert templates[timelines[shape]["temp"]]["shape"]["tex_material"]==sid, templates[timelines[shape]["temp"]]
+        assert resources[sid].get("material_format",2)==(1 if name.startswith("seus") else 2), resources[sid]
+        assert doc["render"]["materials"]["material_maps"] and doc["render"]["materials"]["block_emissive"]==1,doc["render"]["materials"]
     def renders():
         global rid
         result={}
-        for mode in ("standard","realistic"):
+        for mode,render_pass in (("standard","combined"),("realistic","combined"),("realistic","emissive"),("realistic","roughness"),("realistic","metallic")):
             rid+=1
             request=urllib.request.Request(url,json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call",
                 "params":{"name":"render_camera_frame","arguments":{"camera_save_id":camera,"renderer":mode,
-                    "frame":0,"width":192,"height":192,"samples":2}}}).encode(),
+                    "frame":0,"width":192,"height":192,"samples":2,"render_pass":render_pass,"remove_background":True}}}).encode(),
                 headers={"Content-Type":"application/json","Accept":"application/json"})
             with urllib.request.urlopen(request,timeout=120) as response:
                 reply=json.load(response)["result"]
             assert not reply.get("isError",False),reply
-            result[mode]=reply["content"][1]["data"]
+            key=mode if render_pass=="combined" else render_pass
+            png_data=base64.b64decode(reply["content"][1]["data"])
+            assert struct.unpack(">II",png_data[16:24])==(192,192),(key,len(png_data))
+            result[key]=hashlib.sha256(png_data).hexdigest()
+        print("native map render digests",json.dumps(result,sort_keys=True),flush=True)
         return result
     bind(shape,"material",ids["seus-a"])
+    assert_binding("seus-a")
     seus=renders()
     bind(shape,"material",ids["seus-b"])
+    assert_binding("seus-b")
     assert renders()==seus
     bind(shape,"material",ids["seus-dark"])
+    assert_binding("seus-dark")
     dark=renders()
-    assert dark["realistic"]!=seus["realistic"]
+    assert dark["emissive"]!=seus["emissive"],("native emissive pass unchanged",dark,seus)
+    assert dark["realistic"]!=seus["realistic"],("native combined effect unchanged",dark,seus)
+    assert dark["roughness"]==seus["roughness"] and dark["metallic"]==seus["metallic"],(dark,seus)
     call("history_action",action="undo")
     assert renders()==seus
     bind(shape,"material",ids["lab-a"])
+    assert_binding("lab-a")
     lab=renders()
     bind(shape,"material",ids["lab-b"])
+    assert_binding("lab-b")
     assert renders()==lab
     bind(shape,"material",ids["lab-rough"])
+    assert_binding("lab-rough")
     rough=renders()
-    assert rough["realistic"]!=lab["realistic"]
+    assert rough["roughness"]!=lab["roughness"],("native roughness pass unchanged",rough,lab)
+    assert rough["realistic"]!=lab["realistic"],("native combined effect unchanged",rough,lab)
+    assert rough["metallic"]==lab["metallic"] and rough["emissive"]==lab["emissive"],(rough,lab)
     call("history_action",action="undo")
     assert renders()==lab
     saved=Path(call("project_action",action="save")["path"])

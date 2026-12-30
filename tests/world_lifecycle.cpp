@@ -939,9 +939,153 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeProjectBackupOwnershipTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& message)
+		{
+			std::fprintf(stderr, "native backup ownership failed: %s\n", qPrintable(message));
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail("timeout waiting for native editor");
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready || global::_app->window_state != "")
+			return true;
+		ScopeAny scope(global::_app->id);
+		if (global::_app->popup_current != null_)
+		{
+			popup_close(scope);
+			return true;
+		}
+		QTemporaryDir directory;
+		try
+		{
+			if (!directory.isValid())
+				throw QString("cannot create disposable project directory");
+			const QString folder = directory.path();
+			const QString a = directory.filePath("scene.a.miproject");
+			const QString b = directory.filePath("scene.b.miproject");
+			const QString abase = directory.filePath("scene.a");
+			const QString bbase = directory.filePath("scene.b");
+			const QString legacy = QDir(folder).filePath(QFileInfo(folder).fileName() + ".backup1");
+			const QByteArray legacyBytes("unassociated legacy backup");
+			QFile old(legacy);
+			if (!old.open(QIODevice::WriteOnly) || old.write(legacyBytes) != legacyBytes.size())
+				throw QString("cannot create disposable legacy backup");
+			old.close();
+			auto read = [](const QString& path)
+			{
+				QFile file(path);
+				if (!file.open(QIODevice::ReadOnly))
+					throw QString("cannot read " + path);
+				return file.readAll();
+			};
+			auto makeProject = [&](const QString& file, const QString& name)
+			{
+				project_reset(scope);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(file);
+				global::_app->project_name = StringType(name);
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, id);
+				if (!camera)
+					throw QString("cannot create backup camera");
+				camera->name = StringType(name);
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				if (!project_save(scope))
+					throw QString("cannot save original fixture project");
+				return read(file);
+			};
+			auto findCamera = [](const QString& name) -> obj_timeline*
+			{
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CAMERA &&
+						tl->name.ToStr().QStr() == name)
+						return tl;
+				return nullptr;
+			};
+			auto backup = [&](const QString& original, const QString& from, const QString& to, const QString& expectedPath)
+			{
+				if (!project_load(scope, StringType(original)) || global::_app->project_changed)
+					throw QString("cannot load original clean project");
+				auto* camera = findCamera(from);
+				if (!camera)
+					throw QString("cannot find original project camera");
+				camera->name = StringType(to);
+				global::_app->project_changed = true;
+				if (!project_backup(scope) || !global::_app->project_changed)
+					throw QString("native backup failed or cleared dirty state");
+				if (!QFileInfo(expectedPath).isFile())
+					throw QString("backup not stored under active project filename");
+				return read(expectedPath);
+			};
+			const QByteArray originalA = makeProject(a, "original A");
+			const QByteArray originalB = makeProject(b, "original B");
+			const VarType previousAmount = global::_app->setting_backup_amount;
+			global::_app->setting_backup_amount = IntType(2);
+			const QByteArray a1 = backup(a, "original A", "A backup one", abase + ".backup1");
+			const QByteArray b1 = backup(b, "original B", "B backup one", bbase + ".backup1");
+			if (read(abase + ".backup1") != a1)
+				throw QString("another project overwrote first backup");
+			const QByteArray a2 = backup(a, "original A", "A backup two", abase + ".backup1");
+			const QByteArray b2 = backup(b, "original B", "B backup two", bbase + ".backup1");
+			if (a1 == a2 || b1 == b2 || a2 == b2 || read(abase + ".backup2") != a1 ||
+				read(bbase + ".backup2") != b1 || read(abase + ".backup1") != a2 ||
+				read(bbase + ".backup1") != b2 || read(legacy) != legacyBytes ||
+				read(a) != originalA || read(b) != originalB)
+				throw QString("backup rotation or original project bytes changed");
+			for (const auto& entry : {qMakePair(a, QString("A backup two")), qMakePair(b, QString("B backup two"))})
+			{
+				if (!project_load(scope, StringType(entry.first)) || global::_app->project_changed)
+					throw QString("cannot open original before recovery");
+				action_toolbar_open_last_backup(scope);
+				if (QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() !=
+					QFileInfo(entry.first).canonicalFilePath() || !findCamera(entry.second))
+					throw QString("open last backup recovered wrong project or filename");
+				if (read(a) != originalA || read(b) != originalB || read(legacy) != legacyBytes ||
+					read(abase + ".backup1") != a2 || read(abase + ".backup2") != a1 ||
+					read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
+					throw QString("opening backup altered authored files");
+			}
+			global::_app->setting_backup_amount = previousAmount;
+			project_reset(scope);
+			std::fprintf(stderr, "native per-project backup ownership rotation and recovery passed\n");
+			std::fflush(stderr);
+			done = true;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
-		if (RunNativeShaderGraphUiTest())
+		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest())
 			return;
 		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;

@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || (github.ref_name == 'workflow-correctness-integration' && github.event_name == 'push' && 'render-export') || 'smoke' }}
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || (github.ref_name == 'workflow-correctness-integration' && github.event_name == 'push' && 'full') || 'smoke' }}
       QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' || (github.ref_name == 'workflow-correctness-integration' && github.event_name == 'push') }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea

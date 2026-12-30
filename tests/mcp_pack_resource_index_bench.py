@@ -55,7 +55,7 @@ def ready(filenames, timeout=180):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         state = call("get_app_state")
-        if state["assets_ready"] and not state["window_state"]:
+        if state["assets_ready"] and not state["window_state"] and state["render_queue"]["editor_idle"]:
             entries = call("list_resources")["resources"]
             by_name = {entry["filename"]: entry for entry in entries if entry["filename"] in filenames}
             if set(by_name) == set(filenames) and all(entry["ready"] for entry in by_name.values()):
@@ -91,6 +91,22 @@ def measure(camera, phase, active, resource_count, groups):
     state = call("get_app_state")
     assert state["assets_ready"] and not state["window_state"] and not state["placing"], state
     assert state["timeline_marker"] == 5 and not state["timeline_playing"], state
+    assert state["render_queue"]["state"] == "idle" and state["render_queue"]["jobs"] == [], state
+    if not state["render_queue"]["editor_idle"]:
+        initial = state
+        expected_idle = copy.deepcopy(initial)
+        expected_idle["render_queue"]["editor_idle"] = True
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            time.sleep(.1)
+            state = call("get_app_state")
+            if state["render_queue"]["editor_idle"]:
+                assert state == expected_idle, (phase, "ready changed authored state", initial, state)
+                break
+            assert state == initial, (phase, "waiting changed authored state", initial, state)
+        else:
+            raise AssertionError((phase, "editor did not become idle", state))
+    assert state["render_queue"]["editor_idle"]
     def require_state(where):
         actual = call("get_app_state")
         if actual != state:

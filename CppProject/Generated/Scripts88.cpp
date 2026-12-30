@@ -893,6 +893,12 @@ namespace CppProject
 			tab_control_color(self);
 			draw_button_color(self, StringType("render/grade_gain_color"), sVar(dx), sVar(dy), sVar(dw), sInt(project_grade_gain_color), c_white, false, ID_action_project_grade_gain_color);
 			tab_next(self);
+			tab_control_dragger(self);
+			draw_dragger(self, StringType("render/grade_contrast"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_contrast), 0.01, 0.0, 4.0, 1.0, 0.01, idInt(sVar(tab), tbx_grade_contrast), ID_action_project_grade_contrast);
+			tab_next(self);
+			tab_control_dragger(self);
+			draw_dragger(self, StringType("render/grade_pivot"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_pivot), 0.01, 0.0, 1.0, 0.5, 0.01, idInt(sVar(tab), tbx_grade_pivot), ID_action_project_grade_pivot);
+			tab_next(self);
 			tab_collapse_end(self);
 		}
 		tab_control_switch(self);

@@ -108,6 +108,7 @@ namespace CppProject
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);
 		QJsonObject ToolRenderCameraFrame(const QJsonObject& args);
 		QJsonObject ToolExportVideo(const QJsonObject& args);
+		QJsonObject ToolExportImageSequence(const QJsonObject& args);
 		QJsonObject ToolRenderQueueAdd(const QJsonObject& args);
 		QJsonObject ToolRenderQueueControl(const QJsonObject& args);
 		QJsonObject RenderQueueStatus() const;

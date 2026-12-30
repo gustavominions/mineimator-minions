@@ -4796,6 +4796,8 @@
 		"grade_lift_color": "Lift color",
 		"grade_gamma_color": "Midtone color",
 		"grade_gain_color": "Gain color",
+		"grade_contrast": "Contrast",
+		"grade_pivot": "Contrast pivot",
 		"tonemapper": "Tonemapper",
 		"tonemapper/": {
 			"none": "None",

@@ -906,6 +906,7 @@ namespace CppProject
 		project_reset_backup(self);
 		history_clear(self);
 		global::_app->animation_clip_catalog.reset();
+		global::_app->pose_library.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;

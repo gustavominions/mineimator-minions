@@ -94,6 +94,7 @@ namespace CppProject
 				library->addWidget(clips, 1);
 				auto* captureForm = new QFormLayout;
 				clipName = new QLineEdit;
+				TargetName(clipName, "clipName");
 				clipName->setPlaceholderText("Clip name");
 				clipName->setMaxLength(256);
 				captureStart = new QLineEdit("0");
@@ -103,10 +104,13 @@ namespace CppProject
 				captureForm->addRow("Last frame", captureEnd);
 				library->addLayout(captureForm);
 				capture = new QPushButton("Capture linear base keyframes");
+				renameClip = new QPushButton("Rename selected clip");
 				removeClip = new QPushButton("Delete unused clip");
 				TargetName(capture, "capture");
+				TargetName(renameClip, "renameClip");
 				TargetName(removeClip, "removeClip");
 				library->addWidget(capture);
+				library->addWidget(renameClip);
 				library->addWidget(removeClip);
 				columns->addWidget(libraryBox, 1);
 
@@ -160,6 +164,10 @@ namespace CppProject
 				connect(clips, &QListWidget::currentRowChanged, this, [this] { UpdateEnabled(); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
+				connect(renameClip, &QPushButton::clicked, this, [this]
+				{
+					Run("rename_animation_layer_clip", {{"clip_id", SelectedId(clips)}, {"new_name", clipName->text()}});
+				});
 				connect(removeClip, &QPushButton::clicked, this, [this]
 				{
 					Run("delete_animation_layer_clip", {{"clip_id", SelectedId(clips)}});
@@ -293,6 +301,7 @@ namespace CppProject
 				const bool clipSelected = !SelectedId(clips).isEmpty();
 				const bool layerSelected = !SelectedId(layers).isEmpty();
 				capture->setEnabled(idle && cube);
+				renameClip->setEnabled(idle && clipSelected);
 				removeClip->setEnabled(idle && clipSelected);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
@@ -322,6 +331,14 @@ namespace CppProject
 				if (!result.ok())
 				{
 					status->setText(result.error);
+					return;
+				}
+				if (action == "rename_animation_layer_clip")
+				{
+					Refresh();
+					SelectId(clips, result.value.value("clip_id").toString());
+					UpdateEnabled();
+					status->setText(result.value.value("changed").toBool() ? "Saved to project history." : "Clip name is unchanged.");
 					return;
 				}
 				Refresh(true, result.value.value("layer_id").toString());
@@ -370,7 +387,8 @@ namespace CppProject
 			{
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
-					for (QWidget* widget : std::array<QWidget*, 7>{add, update, remove, mute, start, weight, speed})
+				{
+					for (QWidget* widget : std::array<QWidget*, 9>{add, update, remove, mute, start, weight, speed, clipName, renameClip})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -391,6 +409,14 @@ namespace CppProject
 							center.x(), center.y(), widget->isEnabled() ? 1 : 0);
 						std::fflush(stderr);
 					}
+					if (const auto* item = clips->currentItem())
+						std::fprintf(stderr, "ANIM_LAYER_CLIP_LABEL id=%s text=%s\n",
+							SelectedId(clips).toUtf8().constData(), item->text().section('\n', 0, 0).toUtf8().constData());
+					if (const auto* item = layers->currentItem())
+						std::fprintf(stderr, "ANIM_LAYER_INSTANCE_LABEL id=%s text=%s\n",
+							SelectedId(layers).toUtf8().constData(), item->text().section('\n', 0, 0).toUtf8().constData());
+					std::fflush(stderr);
+				}
 #endif
 			}
 
@@ -410,6 +436,7 @@ namespace CppProject
 			QComboBox* mask;
 			QCheckBox* mute;
 			QPushButton* capture;
+			QPushButton* renameClip;
 			QPushButton* removeClip;
 			QPushButton* add;
 			QPushButton* update;

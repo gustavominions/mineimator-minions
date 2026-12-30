@@ -803,16 +803,29 @@ namespace CppProject
 					const auto& graph = static_cast<obj_timeline*>(Obj(self->id))->materialGraph;
 					const MaterialGraph::CheckerTintBinding* checker = graph && graph->compiled &&
 						graph->compiled->checker && graph->compiled->checker->spatial ? &*graph->compiled->checker : nullptr;
-					const auto uniform = checker ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
-					if (checker && !is_undefined(uniform) && uniform > -IntType(1))
+					const MaterialGraph::GradientTintBinding* gradient = graph && graph->compiled &&
+						graph->compiled->gradient && graph->compiled->gradient->spatial ? &*graph->compiled->gradient : nullptr;
+					const IntType spatialMode = checker ? IntType(checker->cells) :
+						gradient ? IntType(MaterialGraph::GradientMode(gradient->axis, gradient->steps)) : IntType(0);
+					const auto uniform = spatialMode ? idArr(global::render_shader_obj, uniform_handle).Value(e_uniform_GRAPH_CHECKER_CELLS) : VarType();
+					if (spatialMode && !is_undefined(uniform) && uniform > -IntType(1))
 					{
 						GFX->SubmitBatch();
 						render_set_uniform_color(e_uniform_BLEND_COLOR, c_white, global::shader_blend_alpha);
-						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, IntType(checker->cells));
-						const auto& low = checker->tint[0];
-						const auto& high = checker->tint[1];
-						render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, low[0] / 255.0, low[1] / 255.0, low[2] / 255.0);
-						render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, high[0] / 255.0, high[1] / 255.0, high[2] / 255.0);
+						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, spatialMode);
+						const auto& tint = checker ? checker->tint : gradient->tint;
+						const auto& low = tint[0];
+						const auto& high = tint[1];
+						if (checker)
+						{
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, low[0] / 255.0, low[1] / 255.0, low[2] / 255.0);
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, high[0] / 255.0, high[1] / 255.0, high[2] / 255.0);
+						}
+						else
+						{
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_LOW, IntType(low[0]), IntType(low[1]), IntType(low[2]));
+							render_set_uniform_vec3(e_uniform_GRAPH_TINT_HIGH, IntType(high[0]), IntType(high[1]), IntType(high[2]));
+						}
 						render_world_shape(idVar(sVar(temp), type), idVar(sVar(temp), shape_vbuffer), idVar(sVar(temp), shape_face_camera), ArrType::From({ tex, texmat, normtex }));
 						GFX->SubmitBatch();
 						render_set_uniform_int(e_uniform_GRAPH_CHECKER_CELLS, IntType(0));

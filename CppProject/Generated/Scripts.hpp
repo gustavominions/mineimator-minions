@@ -9,6 +9,7 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDocument.hpp"
 #include <memory>
 
 namespace CppProject
@@ -2979,6 +2980,7 @@ namespace CppProject
 	struct app: Object
 	{
 		std::shared_ptr<const AnimationClipCatalog> animation_clip_catalog;
+		std::shared_ptr<const PoseCatalog> pose_library;
 		VarType timeline_marker;
 		VarType save_id;
 		IntType timeline_marker_list;
@@ -5161,6 +5163,7 @@ namespace CppProject
 	struct obj_history: Object
 	{
 		std::shared_ptr<const AnimationLayerHistory> animation_layer_history;
+		std::shared_ptr<const PoseLibraryHistory> pose_library_history;
 		IntType script;
 		IntType par_script;
 		VarType save_temp_edit;
@@ -10801,6 +10804,7 @@ namespace CppProject
 	void res_load_skulls(ScopeAny self);
 	void res_load_start(ScopeAny self);
 	void res_remove_lists(ScopeAny self);
+	bool PackImportSameFile(const QString& source, const QString& target);
 	RealType res_save(ScopeAny self);
 	void res_save_block_cache(Scope<obj_resource>, StringType);
 	void res_save_pack_cache(Scope<obj_resource>, StringType);
@@ -11224,6 +11228,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);

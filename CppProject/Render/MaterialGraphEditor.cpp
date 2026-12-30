@@ -184,6 +184,36 @@ namespace CppProject::MaterialGraph
 					clearRequested = false;
 					Validation();
 				});
+				gradientAxisLabel = new QLabel("Axis");
+				gradientAxisBox = new QComboBox;
+				gradientAxisBox->setObjectName("shaderGradientAxis");
+				gradientAxisBox->addItem("u", int(GradientAxis::U));
+				gradientAxisBox->addItem("v", int(GradientAxis::V));
+				form->addRow(gradientAxisLabel, gradientAxisBox);
+				gradientStepsLabel = new QLabel("Steps");
+				gradientStepsBox = new QSpinBox;
+				gradientStepsBox->setObjectName("shaderGradientSteps");
+				gradientStepsBox->setRange(2, int(MaxGradientSteps));
+				form->addRow(gradientStepsLabel, gradientStepsBox);
+				connect(gradientAxisBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+					if (unavailable || !gradientNode || inspected != gradientNode || index < 0)
+						return;
+					const auto axis = static_cast<GradientAxis>(gradientAxisBox->itemData(index).toInt());
+					if (gradientAxis == axis)
+						return;
+					gradientAxis = axis;
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				});
+				connect(gradientStepsBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+					if (unavailable || !gradientNode || inspected != gradientNode || gradientSteps == NodeId(value))
+						return;
+					gradientSteps = NodeId(value);
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				});
 				colorButton = button("Choose color", "shaderChooseColor");
 				form->addRow(colorButton);
 				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
@@ -202,7 +232,8 @@ namespace CppProject::MaterialGraph
 					if (unavailable)
 						return;
 					draft = Graph{};
-					checkerMask = checkerCells = 0;
+					checkerMask = checkerCells = gradientNode = gradientSteps = 0;
+					gradientAxis = GradientAxis::U;
 					pending = 0;
 					clearRequested = true;
 					dirty = true;
@@ -282,7 +313,7 @@ namespace CppProject::MaterialGraph
 			{
 				Compiled result;
 				QString error;
-				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error))
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error, gradientNode, gradientAxis, gradientSteps))
 					Status("Draft: " + error);
 				else
 					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
@@ -299,11 +330,18 @@ namespace CppProject::MaterialGraph
 				const auto& document = timeline->materialGraph;
 				unavailable = document && !document->compiled;
 				draft = document && document->compiled ? document->compiled->graph : Graph{};
-				checkerMask = checkerCells = 0;
+				checkerMask = checkerCells = gradientNode = gradientSteps = 0;
+				gradientAxis = GradientAxis::U;
 				if (document && document->compiled && document->compiled->checker)
 				{
 					checkerMask = document->compiled->checker->mask;
 					checkerCells = document->compiled->checker->cells;
+				}
+				if (document && document->compiled && document->compiled->gradient)
+				{
+					gradientNode = document->compiled->gradient->node;
+					gradientAxis = document->compiled->gradient->axis;
+					gradientSteps = document->compiled->gradient->steps;
 				}
 				addButton->setEnabled(!unavailable);
 				removeButton->setEnabled(!unavailable);
@@ -328,7 +366,7 @@ namespace CppProject::MaterialGraph
 					return {};
 				if (node->op == Op::Scalar)
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient)
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -339,6 +377,8 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
+				if (node->op == Op::Gradient)
+					return Type::Color;
 				if (node->op == Op::ScaleColor)
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
@@ -390,6 +430,11 @@ namespace CppProject::MaterialGraph
 				if (!pending)
 				{
 					Status("Choose an output pin first.");
+					return;
+				}
+				if (pending == gradientNode && gradientNode && (target || index != int(Socket::Tint)))
+				{
+					Status("UV gradient must connect directly to tint.");
 					return;
 				}
 				QSet<NodeId> visited;
@@ -463,7 +508,8 @@ namespace CppProject::MaterialGraph
 					Label(card, QString("%1  #%2").arg(NodeName(node)).arg(node.id), 10, 8);
 					for (int k = 0; k < arity; ++k)
 					{
-						const QString inputName = node.op == Op::Mix && k == 2 ? "factor" :
+						const QString inputName = node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
+							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
 						Label(card, inputName, 13, 37 + k * 24);
@@ -554,6 +600,12 @@ namespace CppProject::MaterialGraph
 					Status("Only one UV checker is supported per graph.");
 					return;
 				}
+				if ((chosen == CheckerPalette && gradientNode) ||
+					(chosen == int(Op::Gradient) && (checkerMask || gradientNode)))
+				{
+					Status("Only one spatial node is supported per graph.");
+					return;
+				}
 				if (draft.nodes.size() >= MaxNodes)
 				{
 					Status("Graph node limit reached.");
@@ -568,6 +620,12 @@ namespace CppProject::MaterialGraph
 				{
 					checkerMask = node.id;
 					checkerCells = 3;
+				}
+				else if (node.op == Op::Gradient)
+				{
+					gradientNode = node.id;
+					gradientAxis = GradientAxis::U;
+					gradientSteps = MaxGradientSteps;
 				}
 				else if (node.op == Op::Scalar)
 					node.constant[0] = .5;
@@ -608,6 +666,11 @@ namespace CppProject::MaterialGraph
 					return;
 				if (removed.contains(checkerMask))
 					checkerMask = checkerCells = 0;
+				if (removed.contains(gradientNode))
+				{
+					gradientNode = gradientSteps = 0;
+					gradientAxis = GradientAxis::U;
+				}
 				draft.nodes.erase(std::remove_if(draft.nodes.begin(), draft.nodes.end(),
 					[&](const Node& node) { return removed.contains(node.id); }), draft.nodes.end());
 				for (Node& node : draft.nodes)
@@ -631,6 +694,7 @@ namespace CppProject::MaterialGraph
 				inspected = node ? node->id : 0;
 				selectedLabel->setText(node ? QString("Node %1: %2").arg(node->id).arg(NodeName(*node)) : "No node selected");
 				const bool checker = node && node->id == checkerMask;
+				const bool gradient = node && node->id == gradientNode;
 				const bool color = node && node->op == Op::Color;
 				const bool scalar = node && node->op == Op::Scalar && !checker;
 				checkerCellsLabel->setVisible(checker);
@@ -639,6 +703,16 @@ namespace CppProject::MaterialGraph
 				{
 					const QSignalBlocker block(checkerCellsBox);
 					checkerCellsBox->setValue(int(checkerCells));
+				}
+				gradientAxisLabel->setVisible(gradient);
+				gradientAxisBox->setVisible(gradient);
+				gradientStepsLabel->setVisible(gradient);
+				gradientStepsBox->setVisible(gradient);
+				if (gradient)
+				{
+					const QSignalBlocker axisBlock(gradientAxisBox), stepsBlock(gradientStepsBox);
+					gradientAxisBox->setCurrentIndex(gradientAxisBox->findData(int(gradientAxis)));
+					gradientStepsBox->setValue(int(gradientSteps));
 				}
 				for (int i = 0; i < 3; ++i)
 				{
@@ -726,7 +800,7 @@ namespace CppProject::MaterialGraph
 				{
 					Compiled compiled;
 					QString error;
-					if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error))
+					if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps))
 					{
 						Status("Draft: " + error);
 						return;
@@ -748,7 +822,8 @@ namespace CppProject::MaterialGraph
 			QString targetSaveId, base;
 			Graph draft;
 			bool dirty = false, clearRequested = false, rebuilding = false, forced = false, unavailable = false;
-			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0;
+			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0, gradientNode = 0, gradientSteps = 0;
+			GradientAxis gradientAxis = GradientAxis::U;
 			QGraphicsScene* scene = nullptr;
 			Canvas* view = nullptr;
 			QComboBox* opBox = nullptr;
@@ -761,6 +836,10 @@ namespace CppProject::MaterialGraph
 			QPushButton* applyButton = nullptr;
 			QSpinBox* checkerCellsBox = nullptr;
 			QLabel* checkerCellsLabel = nullptr;
+			QLabel* gradientAxisLabel = nullptr;
+			QLabel* gradientStepsLabel = nullptr;
+			QComboBox* gradientAxisBox = nullptr;
+			QSpinBox* gradientStepsBox = nullptr;
 			std::array<QLineEdit*, 3> fields{};
 			std::array<QLabel*, 3> fieldLabels{};
 			QHash<NodeId, QPointF> positions;

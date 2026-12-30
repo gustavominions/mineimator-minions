@@ -12,8 +12,6 @@
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
-#include <QElapsedTimer>
-#include <QJsonObject>
 
 namespace CppProject
 {
@@ -405,26 +403,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	bool NativeTreeSaveMeasure = false, NativeTreeSaveLegacy = false, NativeTreeSaveOracle = false;
-	qint64 NativeTreeSaveNs = 0, NativeTreeSaveQueries = 0, NativeTreeSaveLinear = 0, NativeTreeSaveScan = 0;
-	qint64 NativeTreeSaveIndexed = 0, NativeTreeSaveBuild = 0, NativeTreeSaveInvalid = 0, NativeTreeSaveMismatch = 0;
-
-	void NativeTreeSaveBegin(bool measure, bool legacy, bool oracle)
-	{
-		NativeTreeSaveMeasure = measure;
-		NativeTreeSaveLegacy = legacy;
-		NativeTreeSaveOracle = oracle;
-		NativeTreeSaveNs = NativeTreeSaveQueries = NativeTreeSaveLinear = NativeTreeSaveScan = 0;
-		NativeTreeSaveIndexed = NativeTreeSaveBuild = NativeTreeSaveInvalid = NativeTreeSaveMismatch = 0;
-	}
-
-	QJsonObject NativeTreeSaveMetrics()
-	{
-		return QJsonObject{{"ms", NativeTreeSaveNs / 1000000.0}, {"queries", NativeTreeSaveQueries},
-			{"linear", NativeTreeSaveLinear}, {"scan", NativeTreeSaveScan}, {"indexed", NativeTreeSaveIndexed},
-			{"build", NativeTreeSaveBuild}, {"invalid", NativeTreeSaveInvalid}, {"mismatch", NativeTreeSaveMismatch}};
-	}
-
 	struct ProjectSaveTreeOrder
 	{
 		struct Entry
@@ -435,36 +413,11 @@ namespace CppProject
 			bool compatible = true;
 		};
 
-		IntType Linear(IntType listId, IntType timeline)
-		{
-			const IntType result = ds_list_find_index(listId, timeline);
-			if (NativeTreeSaveMeasure)
-			{
-				++NativeTreeSaveLinear;
-				NativeTreeSaveScan += result >= 0 ? result + 1 : ds_list_size(listId);
-			}
-			return result;
-		}
-
 		IntType Find(IntType listId, IntType timeline)
-		{
-			if (!NativeTreeSaveMeasure)
-				return FindImpl(listId, timeline);
-			QElapsedTimer timer;
-			timer.start();
-			const IntType result = NativeTreeSaveLegacy ? Linear(listId, timeline) : FindImpl(listId, timeline);
-			NativeTreeSaveNs += timer.nsecsElapsed();
-			++NativeTreeSaveQueries;
-			if (NativeTreeSaveOracle && result != ds_list_find_index(listId, timeline))
-				++NativeTreeSaveMismatch;
-			return result;
-		}
-
-		IntType FindImpl(IntType listId, IntType timeline)
 		{
 			const List* list = FindList(listId);
 			if (!list || list->vec.size() < 64)
-				return Linear(listId, timeline);
+				return ds_list_find_index(listId, timeline);
 			Entry& entry = lists[listId];
 			if (!entry.ready && entry.compatible && ++entry.queries >= 4)
 			{
@@ -472,13 +425,11 @@ namespace CppProject
 				for (IntType i = 0; i < list->vec.size(); ++i)
 				{
 					const VarType& value = list->vec[i].value;
-					if (NativeTreeSaveMeasure) ++NativeTreeSaveBuild;
 					if (!value.IsInt() || value.IsVariantRef() ||
 						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
 					{
 						entry.positions.clear();
 						entry.compatible = false;
-						if (NativeTreeSaveMeasure) ++NativeTreeSaveInvalid;
 						break;
 					}
 					const IntType id = value.Int();
@@ -488,40 +439,12 @@ namespace CppProject
 				entry.ready = entry.compatible;
 			}
 			if (!entry.ready || timeline < -(IntType(1) << 53) || timeline > (IntType(1) << 53))
-				return Linear(listId, timeline);
-			if (NativeTreeSaveMeasure) ++NativeTreeSaveIndexed;
+				return ds_list_find_index(listId, timeline);
 			return entry.positions.value(timeline, -IntType(1));
 		}
 
 		QHash<IntType, Entry> lists;
 	};
-
-	bool NativeTreeSaveFixture()
-	{
-		const IntType duplicate = ds_list_create();
-		const IntType mixed = ds_list_create();
-		for (IntType i = 0; i < 128; ++i)
-		{
-			ds_list_add({ duplicate, i == 10 ? IntType(3) : i });
-			if (i == 3)
-				ds_list_add({ mixed, RealType(3.0) });
-			else
-				ds_list_add({ mixed, i });
-		}
-		ProjectSaveTreeOrder order;
-		bool ok = true;
-		for (IntType i = 0; i < 140; ++i)
-		{
-			ok = ok && order.Find(duplicate, i) == ds_list_find_index(duplicate, i);
-			ok = ok && order.Find(mixed, i) == ds_list_find_index(mixed, i);
-		}
-		const auto& dup = order.lists[duplicate];
-		const auto& bad = order.lists[mixed];
-		ok = ok && dup.ready && dup.positions.value(3, -1) == 3 && !bad.ready && !bad.compatible;
-		ds_list_destroy(duplicate);
-		ds_list_destroy(mixed);
-		return ok;
-	}
 
 	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order);
 

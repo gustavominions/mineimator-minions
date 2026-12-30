@@ -72,9 +72,8 @@
 
 namespace CppProject
 {
-	void NativeTreeSaveBegin(bool measure, bool legacy, bool oracle);
-	QJsonObject NativeTreeSaveMetrics();
-	bool NativeTreeSaveFixture();
+	void NativeResourceCountBegin(bool measure, bool legacy, bool oracle);
+	QJsonObject NativeResourceCountMetrics();
 
 	namespace
 	{
@@ -4026,6 +4025,9 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolSetTimelineValues(const QJsonObject& args)
 	{
+		const bool measureCounts = args.contains("native_count_legacy");
+		NativeResourceCountBegin(measureCounts, args["native_count_legacy"].toBool(), args["native_count_oracle"].toBool());
+		auto countGuard = qScopeGuard([]() { NativeResourceCountBegin(false, false, false); });
 		if (global::frame_inline_target != null_)
 			return MakeTextResult("Finish the active inline edit first.", true);
 		obj_timeline* tl = FindTimelineByArg(args);
@@ -4140,6 +4142,7 @@ namespace CppProject
 		out["applied"] = applied;
 		if (!unknown.isEmpty())
 			out["unknown"] = unknown;
+		if (measureCounts) out["native_counts"] = NativeResourceCountMetrics();
 		return MakeJsonResult(out);
 	}
 
@@ -7112,21 +7115,7 @@ namespace CppProject
 			}
 			auto changed = global::_app->project_changed;
 			auto recent = global::_app->recent_add_wait;
-			NativeTreeSaveBegin(false, false, false);
-			const bool fixture = args["native_tree_fixture"].toBool();
-			const bool fixtureOk = !fixture || NativeTreeSaveFixture();
-			const bool measureTree = args.contains("native_tree_legacy");
-			NativeTreeSaveBegin(measureTree, args["native_tree_legacy"].toBool(), args["native_tree_oracle"].toBool());
-			QElapsedTimer saveTimer;
-			if (measureTree) saveTimer.start();
 			BoolType saved = project_save(ScopeAny(global::_app->id), StringType(path));
-			QJsonObject treeMetrics;
-			if (measureTree)
-			{
-				treeMetrics = NativeTreeSaveMetrics();
-				treeMetrics["save_ms"] = saveTimer.nsecsElapsed() / 1000000.0;
-			}
-			NativeTreeSaveBegin(false, false, false);
 			if (!activeSave)
 			{
 				global::_app->project_changed = changed;
@@ -7135,8 +7124,6 @@ namespace CppProject
 			QJsonObject out;
 			out["saved"] = bool(saved);
 			out["path"] = path;
-			if (measureTree) out["native_tree"] = treeMetrics;
-			if (fixture) out["native_tree_fixture"] = fixtureOk;
 			return MakeJsonResult(out, !saved);
 		}
 		if (act == "save_as")
@@ -7222,6 +7209,9 @@ namespace CppProject
 		}
 		if (act == "open")
 		{
+			const bool measureCounts = args.contains("native_count_legacy");
+			NativeResourceCountBegin(measureCounts, args["native_count_legacy"].toBool(), args["native_count_oracle"].toBool());
+			auto countGuard = qScopeGuard([]() { NativeResourceCountBegin(false, false, false); });
 			QString path = args["path"].toString();
 			if (path.isEmpty() || !QFileInfo::exists(path))
 				return MakeTextResult("Project file does not exist: " + path, true);
@@ -7229,6 +7219,7 @@ namespace CppProject
 			QJsonObject out;
 			out["loaded"] = bool(ok);
 			out["path"] = path;
+			if (measureCounts) out["native_counts"] = NativeResourceCountMetrics();
 			if (!ok)
 				out["error"] = "Project could not be loaded or its format is unsupported.";
 			return MakeJsonResult(out, !ok);
@@ -10115,6 +10106,9 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolBindResource(const QJsonObject& args)
 	{
+		const bool measureCounts = args.contains("native_count_legacy");
+		NativeResourceCountBegin(measureCounts, args["native_count_legacy"].toBool(), args["native_count_oracle"].toBool());
+		auto countGuard = qScopeGuard([]() { NativeResourceCountBegin(false, false, false); });
 		obj_timeline* tl = FindTimelineByArg(args);
 		if (!tl)
 			return MakeTextResult("Target timeline not found.", true);
@@ -10194,6 +10188,7 @@ namespace CppProject
 		out["save_id"] = tl->save_id.ToStr().QStr();
 		out["resource_save_id"] = res->save_id.ToStr().QStr();
 		out["slot"] = slot;
+		if (measureCounts) out["native_counts"] = NativeResourceCountMetrics();
 		return MakeJsonResult(out);
 	}
 

@@ -398,18 +398,42 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-library-panel-") as tmp:
     wait_for(lambda: len(library())==1,"native imported pose removed")
     print("native pose library panel file save/load, recipe and undo passed",flush=True)
 
+    state_pattern=r"POSE_LIBRARY_STATE target=(\S+) selected=(\S+) frame=([0-9a-f]*) grouped=(\d+) idle=(\d+)"
+    apply_pattern=r"POSE_LIBRARY_APPLY target=(\S+) pose=(\S+) frame=(\d+) grouped=(\d+) ok=(\d+) undo_grouped=(\d+) error=([0-9a-f]*)"
+
+    def apply_panel(pinned, pose_id, frame, grouped=False):
+        offset=opts.trace.stat().st_size
+        set_text(dialog,"frame",str(frame))
+        trace(state_pattern,offset,lambda row: row==(pinned,pose_id,str(frame).encode().hex(),str(int(grouped)),"1"))
+        offset=opts.trace.stat().st_size
+        click_control(dialog,"apply")
+        applied=trace(apply_pattern,offset)
+        expected=(pinned,pose_id,str(frame),str(int(grouped)),"1",str(int(grouped)),"")
+        assert applied==expected,applied
+
+    def require_pose_keys(rig, frame, pose):
+        parts=call("mirror_pose",save_id=rig,pose=pose)["part_save_ids"]
+        assert set(parts)==set(pose["parts"])
+        for name,sid in parts.items():
+            rows=call("get_timeline",save_id=sid)["keyframes"]
+            at_frame=[row for row in rows if row["frame"]==frame]
+            assert len(at_frame)==1,(name,frame,rows)
+            assert [at_frame[0]["values"].get("ROT_"+axis,0) for axis in "XYZ"]==pose["parts"][name]["rotation"],(name,at_frame)
+
     call("select_timelines", save_ids=[target])
-    set_text(dialog, "frame", "10")
-    click_control(dialog, "apply")
+    apply_panel(source,first["id"],10)
     call("set_playback", marker=10, playing=False)
     assert call("capture_pose", save_id=target)["pose"] == original, "dialog silently retargeted"
     assert call("capture_pose", save_id=source)["pose"] == recipe
+    require_pose_keys(source,10,recipe)
     call("select_timelines", save_ids=[target])
+    offset=opts.trace.stat().st_size
     click_control(dialog, "useSelection")
-    set_text(dialog, "frame", "12")
-    click_control(dialog, "apply")
+    trace(state_pattern,offset,lambda row: row==(target,first["id"],"3130","0","1"))
+    apply_panel(target,first["id"],12)
     call("set_playback", marker=12, playing=False)
     assert call("capture_pose", save_id=target)["pose"] == recipe
+    require_pose_keys(target,12,recipe)
     neutral_rig=call("create_object",type="character",name="neutral")["save_id"]
     assert call("capture_pose",save_id=neutral_rig)["pose"]==original
     neutral=call("pose_library",action="capture",save_id=neutral_rig,name="neutralgroup")

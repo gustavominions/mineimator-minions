@@ -325,6 +325,8 @@ jobs:
             grep -F 'native camera lens key batch matches serial lenses, exact renders, one history action and persistence' "$smoke/camera-exposure-mcp.log"
             grep -F 'native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed' "$smoke/camera-exposure-mcp.log"
             grep -F 'native portrait square and scope template catalog, project and camera history, exact framing and persistence passed' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' "$smoke/camera-exposure-mcp.log"
+            grep -F 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' "$smoke/camera-exposure-mcp.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port" | tee "$smoke/camera-focus-mcp.log"
             grep -F 'native camera optical focus, direct render parity, history and persistence passed' "$smoke/camera-focus-mcp.log"
@@ -493,6 +495,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then

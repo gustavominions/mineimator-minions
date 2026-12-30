@@ -344,6 +344,41 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
         x,y=row["uv"][0]*320,row["uv"][1]*180
         assert box[0]-4<=x<=box[2]+4 and box[1]-4<=y<=box[3]+4,(row,box)
     print("native camera framing: pivot projection, clip and safe status, aspect override, exact read-only state and rendered color bounds passed",flush=True)
+    fit_args={"camera_save_id":cam,"target_save_ids":[red,green,center],"width":320,"height":180,"fit_fraction":0.65}
+    fit=call("get_camera_framing",**fit_args)["fit"]
+    expected=2*math.degrees(math.atan(0.2/0.65))
+    assert fit["status"]=="fit" and fit["current_fits"] and fit["blocking_save_ids"]==[]
+    assert abs(fit["required_vertical_fov"]-expected)<1e-8 and expected<=fit["recommended_vertical_fov"]<expected+0.000011
+    assert abs(fit["focal_length_mm"]-12/math.tan(math.radians(fit["recommended_vertical_fov"]/2)))<1e-10
+    projected={row["save_id"]:row["uv"] for row in fit["targets"]}
+    assert abs(projected[red][1]-0.825)<1e-6 and abs(projected[green][1]-0.175)<1e-6
+    blocked=call("get_camera_framing",**dict(fit_args,target_save_ids=targets))["fit"]
+    assert blocked["status"]=="clip_blocked" and blocked["blocking_save_ids"]==[behind,near,far]
+    assert blocked["recommended_vertical_fov"] is None and blocked["focal_length_mm"] is None and not blocked["current_fits"]
+    centered=call("get_camera_framing",**dict(fit_args,target_save_ids=[center]))["fit"]
+    assert centered["status"]=="centered" and centered["current_fits"] and centered["focal_length_mm"] is None
+    outside=call("get_camera_framing",**dict(fit_args,target_save_ids=[edge],width=128,height=128,fit_fraction=0.1))["fit"]
+    assert outside["status"]=="outside_native_fov" and outside["required_vertical_fov"]>170 and not outside["current_fits"]
+    square_fit=call("get_camera_framing",**dict(fit_args,width=128,height=128))["fit"]
+    assert square_fit["recommended_vertical_fov"]>fit["recommended_vertical_fov"]
+    for invalid in (-1,0.09,1.1,"0.8",True,None):
+        call("get_camera_framing",error=True,**dict(fit_args,fit_fraction=invalid))
+    assert call("get_app_state")==state and [call("get_timeline",save_id=sid) for sid in [cam]+targets]==scene
+    untouched=call("get_timeline",save_id=cam)["keyframes"]
+    fitted=call("set_camera_lens",camera_save_id=cam,frame=0,focal_length_mm=fit["focal_length_mm"])
+    assert fitted["changed"] and fitted["vertical_fov"]==fit["recommended_vertical_fov"]
+    actual=call("get_camera_framing",**fit_args)
+    assert actual["fit"]["current_fits"] and actual["vertical_fov"]==fit["recommended_vertical_fov"]
+    for row in actual["targets"]:
+        assert all(abs(a-b)<1e-8 for a,b in zip(row["uv"],projected[row["save_id"]]))
+    fitted_bounds=color_bounds()
+    assert fitted_bounds!=bounds
+    for row,box in zip(actual["targets"][:2],fitted_bounds):
+        x,y=row["uv"][0]*320,row["uv"][1]*180
+        assert box[0]-4<=x<=box[2]+4 and box[1]-4<=y<=box[3]+4,(row,box)
+    call("history_action",action="undo")
+    assert call("get_timeline",save_id=cam)["keyframes"]==untouched and color_bounds()==bounds
+    print("native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds",flush=True)
     catalog={row["id"]:row for row in call("get_video_templates")["presets"]}
     for name,size in {"portrait_720p":(720,1280),"portrait_1080p":(1080,1920),"square_1080p":(1080,1080),"scope_239":(2390,1000)}.items():
         assert (catalog[name]["width"],catalog[name]["height"])==size and catalog[name]["mcp_export_dimensions_supported"]
@@ -397,6 +432,32 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-lens-") as tmp:
     assert (call("get_app_state")["project_video_width"],call("get_app_state")["project_video_height"])==(720,1280)
     assert call("get_camera_framing",camera_save_id=cam,target_save_ids=[red])==projected
     print("native portrait square and scope template catalog, project and camera history, exact framing and persistence passed",flush=True)
+    call("set_timeline_values",save_id=cam,frame=10,values={"CAM_SIZE_USE_PROJECT":True})
+    call("set_playback",marker=0,playing=False)
+    call("select_timelines",save_ids=[green])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    scene=[call("get_timeline",save_id=sid) for sid in [cam]+targets]
+    def preview_size(frame,width,height,scale,source):
+        for mode in ("standard","realistic"):
+            args={"camera_save_id":cam,"frame":frame,"renderer":mode,"samples":2}
+            relative=call("render_camera_frame",raw=True,**args,camera_scale=scale)
+            explicit=call("render_camera_frame",raw=True,**args,width=width,height=height)
+            meta=json.loads(relative["content"][0]["text"])
+            assert (meta["width"],meta["height"],meta["source_width"],meta["source_height"])==(width,height,*source),meta
+            assert meta["camera_scale"]==scale
+            png=base64.b64decode(relative["content"][1]["data"],validate=True)
+            assert struct.unpack(">II",png[16:24])==(width,height)
+            assert relative["content"][1]["data"]==explicit["content"][1]["data"]
+            assert call("get_app_state")==state
+    preview_size(0,478,200,0.2,(2390,1000))
+    preview_size(10,180,320,0.25,(720,1280))
+    for bad in ({"camera_scale":0.1},{"camera_scale":1.1},{"camera_scale":"0.25"},
+                {"camera_scale":True},{"camera_scale":0.25,"width":180},{"camera_scale":0.25,"height":320}):
+        call("render_camera_frame",error=True,camera_save_id=cam,frame=10,**bad)
+        assert call("get_app_state")==state
+    assert [call("get_timeline",save_id=sid) for sid in [cam]+targets]==scene
+    print("native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity",flush=True)
 
 
 print("camera lens framing exact native FOV, history, keyframe isolation and project reload")

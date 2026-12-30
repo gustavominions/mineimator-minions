@@ -139,15 +139,15 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
       - name: install optional render tools
-        if: inputs.render_tests
+        if: true
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 25
+        timeout-minutes: 35
         env:
           ASSET_TESTS: "true"
           RENDER_BENCH: ${{ inputs.render_bench }}
-          RENDER_TESTS: ${{ inputs.render_tests }}
+          RENDER_TESTS: "true"
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
@@ -258,7 +258,6 @@ jobs:
           PY
           if [ "$ASSET_TESTS" = true ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port"
@@ -288,6 +287,8 @@ jobs:
             "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_controller.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_reparent.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_rotation_pivot.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
@@ -296,6 +297,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
@@ -325,6 +327,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
           fi
           if [ "$RENDER_BENCH" = true ]; then
@@ -347,7 +350,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
           fi

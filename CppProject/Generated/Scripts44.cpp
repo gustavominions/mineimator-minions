@@ -16,6 +16,8 @@
 
 namespace CppProject
 {
+	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level);
+
 	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
 	{
 		const int digits = QString::number(qulonglong(lastExport.total)).size();
@@ -36,7 +38,10 @@ namespace CppProject
 			return false;
 		}
 		const QString temp = stage.filePath("frame.png");
-		if (!surface_save_lib(surf, StringType(temp), straightAlpha) || !QFile::rename(temp, target))
+		const bool saved = lastExport.pngCompression >= 0 ?
+			surface_save_lib_png_compression(surf, StringType(temp), straightAlpha, lastExport.pngCompression) :
+			surface_save_lib(surf, StringType(temp), straightAlpha);
+		if (!saved || !QFile::rename(temp, target))
 		{
 			stage.setAutoRemove(false);
 			failure = "could not publish PNG frame; temporary frame directory retained: " + stage.path();

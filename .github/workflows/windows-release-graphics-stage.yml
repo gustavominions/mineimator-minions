@@ -181,6 +181,16 @@ jobs:
             }
           }
 
+      - name: install audio video inspection tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
+
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -402,6 +412,49 @@ jobs:
           }
           finally {
             Remove-Item Env:MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
+          }
+
+      - name: verify native PNG sequence controls
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-image-sequence"
+          if (Test-Path -LiteralPath $root) { throw "isolated image sequence test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed image sequence editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          foreach ($path in @($env:HOME, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST = "1"
+          $stdout = Join-Path $root "sequence-out.log"
+          $stderr = Join-Path $root "sequence-error.log"
+          $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force
+              throw "native image sequence timed out"
+            }
+            if ($proc.ExitCode -ne 0) { throw "native image sequence failed" }
+            $log = Get-Content -Raw $stderr
+            if ($log -notmatch 'native PNG sequence controls, exact frame interval and authored state passed') { throw "missing native PNG sequence evidence" }
+          }
+          finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stderr -Tail 100 -ErrorAction SilentlyContinue
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue

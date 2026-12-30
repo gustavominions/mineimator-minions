@@ -149,6 +149,19 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     queued = call("render_queue_add", jobs=[options(first, cam_a), options(second, cam_b)])
     assert queued["state"] == "paused" and all(j["state"] == "pending" for j in queued["jobs"])
     assert not first.exists() and not second.exists()
+    manifest = Path(queued["manifest_path"])
+    original_manifest = manifest.read_bytes()
+    first_id, second_id = (job["job_id"] for job in queued["jobs"])
+    control("move", job_id=first_id, direction="up", error=True)
+    control("move", job_id=second_id, direction="sideways", error=True)
+    control("move", job_id="missing-job", direction="up", error=True)
+    assert manifest.read_bytes() == original_manifest and status()["jobs"] == queued["jobs"]
+    reverse = control("move", job_id=first_id, direction="down")
+    assert reverse["jobs"] == list(reversed(queued["jobs"]))
+    same = control("move", job_id=first_id, direction="up")
+    assert same["jobs"] == queued["jobs"]
+    assert manifest.read_bytes() == original_manifest and existing.read_bytes() == untouched
+    assert not first.exists() and not second.exists()
     control("start")
     wait(lambda: first.is_file() and second.is_file())  # no MCP status polling advances the queue
     finished = wait(lambda: (q if (q := status())["state"] == "finished" else None))

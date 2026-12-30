@@ -6,6 +6,7 @@ on:
     branches: [native-view-timing-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
+      - 'tests/world_lifecycle.cpp'
       - 'CppProject/Generated/Scripts83.cpp'
       - 'tests/mcp_alpha_array_stage.py'
 

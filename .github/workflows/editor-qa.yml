@@ -34,6 +34,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/world_lifecycle.cpp'
       - 'tests/mcp_alpha_array_stage.py'
       - 'CppProject/Generated/Scripts83.cpp'
 

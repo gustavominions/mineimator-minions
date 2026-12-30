@@ -4,6 +4,7 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
+#include "Asset/Surface.hpp"
 #include <cmath>
 #include <cstring>
 #include "Compress.hpp"

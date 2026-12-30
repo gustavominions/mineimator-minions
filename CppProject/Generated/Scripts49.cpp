@@ -21,6 +21,7 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 
 namespace CppProject
 {
@@ -646,7 +647,7 @@ namespace CppProject
 		const QImage image = surface->ToImage();
 		if (image.isNull() || image.format() != QImage::Format_RGBA8888)
 			return false;
-		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height());
+		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height(), 32, 129);
 		const QSize size = image.size();
 		QTimer::singleShot(0, App->mainWindow, [scopes, size] {
 			if (!App || !App->mainWindow || App->mainWindow->closing)
@@ -686,7 +687,27 @@ namespace CppProject
 			auto* plot = new QLabel(dialog);
 			plot->setObjectName("viewportScopesWaveform");
 			plot->setPixmap(QPixmap::fromImage(chart));
-			layout->addWidget(plot);
+			auto* plots = new QHBoxLayout;
+			plots->addWidget(plot);
+			QImage density(scopes.densitySide, scopes.densitySide, QImage::Format_RGB32);
+			density.fill(qRgb(24,24,24));
+			const double peak = std::log1p(double(*std::max_element(scopes.density.begin(), scopes.density.end())));
+			for (int y = 0; y < scopes.densitySide; ++y)
+				for (int x = 0; x < scopes.densitySide; ++x)
+				{
+					const auto count = scopes.density[std::size_t(y) * scopes.densitySide + x];
+					const int level = count && peak > 0 ? 48 + int(std::round(207 * std::log1p(double(count)) / peak)) :
+						(x == scopes.densitySide / 2 || y == scopes.densitySide / 2 ? 40 : 24);
+					density.setPixel(x, y, qRgb(level,level,level));
+				}
+			auto* vectorPlot = new QLabel(dialog);
+			vectorPlot->setObjectName("viewportScopesVectorscope");
+			vectorPlot->setPixmap(QPixmap::fromImage(density.scaled(258,258,Qt::IgnoreAspectRatio,Qt::FastTransformation)));
+			auto* vectorColumn = new QVBoxLayout;
+			vectorColumn->addWidget(new QLabel("Vectorscope | Cb right, Cr up", dialog));
+			vectorColumn->addWidget(vectorPlot);
+			plots->addLayout(vectorColumn);
+			layout->addLayout(plots);
 			auto* table = new QTableWidget(int(scopes.waveform.size()), 4, dialog);
 			table->setObjectName("viewportScopesValues");
 			table->setHorizontalHeaderLabels({"Visible", "Min luma", "Mean luma", "Max luma"});
@@ -707,7 +728,7 @@ namespace CppProject
 			close->setObjectName("viewportScopesClose");
 			QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::close);
 			layout->addWidget(close);
-			dialog->resize(680, 530);
+			dialog->resize(960, 590);
 			dialog->show();
 		});
 		return true;

@@ -3,6 +3,7 @@
 #include "Render/GraphicsApiHandler.hpp"
 #include <QApplication>
 #include <QTableWidget>
+#include <QPixmap>
 #include <vector>
 #include <cmath>
 #include <QComboBox>
@@ -62,6 +63,7 @@ namespace CppProject
 			check(values && values->rowCount() == cols && close && plot && plot->isVisible(), "Viewport scopes controls missing");
 			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
 			std::vector<qint64> visible(cols,0);
+			std::vector<qint64> density(129 * 129,0);
 			for (int y = 0; y < source.height(); ++y)
 				for (int x = 0; x < source.width(); ++x)
 				{
@@ -73,6 +75,11 @@ namespace CppProject
 					hi[c] = std::max(hi[c],luma);
 					sum[c] += luma;
 					++visible[c];
+					const double cb = (-1146*pixel[0] - 3854*pixel[1] + 5000*pixel[2]) / 2550000.0;
+					const double cr = (5000*pixel[0] - 4542*pixel[1] - 458*pixel[2]) / 2550000.0;
+					const int dx = int(std::floor((cb + 0.5)*128 + 0.5));
+					const int dy = int(std::floor((0.5 - cr)*128 + 0.5));
+					++density[dy*129+dx];
 				}
 			check(std::any_of(visible.begin(), visible.end(), [](qint64 n) { return n > 0; }), "Viewport source has no visible pixels");
 			for (int c = 0; c < cols; ++c)
@@ -80,6 +87,19 @@ namespace CppProject
 					std::abs(values->item(c,1)->text().toDouble() - (visible[c] ? lo[c] : 0)) < 1e-7 &&
 					std::abs(values->item(c,2)->text().toDouble() - (visible[c] ? sum[c] / visible[c] : 0)) < 1e-7 &&
 					std::abs(values->item(c,3)->text().toDouble() - hi[c]) < 1e-7, "Native viewport waveform differs from source pixels");
+			auto* vectorPlot = scopeDialog->findChild<QLabel*>("viewportScopesVectorscope");
+			check(vectorPlot && vectorPlot->isVisible(), "Native vectorscope plot missing");
+			const QImage vectorImage = vectorPlot->pixmap(Qt::ReturnByValue).toImage();
+			check(vectorImage.size() == QSize(258,258), "Native vectorscope plot dimensions differ");
+			const double peak = std::log1p(double(*std::max_element(density.begin(), density.end())));
+			for (int y = 0; y < 129; ++y)
+				for (int x = 0; x < 129; ++x)
+				{
+					const auto count = density[y*129+x];
+					const int level = count ? 48 + int(std::round(207*std::log1p(double(count))/peak)) : (x==64 || y==64 ? 40 : 24);
+					check(vectorImage.pixelColor(x*2,y*2) == QColor(level,level,level), "Native vectorscope plot differs from source pixel density");
+				}
+			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
 			close->click();
 			qApp->processEvents();
 			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");

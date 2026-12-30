@@ -6,9 +6,6 @@
 #include "AppHandler.hpp"
 #include <limits>
 #include <memory>
-#include <QElapsedTimer>
-#include <QCryptographicHash>
-#include <QJsonObject>
 
 extern "C"
 {
@@ -77,7 +74,6 @@ namespace CppProject
 
 			videoStream = audioStream = nullptr;
 			videoFrameData.reset();
-			videoReadback.Reset();
 			movieSounds.clear();
 			return result;
 		}
@@ -92,35 +88,12 @@ namespace CppProject
 		AVFrame* audioFrame = nullptr;
 		AVPacket* packet = nullptr;
 		std::unique_ptr<uchar[]> videoFrameData;
-		FrameBuffer::ReadbackScratch videoReadback;
 		QVector<MovieSound> movieSounds;
 		IntType videoFrameNum = 0, audioFrameNum = 0;
 		AVRational audioTimeBase = { 0, 1 };
 	};
 
 	static std::unique_ptr<MovieSession> movie;
-	static QCryptographicHash NativeMovieReadbackHash(QCryptographicHash::Sha256);
-	static qint64 NativeMovieReadbackNs = 0, NativeMovieReadbackBlack = 0;
-
-	void NativeMovieReadbackBegin(bool measure, bool legacy, bool inject)
-	{
-		NativeMovieReadbackMeasure = measure;
-		NativeMovieReadbackLegacy = legacy;
-		NativeMovieReadbackInject = inject;
-		NativeMovieReadbackInCall = false;
-		NativeMovieReadbackAlloc = NativeMovieReadbackReuse = NativeMovieReadbackRelease = 0;
-		NativeMovieReadbackFrames = NativeMovieReadbackFailures = NativeMovieReadbackNs = NativeMovieReadbackBlack = 0;
-		NativeMovieReadbackHash.reset();
-	}
-
-	QJsonObject NativeMovieReadbackMetrics()
-	{
-		return QJsonObject{{"d3d", bool(IS_D3D11)}, {"readback_ms", NativeMovieReadbackNs / 1000000.0},
-			{"frames", NativeMovieReadbackFrames}, {"allocations", NativeMovieReadbackAlloc},
-			{"reuses", NativeMovieReadbackReuse}, {"releases", NativeMovieReadbackRelease},
-			{"failures", NativeMovieReadbackFailures}, {"black_frames", NativeMovieReadbackBlack},
-			{"rgba_sha256", QString::fromLatin1(NativeMovieReadbackHash.result().toHex())}};
-	}
 
 	static AVFrame* PrepareVideoFrame(MovieSession& session)
 	{
@@ -447,25 +420,7 @@ namespace CppProject
 			videoFrame->pts = session.videoFrameNum++;
 
 			// Convert surface into frame
-			QElapsedTimer readbackTimer;
-			if (NativeMovieReadbackMeasure)
-			{
-				readbackTimer.start();
-				NativeMovieReadbackInCall = true;
-			}
-			surface->frameBuffer->CopyColorData(session.videoFrameData.get(),
-				NativeMovieReadbackLegacy ? nullptr : &session.videoReadback);
-			if (NativeMovieReadbackMeasure)
-			{
-				NativeMovieReadbackNs += readbackTimer.nsecsElapsed();
-				NativeMovieReadbackInCall = false;
-				++NativeMovieReadbackFrames;
-				const uchar* raw = session.videoFrameData.get();
-				const int bytes = int(videoWidth * videoHeight * 4);
-				if (std::all_of(raw, raw + bytes, [](uchar value) { return value == 0; }))
-					++NativeMovieReadbackBlack;
-				NativeMovieReadbackHash.addData(reinterpret_cast<const char*>(raw), bytes);
-			}
+			surface->frameBuffer->CopyColorData(session.videoFrameData.get());
 			uint8_t* inData[1] = { session.videoFrameData.get() }; // RGBA have one plane
 			int inLinesize[1] = { 4 * (int)videoWidth }; // RGBA stride
 			if (sws_scale(session.videoSwsContext, inData, inLinesize, 0, videoHeight, videoFrame->data, videoFrame->linesize) != videoHeight)

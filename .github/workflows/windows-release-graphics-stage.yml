@@ -7,7 +7,7 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Mcp/McpServer.cpp'
-      - 'tests/mcp_movie_readback_stage.py'
+      - 'tests/mcp_sibling_save_stage.py'
 
 permissions:
   contents: read
@@ -109,14 +109,13 @@ jobs:
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "native QA scope: render-export revision: $env:GITHUB_SHA"
-          $proof = Join-Path $env:RUNNER_TEMP "movie-readback.log"
+          $proof = Join-Path $env:RUNNER_TEMP "sibling-save.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --movie-readback | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native focused audio mixer render-export failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --sibling-save | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native focused sibling save failed" }
           $output = Get-Content -Raw $proof
-          if ($output -notmatch 'native movie readback: exact 960x540 and 1080p raw RGBA, encoded packets, decoded video, cancel and size retry passed' -or
-              $output -notmatch 'native movie readback injected map failure released staging, exact black frame and recovered subsequent frames') { throw "missing native render-export evidence" }
+          if ($output -notmatch 'native sibling save: exact tiny and large canonical bytes, registered order, PNG, reopen and reparent history passed') { throw "missing native render-export evidence" }
           $log = Get-Content -Raw "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           if ($log -notmatch 'Graphics API: D3D11' -or $log -notmatch 'Resources loaded') { throw "missing native d3d startup" }

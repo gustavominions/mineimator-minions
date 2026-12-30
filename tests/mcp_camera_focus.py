@@ -216,6 +216,58 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-focus-") as tmp:
     assert keys(call("get_timeline",save_id=bloom)["keyframes"],True)==keys(serial_bloom,True)
     assert {mode:render(camera,mode,10) for mode in modes}==bloom_images
     print("native camera bloom tint and intensity match direct keys, exact renders, grouped history and persistence",flush=True)
+    grade_args={"camera_save_id":camera,"frame":10}
+    call("configure_camera_grade",error=True,**grade_args)
+    other=call("create_object",type="camera",name="ungraded camera",
+               values={"POS_X":-80,"POS_Y":0,"POS_Z":8,"ROT_X":0,"ROT_Y":0,"ROT_Z":90,"CAM_FOV":45})["save_id"]
+    grade=call("add_camera_effect",camera_save_id=camera,effect="color_correction")["effect_save_id"]
+    neutral={"CAM_FX_CONTRAST":0,"CAM_FX_BRIGHTNESS":0,"CAM_FX_SATURATION":1,"CAM_FX_VIBRANCE":0,"CAM_FX_COLOR_BURN":"#FFFFFF"}
+    call("set_timeline_values",save_id=grade,frame=0,values=neutral)
+    call("set_timeline_values",save_id=grade,frame=10,values=neutral)
+    call("set_playback",marker=10,playing=False)
+    read=call("configure_camera_grade",**grade_args)
+    assert read["effect_save_id"]==grade and read["saturation"]==1 and read["color_burn"]=="#FFFFFF"
+    global_grade=call("get_color_grading")
+    other_images={mode:render(other,mode,10) for mode in modes}
+    initial_grade=call("get_timeline",save_id=grade)["keyframes"]
+    def grade_images():
+        return {(mode,frame):render(camera,mode,frame) for mode in modes for frame in (0,10)}
+    baseline=grade_images()
+    settings={"contrast":0.2,"brightness":-0.15,"saturation":0.4,"vibrance":0.3,"color_burn":"#FFE0C0"}
+    raw_grade={"CAM_FX_CONTRAST":0.2,"CAM_FX_BRIGHTNESS":-0.15,"CAM_FX_SATURATION":0.4,
+               "CAM_FX_VIBRANCE":0.3,"CAM_FX_COLOR_BURN":"#FFE0C0"}
+    call("set_timeline_values",save_id=grade,frame=10,values=raw_grade)
+    serial_grade=call("get_timeline",save_id=grade)["keyframes"]
+    serial_images=grade_images()
+    assert all(serial_images[mode,10]!=baseline[mode,10] and serial_images[mode,0]==baseline[mode,0] for mode in modes)
+    call("history_action",action="undo")
+    assert keys(call("get_timeline",save_id=grade)["keyframes"])==keys(initial_grade) and grade_images()==baseline
+    call("select_timelines",save_ids=[near])
+    call("project_action",action="save")
+    state=call("get_app_state")
+    for invalid in ({"contrast":-1},{"brightness":"1"},{"saturation":-1},{"vibrance":-1},{"color_burn":"red"},
+                    {"frame":9},{"camera_save_id":other},{"unknown":1}):
+        call("configure_camera_grade",error=True,**dict(grade_args,**invalid))
+        assert call("get_app_state")==state and keys(call("get_timeline",save_id=grade)["keyframes"])==keys(initial_grade)
+    result=call("configure_camera_grade",**dict(grade_args,**settings))
+    assert result["changed"] and all(result[k]==v for k,v in settings.items()),result
+    assert keys(call("get_timeline",save_id=grade)["keyframes"])==keys(serial_grade) and grade_images()==serial_images
+    assert call("get_color_grading")==global_grade and {mode:render(other,mode,10) for mode in modes}==other_images
+    assert call("get_app_state")["selected_save_ids"]==state["selected_save_ids"]
+    assert call("get_app_state")["timeline_marker"]==state["timeline_marker"]
+    call("project_action",action="save")
+    clean=call("get_app_state")
+    assert not call("configure_camera_grade",**dict(grade_args,**settings))["changed"] and call("get_app_state")==clean
+    call("select_timelines",save_ids=[target])
+    call("history_action",action="undo")
+    assert keys(call("get_timeline",save_id=grade)["keyframes"])==keys(initial_grade) and grade_images()==baseline
+    call("history_action",action="redo")
+    assert keys(call("get_timeline",save_id=grade)["keyframes"])==keys(serial_grade) and grade_images()==serial_images
+    saved=call("project_action",action="save")
+    call("project_action",action="open",path=saved["path"])
+    assert keys(call("get_timeline",save_id=grade)["keyframes"],True)==keys(serial_grade,True) and grade_images()==serial_images
+    assert call("get_color_grading")==global_grade and {mode:render(other,mode,10) for mode in modes}==other_images
+    print("native camera local grade matches direct keys, exact isolated renders, grouped history and persistence",flush=True)
     shake = call("add_camera_effect", camera_save_id=camera, effect="shake")["effect_save_id"]
     call("set_playback", marker=10, playing=False)
     saved = call("project_action", action="save")

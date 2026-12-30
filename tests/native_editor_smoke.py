@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--movie-readback", action="store_true")
+    parser.add_argument("--sibling-save", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -115,13 +115,13 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.movie_readback:
-                    checks.extend([("mcp_export_status.py", ()), ("mcp_movie_readback_stage.py", ())])
+                if opts.sibling_save:
+                    checks.extend([("mcp_reparent.py", ()), ("mcp_sibling_save_stage.py", ())])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=900 if filename == "mcp_movie_readback_stage.py" else 240,
+                        env=env, check=True, timeout=900 if filename == "mcp_sibling_save_stage.py" else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

@@ -4,10 +4,6 @@
 
 namespace CppProject
 {
-	inline bool NativeMovieReadbackMeasure = false, NativeMovieReadbackLegacy = false;
-	inline bool NativeMovieReadbackInCall = false, NativeMovieReadbackInject = false;
-	inline qint64 NativeMovieReadbackAlloc = 0, NativeMovieReadbackReuse = 0, NativeMovieReadbackRelease = 0;
-	inline qint64 NativeMovieReadbackFailures = 0, NativeMovieReadbackFrames = 0;
 	struct AppWindow;
 
 	// Wrapper for a GPU framebuffer.
@@ -28,25 +24,12 @@ namespace CppProject
 		// Stops using the framebuffer for drawing and prepares a given buffer as a texture.
 		void EndUse();
 
-		struct ReadbackScratch
-		{
-			ReadbackScratch() = default;
-			ReadbackScratch(const ReadbackScratch&) = delete;
-			ReadbackScratch& operator=(const ReadbackScratch&) = delete;
-			~ReadbackScratch() { Reset(); }
-			void Reset();
-		#if OS_WINDOWS
-			ID3D11Texture2D* staging = nullptr;
-			D3D11_TEXTURE2D_DESC desc = {};
-		#endif
-		};
-
 		// Copies the color or depth/stencil data to the given destination.
-		void CopyData(BoolType color, uchar* dst, ReadbackScratch* scratch = nullptr);
+		void CopyData(BoolType color, uchar* dst);
 		bool ReadRgba8Pixel(QPoint point, uchar* dst);
 
 		// Copies the color data to the given destination with 8 bits for RGBA.
-		void CopyColorData(uchar* dst, ReadbackScratch* scratch = nullptr);
+		void CopyColorData(uchar* dst);
 
 		// Returns the total size in bytes for a single pixel of color or depth/stencil data.
 		IntType GetPixelSize(BoolType color) const;

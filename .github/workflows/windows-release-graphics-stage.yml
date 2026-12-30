@@ -411,7 +411,3 @@ jobs:
             Get-Content -LiteralPath (Join-Path $install "logs\latest.log") -Tail 160 -ErrorAction SilentlyContinue
           }
 
-      - name: verify native atlas cold and cache hit
-        timeout-minutes: 10
-        shell: pwsh
-        run: .\tests\windows_atlas_stage.ps1

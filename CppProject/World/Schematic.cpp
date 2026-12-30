@@ -852,6 +852,15 @@ namespace CppProject
 				}
 			}
 
+			if (legacy || name == "item_frame" || name == "glow_item_frame" || name == "painting" || name == "leash_knot")
+			{
+				const char* axes[] = { "TileX", "TileY", "TileZ" };
+				const IntType offset[] = { box.start.x, box.start.y, box.start.z };
+				for (IntType i = 0; i < 3; ++i)
+					if (output->GetType(axes[i]) == TAG_INT)
+						output->Int(axes[i]) -= int32_t(offset[i]);
+			}
+
 			if (!legacy)
 			{
 				delete output->value.take("id");
@@ -863,25 +872,7 @@ namespace CppProject
 				output->value["Data"] = payload;
 			}
 			else
-			{
 				output->value["Pos"] = localPos;
-
-				for (const char* axis : { "TileX", "TileY", "TileZ" })
-				{
-					if (output->GetType(axis) != TAG_INT)
-						continue;
-
-					IntType start;
-					if (axis[4] == 'X')
-						start = box.start.x;
-					else if (axis[4] == 'Y')
-						start = box.start.y;
-					else
-						start = box.start.z;
-					
-					output->Int(axis) -= int32_t(start);
-				}
-			}
 		}
 	}
 

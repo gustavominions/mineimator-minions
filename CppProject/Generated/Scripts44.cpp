@@ -129,7 +129,7 @@ namespace CppProject
 		}
 		if (finalizeFailed)
 			error(/*"error/export_movie"*/ STR(119));
-		if (lastExport.phase != ExportPhase::Succeeded)
+		if (lastExport.phase != ExportPhase::Succeeded || lastExport.queueStarted)
 			return;
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/export_movie"*/ STR(1846) }));
 		toast_add_action(self, /*"alert/export_movie_view"*/ STR(1847), ID_open_url, fn);

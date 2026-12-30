@@ -150,8 +150,17 @@ namespace CppProject
 		}
 		if (sVar(type) == e_tl_type_MODIFIER)
 		{
-			ArrType range = tl_modifier_value_range(sInt(modifier_type));
-			for (IntType vid = range.IntValue(IntType(0)); vid <= range.IntValue(IntType(1)); vid++)
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (modifierQaReference)
+			{
+				ArrType range = tl_modifier_value_range(sInt(modifier_type));
+				for (IntType vid = range.IntValue(IntType(0)); vid <= range.IntValue(IntType(1)); vid++)
+					tl_update_values_ease(self, vid, true);
+				return IntType(0);
+			}
+#endif
+			const auto bounds = tl_modifier_value_bounds(sInt(modifier_type));
+			for (IntType vid = bounds.first; vid <= bounds.last; vid++)
 				tl_update_values_ease(self, vid, true);
 			return IntType(0);
 		}

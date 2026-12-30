@@ -9,9 +9,11 @@
 #pragma once
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
+#include <memory>
 
 namespace CppProject
 {
+	namespace MaterialGraph { struct Document; }
 	#define mineimator_version /*"1.3.9"*/ STR(2461)
 	#define mineimator_version_sub /*"Minions"*/ STR(2462)
 	#define mineimator_version_extra /*""*/ STR(0)
@@ -1841,6 +1843,17 @@ namespace CppProject
 		e_uniform_USE_PACKED_HDR,
 		e_uniform_VOLUME_BUFFER_SIZE,
 		e_uniform_BLUR_STRENGTH,
+		e_uniform_GRADE_WARMTH,
+		e_uniform_GRADE_CAMERA,
+		e_uniform_GRADE_LIFT,
+		e_uniform_GRADE_GAMMA,
+		e_uniform_GRADE_GAIN,
+		e_uniform_GRAPH_CHECKER_CELLS,
+		e_uniform_GRAPH_TINT_LOW,
+		e_uniform_GRAPH_TINT_HIGH,
+		e_uniform_GRADE_LIFT_COLOR,
+		e_uniform_GRADE_GAMMA_COLOR,
+		e_uniform_GRADE_GAIN_COLOR,
 		e_uniform_amount
 	};
 	
@@ -3713,6 +3726,13 @@ namespace CppProject
 		VarType project_render_tonemapper;
 		VarType project_render_exposure;
 		VarType project_render_gamma;
+		RealType project_grade_warmth = 0.0;
+		RealType project_grade_lift = 0.0;
+		RealType project_grade_gamma = 1.0;
+		RealType project_grade_gain = 1.0;
+		IntType project_grade_lift_color = c_white;
+		IntType project_grade_gamma_color = c_white;
+		IntType project_grade_gain_color = c_white;
 		VarType project_render_godray_step;
 		VarType project_render_texture_filtering;
 		VarType project_render_transparent_block_texture_filtering;
@@ -5978,6 +5998,7 @@ namespace CppProject
 		VarType rot_point_custom;
 		VarType rot_point;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_history_save();
 		void InitMembers() override;
 	};
@@ -6053,6 +6074,7 @@ namespace CppProject
 	
 	struct obj_list_item: Object
 	{
+		bool animation_layers_action = false;
 		IntType actions_left;
 		IntType actions_right;
 		VarType name;
@@ -7502,6 +7524,10 @@ namespace CppProject
 		IntType tbx_texture_filtering_level;
 		IntType tbx_exposure;
 		IntType tbx_gamma;
+		IntType tbx_grade_warmth;
+		IntType tbx_grade_lift;
+		IntType tbx_grade_gamma;
+		IntType tbx_grade_gain;
 		IntType tbx_glint_speed;
 		IntType tbx_glint_strength;
 		IntType tbx_block_emissive;
@@ -8266,6 +8292,7 @@ namespace CppProject
 		BoolType history_resource_update;
 		IntType project_changed;
 		
+		std::shared_ptr<const MaterialGraph::Document> materialGraph;
 		obj_timeline();
 		~obj_timeline();
 		void InitMembers() override;
@@ -8852,6 +8879,15 @@ namespace CppProject
 	void action_project_render_dof_realistic_blur(ScopeAny self, VarType enabled);
 	void action_project_render_exposure(ScopeAny self, VarType value, VarType add);
 	void action_project_render_gamma(ScopeAny self, VarType value, VarType add);
+	void action_project_grade_warmth(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_lift(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_gamma(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_gain(ScopeAny self, RealType value, VarType add);
+	void action_project_grade_lift_color(ScopeAny self, VarType color);
+	void action_project_grade_gamma_color(ScopeAny self, VarType color);
+	void action_project_grade_gain_color(ScopeAny self, VarType color);
+	BoolType project_grade_color_active(IntType color);
+	BoolType project_grade_parse_color(const StringType& text, IntType& color);
 	void action_project_render_glint_speed(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glint_strength(ScopeAny self, RealType value, VarType add);
 	void action_project_render_glow(ScopeAny self, VarType enabled);
@@ -9321,6 +9357,7 @@ namespace CppProject
 	void action_tl_frame_rot(ScopeAny self, RealType value, BoolType add);
 	void action_tl_frame_rot_xyz(ScopeAny self, VarType rotation);
 	void action_tl_frame_roughness(ScopeAny self, RealType value, VarType add);
+	void action_tl_material_graph(ScopeAny self, VarType text);
 	void action_tl_frame_scale(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_all_axis(ScopeAny self, VarType value, BoolType add);
 	void action_tl_frame_scale_xyz(ScopeAny self, VarType value);
@@ -9535,6 +9572,7 @@ namespace CppProject
 	void action_toolbar_exportmovie_framespersecond(ScopeAny self, VarType value, VarType add);
 	void action_toolbar_exportmovie_include_audio(ScopeAny self);
 	RealType action_toolbar_exportmovie_save(ScopeAny self);
+	void action_show_render_queue(ScopeAny self);
 	RealType action_toolbar_import_asset(ScopeAny self);
 	void action_toolbar_importimage_do_all(ScopeAny self);
 	void action_toolbar_importimage_is_sheet(ScopeAny self, VarType enabled);
@@ -11176,6 +11214,12 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	extern bool modifierQaReference, modifierQaMeasure;
+	extern qint64 modifierQaNs, modifierQaCalls;
+#endif
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);
@@ -14809,6 +14853,15 @@ namespace CppProject
 	#define ID_yesno IntType(3291)
 	#define ID_zip_extract_file IntType(3292)
 	#define ID_zip_is_resource_pack IntType(3293)
+	#define ID_action_show_render_queue IntType(3295)
+	#define ID_action_project_grade_warmth IntType(3296)
+	#define ID_action_project_grade_lift IntType(3297)
+	#define ID_action_project_grade_gamma IntType(3298)
+	#define ID_action_project_grade_gain IntType(3299)
+	#define ID_action_project_grade_lift_color IntType(3300)
+	#define ID_action_project_grade_gamma_color IntType(3301)
+	#define ID_action_project_grade_gain_color IntType(3302)
+	#define ID_action_tl_material_graph IntType(3294)
 	
 	#define M_aa IntType(0)
 	#define M_aa_mode IntType(1)
@@ -18488,5 +18541,16 @@ namespace CppProject
 	#define M_zangle IntType(3675)
 	#define M_zoom IntType(3676)
 	#define M_zoomable IntType(3677)
+	#define M_project_grade_warmth IntType(3685)
+	#define M_tbx_grade_warmth IntType(3686)
+	#define M_project_grade_lift IntType(3687)
+	#define M_project_grade_gamma IntType(3688)
+	#define M_project_grade_gain IntType(3689)
+	#define M_tbx_grade_lift IntType(3690)
+	#define M_tbx_grade_gamma IntType(3691)
+	#define M_tbx_grade_gain IntType(3692)
+	#define M_project_grade_lift_color IntType(3693)
+	#define M_project_grade_gamma_color IntType(3694)
+	#define M_project_grade_gain_color IntType(3695)
 	
 }

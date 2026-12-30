@@ -7,6 +7,12 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/DataStructure.hpp"
+#include <array>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <QElapsedTimer>
+#include <QScopeGuard>
+#endif
 
 namespace CppProject
 {
@@ -541,7 +547,10 @@ namespace CppProject
 		}
 	}
 	
-	ArrType tl_modifier_value_range(IntType modifiertype)
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	bool modifierQaReference = false, modifierQaMeasure = false;
+	qint64 modifierQaNs = 0, modifierQaCalls = 0;
+	static ArrType modifier_value_range_reference(IntType modifiertype)
 	{
 		switch ((IntType)(modifiertype))
 		{
@@ -637,11 +646,118 @@ namespace CppProject
 		
 		return ArrType::From({ IntType(0), -IntType(1) });
 	}
+#endif
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype)
+	{
+		switch ((IntType)(modifiertype))
+		{
+			case e_modifier_PATH:
+			{
+				return { e_value_PATH_OBJ, e_value_PATH_OFFSET };
+			}
+			case e_modifier_IK:
+			{
+				return { e_value_IK_TARGET, e_value_IK_ANGLE_OFFSET };
+			}
+			case e_modifier_BEND_IK:
+			{
+				return { e_value_BEND_IK_TARGET, e_value_BEND_IK_INFLUENCE };
+			}
+			case e_modifier_LOOK_AT:
+			{
+				return { e_value_LOOK_AT_TARGET, e_value_LOOK_AT_BLEND };
+			}
+			case e_modifier_COPY_POS:
+			{
+				return { e_value_POS_TARGET, e_value_COPY_POS_OFFSET_Z };
+			}
+			case e_modifier_COPY_ROT:
+			{
+				return { e_value_ROT_TARGET, e_value_COPY_ROT_OFFSET_Z };
+			}
+			case e_modifier_COPY_SCALE:
+			{
+				return { e_value_SCALE_TARGET, e_value_COPY_SCALE_Z };
+			}
+			case e_modifier_COPY_BEND:
+			{
+				return { e_value_COPY_BEND_TARGET, e_value_COPY_BEND_OFFSET_Z };
+			}
+			case e_modifier_LIMIT_POS:
+			{
+				return { e_value_LIMIT_POS_MIN_ENABLED_X, e_value_LIMIT_POS_MAX_Z };
+			}
+			case e_modifier_LIMIT_ROT:
+			{
+				return { e_value_LIMIT_ROT_MIN_ENABLED_X, e_value_LIMIT_ROT_MAX_Z };
+			}
+			case e_modifier_LIMIT_BEND:
+			{
+				return { e_value_LIMIT_BEND_MIN_ENABLED_X, e_value_LIMIT_BEND_MAX_Z };
+			}
+			case e_modifier_LIMIT_SCALE:
+			{
+				return { e_value_LIMIT_SCALE_MIN_ENABLED_X, e_value_LIMIT_SCALE_MAX_Z };
+			}
+			case e_modifier_FRAMESKIP:
+			{
+				return { e_value_MODIFIER_FRAMESKIP, e_value_MODIFIER_FRAMESKIP_VALUE };
+			}
+			case e_modifier_SHAKE:
+			{
+				return { e_value_MODIFIER_SHAKE, e_value_MODIFIER_SHAKE_KEYFRAME_INFLUENCE };
+			}
+			case e_modifier_AUDIO_REACTIVE:
+			{
+				return { e_value_MODIFIER_AUDIO_REACTIVE, e_value_MODIFIER_AUDIO_STRENGTH };
+			}
+			case e_modifier_FOG_NOISE:
+			{
+				return { e_value_FOG_NOISE_STRENGTH, e_value_FOG_NOISE_POWER };
+			}
+			case e_modifier_FOG_COLOR_RAMP:
+			{
+				return { e_value_FOG_COLOR_RAMP_ENABLED, e_value_FOG_COLOR_RAMP_DIRECTION_Z };
+			}
+			case e_modifier_FOG_EMISSIVE:
+			{
+				return { e_value_FOG_EMISSIVE_COLOR, e_value_FOG_EMISSIVE_SOFTNESS };
+			}
+			case e_modifier_FOG_WIND:
+			{
+				return { e_value_FOG_WIND_ENABLED, e_value_FOG_WIND_TURBULENCE_SCALE };
+			}
+			case e_modifier_FOG_DENSITY_PATH:
+			{
+				return { e_value_FOG_DENSITY_PATH, e_value_FOG_DENSITY_PATH };
+			}
+			case e_modifier_FOG_VOXEL:
+			{
+				return { e_value_FOG_VOXEL_SIZE, e_value_FOG_VOXEL_RANDOMNESS };
+			}
+			case e_modifier_FOG_TOP_CUTOFF:
+			{
+				return { e_value_FOG_TOP_CUTOFF, e_value_FOG_TOP_CUTOFF_SOFTNESS };
+			}
+		}
+		
+		return { IntType(0), -IntType(1) };
+	}
+	
+	ArrType tl_modifier_value_range(IntType modifiertype)
+	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (modifierQaReference)
+			return modifier_value_range_reference(modifiertype);
+#endif
+		const auto bounds = tl_modifier_value_bounds(modifiertype);
+		return ArrType::From({ bounds.first, bounds.last });
+	}
 	
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid)
 	{
-		ArrType range = tl_modifier_value_range(modifiertype);
-		return (vid >= range.IntValue(IntType(0)) && vid <= range.IntValue(IntType(1)));
+		const auto bounds = tl_modifier_value_bounds(modifiertype.ToInt());
+		return (vid >= bounds.first && vid <= bounds.last);
 	}
 	
 	BoolType tl_modifier_is_advanced(IntType modifiertype)
@@ -737,7 +853,8 @@ namespace CppProject
 		return null_;
 	}
 	
-	RealType tl_modifier_apply(VarType target, IntType modifiertype)
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	static RealType modifier_apply_reference(VarType target, IntType modifiertype)
 	{
 		if (target == null_ || !instance_exists(target) || idVar(target, type) == e_tl_type_MODIFIER)
 			return IntType(0);
@@ -783,7 +900,7 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	void tl_modifier_update_values(BoolType temppose)
+	static void modifier_update_values_reference(BoolType temppose)
 	{
 		ArrType modifiers, targets;
 		modifiers = ArrType::From({});
@@ -817,6 +934,98 @@ namespace CppProject
 		}
 		for (IntType i = IntType(0); i < array_length(VarType::CreateRef(targets)); i++)
 			tl_modifier_apply(targets.Value(i));
+	}
+#endif
+	RealType tl_modifier_apply(VarType target, IntType modifiertype)
+	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (modifierQaReference)
+			return modifier_apply_reference(target, modifiertype);
+#endif
+		if (target == null_ || !instance_exists(target))
+			return IntType(0);
+		obj_timeline* tl = ObjTypeOpt(obj_timeline, target.ToInt());
+		if (!tl || tl->type == e_tl_type_MODIFIER || !tl->modifier_values_applied)
+			return IntType(0);
+
+		std::array<obj_timeline*, e_modifier_amount> sources{};
+		bool hasmodifier = false;
+		if (List* children = FindList(tl->tree_list))
+			for (const auto& item : children->vec)
+			{
+				obj_timeline* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
+				if (!child || child->type != e_tl_type_MODIFIER || child->parent != target)
+					continue;
+				hasmodifier = true;
+				if (!(child->hide > 0) && child->modifier_type >= 0 && child->modifier_type < e_modifier_amount)
+					sources[child->modifier_type] = child;
+			}
+		if (hasmodifier)
+			tl->modifier_values_applied = true;
+
+		bool changed = false;
+		const IntType first = modifiertype < 0 ? 0 : std::min(modifiertype, IntType(e_modifier_amount));
+		const IntType limit = modifiertype < 0 || first == e_modifier_amount ? IntType(e_modifier_amount) : first + 1;
+		for (IntType i = first; i < limit; ++i)
+		{
+			const auto bounds = tl_modifier_value_bounds(i);
+			const ArrType& source = sources[i] ? static_cast<const VarType&>(sources[i]->value).Arr() : tl->value_default;
+			for (IntType vid = bounds.first; vid <= bounds.last; ++vid)
+			{
+				const VarType& val = source.ValueRef(vid);
+				if (static_cast<const VarType&>(tl->value).Arr().ValueRef(vid) != val)
+				{
+					tl->value[vid] = val;
+					changed = true;
+				}
+			}
+		}
+		if (changed)
+			tl->update_matrix = true;
+		if (!hasmodifier && modifiertype < 0)
+			tl->modifier_values_applied = false;
+		return 0.0;
+	}
+
+	void tl_modifier_update_values(BoolType temppose)
+	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		QElapsedTimer timer;
+		if (modifierQaMeasure)
+			timer.start();
+		auto measurement = qScopeGuard([&]() {
+			if (timer.isValid())
+			{
+				modifierQaNs += timer.nsecsElapsed();
+				++modifierQaCalls;
+			}
+		});
+		if (modifierQaReference)
+		{
+			modifier_update_values_reference(temppose);
+			return;
+		}
+#endif
+		QVector<IntType> modifiers, targets;
+		withAll (obj_timeline, noone)
+		{
+			if (self->type == e_tl_type_MODIFIER)
+				modifiers.append(self->id);
+			else if (self->modifier_values_applied)
+				targets.append(self->id);
+		}
+		for (IntType modifier : modifiers)
+			if (static_cast<obj_timeline*>(Obj(modifier))->modifier_type == e_modifier_FRAMESKIP)
+				withOne (obj_timeline, modifier, noone)
+					tl_update_values(ScopeAny(self), temppose);
+		for (IntType target : targets)
+			tl_modifier_apply(target, e_modifier_FRAMESKIP);
+		for (IntType modifier : modifiers)
+			if (static_cast<obj_timeline*>(Obj(modifier))->modifier_type != e_modifier_FRAMESKIP)
+				withOne (obj_timeline, modifier, noone)
+					tl_update_values(ScopeAny(self), temppose);
+		for (IntType target : targets)
+			tl_modifier_apply(target);
 	}
 	
 	IntType tl_new_block(VarType tltype, IntType source, BoolType saved)

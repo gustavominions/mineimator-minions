@@ -484,6 +484,10 @@ namespace CppProject
 		DefineObjectMember(ID_obj_tab, M_tbx_texture_filtering_level, tbx_texture_filtering_level, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_exposure, tbx_exposure, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_gamma, tbx_gamma, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_warmth, tbx_grade_warmth, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_lift, tbx_grade_lift, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_gamma, tbx_grade_gamma, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_gain, tbx_grade_gain, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_speed, tbx_glint_speed, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_strength, tbx_glint_strength, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_block_emissive, tbx_block_emissive, INTEGER_t);

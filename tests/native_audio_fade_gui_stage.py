@@ -107,6 +107,10 @@ if args.verify:
     assert record(old,"disk fixture")["area_disk"]==record(active,"disk fixture")["area_disk"]==record(neutral,"disk fixture")["area_disk"]==True
     for field in ("material_graph","keyframes"):
         assert record(old,"layer source")[field]==record(active,"layer source")[field]==record(neutral,"layer source")[field],field
+    curve_keys=record(old,"curve fixture")["keyframes"]
+    assert curve_keys["0"]["CHANNEL_CURVES"]
+    assert curve_keys==record(active,"curve fixture")["keyframes"]==record(neutral,"curve fixture")["keyframes"]
+    assert all("CHANNEL_CURVES" not in key for key in record(old,"layer source")["keyframes"].values())
     fade=("audio_fade_in","audio_fade_out","audio_fade_curve")
     assert tuple(record(active,"fade track")[key] for key in fade)==(.2,.15,0)
     assert not any(key in record(old,"fade track") or key in record(neutral,"fade track") for key in fade)
@@ -133,9 +137,13 @@ else:
     target=call("create_object",type="cube",name="layer target",values={"POS_Y":20})["save_id"]
     for frame,pos in ((0,0),(10,20),(30,40)):
         call("add_keyframe",save_id=source,frame=frame,values={"POS_X":pos,"TRANSITION":"linear"})
-    call("set_keyframe_channel_curve",save_id=source,frame=0,channel="POS_X",ease_in=[.2,.1],ease_out=[.8,.1])
-    clip_id=call("create_animation_layer_clip",save_id=source,name="fade compatibility",start_frame=0,end_frame=10)["clip_id"]
-    call("set_animation_layer",save_id=target,clip_id=clip_id,start_frame=0,weight=.5,mask=7,fade_in=.1,fade_out=.1)
+    clip=call("create_animation_layer_clip",save_id=source,name="fade compatibility",start_frame=0,end_frame=10)
+    assert clip["keyframes"]==2,clip
+    call("set_animation_layer",save_id=target,clip_id=clip["clip_id"],start_frame=0,weight=.5,mask=7,fade_in=.1,fade_out=.1)
+    curve=call("create_object",type="cube",name="curve fixture",values={"POS_Y":35})["save_id"]
+    for frame,pos in ((0,0),(10,20)):
+        call("add_keyframe",save_id=curve,frame=frame,values={"POS_X":pos,"TRANSITION":"linear"})
+    call("set_keyframe_channel_curve",save_id=curve,frame=0,channel="POS_X",ease_in=[.2,.1],ease_out=[.8,.1])
     graph={"version":1,"nodes":[{"id":1,"op":"color","value":[.25,.5,.75]},
            {"id":2,"op":"scalar","value":.2},{"id":3,"op":"scalar","value":.4},{"id":4,"op":"scalar","value":.1}],
            "outputs":{"tint":1,"roughness":2,"metallic":3,"emissive":4}}
@@ -154,6 +162,7 @@ else:
     assert call("project_action",action="save")["saved"]
     saved=json.loads(path.read_bytes())
     assert saved["format"]==44 and saved["animation_layers"]["version"]==3
+    assert next(t for t in saved["timelines"] if t["id"]==curve)["keyframes"]["0"]["CHANNEL_CURVES"]
     assert next(t for t in saved["timelines"] if t["id"]==disk)["area_disk"]==True
     (root/"original44.json").write_bytes(path.read_bytes())
     print("native GUI audio fade format44 coexistence fixture authored",flush=True)

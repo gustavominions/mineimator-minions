@@ -85,9 +85,13 @@ namespace CppProject
 			{
 				VarType areasizex = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) });
 				VarType areasizez = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) });
+				if (idVar(light, area_disk) > 0)
+					areasizez = areasizex;
 				if (areasizex > IntType(0) && areasizez > IntType(0))
 				{
 					lightkey = /*"area:"*/ STR(3567) + idVar(light, save_id) + /*":"*/ STR(1187) + string(areasizex) + /*":"*/ STR(1187) + string(areasizez);
+					if (idVar(light, area_disk) > 0)
+						lightkey += StringType(":disk");
 					DsMap(activekeys)[lightkey] = true;
 				}
 			}

@@ -2,6 +2,7 @@
 #include "AnimationLayerMixer.hpp"
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace CppProject
@@ -50,6 +51,7 @@ namespace CppProject
 		double weight = 1;
 		uint16_t mask = LayerAll;
 		bool enabled = true;
+		uint16_t cycles = 1;
 	};
 
 	inline bool ValidateAnimationClipInstance(const AnimationClipInstance& instance)
@@ -58,7 +60,25 @@ namespace CppProject
 			std::isfinite(instance.start) && instance.start >= 0 &&
 			std::isfinite(instance.speed) && instance.speed > 0 &&
 			std::isfinite(instance.weight) && instance.weight >= 0 && instance.weight <= 1 &&
-			!(instance.mask & ~LayerAll);
+			!(instance.mask & ~LayerAll) && instance.cycles >= 1 && instance.cycles <= 256 &&
+			(instance.cycles == 1 || instance.clip->keys.back().frame > 0);
+	}
+
+	inline std::optional<double> AnimationClipEnd(const AnimationClipInstance& instance, double projectTempo)
+	{
+		if (!instance.clip || instance.clip->keys.empty() || !std::isfinite(projectTempo) || projectTempo <= 0 ||
+			!std::isfinite(instance.clip->tempo) || instance.clip->tempo <= 0 ||
+			!std::isfinite(instance.start) || instance.start < 0 || !std::isfinite(instance.speed) || instance.speed <= 0 ||
+			instance.cycles < 1 || instance.cycles > 256)
+			return std::nullopt;
+		const double span = (instance.clip->keys.back().frame * projectTempo /
+			instance.clip->tempo) / instance.speed;
+		const double end = instance.start + span * instance.cycles;
+		if (!std::isfinite(span) || span < 0 || !std::isfinite(end) || end > 1000000 ||
+			(instance.cycles > 1 && (!(instance.start + span > instance.start) ||
+				!(end > instance.start + span * (instance.cycles - 1)))))
+			return std::nullopt;
+		return end;
 	}
 
 	inline AnimationClipSample SampleAnimationClip(const AnimationClipInstance& instance, double marker, double projectTempo, LayerSample& output)
@@ -71,10 +91,38 @@ namespace CppProject
 
 		const auto& keys = instance.clip->keys;
 		double frame = ((marker - instance.start) * instance.clip->tempo / projectTempo) * instance.speed;
-		if (!std::isfinite(frame))
+		if (!std::isfinite(frame) || instance.cycles < 1 || instance.cycles > 256)
 			return AnimationClipSample::Invalid;
-		if (frame < 0 || frame > keys.back().frame)
-			return AnimationClipSample::Inactive;
+		if (instance.cycles == 1)
+		{
+			if (frame < 0 || frame > keys.back().frame)
+				return AnimationClipSample::Inactive;
+		}
+		else
+		{
+			const auto end = AnimationClipEnd(instance, projectTempo);
+			if (!end)
+				return AnimationClipSample::Invalid;
+			if (marker < instance.start || marker > *end)
+				return AnimationClipSample::Inactive;
+			if (marker == *end)
+				frame = keys.back().frame;
+			else
+			{
+				const double span = (keys.back().frame * projectTempo / instance.clip->tempo) / instance.speed;
+				int cycle = int(std::clamp(std::floor((marker - instance.start) / span),
+					0.0, double(instance.cycles - 1)));
+				if (cycle > 0 && marker < instance.start + span * cycle)
+					--cycle;
+				if (cycle + 1 < instance.cycles && marker >= instance.start + span * (cycle + 1))
+					++cycle;
+				const double cycleStart = instance.start + span * cycle;
+				frame = ((marker - cycleStart) * instance.clip->tempo / projectTempo) * instance.speed;
+				if (!std::isfinite(frame))
+					return AnimationClipSample::Invalid;
+				frame = std::clamp(frame, 0.0, keys.back().frame);
+			}
+		}
 		const auto next = std::lower_bound(keys.begin(), keys.end(), frame,
 			[](const AnimationClipKey& key, double value) { return key.frame < value; });
 		LayerSample sample;

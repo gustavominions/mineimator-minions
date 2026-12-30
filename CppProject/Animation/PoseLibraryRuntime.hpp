@@ -7,14 +7,14 @@
 
 namespace CppProject
 {
-	inline bool LoadPoseLibrary(const QString& filename, PoseCatalog& output)
+	inline bool LoadPoseLibrary(const QString& filename, PoseCatalog& output, IntType format = PoseLibraryProjectFormat)
 	{
 		QFile file(filename);
 		if (!file.open(QIODevice::ReadOnly))
 			return false;
 		const QJsonDocument json = QJsonDocument::fromJson(file.readAll());
 		const QJsonObject root = json.object();
-		return json.isObject() && root["format"].toDouble(-1) == PoseLibraryProjectFormat &&
+		return json.isObject() && root["format"].toDouble(-1) == format &&
 			PoseLibraryJson::Decode(root["pose_library"].toObject(), output);
 	}
 

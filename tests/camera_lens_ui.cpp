@@ -65,6 +65,7 @@ namespace CppProject
 			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
 			std::vector<qint64> visible(cols,0);
 			std::vector<qint64> density(129 * 129,0);
+			std::array<std::array<qint64,256>,4> histogram{};
 			std::vector<std::array<int,3>> rgbMin(cols,{255,255,255}), rgbMax(cols,{0,0,0});
 			std::vector<std::array<qint64,3>> rgbSum(cols);
 			for (int y = 0; y < source.height(); ++y)
@@ -78,6 +79,8 @@ namespace CppProject
 					hi[c] = std::max(hi[c],luma);
 					sum[c] += luma;
 					++visible[c];
+					for (int ch=0; ch<3; ++ch) ++histogram[ch][pixel[ch]];
+					++histogram[3][(2126*pixel[0]+7152*pixel[1]+722*pixel[2]+5000)/10000];
 					for (int ch=0; ch<3; ++ch)
 					{
 						rgbMin[c][ch]=std::min(rgbMin[c][ch],int(pixel[ch]));
@@ -110,7 +113,7 @@ namespace CppProject
 				}
 			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
 			auto* tabs = scopeDialog->findChild<QTabWidget*>("viewportScopesTabs");
-			check(tabs && tabs->count()==2 && tabs->tabText(1)=="RGB parade", "Native RGB parade tab missing");
+			check(tabs && tabs->count()==3 && tabs->tabText(1)=="RGB parade" && tabs->tabText(2)=="Histogram", "Native RGB parade tab missing");
 			tabs->setCurrentIndex(1);
 			qApp->processEvents();
 			auto* rgbPlot = scopeDialog->findChild<QLabel*>("viewportScopesRgbParade");
@@ -140,6 +143,27 @@ namespace CppProject
 					}
 				}
 			std::fprintf(stderr, "native viewport RGB parade exact channel ranges and means passed\n");
+			tabs->setCurrentIndex(2);
+			qApp->processEvents();
+			auto* tonePlot=scopeDialog->findChild<QLabel*>("viewportScopesHistogram");
+			auto* toneValues=scopeDialog->findChild<QTableWidget*>("viewportScopesHistogramValues");
+			check(tonePlot && tonePlot->isVisible() && toneValues && toneValues->rowCount()==256 && toneValues->columnCount()==5,
+				"Native viewport histogram tab missing");
+			const QImage toneImage=tonePlot->pixmap(Qt::ReturnByValue).toImage();
+			check(toneImage.size()==QSize(768,256), "Native histogram plot dimensions differ");
+			const QColor colors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			for (int bin=0; bin<256; ++bin)
+			{
+				check(toneValues->item(bin,0)->text().toInt()==bin, "Native histogram code label differs");
+				for (int ch=0; ch<4; ++ch)
+				{
+					check(toneValues->item(bin,ch+1)->text().toLongLong()==histogram[ch][bin], "Native histogram exact pixel bin differs");
+					const int x=(ch%2)*384+bin, y=(ch/2)*128+126;
+					check(toneImage.pixelColor(x,y)==(histogram[ch][bin] ? colors[ch] : QColor(24,24,24)),
+						"Native histogram occupancy plot differs from source pixels");
+				}
+			}
+			std::fprintf(stderr,"native viewport histogram exact RGB luma bins and alpha coverage passed\n");
 			close->click();
 			qApp->processEvents();
 			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");

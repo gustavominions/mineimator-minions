@@ -57,5 +57,18 @@ int main()
 	assert(parade.waveform[1].visiblePixels == 1);
 	for (int c = 0; c < 3; ++c)
 		assert(parade.rgbRange[1].minimum[c] == 128.0/255 && parade.rgbRange[1].maximum[c] == 128.0/255);
+	assert(parade.histogram.empty());
+	const auto histogram = AnalyzeRgbaScopes(swatches,4,1,2,0,false,true);
+	assert(histogram.histogram.size()==4);
+	assert(histogram.histogram[0][255]==1 && histogram.histogram[0][0]==1 && histogram.histogram[0][128]==1);
+	assert(histogram.histogram[1][0]==2 && histogram.histogram[1][128]==1);
+	assert(histogram.histogram[2][255]==1 && histogram.histogram[2][0]==1 && histogram.histogram[2][128]==1);
+	assert(histogram.histogram[3][54]==1 && histogram.histogram[3][18]==1 && histogram.histogram[3][128]==1);
+	for (const auto& channel : histogram.histogram)
+	{
+		int total=0;
+		for (auto count : channel) total+=int(count);
+		assert(total==3);
+	}
 	return 0;
 }

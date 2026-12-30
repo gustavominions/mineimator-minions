@@ -358,6 +358,28 @@ namespace CppProject
 		verify(originalOrder, originalA, "initial");
 		move(2, {0, 1, 2, 3}, {0, 6, 10, 12});
 		move(4, {0, 1, 3, 2}, {0, 8, 12, 13});
+		tl_deselect_all();
+		tl_keyframe_select(af[1]);
+		tl_keyframe_select(af[2]);
+		app_update_tl_edit(appScope);
+		global::_app->timeline_marker = IntType(0);
+		global::_app->timeline_mouse_pos = IntType(4);
+		action_tl_keyframes_scale_start(appScope);
+		global::_app->timeline_mouse_pos = IntType(5);
+		action_tl_keyframes_scale(appScope);
+		action_tl_keyframes_move_done(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale 1.25");
+		selectOther(false);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale undo");
+		checkSelection(true, false);
+		selectOther(true);
+		action_toolbar_redo(appScope);
+		verify(originalOrder, {0, 5, 10, 12}, "native scale redo");
+		checkSelection(true, true);
+		action_toolbar_undo(appScope);
+		verify(originalOrder, originalA, "native scale final undo");
+		std::fprintf(stderr, "native timeline scale action and history passed\n");
 		std::fprintf(stderr, "native keyframe move replay and collision checks passed\n");
 		std::fflush(stderr);
 	}

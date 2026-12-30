@@ -1469,6 +1469,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Light timeline save_id")},
+				{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"legacy", "inverse_square"}}}}}},
+				{"required", QJsonArray{"save_id", "mode"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_light_falloff", "Select native legacy or realistic inverse-square light falloff for up to 256 explicit lights in one undo action. No animation, child timeline, selection or light strength changes.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Area light timeline save_id");
 			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
 			shape["enum"] = QJsonArray{"rectangle", "disk"};
@@ -2375,6 +2384,7 @@ namespace CppProject
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_renderer_visibility") return ToolSetRendererVisibility(args);
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
+		if (name == "set_light_falloff") return ToolSetLightFalloff(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2831,7 +2841,10 @@ namespace CppProject
 			o["renderer_visibility"] = QJsonObject{{"quick", bool(tl->mode_visible.Value(e_renderer_QUICK))},
 				{"standard", bool(tl->mode_visible.Value(e_renderer_STANDARD))}, {"realistic", bool(tl->mode_visible.Value(e_renderer_REALISTIC))}};
 		if (type_is_light(tl->type))
+		{
 			o["casts_shadows"] = bool(tl->shadows > 0);
+			o["falloff_mode"] = tl->realistic_falloff > 0 ? "inverse_square" : "legacy";
+		}
 		if (tl->type == e_tl_type_AREA_LIGHT)
 			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
@@ -3597,6 +3610,60 @@ namespace CppProject
 		global::_app->project_changed = true;
 		view_changed();
 		return result();
+	}
+
+	QJsonObject McpServer::ToolSetLightFalloff(const QJsonObject& args)
+	{
+		if (!ClipEditorIdle() || load_active())
+			return MakeTextResult("Finish the active editor operation first.", true);
+		if (args.size() != 1 || !args["targets"].isArray() || args["targets"].toArray().isEmpty() ||
+			args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide 1 to 256 explicit light falloff targets.", true);
+		struct Target
+		{
+			obj_timeline* light;
+			bool inverseSquare;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const auto& value : args["targets"].toArray())
+		{
+			const auto item = value.toObject();
+			const QString mode = item["mode"].toString();
+			if (item.size() != 2 || !item["save_id"].isString() || item["save_id"].toString().isEmpty() ||
+				item["save_id"].toString().size() > 256 || (mode != "legacy" && mode != "inverse_square"))
+				return MakeTextResult("Each target needs save_id and legacy or inverse_square falloff.", true);
+			auto* light = FindTimelineByArg(item);
+			if (!light || !type_is_light(light->type) || light->lock > 0 || seen.contains(light->id))
+				return MakeTextResult("Choose distinct unlocked point, spot or area lights.", true);
+			seen.insert(light->id);
+			const bool inverse = mode == "inverse_square";
+			const bool differs = bool(light->realistic_falloff > 0) != inverse;
+			targets.push_back({light, inverse, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_realistic_falloff, false);
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.inverseSquare;
+				history_save_var(ScopeAny(history.ToInt()), target.light->id, target.light->realistic_falloff, value);
+				target.light->realistic_falloff = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray rows;
+		for (const auto& target : targets)
+			rows.append(QJsonObject{{"save_id", target.light->save_id.ToStr().QStr()},
+				{"mode", target.inverseSquare ? "inverse_square" : "legacy"}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"targets", rows}});
 	}
 
 	QJsonObject McpServer::ToolSetLightShadows(const QJsonObject& args)

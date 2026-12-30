@@ -1,0 +1,126 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace CppProject::Render
+{
+	struct WaveformColumn
+	{
+		double minLuma = 0.0;
+		double meanLuma = 0.0;
+		double maxLuma = 0.0;
+		double meanR = 0.0;
+		double meanG = 0.0;
+		double meanB = 0.0;
+		std::int64_t visiblePixels = 0;
+	};
+
+	struct VectorscopeSummary
+	{
+		std::int64_t visiblePixels = 0;
+		double meanCb = 0.0;
+		double meanCr = 0.0;
+		double meanChroma = 0.0;
+		double maxChroma = 0.0;
+		double skinToneAlignedRatio = 0.0;
+		std::array<std::int64_t, 12> hueSectors{};
+	};
+
+	struct RenderScopes
+	{
+		std::vector<WaveformColumn> waveform;
+		VectorscopeSummary vectorscope;
+	};
+
+	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32)
+	{
+		RenderScopes scopes;
+		if (!rgba || width <= 0 || height <= 0)
+			return scopes;
+		const int cols = std::clamp(waveformColumns, 1, std::min(width, 256));
+		scopes.waveform.resize(static_cast<std::size_t>(cols));
+		for (auto& c : scopes.waveform)
+			c.minLuma = 1.0;
+
+		double sumCb = 0.0, sumCr = 0.0, sumChroma = 0.0, maxChroma = 0.0;
+		std::int64_t skinAligned = 0;
+		std::int64_t totalVisible = 0;
+		constexpr double Pi = 3.14159265358979323846;
+
+		for (int y = 0; y < height; ++y)
+		{
+			const std::uint8_t* row = rgba + static_cast<std::size_t>(y) * width * 4;
+			for (int x = 0; x < width; ++x, row += 4)
+			{
+				const std::uint8_t alpha = row[3];
+				if (!alpha)
+					continue;
+				const double r = row[0] / 255.0;
+				const double g = row[1] / 255.0;
+				const double b = row[2] / 255.0;
+				// Rec.709 luma and chroma (Cb, Cr in [-0.5, 0.5])
+				const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+				const double cb = -0.1146 * r - 0.3854 * g + 0.5000 * b;
+				const double cr =  0.5000 * r - 0.4542 * g - 0.0458 * b;
+				const double chroma = std::hypot(cb, cr);
+
+				const int col = std::min(cols - 1, (x * cols) / width);
+				auto& wc = scopes.waveform[static_cast<std::size_t>(col)];
+				wc.minLuma = std::min(wc.minLuma, luma);
+				wc.maxLuma = std::max(wc.maxLuma, luma);
+				wc.meanLuma += luma;
+				wc.meanR += r;
+				wc.meanG += g;
+				wc.meanB += b;
+				++wc.visiblePixels;
+
+				++totalVisible;
+				sumCb += cb;
+				sumCr += cr;
+				sumChroma += chroma;
+				maxChroma = std::max(maxChroma, chroma);
+				if (chroma > 0.02)
+				{
+					double angle = std::atan2(cr, cb) * (180.0 / Pi);
+					if (angle < 0.0)
+						angle += 360.0;
+					const int sector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
+					++scopes.vectorscope.hueSectors[static_cast<std::size_t>(sector)];
+					// Standard Rec.709 skin-tone I-line sits near ~123 degrees (+/- 15 deg)
+					if (angle >= 108.0 && angle <= 138.0)
+						++skinAligned;
+				}
+			}
+		}
+
+		for (auto& wc : scopes.waveform)
+		{
+			if (wc.visiblePixels > 0)
+			{
+				const double inv = 1.0 / static_cast<double>(wc.visiblePixels);
+				wc.meanLuma *= inv;
+				wc.meanR *= inv;
+				wc.meanG *= inv;
+				wc.meanB *= inv;
+			}
+			else
+				wc.minLuma = 0.0;
+		}
+
+		scopes.vectorscope.visiblePixels = totalVisible;
+		if (totalVisible > 0)
+		{
+			const double inv = 1.0 / static_cast<double>(totalVisible);
+			scopes.vectorscope.meanCb = sumCb * inv;
+			scopes.vectorscope.meanCr = sumCr * inv;
+			scopes.vectorscope.meanChroma = sumChroma * inv;
+			scopes.vectorscope.maxChroma = maxChroma;
+			scopes.vectorscope.skinToneAlignedRatio = skinAligned * inv;
+		}
+		return scopes;
+	}
+}

@@ -335,7 +335,7 @@ namespace CppProject
 		{
 			NbtStream stream(bytesRaw, QHash<NbtType, QVector<StringType>>({
 				{ TAG_INT, { "version", "DataVersion", "Id", "SpawnX", "SpawnY", "SpawnZ", "Dimension" }},
-				{ TAG_STRING, { "LevelName", "Dimension" }},
+				{ TAG_STRING, { "LevelName", "Dimension", "dimension" }},
 				{ TAG_LIST, { "Pos", "Rotation" }},
 				{ TAG_COMPOUND, { "Data", "Player", "spawn" }},
 				{ TAG_INT_ARRAY, { "pos" }}
@@ -375,6 +375,8 @@ namespace CppProject
 				if (spawnPos.Size() != 3)
 					throw QString("Invalid world spawn position");
 				info.spawnPos = { (RealType)spawnPos[0], (RealType)spawnPos[1], (RealType)spawnPos[2] };
+				if (spawn->GetType("dimension") == TAG_STRING)
+					info.spawnDim = spawn->String("dimension").Replaced("minecraft:", "");
 			}
 			else if ((data->GetType("SpawnX") == TAG_INT))
 				info.spawnPos = { (RealType)data->Int("SpawnX"), (RealType)data->Int("SpawnY"), (RealType)data->Int("SpawnZ") };
@@ -432,7 +434,7 @@ namespace CppProject
 				QFileInfoList playerFiles = playerDir.entryInfoList(
 					{ "*.dat" },
 					QDir::Files | QDir::NoSymLinks | QDir::Readable,
-					QDir::Time | QDir::Reversed // Newest first
+					QDir::Time // Newest first
 				);
 
 				if (!playerFiles.isEmpty())
@@ -459,20 +461,13 @@ namespace CppProject
 		}
 
 		// Find dimensions
-		StringType overworldPath, netherPath, endPath;
-		QDir dimensionsDir(dir + "/dimensions/minecraft");
-		if (dimensionsDir.exists())
-		{
-			overworldPath = dir + "/dimensions/minecraft/overworld/region";
-			netherPath = dir + "/dimensions/minecraft/the_nether/region";
-			endPath = dir + "/dimensions/minecraft/the_end/region";
-		}
-		else // Pre-26.1
-		{
-			overworldPath = dir + "/region";
-			netherPath = dir + "/DIM-1/region";
-			endPath = dir + "/DIM1/region";
-		}
+		auto dimensionPath = [&](const QString& name, const QString& legacyPath) {
+			QString path = dir + "/dimensions/minecraft/" + name + "/region";
+			return QDir(path).exists() ? path : dir + legacyPath;
+		};
+		StringType overworldPath = dimensionPath("overworld", "/region");
+		StringType netherPath = dimensionPath("the_nether", "/DIM-1/region");
+		StringType endPath = dimensionPath("the_end", "/DIM1/region");
 
 		StringType filter = "*.mca";
 		QDir overworldDir(overworldPath, filter, QDir::Name | QDir::IgnoreCase, QDir::Files | QDir::NoDotAndDotDot);

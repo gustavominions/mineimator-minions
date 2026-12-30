@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import urllib.request
 import uuid
 
@@ -86,6 +87,45 @@ try:
     targets = [folder, sibling, cube]
     call("select_timelines", save_ids=[folder, sibling])
     selected = [call("get_timeline", save_id=sid)["selected"] for sid in targets]
+
+    missing = prefix + "-not-present"
+    calls = [
+        ("get_app_state", {}), ("list_timelines", {}),
+        ("select_timelines", {"save_ids": [sibling, missing]}),
+        ("select_timelines", {"save_ids": [missing]}),
+        ("select_timelines", {"save_ids": [sibling, 7]}),
+        ("get_app_state", {}), ("list_timelines", {}),
+    ]
+    payload = []
+    for name, arguments in calls:
+        rid += 1
+        payload.append({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}})
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        replies = json.load(response)
+    replies = {reply["id"]: reply for reply in replies}
+    assert len(replies) == len(payload), replies
+    results = [replies[entry["id"]]["result"] for entry in payload]
+    assert all(results[i].get("isError", False) for i in (2, 3, 4)), results
+    assert missing in results[2]["content"][0]["text"] and missing in results[3]["content"][0]["text"]
+    def decoded(index):
+        result = results[index]
+        assert not result.get("isError", False), result
+        return json.loads(result["content"][0]["text"])
+    assert decoded(0) == decoded(5), (decoded(0), decoded(5))
+    assert decoded(1) == decoded(6), (decoded(1), decoded(6))
+    assert call("select_timelines", save_ids=[sibling, sibling])["selected_count"] == 1
+    assert [item["save_id"] for item in call("list_timelines")["timelines"] if item["selected"]] == [sibling]
+    assert call("select_timelines", save_ids=[])["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    assert call("select_timelines", save_ids=[sibling])["selected_count"] == 1
+    assert call("select_timelines")["selected_count"] == 0
+    assert not any(item["selected"] for item in call("list_timelines")["timelines"])
+    call("select_timelines", save_ids=[folder, sibling])
+    assert [call("get_timeline", save_id=sid)["selected"] for sid in targets] == selected
+    print("selection requests validated atomically")
 
     def assert_names(expected):
         names = [call("get_timeline", save_id=sid)["name"] for sid in targets]
@@ -182,10 +222,81 @@ try:
     call("get_timelines", save_ids=["invalid-timeline"], error=True)
     call("get_timelines", save_ids=[folder], include_keyframes="false", error=True)
 
+    mirror_a = create("surface", prefix + "-mirror-a")
+    mirror_b = create("surface", prefix + "-mirror-b")
+    call("select_timelines", save_ids=[folder, sibling])
+    mirror_selection = call("get_app_state")["selected_save_ids"]
+
+    def assert_mirrors(a, b):
+        first = call("get_timeline", save_id=mirror_a)
+        second = call("get_timeline", save_id=mirror_b)
+        assert (first["planar_mirror"], second["planar_mirror"]) == (a, b), (first, second)
+        assert call("get_app_state")["selected_save_ids"] == mirror_selection
+        return first, second
+
+    assert_mirrors(False, False)
+    call("set_planar_mirror", save_id=mirror_a, enabled=True)
+    assert_mirrors(True, False)
+    material = call("set_planar_mirror", save_id=mirror_a, mix=0.25, roughness=0.5, tint="#204060")
+    expected_material = material["planar_mirror_settings"]
+    assert abs(expected_material["mix"] - 0.25) < 1e-6
+    assert abs(expected_material["roughness"] - 0.5) < 1e-6
+    assert expected_material["tint"].lower() == "#204060"
+    call("set_planar_mirror", save_id=mirror_b, enabled=True)
+    call("set_planar_mirror", save_id=mirror_b, enabled=True)
+    before_mirrors = assert_mirrors(True, True)
+    before_cube = call("get_timeline", save_id=cube)
+    call("set_planar_mirror", save_id=cube, enabled=True, error=True)
+    call("set_planar_mirror", save_id=mirror_a, enabled="false", mix=0.75, error=True)
+    assert call("get_timeline", save_id=cube) == before_cube
+    assert assert_mirrors(True, True) == before_mirrors
+
+    call("history_action", action="undo")
+    first, _ = assert_mirrors(True, False)
+    assert first["planar_mirror_settings"] == expected_material
+    call("history_action", action="undo")
+    assert_mirrors(False, False)
+    call("history_action", action="redo")
+    first, _ = assert_mirrors(True, False)
+    assert first["planar_mirror_settings"] == expected_material
+    call("history_action", action="redo")
+    assert assert_mirrors(True, True) == before_mirrors
+    call("history_action", action="undo")
+    call("history_action", action="undo")
+    assert_mirrors(False, False)
+    print("planar mirror history verified")
+
     label = create("text", prefix + "-text", text="#abcdef")
     assert call("get_timeline", save_id=label)["text"] == "#abcdef"
     call("set_timeline_values", save_id=label, values={"TEXT": cube})
     assert call("get_timeline", save_id=label)["text"] == cube
+
+    root_cube = create("cube", prefix + "-aim-root")
+    call("add_keyframe", save_id=root_cube, frame=0, values={"POS_Y": 0, "TRANSITION": "linear"})
+    call("add_keyframe", save_id=root_cube, frame=20, values={"POS_Y": 20})
+    call("set_playback", marker=4, playing=False)
+    before_look = call("get_app_state")
+    root_before = call("get_timeline", save_id=root_cube)
+    call("set_timeline_values", save_id=root_cube, frame=900, look_at=[10, 30, 10],
+         values={"NOT_A_REAL_PROPERTY": 1}, error=True)
+    call("add_keyframe", save_id=root_cube, frame=901, look_at=[10, 30, 10],
+         values={"POS_X": "invalid"}, error=True)
+    call("set_timeline_values", save_id=root_cube, frame=902, look_at=[10, 30, 10],
+         values=[], error=True)
+    call("add_keyframe", save_id=root_cube, frame=903, values=[], error=True)
+    call("set_timeline_values", save_id=root_cube, frame=904, look_at=[10, 30, 10], text=123, error=True)
+    assert call("get_app_state") == before_look
+    assert call("get_timeline", save_id=root_cube) == root_before
+
+    looked = call("set_timeline_values", save_id=root_cube, frame=10, look_at=[14, 30, 10],
+                  values={"POS_X": 4})
+    assert looked["frame"] == 10
+    pose = next(k["values"] for k in call("get_timeline", save_id=root_cube)["keyframes"] if k["frame"] == 10)
+    assert abs(pose["POS_X"] - 4) < 1e-6 and abs(pose["POS_Y"] - 10) < 1e-6, pose
+    angles = {"ROT_X": -math.degrees(math.atan2(10, math.hypot(10, 20))),
+              "ROT_Z": math.degrees(math.atan2(10, 20))}
+    for name, angle in angles.items():
+        assert abs((pose[name] - angle + 180) % 360 - 180) < 1e-5, pose
 
     cam = create("camera", prefix + "-camera")
     call("camera_look_at", save_id=cam, target=[0, 50, 20])

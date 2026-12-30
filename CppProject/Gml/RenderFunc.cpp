@@ -12,6 +12,7 @@
 #include "Render/PrimitiveRenderer.hpp"
 #include "Render/Raycast.hpp"
 #include "Render/VertexBufferRenderer.hpp"
+#include "Render/ExportReadbackProbe.hpp"
 
 #include <cmath>
 #include <limits>
@@ -557,11 +558,21 @@ namespace CppProject
 	{
 		if (Surface* surf = FindSurface(id))
 		{
+			ExportIoProbe probe("png", surf->size.width(), surf->size.height());
 			GFX->SubmitBatch();
 			QSaveFile output(filename.QStr());
 			QByteArray format = QFileInfo(filename.QStr()).suffix().toLatin1();
-			return output.open(QIODevice::WriteOnly) &&
-				surf->ToImage().save(&output, format.constData()) && output.commit();
+			if (!output.open(QIODevice::WriteOnly))
+				return false;
+			probe.Mark(probe.phase1);
+			QImage image = surf->ToImage();
+			probe.Mark(probe.phase2);
+			if (!image.save(&output, format.constData()))
+				return false;
+			probe.Mark(probe.phase3);
+			const bool saved = output.commit();
+			probe.Mark(probe.phase4);
+			return saved;
 		}
 		return false;
 	}

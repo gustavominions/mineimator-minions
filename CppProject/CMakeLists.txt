@@ -304,7 +304,7 @@ file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 	"${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/*.hpp"
 )
-foreach(SOURCE_DIR Asset Function Generated Gml Library Mcp Render Type World)
+foreach(SOURCE_DIR Animation Asset Function Generated Gml Library Mcp Render Type World)
 	file(GLOB_RECURSE DIRECTORY_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 		"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_DIR}/*.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_DIR}/*.hpp"
@@ -334,6 +334,12 @@ qt5_wrap_cpp(WORLD_MOC_SOURCES
 	TARGET ${PROJECT_NAME}
 )
 target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
+
+option(MINEIMATOR_WORLD_LIFECYCLE_TEST "Build the editor world lifecycle test driver" OFF)
+if(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp")
+	target_compile_definitions(${PROJECT_NAME} PRIVATE MINEIMATOR_WORLD_LIFECYCLE_TEST=1)
+endif()
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})
 
 # Precompiled header for Common.hpp (also force-included across all TUs)

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
 #include "Library/ProjectBackup.hpp"
 
 namespace CppProject
@@ -99,6 +100,8 @@ namespace CppProject
 			
 			case 2378: // timeline/list
 			{
+				list_item_add(StringType("Animation layers and clips..."), null_, /*""*/ STR(0), null_, icons_LIBRARY, null_, null_, true);
+				static_cast<obj_list_item*>(Obj(global::list_item_last))->animation_layers_action = true;
 				list_item_add(text_get({ /*"context_menu/tl/add_folder"*/ STR(2379) }), null_, text_control_name(static_cast<obj_keybind*>(Obj(global::keybinds.Value(e_keybind_CREATE_FOLDER)))->keybind), null_, icons_FOLDER, null_, ID_action_tl_folder, true);
 				list_item_add(text_get({ /*"context_menu/tl/select_keyframes"*/ STR(2380) }), sVar(context_menu_value), /*""*/ STR(0), null_, icons_KEYFRAME, null_, ID_action_tl_select_keyframes);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled = sVar(context_menu_value) == null_;
@@ -126,6 +129,8 @@ namespace CppProject
 			
 			case 96: // timeline
 			{
+				list_item_add(StringType("Animation layers and clips..."), null_, /*""*/ STR(0), null_, icons_LIBRARY, null_, null_, true);
+				static_cast<obj_list_item*>(Obj(global::list_item_last))->animation_layers_action = true;
 				list_item_add(text_get({ /*"context_menu/tl/keyframes/transition"*/ STR(2391) }), null_, /*""*/ STR(0), null_, icons_EASE_IN_OUT, icons_CHEVRON_RIGHT_TINY, null_, true);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->disabled = !sBool(timeline_settings_keyframes);
 				static_cast<obj_list_item*>(Obj(global::list_item_last))->context_menu_script = ID_menu_transitions;
@@ -624,6 +629,11 @@ namespace CppProject
 		static_cast<obj_list_item*>(Obj(item))->hover = hover;
 		if (hover && static_cast<obj_list_item*>(Obj(item))->interact)
 			sInt(mouse_cursor) = cr_handpoint;
+		if (static_cast<obj_list_item*>(Obj(item))->animation_layers_action && hover && sBool(mouse_left_released))
+		{
+			QueueAnimationLayerDialog();
+			return true;
+		}
 		if (static_cast<obj_list_item*>(Obj(item))->script > 0 && hover && sBool(mouse_left_released))
 		{
 			global::list_item_script = static_cast<obj_list_item*>(Obj(item))->script;
@@ -766,7 +776,7 @@ namespace CppProject
 			return IntType(0);
 		if (script == ID_res_load_start)
 			object = ds_priority_find_max(global::load_queue);
-		if (sInt(popup_current) != sInt(popup_loading))
+		if (sInt(popup_current) != sInt(popup_loading) || sStr(popup_ani_type) == /*"hide"*/ STR(14))
 		{
 			sInt(popup_current) = sInt(popup_loading);
 			sVar(popup_ani) = IntType(0);

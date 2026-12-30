@@ -17,6 +17,7 @@
 #include "Render/Raycast.hpp"
 #include "Render/TexturePage.hpp"
 #include "Render/VertexBufferRenderer.hpp"
+#include "World/World.hpp"
 
 #include <QCoreApplication>
 #include <QDesktopWidget>
@@ -574,6 +575,12 @@ namespace CppProject
 
 	AppHandler::~AppHandler()
 	{
+		if (Region::loader)
+		{
+			Region::loader->Stop();
+			deleteAndReset(Region::loader);
+		}
+
 		StringType::qThreadActive = false;
 	}
 
@@ -584,10 +591,12 @@ namespace CppProject
 		if (!qApp)
 			return 0;
 
-		if (mcpEnabled)
+		if (mcpEnabled || !headless)
 		{
 			mcpServer = new McpServer();
-			mcpServer->Start(mcpPort);
+			mcpServer->InitializeRenderQueuePersistence();
+			if (mcpEnabled)
+				mcpServer->Start(mcpPort);
 		}
 
 		int result = qApp->exec();
@@ -597,6 +606,12 @@ namespace CppProject
 			mcpServer->Stop();
 			delete mcpServer;
 			mcpServer = nullptr;
+		}
+
+		if (Region::loader)
+		{
+			Region::loader->Stop();
+			deleteAndReset(Region::loader);
 		}
 
 	#if OS_WINDOWS
@@ -686,6 +701,10 @@ namespace CppProject
 		
 		return win;
 	}
+
+	#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+	void RunWorldLifecycleTest();
+	#endif
 
 	void AppHandler::timerEvent(QTimerEvent* event)
 	{
@@ -778,8 +797,14 @@ namespace CppProject
 				
 				if (drawFrame)
 				{
+					if (mcpServer && win == mainWindow)
+						mcpServer->PumpRenderQueue();
 					app_event_step(global::_app->id);
 					app_event_draw(global::_app->id);
+				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
+					if (win == mainWindow)
+						RunWorldLifecycleTest();
+				#endif
 				}
 			}
 			catch (AppEndRequest)

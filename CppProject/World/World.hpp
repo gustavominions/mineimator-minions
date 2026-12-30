@@ -3,6 +3,8 @@
 #include "FastVector.hpp"
 #include "Render/Mesh.hpp"
 #include "NBT.hpp"
+#include <QTimer>
+#include "RegionPauseState.hpp"
 
 #define PREVIEW_ZNEAR 1.0
 #define PREVIEW_ZFAR 10000.0
@@ -175,7 +177,7 @@ namespace CppProject
 	{
 		QString name;
 		IntType version, dataVersion = 0;
-		BoolType hasPlayer;
+		BoolType hasPlayer = false;
 		VecType spawnPos, playerPos, playerRot;
 		QString playerDim;
 		QHash<QString, QDir> dimDir;
@@ -201,12 +203,14 @@ namespace CppProject
 
 		// Adds a save from the given root directory, returns whether successful.
 		static BoolType AddSave(QString dir);
+		static BoolType ReadSave(QString dir, SaveInfo& info, BoolType readPlayer = true);
 
 		// Apply the selected block filter settings, returns whether the world needs reloading.
 		static BoolType ApplyFilter();
 
 		// Export the blocks and block entities inside the selected box.
 		static void ExportSchematic(const WorldBox& box, const QString& filename);
+		static void ExportLocalSchematic(const QString& root, const QString& dimension, const WorldBox& box, const QString& filename);
 
 		static QDir currentRegionsDir;
 		static Preview* preview;
@@ -459,16 +463,25 @@ namespace CppProject
 	{
 		Q_OBJECT
 	public:
+		using PauseAction = RegionPauseState::Action;
 		RegionLoader();
+		void Pause(PauseAction action);
+		void Resume();
+		PauseAction TakePause(quint64 token);
+		bool HasPause() const { return state.HasPause(); }
+		bool IsActive() const { return state.Active(); }
+		void Stop();
 
 	signals:
-		void UpdateDone();
+		void Paused(quint64 token);
 
-	public slots:
+	private slots:
 		void UpdateLoadRegions();
 
-	public:
-		std::atomic<BoolType> active{ true };
+	private:
+		RegionPauseState state;
+		QThread* worker = nullptr;
+		QTimer* timer = nullptr;
 	};
 
 	// A collection of sections.
@@ -525,7 +538,7 @@ namespace CppProject
 		// Stores the vertices in a chunk.
 		struct VertexData
 		{
-			uint16_t blockData;
+			uint32_t blockData;
 			uint32_t index;
 		};
 

@@ -53,8 +53,10 @@ namespace CppProject
 				return false;
 			}
 			const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
-			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
-			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses))
+			const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
+			const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat) ||
+				(diskProject && ds_map_exists(rootmap, StringType("pose_library")));
+			if (poseLibrary && !LoadPoseLibrary(fn.ToStr().QStr(), poses, global::load_format.ToInt()))
 			{
 				ds_map_destroy(rootmap);
 				global::load_format = previousFormat;
@@ -64,9 +66,9 @@ namespace CppProject
 				return false;
 			}
 			hasLayers = global::load_format == IntType(AnimationLayerProjectFormat) ||
-				((channelCurves || poseLibrary) && ds_map_exists(rootmap, StringType("animation_layers")));
+				((channelCurves || poseLibrary || diskProject) && ds_map_exists(rootmap, StringType("animation_layers")));
 			bool validLayers = true;
-			if (hasLayers && (channelCurves || poseLibrary))
+			if (hasLayers && (channelCurves || poseLibrary || diskProject))
 			{
 				QFile file(fn.ToStr().QStr());
 				QJsonParseError parseError;

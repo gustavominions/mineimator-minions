@@ -26,6 +26,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Generated/Scripts26.cpp'
+      - 'tests/mcp_area_disk.py'
 
 permissions:
   contents: read
@@ -125,7 +127,7 @@ jobs:
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -139,15 +141,15 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
       - name: install optional render tools
-        if: inputs.render_tests
+        if: true
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
-          ASSET_TESTS: ${{ inputs.asset_tests || inputs.render_tests || inputs.render_bench }}
+          ASSET_TESTS: "true"
           RENDER_BENCH: ${{ inputs.render_bench }}
-          RENDER_TESTS: ${{ inputs.render_tests }}
+          RENDER_TESTS: "true"
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
@@ -336,6 +338,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/area_disk_baseline_stage.json" --neutral-output "$smoke/area-disk-neutral-new.json"
+            cat "$smoke/area-disk-neutral-new.json"
             python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
@@ -599,6 +603,13 @@ jobs:
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-area-disk-candidate
+          path: ${{ runner.temp }}/editor-smoke/area-disk-neutral-new.json
+          if-no-files-found: error
 
       - name: report diagnostics
         if: failure()

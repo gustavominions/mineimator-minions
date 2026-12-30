@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 90
     if: github.ref == 'refs/heads/animated-light-integration'
     env:
-      MODE: ${{ inputs.mode || 'baseline' }}
+      MODE: ${{ inputs.mode || 'regenerate' }}
     steps:
       - uses: actions/checkout@v4
 

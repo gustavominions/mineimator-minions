@@ -1410,6 +1410,14 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Area light timeline save_id");
+			QJsonObject shape = MakeProp("string", "Static projected area shape; disk uses LIGHT_AREA_SIZE_X as diameter and preserves the stored Z size.");
+			shape["enum"] = QJsonArray{"rectangle", "disk"};
+			p["shape"] = shape;
+			tools.append(MakeToolDef("set_area_light_shape", "Select a rectangular or circular projected area light. One undo step; does not change animation or simulate a physical soft-shadow emitter.", p, {"save_id", "shape"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Timeline save_id");
 			p["name"] = MakeProp("string", "Timeline display name");
 			p["frame"] = MakeProp("integer", "Optional frame number to create/update a keyframe; defaults to current marker");
@@ -2051,6 +2059,7 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
 		if (name == "set_light_temperature") return ToolSetLightTemperature(args);
 		if (name == "camera_look_at") return ToolCameraLookAt(args);
@@ -2419,6 +2428,8 @@ namespace CppProject
 	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
+		if (tl->type == e_tl_type_AREA_LIGHT)
+			o["area_light_shape"] = tl->area_disk > 0 ? "disk" : "rectangle";
 		o["animated"] = bool(tl->animated);
 		o["values"] = SerializeValues(tl->value, tl->value_default);
 
@@ -2922,6 +2933,23 @@ namespace CppProject
 			view_changed();
 		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
+	}
+
+	QJsonObject McpServer::ToolSetAreaLightShape(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["save_id"].isString() || args["save_id"].toString().isEmpty() || !args["shape"].isString())
+			return MakeTextResult("Specify an area light save_id and rectangle or disk shape.", true);
+		const QString shape = args["shape"].toString();
+		if (shape != "rectangle" && shape != "disk")
+			return MakeTextResult("Area light shape must be rectangle or disk.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing)
+			return MakeTextResult("Finish the active editor operation first.", true);
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl || tl->type != e_tl_type_AREA_LIGHT || tl->lock > 0)
+			return MakeTextResult("Choose an unlocked area light.", true);
+		const bool changed = area_disk_apply(tl, shape == "disk");
+		return MakeJsonResult(QJsonObject{{"save_id", tl->save_id.ToStr().QStr()}, {"shape", shape}, {"changed", changed}});
 	}
 
 	QJsonObject McpServer::ToolSetTimelineValues(const QJsonObject& args)
@@ -6715,6 +6743,8 @@ namespace CppProject
 		{
 			obj_timeline* tl = nodes[i];
 			const QString saveId = tl->save_id.ToStr().QStr();
+			if (tl->type == e_tl_type_AREA_LIGHT && tl->area_disk > 0)
+				return MakeTextResult("Rig export cannot preserve circular area lights yet. Save the project instead.", true);
 			if (saveId.isEmpty() || saveIds.contains(saveId))
 				return MakeTextResult("Invalid rig timeline IDs.", true);
 			saveIds.insert(saveId);

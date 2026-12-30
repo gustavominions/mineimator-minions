@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+import time
 import urllib.request
 import zlib
 
@@ -36,6 +37,21 @@ def call(name, /, *, raw=False, error=False, **args):
 WIDTH = HEIGHT = 256
 def render(camera):
     state = call("get_app_state")
+    if not state["render_queue"]["editor_idle"]:
+        initial = state
+        expected_idle = copy.deepcopy(initial)
+        expected_idle["render_queue"]["editor_idle"] = True
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            time.sleep(.1)
+            state = call("get_app_state")
+            if state["render_queue"]["editor_idle"]:
+                assert state == expected_idle, (initial,state)
+                break
+            assert state == initial, (initial,state)
+        else:
+            raise AssertionError(("editor did not become idle", state))
+    assert state["render_queue"]["editor_idle"]
     images = {}
     for renderer in ("standard", "realistic", "quick"):
         result = call("render_camera_frame", raw=True, renderer=renderer, camera_save_id=camera,
@@ -240,8 +256,23 @@ with tempfile.TemporaryDirectory(prefix="minions-area-disk-") as tmp:
         for z in (0,190):
             call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_Z":z})
             assert render(camera) == disk
+        call("set_timeline_flags",save_id=area,hide=True)
+        current_off = render(camera)
+        assert current_off == off, (hashes(current_off),hashes(off))
+        call("set_timeline_flags",save_id=area,hide=False)
+        assert render(camera) == disk
         call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_X":0})
-        assert render(camera) == off
+        assert area_shape(area)[1]["LIGHT_AREA_SIZE_X"] == 0
+        zero_disk = render(camera)
+        print("AREA_DISK_ZERO", hashes(zero_disk), hashes(current_off), area_shape(area), flush=True)
+        assert zero_disk == current_off, (hashes(zero_disk),hashes(current_off))
+        set_shape(area,"rectangle",True)
+        zero_rectangle = render(camera)
+        print("AREA_RECTANGLE_ZERO_LEGACY", hashes(zero_rectangle), hashes(current_off), hashes(rect), flush=True)
+        assert all(zero_rectangle[r] == current_off[r] for r in ("standard","realistic"))
+        assert zero_rectangle["quick"] == rect["quick"]
+        set_shape(area,"disk",True)
+        assert render(camera) == current_off
         call("set_timeline_values",save_id=area,values={"LIGHT_AREA_SIZE_X":80,"LIGHT_AREA_SIZE_Z":80})
         assert render(camera) == disk
         set_shape(area,"rectangle",True)

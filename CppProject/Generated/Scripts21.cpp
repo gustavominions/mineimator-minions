@@ -10,6 +10,48 @@
 
 namespace CppProject
 {
+	bool HasDiskAreaLights()
+	{
+		withAll (obj_timeline, noone)
+			if (self->type == e_tl_type_AREA_LIGHT && self->area_disk > 0)
+				return true;
+		return false;
+	}
+
+	bool area_disk_apply(obj_timeline* tl, BoolType enable)
+	{
+		if (!tl || tl->type != e_tl_type_AREA_LIGHT || tl->lock > 0 || BoolType(tl->area_disk) == enable)
+			return false;
+		VarType hobj = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_area_disk, false);
+		history_save_var(ScopeAny(hobj.ToInt()), tl->id, tl->area_disk, enable);
+		tl->area_disk = enable;
+		global::_app->project_changed = true;
+		render_world_changed();
+		view_changed();
+		return true;
+	}
+
+	void action_tl_area_disk(ScopeAny self, VarType enable)
+	{
+		if (global::history_undo || global::history_redo)
+		{
+			auto* entry = ObjTypeOpt(obj_history, global::history_data.ToInt());
+			if (!entry)
+				return;
+			for (IntType i = 0; i < entry->save_var_amount; ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(entry->save_var_save_id.Value(i)).ToInt());
+				if (tl && tl->type == e_tl_type_AREA_LIGHT)
+					tl->area_disk = global::history_undo ? entry->save_var_old_value.Value(i) : entry->save_var_new_value.Value(i);
+			}
+			render_world_changed();
+			view_changed();
+			return;
+		}
+		if (global::tl_edit_amount == IntType(1))
+			area_disk_apply(ObjTypeOpt(obj_timeline, global::tl_edit.ToInt()), BoolType(enable));
+	}
+
 	void action_tl_planar_mirror(ScopeAny self, VarType enable)
 	{
 		if (global::history_undo)

@@ -39,7 +39,8 @@ try {
     if (!$test.WaitForExit(120000)) { throw "native pose fixture exceeded deadline" }
     if ($test.ExitCode -ne 0) { throw "native pose fixture failed: $($test.ExitCode)" }
     $evidence = Get-Content -Raw "$root\fixture-out.log"
-    if ($evidence -notmatch 'native pose library panel one undo existing keys and selected target isolation passed' -or
+    if ($evidence -notmatch 'native pose library panel file save/load, recipe and undo passed' -or
+        $evidence -notmatch 'native pose library panel one undo existing keys and selected target isolation passed' -or
         $evidence -notmatch 'native pose library panel capture, clone, rename, delete, pinned target, apply and persistence passed') { throw "missing native grouped pose panel evidence" }
   } finally {
     if (!$test.HasExited) { Stop-Process -Id $test.Id -Force }

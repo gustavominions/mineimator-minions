@@ -455,6 +455,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
             grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
+            grep -F 'native audio left resize undo redo, collision, trim-only and unrelated selection verified' "$smoke/audio-preview.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
               env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1

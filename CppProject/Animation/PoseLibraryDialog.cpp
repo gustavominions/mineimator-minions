@@ -5,6 +5,10 @@
 
 #include <QDialog>
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -50,7 +54,7 @@ namespace CppProject
 				name = new QLineEdit;
 				name->setObjectName("name");
 				name->setMaxLength(128);
-				name->setPlaceholderText("Pose name");
+				name->setPlaceholderText("Pose name or import as");
 				frame = new QLineEdit(QString::number(std::round(global::_app->timeline_marker.ToReal()), 'f', 0));
 				frame->setObjectName("frame");
 				form->addRow("Name", name);
@@ -70,6 +74,8 @@ namespace CppProject
 				layout->addLayout(row);
 				auto* mirrorRow = new QHBoxLayout;
 				mirror = Button(mirrorRow, "Mirror clone", "mirror");
+				exportFile = Button(mirrorRow, "Save pose...", "exportFile");
+				importFile = Button(mirrorRow, "Load pose...", "importFile");
 				mirrorRow->addStretch(1);
 				layout->addLayout(mirrorRow);
 				status = new QLabel;
@@ -100,6 +106,8 @@ namespace CppProject
 				connect(rename, &QPushButton::clicked, this, [this] { Execute("rename"); });
 				connect(remove, &QPushButton::clicked, this, [this] { Execute("delete"); });
 				connect(apply, &QPushButton::clicked, this, [this] { Execute("apply"); });
+				connect(exportFile, &QPushButton::clicked, this, [this] { ChooseFile(true); });
+				connect(importFile, &QPushButton::clicked, this, [this] { ChooseFile(false); });
 
 				auto* timer = new QTimer(this);
 				connect(timer, &QTimer::timeout, this, [this] { Refresh(); Trace(); });
@@ -166,6 +174,74 @@ namespace CppProject
 				rename->setEnabled(idle && selected);
 				remove->setEnabled(idle && selected);
 				apply->setEnabled(idle && selected && !target.isEmpty());
+				exportFile->setEnabled(idle && selected);
+				importFile->setEnabled(idle);
+			}
+
+			void ChooseFile(bool save)
+			{
+				if (!PoseLibraryEditorIdle() || (save && SelectedId().isEmpty()))
+					return;
+				if (fileDialog)
+				{
+					fileDialog->raise();
+					return;
+				}
+				const QString id = SelectedId();
+				const QString overrideName = name->isModified() ? name->text().trimmed() : QString();
+				const auto snapshot = global::_app->pose_library;
+				auto* picker = new QFileDialog(this);
+				fileDialog = picker;
+				picker->setAttribute(Qt::WA_DeleteOnClose);
+				picker->setObjectName("poseFileDialog");
+				picker->setOption(QFileDialog::DontUseNativeDialog);
+				picker->setOption(QFileDialog::DontConfirmOverwrite);
+				picker->setWindowModality(Qt::WindowModal);
+				picker->setWindowTitle(save ? "Save pose" : "Load pose");
+				picker->setNameFilter("Creative pose (*.mipose)");
+				picker->setDefaultSuffix("mipose");
+				picker->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+				picker->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+				const QString directory = global::_app->project_folder.QStr();
+				if (!directory.isEmpty() && QDir(directory).exists())
+					picker->setDirectory(directory);
+				if (save)
+					picker->selectFile("pose.mipose");
+				const QPointer<QFileDialog> active(picker);
+				connect(picker, &QFileDialog::accepted, this, [this, active, snapshot, id, overrideName, save] {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (active && qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA"))
+					{
+						std::fprintf(stderr, "POSE_LIBRARY_FILE_ACCEPTED wid=%llu save=%d\n",
+							static_cast<unsigned long long>(active->winId()), save ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+					if (!isVisible() || !active || active.data() != fileDialog.data() || !PoseLibraryEditorIdle() ||
+						global::_app->pose_library != snapshot)
+					{
+						status->setText("Pose library changed or editor is busy. Reopen the file dialog.");
+						return;
+					}
+					const auto files = active->selectedFiles();
+					if (files.size() != 1)
+						return;
+					QJsonObject args{{"action", save ? "export_file" : "import_file"}, {"path", files.front()}};
+					if (save)
+						args["pose_id"] = id;
+					else if (!overrideName.isEmpty())
+						args["name"] = overrideName;
+					const auto result = ExecutePoseLibraryAction(args);
+					if (!result.error.isEmpty())
+					{
+						status->setText(result.error);
+						return;
+					}
+					status->setText(save ? "Pose file saved." : "Pose imported. Select Apply pose to keyframe it.");
+					if (!save)
+						Refresh(true, result.value["id"].toString());
+				});
+				picker->open();
 			}
 
 			void Execute(const QString& action)
@@ -210,12 +286,37 @@ namespace CppProject
 				const QPoint checkCenter = grouped->mapToGlobal(QPoint(8, grouped->height() / 2));
 				std::fprintf(stderr, "POSE_LIBRARY_UI grouped wid=%llu x=%d y=%d enabled=%d\n",
 					static_cast<unsigned long long>(winId()), checkCenter.x(), checkCenter.y(), grouped->isEnabled() ? 1 : 0);
-				for (QWidget* control : std::array<QWidget*, 9>{useSelection, name, frame, capture, clone, rename, remove, apply, mirror})
+				for (QWidget* control : std::array<QWidget*, 11>{useSelection, name, frame, capture, clone, rename, remove, apply, mirror, exportFile, importFile})
 				{
 					const QPoint center = control->mapToGlobal(control->rect().center());
 					std::fprintf(stderr, "POSE_LIBRARY_UI %s wid=%llu x=%d y=%d enabled=%d\n",
 						control->objectName().toUtf8().constData(), static_cast<unsigned long long>(winId()),
 						center.x(), center.y(), control->isEnabled() ? 1 : 0);
+				}
+				if (fileDialog && fileDialog->isVisible())
+				{
+					auto* edit = fileDialog->findChild<QLineEdit*>("fileNameEdit");
+					auto* box = fileDialog->findChild<QDialogButtonBox*>("buttonBox");
+					auto* accept = box ? box->button(fileDialog->acceptMode() == QFileDialog::AcceptSave ?
+						QDialogButtonBox::Save : QDialogButtonBox::Open) : nullptr;
+					const auto selected = fileDialog->selectedFiles();
+					if (selected.size() == 1 && accept)
+					{
+						const QFileInfo info(selected.front());
+						std::fprintf(stderr, "POSE_LIBRARY_FILE_SELECTION wid=%llu path=%s enabled=%d exists=%d\n",
+							static_cast<unsigned long long>(fileDialog->winId()),
+							info.absoluteFilePath().toUtf8().toHex().constData(),
+							accept->isEnabled() ? 1 : 0, info.isFile() ? 1 : 0);
+					}
+					for (QWidget* control : std::array<QWidget*,2>{edit, accept})
+						if (control && control->isVisible())
+						{
+							const QPoint center = control->mapToGlobal(control->rect().center());
+							std::fprintf(stderr, "POSE_LIBRARY_UI %s wid=%llu x=%d y=%d enabled=%d\n",
+								control == edit ? "fileName" : "fileAccept",
+								static_cast<unsigned long long>(fileDialog->winId()), center.x(), center.y(),
+								control->isEnabled() ? 1 : 0);
+						}
 				}
 				for (int i = 0; i < poses->count(); ++i)
 				{
@@ -247,6 +348,9 @@ namespace CppProject
 			QPushButton* rename;
 			QPushButton* remove;
 			QPushButton* apply;
+			QPushButton* exportFile;
+			QPushButton* importFile;
+			QPointer<QFileDialog> fileDialog;
 		};
 
 		QPointer<PoseDialog> dialog;

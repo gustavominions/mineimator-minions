@@ -750,7 +750,7 @@ namespace CppProject
 		static QElapsedTimer deadline;
 		static int phase = 0;
 		static IntType resourceCount = 0;
-		if (root.isEmpty() || phase < 0 || phase >= 7)
+		if (root.isEmpty() || phase < 0 || phase >= 13)
 			return;
 		auto fail = [&](const QString& message)
 		{

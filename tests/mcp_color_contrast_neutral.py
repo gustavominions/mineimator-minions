@@ -76,17 +76,19 @@ with tempfile.TemporaryDirectory(prefix="minions-grade-neutral-") as tmp:
                  values={"CAM_FX_CONTRAST": 0.2, "CAM_FX_BRIGHTNESS": 0.05,
                          "CAM_FX_SATURATION": 0.6, "CAM_FX_VIBRANCE": 0.15})
             assert call("project_action", action="save")["saved"]
-        for warmth, lift, gamma, gain in configurations:
+        for index, (warmth, lift, gamma, gain) in enumerate(configurations):
             grade = call("set_color_grading", warmth=warmth, lift=lift, grade_gamma=gamma, gain=gain)
             assert (grade["warmth"], grade["lift"], grade["grade_gamma"], grade["gain"]) == (warmth, lift, gamma, gain)
-            for name in ("lift_color", "grade_gamma_color", "gain_color"):
-                assert grade.get(name, "#FFFFFF") == "#FFFFFF"
+            colors = ("#FFFFFF", "#FFFFFF", "#FFFFFF") if index < 2 else ("#D08040", "#4080D0", "#80D040")
+            grade = call("set_color_grading", lift_color=colors[0], grade_gamma_color=colors[1], gain_color=colors[2])
+            assert tuple(grade[name] for name in ("lift_color", "grade_gamma_color", "gain_color")) == colors
+            assert grade.get("contrast", 1) == 1 and grade.get("contrast_pivot", 0.5) == 0.5
             for renderer in ("standard", "realistic"):
                 for transparent in (False, True):
                     hashes = [render(camera, renderer, transparent) for _ in range(2)]
                     assert hashes[0] == hashes[1], (active, warmth, lift, gamma, gain, renderer, transparent, hashes)
                     report = {"camera_correction": active, "warmth": warmth, "lift": lift,
-                              "grade_gamma": gamma, "gain": gain, "renderer": renderer,
+                              "grade_gamma": gamma, "gain": gain, "rgb": colors, "renderer": renderer,
                               "transparent": transparent, "png_sha256": hashes[0]}
                     reports.append(report)
                     print("NEUTRAL_SHA " + json.dumps(report, sort_keys=True), flush=True)
@@ -97,4 +99,4 @@ for start in (0, 16):
         assert len({reports[start + offset + 4 * config]["png_sha256"] for config in range(4)}) == 4, reports
 print("NEUTRAL_RESULT " + json.dumps({"revision": opts.revision, "graphics": opts.graphics,
                                                "results": reports}, sort_keys=True), flush=True)
-print("32 neutral/master-only and camera-correction PNG cases repeated exactly")
+print("32 neutral contrast, master/RGB and camera-correction PNG cases repeated exactly")

@@ -1346,6 +1346,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"description", "Distinct timeline save_ids and new display names."},
+				{"items", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+					{"save_id", MakeProp("string", "Timeline save_id")}, {"new_name", MakeProp("string", "New name")}}},
+					{"required", QJsonArray{"save_id", "new_name"}}, {"additionalProperties", false}}}};
+			tools.append(MakeToolDef("rename_timelines", "Rename multiple timelines atomically in one native undo action.", p, {"targets"}));
+		}
+		{
+			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Child timeline save_id");
 			p["parent_save_id"] = MakeProp("string", "New parent timeline save_id, or 'root'");
 			tools.append(MakeToolDef("set_timeline_parent", "Reparent a timeline in the scene hierarchy.", p, {"save_id", "parent_save_id"}));
@@ -1883,6 +1892,7 @@ namespace CppProject
 		if (name == "duplicate_timeline") return ToolDuplicateTimeline(args);
 		if (name == "select_timelines") return ToolSelectTimelines(args);
 		if (name == "rename_timeline") return ToolRenameTimeline(args);
+		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
 		if (name == "set_timeline_values") return ToolSetTimelineValues(args);
@@ -2526,6 +2536,65 @@ namespace CppProject
 			global::_app->project_changed = true;
 		}
 		return MakeJsonResult(SerializeTimelineSummary(tl));
+	}
+
+	QJsonObject McpServer::ToolRenameTimelines(const QJsonObject& args)
+	{
+		const QJsonValue input = args["targets"];
+		if (!input.isArray())
+			return MakeTextResult("targets must be an array.", true);
+		const QJsonArray items = input.toArray();
+		if (items.isEmpty() || items.size() > 256)
+			return MakeTextResult("Expected 1 to 256 rename targets.", true);
+
+		struct Target
+		{
+			obj_timeline* timeline;
+			StringType name;
+			bool changed;
+		};
+		QVector<Target> targets;
+		targets.reserve(items.size());
+		QSet<IntType> seen;
+		int changed = 0;
+		for (int i = 0; i < items.size(); ++i)
+		{
+			const QJsonObject item = items[i].toObject();
+			if (item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || !item["new_name"].isString())
+				return MakeTextResult(QString("targets[%1] requires save_id and new_name strings.").arg(i), true);
+			const VarType id = save_id_find(StringType(item["save_id"].toString()));
+			auto* timeline = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+			if (!timeline || seen.contains(timeline->id))
+				return MakeTextResult(QString("targets[%1]: timeline missing or duplicated.").arg(i), true);
+			seen.insert(timeline->id);
+			const QString name = item["new_name"].toString();
+			const bool differs = timeline->name.ToStr().QStr() != name;
+			targets.push_back({timeline, StringType(name), differs});
+			changed += differs;
+		}
+
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_name, false);
+			for (const Target& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				history_save_var(ScopeAny(history.ToInt()), target.timeline->id,
+					target.timeline->name, target.name);
+				target.timeline->name = target.name;
+				tl_update_display_name(ScopeAny(target.timeline->id));
+			}
+			global::_app->project_changed = true;
+		}
+
+		QJsonArray results;
+		for (const Target& target : targets)
+			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
+				{"name", target.timeline->display_name.ToStr().QStr()}, {"new_name", target.name.QStr()},
+				{"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"changed", changed}, {"undo_grouped", true}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolSetTimelineParent(const QJsonObject& args)

@@ -196,10 +196,12 @@ jobs:
           Move-Item -LiteralPath $shaders -Destination $hidden
           try {
             $proof = Join-Path $env:RUNNER_TEMP "video-template-checks.log"
-            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks | Tee-Object -FilePath $proof
+            Get-Command ffmpeg, ffprobe -ErrorAction Stop | Out-Null
+            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks --movie-range | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
             if ($cameraOutput -notmatch 'native font binding project released and temporary directory removed') { throw "missing disposable font cleanup evidence" }
+            if ($cameraOutput -notmatch 'native movie popup range summary follows selected and full timeline, output fps and actual export' -or $cameraOutput -notmatch 'native GUI MP4 visibility schedules exact expected visible/hidden clip gains') { throw "missing native movie range and output evidence" }
             if ($cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or
                 $cameraOutput -notmatch 'native camera relative preview resolution follows evaluated portrait and scope keys with exact PNG and state parity' -or
                 $cameraOutput -notmatch 'native camera safe-frame lens fit matches analytic limit, predicted pivots and actual rendered color bounds' -or

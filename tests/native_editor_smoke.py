@@ -64,6 +64,7 @@ def main():
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
     parser.add_argument("--camera-checks", action="store_true")
+    parser.add_argument("--movie-range", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -127,6 +128,8 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                if opts.movie_range:
+                    checks.append(("mcp_native_movie_hidden_audio.py", ("--fixture-directory", str(root / "native-movie-audio"))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
@@ -149,6 +152,19 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
+        if opts.movie_range:
+            fixture = root / "native-movie-audio"
+            movie_env = env.copy()
+            movie_env["MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE"] = str(fixture)
+            movie = subprocess.run([str(app), "--gfx", opts.gfx, "--no-mcp"], cwd=app.parent,
+                                   env=movie_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   timeout=240, encoding="utf-8", errors="replace")
+            print(movie.stdout, flush=True)
+            assert movie.returncode == 0, movie.returncode
+            assert "native movie popup range summary follows selected and full timeline, output fps and actual export" in movie.stdout
+            assert "native GUI movie hidden audio toggle and authored project passed" in movie.stdout
+            subprocess.run([sys.executable, str(tests / "mcp_native_movie_hidden_audio.py"),
+                            "--verify", "--fixture-directory", str(fixture)], env=env, check=True, timeout=120)
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

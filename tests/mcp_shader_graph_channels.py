@@ -321,7 +321,7 @@ with tempfile.TemporaryDirectory(prefix="minions-rgb-nodes-") as tmp:
         assert call("get_shader_graph",save_id=shape)==committed
     call("set_shader_graph",save_id=shape,graph=duplicate_graph)
     assert call("get_shader_graph",save_id=shape)==duplicated
-print("native material graph duplicate nodes exact outputs, rendering, history and versions 1-6 passed")
+    print("native material graph duplicate nodes exact outputs, rendering, history and versions 1-6 passed")
     uniform7=graph(7,[color(1,[1,0,0]),scalar(2,.25),node(3,"hue_shift",[1,2]),
         scalar(4,.5),node(5,"hsv_saturation",[3,4]),node(6,"red",[5])],{"tint":5,"roughness":6})
     u7=call("set_shader_graph",save_id=shape,graph=uniform7)

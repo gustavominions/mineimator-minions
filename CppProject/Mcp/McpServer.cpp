@@ -1902,6 +1902,7 @@ namespace CppProject
 			p["remove_background"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Render with transparent background alpha channel"}};
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Return preview stage wall times in milliseconds"}};
+			p["camera_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.125}, {"maximum", 1}, {"description", "Render at a fraction of the evaluated camera resolution at the requested frame. Cannot combine with width or height."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -2195,6 +2196,21 @@ namespace CppProject
 					{"new_frame", MakeProp("integer", "New audio clip start")}}},
 					{"required", QJsonArray{"save_id", "frame", "new_frame"}}, {"additionalProperties", false}}}};
 			tools.append(MakeToolDef("move_audio_clips", "Move existing audio clips within their tracks in one native undo action. Reject occupied start positions; clip overlap is allowed.", p, {"targets"}));
+		}
+		{
+			QJsonObject properties{{"save_id", MakeProp("string", "Animated non-audio timeline save_id")},
+				{"frame", MakeProp("integer", "Existing keyframe")}, {"new_frame", MakeProp("integer", "Destination frame")}};
+			QJsonObject p{{"targets", QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", properties},
+					{"required", QJsonArray{"save_id", "frame", "new_frame"}}, {"additionalProperties", false}}}}}};
+			tools.append(MakeToolDef("move_keyframes", "Move existing non-audio keyframes to explicit frames in one native undo action. Reject collisions; preserve key values, curves and selection.", p, {"targets"}));
+			properties.remove("new_frame");
+			p["targets"] = QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", 256},
+				{"items", QJsonObject{{"type", "object"}, {"properties", properties},
+					{"required", QJsonArray{"save_id", "frame"}}, {"additionalProperties", false}}}};
+			p["pivot"] = MakeProp("integer", "Nonnegative pivot frame");
+			p["factor"] = MakeProp("number", "Positive time scale; destination is round(pivot + (frame-pivot)*factor)");
+			tools.append(MakeToolDef("retime_keyframes", "Stretch or compress explicitly listed non-audio keyframes around a pivot, one native undo action. Reject out-of-range or rounded collisions; preserve key values and curves.", p, {"targets", "pivot", "factor"}));
 		}
 		{
 			QJsonObject p;
@@ -2541,6 +2557,8 @@ namespace CppProject
 		if (name == "set_audio_clip_gains") return ToolSetAudioClipGains(args);
 		if (name == "set_audio_clip_ranges") return ToolSetAudioClipRanges(args);
 		if (name == "move_audio_clips") return ToolMoveAudioClips(args);
+		if (name == "move_keyframes") return ToolMoveExistingKeys(args, false);
+		if (name == "retime_keyframes") return ToolRetimeKeyframes(args);
 		if (name == "list_audio_clips") return ToolListAudioClips(args);
 		if (name == "timeline_markers") return ToolTimelineMarkers(args);
 		if (name == "get_audio_track_meter") return ToolGetAudioTrackMeter(args);
@@ -9882,11 +9900,40 @@ namespace CppProject
 
 	QJsonObject McpServer::ToolMoveAudioClips(const QJsonObject& args)
 	{
+		return ToolMoveExistingKeys(args, true);
+	}
+
+	QJsonObject McpServer::ToolRetimeKeyframes(const QJsonObject& args)
+	{
+		const double pivot = args["pivot"].toDouble(-1), factor = args["factor"].toDouble(0);
+		const QJsonArray inputs = args["targets"].toArray();
+		if (args.size() != 3 || !args["pivot"].isDouble() || !ValidKeyframeFrame(pivot) ||
+			!args["factor"].isDouble() || !std::isfinite(factor) || factor <= 0 ||
+			!args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
+			return MakeTextResult("Provide a valid pivot, positive factor and 1 to 256 existing keyframes.", true);
+		QJsonArray targets;
+		for (const auto& input : inputs)
+		{
+			QJsonObject item = input.toObject();
+			RealType frame;
+			if (!input.isObject() || item.size() != 2 || !item["save_id"].isString() || !ReadFrame(item, frame, true))
+				return MakeTextResult("Each target requires save_id and frame.", true);
+			const double destination = std::round(pivot + (frame - pivot) * factor);
+			if (!ValidKeyframeFrame(destination))
+				return MakeTextResult("Retimed frame is out of range.", true);
+			item["new_frame"] = destination;
+			targets.append(item);
+		}
+		return ToolMoveExistingKeys(QJsonObject{{"targets", targets}}, false);
+	}
+
+	QJsonObject McpServer::ToolMoveExistingKeys(const QJsonObject& args, bool audioOnly)
+	{
 		if (!ClipEditorIdle() || load_active())
 			return MakeTextResult("Pause playback and finish the current editor operation first.", true);
 		const QJsonArray inputs = args["targets"].toArray();
 		if (args.size() != 1 || !args["targets"].isArray() || inputs.isEmpty() || inputs.size() > MaxKeyframeBatch)
-			return MakeTextResult("Provide 1 to 256 existing audio clips.", true);
+			return MakeTextResult(audioOnly ? "Provide 1 to 256 existing audio clips." : "Provide 1 to 256 existing keyframes.", true);
 		struct Target
 		{
 			obj_timeline* track;
@@ -9907,15 +9954,19 @@ namespace CppProject
 				!item["new_frame"].isDouble() || !ValidKeyframeFrame(to))
 				return MakeTextResult("Each target requires save_id, frame and valid new_frame.", true);
 			obj_timeline* track = FindTimelineByArg(item);
-			if (!track || track->type != e_tl_type_AUDIO_TRACK || !track->animated || track->lock)
-				return MakeTextResult("An unlocked animated audio track is required.", true);
+			if (!track || (track->type == e_tl_type_AUDIO_TRACK) != audioOnly || !track->animated || track->lock)
+				return MakeTextResult(audioOnly ? "An unlocked animated audio track is required." :
+					"An unlocked animated non-audio timeline is required.", true);
 			obj_keyframe* key = FindKeyframe(track, from);
 			if (!key || byKey.contains(key->id))
-				return MakeTextResult("Audio keyframe is missing or duplicated.", true);
-			const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
-			obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
-			if (!source || source->type != e_res_type_SOUND || !source->ready || !(source->sound_samples > 0))
-				return MakeTextResult("Each clip requires a ready sound resource.", true);
+				return MakeTextResult(audioOnly ? "Audio keyframe is missing or duplicated." : "Keyframe is missing or duplicated.", true);
+			if (audioOnly)
+			{
+				const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+				obj_resource* source = sourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, sourceId.ToInt());
+				if (!source || source->type != e_res_type_SOUND || !source->ready || !(source->sound_samples > 0))
+					return MakeTextResult("Each clip requires a ready sound resource.", true);
+			}
 			byKey.insert(key->id, targets.size());
 			trackIds.insert(track->id);
 			targets.push_back({track, key, from, to});
@@ -9925,14 +9976,14 @@ namespace CppProject
 			auto* track = ObjTypeOpt(obj_timeline, id);
 			List* keys = FindList(track->keyframe_list);
 			if (!keys)
-				return MakeTextResult("Audio track has no native keyframe list.", true);
+				return MakeTextResult(audioOnly ? "Audio track has no native keyframe list." : "Timeline has no native keyframe list.", true);
 			QVector<QPair<RealType, IntType>> order;
 			order.reserve(keys->vec.size());
 			for (IntType n = 0; n < keys->vec.size(); ++n)
 			{
 				auto* key = ObjTypeOpt(obj_keyframe, keys->vec[n].value.ToInt());
 				if (!key || !std::isfinite(key->position.ToReal()))
-					return MakeTextResult("Invalid native audio keyframe.", true);
+					return MakeTextResult(audioOnly ? "Invalid native audio keyframe." : "Invalid native keyframe.", true);
 				const auto found = byKey.constFind(key->id);
 				if (found != byKey.constEnd())
 				{
@@ -9947,7 +9998,7 @@ namespace CppProject
 			for (IntType n = 0; n < order.size(); ++n)
 			{
 				if (n > 0 && order[n - 1].first == order[n].first)
-					return MakeTextResult("Audio clip destination is occupied or duplicated.", true);
+					return MakeTextResult(audioOnly ? "Audio clip destination is occupied or duplicated." : "Keyframe destination is occupied or duplicated.", true);
 				const auto found = byKey.constFind(order[n].second);
 				if (found != byKey.constEnd())
 					targets[found.value()].newIndex = n;
@@ -9957,7 +10008,7 @@ namespace CppProject
 		for (const Target& target : targets)
 		{
 			if (target.oldIndex < 0 || target.newIndex < 0)
-				return MakeTextResult("Audio keyframe is not in the native timeline list.", true);
+				return MakeTextResult(audioOnly ? "Audio keyframe is not in the native timeline list." : "Keyframe is not in the native timeline list.", true);
 			changed += target.from != target.to;
 		}
 		if (changed)
@@ -10405,6 +10456,12 @@ namespace CppProject
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
 
+		const bool cameraScale = args.contains("camera_scale");
+		const double scale = args["camera_scale"].toDouble();
+		if (cameraScale && (!args["camera_scale"].isDouble() || !std::isfinite(scale) || scale < 0.125 || scale > 1 ||
+			args.contains("width") || args.contains("height")))
+			return MakeTextResult("camera_scale must be between 0.125 and 1, without explicit width or height.", true);
+		double sourceWidth = 0, sourceHeight = 0;
 		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : 960;
 		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : 540;
 		width = std::clamp<IntType>(width, RenderMinSide, RenderMaxWidth);
@@ -10552,6 +10609,18 @@ namespace CppProject
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
+		if (cameraScale)
+		{
+			const bool projectSize = cam->value.Value(e_value_CAM_SIZE_USE_PROJECT) > 0;
+			sourceWidth = projectSize ? app->project_video_width.ToReal() : cam->value.Value(e_value_CAM_WIDTH).ToReal();
+			sourceHeight = projectSize ? app->project_video_height.ToReal() : cam->value.Value(e_value_CAM_HEIGHT).ToReal();
+			const double w = std::round(sourceWidth * scale), h = std::round(sourceHeight * scale);
+			if (!std::isfinite(w) || !std::isfinite(h) || w < RenderMinSide || w > RenderMaxWidth ||
+				h < RenderMinSide || h > RenderMaxHeight)
+				return MakeTextResult("Scaled camera resolution is outside preview limits. Choose another camera_scale.", true);
+			width = IntType(w);
+			height = IntType(h);
+		}
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
@@ -10616,6 +10685,12 @@ namespace CppProject
 		meta["frame"] = frame;
 		meta["width"] = qint64(width);
 		meta["height"] = qint64(height);
+		if (cameraScale)
+		{
+			meta["camera_scale"] = scale;
+			meta["source_width"] = sourceWidth;
+			meta["source_height"] = sourceHeight;
+		}
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())

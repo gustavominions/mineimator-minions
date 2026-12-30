@@ -100,6 +100,21 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    for filename, markers in (
+                        ("mcp_animation_layers.py", (
+                            "native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",
+                            "native animation layer order and active set exact history and render passed")),
+                        ("mcp_keyframe_curve.py", (
+                            "native keyframe retiming, collision checks, exact curves, render and history passed",
+                            "native keyframe curve controls, interpolation, history and persistence verified")),
+                    ):
+                        print(f"native editor check: {filename}", flush=True)
+                        result=subprocess.run([sys.executable,str(tests / filename),"--disposable-editor",str(port)],
+                            env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=300)
+                        print(result.stdout,flush=True)
+                        result.check_returncode()
+                        assert all(marker in result.stdout for marker in markers),filename
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
@@ -113,6 +128,11 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
+                        ("mcp_shader_graph.py", ()),
+                        ("mcp_shader_graph_spatial.py", ()),
+                        ("mcp_shader_graph_gradient.py", ()),
+                        ("mcp_shader_graph_channels.py", ()),
+                        ("mcp_shader_graph_reuse.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

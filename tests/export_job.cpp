@@ -99,4 +99,30 @@ int main()
 	assert(job.RequestCancel());
 	job.Cancel();
 	assert(job.completedSamples == 2 && job.lastFrameSamples == 2 && job.EffectiveSamples(24) == 24);
+
+	job.Begin("video", "no-png.mp4", 1, true);
+	job.SetPngCompression(0);
+	assert(job.pngCompression == -1);
+	job.Begin("image_sequence", "manual-frames", 1);
+	job.SetPngCompression(9);
+	assert(job.pngCompression == -1);
+	job.Begin("image_sequence", "frames", 3, true);
+	job.SetPngCompression(-1);
+	job.SetPngCompression(10);
+	assert(job.pngCompression == -1);
+	job.SetPngCompression(0);
+	assert(job.pngCompression == 0);
+	job.Start();
+	job.SetPngCompression(9);
+	assert(job.pngCompression == 0);
+	job.Frame();
+	job.Cancel();
+	assert(job.pngCompression == 0 && job.frames == 1);
+	job.Begin("image_sequence", "retry-frames", 1, true);
+	assert(job.pngCompression == -1);
+	job.SetPngCompression(9);
+	job.Start();
+	job.Frame();
+	job.Complete();
+	assert(job.pngCompression == 9 && job.phase == ExportPhase::Succeeded);
 }

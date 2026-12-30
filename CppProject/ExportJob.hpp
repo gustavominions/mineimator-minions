@@ -18,6 +18,7 @@ namespace CppProject
 		uint64_t completedSamples = 0;
 		int lastFrameSamples = 0;
 		int sampleOverride = 0;
+		int pngCompression = -1;
 		ExportPhase phase = ExportPhase::Idle;
 		bool mcpStarted = false;
 		bool queueStarted = false;
@@ -65,6 +66,7 @@ namespace CppProject
 			completedSamples = 0;
 			lastFrameSamples = 0;
 			sampleOverride = 0;
+			pngCompression = -1;
 			phase = ExportPhase::Starting;
 			mcpStarted = fromMcp;
 			queueStarted = false;
@@ -82,6 +84,12 @@ namespace CppProject
 		{
 			if (phase == ExportPhase::Starting && mcpStarted && count >= 1 && count <= 256)
 				sampleOverride = count;
+		}
+
+		void SetPngCompression(int level)
+		{
+			if (phase == ExportPhase::Starting && mcpStarted && type == "image_sequence" && level >= 0 && level <= 9)
+				pngCompression = level;
 		}
 
 		template<class T> T EffectiveSamples(const T& fallback) const

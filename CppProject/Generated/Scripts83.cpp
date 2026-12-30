@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
@@ -365,7 +366,9 @@ namespace CppProject
 		return surf;
 	}
 	
-	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha)
+	BoolType surface_save_png_compression(IntType id, StringType filename, int level);
+
+	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level)
 	{
 		if (!surface_exists(surf.ToInt()))
 			return false;
@@ -391,10 +394,21 @@ namespace CppProject
 			surface_reset_target();
 			surf = global::render_surface.Value(IntType(1));
 		}
+		auto save = [&](VarType path)
+		{
+			if (level >= 0)
+				return surface_save_png_compression(surf.ToInt(), path, level);
+			return surface_save(surf.ToInt(), path);
+		};
 		if (!global::file_copy_temp || string_contains(fn, file_directory_get()))
-			return surface_save((IntType)(surf), fn);
+			return save(fn);
 		file_delete_lib(temp_image);
-		return surface_save((IntType)(surf), temp_image) && file_copy_lib(temp_image, fn) > 0;
+		return save(temp_image) && file_copy_lib(temp_image, fn) > 0;
+	}
+
+	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha)
+	{
+		return surface_save_lib_png_compression(surf, fn, straightalpha, -1);
 	}
 	
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show)
@@ -865,6 +879,17 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/camera/fov"*/ STR(4398), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_CAM_FOV), IntType(1), IntType(1), IntType(170), IntType(45), IntType(0), idInt(idVar(sVar(tab), camera), tbx_fov), ID_action_tl_frame_cam_fov);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+		{
+			auto* target = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+			if (target && target->type == e_tl_type_CAMERA)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, "frame_editor/camera_lens", sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					CameraLens::RequestEditor(target);
+				tab_next(self);
+			}
+		}
 		if (sVar(setting_advanced_mode) > 0)
 		{
 			if (idVar(global::tl_edit, value).Value(e_value_CAM_SIZE_USE_PROJECT) > 0)

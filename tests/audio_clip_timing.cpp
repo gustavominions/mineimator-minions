@@ -1,4 +1,4 @@
-#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -42,6 +42,9 @@ static void Check(const Case& c)
 			}
 		}
 	}
+	for (int64_t output = 0; output < 16000; ++output)
+		assert(AudioClipSourceSampleAt(c.samples, 44100, double(c.start) / 44100, double(c.end) / 44100,
+			double(c.numerator) / c.denominator, double(output - c.first) / 44100) == Reference(c, output));
 }
 
 static void Benchmark()

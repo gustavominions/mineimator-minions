@@ -117,6 +117,7 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                         ("mcp_shader_graph_channels.py", ()),
+                        ("mcp_shader_graph_reuse.py", ()),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

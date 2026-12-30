@@ -494,6 +494,7 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "native shader graph UI failed" }
             $evidence = (Get-Content -Raw -LiteralPath $stdout) + (Get-Content -Raw -LiteralPath $stderr)
             if ($evidence -notmatch 'native V5 shader channel pins and graph checks passed' -or
+                $evidence -notmatch 'native shader graph snapshot file dialog and draft checks passed' -or
                 $evidence -notmatch 'native shader graph UI checks passed') {
               throw "missing V5 native shader UI evidence"
             }

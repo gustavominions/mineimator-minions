@@ -56,6 +56,7 @@ namespace CppProject
 
 		// Tool executors
 		QJsonObject ToolGetAppState();
+		QJsonObject ToolCompositionGuide(const QJsonObject& args, bool apply);
 		QJsonObject ToolGetEnvironment();
 		QJsonObject ToolSetEnvironment(const QJsonObject& args);
 		QJsonObject ToolListTimelines(const QJsonObject& args = {});
@@ -69,16 +70,20 @@ namespace CppProject
 		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
+		QJsonObject ToolSetAreaLightShape(const QJsonObject& args);
 		QJsonObject ToolSetRotationPivot(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
 		QJsonObject ToolSetLightTemperature(const QJsonObject& args);
 		QJsonObject ToolCameraLookAt(const QJsonObject& args);
 		QJsonObject ToolGetCameraLens(const QJsonObject& args);
 		QJsonObject ToolSetCameraLens(const QJsonObject& args);
+		QJsonObject ToolCameraCut(const QJsonObject& args, bool apply);
 		QJsonObject ToolCameraFocusTarget(const QJsonObject& args, bool apply);
 		QJsonObject ToolAddKeyframe(const QJsonObject& args);
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeTransforms(const QJsonObject& args);
+		QJsonObject ToolEditExistingTransformKeys(const QJsonObject& args, bool positionsOnly);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);
@@ -95,6 +100,7 @@ namespace CppProject
 		QJsonObject ToolConfigureLookAt(const QJsonObject& args);
 		QJsonObject ToolCapturePose(const QJsonObject& args);
 		QJsonObject ToolApplyPose(const QJsonObject& args);
+		QJsonObject ToolMirrorPose(const QJsonObject& args);
 		QJsonObject ToolPoseLibrary(const QJsonObject& args);
 		QJsonObject ToolConfigureParticles(const QJsonObject& args);
 		QJsonObject ToolSetPlanarMirror(const QJsonObject& args);
@@ -103,6 +109,8 @@ namespace CppProject
 		QJsonObject ToolSetRenderSettings(const QJsonObject& args);
 		QJsonObject ToolGetShaderGraph(const QJsonObject& args);
 		QJsonObject ToolSetShaderGraph(const QJsonObject& args);
+		QJsonObject ToolExportShaderGraph(const QJsonObject& args);
+		QJsonObject ToolImportShaderGraph(const QJsonObject& args);
 		QJsonObject ToolGetColorGrading();
 		QJsonObject ToolSetColorGrading(const QJsonObject& args);
 		QJsonObject ToolGetGradePreset(const QJsonObject& args);
@@ -117,6 +125,8 @@ namespace CppProject
 		QJsonObject ToolConfigureAudioClip(const QJsonObject& args);
 		QJsonObject ToolSetAudioClipGains(const QJsonObject& args);
 		QJsonObject ToolListAudioClips(const QJsonObject& args);
+		QJsonObject ToolTimelineMarkers(const QJsonObject& args);
+		QJsonObject ToolGetAudioTrackMeter(const QJsonObject& args);
 		QJsonObject ToolListResources();
 		QJsonObject ToolGetAssetDiagnostics(const QJsonObject& args);
 		QJsonObject ToolHistoryAction(const QJsonObject& args);

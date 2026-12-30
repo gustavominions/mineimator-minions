@@ -607,6 +607,7 @@ namespace CppProject
 		DefineObjectMember(ID_obj_history_save, M_model_tex_material, model_tex_material, VARIANT_t);
 		DefineObjectMember(ID_obj_history_save, M_model_tex_normal, model_tex_normal, VARIANT_t);
 		DefineObjectMember(ID_obj_history_save, M_type, type, VARIANT_t);
+		DefineObjectMember(ID_obj_history_save, M_area_disk, area_disk, VARIANT_t);
 		DefineObjectMember(ID_obj_history_save, M_has_temp, has_temp, VARIANT_t);
 		DefineObjectMember(ID_obj_history_save, M_text_font, text_font, VARIANT_t);
 		DefineObjectMember(ID_obj_history_save, M_value_default, value_default, ARRAY_t);

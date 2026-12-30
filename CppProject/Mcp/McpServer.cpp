@@ -1721,6 +1721,16 @@ namespace CppProject
 			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
 		}
 		{
+			QJsonObject p{{"clip_id", MakeProp("string", "Reusable live animation clip id")},
+				{"path", MakeProp("string", "Absolute path to a new .miclip file in an existing directory")}};
+			tools.append(MakeToolDef("export_animation_layer_clip", "Save a reusable linear TRS live-layer clip with original source tempo. Does not change project, layer instances or base keys.", p, {"clip_id", "path"}));
+		}
+		{
+			QJsonObject p{{"path", MakeProp("string", "Absolute path to an existing .miclip file (up to 128 KiB)")},
+				{"name", MakeProp("string", "Optional new clip name")}};
+			tools.append(MakeToolDef("import_animation_layer_clip", "Validate and import a live-layer clip as one library undo action. Source tempo and keys are preserved. Does not attach a layer or change base keys.", p, {"path"}));
+		}
+		{
 			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
@@ -2473,7 +2483,8 @@ namespace CppProject
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
 			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
-			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "rename_animation_layer_clip" || name == "export_animation_layer_clip" ||
+			name == "import_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);

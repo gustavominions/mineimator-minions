@@ -1,4 +1,5 @@
 #include "AnimationLayerService.hpp"
+#include "AnimationClipFile.hpp"
 #include "AnimationLayerRuntime.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Mcp/KeyframeBatch.hpp"
@@ -75,6 +76,41 @@ namespace CppProject
 			return document.clips.isEmpty() ? nullptr :
 				std::make_shared<const AnimationClipCatalog>(document.clips);
 		};
+
+		if (name == "export_animation_layer_clip")
+		{
+			if (args.size() != 2 || !args["clip_id"].isString() || !args["path"].isString())
+				return LayerError("Expected clip_id and path.");
+			const QString id = args["clip_id"].toString();
+			const auto clip = document.clips.constFind(id);
+			if (clip == document.clips.constEnd())
+				return LayerError("Animation clip not found.");
+			QString written, error;
+			if (!AnimationClipFile::Write(args["path"].toString(), clip.value(), written, error))
+				return LayerError(error);
+			return LayerSuccess(QJsonObject{{"saved", true}, {"path", written}, {"clip_id", id}, {"name", clip.value().name}});
+		}
+		if (name == "import_animation_layer_clip")
+		{
+			if (!args["path"].isString() || args.size() != (args.contains("name") ? 2 : 1) ||
+				(args.contains("name") && !args["name"].isString()))
+				return LayerError("Expected path and optional name.");
+			NamedAnimationClip clip;
+			QString error;
+			if (!AnimationClipFile::Read(args["path"].toString(), clip, error))
+				return LayerError(error);
+			if (args.contains("name"))
+				clip.name = args["name"].toString().trimmed();
+			if (clip.name.isEmpty() || clip.name.size() > 256)
+				return LayerError("Clip name must contain 1 to 256 characters.");
+			const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			document.clips.insert(id, clip);
+			if (!validate())
+				return LayerError("Animation clip library limit reached.");
+			CommitAnimationLayerHistory(QString(), catalog(), nullptr);
+			return LayerSuccess(QJsonObject{{"clip_id", id}, {"name", clip.name},
+				{"tempo", clip.clip->tempo}, {"keyframes", int(clip.clip->keys.size())}, {"length", clip.clip->keys.back().frame}});
+		}
 
 		if (name == "create_animation_layer_clip")
 		{

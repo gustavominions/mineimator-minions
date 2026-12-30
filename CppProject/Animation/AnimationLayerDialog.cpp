@@ -7,6 +7,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -113,6 +117,14 @@ namespace CppProject
 				library->addWidget(capture);
 				library->addWidget(renameClip);
 				library->addWidget(removeClip);
+				auto* files = new QHBoxLayout;
+				saveClip = new QPushButton("Save clip...");
+				loadClip = new QPushButton("Load clip...");
+				TargetName(saveClip, "saveClip");
+				TargetName(loadClip, "loadClip");
+				files->addWidget(saveClip);
+				files->addWidget(loadClip);
+				library->addLayout(files);
 				columns->addWidget(libraryBox, 1);
 
 				auto* tracksBox = new QGroupBox("Live layers (top to bottom)");
@@ -168,6 +180,8 @@ namespace CppProject
 
 				connect(useSelection, &QPushButton::clicked, this, [this] { SetTarget(SelectedCube()); });
 				connect(clips, &QListWidget::currentRowChanged, this, [this] { UpdateEnabled(); });
+				connect(saveClip, &QPushButton::clicked, this, [this] { ChooseClipFile(true); });
+				connect(loadClip, &QPushButton::clicked, this, [this] { ChooseClipFile(false); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
 				connect(renameClip, &QPushButton::clicked, this, [this]
@@ -312,6 +326,8 @@ namespace CppProject
 				capture->setEnabled(idle && cube);
 				renameClip->setEnabled(idle && clipSelected);
 				removeClip->setEnabled(idle && clipSelected);
+				saveClip->setEnabled(idle && clipSelected);
+				loadClip->setEnabled(idle);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
 				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
@@ -324,6 +340,73 @@ namespace CppProject
 				Refresh(true);
 				status->setText("Layer changed in the editor. Review the values and retry.");
 				return false;
+			}
+
+			void ChooseClipFile(bool save)
+			{
+				const QString id = SelectedId(clips);
+				if (!AnimationLayerEditorIdle() || (save && id.isEmpty()))
+					return;
+				if (clipFileDialog)
+				{
+					clipFileDialog->raise();
+					return;
+				}
+				const auto snapshot = global::_app->animation_clip_catalog;
+				auto* picker = new QFileDialog(this);
+				clipFileDialog = picker;
+				picker->setObjectName("animationClipFileDialog");
+				picker->setAttribute(Qt::WA_DeleteOnClose);
+				picker->setOption(QFileDialog::DontUseNativeDialog);
+				picker->setOption(QFileDialog::DontConfirmOverwrite);
+				picker->setWindowModality(Qt::WindowModal);
+				picker->setWindowTitle(save ? "Save animation clip" : "Load animation clip");
+				picker->setNameFilter("Animation layer clip (*.miclip)");
+				picker->setDefaultSuffix("miclip");
+				picker->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+				picker->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+				const QString directory = global::_app->project_folder.QStr();
+				if (!directory.isEmpty() && QDir(directory).exists())
+					picker->setDirectory(directory);
+				if (save)
+					picker->selectFile("clip.miclip");
+				const QPointer<QFileDialog> active(picker);
+				connect(picker, &QFileDialog::accepted, this, [this, active, snapshot, id, save] {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (active && qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA"))
+					{
+						std::fprintf(stderr, "ANIM_LAYER_FILE_ACCEPTED wid=%llu save=%d\n",
+							static_cast<unsigned long long>(active->winId()), save ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+					if (!isVisible() || !active || active.data() != clipFileDialog.data() || !AnimationLayerEditorIdle() ||
+						global::_app->animation_clip_catalog != snapshot)
+					{
+						status->setText("Clip library changed or editor is busy. Reopen the file dialog.");
+						return;
+					}
+					const auto files = active->selectedFiles();
+					if (files.size() != 1)
+						return;
+					QJsonObject args{{"path", files.front()}};
+					if (save)
+						args["clip_id"] = id;
+					const auto result = ExecuteAnimationLayerAction(save ? "export_animation_layer_clip" : "import_animation_layer_clip", args);
+					if (!result.ok())
+					{
+						status->setText(result.error);
+						return;
+					}
+					if (!save)
+					{
+						Refresh();
+						SelectId(clips, result.value["clip_id"].toString());
+						UpdateEnabled();
+					}
+					status->setText(save ? "Clip file saved." : "Clip imported. Choose Add layer to use it.");
+				});
+				picker->open();
 			}
 
 			void Run(const QString& action, const QJsonObject& args)
@@ -397,7 +480,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 10>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip})
+					for (QWidget* widget : std::array<QWidget*, 12>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip, saveClip, loadClip})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -417,6 +500,31 @@ namespace CppProject
 							widget->objectName().toUtf8().constData(), static_cast<unsigned long long>(winId()),
 							center.x(), center.y(), widget->isEnabled() ? 1 : 0);
 						std::fflush(stderr);
+					}
+					if (clipFileDialog && clipFileDialog->isVisible())
+					{
+						auto* edit = clipFileDialog->findChild<QLineEdit*>("fileNameEdit");
+						auto* box = clipFileDialog->findChild<QDialogButtonBox*>("buttonBox");
+						auto* accept = box ? box->button(clipFileDialog->acceptMode() == QFileDialog::AcceptSave ?
+							QDialogButtonBox::Save : QDialogButtonBox::Open) : nullptr;
+						const auto selected = clipFileDialog->selectedFiles();
+						if (selected.size() == 1 && accept)
+						{
+							const QFileInfo info(selected.front());
+							std::fprintf(stderr, "ANIM_LAYER_FILE_SELECTION wid=%llu path=%s enabled=%d exists=%d\n",
+								static_cast<unsigned long long>(clipFileDialog->winId()),
+								info.absoluteFilePath().toUtf8().toHex().constData(), accept->isEnabled() ? 1 : 0,
+								info.isFile() ? 1 : 0);
+						}
+						for (QWidget* control : std::array<QWidget*,2>{edit, accept})
+							if (control && control->isVisible())
+							{
+								const QPoint center = control->mapToGlobal(control->rect().center());
+								std::fprintf(stderr, "ANIM_LAYER_UI %s wid=%llu x=%d y=%d enabled=%d\n",
+									control == edit ? "fileName" : "fileAccept",
+									static_cast<unsigned long long>(clipFileDialog->winId()), center.x(), center.y(),
+									control->isEnabled() ? 1 : 0);
+							}
 					}
 					if (const auto* item = clips->currentItem())
 						std::fprintf(stderr, "ANIM_LAYER_CLIP_LABEL id=%s text=%s\n",
@@ -448,6 +556,9 @@ namespace CppProject
 			QPushButton* capture;
 			QPushButton* renameClip;
 			QPushButton* removeClip;
+			QPushButton* saveClip;
+			QPushButton* loadClip;
+			QPointer<QFileDialog> clipFileDialog;
 			QPushButton* add;
 			QPushButton* update;
 			QPushButton* remove;

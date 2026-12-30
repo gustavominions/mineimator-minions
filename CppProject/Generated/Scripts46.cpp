@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Buffer.hpp"
 
 #include <cstring>
@@ -320,6 +321,7 @@ namespace CppProject
 			
 		}
 		
+		CaptureAudioReactiveReferences(tl.ToInt(), save);
 		return save;
 	}
 	

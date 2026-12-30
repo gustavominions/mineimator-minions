@@ -5621,6 +5621,13 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;

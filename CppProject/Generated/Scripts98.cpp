@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -54,6 +55,8 @@ namespace CppProject
 
 	void tl_remove_clean(ScopeAny self)
 	{
+		if (!projectResetDiscardsKeyframes)
+			ClearAudioReactiveReferences(self->id);
 		tl_deselect(self);
 		ds_list_delete_value(global::render_place_parent_list, self->id);
 		if (is_array(sVar(render_depth_list)))

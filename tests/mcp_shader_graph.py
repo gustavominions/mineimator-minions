@@ -138,6 +138,51 @@ with tempfile.TemporaryDirectory(prefix="minions-shader-graph-") as tmp:
     assert call("set_shader_graph", save_id=a, graph=None)["graph"] is None
     assert call("get_timeline", save_id=a)["values"] == original_pose
     assert {mode: render(camera, mode) for mode in modes} == original
+    math = {"version": 3, "nodes": [
+        {"id": 1, "op": "color", "value": [-2, -0.25, 0.5]},
+        {"id": 2, "op": "absolute", "inputs": [1]},
+        {"id": 3, "op": "color", "value": [1, 1, 0]},
+        {"id": 4, "op": "minimum", "inputs": [2, 3]},
+        {"id": 5, "op": "scalar", "value": 1},
+        {"id": 6, "op": "scalar", "value": 2},
+        {"id": 7, "op": "divide", "inputs": [5, 6]},
+        {"id": 8, "op": "one_minus", "inputs": [7]},
+        {"id": 9, "op": "scalar", "value": -0.25},
+        {"id": 10, "op": "scalar", "value": 0.25},
+        {"id": 11, "op": "maximum", "inputs": [9, 10]},
+        {"id": 12, "op": "scalar", "value": -0.2},
+        {"id": 13, "op": "absolute", "inputs": [12]}],
+        "outputs": {"tint": 4, "roughness": 8, "metallic": 11, "emissive": 13}}
+    call("select_timelines", save_ids=[b])
+    math_active = call("set_shader_graph", save_id=a, graph=math)
+    assert math_active["graph"] == math and math_active["outputs"] == active["outputs"]
+    assert call("get_app_state")["selected_save_ids"] == [b]
+    assert {mode: render(camera, mode) for mode in modes} == shaded
+    assert call("get_timeline", save_id=a)["values"] == original_pose
+    scene, native = saved_scene()
+    records = {entry["id"]: entry for entry in native["timelines"]}
+    assert json.loads(records[a]["material_graph"]) == math and "material_graph" not in records[b]
+    assert call("set_shader_graph", save_id=a, graph=math) == math_active
+    for version in (1, 2):
+        bad = dict(math, version=version)
+        call("set_shader_graph", save_id=a, graph=bad, error=True)
+    for node in ({"id": 6, "op": "scalar", "value": 0}, {"id": 6, "op": "color", "value": [1, 1, 1]}):
+        bad = dict(math, nodes=[node if entry["id"] == 6 else entry for entry in math["nodes"]])
+        call("set_shader_graph", save_id=a, graph=bad, error=True)
+    assert read_graph(a) == math_active and not call("get_app_state")["project_changed"]
+    call("history_action", action="undo")
+    assert read_graph(a)["graph"] is None
+    assert {mode: render(camera, mode) for mode in modes} == original
+    call("history_action", action="redo")
+    assert read_graph(a) == math_active
+    assert {mode: render(camera, mode) for mode in modes} == shaded
+    scene, native = saved_scene()
+    call("project_action", action="open", path=str(scene))
+    assert read_graph(a) == math_active and read_graph(b)["graph"] is None
+    assert {mode: render(camera, mode) for mode in modes} == shaded
+    assert call("set_shader_graph", save_id=a, graph=None)["graph"] is None
+    assert {mode: render(camera, mode) for mode in modes} == original
+
     call("set_timeline_values", save_id=a, values={"RGB_MUL": "#ff4000", "ROUGHNESS": 0.5,
                                                   "METALLIC": 0.25, "EMISSIVE": 0.2})
     assert {mode: render(camera, mode) for mode in modes} == shaded
@@ -157,4 +202,4 @@ with tempfile.TemporaryDirectory(prefix="minions-shader-graph-") as tmp:
     records = {entry["id"]: entry for entry in native["timelines"]}
     assert records[a]["material_graph"] == future
 
-print("shader graph changes actual standard/realistic pixels, matches legacy material inputs, preserves native history and project reload")
+print("shader graph changes actual standard/realistic pixels, matches legacy material inputs, preserves native V1/V3 history and project reload")

@@ -53,6 +53,15 @@ def wait(predicate, timeout=180):
     raise AssertionError("durable render queue did not reach expected state")
 
 
+def wait_editor_idle(path):
+    def idle():
+        app = call("get_app_state")
+        if (app["render_queue"]["editor_idle"] and not app["project_changed"] and
+                Path(app["project_file"]).resolve() == path.resolve()):
+            return app
+    return wait(idle)
+
+
 def jobs(state):
     return {entry["job_id"]: entry for entry in state["jobs"]}
 
@@ -82,6 +91,7 @@ elif opts.phase == "prepare":
     call("create_object", type="cube", name="restart cube")
     call("camera_look_at", save_id=camera, pos=[0, -180, 50], target=[0, 0, 20])
     project = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(project)
     source = digest(project)
     tempo = call("get_app_state")["project_tempo"]
 
@@ -96,12 +106,32 @@ elif opts.phase == "prepare":
     wait(lambda: completed_path.is_file())
     wait(lambda: jobs(status())[completed]["state"] == "succeeded")
     completed_sha = digest(completed_path)
+    wait_editor_idle(project)
 
     queued = call("render_queue_add", jobs=[
         options("cancelled.mp4"), options("interrupted.mp4", end=tempo*20, fps=30),
         options("pending.mp4")])
     cancelled, interrupted, pending = [entry["job_id"] for entry in queued["jobs"] if entry["job_id"] != completed]
     control("cancel", job_id=cancelled)
+    call("project_action", action="new", name="restart-second", folder=str(root / "second-project"))
+    second_camera = call("create_object", type="camera", name="second camera")["save_id"]
+    second_cube = call("create_object", type="cube", name="second red cube",
+                       values={"SCA_X": 6, "SCA_Y": 6, "SCA_Z": 6, "RGB_MUL": "#FF0000"})["save_id"]
+    call("camera_look_at", save_id=second_camera, pos=[0, -180, 50], target=[0, 0, 20])
+    second_project = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(second_project)
+    second_sha = digest(second_project)
+    second_path = root / "second.mp4"
+    wrong = dict(options("wrong-project.mp4"), project_path=str(project), camera_save_id=second_camera)
+    before = status()["jobs"]
+    call("render_queue_add", jobs=[wrong], error=True)
+    assert status()["jobs"] == before and not (root / "wrong-project.mp4").exists()
+    second_options = dict(options("second.mp4"), project_path=str(second_project), camera_save_id=second_camera)
+    second = call("render_queue_add", jobs=[second_options])["jobs"][-1]["job_id"]
+    assert Path(jobs(status())[second]["project_path"]).resolve() == second_project.resolve()
+    assert not second_path.exists()
+    assert call("project_action", action="open", path=str(project))["loaded"]
+    wait_editor_idle(project)
     control("start")
     running = wait(lambda: (q if (q := status()).get("active_job_id") == interrupted else None))
     entry = jobs(running)[interrupted]
@@ -113,10 +143,12 @@ elif opts.phase == "prepare":
     metadata.write_text(json.dumps({
         "project": str(project), "project_sha": source, "completed_sha": completed_sha,
         "completed": completed, "cancelled": cancelled, "interrupted": interrupted, "pending": pending,
-        "temporary": entry["temporary_path"],
+        "temporary": entry["temporary_path"], "second": second,
+        "second_project": str(second_project), "second_sha": second_sha,
+        "second_cube": second_cube,
     }), encoding="utf-8")
-    assert digest(project) == source
-    print("durable queue has completed, cancelled, pending and active persisted job; stop disposable editor now", flush=True)
+    assert digest(project) == source and digest(second_project) == second_sha
+    print("durable queue has completed, cancelled, pending and active persisted job across two projects; stop disposable editor now", flush=True)
 else:
     info = json.loads(metadata.read_text(encoding="utf-8"))
     completed_path = root / "completed.mp4"
@@ -125,6 +157,8 @@ else:
     cancelled_path = root / "cancelled.mp4"
     project = Path(info["project"])
     temporary = Path(info["temporary"])
+    second_project = Path(info["second_project"])
+    second_path = root / "second.mp4"
     initial = status()
     restored = jobs(initial)
     assert initial["persistent"] and not initial["session_only"] and initial["state"] == "paused", initial
@@ -135,25 +169,97 @@ else:
     assert interrupted["state"] == "failed" and interrupted["attempts"] == 1, interrupted
     assert "interrupted" in interrupted["error"] and Path(interrupted["temporary_path"]).resolve() == temporary.resolve(), interrupted
     assert restored[info["pending"]]["state"] == "pending"
+    assert restored[info["second"]]["state"] == "pending"
+    assert initial["project_switch_mode"] == "manual"
+    assert Path(restored[info["second"]]["project_path"]).resolve() == second_project.resolve()
+    assert digest(second_project) == info["second_sha"] and not second_path.exists()
     assert digest(completed_path) == info["completed_sha"]
     assert not interrupted_path.exists() and not pending_path.exists() and not cancelled_path.exists()
     partial_sha = digest(temporary) if temporary.is_file() else None
     time.sleep(0.5)
     assert status()["state"] == "paused" and not interrupted_path.exists() and not pending_path.exists()
     assert call("get_app_state")["assets_ready"]
+    call("project_action", action="new")
+    wait(lambda: status()["editor_idle"])
+    state = call("get_app_state")
+    assert not state["project_file"] and not state["project_changed"]
+    failure = control("open_next_project", project_path=initial["next_project_path"], error=True)
+    assert "not safely saved" in failure["content"][0]["text"], failure
+    assert not call("get_app_state")["project_file"] and status()["jobs"] == initial["jobs"]
     call("project_action", action="new", name="restart-unrelated", folder=str(root / "unrelated"))
-    call("project_action", action="save")
+    unrelated = Path(call("project_action", action="save")["path"])
+    wait_editor_idle(unrelated)
+    unrelated_bytes = unrelated.read_bytes()
     control("resume")
     paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
     assert "project" in paused["pause_reason"] and not pending_path.exists(), paused
-    assert call("project_action", action="open", path=str(project))["loaded"]
-    wait(lambda: (app if (app := call("get_app_state"))["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == project.resolve() else None))
+    failure = control("open_next_project", project_path=str(second_project), error=True)
+    assert "project_path must match" in failure["content"][0]["text"], failure
+    assert Path(call("get_app_state")["project_file"]).resolve() == unrelated.resolve()
+    assert unrelated.read_bytes() == unrelated_bytes and status()["jobs"] == paused["jobs"]
+    control("open_next_project", project_path=paused["next_project_path"])
+    wait_editor_idle(project)
+    time.sleep(0.5)
+    assert status()["state"] == "paused" and not pending_path.exists() and not interrupted_path.exists()
+    assert unrelated.read_bytes() == unrelated_bytes
     assert digest(project) == info["project_sha"]
     control("retry", job_id=info["interrupted"])
     control("resume")
     wait(lambda: interrupted_path.is_file() and pending_path.is_file())
+    paused = wait(lambda: (q if (q := status())["state"] == "paused" else None))
+    assert Path(paused["next_project_path"]).resolve() == second_project.resolve()
+    assert jobs(paused)[info["second"]]["state"] == "pending" and not second_path.exists()
+    assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()
+    assert digest(project) == info["project_sha"] and digest(second_project) == info["second_sha"]
+    before = second_project.read_bytes()
+    try:
+        second_project.write_bytes(before + b"\n")
+        failure = control("open_next_project", project_path=paused["next_project_path"], error=True)
+        assert "changed or is unavailable" in failure["content"][0]["text"], failure
+        assert Path(call("get_app_state")["project_file"]).resolve() == project.resolve()
+        assert status()["jobs"] == paused["jobs"] and not second_path.exists()
+        assert second_project.read_bytes() == before + b"\n"
+    finally:
+        second_project.write_bytes(before)
+    control("open_next_project", project_path=paused["next_project_path"])
+    wait_editor_idle(second_project)
+    time.sleep(0.5)
+    assert status()["state"] == "paused" and not second_path.exists()
+    same = call("get_app_state")
+    control("open_next_project", project_path=paused["next_project_path"])
+    after = call("get_app_state")
+    for key in ("project_file", "project_changed", "active_camera_save_id", "timeline_marker"):
+        assert same[key] == after[key], (key, same[key], after[key])
+    call("set_timeline_values", save_id=info["second_cube"], values={"POS_X": 7})
+    assert call("get_app_state")["project_changed"]
+    wait(lambda: status()["editor_idle"])
+    failure = control("open_next_project", project_path=paused["next_project_path"], error=True)
+    assert "Save or discard" in failure["content"][0]["text"], failure
+    assert call("get_app_state")["project_changed"] and digest(second_project) == info["second_sha"]
+    assert not second_path.exists()
+    control("resume")
+    dirty = wait(lambda: (q if (q := status())["state"] == "paused" else None))
+    assert jobs(dirty)[info["second"]]["state"] == "pending" and not second_path.exists()
+    assert call("get_app_state")["project_changed"] and digest(second_project) == info["second_sha"]
+    assert call("project_action", action="open", path=str(second_project))["loaded"]
+    wait_editor_idle(second_project)
+    control("resume")
+    wait(lambda: second_path.is_file())
     final = wait(lambda: (q if (q := status())["state"] == "finished" else None))
     entries = jobs(final)
+    assert entries[info["second"]]["state"] == "succeeded"
+    assert entries[info["second"]]["attempts"] == 1
+    assert digest(second_project) == info["second_sha"] and digest(project) == info["project_sha"]
+    assert Path(call("get_app_state")["project_file"]).resolve() == second_project.resolve()
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg
+    def first_frame(path):
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        assert len(frame) == 96 * 64 * 3
+        return frame
+    a, b = first_frame(completed_path), first_frame(second_path)
+    assert sum(abs(x-y) for x, y in zip(a, b)) / len(a) > 2
+
     assert entries[info["completed"]]["state"] == "succeeded" and digest(completed_path) == info["completed_sha"]
     retried = entries[info["interrupted"]]
     assert retried["state"] == "succeeded" and retried["attempts"] == 2, retried
@@ -165,7 +271,9 @@ else:
     assert digest(project) == info["project_sha"]
     control("clear")
     assert not status()["jobs"] and not json.loads(manifest.read_text(encoding="utf-8"))["jobs"]
-    assert all(path.is_file() for path in (completed_path, interrupted_path, pending_path))
+    assert all(path.is_file() for path in (completed_path, interrupted_path, pending_path, second_path))
     if partial_sha is not None:
         assert digest(temporary) == partial_sha
     print("durable queue restored paused, required project snapshot, retried interrupted job from start, and retained all prior files")
+    print("durable queue restored mixed project snapshots, paused for explicit project opens, refused dirty scene, and rendered distinct scenes")
+    print("explicit next project open validated exact target, rejected unsaved/dirty and changed snapshots, and never resumed automatically")

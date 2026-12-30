@@ -11,6 +11,8 @@ on:
       - 'tests/CMakeLists.txt'
       - 'tests/legacy_vertex_inputs.cpp'
       - 'tests/native_editor_smoke.py'
+      - 'tests/mcp_render_queue.py'
+      - 'tests/mcp_render_queue_restart.py'
       - 'tests/mcp_save_preview.py'
       - 'CppProject/Generated/Scripts44.cpp'
       - 'tests/mcp_scene.py'
@@ -179,6 +181,16 @@ jobs:
             }
           }
 
+      - name: install video comparison tool
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "$env:ChocolateyInstall\bin" >> $env:GITHUB_PATH
+
       - name: native release graphics checks
         timeout-minutes: 15
         shell: pwsh
@@ -209,6 +221,22 @@ jobs:
           }
           git diff --exit-code -- CppProject/Asset/Shaders
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: verify durable render queue restart and UI
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "durable-render-queue-native"
+          if (Test-Path -LiteralPath $root) { throw "isolated queue test root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = Join-Path $root "install"
+          cmake --install build-editor --config Release --prefix $install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed queue editor missing" }
+          python tests/native_render_queue_restart.py --disposable-editor $app --fixture-root (Join-Path $root "fixture") --gfx d3d
+          if ($LASTEXITCODE -ne 0) { throw "native durable queue restart or UI failed" }
 
       - name: verify native world lifecycle
         timeout-minutes: 5

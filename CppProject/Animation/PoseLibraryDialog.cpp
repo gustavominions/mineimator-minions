@@ -63,6 +63,10 @@ namespace CppProject
 				remove = Button(row, "Delete", "delete");
 				apply = Button(row, "Apply pose", "apply");
 				layout->addLayout(row);
+				auto* mirrorRow = new QHBoxLayout;
+				mirror = Button(mirrorRow, "Mirror clone", "mirror");
+				mirrorRow->addStretch(1);
+				layout->addLayout(mirrorRow);
 				status = new QLabel;
 				status->setWordWrap(true);
 				layout->addWidget(status);
@@ -87,6 +91,7 @@ namespace CppProject
 				});
 				connect(capture, &QPushButton::clicked, this, [this] { Execute("capture"); });
 				connect(clone, &QPushButton::clicked, this, [this] { Execute("clone"); });
+				connect(mirror, &QPushButton::clicked, this, [this] { Execute("mirror_clone"); });
 				connect(rename, &QPushButton::clicked, this, [this] { Execute("rename"); });
 				connect(remove, &QPushButton::clicked, this, [this] { Execute("delete"); });
 				connect(apply, &QPushButton::clicked, this, [this] { Execute("apply"); });
@@ -152,6 +157,7 @@ namespace CppProject
 				useSelection->setEnabled(idle);
 				capture->setEnabled(idle && !target.isEmpty());
 				clone->setEnabled(idle && selected);
+				mirror->setEnabled(idle && selected && !target.isEmpty());
 				rename->setEnabled(idle && selected);
 				remove->setEnabled(idle && selected);
 				apply->setEnabled(idle && selected && !target.isEmpty());
@@ -193,7 +199,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (!qEnvironmentVariableIsSet("MINEIMATOR_POSE_LIBRARY_QA") || !isVisible())
 					return;
-				for (QWidget* control : std::array<QWidget*, 8>{useSelection, name, frame, capture, clone, rename, remove, apply})
+				for (QWidget* control : std::array<QWidget*, 9>{useSelection, name, frame, capture, clone, rename, remove, apply, mirror})
 				{
 					const QPoint center = control->mapToGlobal(control->rect().center());
 					std::fprintf(stderr, "POSE_LIBRARY_UI %s wid=%llu x=%d y=%d enabled=%d\n",
@@ -225,6 +231,7 @@ namespace CppProject
 			QPushButton* useSelection;
 			QPushButton* capture;
 			QPushButton* clone;
+			QPushButton* mirror;
 			QPushButton* rename;
 			QPushButton* remove;
 			QPushButton* apply;

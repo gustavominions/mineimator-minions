@@ -1935,12 +1935,20 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["action"] = MakeProp("string", "list, capture, get, clone, rename, delete or apply");
+			p["save_id"] = MakeProp("string", "Compatible native human model root");
+			p["pose"] = MakeProp("object", "Optional captured pose; omit to mirror current authored rotations");
+			p["apply"] = MakeProp("boolean", "Apply the mirrored rotation recipe to the model (default false)");
+			p["frame"] = MakeProp("number", "Destination frame when applying (default current frame)");
+			tools.append(MakeToolDef("mirror_pose", "Mirror authored local rotations of a native human character with verified symmetric rest transforms and parent topology. Does not mirror placement, bend, IK or scale. Apply uses separate native keyframe undo actions.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["action"] = MakeProp("string", "list, capture, get, clone, mirror_clone, rename, delete or apply");
 			p["pose_id"] = MakeProp("string", "Saved pose identifier");
-			p["name"] = MakeProp("string", "Unique pose name for capture, clone or rename");
-			p["save_id"] = MakeProp("string", "Model root for capture or apply");
+			p["name"] = MakeProp("string", "Unique pose name for capture, clone, mirror_clone or rename");
+			p["save_id"] = MakeProp("string", "Model root for capture, mirror_clone or apply");
 			p["frame"] = MakeProp("number", "Destination frame for apply (default current frame)");
-			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, rename and delete are native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
+			tools.append(MakeToolDef("pose_library", "Manage reusable project poses. Capture, clone, mirror clone, rename and delete use native undoable catalog changes; apply uses native pose keyframes.", p, {"action"}));
 		}
 		{
 			QJsonObject p;
@@ -2149,6 +2157,7 @@ namespace CppProject
 		if (name == "configure_look_at") return ToolConfigureLookAt(args);
 		if (name == "capture_pose") return ToolCapturePose(args);
 		if (name == "apply_pose") return ToolApplyPose(args);
+		if (name == "mirror_pose") return ToolMirrorPose(args);
 		if (name == "pose_library") return ToolPoseLibrary(args);
 		if (name == "configure_particles") return ToolConfigureParticles(args);
 		if (name == "set_planar_mirror") return ToolSetPlanarMirror(args);
@@ -5025,6 +5034,41 @@ namespace CppProject
 		const auto result = ApplyNativePose(FindTimelineByArg(args), args["pose"].toObject(), frame);
 		return result.error.isEmpty() || !result.value.isEmpty() ? MakeJsonResult(result.value, !result.error.isEmpty()) :
 			MakeTextResult(result.error, true);
+	}
+
+	QJsonObject McpServer::ToolMirrorPose(const QJsonObject& args)
+	{
+		const bool apply = args["apply"].toBool(false);
+		if ((args.contains("apply") && !args["apply"].isBool()) ||
+			(args.contains("pose") && !args["pose"].isObject()) || (args.contains("frame") && !apply))
+			return MakeTextResult("Provide a pose object and optional apply flag; frame requires apply.", true);
+		RealType frame;
+		if (apply && !ReadFrame(args, frame))
+			return MakeTextResult("frame must be a nonnegative integer.", true);
+		obj_timeline* root = FindTimelineByArg(args);
+		QJsonObject pose = args["pose"].toObject();
+		if (!args.contains("pose"))
+		{
+			const auto captured = CaptureNativePose(root);
+			if (!captured.error.isEmpty())
+				return MakeTextResult(captured.error, true);
+			pose = captured.value["pose"].toObject();
+		}
+		auto result = MirrorNativePose(root, pose);
+		if (!result.error.isEmpty())
+			return MakeTextResult(result.error, true);
+		if (apply)
+		{
+			const auto applied = ApplyNativePose(root, result.value["pose"].toObject(), frame);
+			if (!applied.error.isEmpty())
+			{
+				result.value["applied"] = applied.value;
+				result.value["error"] = applied.error;
+				return MakeJsonResult(result.value, true);
+			}
+			result.value["applied"] = applied.value;
+		}
+		return MakeJsonResult(result.value);
 	}
 
 	QJsonObject McpServer::ToolPoseLibrary(const QJsonObject& args)

@@ -455,6 +455,26 @@ namespace CppProject
 			status["frames_done"] = qint64(lastExport.frames);
 			status["total_frames"] = qint64(lastExport.total);
 			status["success"] = lastExport.phase == ExportPhase::Succeeded;
+			status["terminal"] = !lastExport.Active();
+			status["cancel_available"] = lastExport.mcpStarted && lastExport.Active() && global::_app &&
+				global::_app->window_state.QStr() == "export_movie";
+			const uint64_t remaining = lastExport.total > lastExport.frames ? lastExport.total - lastExport.frames : 0;
+			status["progress"] = QJsonObject{{"frames_remaining", qint64(remaining)},
+				{"frame_fraction", lastExport.total ? QJsonValue(double(lastExport.total - remaining) / double(lastExport.total)) : QJsonValue(QJsonValue::Null)},
+				{"render_iterations_done", QString::number(qulonglong(lastExport.renderIterations))},
+				{"current_frame_iterations", QString::number(qulonglong(lastExport.currentFrameIterations))},
+				{"last_frame_iterations", lastExport.frames ? QJsonValue(QString::number(qulonglong(lastExport.lastFrameIterations))) : QJsonValue(QJsonValue::Null)}};
+			if (lastExport.plan)
+			{
+				const ExportPlan& p = *lastExport.plan;
+				QJsonObject plan{{"start_frame", p.startFrame}, {"end_frame", p.endFrame}, {"project_tempo", p.tempo},
+					{"fps", p.fps}, {"width", qint64(p.width)}, {"height", qint64(p.height)},
+					{"renderer", QString::fromStdString(p.renderer)}, {"include_audio", p.includeAudio},
+					{"remove_background", p.removeBackground}, {"watermark", p.watermark}};
+				if (p.bitrate)
+					plan["bitrate"] = qint64(*p.bitrate);
+				status["plan"] = plan;
+			}
 			if (lastExport.sampleOverride)
 			{
 				status["samples_override"] = lastExport.sampleOverride;
@@ -1987,12 +2007,12 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["job_id"] = MakeProp("string", "Optional job_id returned by export_video or export_image_sequence; only the latest export is retained");
-			tools.append(MakeToolDef("get_export_status", "Get the latest asynchronous export state and frame progress.", p));
+			tools.append(MakeToolDef("get_export_status", "Get the latest asynchronous export state, retained MCP export plan, completed output frames, and native render iteration counts (decimal strings; not quality samples or an ETA). Frame fraction measures completed output frames, not finalization success.", p));
 		}
 		{
 			QJsonObject p;
-			p["job_id"] = MakeProp("string", "Current job_id returned by export_video");
-			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
+			p["job_id"] = MakeProp("string", "Current job_id returned by export_video or export_image_sequence");
+			tools.append(MakeToolDef("cancel_export", "Request cancellation of the current MCP video or PNG sequence export. Poll get_export_status until cancelled; partial output is retained.", p, {"job_id"}));
 		}
 		tools.append(MakeToolDef("render_queue_status", "Get saved render queue, progress, terminal status and the next project's path. Project switching is manual.", QJsonObject()));
 		{
@@ -6927,6 +6947,8 @@ namespace CppProject
 		app->exportmovie_width = RealType(width);
 		app->exportmovie_height = RealType(height);
 		lastExport.Begin("image_sequence", directory.toStdString(), total, true);
+		lastExport.plan = ExportPlan{start, end, app->project_tempo.ToReal(), double(fps), width, height, std::nullopt,
+			rendererName.toStdString(), false, args["remove_background"].toBool(), args["watermark"].toBool()};
 		lastExport.SetSampleOverride(samples);
 		global::render_background = !args["remove_background"].toBool();
 		global::render_hidden = false;
@@ -7022,6 +7044,9 @@ namespace CppProject
 		global::_app->exportmovie_height = RealType(height);
 
 		lastExport.Begin("video", outPath.toStdString(), totalFrames, true);
+		lastExport.plan = ExportPlan{startFrame, endFrame, global::_app->project_tempo.ToReal(), fps, width, height, int64_t(bitrate),
+			renderer == e_renderer_QUICK ? "quick" : renderer == e_renderer_STANDARD ? "standard" : "realistic",
+			bool(includeAudio), false, bool(watermark)};
 		lastExport.SetSampleOverride(samples);
 		QString fmt = (ext == "wmv") ? "asf" : ext;
 		movie_set(RealType(width), RealType(height), bitrate, fps, includeAudio);

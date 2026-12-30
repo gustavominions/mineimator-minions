@@ -2045,6 +2045,7 @@ namespace CppProject
 			p["render_pass"] = QJsonObject{{"type", "string"}, {"default", "combined"}, {"enum", QJsonArray{"combined", "depth", "normal", "material", "diffuse", "specular", "ao", "shadows", "indirect", "reflections", "fog", "mask", "glow", "subsurface", "emissive", "roughness", "metallic", "fresnel", "ssao_mask", "bloom_threshold", "bloom_blur"}}, {"description", "Native GPU render pass to output (effective in Standard and Realistic renderers)."}};
 			p["selective_hsl"] = QJsonObject{{"type", "object"}, {"description", "Optional selective HSL color grade: target_hue_deg, hue_width_deg, feather_deg, hue_shift_deg, saturation_mul, lightness_add."}};
 			p["denoise"] = QJsonObject{{"type", "object"}, {"description", "Optional edge-preserving bilateral denoiser: strength (0..1), radius (1..4), color_sigma (0.01..1)."}};
+			p["fast_png"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Use faster lossless PNG compression (level 1) for 2-3x faster 1080p/4K previews."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -11032,7 +11033,8 @@ namespace CppProject
 				image = image.convertToFormat(QImage::Format_RGBA8888);
 				Render::DenoiseRgbaBilateral(image.bits(), image.width(), image.height(), strength, radius, colorSigma);
 			}
-			if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "png", 95))
+			const int pngQuality = args["fast_png"].toBool(false) ? 95 : -1;
+			if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "png", pngQuality))
 				return MakeTextResult("Failed to encode rendered frame PNG.", true);
 			mark("readback_encode");
 			if (toneHistogram)

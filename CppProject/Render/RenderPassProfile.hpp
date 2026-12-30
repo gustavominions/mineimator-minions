@@ -21,7 +21,7 @@ namespace CppProject
 			"lighting", "atmosphere", "effects", "sample_output", "resolve_post"
 		};
 
-		explicit RenderPassProfile(bool enabled, bool sceneDiagnostic = false) : previous(active), traceScene(sceneDiagnostic)
+		explicit RenderPassProfile(bool enabled) : previous(active)
 		{
 			active = enabled ? this : nullptr;
 		}
@@ -50,17 +50,6 @@ namespace CppProject
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
 
-		struct PrimitiveTrace
-		{
-			bool begun = false, submitted = false, contextBegin = false, contextSubmit = false;
-			std::int64_t expectedProgram = -1, beginProgram = -1, submitProgram = -1;
-			std::int64_t pageLocation = -1, pageTexture = -1, selectedTexture = -1, boundTexture = -1, sampler = -1;
-			std::array<double, 4> uv{};
-			std::array<int, 4> white{};
-		};
-		static PrimitiveTrace* TracePrimitive() { return active && active->traceScene ? &active->primitiveTrace : nullptr; }
-		PrimitiveTrace primitiveTrace;
-
 		struct StorageStats
 		{
 			std::uint64_t updates = 0, requestedBytes = 0;
@@ -75,12 +64,6 @@ namespace CppProject
 		};
 
 		const StorageStats& Storage(std::size_t stage) const { return storage[stage]; }
-
-		struct DrawStats
-		{
-			std::int64_t calls = 0, triangles = 0, worldPasses = 0;
-		};
-		const DrawStats& Draws(Stage stage) const { return draws[stage]; }
 
 		class StorageClock
 		{
@@ -132,20 +115,6 @@ namespace CppProject
 			Clock(const Clock&) = delete;
 			Clock& operator=(const Clock&) = delete;
 
-			bool Enabled() const { return outer; }
-			void DrawBaseline(std::int64_t calls, std::int64_t triangles, std::int64_t worldPasses)
-			{
-				lastDraws = { calls, triangles, worldPasses };
-			}
-			void MarkDraws(Stage stage, std::int64_t calls, std::int64_t triangles, std::int64_t worldPasses)
-			{
-				auto& stats = profile->draws[stage];
-				stats.calls += calls - lastDraws.calls;
-				stats.triangles += triangles - lastDraws.triangles;
-				stats.worldPasses += worldPasses - lastDraws.worldPasses;
-				DrawBaseline(calls, triangles, worldPasses);
-			}
-
 			void Mark(Stage stage)
 			{
 				if (!outer)
@@ -159,7 +128,6 @@ namespace CppProject
 		private:
 			RenderPassProfile* profile;
 			bool outer = false;
-			DrawStats lastDraws;
 			std::chrono::steady_clock::time_point last;
 		};
 
@@ -173,9 +141,7 @@ namespace CppProject
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;
-		bool traceScene = false;
 		std::array<std::int64_t, Count> elapsed{};
-		std::array<DrawStats, Count> draws{};
 		std::array<StorageStats, Count + 1> storage{};
 		StorageStats pendingStorage;
 		unsigned depth = 0;

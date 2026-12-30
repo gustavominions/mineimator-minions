@@ -981,7 +981,7 @@ namespace CppProject
 	
 	BoolType project_backup(ScopeAny self)
 	{
-		StringType fn = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
+		StringType fn = StringType(ProjectBackupBase(sVar(project_file).ToStr().QStr()));
 		log({ /*"Backup"*/ STR(3021), fn });
 		RealType count = sVar(setting_backup_amount);
 		int amount = std::isfinite(count) ? int(clamp(count, IntType(1), IntType(20))) : 1;

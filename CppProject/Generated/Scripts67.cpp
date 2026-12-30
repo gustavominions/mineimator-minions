@@ -8,8 +8,6 @@
 
 #include "Scripts.hpp"
 #include "Render/RenderPassProfile.hpp"
-#include "Render/VertexBufferRenderer.hpp"
-#include "AppHandler.hpp"
 
 namespace CppProject
 {
@@ -79,7 +77,7 @@ namespace CppProject
 	{
 		BoolType earlyfx = (hdr || global::renderer_current == e_renderer_QUICK);
 		ds_list_clear(global::render_fx_list);
-		ds_list_add({ global::render_fx_list, global::render_camera_dof > 0 && scenefx && earlyfx, global::render_glow && scenefx && earlyfx, global::render_camera_bloom > 0 && postfx && earlyfx, global::render_camera_lens_dirt && (scenefx || postfx) && earlyfx, global::render_camera_ca > 0 && postfx && !hdr, global::render_camera_distort > 0 && postfx && !hdr, global::render_camera_cc > 0 && postfx && !hdr, global::render_camera_grain > 0 && postfx && !hdr, global::render_camera_vignette > 0 && postfx && !hdr, global::render_camera_vhs > 0 && postfx && !hdr, global::render_camera_pixelate > 0 && postfx && !hdr, global::render_camera_outline > 0 && postfx && !hdr, global::render_camera_heat_distortion > 0 && postfx && !hdr, global::render_camera_curves > 0 && postfx && !hdr, global::render_camera_emission_glow > 0 && postfx && !hdr, global::render_camera_bilateral_blur > 0 && postfx && !hdr, global::render_camera_remove_background && postfx && !hdr, global::render_camera_smaa > 0 && postfx && !hdr, global::render_overlay && postfx && !hdr });
+		ds_list_add({ global::render_fx_list, global::render_camera_dof > 0 && scenefx && earlyfx, global::render_glow && scenefx && earlyfx, global::render_camera_bloom > 0 && postfx && earlyfx, global::render_camera_lens_dirt && (scenefx || postfx) && earlyfx, global::render_camera_ca > 0 && postfx && !hdr, global::render_camera_distort > 0 && postfx && !hdr, (global::render_camera_cc > 0 || ((global::_app->project_grade_warmth != 0.0 || global::_app->project_grade_lift != 0.0 || global::_app->project_grade_gamma != 1.0 || global::_app->project_grade_gain != 1.0 || project_grade_color_active(global::_app->project_grade_lift_color) || project_grade_color_active(global::_app->project_grade_gamma_color) || project_grade_color_active(global::_app->project_grade_gain_color) || global::_app->project_grade_contrast != 1.0) && global::renderer_current != e_renderer_QUICK && global::render_pass == e_render_pass_COMBINED)) && postfx && !hdr, global::render_camera_grain > 0 && postfx && !hdr, global::render_camera_vignette > 0 && postfx && !hdr, global::render_camera_vhs > 0 && postfx && !hdr, global::render_camera_pixelate > 0 && postfx && !hdr, global::render_camera_outline > 0 && postfx && !hdr, global::render_camera_heat_distortion > 0 && postfx && !hdr, global::render_camera_curves > 0 && postfx && !hdr, global::render_camera_emission_glow > 0 && postfx && !hdr, global::render_camera_bilateral_blur > 0 && postfx && !hdr, global::render_camera_remove_background && postfx && !hdr, global::render_camera_smaa > 0 && postfx && !hdr, global::render_overlay && postfx && !hdr });
 		global::render_fx_progress = -IntType(1);
 		global::render_fx_done = false;
 		global::render_fx_index = IntType(0);
@@ -851,13 +849,6 @@ namespace CppProject
 	void render_high(ScopeAny self)
 	{
 		RenderPassProfile::Clock passClock;
-		if (passClock.Enabled())
-			passClock.DrawBaseline(VB->renderCalls, VB->trianglesSubmitted, global::render_world_count);
-		auto mark = [&](RenderPassProfile::Stage stage) {
-			if (passClock.Enabled())
-				passClock.MarkDraws(stage, VB->renderCalls, VB->trianglesSubmitted, global::render_world_count);
-			passClock.Mark(stage);
-		};
 		global::render_alpha_hash = (global::render_alpha_hash_allowed && sVar(project_render_alpha_mode) > 0);
 		if (!global::render_use_samples && global::renderer_current == e_renderer_REALISTIC)
 		{
@@ -911,14 +902,14 @@ namespace CppProject
 			if (strength > IntType(0) && global::renderer_current == e_renderer_STANDARD)
 				camerablur = render_motion_blur_camera(self, owner, strength);
 		
-		mark(RenderPassProfile::Setup);
+		passClock.Mark(RenderPassProfile::Setup);
 		for (RealType s = samplestart; s < sampleend; s++)
 		{
 			global::render_sample_current = s;
 			random_set_seed((IntType)(global::render_sample_current));
 			render_high_update_jitter();
 			global::render_sun_combined = (is_cpp() && global::renderer_current == e_renderer_STANDARD && global::render_shadows && sInt(env_sunlight_color_final) != c_black && render_mask_blend_is_supported() && global::cam_far_prev <= global::cam_near + global::depth_far && !global::render_gbuffers_cache_enabled);
-			mark(RenderPassProfile::Jitter);
+			passClock.Mark(RenderPassProfile::Jitter);
 			if (global::render_sun_combined)
 			{
 				render_shadow_cache_update(ArrType::From({}), true);
@@ -926,20 +917,20 @@ namespace CppProject
 			}
 			if (global::_app->project_render_planar_mirrors > 0)
 				render_planar_mirrors_prepare(self);
-			mark(RenderPassProfile::Prepasses);
+			passClock.Mark(RenderPassProfile::Prepasses);
 			render_high_create_gbuffers(self);
-			mark(RenderPassProfile::Gbuffers);
+			passClock.Mark(RenderPassProfile::Gbuffers);
 			if (global::render_shadows)
 				render_high_shadows(self);
-			mark(RenderPassProfile::Shadows);
+			passClock.Mark(RenderPassProfile::Shadows);
 			if (global::render_indirect)
 				render_high_indirect();
 			VarType ssaosurf = null_;
 			if (global::render_ssao)
 				ssaosurf = render_high_ssao();
-			mark(RenderPassProfile::IndirectSsao);
+			passClock.Mark(RenderPassProfile::IndirectSsao);
 			finalsurf = render_high_lighting(ssaosurf);
-			mark(RenderPassProfile::Lighting);
+			passClock.Mark(RenderPassProfile::Lighting);
 			if (sVar(env_godray_show) > 0 && sVar(env_sunlight_strength) > IntType(0) && sInt(env_sunlight_color_final) != c_black)
 				render_high_godray(finalsurf);
 			if (global::render_reflections)
@@ -954,14 +945,14 @@ namespace CppProject
 			
 			render_volumetric_fog(self, finalsurf, global::render_surface_depth);
 			finalsurf = render_smoke_volumes(finalsurf);
-			mark(RenderPassProfile::Atmosphere);
+			passClock.Mark(RenderPassProfile::Atmosphere);
 			render_fx_refresh(true, true, true);
 			finalsurf = render_fx(finalsurf, true, true, true);
-			mark(RenderPassProfile::Effects);
+			passClock.Mark(RenderPassProfile::Effects);
 			if (hdrsamples)
 			{
 				render_high_samples_add(finalsurf);
-				mark(RenderPassProfile::SampleOutput);
+				passClock.Mark(RenderPassProfile::SampleOutput);
 				continue;
 			}
 			if (camerablur != null_)
@@ -1012,7 +1003,7 @@ namespace CppProject
 			}
 			if (global::render_use_samples)
 				render_high_samples_add(global::render_target);
-			mark(RenderPassProfile::SampleOutput);
+			passClock.Mark(RenderPassProfile::SampleOutput);
 		}
 		if (samplestate != null_)
 		{
@@ -1049,7 +1040,7 @@ namespace CppProject
 		if (global::render_use_samples)
 			global::render_samples_clear = false;
 		global::render_alpha_hash = false;
-		mark(RenderPassProfile::ResolvePost);
+		passClock.Mark(RenderPassProfile::ResolvePost);
 	}
 	
 }

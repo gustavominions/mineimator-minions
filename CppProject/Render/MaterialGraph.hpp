@@ -17,11 +17,12 @@ namespace CppProject::MaterialGraph
 	constexpr std::uint32_t Version = 1;
 	constexpr double MaxMagnitude = std::numeric_limits<float>::max();
 
-	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor };
+	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
+		Divide, Minimum, Maximum, Absolute, OneMinus };
 	enum class Type { Scalar, Color };
 	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
 	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
-		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput };
+		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero };
 
 	constexpr std::size_t SocketCount = static_cast<std::size_t>(Socket::Count);
 
@@ -69,16 +70,27 @@ namespace CppProject::MaterialGraph
 		return std::isfinite(value) && std::abs(value) <= MaxMagnitude;
 	}
 
+	inline bool ExtendedMath(Op op)
+	{
+		return op == Op::Divide || op == Op::Minimum || op == Op::Maximum ||
+			op == Op::Absolute || op == Op::OneMinus;
+	}
+
 	inline int Arity(Op op)
 	{
 		switch (op)
 		{
 		case Op::Scalar:
 		case Op::Color: return 0;
-		case Op::Clamp01: return 1;
+		case Op::Clamp01:
+		case Op::Absolute:
+		case Op::OneMinus: return 1;
 		case Op::Add:
 		case Op::Subtract:
 		case Op::Multiply:
+		case Op::Divide:
+		case Op::Minimum:
+		case Op::Maximum:
 		case Op::ScaleColor: return 2;
 		case Op::Mix: return 3;
 		}
@@ -185,7 +197,7 @@ namespace CppProject::MaterialGraph
 					if (args[0].type != Type::Color || args[1].type != Type::Scalar)
 						return fail(Error::TypeMismatch, node.id);
 				}
-				else if (node.op != Op::Clamp01 && args[0].type != args[1].type)
+				else if (Arity(node.op) > 1 && args[0].type != args[1].type)
 					return fail(Error::TypeMismatch, node.id);
 				if (node.op == Op::Mix && args[2].type != Type::Scalar)
 					return fail(Error::TypeMismatch, node.id);
@@ -198,6 +210,15 @@ namespace CppProject::MaterialGraph
 					case Op::Add: out.data[k] = a + b; break;
 					case Op::Subtract: out.data[k] = a - b; break;
 					case Op::Multiply: out.data[k] = a * b; break;
+					case Op::Divide:
+						if (b == 0.0)
+							return fail(Error::DivisionByZero, node.id);
+						out.data[k] = a / b;
+						break;
+					case Op::Minimum: out.data[k] = std::min(a, b); break;
+					case Op::Maximum: out.data[k] = std::max(a, b); break;
+					case Op::Absolute: out.data[k] = std::abs(a); break;
+					case Op::OneMinus: out.data[k] = 1.0 - a; break;
 					case Op::Mix:
 					{
 						const double t = std::clamp(args[2].data[0], 0.0, 1.0);

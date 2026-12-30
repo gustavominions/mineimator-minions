@@ -398,6 +398,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/render-queue-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/render-queue-ui.log" 2>&1
             grep -F 'native render queue UI controls, shared autonomous state and files passed' "$smoke/render-queue-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/project-backup-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/project-backup.log" 2>&1
+            grep -F 'native per-project backup ownership rotation and recovery passed' "$smoke/project-backup.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"

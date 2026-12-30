@@ -134,10 +134,7 @@ namespace CppProject
 	
 	RealType action_toolbar_open_last_backup(ScopeAny self)
 	{
-		if (sStr(project_folder) == /*""*/ STR(0))
-			return IntType(0);
-		StringType base = sStr(project_folder) + /*"/"*/ STR(17) + filename_name(sStr(project_folder));
-		QString backup = LatestProjectBackup(base.QStr());
+		QString backup = LatestProjectBackup(ProjectBackupBase(sVar(project_file).ToStr().QStr()));
 		if (backup.isEmpty())
 			return IntType(0);
 		action_toolbar_open(self, StringType(backup));

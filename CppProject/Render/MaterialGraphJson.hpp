@@ -1,0 +1,230 @@
+#pragma once
+
+#include "Render/MaterialGraphChecker.hpp"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+namespace CppProject::MaterialGraph
+{
+	inline constexpr std::array<const char*, 8> OpNames{
+		"scalar", "color", "add", "subtract", "multiply", "mix", "clamp01", "scale_color"
+	};
+	inline constexpr std::array<const char*, SocketCount> SocketNames{
+		"tint", "roughness", "metallic", "emissive"
+	};
+
+	inline const char* ErrorName(Error error)
+	{
+		switch (error)
+		{
+		case Error::None: return "none";
+		case Error::VersionMismatch: return "unsupported version";
+		case Error::TooManyNodes: return "too many nodes";
+		case Error::InvalidId: return "invalid node id";
+		case Error::DuplicateId: return "duplicate node id";
+		case Error::InvalidOp: return "unknown operation";
+		case Error::InvalidArity: return "invalid input count";
+		case Error::InvalidConstant: return "invalid constant";
+		case Error::MissingInput: return "missing input node";
+		case Error::Cycle: return "cycle";
+		case Error::TypeMismatch: return "socket type mismatch";
+		case Error::NumericRange: return "numeric value out of range";
+		case Error::InvalidOutput: return "missing output node";
+		}
+		return "unknown error";
+	}
+
+	inline bool ReadId(const QJsonValue& value, NodeId& id)
+	{
+		if (!value.isDouble())
+			return false;
+		const double n = value.toDouble();
+		if (!std::isfinite(n) || n < 1 || n > std::numeric_limits<NodeId>::max() || n != std::floor(n))
+			return false;
+		id = static_cast<NodeId>(n);
+		return true;
+	}
+
+	inline bool CompileDocumentGraph(Graph graph, NodeId mask, NodeId cells, Compiled& output, QString& error)
+	{
+		auto fail = [&](const QString& reason) {
+			error = reason;
+			return false;
+		};
+		Compiled candidate;
+		if (mask)
+		{
+			auto checker = CompileChecker({std::move(graph), mask, cells});
+			if (!checker)
+			{
+				if (checker.error == CheckerError::SpatialScalar)
+					return fail(QString("spatial %1 is not supported").arg(SocketNames[static_cast<std::size_t>(*checker.errorSocket)]));
+				if (checker.error == CheckerError::BranchError)
+					return fail(QString("node %1: %2").arg(checker.errorNode).arg(ErrorName(checker.graphError)));
+				return fail("invalid UV checker");
+			}
+			candidate.graph = std::move(checker.source.graph);
+			candidate.outputs = checker.outputs;
+			candidate.checker = CheckerTintBinding{mask, cells, checker.tint, checker.spatialTint};
+		}
+		else
+			candidate = Compile(std::move(graph));
+		if (!candidate)
+			return fail(QString("node %1: %2").arg(candidate.errorNode).arg(ErrorName(candidate.error)));
+		output = std::move(candidate);
+		error.clear();
+		return true;
+	}
+
+	inline bool ReadGraph(const QJsonValue& input, Compiled& output, QString& error)
+	{
+		auto fail = [&](const QString& reason) {
+			error = reason;
+			return false;
+		};
+		if (!input.isObject())
+			return fail("graph must be an object");
+		const QJsonObject object = input.toObject();
+		if (object.size() != 3 || !object["version"].isDouble() || !object["nodes"].isArray() ||
+			!object["outputs"].isObject())
+			return fail("expected version, nodes, and outputs");
+		Graph graph;
+		NodeId version;
+		if (!ReadId(object["version"], version) || (version != Version && version != 2))
+			return fail("unsupported graph version");
+		NodeId mask = 0;
+		NodeId cells = 0;
+		const QJsonArray nodes = object["nodes"].toArray();
+		if (nodes.size() > int(MaxNodes))
+			return fail("too many nodes");
+		graph.nodes.reserve(nodes.size());
+		for (int i = 0; i < nodes.size(); ++i)
+		{
+			const QString prefix = QString("nodes[%1]: ").arg(i);
+			if (!nodes[i].isObject())
+				return fail(prefix + "expected node object");
+			const QJsonObject entry = nodes[i].toObject();
+			Node node;
+			if (!ReadId(entry["id"], node.id) || !entry["op"].isString())
+				return fail(prefix + "expected positive integer id and operation");
+			const QString name = entry["op"].toString();
+			if (name == "uv_checker")
+			{
+				if (version != 2 || mask || entry.size() != 3 ||
+					!ReadId(entry["cells"], cells) || cells > MaxCheckerCells)
+					return fail(prefix + "expected one UV checker with integer cells from 1 to 64 in version 2");
+				mask = node.id;
+				node.op = Op::Scalar;
+				graph.nodes.push_back(node);
+				continue;
+			}
+			auto op = std::find(OpNames.begin(), OpNames.end(), name.toStdString());
+			if (op == OpNames.end())
+				return fail(prefix + "unknown operation");
+			node.op = static_cast<Op>(op - OpNames.begin());
+			if (entry.size() != 3)
+				return fail(prefix + "unexpected node fields");
+			if (node.op == Op::Scalar)
+			{
+				if (!entry["value"].isDouble())
+					return fail(prefix + "expected scalar value");
+				node.constant[0] = entry["value"].toDouble();
+			}
+			else if (node.op == Op::Color)
+			{
+				if (!entry["value"].isArray() || entry["value"].toArray().size() != 3)
+					return fail(prefix + "expected RGB value");
+				const QJsonArray rgb = entry["value"].toArray();
+				for (int k = 0; k < 3; ++k)
+				{
+					if (!rgb[k].isDouble())
+						return fail(prefix + "expected numeric RGB component");
+					node.constant[k] = rgb[k].toDouble();
+				}
+			}
+			else
+			{
+				if (!entry["inputs"].isArray() || entry["inputs"].toArray().size() != Arity(node.op))
+					return fail(prefix + "invalid input count");
+				const QJsonArray inputs = entry["inputs"].toArray();
+				for (int k = 0; k < inputs.size(); ++k)
+					if (!ReadId(inputs[k], node.inputs[k]))
+						return fail(prefix + "expected positive input node id");
+			}
+			graph.nodes.push_back(node);
+		}
+
+		const QJsonObject outputs = object["outputs"].toObject();
+		for (auto it = outputs.begin(); it != outputs.end(); ++it)
+		{
+			auto slot = std::find(SocketNames.begin(), SocketNames.end(), it.key().toStdString());
+			if (slot == SocketNames.end())
+				return fail("unknown output socket");
+			if (!ReadId(it.value(), graph.outputs[slot - SocketNames.begin()]))
+				return fail("expected positive output node id");
+		}
+
+		if (version == 2 && !mask)
+			return fail("version 2 requires one UV checker node");
+		return CompileDocumentGraph(std::move(graph), mask, cells, output, error);
+	}
+
+	inline QJsonObject GraphJson(const Compiled& compiled)
+	{
+		QJsonArray nodes;
+		for (const Node& node : compiled.graph.nodes)
+		{
+			if (compiled.checker && node.id == compiled.checker->mask)
+			{
+				nodes.append(QJsonObject{{"id", double(node.id)}, {"op", "uv_checker"}, {"cells", int(compiled.checker->cells)}});
+				continue;
+			}
+			QJsonObject item{{"id", double(node.id)}, {"op", OpNames[static_cast<std::size_t>(node.op)]}};
+			if (node.op == Op::Scalar)
+				item["value"] = node.constant[0];
+			else if (node.op == Op::Color)
+				item["value"] = QJsonArray{node.constant[0], node.constant[1], node.constant[2]};
+			else
+			{
+				QJsonArray inputs;
+				for (int i = 0; i < Arity(node.op); ++i)
+					inputs.append(double(node.inputs[i]));
+				item["inputs"] = inputs;
+			}
+			nodes.append(item);
+		}
+		QJsonObject outputs;
+		for (std::size_t i = 0; i < SocketCount; ++i)
+			if (compiled.graph.outputs[i])
+				outputs[SocketNames[i]] = double(compiled.graph.outputs[i]);
+		return QJsonObject{{"version", compiled.checker ? 2 : int(compiled.graph.version)}, {"nodes", nodes}, {"outputs", outputs}};
+	}
+
+	inline QJsonObject OutputJson(const Compiled& compiled)
+	{
+		QJsonObject outputs;
+		for (std::size_t i = 0; i < SocketCount; ++i)
+		{
+			if (!compiled.outputs[i])
+				continue;
+			if (i == static_cast<std::size_t>(Socket::Tint) && compiled.checker && compiled.checker->spatial)
+			{
+				const auto& checker = *compiled.checker;
+				auto rgb = [](const std::array<std::uint8_t, 3>& c) {
+					return QJsonArray{double(c[0]) / 255.0, double(c[1]) / 255.0, double(c[2]) / 255.0};
+				};
+				outputs[SocketNames[i]] = QJsonObject{{"type", "uv_checker"}, {"cells", int(checker.cells)},
+					{"low", rgb(checker.tint[0])}, {"high", rgb(checker.tint[1])}};
+				continue;
+			}
+			const Value& out = *compiled.outputs[i];
+			if (out.type == Type::Color)
+				outputs[SocketNames[i]] = QJsonArray{out.data[0], out.data[1], out.data[2]};
+			else
+				outputs[SocketNames[i]] = out.data[0];
+		}
+		return outputs;
+	}
+}

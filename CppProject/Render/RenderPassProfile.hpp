@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace CppProject
 {
@@ -49,6 +51,45 @@ namespace CppProject
 			}
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
+		struct DepthEvent
+		{
+			std::int64_t nanoseconds = 0;
+			std::uint64_t automatic = 0, customNegative = 0, customPositive = 0;
+			bool sorted = false;
+			std::vector<std::string> negative, positive;
+		};
+		std::vector<DepthEvent> depthEvents;
+		std::uint64_t depthDropped = 0;
+
+		class DepthClock
+		{
+		public:
+			DepthClock() : profile(active)
+			{
+				if (profile)
+					start = std::chrono::steady_clock::now();
+			}
+
+			DepthEvent* Finish(std::uint64_t automatic, bool sorted, std::uint64_t negative, std::uint64_t positive)
+			{
+				if (!profile)
+					return nullptr;
+				const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now() - start).count();
+				if (profile->depthEvents.size() >= 32)
+				{
+					profile->depthDropped++;
+					return nullptr;
+				}
+				profile->depthEvents.push_back({ elapsed, automatic, negative, positive, sorted, {}, {} });
+				return &profile->depthEvents.back();
+			}
+
+		private:
+			RenderPassProfile* profile;
+			std::chrono::steady_clock::time_point start;
+		};
 
 		struct StorageStats
 		{

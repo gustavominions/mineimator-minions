@@ -54,7 +54,7 @@ namespace CppProject
 		if (!global::_app->place_tl_render && (sBool(placed) || sBool(parent_is_placed)))
 			return false;
 		if (global::render_active == /*"image"*/ STR(145))
-			return sArr(mode_visible).Value(static_cast<obj_popup*>(Obj(global::_app->popup_exportimage))->renderer);
+			return sArr(mode_visible).Value(global::renderer_current);
 		else
 			if (global::render_active == /*"movie"*/ STR(1849))
 				return sArr(mode_visible).Value(global::_app->exportmovie_renderer);

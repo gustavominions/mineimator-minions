@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -12,7 +13,11 @@ import zipfile
 
 parser = argparse.ArgumentParser(description="resource persistence regression test for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--packs-directory", type=Path)
 opts = parser.parse_args()
+if os.name == "nt" and opts.packs_directory is None:
+    parser.error("--packs-directory is required on Windows")
+packs_directory = opts.packs_directory or Path.home() / "Mine-imator" / "Packs"
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
@@ -39,8 +44,8 @@ def chunk(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xffffffff)
 
 
-def texture():
-    pixels = b"".join(b"\0" + b"".join(bytes((x * 16, y * 16, 127, 255)) for x in range(16)) for y in range(16))
+def texture(blue=127):
+    pixels = b"".join(b"\0" + b"".join(bytes((x * 16, y * 16, blue, 255)) for x in range(16)) for y in range(16))
     return (b"\x89PNG\r\n\x1a\n" +
             chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0)) +
             chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
@@ -84,6 +89,30 @@ def wait_pack(stage, filename, expected_id, project, type_id=None, exact_id=Fals
     raise AssertionError(("resource pack did not become ready", previous))
 
 
+def wait_thumbnail(project, previous=None):
+    thumbnail = project.parent / "thumbnail.png"
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            stat = thumbnail.stat()
+        except FileNotFoundError:
+            time.sleep(0.05)
+            continue
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if stat.st_size > 0 and stamp != previous:
+            app = call("get_app_state")
+            assert Path(app["project_file"]).resolve() == project.resolve(), app
+            try:
+                current = thumbnail.stat()
+            except FileNotFoundError:
+                time.sleep(0.05)
+                continue
+            if (current.st_mtime_ns, current.st_size) == stamp:
+                return stamp
+        time.sleep(0.05)
+    raise AssertionError(("recent project thumbnail did not finish", str(thumbnail), previous))
+
+
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     root = Path(tmp)
@@ -107,8 +136,7 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
     local = project / filename
     assert local.read_bytes() == pack_bytes
 
-    # Current Linux editor QA isolates HOME for the process and test.
-    shared = Path.home() / "Mine-imator" / "Packs" / filename
+    shared = packs_directory / filename
     assert shared.read_bytes() == pack_bytes
 
     clone = root / "local-copy"
@@ -137,9 +165,88 @@ with tempfile.TemporaryDirectory(prefix="minions-pack-") as tmp:
         cache_entry = serialized_pack(cache_project, filename)
         assert cache_entry["id"] == reopened["save_id"], (cache_entry, reopened)
         assert cache_entry["type"] == original_entry["type"], cache_entry
+        thumbnail_stamp = wait_thumbnail(cache_project)
         assert call("project_action", action="open", path=str(cache_project))["loaded"]
         wait_pack("reopen cache copy", filename, cache_entry["id"], cache_project, type_id)
+        wait_thumbnail(cache_project, thumbnail_stamp)
     finally:
         aside.rename(local)
     assert local.read_bytes() == pack_bytes and pack.read_bytes() == pack_bytes
-    print("project-local and shared-cache resource pack Save As verified")
+    other_source = root / "distinct"
+    other_source.mkdir()
+    other_pack = other_source / pack.name
+    with zipfile.ZipFile(other_pack, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("pack.mcmeta", json.dumps({"pack": {"pack_format": 5, "description": "different fixture"}}))
+        archive.writestr("assets/minecraft/textures/block/stone.png", texture(31))
+    other_bytes = other_pack.read_bytes()
+    assert other_bytes != pack_bytes
+    occupied = packs_directory / (pack.stem + " (2)" + pack.suffix)
+    assert not occupied.exists()
+    occupied.write_bytes(b"unrelated cache entry")
+    second = root / "other-project"
+    call("project_action", action="new", name="other-project", folder=str(second))
+    entries = call("list_resources")["resources"]
+    call("import_asset", path=str(other_source / "missing.zip"), type="pack", error=True)
+    assert call("list_resources")["resources"] == entries
+    assert shared.read_bytes() == pack_bytes
+    imported2 = call("import_asset", path=str(other_pack), type="pack")
+    filename2 = imported2["filename"]
+    sid2 = imported2["save_id"]
+    assert filename2 != filename and filename2 != occupied.name
+    shared2 = packs_directory / filename2
+    wait_pack("distinct import", filename2, sid2, second / "other-project.miproject", type_id, exact_id=True)
+    saved2 = call("project_action", action="save")
+    scene2 = Path(saved2["path"])
+    entry2 = serialized_pack(scene2, filename2)
+    assert entry2["id"] == sid2
+    assert (scene2.parent / filename2).read_bytes() == other_bytes
+    assert shared2.read_bytes() == other_bytes
+    assert shared.read_bytes() == local.read_bytes() == pack_bytes
+    assert scene.read_bytes() == original
+    assert occupied.read_bytes() == b"unrelated cache entry"
+
+    clone2 = root / "other-copy"
+    result = call("project_action", action="save_as", name="other-copy", folder=str(clone2))
+    scene_clone2 = Path(result["path"])
+    assert result["saved"] and (clone2 / filename2).read_bytes() == other_bytes
+    assert serialized_pack(scene_clone2, filename2) == entry2
+    assert call("project_action", action="open", path=str(scene_clone2))["loaded"]
+    wait_pack("reopen distinct copy", filename2, sid2, scene_clone2, type_id)
+    assert call("project_action", action="open", path=str(scene2))["loaded"]
+    loaded2 = wait_pack("reopen distinct original", filename2, sid2, scene2, type_id)
+    local2 = scene2.parent / filename2
+    aside2 = root / "distinct-local-copy"
+    local2.rename(aside2)
+    try:
+        result = call("project_action", action="save_as", name="other-cache-copy", folder=str(root / "other-cache-copy"))
+        cache2 = Path(result["path"])
+        assert result["saved"] and (cache2.parent / filename2).read_bytes() == other_bytes
+        assert serialized_pack(cache2, filename2)["id"] == loaded2["save_id"]
+        assert not local2.exists()
+    finally:
+        aside2.rename(local2)
+
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    wait_pack("reopen first after distinct import", filename, sid, scene, type_id)
+    assert shared.read_bytes() == local.read_bytes() == pack_bytes
+    assert shared2.read_bytes() == local2.read_bytes() == other_bytes
+    assert occupied.read_bytes() == b"unrelated cache entry"
+
+    reused = root / "reuse-project"
+    call("project_action", action="new", name="reuse-project", folder=str(reused))
+    reuse = call("import_asset", path=str(pack), type="pack")
+    assert reuse["filename"] == filename, reuse
+    wait_pack("reuse identical bytes", filename, reuse["save_id"], reused / "reuse-project.miproject", type_id, exact_id=True)
+    saved_reuse = call("project_action", action="save")
+    assert serialized_pack(Path(saved_reuse["path"]), filename)["id"] == reuse["save_id"]
+    assert shared.read_bytes() == pack_bytes and shared2.read_bytes() == other_bytes
+
+    cleared = call("project_action", action="new", name="pack-teardown")
+    assert cleared["assets_ready"] and not cleared["window_state"], cleared
+    assert not cleared["project_file"] and not cleared["project_folder"], cleared
+    resources = call("list_resources")["resources"]
+    assert len(resources) == 1 and resources[0]["save_id"] == "minecraft", resources
+    shared.unlink()
+    shared2.unlink()
+    occupied.unlink()
+    print("project-local and shared-cache resource pack Save As and collision isolation verified; fixture released")

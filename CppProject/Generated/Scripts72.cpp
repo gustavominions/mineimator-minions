@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/RenderPassProfile.hpp"
+#include <cmath>
+#include <vector>
 
 namespace CppProject
 {
@@ -51,9 +54,18 @@ namespace CppProject
 			VarType prev = sVar(render_list_camera_from);
 			if (!sBool(render_list_update) && prev != null_ && vec3_equals(prev, global::cam_from))
 				return IntType(0);
+			RenderPassProfile::DepthClock depthClock;
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_NEGATIVE));
 			ds_list_clear(sVar(render_depth_list).Value(e_depth_list_POSITIVE));
 			ArrType customcount = array_create({ e_depth_list_amount, IntType(0) });
+			struct DepthEntry
+			{
+				VarType timeline;
+				RealType distance;
+			};
+			const BoolType bulk = qEnvironmentVariableIntValue("MINEIMATOR_BULK_DEPTH_SORT") == 1 && ds_list_size(global::render_list_custom) >= 64;
+			std::vector<DepthEntry> automatic;
+			BoolType finite = true;
 			for (IntType i = IntType(0); i < ds_list_size(global::render_list_custom); i++)
 			{
 				VarType tl = DsList(global::render_list_custom).Value(i);
@@ -84,6 +96,15 @@ namespace CppProject
 					RealType pos, lo, hi;
 					list = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
 					idReal(tl, render_sort_distance) = sqr(idVar(tl, world_pos).Value(X_) - global::cam_from.RealValue(X_)) + sqr(idVar(tl, world_pos).Value(Y_) - global::cam_from.RealValue(Y_)) + sqr(idVar(tl, world_pos).Value(Z_) - global::cam_from.RealValue(Z_));
+					if (bulk)
+					{
+						if (automatic.empty())
+							automatic.reserve(ds_list_size(global::render_list_custom));
+						const RealType distance = idReal(tl, render_sort_distance);
+						automatic.push_back({ tl, distance });
+						finite = finite && std::isfinite(distance);
+						continue;
+					}
 					lo = customcount.RealValue(e_depth_list_POSITIVE);
 					hi = ds_list_size(list);
 					while (lo < hi)
@@ -100,8 +121,46 @@ namespace CppProject
 				}
 				
 			}
+			if (!automatic.empty())
+			{
+				const IntType list = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
+				if (finite)
+				{
+					std::stable_sort(automatic.begin(), automatic.end(), [](const DepthEntry& a, const DepthEntry& b) {
+						return a.distance > b.distance;
+					});
+					for (const auto& entry : automatic)
+						ds_list_add({ list, entry.timeline });
+				}
+				else
+				{
+					for (const auto& entry : automatic)
+					{
+						IntType lo = customcount.RealValue(e_depth_list_POSITIVE), hi = ds_list_size(list);
+						while (lo < hi)
+						{
+							const IntType pos = lo + (hi - lo) / 2;
+							if (idReal(DsList(list).Value(pos), render_sort_distance) >= entry.distance)
+								lo = pos + 1;
+							else
+								hi = pos;
+						}
+						ds_list_insert(list, lo, entry.timeline);
+					}
+				}
+			}
 			sVar(render_list_camera_from) = point3D_copy(global::cam_from);
 			sBool(render_list_update) = false;
+			const IntType negative = sVar(render_depth_list).Value(e_depth_list_NEGATIVE);
+			const IntType positive = sVar(render_depth_list).Value(e_depth_list_POSITIVE);
+			if (auto* event = depthClock.Finish(ds_list_size(positive) - customcount.RealValue(e_depth_list_POSITIVE),
+				bulk && finite && !automatic.empty(), ds_list_size(negative), customcount.RealValue(e_depth_list_POSITIVE)))
+			{
+				for (IntType i = 0; i < ds_list_size(negative); ++i)
+					event->negative.push_back(idVar(DsList(negative).Value(i), name).ToStr().QStr().toUtf8().toStdString());
+				for (IntType i = 0; i < ds_list_size(positive); ++i)
+					event->positive.push_back(idVar(DsList(positive).Value(i), name).ToStr().QStr().toUtf8().toStdString());
+			}
 		}
 		
 		return 0.0;

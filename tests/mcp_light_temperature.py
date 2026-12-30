@@ -33,7 +33,7 @@ def call_raw(name, args=None, error=False):
 def call(name, /, **args):
     return json.loads(call_raw(name, args)["content"][0]["text"])
 
-def render(camera, frame=0):
+def render(camera, frame=0, images=None):
     state = call("get_app_state")
     hashes = {}
     for renderer in ("standard", "realistic", "quick"):
@@ -42,8 +42,68 @@ def render(camera, frame=0):
         png = base64.b64decode(result["content"][1]["data"], validate=True)
         assert png[:8] == bytes.fromhex("89504e470d0a1a0a") and struct.unpack(">II", png[16:24]) == (320, 180)
         hashes[renderer] = hashlib.sha256(png).hexdigest()
+        if images is not None:
+            images[renderer] = png
     assert call("get_app_state") == state
     return hashes
+
+def png_pixels(png):
+    offset, compressed = 8, []
+    while offset + 12 <= len(png):
+        size, kind = struct.unpack_from(">I4s", png, offset)
+        data = png[offset + 8:offset + 8 + size]
+        if kind == b"IHDR":
+            width, height, bits, color, comp, filt, interlace = struct.unpack(">IIBBBBB", data)
+            assert (bits, comp, filt, interlace) == (8, 0, 0, 0)
+            channels = {2: 3, 6: 4}[color]
+        elif kind == b"IDAT":
+            compressed.append(data)
+        elif kind == b"IEND":
+            break
+        offset += size + 12
+    raw = zlib.decompress(b"".join(compressed))
+    stride = width * channels
+    assert len(raw) == height * (stride + 1)
+    prior = bytearray(stride)
+    pixels = bytearray()
+    for y in range(height):
+        i = y * (stride + 1)
+        mode, row = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        assert mode <= 4
+        for x in range(stride):
+            a = row[x - channels] if x >= channels else 0
+            b = prior[x]
+            c = prior[x - channels] if x >= channels else 0
+            if mode == 1:
+                v = a
+            elif mode == 2:
+                v = b
+            elif mode == 3:
+                v = (a + b) // 2
+            elif mode == 4:
+                p = a + b - c
+                v = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            else:
+                v = 0
+            row[x] = (row[x] + v) & 255
+        if channels == 4:
+            pixels.extend(row)
+        else:
+            for x in range(0, stride, 3):
+                pixels.extend(row[x:x+3])
+                pixels.append(255)
+        prior = row
+    return bytes(pixels)
+
+def report_pixels(before, after, frame):
+    for renderer in before:
+        if before[renderer] != after[renderer]:
+            a, b = png_pixels(before[renderer]), png_pixels(after[renderer])
+            assert len(a) == len(b)
+            print("LIGHT_REOPEN_PIXELS", frame, renderer,
+                  sum(a[i:i+4] != b[i:i+4] for i in range(0, len(a), 4)),
+                  max(abs(x-y) for x,y in zip(a,b)),
+                  hashlib.sha256(before[renderer]).hexdigest(), hashlib.sha256(after[renderer]).hexdigest(), flush=True)
 
 def linear(kelvin):
     curves = (
@@ -116,6 +176,15 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     area = call("create_object", type="area_light", name="area", values=dict(common, LIGHT_AREA_SIZE_X=88,
                 LIGHT_AREA_SIZE_Z=88), look_at=[0, 0, 8])["save_id"]
     lights = (point, spot, area)
+    # The project writer stores only five decimal places. Author exact integer
+    # aim angles before image comparisons across the serialization boundary.
+    for sid in (camera, spot, area):
+        angles = call("get_timeline", save_id=sid)["values"]
+        authored = {axis: round(angles.get(axis, 0)) for axis in ("ROT_X", "ROT_Z")}
+        call("set_timeline_values", save_id=sid, values=authored)
+        actual = call("get_timeline", save_id=sid)["values"]
+        assert all(actual.get(axis, 0) == value for axis, value in authored.items())
+        print("LIGHT_AUTHORED_AIM", sid, authored, flush=True)
     assert len({call("get_timeline", save_id=sid)["type_id"] for sid in lights}) == 3
     info = call("get_timeline", save_id=area)
     assert "area" in info["type"].lower()
@@ -189,16 +258,33 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     expected = {0: bgr(first["color"]), 10: bgr(last["color"])}
     assert {row["frame"]: row["values"].get("LIGHT_COLOR", 0xffffff)
             for row in call("get_timeline", save_id=area)["keyframes"] if row["frame"] in expected} == expected
-    frame0, frame10 = render(camera, 0), render(camera, 10)
+    images0, images10 = {}, {}
+    frame0, frame10 = render(camera, 0, images0), render(camera, 10, images10)
     assert all(frame0[r] != frame10[r] for r in ("standard", "realistic"))
     saved = call("project_action", action="save")
     assert saved["saved"]
     clean = call("get_app_state")
     assert not set_temperature(area, 10000, frame=10)["changed"]
     assert call("get_app_state") == clean
+    def scene_values():
+        result = {}
+        for sid in (camera, cube, *lights):
+            row = call("get_timeline", save_id=sid)
+            result[row["name"]] = {"values": row["values"], "keyframes": {str(k["frame"]): k["values"] for k in row["keyframes"]}}
+        return result
+    preopen = scene_values()
     assert call("project_action", action="open", path=saved["path"])["loaded"]
-    assert render(camera, 0) == frame0 and render(camera, 10) == frame10
+    postopen = scene_values()
+    for name in preopen:
+        if preopen[name] != postopen[name]:
+            print("LIGHT_REOPEN_FIELDS", name, preopen[name], postopen[name], flush=True)
     assert {row["frame"]: row["values"].get("LIGHT_COLOR", 0xffffff)
             for row in call("get_timeline", save_id=area)["keyframes"] if row["frame"] in expected} == expected
+    post0, post10 = {}, {}
+    after0, after10 = render(camera, 0, post0), render(camera, 10, post10)
+    if after0 != frame0 or after10 != frame10:
+        report_pixels(images0, post0, 0)
+        report_pixels(images10, post10, 10)
+    assert after0 == frame0 and after10 == frame10, (frame0, after0, frame10, after10)
 
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

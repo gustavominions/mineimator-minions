@@ -104,7 +104,7 @@ def main():
                     print("native editor check: mcp_pose.py", flush=True)
                     subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_projected_clear_clean.py", ("--output", str(root / "projected-d3d.json"))), ("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                checks = [("mcp_projected_clear_clean.py", ("--reference", str(tests / "projected_clear_d3d_reference.json"), "--output", str(root / "projected-d3d.json"))), ("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

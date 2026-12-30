@@ -821,6 +821,7 @@ namespace CppProject
 		e_value_COPY_BEND_OFFSET_X,
 		e_value_COPY_BEND_OFFSET_Y,
 		e_value_COPY_BEND_OFFSET_Z,
+		e_value_CHANNEL_CURVES,
 		e_value_amount
 	};
 	
@@ -5399,6 +5400,7 @@ namespace CppProject
 		IntType new_index;
 		BoolType first;
 		BoolType folder_shift;
+		BoolType folder_explicit = false;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -9087,7 +9089,7 @@ namespace CppProject
 	void action_tl_extend_children_tree(VarType tl, BoolType nval, VarType hobj);
 	void action_tl_fog(ScopeAny self, VarType enabled);
 	void action_tl_fog_tree(VarType tl, VarType nval, VarType hobj);
-	void action_tl_folder(ScopeAny self);
+	void action_tl_folder(ScopeAny self, VarType explicitParent = null_, VarType explicitName = null_);
 	void action_tl_frame_alpha(ScopeAny self, RealType value, VarType add);
 	void action_tl_frame_attractor(ScopeAny self, VarType attractor);
 	void action_tl_frame_bend_angle(ScopeAny self, RealType value, BoolType add);
@@ -10799,6 +10801,7 @@ namespace CppProject
 	void res_load_skulls(ScopeAny self);
 	void res_load_start(ScopeAny self);
 	void res_remove_lists(ScopeAny self);
+	bool PackImportSameFile(const QString& source, const QString& target);
 	RealType res_save(ScopeAny self);
 	void res_save_block_cache(Scope<obj_resource>, StringType);
 	void res_save_pack_cache(Scope<obj_resource>, StringType);
@@ -11222,6 +11225,8 @@ namespace CppProject
 	void tl_light_check_shadows(Scope<obj_timeline> self);
 	RealType tl_mark_place_target(ScopeAny self, BoolType active);
 	void tl_mark_placed(ScopeAny self, BoolType active);
+	struct ModifierValueBounds { IntType first, last; };
+	ModifierValueBounds tl_modifier_value_bounds(IntType modifiertype);
 	ArrType tl_modifier_value_range(IntType modifiertype);
 	BoolType tl_modifier_value_supported(VarType modifiertype, VarType vid);
 	BoolType tl_modifier_is_advanced(IntType modifiertype);

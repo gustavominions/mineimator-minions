@@ -206,6 +206,7 @@ namespace CppProject
 			case e_value_EASE_IN_Y:
 			case e_value_EASE_OUT_X:
 			case e_value_EASE_OUT_Y:
+			case e_value_CHANNEL_CURVES:
 			{
 				return valuestart;
 			}
@@ -231,7 +232,7 @@ namespace CppProject
 	
 	BoolType tl_value_is_string(VarType vid)
 	{
-		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP);
+		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP || vid == e_value_CHANNEL_CURVES);
 	}
 	
 	BoolType tl_value_is_texture(VarType vid)

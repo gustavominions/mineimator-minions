@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -814,7 +815,7 @@ namespace CppProject
 				y + 25.0, fa_left, fa_top, colors[axis], 1, sInt(font_label));
 
 		RealType frames[4]{}, samples[3][25][3]{};
-		BoolType hold[3]{};
+		BoolType hold[3]{}, independent[3][3]{};
 		RealType low = 0.0, high = 0.0;
 		for (IntType seg = 0; seg < count; ++seg)
 		{
@@ -829,6 +830,9 @@ namespace CppProject
 			frames[seg + 1] = (RealType)b->position;
 			VarType transition = a->value.Value(e_value_TRANSITION);
 			hold[seg] = transition == STR(968);
+			if (const auto* curves = CachedChannelCurves(a->value.Value(e_value_CHANNEL_CURVES)))
+				for (IntType axis = 0; axis < 3; ++axis)
+					independent[seg][axis] = bool((*curves)[channels[group] + axis - e_value_POS_X]);
 			for (IntType step = 0; step <= 24; ++step)
 			{
 				const RealType t = RealType(step) / 24.0;
@@ -850,7 +854,8 @@ namespace CppProject
 					const IntType vid = channels[group] + axis;
 					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
 					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
-						(av == bv ? av.ToReal() : tl_value_interpolate(vid, eased, av, bv).ToReal());
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, ChannelCurveProgress(
+							a->value.Value(e_value_CHANNEL_CURVES), vid, t, eased), av, bv).ToReal());
 					if (!std::isfinite(value))
 					{
 						tab_next(self);
@@ -900,7 +905,7 @@ namespace CppProject
 			const RealType right = gx + gw * ((frames[seg + 1] - frames[0]) / timeSpan);
 			for (IntType axis = 0; axis < 3; ++axis)
 			{
-				if (hold[seg])
+				if (hold[seg] && !independent[seg][axis])
 				{
 					const RealType start = valueY(samples[seg][0][axis]), end = valueY(samples[seg][24][axis]);
 					drawSegment(left, start, right, start, colors[axis]);

@@ -1533,6 +1533,12 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["clip_id"] = MakeProp("string", "Reusable clip id");
+			p["new_name"] = MakeProp("string", "New clip name (1 to 256 characters after trimming)");
+			tools.append(MakeToolDef("rename_animation_layer_clip", "Rename a reusable clip without changing its instances, using native undo history.", p, {"clip_id", "new_name"}));
+		}
+		{
+			QJsonObject p;
 			p["marker"] = MakeProp("number", "Set current timeline frame");
 			p["tempo"] = MakeProp("number", "Set project FPS/tempo");
 			p["playing"] = MakeProp("boolean", "Start or stop playback");
@@ -1589,7 +1595,7 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Renderable shape timeline save_id");
 			p["graph"] = QJsonObject{
-				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
+				{"description", "Version 1 typed uniform graph, version 2 spatial graph, version 3 extended math graph, version 4 UV gradient graph, or null to clear. Nodes use positive integer id, scalar/color value or typed inputs. Base ops: scalar, color, add, subtract, multiply, mix, clamp01, scale_color. Version 2 requires one uv_checker node with integer cells 1-64. Version 3 requires at least one of divide, minimum, maximum, absolute, one_minus; it may also include one uv_checker. Version 4 requires one uv_gradient with axis u or v, integer steps 2-256 and two RGB input node IDs; the gradient must connect directly to tint and be the sole spatial node. Math is scalar or componentwise RGB, with matching input types; division by zero is rejected. Checker may drive tint, but roughness, metallic and emissive must remain spatially invariant. Existing texture map precedence is unchanged."},
 				{"anyOf", QJsonArray{QJsonObject{{"type", "object"}}, QJsonObject{{"type", "null"}}}}
 			};
 			tools.append(MakeToolDef("set_shader_graph", "Atomically replace or clear a shape timeline material node graph, with native undo.", p, {"save_id", "graph"}));
@@ -1740,6 +1746,25 @@ namespace CppProject
 			p["slot"] = MakeProp("string", "Target slot: skin, texture, material, normal, font, or sound");
 			p["frame"] = MakeProp("number", "Optional frame (used when slot='sound' on an audio_track timeline)");
 			tools.append(MakeToolDef("bind_resource", "Bind an already-imported resource (skin, texture, material, normal, font, or sound) to an existing timeline/template.", p, {"save_id", "resource_save_id", "slot"}));
+		}
+		{
+			QJsonObject p;
+			p["resource_save_id"] = MakeProp("string", "Imported, ready sound resource save_id");
+			p["offset"] = MakeProp("integer", "First native peak bucket (default 0)");
+			p["limit"] = MakeProp("integer", "Maximum peak buckets, 1 to 1024 (default 256)");
+			tools.append(MakeToolDef("get_audio_waveform", "Inspect decoded sound duration and paginated native stereo min/max waveform buckets. Does not re-decode or edit audio.", p, {"resource_save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Existing audio track timeline save_id");
+			p["frame"] = MakeProp("integer", "Existing audio keyframe");
+			p["resource_save_id"] = MakeProp("string", "Optional imported, ready sound resource save_id");
+			p["volume"] = MakeProp("number", "Linear gain, 0 to 1");
+			p["pitch"] = MakeProp("number", "Playback pitch, 0.5 to 2");
+			p["trim_start_seconds"] = MakeProp("number", "Nonnegative start offset in playback seconds");
+			p["tail_adjustment_seconds"] = MakeProp("number", "Signed adjustment to pitched source duration; positive repeats, negative trims");
+			p["duration_seconds"] = MakeProp("number", "Positive desired clip duration; alternative to tail_adjustment_seconds");
+			tools.append(MakeToolDef("configure_audio_clip", "Inspect or edit an existing audio keyframe, preserving native clip semantics, project persistence and one native history action. Create keyframes with add_keyframe first.", p, {"save_id", "frame"}));
 		}
 		{
 			QJsonObject p;
@@ -1895,7 +1920,7 @@ namespace CppProject
 		if (renderQueueRunning || global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image")
 		{
 			if (name != "get_shader_graph" && name != "get_environment" && name != "get_color_grading" && name != "list_timelines" && name != "get_timeline" && name != "get_timelines" &&
-				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" &&
+				name != "list_camera_effects" && name != "list_modifiers" && name != "list_resources" && name != "get_audio_waveform" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
 			{
@@ -1931,7 +1956,8 @@ namespace CppProject
 		if (name == "delete_keyframe") return ToolDeleteKeyframe(args);
 		if (name == "delete_keyframes") return ToolDeleteKeyframes(args);
 		if (name == "list_animation_layers" || name == "create_animation_layer_clip" || name == "set_animation_layer" ||
-			name == "remove_animation_layer" || name == "delete_animation_layer_clip") return ToolAnimationLayers(name, args);
+			name == "remove_animation_layer" || name == "delete_animation_layer_clip" ||
+			name == "rename_animation_layer_clip") return ToolAnimationLayers(name, args);
 		if (name == "set_playback") return ToolSetPlayback(args);
 		if (name == "add_camera_effect") return ToolAddCameraEffect(args);
 		if (name == "list_camera_effects") return ToolListCameraEffects(args);
@@ -1954,6 +1980,8 @@ namespace CppProject
 		if (name == "import_asset_to_scene") return ToolImportAssetToScene(args);
 		if (name == "export_rig") return ToolExportRig(args);
 		if (name == "bind_resource") return ToolBindResource(args);
+		if (name == "get_audio_waveform") return ToolGetAudioWaveform(args);
+		if (name == "configure_audio_clip") return ToolConfigureAudioClip(args);
 		if (name == "list_resources") return ToolListResources();
 		if (name == "history_action") return ToolHistoryAction(args);
 		if (name == "capture_viewport") return ToolCaptureViewport(args);
@@ -6379,6 +6407,161 @@ namespace CppProject
 		out["created_count"] = created.size();
 		out["created_timelines"] = created;
 		return MakeJsonResult(out, !ok);
+	}
+
+	QJsonObject McpServer::ToolGetAudioWaveform(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "resource_save_id" && it.key() != "offset" && it.key() != "limit")
+				return MakeTextResult("Unknown audio waveform argument.", true);
+		if (!args["resource_save_id"].isString() || args["resource_save_id"].toString().isEmpty())
+			return MakeTextResult("Provide an imported sound resource save_id.", true);
+		const VarType found = save_id_find(StringType(args["resource_save_id"].toString()));
+		obj_resource* resource = found == null_ ? nullptr : ObjTypeOpt(obj_resource, found.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || resource->sound_samples <= 0)
+			return MakeTextResult("A ready sound resource is required.", true);
+
+		const IntType bucketSamples = sample_rate_ / sample_avg_per_sec;
+		const IntType samples = IntType(resource->sound_samples);
+		const IntType count = samples / bucketSamples + (samples % bucketSamples != 0);
+		if (resource->sound_min_sample.Size() < count || resource->sound_max_sample.Size() < count)
+			return MakeTextResult("Sound waveform is not available.", true);
+
+		auto integer = [&](const QString& name, IntType fallback, IntType minimum, IntType maximum, IntType& out) {
+			if (!args.contains(name))
+			{
+				out = fallback;
+				return true;
+			}
+			const QJsonValue v = args[name];
+			const double n = v.toDouble();
+			if (!v.isDouble() || !std::isfinite(n) || n != std::floor(n) || n < double(minimum) || n > double(maximum))
+				return false;
+			out = IntType(n);
+			return true;
+		};
+		IntType offset, limit;
+		if (!integer("offset", 0, 0, count, offset) || !integer("limit", 256, 1, 1024, limit))
+			return MakeTextResult("Invalid waveform offset or limit (1 to 1024).", true);
+
+		const IntType end = offset + std::min(limit, count - offset);
+		QJsonArray peaks;
+		for (IntType i = offset; i < end; ++i)
+			peaks.append(QJsonArray{resource->sound_min_sample.Value(i).ToReal(), resource->sound_max_sample.Value(i).ToReal()});
+		return MakeJsonResult(QJsonObject{
+			{"resource_save_id", resource->save_id.ToStr().QStr()},
+			{"filename", resource->filename.ToStr().QStr()},
+			{"sample_rate", qint64(sample_rate_)},
+			{"samples", qint64(samples)},
+			{"duration_seconds", double(samples) / sample_rate_},
+			{"bucket_samples", qint64(bucketSamples)},
+			{"bucket_count", qint64(count)},
+			{"offset", qint64(offset)},
+			{"next_offset", end < count ? QJsonValue(qint64(end)) : QJsonValue(QJsonValue::Null)},
+			{"peaks", peaks}
+		});
+	}
+
+	QJsonObject McpServer::ToolConfigureAudioClip(const QJsonObject& args)
+	{
+		for (auto it = args.constBegin(); it != args.constEnd(); ++it)
+			if (it.key() != "save_id" && it.key() != "frame" && it.key() != "resource_save_id" &&
+				it.key() != "volume" && it.key() != "pitch" && it.key() != "trim_start_seconds" &&
+				it.key() != "tail_adjustment_seconds" && it.key() != "duration_seconds")
+				return MakeTextResult("Unknown audio clip argument.", true);
+		if (!args["save_id"].isString() || args["save_id"].toString().isEmpty())
+			return MakeTextResult("Provide an audio track save_id.", true);
+		RealType frame;
+		obj_timeline* tl = FindTimelineByArg(args);
+		if (!tl || tl->type != e_tl_type_AUDIO_TRACK || !tl->animated || !ReadFrame(args, frame, true))
+			return MakeTextResult("An existing animated audio track keyframe is required.", true);
+		obj_keyframe* kf = FindKeyframe(tl, frame);
+		if (!kf)
+			return MakeTextResult("Audio keyframe not found.", true);
+
+		const bool edit = args.size() > 2;
+		if (edit && (tl->lock || global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::_app->window_state != "" || load_active()))
+			return MakeTextResult("Pause playback and finish the current editor operation before editing audio.", true);
+		if (args.contains("duration_seconds") && args.contains("tail_adjustment_seconds"))
+			return MakeTextResult("Provide duration_seconds or tail_adjustment_seconds, not both.", true);
+
+		VarType resourceId = kf->value.Value(e_value_SOUND_OBJ);
+		if (args.contains("resource_save_id"))
+		{
+			if (!args["resource_save_id"].isString() || args["resource_save_id"].toString().isEmpty())
+				return MakeTextResult("resource_save_id must identify a ready sound.", true);
+			resourceId = save_id_find(StringType(args["resource_save_id"].toString()));
+		}
+		obj_resource* resource = resourceId == null_ ? nullptr : ObjTypeOpt(obj_resource, resourceId.ToInt());
+		if (!resource || resource->type != e_res_type_SOUND || !resource->ready || !(resource->sound_samples > 0))
+			return MakeTextResult("An imported, ready sound resource is required.", true);
+
+		const double sourceSeconds = resource->sound_samples / sample_rate_;
+		double volume = kf->value.Value(e_value_SOUND_VOLUME).ToReal();
+		double pitch = kf->value.Value(e_value_SOUND_PITCH).ToReal();
+		double trim = kf->value.Value(e_value_SOUND_START).ToReal();
+		double tail = kf->value.Value(e_value_SOUND_END).ToReal();
+		auto number = [&](const QString& key, double& out) {
+			if (!args.contains(key))
+				return true;
+			if (!args[key].isDouble() || !std::isfinite(args[key].toDouble()))
+				return false;
+			out = args[key].toDouble();
+			return true;
+		};
+		if (!number("volume", volume) || !number("pitch", pitch) || !number("trim_start_seconds", trim) ||
+			!number("tail_adjustment_seconds", tail) || !std::isfinite(volume) || !std::isfinite(pitch) ||
+			!std::isfinite(trim) || !std::isfinite(tail) || volume < 0 || volume > 1 ||
+			pitch < 0.5 || pitch > 2 || trim < 0)
+			return MakeTextResult("Require finite volume 0..1, pitch 0.5..2 and nonnegative trim.", true);
+		if (args.contains("duration_seconds"))
+		{
+			double duration = 0;
+			if (!number("duration_seconds", duration) || !(duration > 0))
+				return MakeTextResult("duration_seconds must be positive.", true);
+			tail = duration - sourceSeconds / pitch + trim;
+		}
+		const double duration = sourceSeconds / pitch + tail - trim;
+		const double tempo = global::_app->project_tempo.ToReal();
+		if (!std::isfinite(tail) || !std::isfinite(duration) || !(duration > 0) ||
+			!(tempo > 0) || !std::isfinite(frame + duration * tempo))
+			return MakeTextResult("Audio settings must leave a positive finite clip duration.", true);
+
+		QList<QPair<IntType, VarType>> edits;
+		auto append = [&](IntType id, const VarType& value) {
+			if (kf->value.Value(id) != value)
+				edits.append(qMakePair(id, value));
+		};
+		if (edit)
+		{
+			append(e_value_SOUND_OBJ, resourceId);
+			append(e_value_SOUND_VOLUME, RealType(volume));
+			append(e_value_SOUND_PITCH, RealType(pitch));
+			append(e_value_SOUND_START, RealType(trim));
+			append(e_value_SOUND_END, RealType(tail));
+		}
+		const bool changed = !edits.isEmpty();
+		if (changed)
+		{
+			if (!ApplyTimelineEdits(tl, frame, true, edits))
+				return MakeTextResult("Could not edit audio keyframe.", true);
+			kf = FindKeyframe(tl, frame);
+			if (!kf)
+				return MakeTextResult("Could not resolve audio keyframe.", true);
+		}
+		const double length = tl_keyframe_length(kf->id);
+		return MakeJsonResult(QJsonObject{
+			{"save_id", tl->save_id.ToStr().QStr()}, {"frame", frame}, {"changed", changed},
+			{"resource_save_id", resource->save_id.ToStr().QStr()},
+			{"source_duration_seconds", sourceSeconds},
+			{"volume", kf->value.Value(e_value_SOUND_VOLUME).ToReal()},
+			{"pitch", kf->value.Value(e_value_SOUND_PITCH).ToReal()},
+			{"trim_start_seconds", kf->value.Value(e_value_SOUND_START).ToReal()},
+			{"tail_adjustment_seconds", kf->value.Value(e_value_SOUND_END).ToReal()},
+			{"loop", kf->value.Value(e_value_SOUND_END) > IntType(0)},
+			{"duration_seconds", length / tempo}, {"duration_frames", length}, {"end_frame", frame + length}
+		});
 	}
 
 	QJsonObject McpServer::ToolBindResource(const QJsonObject& args)

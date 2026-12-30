@@ -103,6 +103,8 @@ namespace CppProject
 		QJsonObject ToolExportRig(const QJsonObject& args);
 		QJsonObject ToolExportWorldSchematic(const QJsonObject& args);
 		QJsonObject ToolBindResource(const QJsonObject& args);
+		QJsonObject ToolGetAudioWaveform(const QJsonObject& args);
+		QJsonObject ToolConfigureAudioClip(const QJsonObject& args);
 		QJsonObject ToolListResources();
 		QJsonObject ToolHistoryAction(const QJsonObject& args);
 		QJsonObject ToolCaptureViewport(const QJsonObject& args);

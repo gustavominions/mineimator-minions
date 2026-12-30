@@ -65,6 +65,7 @@ namespace CppProject
 			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
 			std::vector<qint64> visible(cols,0);
 			std::vector<qint64> density(129 * 129,0);
+			std::array<std::array<qint64,256>,4> histogram{};
 			std::vector<std::array<int,3>> rgbMin(cols,{255,255,255}), rgbMax(cols,{0,0,0});
 			std::vector<std::array<qint64,3>> rgbSum(cols);
 			for (int y = 0; y < source.height(); ++y)
@@ -78,6 +79,8 @@ namespace CppProject
 					hi[c] = std::max(hi[c],luma);
 					sum[c] += luma;
 					++visible[c];
+					for (int ch=0; ch<3; ++ch) ++histogram[ch][pixel[ch]];
+					++histogram[3][(2126*pixel[0]+7152*pixel[1]+722*pixel[2]+5000)/10000];
 					for (int ch=0; ch<3; ++ch)
 					{
 						rgbMin[c][ch]=std::min(rgbMin[c][ch],int(pixel[ch]));
@@ -110,7 +113,7 @@ namespace CppProject
 				}
 			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
 			auto* tabs = scopeDialog->findChild<QTabWidget*>("viewportScopesTabs");
-			check(tabs && tabs->count()==2 && tabs->tabText(1)=="RGB parade", "Native RGB parade tab missing");
+			check(tabs && tabs->count()==3 && tabs->tabText(1)=="RGB parade" && tabs->tabText(2)=="Histogram", "Native RGB parade tab missing");
 			tabs->setCurrentIndex(1);
 			qApp->processEvents();
 			auto* rgbPlot = scopeDialog->findChild<QLabel*>("viewportScopesRgbParade");
@@ -140,6 +143,27 @@ namespace CppProject
 					}
 				}
 			std::fprintf(stderr, "native viewport RGB parade exact channel ranges and means passed\n");
+			tabs->setCurrentIndex(2);
+			qApp->processEvents();
+			auto* tonePlot=scopeDialog->findChild<QLabel*>("viewportScopesHistogram");
+			auto* toneValues=scopeDialog->findChild<QTableWidget*>("viewportScopesHistogramValues");
+			check(tonePlot && tonePlot->isVisible() && toneValues && toneValues->rowCount()==256 && toneValues->columnCount()==5,
+				"Native viewport histogram tab missing");
+			const QImage toneImage=tonePlot->pixmap(Qt::ReturnByValue).toImage();
+			check(toneImage.size()==QSize(768,256), "Native histogram plot dimensions differ");
+			const QColor colors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			for (int bin=0; bin<256; ++bin)
+			{
+				check(toneValues->item(bin,0)->text().toInt()==bin, "Native histogram code label differs");
+				for (int ch=0; ch<4; ++ch)
+				{
+					check(toneValues->item(bin,ch+1)->text().toLongLong()==histogram[ch][bin], "Native histogram exact pixel bin differs");
+					const int x=(ch%2)*384+bin, y=(ch/2)*128+126;
+					check(toneImage.pixelColor(x,y)==(histogram[ch][bin] ? colors[ch] : QColor(24,24,24)),
+						"Native histogram occupancy plot differs from source pixels");
+				}
+			}
+			std::fprintf(stderr,"native viewport histogram exact RGB luma bins and alpha coverage passed\n");
 			close->click();
 			qApp->processEvents();
 			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");
@@ -441,10 +465,57 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 1 &&
 				cut["authored_camera_save_id"].toString() == lastId, "Native cut redo failed");
+			for (IntType frame=20; frame<30; ++frame)
+				action_tl_keyframe_create(scope, lastCamera->id, frame);
+			tl_deselect_all();
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			const auto shotMarker=global::_app->timeline_marker;
+			const auto shotHistory=global::_app->history_amount;
+			const auto shotChanged=global::_app->project_changed;
+			auto* openShots=dialog->findChild<QPushButton*>("cameraShotListOpen");
+			check(openShots, "Native cut sheet button missing");
+			openShots->click();
+			qApp->processEvents();
+			QPointer<QDialog> shotDialog=dialog->findChild<QDialog*>("cameraShotListDialog");
+			check(shotDialog && shotDialog->isVisible(), "Native cut sheet dialog did not open");
+			auto* rows=shotDialog->findChild<QTableWidget*>("cameraShotListRows");
+			auto* shotPrevious=shotDialog->findChild<QPushButton*>("cameraShotListPrevious");
+			auto* shotNext=shotDialog->findChild<QPushButton*>("cameraShotListNext");
+			auto* shotRefresh=shotDialog->findChild<QPushButton*>("cameraShotListRefresh");
+			check(rows && shotPrevious && shotNext && shotRefresh, "Native cut sheet controls missing");
+			auto checkPage=[&](int offset) {
+				QJsonObject expected;
+				check(CameraLens::ReadCutSheet(offset,8,expected,error), "Native cut sheet oracle failed: "+error);
+				const auto frames=expected["frames"].toArray();
+				check(rows->rowCount()==frames.size() && shotPrevious->isEnabled()==(offset>0) &&
+					shotNext->isEnabled()==!expected["next_offset"].isNull(), "Native cut sheet page controls differ");
+				for (int r=0; r<frames.size(); ++r)
+				{
+					const auto row=frames[r].toObject();
+					check(rows->item(r,0)->text().toDouble()==row["frame"].toDouble() &&
+						rows->item(r,1)->text()==row["status"].toString(), "Native cut sheet authored frame/status differs");
+				}
+				check(global::_app->timeline_marker==shotMarker && global::_app->history_amount==shotHistory &&
+					global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
+					"Native cut sheet mutated editor state");
+			};
+			checkPage(0);
+			check(rows->item(0,1)->text()=="exclusive" && rows->item(0,2)->text()==lastCamera->display_name.ToStr().QStr() &&
+				rows->item(0,3)->text().contains("selection override"), "Native cut sheet camera/override labels differ");
+			check(shotNext->isEnabled(), "Native cut sheet fixture lacks second page");
+			shotNext->click();
+			checkPage(8);
+			check(rows->item(0,1)->text()=="unaligned" && !rows->item(0,4)->text().isEmpty(), "Native cut sheet missing keys not visible");
+			shotPrevious->click();
+			checkPage(0);
+			shotRefresh->click();
+			checkPage(0);
+			std::fprintf(stderr,"native camera cut sheet panel paginated authored frames, missing keys and read-only state passed\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-			check(!dialog || !dialog->isVisible(), "Project reset did not close lens dialog");
+			check((!dialog || !dialog->isVisible()) && (!shotDialog || !shotDialog->isVisible()), "Project reset did not close camera dialogs");
 			std::fprintf(stderr, "native camera lens UI checks passed\n");
 			std::fflush(stderr);
 			qApp->exit(0);

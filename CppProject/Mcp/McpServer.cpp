@@ -1384,6 +1384,15 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
+			p["renderer"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"quick", "standard", "realistic"}}};
+			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
+				{"save_id", MakeProp("string", "Timeline save_id")}, {"visible", MakeProp("boolean", "Native renderer visibility flag")}}},
+				{"required", QJsonArray{"save_id", "visible"}}, {"additionalProperties", false}};
+			p["targets"] = QJsonObject{{"type", "array"}, {"items", item}, {"minItems", 1}, {"maxItems", MaxKeyframeBatch}};
+			tools.append(MakeToolDef("set_renderer_visibility", "Set the native visibility mask for one renderer across explicit timelines in one undo action. Other renderer flags, authored visibility, selection and child timelines are unchanged.", p, {"renderer", "targets"}));
+		}
+		{
+			QJsonObject p;
 			QJsonObject item{{"type", "object"}, {"properties", QJsonObject{
 				{"save_id", MakeProp("string", "Light timeline save_id")}, {"shadows", MakeProp("boolean", "Enable native light shadow casting")}}},
 				{"required", QJsonArray{"save_id", "shadows"}}, {"additionalProperties", false}};
@@ -2209,6 +2218,7 @@ namespace CppProject
 		if (name == "rename_timelines") return ToolRenameTimelines(args);
 		if (name == "set_timeline_parent") return ToolSetTimelineParent(args);
 		if (name == "set_timeline_flags") return ToolSetTimelineFlags(args);
+		if (name == "set_renderer_visibility") return ToolSetRendererVisibility(args);
 		if (name == "set_light_shadows") return ToolSetLightShadows(args);
 		if (name == "set_area_light_shape") return ToolSetAreaLightShape(args);
 		if (name == "set_rotation_pivot") return ToolSetRotationPivot(args);
@@ -2650,6 +2660,9 @@ namespace CppProject
 	static QJsonObject SerializeTimelineDetails(obj_timeline* tl, bool includeKeyframes, bool includeChildren, const KeyframePage& page)
 	{
 		QJsonObject o = SerializeTimelineSummary(tl);
+		if (tl->mode_visible.Size() > e_renderer_REALISTIC)
+			o["renderer_visibility"] = QJsonObject{{"quick", bool(tl->mode_visible.Value(e_renderer_QUICK))},
+				{"standard", bool(tl->mode_visible.Value(e_renderer_STANDARD))}, {"realistic", bool(tl->mode_visible.Value(e_renderer_REALISTIC))}};
 		if (type_is_light(tl->type))
 			o["casts_shadows"] = bool(tl->shadows > 0);
 		if (tl->type == e_tl_type_AREA_LIGHT)
@@ -3248,6 +3261,68 @@ namespace CppProject
 			return MakeTextResult("Failed to link native timeline.", true);
 		global::_app->project_changed = true;
 		return MakeJsonResult(SerializeTimelineSummary(tl));
+	}
+
+	QJsonObject McpServer::ToolSetRendererVisibility(const QJsonObject& args)
+	{
+		if (args.size() != 2 || !args["renderer"].isString() || !args["targets"].isArray() ||
+			args["targets"].toArray().isEmpty() || args["targets"].toArray().size() > MaxKeyframeBatch)
+			return MakeTextResult("Specify a renderer and 1 to 256 explicit timeline targets.", true);
+		const QString name = args["renderer"].toString();
+		IntType renderer;
+		if (name == "quick") renderer = e_renderer_QUICK;
+		else if (name == "standard") renderer = e_renderer_STANDARD;
+		else if (name == "realistic") renderer = e_renderer_REALISTIC;
+		else return MakeTextResult("Renderer must be quick, standard or realistic.", true);
+		if (global::frame_inline_target != null_ || global::_app->window_state != "" ||
+			global::_app->window_busy != "" || global::_app->timeline_playing || global::history_undo || global::history_redo)
+			return MakeTextResult("Finish the active editor operation first.", true);
+
+		struct Target
+		{
+			obj_timeline* timeline;
+			bool visible;
+			bool changed;
+		};
+		QVector<Target> targets;
+		QSet<IntType> seen;
+		int changed = 0;
+		for (const QJsonValue& value : args["targets"].toArray())
+		{
+			const QJsonObject item = value.toObject();
+			if (!value.isObject() || item.size() != 2 || !item["save_id"].isString() ||
+				item["save_id"].toString().isEmpty() || item["save_id"].toString().size() > 256 || !item["visible"].isBool())
+				return MakeTextResult("Each target requires save_id and a boolean visible.", true);
+			auto* timeline = FindTimelineByArg(item);
+			if (!timeline || timeline->lock > 0 || seen.contains(timeline->id) || timeline->mode_visible.Size() <= renderer)
+				return MakeTextResult("Choose distinct unlocked timelines with native renderer flags.", true);
+			seen.insert(timeline->id);
+			const bool visible = item["visible"].toBool();
+			const bool differs = bool(timeline->mode_visible.Value(renderer)) != visible;
+			targets.push_back({timeline, visible, differs});
+			changed += differs;
+		}
+		if (changed)
+		{
+			const VarType history = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_mode_visible, false);
+			idVar(history, mode_renderer) = renderer;
+			for (const auto& target : targets)
+			{
+				if (!target.changed)
+					continue;
+				const BoolType value = target.visible;
+				history_save_var(ScopeAny(history.ToInt()), target.timeline->id, target.timeline->mode_visible.Value(renderer), value);
+				target.timeline->mode_visible[renderer] = value;
+			}
+			global::_app->project_changed = true;
+			render_world_changed();
+			view_changed();
+		}
+		QJsonArray results;
+		for (const auto& target : targets)
+			results.append(QJsonObject{{"save_id", target.timeline->save_id.ToStr().QStr()},
+				{"visible", target.visible}, {"changed", target.changed}});
+		return MakeJsonResult(QJsonObject{{"renderer", name}, {"changed", changed}, {"targets", results}});
 	}
 
 	QJsonObject McpServer::ToolSetTimelineFlags(const QJsonObject& args)

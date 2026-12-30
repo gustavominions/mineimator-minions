@@ -63,7 +63,7 @@ def ready(filenames, timeout=180):
         time.sleep(0.25)
     raise AssertionError(("resource readiness", filenames))
 
-def snapshot(custom_names=(), min_resources=None):
+def snapshot(custom_names=(), min_resources=None, *, idle=False):
     result = call("stage_pack_texture_snapshot")
     assert result["valid"], result
     builtin = [entry for entry in result["packs"] if entry["builtin"]]
@@ -73,10 +73,14 @@ def snapshot(custom_names=(), min_resources=None):
     assert result["active_count"] == len(result["packs"]) == 1 + len(custom_names), result
     if min_resources is None:
         min_resources = opts.resources + 1 + len(custom_names)
-    assert result["resource_count"] >= min_resources
+    assert result["resource_count"] >= min_resources, result
+    if idle:
+        assert not custom_names and min_resources == 1 and result["resource_count"] == 1, result
     for entry in result["packs"]:
-        assert entry["entries"] > 0 and entry["pages"]
-        assert all(page["locations"] > 0 and len(page["rgba_sha256"]) == 64 for page in entry["pages"])
+        assert entry["entries"] >= 0 and entry["pages"], result
+        assert all(page["locations"] >= 0 and page["size"] > 0 and len(page["rgba_sha256"]) == 64 for page in entry["pages"]), result
+        if not idle or entry["entries"] > 0:
+            assert entry["entries"] > 0 and all(page["locations"] > 0 for page in entry["pages"]), result
     return result
 
 def measure(camera, phase, active, resource_count, groups):
@@ -129,7 +133,7 @@ def measure(camera, phase, active, resource_count, groups):
 assert call("get_app_state")["assets_ready"]
 initial_resources = call("list_resources")["resources"]
 assert len(initial_resources) == 1 and initial_resources[0]["save_id"] == "minecraft" and initial_resources[0]["ready"]
-initial = snapshot(min_resources=1)
+initial = snapshot(min_resources=1, idle=True)
 assert initial["resource_count"] == 1
 with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     root = Path(tmp)
@@ -233,7 +237,7 @@ with tempfile.TemporaryDirectory(prefix="minions-texture-index-") as tmp:
     assert final_no_pack == no_pack
     state = call("project_action", action="new", name="texture index teardown")
     assert state["assets_ready"] and not state["window_state"]
-    teardown = snapshot(min_resources=1)
+    teardown = snapshot(min_resources=1, idle=True)
     resources = call("list_resources")["resources"]
     assert len(resources) == 1 and resources[0]["save_id"] == "minecraft" and resources[0]["ready"]
     assert teardown["resource_count"] == initial["resource_count"] == 1

@@ -66,6 +66,7 @@ namespace CppProject
 		QJsonObject ToolDuplicateTimeline(const QJsonObject& args);
 		QJsonObject ToolSelectTimelines(const QJsonObject& args);
 		QJsonObject ToolRenameTimeline(const QJsonObject& args);
+		QJsonObject ToolRenameTimelines(const QJsonObject& args);
 		QJsonObject ToolSetTimelineParent(const QJsonObject& args);
 		QJsonObject ToolSetTimelineFlags(const QJsonObject& args);
 		QJsonObject ToolSetTimelineValues(const QJsonObject& args);
@@ -74,6 +75,7 @@ namespace CppProject
 		QJsonObject ToolSetKeyframes(const QJsonObject& args);
 		QJsonObject ToolSetKeyframePositions(const QJsonObject& args);
 		QJsonObject ToolSetKeyframeCurve(const QJsonObject& args);
+		QJsonObject ToolSetKeyframeChannelCurve(const QJsonObject& args);
 		QJsonObject ToolSaveAnimationClip(const QJsonObject& args);
 		QJsonObject ToolApplyAnimationClip(const QJsonObject& args);
 		QJsonObject ToolDeleteKeyframe(const QJsonObject& args);

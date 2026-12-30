@@ -44,7 +44,16 @@ namespace CppProject
 		}
 
 		SaveInfo& save = World::saves[root];
-		StringType saveDim = dim.IsEmpty() ? StringType(save.playerDim) : dim;
+		StringType saveDim = dim;
+		if (saveDim.IsEmpty())
+		{
+			if (save.hasPlayer && save.dimDir.contains(save.playerDim))
+				saveDim = StringType(save.playerDim);
+			else if (save.dimDir.contains(save.spawnDim))
+				saveDim = StringType(save.spawnDim);
+			else
+				saveDim = "overworld";
+		}
 		global::_app->world_import_world_root = root;
 		global::_app->world_import_world_name = save.name;
 		global::_app->world_import_dimension = saveDim;

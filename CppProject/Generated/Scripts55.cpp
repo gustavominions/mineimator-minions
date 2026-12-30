@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include <QDir>
 #include <QFile>
@@ -838,6 +839,11 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasChannelCurves())
+		{
+			error(StringType("Object export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		if (HasLiveAnimationTracks())
 		{
 			error(StringType("Object export is unavailable while the project contains animation layers. Save the project instead."));

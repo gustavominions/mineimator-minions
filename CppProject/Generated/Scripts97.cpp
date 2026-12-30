@@ -166,6 +166,7 @@ namespace CppProject
 			static_cast<obj_keyframe*>(Obj(kf))->selected = false;
 			for (IntType v = IntType(0); v < e_value_amount; v++)
 				static_cast<obj_keyframe*>(Obj(kf))->value[v] = sVar(value).Value(v);
+			static_cast<obj_keyframe*>(Obj(kf))->value[e_value_CHANNEL_CURVES] = STR(0);
 			for (IntType vid = e_value_POS_X; vid <= e_value_POS_Z; vid++)
 				static_cast<obj_keyframe*>(Obj(kf))->value[vid] = tl_value_clamp_constraint(self, vid, tl_value_clamp(vid, static_cast<obj_keyframe*>(Obj(kf))->value.Value(vid)));
 			for (IntType vid = e_value_ROT_X; vid <= e_value_ROT_Z; vid++)
@@ -666,8 +667,23 @@ namespace CppProject
 	
 	IntType tl_modifier_supported(VarType target, IntType modifiertype)
 	{
-		if (target == null_ || !instance_exists(target) || idVar(target, type) == e_tl_type_MODIFIER || idVar(target, type) == e_tl_type_PATH || idVar(target, type) == e_tl_type_PATH_POINT || idVar(target, type) == e_tl_type_FOLDER)
+		if (target == null_ || !instance_exists(target) || idVar(target, type) == e_tl_type_MODIFIER || idVar(target, type) == e_tl_type_PATH || idVar(target, type) == e_tl_type_PATH_POINT)
 			return false;
+		if (idVar(target, type) == e_tl_type_FOLDER)
+			switch (modifiertype)
+			{
+				case e_modifier_PATH:
+				case e_modifier_LOOK_AT:
+				case e_modifier_COPY_POS:
+				case e_modifier_COPY_ROT:
+				case e_modifier_COPY_SCALE:
+				case e_modifier_LIMIT_POS:
+				case e_modifier_LIMIT_ROT:
+				case e_modifier_LIMIT_SCALE:
+					break;
+				default:
+					return false;
+			}
 		switch ((IntType)(modifiertype))
 		{
 			case e_modifier_PATH:

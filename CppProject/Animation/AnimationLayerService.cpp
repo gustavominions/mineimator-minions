@@ -101,6 +101,7 @@ namespace CppProject
 					if (frame < start || frame > end)
 						continue;
 					if (!ValidKeyframeFrame(frame) || clip.keys.size() >= 256 ||
+						key->value.Value(e_value_CHANNEL_CURVES) != STR(0) ||
 						key->value.Value(e_value_TRANSITION).ToStr().QStr() != "linear")
 						return LayerError("Only up to 256 linear keyframes are supported.");
 					AnimationClipKey stored;
@@ -170,7 +171,7 @@ namespace CppProject
 		if (name != "set_animation_layer")
 			return LayerError("Unknown animation layer action.");
 		if (!AnimationLayerTimelineSupported(tl) || AnimationLayerBlockedTargets(tl->id).contains(tl->id))
-			return LayerError("Live layers require an unconstrained root cube.");
+			return LayerError("Live layers require an unconstrained cube within a cube/folder hierarchy.");
 		const QString clipId = args["clip_id"].toString();
 		const auto clip = document.clips.constFind(clipId);
 		if (clip == document.clips.constEnd())

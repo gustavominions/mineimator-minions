@@ -1902,6 +1902,7 @@ namespace CppProject
 			p["remove_background"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Render with transparent background alpha channel"}};
 			p["save_path"] = MakeProp("string", "Optional PNG file path to save the rendered frame on disk");
 			p["profile"] = QJsonObject{{"type", "boolean"}, {"default", false}, {"description", "Return preview stage wall times in milliseconds"}};
+			p["camera_scale"] = QJsonObject{{"type", "number"}, {"minimum", 0.125}, {"maximum", 1}, {"description", "Render at a fraction of the evaluated camera resolution at the requested frame. Cannot combine with width or height."}};
 			tools.append(MakeToolDef("render_camera_frame", "Render a single frame directly through the scene camera (with optional transparent background) and return it as a PNG image.", p));
 		}
 		{
@@ -10405,6 +10406,12 @@ namespace CppProject
 		if (!cam)
 			return MakeTextResult("Camera timeline not found.", true);
 
+		const bool cameraScale = args.contains("camera_scale");
+		const double scale = args["camera_scale"].toDouble();
+		if (cameraScale && (!args["camera_scale"].isDouble() || !std::isfinite(scale) || scale < 0.125 || scale > 1 ||
+			args.contains("width") || args.contains("height")))
+			return MakeTextResult("camera_scale must be between 0.125 and 1, without explicit width or height.", true);
+		double sourceWidth = 0, sourceHeight = 0;
 		IntType width = args.contains("width") ? IntType(args["width"].toInt()) : 960;
 		IntType height = args.contains("height") ? IntType(args["height"].toInt()) : 540;
 		width = std::clamp<IntType>(width, RenderMinSide, RenderMaxWidth);
@@ -10552,6 +10559,18 @@ namespace CppProject
 		app->timeline_marker = frame;
 		savedEnv = app_update_animate(ScopeAny(app->id), true, null_, true);
 		app->timeline_camera = cam->id;
+		if (cameraScale)
+		{
+			const bool projectSize = cam->value.Value(e_value_CAM_SIZE_USE_PROJECT) > 0;
+			sourceWidth = projectSize ? app->project_video_width.ToReal() : cam->value.Value(e_value_CAM_WIDTH).ToReal();
+			sourceHeight = projectSize ? app->project_video_height.ToReal() : cam->value.Value(e_value_CAM_HEIGHT).ToReal();
+			const double w = std::round(sourceWidth * scale), h = std::round(sourceHeight * scale);
+			if (!std::isfinite(w) || !std::isfinite(h) || w < RenderMinSide || w > RenderMaxWidth ||
+				h < RenderMinSide || h > RenderMaxHeight)
+				return MakeTextResult("Scaled camera resolution is outside preview limits. Choose another camera_scale.", true);
+			width = IntType(w);
+			height = IntType(h);
+		}
 
 		bool removeBg = args.contains("remove_background") && args["remove_background"].toBool();
 		global::render_lights = (renderer != e_renderer_QUICK || app->setting_quick_mode_shading > 0);
@@ -10616,6 +10635,12 @@ namespace CppProject
 		meta["frame"] = frame;
 		meta["width"] = qint64(width);
 		meta["height"] = qint64(height);
+		if (cameraScale)
+		{
+			meta["camera_scale"] = scale;
+			meta["source_width"] = sourceWidth;
+			meta["source_height"] = sourceHeight;
+		}
 		meta["bytes"] = pngBytes.size();
 		meta["samples"] = qint64(renderer == e_renderer_REALISTIC ? global::render_samples : IntType(1));
 		if (!savePath.isEmpty())

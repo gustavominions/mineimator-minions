@@ -300,6 +300,7 @@ jobs:
             test "${#display_env[@]}" -eq 2
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
               --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rig_export.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"

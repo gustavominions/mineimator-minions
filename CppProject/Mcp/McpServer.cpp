@@ -1467,7 +1467,7 @@ namespace CppProject
 		{
 			QJsonObject p;
 			p["include_keys"] = MakeProp("boolean", "Include clip keyframe poses");
-			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live root cube layers.", p));
+			tools.append(MakeToolDef("list_animation_layers", "List reusable project clips and ordered live cube layers.", p));
 		}
 		{
 			QJsonObject p;
@@ -1479,7 +1479,7 @@ namespace CppProject
 		}
 		{
 			QJsonObject p;
-			p["save_id"] = MakeProp("string", "Unconstrained root cube save_id");
+			p["save_id"] = MakeProp("string", "Unconstrained cube save_id in a cube/folder hierarchy");
 			p["clip_id"] = MakeProp("string", "Reusable clip id");
 			p["layer_id"] = MakeProp("string", "Existing layer id to update; omit to add");
 			p["start_frame"] = MakeProp("number", "Start frame in project time");

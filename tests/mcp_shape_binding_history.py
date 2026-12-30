@@ -241,6 +241,7 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     assert dark["realistic"]!=seus["realistic"],("native combined effect unchanged",dark,seus)
     assert dark["roughness"]==seus["roughness"] and dark["metallic"]==seus["metallic"],(dark,seus)
     call("history_action",action="undo")
+    assert_binding("seus-b")
     assert renders()==seus
     bind(shape,"material",ids["lab-a"])
     assert_binding("lab-a")
@@ -255,11 +256,20 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     assert rough["realistic"]!=lab["realistic"],("native combined effect unchanged",rough,lab)
     assert rough["metallic"]==lab["metallic"] and rough["emissive"]==lab["emissive"],(rough,lab)
     call("history_action",action="undo")
+    assert_binding("lab-b")
     assert renders()==lab
     saved=Path(call("project_action",action="save")["path"])
     reopened=json.loads(saved.read_bytes())
     native_formats={res["id"]:res.get("material_format",2) for res in reopened["resources"]}
     assert all(native_formats[sid]==(1 if name.startswith("seus") else 2) for name,sid in ids.items())
+    assert call("project_action",action="open",path=str(saved))["loaded"]
+    wait_resources(saved)
+    assert_binding("lab-b")
+    assert renders()==lab
+    bind(shape,"material",ids["lab-a"])
+    assert_binding("lab-a")
+    assert renders()==lab
+    saved=Path(call("project_action",action="save")["path"])
     assert call("project_action",action="open",path=str(saved))["loaded"]
     wait_resources(saved)
     assert_binding("lab-a")

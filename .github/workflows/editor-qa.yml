@@ -33,6 +33,7 @@ on:
         default: false
   push:
     paths:
+      - 'tests/mcp_shader_graph_gradient.py'
       - 'tests/mcp_pose_library_panel.py'
       - '.github/workflows/editor-qa.yml'
 

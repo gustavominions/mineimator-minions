@@ -41,6 +41,8 @@ def ramp(bin):
 
 def png(path, axis, cutout, cells=0):
     n = 128
+    if cutout and cells:
+        assert n % (2*cells) == 0
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
@@ -212,6 +214,8 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
             axis_images[axis] = spatial
         assert all(axis_images["u"][mode] != axis_images["v"][mode] for mode in modes)
         stripe_images={}
+        unaligned_stripe_images={}
+        stripe_cells=4 if cutout else 3
         for axis in ("u","v"):
             def stripes(cells):
                 return {"version":8,"nodes":[
@@ -219,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
                     {"id":2,"op":"color","value":[v/255 for v in HIGH]},
                     {"id":3,"op":"uv_stripes","axis":axis,"cells":cells,"inputs":[1,2]}],"outputs":{"tint":3}}
             path=folder/f"stripes-{int(cutout)}-{axis}.png"
-            png(path,axis,cutout,3)
+            png(path,axis,cutout,stripe_cells)
             resource=call("import_asset",type="texture",path=str(path))
             assert resource["ready"]
             call("set_shader_graph",save_id=shape,graph=None)
@@ -232,10 +236,10 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
             two_step={mode:render(camera,mode) for mode in modes}
             call("set_shader_graph",save_id=shape,graph=one)
             assert {mode:render(camera,mode) for mode in modes}==two_step
-            stripe=stripes(3)
+            stripe=stripes(stripe_cells)
             result=call("set_shader_graph",save_id=shape,graph=stripe)
             assert result["graph"]==stripe and result["outputs"]["tint"]=={
-                "type":"uv_stripes","axis":axis,"cells":3,"low":[v/255 for v in LOW],"high":[v/255 for v in HIGH]}
+                "type":"uv_stripes","axis":axis,"cells":stripe_cells,"low":[v/255 for v in LOW],"high":[v/255 for v in HIGH]}
             spatial={mode:render(camera,mode) for mode in modes}
             for mode in modes:
                 compare(baked[mode],spatial[mode],[bands[mode][0],bands[mode][-1]],("stripe",cutout,axis,mode))
@@ -266,7 +270,26 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
                 assert imported.pop("changed") and imported==dict(result,save_id=ordinary)
                 call("history_action",action="undo")
                 assert call("get_shader_graph",save_id=ordinary)==previous
+            if cutout:
+                three=stripes(3)
+                call("set_shader_graph",save_id=shape,graph=three)
+                unaligned={mode:render(camera,mode) for mode in modes}
+                for mode in modes:
+                    assert [p[3] for p in unaligned[mode]]==[p[3] for p in spatial[mode]]
+                    assert unaligned[mode]!=spatial[mode] and unaligned[mode]!=two_step[mode]
+                unaligned_stripe_images[axis]=unaligned
+                call("history_action",action="undo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==stripe
+                assert {mode:render(camera,mode) for mode in modes}==spatial
+                call("history_action",action="redo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==three
+                assert {mode:render(camera,mode) for mode in modes}==unaligned
+                call("history_action",action="undo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==stripe
+                assert {mode:render(camera,mode) for mode in modes}==spatial
         assert all(stripe_images["u"][mode]!=stripe_images["v"][mode] for mode in modes)
+        if cutout:
+            assert all(unaligned_stripe_images["u"][mode]!=unaligned_stripe_images["v"][mode] for mode in modes)
         assert call("set_shader_graph",save_id=shape,graph=graph)==active
         assert {mode:render(camera,mode) for mode in modes}==axis_images["v"]
 

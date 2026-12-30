@@ -503,6 +503,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
+            grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
             grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \

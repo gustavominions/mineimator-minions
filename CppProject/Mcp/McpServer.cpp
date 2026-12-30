@@ -4164,8 +4164,11 @@ namespace CppProject
 		QJsonObject out;
 		out["save_id"] = tl->save_id.ToStr().QStr();
 		out["undo_grouped"] = false;
-		out["native_lookup_calls"] = qint64(nativePropertyLookups);
-		out["native_validation_ms"] = nativeValidationTimer.nsecsElapsed() / 1000000.0;
+		if (args.contains("native_lookup_legacy"))
+		{
+			out["native_lookup_calls"] = qint64(nativePropertyLookups);
+			out["native_validation_ms"] = nativeValidationTimer.nsecsElapsed() / 1000000.0;
+		}
 		QJsonArray results;
 		for (int i = 0; i < frames.size(); i++)
 		{

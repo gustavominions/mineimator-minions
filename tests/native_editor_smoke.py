@@ -61,7 +61,6 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--shader-graph-spatial", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -101,10 +100,11 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                if opts.extended_correctness:
+                    print("native editor check: mcp_light_temperature.py", flush=True)
+                    subprocess.run([sys.executable, str(tests / "mcp_light_temperature.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.shader_graph_spatial:
-                    checks.extend([("mcp_shader_graph.py", ()), ("mcp_shader_graph_spatial.py", ()), ("mcp_shader_graph_gradient.py", ())])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

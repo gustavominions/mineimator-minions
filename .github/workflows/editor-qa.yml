@@ -33,6 +33,7 @@ on:
         default: false
   push:
     paths:
+      - 'tests/mcp_keyframe_endpoint_stage.py'
       - '.github/workflows/editor-qa.yml'
 
 permissions:

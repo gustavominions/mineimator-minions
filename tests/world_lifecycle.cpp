@@ -1288,7 +1288,7 @@ namespace CppProject
 			auto* element = ObjTypeOpt(obj_block_load_element, model->element.Value(0));
 			if (!element || !element->rotated)
 				throw QString("native block rescale fixture rotation missing");
-			const VecType origin(8, 7, 6);
+			const VecType origin(8, 6, 7);
 			const VecType zero(0, 0, 0), one(1, 1, 1);
 			MatrixType expected = matrix_create(-origin, zero, one);
 			expected = matrix_multiply(expected, matrix_create(zero, zero, c.scale));
@@ -1299,9 +1299,14 @@ namespace CppProject
 			bool valid = true;
 			for (int i = 0; i < 8; ++i)
 			{
-				const VecType p(i & 1 ? 13 : 2, i & 2 ? 10 : 3, i & 4 ? 8 : 1);
+				const VecType p(i & 1 ? 13 : 2, i & 2 ? 8 : 1, i & 4 ? 10 : 3);
 				const VecType actual = point3D_mul_matrix(p, element->matrix);
 				const VecType oracle = point3D_mul_matrix(p, expected);
+				if (!std::isfinite(actual.x) || !std::isfinite(actual.y) || !std::isfinite(actual.z) ||
+					std::abs(actual.x - oracle.x) >= 0.0001 || std::abs(actual.y - oracle.y) >= 0.0001 ||
+					std::abs(actual.z - oracle.z) >= 0.0001)
+					std::fprintf(stderr, "native block rescale %s corner %d actual %.9g %.9g %.9g expected %.9g %.9g %.9g\n",
+						c.name, i, double(actual.x), double(actual.y), double(actual.z), double(oracle.x), double(oracle.y), double(oracle.z));
 				valid = valid && std::isfinite(actual.x) && std::isfinite(actual.y) && std::isfinite(actual.z) &&
 					std::abs(actual.x - oracle.x) < 0.0001 && std::abs(actual.y - oracle.y) < 0.0001 &&
 					std::abs(actual.z - oracle.z) < 0.0001 && actual.GetLength() < 64;

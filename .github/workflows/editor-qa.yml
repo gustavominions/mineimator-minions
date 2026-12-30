@@ -158,7 +158,9 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           timeout 180 xvfb-run -a -e "$root/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/editor.log" 2>&1 || { cat "$root/editor.log"; exit 1; }
           grep -F 'native float framebuffer readback: rgba and red, half and full, finite and nonfinite passed' "$root/editor.log"
-          "$(command -v clang++)" -std=c++17 -UNDEBUG -fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow -I "$GITHUB_WORKSPACE/CppProject" "$GITHUB_WORKSPACE/tests/color_readback.cpp" -o "$root/color-readback-sanitized"
+          g++ --version
+          test -f "$(g++ -print-file-name=libubsan.so)"
+          g++ -std=c++17 -UNDEBUG -fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow -I "$GITHUB_WORKSPACE/CppProject" "$GITHUB_WORKSPACE/tests/color_readback.cpp" -o "$root/color-readback-sanitized"
           "$root/color-readback-sanitized"
           echo 'float readback sanitizer passed'
 

@@ -485,20 +485,20 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
+            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            code=0
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/particle-sprite-history-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/particle-sprite-history.log" 2>&1 || code=$?
+              "$app" --gfx gl --no-mcp > "$smoke/particle-sprite-history.log" 2>&1
             cat "$smoke/particle-sprite-history.log"
-            test "$code" = 1
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/particle-sprite-history.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/particle-sprite-history.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/particle-sprite-history.log"
             grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/particle-sprite-history.log"
             grep -F 'native particle initial scale and sprite angle edits verified' "$smoke/particle-sprite-history.log"
-            grep -F 'native keyframe paste failed: native particle sprite history: sprite angle undo changed scale instead' "$smoke/particle-sprite-history.log"
-            echo 'native baseline particle sprite history failure reproduced'
+            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/particle-sprite-history.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

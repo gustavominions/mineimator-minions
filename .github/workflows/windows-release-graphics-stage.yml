@@ -18,6 +18,9 @@ on:
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'tests/spatial_shader_stage.py'
+      - 'CppProject/Render/MaterialGraph*.hpp'
+      - 'tests/material_graph_*.cpp'
+      - 'tests/mcp_shader_graph*.py'
       - 'CppProject/Asset/Shaders/**'
 
 permissions:

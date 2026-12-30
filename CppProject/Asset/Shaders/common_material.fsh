@@ -404,3 +404,24 @@ vec3 sampleGGXVNDF(vec2 Xi, vec3 viewDir, float roughness)
 
 #pragma shady: macro_end
 #endregion
+
+#region MATERIAL_GRAPH_TINT_LIB
+#pragma shady: macro_begin MATERIAL_GRAPH_TINT_LIB
+
+uniform int uGraphCheckerCells; // static
+uniform vec3 uGraphTintLow; // static
+uniform vec3 uGraphTintHigh; // static
+
+vec4 graphTint(vec2 uv, vec4 color)
+{
+	if (uGraphCheckerCells <= 0)
+		return color;
+	vec2 localUV = uv - floor(uv);
+	float cell = floor(localUV.x * float(uGraphCheckerCells)) + floor(localUV.y * float(uGraphCheckerCells));
+	float parity = cell - 2.0 * floor(cell * 0.5);
+	color.rgb *= parity >= 1.0 ? uGraphTintHigh : uGraphTintLow;
+	return color;
+}
+
+#pragma shady: macro_end
+#endregion

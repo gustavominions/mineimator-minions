@@ -222,6 +222,50 @@ try:
     call("get_timelines", save_ids=["invalid-timeline"], error=True)
     call("get_timelines", save_ids=[folder], include_keyframes="false", error=True)
 
+    mirror_a = create("surface", prefix + "-mirror-a")
+    mirror_b = create("surface", prefix + "-mirror-b")
+    call("select_timelines", save_ids=[folder, sibling])
+    mirror_selection = call("get_app_state")["selected_save_ids"]
+
+    def assert_mirrors(a, b):
+        first = call("get_timeline", save_id=mirror_a)
+        second = call("get_timeline", save_id=mirror_b)
+        assert (first["planar_mirror"], second["planar_mirror"]) == (a, b), (first, second)
+        assert call("get_app_state")["selected_save_ids"] == mirror_selection
+        return first, second
+
+    assert_mirrors(False, False)
+    call("set_planar_mirror", save_id=mirror_a, enabled=True)
+    assert_mirrors(True, False)
+    material = call("set_planar_mirror", save_id=mirror_a, mix=0.25, roughness=0.5, tint="#204060")
+    expected_material = material["planar_mirror_settings"]
+    assert abs(expected_material["mix"] - 0.25) < 1e-6
+    assert abs(expected_material["roughness"] - 0.5) < 1e-6
+    assert expected_material["tint"].lower() == "#204060"
+    call("set_planar_mirror", save_id=mirror_b, enabled=True)
+    call("set_planar_mirror", save_id=mirror_b, enabled=True)
+    before_mirrors = assert_mirrors(True, True)
+    before_cube = call("get_timeline", save_id=cube)
+    call("set_planar_mirror", save_id=cube, enabled=True, error=True)
+    call("set_planar_mirror", save_id=mirror_a, enabled="false", mix=0.75, error=True)
+    assert call("get_timeline", save_id=cube) == before_cube
+    assert assert_mirrors(True, True) == before_mirrors
+
+    call("history_action", action="undo")
+    first, _ = assert_mirrors(True, False)
+    assert first["planar_mirror_settings"] == expected_material
+    call("history_action", action="undo")
+    assert_mirrors(False, False)
+    call("history_action", action="redo")
+    first, _ = assert_mirrors(True, False)
+    assert first["planar_mirror_settings"] == expected_material
+    call("history_action", action="redo")
+    assert assert_mirrors(True, True) == before_mirrors
+    call("history_action", action="undo")
+    call("history_action", action="undo")
+    assert_mirrors(False, False)
+    print("planar mirror history verified")
+
     label = create("text", prefix + "-text", text="#abcdef")
     assert call("get_timeline", save_id=label)["text"] == "#abcdef"
     call("set_timeline_values", save_id=label, values={"TEXT": cube})

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -19,6 +20,8 @@ namespace CppProject
 	
 	RealType tl_update_values(ScopeAny self, BoolType temppose)
 	{
+		if (sVar(value).Value(e_value_CHANNEL_CURVES) != STR(0))
+			sVar(value)[e_value_CHANNEL_CURVES] = STR(0);
 		if (!(sVar(animated) > 0))
 		{
 			sVar(keyframe_prev) = null_;
@@ -249,6 +252,9 @@ namespace CppProject
 				sArr(keyframe_value_cache_channels).Append(vid);
 			if (curval == nextval)
 				val = curval;
+			else if (vid >= e_value_POS_X && vid <= e_value_SCA_Z)
+				val = tl_value_interpolate(vid, ChannelCurveProgress(idVar(sVar(keyframe_current), value).Value(e_value_CHANNEL_CURVES),
+					(IntType)vid, sReal(keyframe_progress), sVar(keyframe_progress_ease)), curval, nextval);
 			else
 				val = tl_value_interpolate(vid, sVar(keyframe_progress_ease), curval, nextval);
 			
@@ -651,6 +657,8 @@ namespace CppProject
 	
 	VarType tl_value_default(VarType valueid)
 	{
+		if (valueid == e_value_CHANNEL_CURVES)
+			return STR(0);
 		if (valueid >= e_value_ENV_GRASS_COLOR && valueid <= e_value_ENV_LEAVES_MANGROVE_COLOR)
 			return global::_app->env_color_list.Value(valueid - e_value_ENV_GRASS_COLOR);
 		switch ((IntType)(valueid))

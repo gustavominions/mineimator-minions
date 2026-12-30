@@ -50,6 +50,42 @@ namespace CppProject
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
 
+		struct PackTextureStats
+		{
+			std::uint64_t calls = 0, scanned = 0, active = 0;
+			std::int64_t nanoseconds = 0;
+		};
+		std::array<PackTextureStats, 2> packTextureStats{};
+
+		class PackTextureClock
+		{
+		public:
+			PackTextureClock(bool adding, std::uint64_t candidates, std::uint64_t maps) :
+				profile(active), index(adding ? 0 : 1), scanned(candidates), activeMaps(maps)
+			{
+				if (profile)
+					start = std::chrono::steady_clock::now();
+			}
+			~PackTextureClock()
+			{
+				if (profile)
+				{
+					auto& stats = profile->packTextureStats[index];
+					stats.calls++;
+					stats.scanned += scanned;
+					stats.active += activeMaps;
+					stats.nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
+						std::chrono::steady_clock::now() - start).count();
+				}
+			}
+
+		private:
+			RenderPassProfile* profile;
+			std::size_t index;
+			std::uint64_t scanned, activeMaps;
+			std::chrono::steady_clock::time_point start;
+		};
+
 		struct StorageStats
 		{
 			std::uint64_t updates = 0, requestedBytes = 0;

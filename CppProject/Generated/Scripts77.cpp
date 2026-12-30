@@ -634,7 +634,10 @@ namespace CppProject
 			DsMap(sInt(pack_sprite_texture_map))[sprites.IntValue(i)] = texture_duplicate(sprites.IntValue(i));
 		res_clear_pack_res_textures(self);
 		if (sInt(pack_res_texture_map) == null_)
+		{
 			sInt(pack_res_texture_map) = ds_int_map_create();
+			texture_pack_resources_changed();
+		}
 		VarType key = ds_map_find_first(global::texture_res_map);
 		while (!is_undefined(key))
 		{

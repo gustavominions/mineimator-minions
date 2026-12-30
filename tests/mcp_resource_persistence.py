@@ -194,20 +194,38 @@ with tempfile.TemporaryDirectory(prefix="minions-resource-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="minions-repeat-") as tmp:
     call("project_action", action="new", name="repeat-test", folder=tmp)
-    assert call("get_app_state")["timeline_repeat_mode"] == "off"
+    assert call("project_action", action="save")["saved"]
+    initial = call("get_app_state")
+    assert initial["timeline_repeat_mode"] == "off" and not initial["project_changed"], initial
+    previous = "off"
     for mode, expected in (("off", (False, False)), ("repeat", (True, False)),
                            ("seamless", (False, True))):
+        changed = previous != mode
         state = call("set_playback", repeat=mode, playing=False)
-        assert state["timeline_repeat_mode"] == mode, state
+        assert state["timeline_repeat_mode"] == mode and state["project_changed"] == changed, state
+        state = call("set_playback", repeat=mode)
+        assert state["timeline_repeat_mode"] == mode and state["project_changed"] == changed, state
         saved = call("project_action", action="save")
         assert saved["saved"], saved
         scene = Path(saved["path"])
         timeline = json.loads(scene.read_text(encoding="utf-8"))["project"]["timeline"]
         assert (timeline["repeat"], timeline["seamless_repeat"]) == expected, timeline
+        state = call("set_playback", repeat=mode)
+        assert state["timeline_repeat_mode"] == mode and not state["project_changed"], state
+        previous = mode
     assert call("project_action", action="open", path=str(scene))["loaded"]
-    assert call("get_app_state")["timeline_repeat_mode"] == "seamless"
-    assert call("set_playback", repeat="off")["timeline_repeat_mode"] == "off"
-    print("native timeline repeat flags and persistence verified")
+    state = call("get_app_state")
+    assert state["timeline_repeat_mode"] == "seamless" and not state["project_changed"], state
+    state = call("set_playback", repeat="off")
+    assert state["timeline_repeat_mode"] == "off" and state["project_changed"], state
+    assert call("project_action", action="save")["saved"]
+    timeline = json.loads(scene.read_text(encoding="utf-8"))["project"]["timeline"]
+    assert (timeline["repeat"], timeline["seamless_repeat"]) == (False, False), timeline
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    state = call("get_app_state")
+    assert state["timeline_repeat_mode"] == "off" and not state["project_changed"], state
+    print("native timeline repeat flags, dirty state, no-op and persistence verified")
+
 
 def png_rgba(data):
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
@@ -351,3 +369,65 @@ with tempfile.TemporaryDirectory(prefix="minions-model-copy-") as tmp:
     assert clone_texture.read_bytes() == saved_png
     unchanged_source()
     print("external project copy requires matching block-model textures")
+
+
+def synthetic_wav(seed):
+    samples = bytearray()
+    for _ in range(8000):
+        seed = (seed * 1664525 + 1013904223) & 0xffffffff
+        samples.extend(struct.pack("<h", ((seed >> 16) & 4095) - 2048))
+    fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+    body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(samples)) + samples
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+with tempfile.TemporaryDirectory(prefix="minions-sound-collision-") as tmp:
+    import time
+    root = Path(tmp)
+    project = root / "project"
+    call("project_action", action="new", name="sound-collision", folder=str(project))
+    assert call("project_action", action="save")["saved"]
+    external = root / "effect.wav"
+    old = project / external.name
+    occupied = project / "effect (2).wav"
+    external_wav, old_wav, occupied_wav = (synthetic_wav(seed) for seed in (1, 2, 3))
+    assert len({external_wav, old_wav, occupied_wav}) == 3
+    external.write_bytes(external_wav)
+    old.write_bytes(old_wav)
+    occupied.write_bytes(occupied_wav)
+
+    def wait_sound(filename, project_file):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            app = call("get_app_state")
+            if app["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve() == project_file.resolve():
+                entries = call("list_resources")["resources"]
+                matches = [entry for entry in entries if entry["filename"] == filename]
+                if len(matches) == 1 and matches[0]["ready"]:
+                    return matches[0]
+            time.sleep(.25)
+        raise AssertionError(("sound did not become ready", filename, project_file))
+
+    imported = call("import_asset", path=str(external), type="sound")
+    clone = project / imported["filename"]
+    scene = Path(call("get_app_state")["project_file"])
+    sound = wait_sound(imported["filename"], scene)
+    assert sound["save_id"] == imported["save_id"], sound
+    assert old.read_bytes() == old_wav, "untracked project sound was overwritten"
+    assert occupied.read_bytes() == occupied_wav
+    assert external.read_bytes() == external_wav
+    assert clone == project / "effect (3).wav", imported
+    assert clone.read_bytes() == external_wav
+    local = call("import_asset", path=str(old), type="sound")
+    assert local["filename"] == old.name, local
+    assert old.read_bytes() == old_wav and occupied.read_bytes() == occupied_wav
+    assert wait_sound(local["filename"], scene)["save_id"] == local["save_id"]
+    assert call("project_action", action="save")["saved"]
+    resources = json.loads(scene.read_text(encoding="utf-8"))["resources"]
+    assert {r["filename"] for r in resources} == {old.name, clone.name}, resources
+    assert call("project_action", action="open", path=str(scene))["loaded"]
+    for name in (old.name, clone.name):
+        assert wait_sound(name, scene)["type_id"] == sound["type_id"]
+    assert old.read_bytes() == old_wav and occupied.read_bytes() == occupied_wav
+    assert clone.read_bytes() == external_wav and external.read_bytes() == external_wav
+    print("sound import preserves occupied filenames and local same-file audio")

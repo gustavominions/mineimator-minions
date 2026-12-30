@@ -717,6 +717,7 @@ namespace CppProject
 		{
 			ds_map_destroy(sInt(pack_res_texture_map));
 			sInt(pack_res_texture_map) = null_;
+			texture_pack_resources_changed();
 		}
 		if (sInt(pack_sprite_texture_map) != null_)
 		{

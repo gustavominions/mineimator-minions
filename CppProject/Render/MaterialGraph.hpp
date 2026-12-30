@@ -1,0 +1,278 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace CppProject::MaterialGraph
+{
+	using NodeId = std::uint32_t;
+	constexpr std::size_t MaxNodes = 128;
+	constexpr std::uint32_t Version = 1;
+	constexpr double MaxMagnitude = std::numeric_limits<float>::max();
+
+	enum class Op { Scalar, Color, Add, Subtract, Multiply, Mix, Clamp01, ScaleColor,
+		Divide, Minimum, Maximum, Absolute, OneMinus };
+	enum class Type { Scalar, Color };
+	enum class Socket { Tint, Roughness, Metallic, Emissive, Count };
+	enum class Error { None, VersionMismatch, TooManyNodes, InvalidId, DuplicateId, InvalidOp,
+		InvalidArity, InvalidConstant, MissingInput, Cycle, TypeMismatch, NumericRange, InvalidOutput, DivisionByZero };
+
+	constexpr std::size_t SocketCount = static_cast<std::size_t>(Socket::Count);
+
+	struct Node
+	{
+		NodeId id = 0;
+		Op op = Op::Scalar;
+		std::array<NodeId, 3> inputs{};
+		std::array<double, 3> constant{};
+	};
+
+	struct Graph
+	{
+		std::uint32_t version = Version;
+		std::vector<Node> nodes;
+		std::array<NodeId, SocketCount> outputs{};
+	};
+
+	struct Value
+	{
+		Type type = Type::Scalar;
+		std::array<double, 3> data{};
+	};
+
+	struct CheckerTintBinding
+	{
+		NodeId mask = 0;
+		std::uint32_t cells = 0;
+		std::array<std::array<std::uint8_t, 3>, 2> tint{};
+		bool spatial = false;
+	};
+
+	struct Compiled
+	{
+		Graph graph;
+		std::array<std::optional<Value>, SocketCount> outputs{};
+		std::optional<CheckerTintBinding> checker;
+		Error error = Error::None;
+		NodeId errorNode = 0;
+		explicit operator bool() const { return error == Error::None; }
+	};
+
+	inline bool Numeric(double value)
+	{
+		return std::isfinite(value) && std::abs(value) <= MaxMagnitude;
+	}
+
+	inline bool ExtendedMath(Op op)
+	{
+		return op == Op::Divide || op == Op::Minimum || op == Op::Maximum ||
+			op == Op::Absolute || op == Op::OneMinus;
+	}
+
+	inline int Arity(Op op)
+	{
+		switch (op)
+		{
+		case Op::Scalar:
+		case Op::Color: return 0;
+		case Op::Clamp01:
+		case Op::Absolute:
+		case Op::OneMinus: return 1;
+		case Op::Add:
+		case Op::Subtract:
+		case Op::Multiply:
+		case Op::Divide:
+		case Op::Minimum:
+		case Op::Maximum:
+		case Op::ScaleColor: return 2;
+		case Op::Mix: return 3;
+		}
+		return -1;
+	}
+
+	inline Compiled Compile(Graph graph)
+	{
+		Compiled result;
+		auto fail = [&](Error error, NodeId id = 0) {
+			result.error = error;
+			result.errorNode = id;
+			return false;
+		};
+		if (graph.version != Version)
+		{
+			fail(Error::VersionMismatch);
+			return result;
+		}
+		if (graph.nodes.size() > MaxNodes)
+		{
+			fail(Error::TooManyNodes);
+			return result;
+		}
+
+		std::sort(graph.nodes.begin(), graph.nodes.end(),
+			[](const Node& a, const Node& b) { return a.id < b.id; });
+		for (std::size_t i = 0; i < graph.nodes.size(); ++i)
+		{
+			Node& node = graph.nodes[i];
+			if (!node.id)
+			{
+				fail(Error::InvalidId, node.id);
+				return result;
+			}
+			if (i && node.id == graph.nodes[i - 1].id)
+			{
+				fail(Error::DuplicateId, node.id);
+				return result;
+			}
+			const int arity = Arity(node.op);
+			if (arity < 0)
+			{
+				fail(Error::InvalidOp, node.id);
+				return result;
+			}
+			for (int k = 0; k < 3; ++k)
+			{
+				if (bool(node.inputs[k]) != (k < arity))
+				{
+					fail(Error::InvalidArity, node.id);
+					return result;
+				}
+				const bool used = node.op == Op::Color || (node.op == Op::Scalar && k == 0);
+				if (!Numeric(node.constant[k]) || (!used && node.constant[k] != 0.0))
+				{
+					fail(Error::InvalidConstant, node.id);
+					return result;
+				}
+				if (node.constant[k] == 0.0)
+					node.constant[k] = 0.0;
+			}
+		}
+
+		const auto missing = graph.nodes.size();
+		auto find = [&](NodeId id) {
+			const auto it = std::lower_bound(graph.nodes.begin(), graph.nodes.end(), id,
+				[](const Node& node, NodeId value) { return node.id < value; });
+			return it == graph.nodes.end() || it->id != id ?
+				missing : static_cast<std::size_t>(it - graph.nodes.begin());
+		};
+		std::array<Value, MaxNodes> values{};
+		std::array<unsigned char, MaxNodes> state{};
+
+		auto evaluate = [&](auto&& self, std::size_t index) -> bool {
+			const Node& node = graph.nodes[index];
+			if (state[index] == 2)
+				return true;
+			if (state[index] == 1)
+				return fail(Error::Cycle, node.id);
+			state[index] = 1;
+			std::array<Value, 3> args{};
+			for (int k = 0; k < Arity(node.op); ++k)
+			{
+				const auto input = find(node.inputs[k]);
+				if (input == missing)
+					return fail(Error::MissingInput, node.id);
+				if (!self(self, input))
+					return false;
+				args[k] = values[input];
+			}
+
+			Value out;
+			if (node.op == Op::Scalar || node.op == Op::Color)
+			{
+				out.type = node.op == Op::Scalar ? Type::Scalar : Type::Color;
+				out.data = node.constant;
+			}
+			else
+			{
+				out.type = args[0].type;
+				if (node.op == Op::ScaleColor)
+				{
+					if (args[0].type != Type::Color || args[1].type != Type::Scalar)
+						return fail(Error::TypeMismatch, node.id);
+				}
+				else if (Arity(node.op) > 1 && args[0].type != args[1].type)
+					return fail(Error::TypeMismatch, node.id);
+				if (node.op == Op::Mix && args[2].type != Type::Scalar)
+					return fail(Error::TypeMismatch, node.id);
+				const int count = out.type == Type::Color ? 3 : 1;
+				for (int k = 0; k < count; ++k)
+				{
+					const double a = args[0].data[k], b = args[1].data[k];
+					switch (node.op)
+					{
+					case Op::Add: out.data[k] = a + b; break;
+					case Op::Subtract: out.data[k] = a - b; break;
+					case Op::Multiply: out.data[k] = a * b; break;
+					case Op::Divide:
+						if (b == 0.0)
+							return fail(Error::DivisionByZero, node.id);
+						out.data[k] = a / b;
+						break;
+					case Op::Minimum: out.data[k] = std::min(a, b); break;
+					case Op::Maximum: out.data[k] = std::max(a, b); break;
+					case Op::Absolute: out.data[k] = std::abs(a); break;
+					case Op::OneMinus: out.data[k] = 1.0 - a; break;
+					case Op::Mix:
+					{
+						const double t = std::clamp(args[2].data[0], 0.0, 1.0);
+						out.data[k] = (1.0 - t) * a + t * b;
+						break;
+					}
+					case Op::Clamp01: out.data[k] = std::clamp(a, 0.0, 1.0); break;
+					case Op::ScaleColor: out.data[k] = a * args[1].data[0]; break;
+					default: return fail(Error::InvalidOp, node.id);
+					}
+					if (!Numeric(out.data[k]))
+						return fail(Error::NumericRange, node.id);
+					if (out.data[k] == 0.0)
+						out.data[k] = 0.0;
+				}
+			}
+			values[index] = out;
+			state[index] = 2;
+			return true;
+		};
+
+		for (std::size_t i = 0; i < graph.nodes.size(); ++i)
+			if (!evaluate(evaluate, i))
+				return result;
+
+		std::array<std::optional<Value>, SocketCount> outputs{};
+		for (std::size_t i = 0; i < SocketCount; ++i)
+		{
+			const NodeId id = graph.outputs[i];
+			if (!id)
+				continue;
+			const auto index = find(id);
+			if (index == missing)
+			{
+				fail(Error::InvalidOutput, id);
+				return result;
+			}
+			Value out = values[index];
+			const bool isTint = i == static_cast<std::size_t>(Socket::Tint);
+			if ((out.type == Type::Color) != isTint)
+			{
+				fail(Error::TypeMismatch, id);
+				return result;
+			}
+			const int count = isTint ? 3 : 1;
+			for (int k = 0; k < count; ++k)
+			{
+				out.data[k] = i == static_cast<std::size_t>(Socket::Emissive) ?
+					std::max(out.data[k], 0.0) : std::clamp(out.data[k], 0.0, 1.0);
+			}
+			outputs[i] = out;
+		}
+		result.graph = std::move(graph);
+		result.outputs = outputs;
+		return result;
+	}
+}

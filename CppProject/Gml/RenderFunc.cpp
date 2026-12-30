@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <QSaveFile>
+#include <QImageWriter>
 
 namespace CppProject
 {
@@ -562,6 +563,25 @@ namespace CppProject
 			QByteArray format = QFileInfo(filename.QStr()).suffix().toLatin1();
 			return output.open(QIODevice::WriteOnly) &&
 				surf->ToImage().save(&output, format.constData()) && output.commit();
+		}
+		return false;
+	}
+
+	BoolType surface_save_png_compression(IntType id, StringType filename, int level)
+	{
+		if (level < 0 || level > 9)
+			return false;
+		if (Surface* surf = FindSurface(id))
+		{
+			GFX->SubmitBatch();
+			QSaveFile output(filename.QStr());
+			if (!output.open(QIODevice::WriteOnly))
+				return false;
+			QImageWriter writer(&output, "png");
+			if (!writer.supportsOption(QImageIOHandler::CompressionRatio))
+				return false;
+			writer.setCompression((level * 91 + 8) / 9);
+			return writer.write(surf->ToImage()) && output.commit();
 		}
 		return false;
 	}

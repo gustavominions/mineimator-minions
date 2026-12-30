@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cstdio>
@@ -123,9 +124,13 @@ namespace CppProject
 				start = new QLineEdit("0");
 				speed = new QLineEdit("1");
 				weight = new QLineEdit("1");
+				cycles = new QSpinBox;
+				cycles->setRange(1, 256);
+				cycles->setValue(1);
 				TargetName(start, "start");
 				TargetName(speed, "speed");
 				TargetName(weight, "weight");
+				TargetName(cycles, "cycles");
 				mask = new QComboBox;
 				mask->addItem("All transform channels", int(LayerAll));
 				mask->addItem("Position", int(LayerPosition));
@@ -140,6 +145,7 @@ namespace CppProject
 				form->addRow("Start frame", start);
 				form->addRow("Speed", speed);
 				form->addRow("Weight", weight);
+				form->addRow("Cycles", cycles);
 				form->addRow("Channels", mask);
 				form->addRow(QString(), mute);
 				tracks->addLayout(form);
@@ -204,6 +210,7 @@ namespace CppProject
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
 				weight->setText("1");
+				cycles->setValue(1);
 				mask->setCurrentIndex(0);
 				mute->setChecked(false);
 				Refresh(true, QString(), true);
@@ -239,9 +246,10 @@ namespace CppProject
 							const auto& layer = (*track)[i];
 							const auto name = catalog ? catalog->value(layer.clipId).name : layer.clipId;
 							auto* item = new QListWidgetItem(
-								QString("%1. %2%3\nstart %4 | weight %5 | speed %6")
+								QString("%1. %2%3\nstart %4 | weight %5 | speed %6 | cycles %7")
 									.arg(i+1).arg(name, layer.sample.enabled ? QString() : QString(" (muted)"),
-										Number(layer.sample.start), Number(layer.sample.weight), Number(layer.sample.speed)), layers);
+										Number(layer.sample.start), Number(layer.sample.weight), Number(layer.sample.speed))
+									.arg(int(layer.sample.cycles)), layers);
 							item->setData(Qt::UserRole, layer.id);
 						}
 					SelectId(layers, layerId);
@@ -265,6 +273,7 @@ namespace CppProject
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
 					weight->setText(Number(layer.sample.weight));
+					cycles->setValue(int(layer.sample.cycles));
 					int index = mask->findData(int(layer.sample.mask));
 					if (index < 0)
 					{
@@ -377,7 +386,7 @@ namespace CppProject
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
-					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}};
+					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()}};
 				if (existing)
 					args["layer_id"] = SelectedId(layers);
 				Run("set_animation_layer", args);
@@ -388,7 +397,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 9>{add, update, remove, mute, start, weight, speed, clipName, renameClip})
+					for (QWidget* widget : std::array<QWidget*, 10>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -433,6 +442,7 @@ namespace CppProject
 			QLineEdit* start;
 			QLineEdit* speed;
 			QLineEdit* weight;
+			QSpinBox* cycles;
 			QComboBox* mask;
 			QCheckBox* mute;
 			QPushButton* capture;

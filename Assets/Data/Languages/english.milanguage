@@ -1319,7 +1319,10 @@
 			"ruleofthirds": "Rule of thirds",
 			"radial": "Radial",
 			"triangle": "Triangle",
-			"circular": "Circular"
+			"circular": "Circular",
+			"center": "Center cross",
+			"safe_area": "Safe area (90 / 80%)",
+			"cinema": "Cinema frame (2.39:1)"
 		},
 		"bench_tip": "Open workbench",
 		"tool/": {

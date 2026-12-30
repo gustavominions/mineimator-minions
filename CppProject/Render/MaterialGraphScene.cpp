@@ -1,6 +1,10 @@
 #include "Render/MaterialGraphScene.hpp"
 
 #include <QJsonDocument>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryFile>
 #include <QScopedValueRollback>
 
 namespace CppProject::MaterialGraph
@@ -40,6 +44,88 @@ namespace CppProject::MaterialGraph
 		if (!ReadGraph(json.object(), compiled, document->error))
 			return document;
 		return MakeDocument(std::move(compiled));
+	}
+
+	static bool GraphFilePath(const QFileInfo& info)
+	{
+		return info.isAbsolute() && !info.fileName().isEmpty() &&
+			info.suffix().compare("migraph", Qt::CaseInsensitive) == 0;
+	}
+
+	std::shared_ptr<const Document> ReadGraphFile(const QString& path, QString& error)
+	{
+		const QFileInfo info(path);
+		if (!GraphFilePath(info) || !info.isFile() || info.isSymLink())
+		{
+			error = "expected an existing .migraph file with an absolute path";
+			return nullptr;
+		}
+		QFile file(info.absoluteFilePath());
+		if (!file.open(QIODevice::ReadOnly))
+		{
+			error = "could not open graph file";
+			return nullptr;
+		}
+		const QByteArray bytes = file.read(MaxDocumentBytes + 1);
+		if (file.error() != QFileDevice::NoError || bytes.isEmpty() || bytes.size() > MaxDocumentBytes)
+		{
+			error = "graph file is empty, unreadable, or too large";
+			return nullptr;
+		}
+		const QString text = QString::fromUtf8(bytes);
+		if (text.toUtf8() != bytes)
+		{
+			error = "graph file must be UTF-8";
+			return nullptr;
+		}
+		auto document = LoadDocument(text);
+		if (!document || !document->compiled)
+		{
+			error = document ? document->error : QString("invalid graph file");
+			return nullptr;
+		}
+		error.clear();
+		return document;
+	}
+
+	bool WriteGraphFile(const QString& path, const std::shared_ptr<const Document>& document, QString& writtenPath, QString& error)
+	{
+		if (!document || !document->compiled)
+		{
+			error = "no valid graph to save";
+			return false;
+		}
+		const QFileInfo info(path);
+		const QString parent = info.absoluteDir().canonicalPath();
+		if (!GraphFilePath(info) || parent.isEmpty() || info.exists() || info.isSymLink())
+		{
+			error = "expected a new absolute .migraph file in an existing directory";
+			return false;
+		}
+		const QString target = QDir(parent).filePath(info.fileName());
+		const QByteArray bytes = document->serialized.toUtf8();
+		if (bytes.isEmpty() || bytes.size() > MaxDocumentBytes)
+		{
+			error = "graph file is too large";
+			return false;
+		}
+		QTemporaryFile temporary(QDir(parent).filePath(".migraph-XXXXXX"));
+		if (!temporary.open() || temporary.write(bytes) != bytes.size() || !temporary.flush())
+		{
+			error = "could not write graph file";
+			return false;
+		}
+		temporary.close();
+		const QFileInfo finalInfo(target);
+		if (finalInfo.exists() || finalInfo.isSymLink() || !temporary.rename(target))
+		{
+			error = "could not publish new graph file; existing files are not replaced";
+			return false;
+		}
+		temporary.setAutoRemove(false);
+		writtenPath = target;
+		error.clear();
+		return true;
 	}
 
 	bool Supports(const obj_timeline* timeline)

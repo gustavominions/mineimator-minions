@@ -281,9 +281,9 @@ namespace CppProject
 					const auto& layer = stored.sample;
 					if (!layer.enabled || !layer.clip || layer.clip->keys.empty() || !layer.mask || layer.weight == 0)
 						continue;
-					const double end = layer.start + (layer.clip->keys.back().frame * global::_app->project_tempo.ToReal() / layer.clip->tempo) / layer.speed;
-					if (std::isfinite(end))
-						len = max({ len, RealType(std::ceil(end)) });
+					const auto end = AnimationClipEnd(layer, global::_app->project_tempo.ToReal());
+					if (end)
+						len = max({ len, RealType(std::ceil(*end)) });
 				}
 			}
 			if (ds_list_size(self->keyframe_list) == IntType(0))

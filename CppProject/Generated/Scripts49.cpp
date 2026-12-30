@@ -648,7 +648,7 @@ namespace CppProject
 		const QImage image = surface->ToImage();
 		if (image.isNull() || image.format() != QImage::Format_RGBA8888)
 			return false;
-		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height(), 32, 129, true);
+		const auto scopes = Render::AnalyzeRgbaScopes(image.constBits(), image.width(), image.height(), 32, 129, true, true);
 		const QSize size = image.size();
 		QTimer::singleShot(0, App->mainWindow, [scopes, size] {
 			if (!App || !App->mainWindow || App->mainWindow->closing)
@@ -778,6 +778,53 @@ namespace CppProject
 			}
 			paradeLayout->addWidget(rgbValues);
 			tabs->addTab(parade,"RGB parade");
+			auto* histogram = new QWidget(tabs);
+			auto* histogramLayout = new QVBoxLayout(histogram);
+			QImage histogramPlot(768,256,QImage::Format_RGB32);
+			histogramPlot.fill(QColor(24,24,24));
+			const QColor histogramColors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			{
+				QPainter painter(&histogramPlot);
+				std::int64_t maximum=0;
+				for (const auto& channel : scopes.histogram)
+					maximum=std::max(maximum,*std::max_element(channel.begin(),channel.end()));
+				const double peak=std::log1p(double(maximum));
+				for (int ch=0; ch<4; ++ch)
+				{
+					const int left=(ch%2)*384, bottom=(ch/2)*128+127;
+					painter.setPen(QColor(65,65,65));
+					painter.drawLine(left,bottom,left+383,bottom);
+					for (int i=0; i<256; ++i)
+					{
+						const auto count=scopes.histogram[std::size_t(ch)][i];
+						if (!count || !maximum) continue;
+						const int x=left+i;
+						const int bar=std::max(1,int(std::round(110*std::log1p(double(count))/peak)));
+						painter.setPen(histogramColors[ch]);
+						painter.drawLine(x,bottom-1,x,bottom-bar);
+					}
+					painter.setPen(histogramColors[ch]);
+					const char* names[]{"Red","Green","Blue","Luma"};
+					painter.drawText(left+270,bottom-100,QString::fromLatin1(names[ch]));
+				}
+			}
+			auto* tonePlot = new QLabel(histogram);
+			tonePlot->setObjectName("viewportScopesHistogram");
+			tonePlot->setPixmap(QPixmap::fromImage(histogramPlot));
+			histogramLayout->addWidget(tonePlot);
+			auto* toneValues = new QTableWidget(256,5,histogram);
+			toneValues->setObjectName("viewportScopesHistogramValues");
+			toneValues->setHorizontalHeaderLabels({"Code","Red","Green","Blue","Rec.709 luma"});
+			toneValues->setEditTriggers(QAbstractItemView::NoEditTriggers);
+			for (int i=0; i<256; ++i)
+			{
+				toneValues->setItem(i,0,new QTableWidgetItem(QString::number(i)));
+				for (int ch=0; ch<4; ++ch)
+					toneValues->setItem(i,ch+1,new QTableWidgetItem(QString::number(qint64(scopes.histogram[std::size_t(ch)][i]))));
+			}
+			histogramLayout->addWidget(toneValues);
+			histogramLayout->addWidget(new QLabel("Log-scaled display-code counts. Fully transparent pixels excluded.",histogram));
+			tabs->addTab(histogram,"Histogram");
 			layout->addWidget(tabs);
 			auto* close = new QPushButton("Close", dialog);
 			close->setObjectName("viewportScopesClose");

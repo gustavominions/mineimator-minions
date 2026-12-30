@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QTableWidget>
 #include <QPixmap>
+#include <QTabWidget>
 #include <vector>
 #include <cmath>
 #include <QComboBox>
@@ -64,6 +65,8 @@ namespace CppProject
 			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
 			std::vector<qint64> visible(cols,0);
 			std::vector<qint64> density(129 * 129,0);
+			std::vector<std::array<int,3>> rgbMin(cols,{255,255,255}), rgbMax(cols,{0,0,0});
+			std::vector<std::array<qint64,3>> rgbSum(cols);
 			for (int y = 0; y < source.height(); ++y)
 				for (int x = 0; x < source.width(); ++x)
 				{
@@ -75,6 +78,12 @@ namespace CppProject
 					hi[c] = std::max(hi[c],luma);
 					sum[c] += luma;
 					++visible[c];
+					for (int ch=0; ch<3; ++ch)
+					{
+						rgbMin[c][ch]=std::min(rgbMin[c][ch],int(pixel[ch]));
+						rgbMax[c][ch]=std::max(rgbMax[c][ch],int(pixel[ch]));
+						rgbSum[c][ch]+=pixel[ch];
+					}
 					const double cb = (-1146*pixel[0] - 3854*pixel[1] + 5000*pixel[2]) / 2550000.0;
 					const double cr = (5000*pixel[0] - 4542*pixel[1] - 458*pixel[2]) / 2550000.0;
 					const int dx = int(std::floor((cb + 0.5)*128 + 0.5));
@@ -100,6 +109,37 @@ namespace CppProject
 					check(vectorImage.pixelColor(x*2,y*2) == QColor(level,level,level), "Native vectorscope plot differs from source pixel density");
 				}
 			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
+			auto* tabs = scopeDialog->findChild<QTabWidget*>("viewportScopesTabs");
+			check(tabs && tabs->count()==2 && tabs->tabText(1)=="RGB parade", "Native RGB parade tab missing");
+			tabs->setCurrentIndex(1);
+			qApp->processEvents();
+			auto* rgbPlot = scopeDialog->findChild<QLabel*>("viewportScopesRgbParade");
+			auto* rgbValues = scopeDialog->findChild<QTableWidget*>("viewportScopesRgbValues");
+			check(rgbPlot && rgbPlot->isVisible() && rgbValues && rgbValues->rowCount()==cols && rgbValues->columnCount()==9,
+				"Native RGB parade controls missing");
+			const QImage rgbImage = rgbPlot->pixmap(Qt::ReturnByValue).toImage();
+			check(rgbImage.size()==QSize(864,220), "RGB parade plot dimensions differ");
+			for (int col=0; col<cols; ++col)
+				for (int ch=0; ch<3; ++ch)
+				{
+					const double minimum=visible[col] ? rgbMin[col][ch]/255.0 : 0;
+					const double maximum=rgbMax[col][ch]/255.0;
+					const double average=visible[col] ? double(rgbSum[col][ch])/(255.0*visible[col]) : 0;
+					const double expected[]{minimum,average,maximum};
+					for (int n=0; n<3; ++n)
+						check(std::abs(rgbValues->item(col,ch*3+n)->text().toDouble()-expected[n])<1e-7,
+							"Native RGB parade table differs from actual source pixels");
+					if (visible[col])
+					{
+						const int x=ch*288+(2*col+1)*288/(2*cols);
+						const double position=216*(1-average);
+						const int y=int(std::round(position));
+						const bool tie=std::abs(position-std::floor(position)-0.5)<1e-10;
+						check(rgbImage.pixelColor(x,y)==QColor(245,245,245) ||
+							(tie && y>0 && rgbImage.pixelColor(x,y-1)==QColor(245,245,245)), "Native RGB parade mean marker differs from source");
+					}
+				}
+			std::fprintf(stderr, "native viewport RGB parade exact channel ranges and means passed\n");
 			close->click();
 			qApp->processEvents();
 			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");

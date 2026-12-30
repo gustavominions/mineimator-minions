@@ -5,6 +5,7 @@
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include <cmath>
+#include <cstring>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -3194,8 +3195,175 @@ namespace CppProject
 		return true;
 	}
 
+	extern bool NativeAlphaArrayLegacy, NativeAlphaArrayMeasure;
+	extern qint64 NativeAlphaArrayNs, NativeAlphaArrayCalls, NativeAlphaArrayPixels;
+	static bool RunNativeAlphaArrayStage()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_ALPHA_ARRAY_STAGE");
+		if(root.isEmpty()) return false;
+		static int phase=0;
+		static QElapsedTimer deadline;
+		if(phase<0) return true;
+		if(!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& why){if(!ok) throw why;};
+		try
+		{
+			check(deadline.elapsed()<120000,"native alpha fixture load timeout");
+			if(!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="") return true;
+			const auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if(!mc || !mc->ready) return true;
+			ScopeAny scope(global::_app->id);
+			const QString project=QDir(root).filePath("project/alpha-native.miproject");
+			if(phase==0)
+			{
+				if(global::_app->popup_current!=null_) {popup_close(scope);return true;}
+				check(project_load(scope,StringType(project),true),"native alpha scene open failed");
+				phase=1;return true;
+			}
+			if(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()!=QFileInfo(project).canonicalFilePath()) return true;
+			QVector<obj_timeline*> texts,items;
+			obj_timeline* camera=nullptr;
+			for(IntType id:Object::GetAll(ID_obj_timeline))
+				if(auto* t=ObjTypeOpt(obj_timeline,id))
+				{
+					if(t->name==StringType("alpha camera")) camera=t;
+					if(t->name.ToStr().QStr().startsWith("alpha text ")) texts.append(t);
+					if(t->name.ToStr().QStr().startsWith("alpha item ")) items.append(t);
+				}
+			check(camera && texts.size()==16 && items.size()==12,"native alpha scene incomplete");
+			for(auto* t:items)
+			{
+				const auto* res=ObjTypeOpt(obj_resource,t->value.Value(e_value_TEXTURE_OBJ).ToInt());
+				if(!res || !res->ready) return true;
+				check(res->texture>0 && t->temp!=null_,"native alpha item texture/template missing");
+				idVar(t->temp,item_3d)=true;
+			}
+			for(int i=0;i<texts.size();++i)
+			{
+				auto* t=texts[i];
+				check(t->temp!=null_,"native text scope missing");
+				idVar(t->temp,text_3d)=true;
+				idVar(t->temp,text_aa)=i%2==0;
+			}
+			auto fileBytes=[&](){QFile f(project);check(f.open(QIODevice::ReadOnly),"cannot read alpha source");return f.readAll();};
+			const QByteArray source=fileBytes();
+			const IntType alpha=surface_create({IntType(256),IntType(257)});
+			check(surface_exists(alpha),"native alpha oracle surface missing");
+			surface_set_target(alpha);
+			draw_clear_alpha(c_black,0.0);gpu_set_blendmode_ext(bm_one,bm_zero);draw_set_color(c_white);
+			for(IntType y=0;y<256;++y)
+			{
+				draw_set_alpha(RealType(y)/255.0);
+				draw_rectangle(0,y,256,y+1,false);
+			}
+			surface_reset_target();draw_set_alpha(1.0);gpu_set_blendmode(bm_normal);
+			NativeAlphaArrayLegacy=true;
+			const ArrType old=surface_get_alpha_array(alpha);
+			NativeAlphaArrayLegacy=false;
+			const ArrType newer=surface_get_alpha_array(alpha);
+			check(old.Size()==256 && newer.Size()==256,"native alpha columns wrong");
+			QSet<int> levels;
+			for(IntType x=0;x<256;++x)
+			{
+				const auto& a=old.ValueRef(x).Arr();const auto& b=newer.ValueRef(x).Arr();
+				check(a.Size()==257 && b.Size()==257,"native alpha rows wrong");
+				for(IntType y=0;y<257;++y)
+				{
+					const auto& av=a.ValueRef(y);const auto& bv=b.ValueRef(y);
+					check(av.IsReal() && bv.IsReal(),"native alpha variant type changed");
+					const double aa=av.ToReal(),bb=bv.ToReal();
+					check(std::memcmp(&aa,&bb,sizeof(aa))==0,"native alpha bits differ");
+					levels.insert(int(std::round(aa*255)));
+				}
+			}
+			check(levels.size()>200,"native alpha levels fixture not exercised");
+			surface_free(alpha);
+			auto mesh=[&](QCryptographicHash& hash,IntType id)
+			{
+				const auto* v=FindVertexBuffer(id);
+				check(v && v->numVertices>12 && v->numIndices>12 && v->vertexData.Size()==v->numVertices && v->indexData.Size()==v->numIndices,"native extruded mesh absent");
+				for(IntType i=0;i<v->numVertices;++i)
+				{
+					const auto& x=v->vertexData.Value(i);
+					const float f[]={x.x,x.y,x.z,x.u,x.v};
+					const uint32_t u[]={x.data1,x.data2,x.tangent};
+					hash.addData(reinterpret_cast<const char*>(f),sizeof(f));hash.addData(reinterpret_cast<const char*>(u),sizeof(u));
+				}
+				for(IntType i=0;i<v->numIndices;++i)
+				{
+					const uint32_t index=v->indexData.Value(i);
+					hash.addData(reinterpret_cast<const char*>(&index),sizeof(index));
+				}
+			};
+			auto clear=[&]()
+			{
+				for(auto* t:items){t->item_slot=-IntType(999999);t->item_vbuffer=null_;}
+				for(VarType key=ds_map_find_first(global::render_item_vbuffer_map);!is_undefined(key);key=ds_map_find_next(global::render_item_vbuffer_map,key))
+					vbuffer_destroy(DsMap(global::render_item_vbuffer_map).Value(key));
+				ds_map_clear(global::render_item_vbuffer_map);
+				for(auto* t:texts)
+				{
+					for(IntType i=0;i<2;++i)
+					{
+						const VarType id=t->text_vbuffer.Value(i);
+						if(FindVertexBuffer(id.ToInt())) vbuffer_destroy(id);
+						t->text_vbuffer[i]=null_;
+					}
+					t->text_string=StringType("native alpha sentinel");
+				}
+				render_world_changed();
+			};
+			global::_app->timeline_camera=camera->id;global::_app->timeline_marker=IntType(0);
+			global::_app->timeline_playing=false;app_update_animate(scope,false,null_,true);
+			QByteArray expectedMesh,expectedImage;
+			qint64 expectedCalls=0,expectedPixels=0;
+			const bool order[]={true,false,false,true,false,true,true,false};
+			for(int round=0;round<8;++round)
+			{
+				NativeAlphaArrayLegacy=order[round];NativeAlphaArrayMeasure=false;clear();
+				NativeAlphaArrayNs=NativeAlphaArrayCalls=NativeAlphaArrayPixels=0;
+				NativeAlphaArrayMeasure=true;QElapsedTimer timer;timer.start();
+				render_update_text();const qint64 textNs=NativeAlphaArrayNs;const qint64 textCalls=NativeAlphaArrayCalls;
+				render_update_item();const double generationMs=timer.nsecsElapsed()/1e6;
+				check(textCalls>=32 && NativeAlphaArrayCalls>=textCalls+12 && NativeAlphaArrayPixels>=50000,"native alpha generation not positively exercised");
+				const qint64 calls=NativeAlphaArrayCalls,pixels=NativeAlphaArrayPixels,ns=NativeAlphaArrayNs;
+				NativeAlphaArrayMeasure=false;
+				global::renderer_current=e_renderer_STANDARD;global::render_effects=false;global::render_background=true;global::render_samples=-IntType(1);
+				render_start(scope,null_,camera->id,StringType("image"),IntType(960),IntType(540));render_high(scope);
+				const IntType rendered=render_done().ToInt();
+				auto* surf=FindSurface(rendered);check(surf,"native alpha render output missing");
+				const QImage rgba=surf->ToImage().convertToFormat(QImage::Format_RGBA8888);
+				const double wallMs=timer.nsecsElapsed()/1e6;
+				check(rgba.size()==QSize(960,540),"native alpha render size wrong");
+				QCryptographicHash imageHash(QCryptographicHash::Sha256),meshHash(QCryptographicHash::Sha256);
+				QSet<QRgb> colors;
+				for(int y=0;y<rgba.height();++y)
+				{
+					imageHash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+					if(y%11==0) for(int x=0;x<rgba.width();x+=11) colors.insert(rgba.pixel(x,y));
+				}
+				check(colors.size()>4,"native alpha frame blank");
+				for(auto* t:texts) {mesh(meshHash,t->text_vbuffer.Value(0).ToInt());mesh(meshHash,t->text_vbuffer.Value(1).ToInt());}
+				for(auto* t:items) mesh(meshHash,t->item_vbuffer.ToInt());
+				const QByteArray mh=meshHash.result(),ih=imageHash.result();
+				if(round==0){expectedMesh=mh;expectedImage=ih;expectedCalls=calls;expectedPixels=pixels;}
+				else check(expectedMesh==mh && expectedImage==ih && expectedCalls==calls && expectedPixels==pixels,"native alpha exact mesh/image/workload mismatch");
+				surface_free(rendered);render_surface_pool_update(scope);
+				std::fprintf(stderr,"native alpha extraction %s alpha_ms=%.3f text_alpha_ms=%.3f generation_ms=%.3f wall_ms=%.3f calls=%lld pixels=%lld\n",order[round]?"legacy":"direct",ns/1e6,textNs/1e6,generationMs,wallMs,(long long)calls,(long long)pixels);
+				std::fflush(stderr);
+			}
+			NativeAlphaArrayLegacy=false;NativeAlphaArrayMeasure=false;
+			check(fileBytes()==source,"native alpha altered saved project");
+			std::fprintf(stderr,"native alpha exact arrays meshes pixels and saved scene passed\n");
+			std::fflush(stderr);phase=-1;qApp->exit(0);
+		}
+		catch(const QString& why){std::fprintf(stderr,"native alpha failure: %s\n",qPrintable(why));std::fflush(stderr);phase=-1;qApp->exit(1);}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if(RunNativeAlphaArrayStage()) return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

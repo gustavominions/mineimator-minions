@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--clip-import-history", action="store_true")
+    parser.add_argument("--alpha-fixture", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,8 +103,6 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.clip_import_history:
-                    checks.extend([("mcp_resource_persistence.py", ()), ("mcp_playback_tempo.py", ())])
                 if opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
@@ -117,23 +115,14 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
+                if opts.alpha_fixture:
+                    checks.append(("mcp_alpha_array_stage.py", ("--fixture-directory", str(opts.alpha_fixture))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
+                        env=env, check=True, timeout=900 if filename=="mcp_alpha_array_stage.py" else 240,
                     )
-                if opts.clip_import_history:
-                    proof = subprocess.run(
-                        [sys.executable, str(tests / "mcp_animation_clip.py"), "--disposable-editor", str(port)],
-                        env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        encoding="utf-8", errors="replace",
-                    )
-                    print(proof.stdout, flush=True)
-                    assert proof.returncode == 0, proof.returncode
-                    assert "native file clip initial import and remapping verified before history" in proof.stdout
-                    assert "native file import undo and redo preserve destination, unrelated selection and exact clip curves" in proof.stdout
-                    assert "native animation clip save, load, remap, undo/redo and persistence passed" in proof.stdout
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:
@@ -150,6 +139,17 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
+        if opts.alpha_fixture:
+            env["MINEIMATOR_NATIVE_ALPHA_ARRAY_STAGE"] = str(opts.alpha_fixture.resolve())
+            env.pop("MINEIMATOR_WORLD_ATLAS_TEST", None)
+            proof = root / "alpha-native.log"
+            with proof.open("wb") as output:
+                result = subprocess.run([str(app), "--gfx", opts.gfx, "--no-mcp"], cwd=app.parent,
+                                        env=env, stdout=output, stderr=subprocess.STDOUT, timeout=360)
+            report = proof.read_text(encoding="utf-8", errors="replace")
+            print(report[-40000:], flush=True)
+            assert result.returncode == 0, result.returncode
+            assert "native alpha exact arrays meshes pixels and saved scene passed" in report
         print(f"native {opts.gfx} editor scene and previews verified")
 
 

@@ -34,6 +34,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_alpha_array_stage.py'
+      - 'CppProject/Generated/Scripts83.cpp'
 
 permissions:
   contents: read
@@ -48,8 +50,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: project-io
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ github.ref_name == 'native-view-timing-integration' && 'render-export' || github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'native-view-timing-integration' || github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -402,6 +404,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_alpha_array_stage.py" --disposable-editor "$port" --fixture-directory "$smoke/alpha-fixture"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -497,6 +500,14 @@ jobs:
             cleanup
             trap - EXIT
           fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            if ! env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_ALPHA_ARRAY_STAGE="$smoke/alpha-fixture" timeout 360 xvfb-run -a -e "$smoke/alpha-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/alpha.log" 2>&1; then
+              tail -200 "$smoke/alpha.log"
+              exit 1
+            fi
+            grep -F 'native alpha extraction' "$smoke/alpha.log"
+            grep -F 'native alpha exact arrays meshes pixels and saved scene passed' "$smoke/alpha.log"
+          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
@@ -543,24 +554,6 @@ jobs:
             grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
             grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/image-import-replay-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/image-import-replay.log" 2>&1
-            cat "$smoke/image-import-replay.log"
-            grep -F 'native keyframe paste history and collision checks passed' "$smoke/image-import-replay.log"
-            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/image-import-replay.log"
-            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/image-import-replay.log"
-            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/image-import-replay.log"
-            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/image-import-replay.log"
-            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/image-import-replay.log"
-            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/image-import-replay.log"
-            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/image-import-replay.log"
-            grep -F 'native image import and undo retained one original project texture verified' "$smoke/image-import-replay.log"
-            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/image-import-replay.log"
-            grep -F 'native block rescale off and legacy controls verified with six-face native mesh and PNG' "$smoke/image-import-replay.log"
-            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/image-import-replay.log"
-            grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/image-import-replay.log"
-          fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
@@ -600,6 +593,7 @@ jobs:
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

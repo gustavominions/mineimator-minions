@@ -158,7 +158,7 @@ namespace CppProject::CameraLens
 			return result;
 		}
 
-		CameraFocus::Point FocusPoint(const VecType& v)
+		CameraFocus::Point FocusPoint(VecType v)
 		{
 			return {v.Real(X_), v.Real(Y_), v.Real(Z_)};
 		}

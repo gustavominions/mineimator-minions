@@ -183,14 +183,23 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     reference=saved.with_name("explicit-map-formats.miproject")
     reference.write_text(json.dumps(document),encoding="utf-8")
     assert call("project_action",action="open",path=str(reference))["loaded"]
-    deadline=time.monotonic()+90
-    while True:
-        diagnostics=call("get_asset_diagnostics")
-        alive={entry["save_id"]:entry for entry in diagnostics["resources"]}
-        if diagnostics["assets_ready"] and all(sid in alive and alive[sid]["native_ready"] for sid in ids.values()):
-            break
-        assert time.monotonic()<deadline, diagnostics
-        time.sleep(.2)
+    def wait_resources(project):
+        deadline=time.monotonic()+30
+        while True:
+            app=call("get_app_state")
+            listed=call("list_resources")
+            alive={entry["save_id"]:entry for entry in listed["resources"]}
+            expected=set(ids.values())
+            if (app["assets_ready"] and not app["window_state"] and
+                Path(app["project_file"]).resolve()==project.resolve() and
+                expected<=set(alive) and all(alive[sid]["ready"] for sid in expected)):
+                print("native map resource readiness",json.dumps([alive[sid] for sid in sorted(expected)],sort_keys=True),flush=True)
+                return
+            assert time.monotonic()<deadline,(app,listed,call("get_asset_diagnostics"),sorted(expected))
+            time.sleep(.2)
+    wait_resources(reference)
+    diagnostics=call("get_asset_diagnostics")
+    print("native map save-inventory diagnostics",json.dumps(diagnostics,sort_keys=True),flush=True)
     def assert_binding(name):
         current=Path(call("project_action",action="save")["path"])
         doc=json.loads(current.read_bytes())
@@ -251,6 +260,8 @@ with tempfile.TemporaryDirectory(prefix="minions-material-map-channels-") as tmp
     reopened=json.loads(saved.read_bytes())
     native_formats={res["id"]:res.get("material_format",2) for res in reopened["resources"]}
     assert all(native_formats[sid]==(1 if name.startswith("seus") else 2) for name,sid in ids.items())
-    call("project_action",action="open",path=str(saved))
+    assert call("project_action",action="open",path=str(saved))["loaded"]
+    wait_resources(saved)
+    assert_binding("lab-a")
     assert renders()==lab
 print("native SEUS and LabPBR map channel render semantics, history and reopen passed")

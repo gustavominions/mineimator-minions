@@ -11,6 +11,7 @@ on:
           - full
           - project-io
           - render-export
+          - production
       asset_tests:
         description: legacy input (manual full scope includes scene and sdk checks)
         type: boolean
@@ -48,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: render-export
-      QA_NATIVE_TESTS: 'true'
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -161,7 +162,7 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
-          case "$QA_SCOPE" in full|project-io|render-export|smoke) ;; *) exit 1;; esac
+          case "$QA_SCOPE" in full|project-io|render-export|production|smoke) ;; *) exit 1;; esac
           printf 'native QA scope: %s revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA"
           printf '## native QA\n\n- scope: %s\n- revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -268,6 +269,24 @@ jobs:
                           await session.send_ping()
 
           anyio.run(ping)
+          PY
+          mkdir -p "$smoke/render-profile"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+            --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+            --objects 128 --width 1920 --height 1080 --samples 2 --repeats 8 --warmup 2 --profile \
+            > "$smoke/render-profile/results.json"
+          python3 - "$smoke/render-profile/results.json" <<'PY'
+          import json
+          import sys
+          report = json.load(open(sys.argv[1]))
+          assert report["objects"] == 128 and report["repeats"] == 8 and report["profile"], report
+          assert [r["renderer"] for r in report["results"]] == ["quick", "standard", "realistic"]
+          for row in report["results"]:
+              assert (row["width"], row["height"], row["samples"]) == (1920, 1080, 2), row
+              assert len(row["png_sha256"]) == 8 and len(set(row["png_sha256"])) == 1, row
+              print(json.dumps({k: row[k] for k in ("renderer", "width", "height", "samples", "png_sha256", "median_ms", "p95_ms", "stage_median_ms", "storage_median")} |
+                               {"pass_median_ms": row.get("pass_median_ms", {})}, sort_keys=True))
+          print("native 1080p render profile exact repeated PNGs for all three renderers")
           PY
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
@@ -412,6 +431,14 @@ jobs:
 
           cleanup
           trap - EXIT
+
+      - name: upload 1080p render baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-render-profile-1080p
+          path: ${{ runner.temp }}/editor-smoke/render-profile/results.json
+          if-no-files-found: error
 
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
@@ -767,6 +794,49 @@ jobs:
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
+
+      - name: independent native production suites
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/production-gl"
+          mkdir -p "$out"
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
+          failed=0
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look two_shot_movement; do
+            if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+              python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
+              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \
+              --cinematic-look-output "$out/cinematic-look" --two-shot-output "$out/two-shot-movement" 2>&1 | tee "$out/$suite.log"; then
+              if [ "$suite" = cinematic_look ] && ! (grep -Fq 'native cinematic look review passed non-clipping silhouette contrast and exact exported references' "$out/$suite.log" &&
+                  test -s "$out/cinematic-look/contact-sheet.png" && test -s "$out/cinematic-look/look-comparison.png" &&
+                  test -s "$out/cinematic-look/look-review.json" && test -s "$out/cinematic-look/manifest.json"); then
+                echo "$suite: missing visual evidence"
+                failed=1
+              elif [ "$suite" = two_shot_movement ] && ! (grep -Fq 'native two-shot movement planted feet articulated lantern and exact shot exports passed' "$out/$suite.log" &&
+                  test -s "$out/two-shot-movement/contact-sheet.png" && test -s "$out/two-shot-movement/movement-review.json" &&
+                  test -s "$out/two-shot-movement/motion-world-review.json" && test -s "$out/two-shot-movement/manifest.json"); then
+                echo "$suite: missing motion evidence"
+                failed=1
+              else
+                echo "$suite: passed"
+              fi
+            else
+              echo "$suite: failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: save production GL evidence
+        if: always() && (env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production')
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-production
+          path: ${{ runner.temp }}/production-gl
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: report diagnostics
         if: failure()

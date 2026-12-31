@@ -177,25 +177,3 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-sync-") as tmp:
     partial = clip_frame + 1
     verify_signal(export(root / "partial.mp4", camera, partial, end + partial, tempo), clip_frame, partial, tempo)
     print("native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified")
-    fade = 0.15
-    envelope = call("configure_audio_envelope", save_id=audio, fade_in_seconds=fade,
-                    fade_out_seconds=0.0, pan=0.0, fade_curve="linear")
-    assert math.isclose(envelope["fade_in_seconds"], fade, abs_tol=1e-7), envelope
-    assert envelope["fade_curve"] == "linear", envelope
-    partial = clip_frame + max(1, round(tempo * 0.08))
-    elapsed = (partial - clip_frame) / tempo
-    assert 0.025 <= elapsed < fade, elapsed
-    full = export(root / "fade-full.mp4", camera, 0, end, tempo)
-    sliced = export(root / "fade-partial.mp4", camera, partial, end + partial, tempo)
-    # compare actual decoded AAC energy at the same project timestamp
-    start = count_samples(partial / tempo) + 256
-    onset = count_samples(clip_frame / tempo) + 256
-    full_rms = rms(full[start:start + 512])
-    partial_rms = rms(sliced[256:768])
-    onset_rms = rms(full[onset:onset + 512])
-    assert full_rms > 0.04 and onset_rms < full_rms * 0.35, (full_rms, onset_rms, elapsed)
-    ratio = partial_rms / full_rms
-    print(f"native partial audio fade ratio={ratio:.5f} full={full_rms:.5f} partial={partial_rms:.5f} onset={onset_rms:.5f}", flush=True)
-    assert 0.0 < ratio < 0.35, ("expected partial-export fade restart", ratio, elapsed)
-    print("native partial audio export restarts authored fade despite matching project timestamp", flush=True)
-

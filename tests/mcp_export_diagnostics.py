@@ -158,4 +158,19 @@ with tempfile.TemporaryDirectory(prefix="minions-export-diagnostics-") as temp:
     assert not terminal["success"] and terminal["frames_done"] < terminal["total_frames"]
     assert len(list((root/"cancelled").glob("frame_*.png")))==terminal["frames_done"]
     assert terminal["progress"]["frames_remaining"] >0
+    wait_editor_idle()
+    call("set_playback",tempo=25,marker=0,playing=False)
+    call("add_keyframe",save_id=cam,frame=10,values={"POS_X":10})
+    wait_editor_idle()
+    frame_range = root/"exact-range"
+    exact_plan = dict(start_frame=0,end_frame=7,project_tempo=25,fps=25,width=64,height=66,
+                      renderer="quick",include_audio=False,remove_background=True,watermark=False,png_compression=None)
+    exact_start = call("export_image_sequence",camera_save_id=cam,output_directory=str(frame_range),
+                       start_frame=0,end_frame=7,fps=25,width=64,height=66,renderer="quick",
+                       remove_background=True,watermark=False)
+    assert exact_start["total_frames"]==7,exact_start
+    exact_final=wait_job(exact_start["job_id"],exact_plan,"succeeded")
+    assert_quick_complete(exact_final,7)
+    assert sorted(p.name for p in frame_range.glob("frame_*.png"))==[f"frame_{i}.png" for i in range(1,8)]
+    print("native exact export excludes terminal PNG as requested",flush=True)
 print("native export diagnostics immutable plan, exact PNG/video frame and iteration counts, cancellation and job identity passed")

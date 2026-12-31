@@ -79,13 +79,18 @@ namespace CppProject::Render
 	inline OcclusionResult CheckBoxOcclusion(const Vec3d& camPos, const Box3D& target, const std::vector<Box3D>& blockers)
 	{
 		const Vec3d c = target.Center();
-		const std::array<Vec3d, 5> probes{{
-			c,
-			{target.min.x, c.y, target.min.z},
-			{target.max.x, c.y, target.min.z},
-			{target.min.x, c.y, target.max.z},
-			{target.max.x, c.y, target.max.z}
-		}};
+		const Vec3d view = c - camPos;
+		const double ax = std::abs(view.x), ay = std::abs(view.y), az = std::abs(view.z);
+		std::array<Vec3d, 5> probes{};
+		if (ax > ay && ax >= az)
+			probes = {{c, {c.x, target.min.y, target.min.z}, {c.x, target.max.y, target.min.z},
+				{c.x, target.min.y, target.max.z}, {c.x, target.max.y, target.max.z}}};
+		else if (az > ay && az > ax)
+			probes = {{c, {target.min.x, target.min.y, c.z}, {target.max.x, target.min.y, c.z},
+				{target.min.x, target.max.y, c.z}, {target.max.x, target.max.y, c.z}}};
+		else
+			probes = {{c, {target.min.x, c.y, target.min.z}, {target.max.x, c.y, target.min.z},
+				{target.min.x, c.y, target.max.z}, {target.max.x, c.y, target.max.z}}};
 		int visibleCount = 0;
 		OcclusionResult res;
 		for (const auto& pt : probes)
@@ -129,7 +134,15 @@ namespace CppProject::Render
 		const double midX = 0.5 * (charA.x + charB.x), midY = 0.5 * (charA.y + charB.y);
 		out.sideShotA = ax * (camShotA.y - charA.y) - ay * (camShotA.x - charA.x);
 		out.sideShotB = ax * (camShotB.y - charA.y) - ay * (camShotB.x - charA.x);
-		out.crossed180Axis = (out.sideShotA * out.sideShotB) < -1e-6;
+		const double axisLength = std::hypot(ax, ay);
+		if (axisLength > 0.0)
+		{
+			const double sideA = out.sideShotA / axisLength;
+			const double sideB = out.sideShotB / axisLength;
+			constexpr double epsilon = 1e-6;
+			out.crossed180Axis = (sideA < -epsilon && sideB > epsilon) ||
+				(sideB < -epsilon && sideA > epsilon);
+		}
 		const Vec3d vA = Normalize({camShotA.x - midX, camShotA.y - midY, 0.0});
 		const Vec3d vB = Normalize({camShotB.x - midX, camShotB.y - midY, 0.0});
 		const double cosAng = std::clamp(Dot(vA, vB), -1.0, 1.0);

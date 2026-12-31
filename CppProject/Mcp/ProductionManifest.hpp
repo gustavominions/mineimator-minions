@@ -30,7 +30,12 @@ namespace CppProject::Mcp
 		{
 			if (!sv.isObject()) { error = "each shot must be an object"; return false; }
 			const QJsonObject s = sv.toObject();
-			const QString id = s["id"].toString().trimmed();
+			const QString id = s["id"].toString();
+			if (id != id.trimmed())
+			{
+				error = "shot id must not have surrounding whitespace";
+				return false;
+			}
 			if (id.isEmpty() || shotIds.contains(id))
 			{
 				error = "each shot requires a unique non-empty id";

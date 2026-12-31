@@ -49,11 +49,34 @@ int main()
 	const auto plantedReport = AnalyzeMotion(planted, cfg);
 	assert(plantedReport.footSlides.empty());
 
+	MotionQualityConfig cubicCfg;
+	cubicCfg.fps = 1.0;
+	cubicCfg.jerkSpikeThreshold = 5.0;
+	for (const auto& frames : std::vector<std::vector<double>>{{0, 1, 3, 6}, {0, 3, 5, 6}, {0, 2, 4, 6}})
+	{
+		std::vector<MotionSample> cubic;
+		for (double t : frames)
+			cubic.push_back({t, {t * t * t, 0, 0}, {0, 0, 0}});
+		const auto rep = AnalyzeMotion(cubic, cubicCfg);
+		assert(std::abs(rep.maxJerk - 6.0) < 1e-9);
+		assert(rep.jerkSpikes.size() == 1 && std::abs(rep.jerkSpikes[0].value - 6.0) < 1e-9);
+	}
+
 	// AABB clearance & penetration depth
 	const Aabb3D boxA{{0, 0, 0}, {2, 2, 2}};
 	const Aabb3D boxB{{1.5, 0, 0}, {3.5, 2, 2}};
 	const Aabb3D boxC{{5, 0, 0}, {6, 2, 2}};
 	assert(boxA.Intersects(boxB) && std::abs(boxA.PenetrationDepth(boxB) - 0.5) < 1e-9);
 	assert(!boxA.Intersects(boxC) && boxA.PenetrationDepth(boxC) == 0.0);
+	const Aabb3D enclosing{{0, 0, 0}, {10, 20, 30}};
+	const Aabb3D contained{{4, 7, 12}, {6, 9, 15}};
+	const Aabb3D asymmetric{{1, 7, 12}, {2, 9, 15}};
+	const Aabb3D touching{{10, 2, 2}, {11, 3, 3}};
+	assert(enclosing.Intersects(contained) && enclosing.Intersects(asymmetric));
+	assert(enclosing.Intersects(touching) && enclosing.PenetrationDepth(touching) == 0.0);
+	assert(enclosing.PenetrationDepth(contained) == 6.0);
+	assert(contained.PenetrationDepth(enclosing) == 6.0);
+	assert(enclosing.PenetrationDepth(asymmetric) == 2.0);
+	assert(asymmetric.PenetrationDepth(enclosing) == 2.0);
 	return 0;
 }

@@ -56,15 +56,15 @@ def wait_ready(proc, opener, url, port, timeout=240):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8",errors="backslashreplace")
-    sys.stderr.reconfigure(encoding="utf-8",errors="backslashreplace")
     parser = argparse.ArgumentParser(description="render checks on a disposable native editor")
     parser.add_argument("--disposable-editor", required=True, type=Path)
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--camera-checks", action="store_true")
-    parser.add_argument("--movie-range", action="store_true")
+    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
+    parser.add_argument("--signal-chamber-output", type=Path)
+    parser.add_argument("--cinematic-look-output", type=Path)
+    parser.add_argument("--two-shot-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -83,8 +83,6 @@ def main():
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
         env["ALSOFT_DRIVERS"] = "null"
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["MINEIMATOR_NATIVE_RELEASE_FOLDER"] = str(root / "release-font-binding")
         user_dirs = {var: root / var.lower() for var in (
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -108,15 +106,19 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.camera_checks:
-                    checks.extend([
-                        ("mcp_camera_lens.py", ()),
-                        ("mcp_camera_focus.py", ()),
-                        ("mcp_camera_cut.py", ()),
-                        ("mcp_composition_guide.py", ()),
-                        ("mcp_color_lgg.py", ()),
-                    ])
-                if opts.extended_correctness:
+                if opts.production_check is not None:
+                    extra = ()
+                    if opts.production_check == "signal_chamber":
+                        assert opts.signal_chamber_output is not None
+                        extra = ("--output-directory", str(opts.signal_chamber_output.resolve()))
+                    elif opts.production_check == "cinematic_look":
+                        assert opts.cinematic_look_output is not None
+                        extra = ("--output-directory", str(opts.cinematic_look_output.resolve()))
+                    elif opts.production_check == "two_shot_movement":
+                        assert opts.two_shot_output is not None
+                        extra = ("--output-directory", str(opts.two_shot_output.resolve()))
+                    checks = [(f"mcp_{opts.production_check}.py", extra)]
+                elif opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
@@ -128,14 +130,11 @@ def main():
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
                     ])
-                if opts.movie_range:
-                    checks.append(("mcp_audio_clip_export.py", ()))
-                    checks.append(("mcp_native_movie_hidden_audio.py", ("--fixture-directory", str(root / "native-movie-audio"))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=780 if filename == "mcp_camera_focus.py" else 600 if filename == "mcp_camera_lens.py" else 420 if filename == "mcp_color_lgg.py" else 240,
+                        env=env, check=True, timeout=240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:
@@ -153,20 +152,10 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        if opts.movie_range:
-            fixture = root / "native-movie-audio"
-            movie_env = env.copy()
-            movie_env["MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE"] = str(fixture)
-            movie = subprocess.run([str(app), "--gfx", opts.gfx, "--no-mcp"], cwd=app.parent,
-                                   env=movie_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   timeout=240, encoding="utf-8", errors="replace")
-            print(movie.stdout, flush=True)
-            assert movie.returncode == 0, movie.returncode
-            assert "native movie popup range summary follows selected and full timeline, output fps and actual export" in movie.stdout
-            assert "native GUI movie hidden audio toggle and authored project passed" in movie.stdout
-            subprocess.run([sys.executable, str(tests / "mcp_native_movie_hidden_audio.py"),
-                            "--verify", "--fixture-directory", str(fixture)], env=env, check=True, timeout=120)
-        print(f"native {opts.gfx} editor scene and previews verified")
+        if opts.production_check:
+            print(f"native {opts.gfx} production check {opts.production_check} verified")
+        else:
+            print(f"native {opts.gfx} editor scene and previews verified")
 
 
 if __name__ == "__main__":

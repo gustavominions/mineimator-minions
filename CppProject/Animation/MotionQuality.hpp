@@ -120,7 +120,7 @@ namespace CppProject::Animation
 		{
 			for (std::size_t i = 0; i + 1 < acc.size(); ++i)
 			{
-				const double span = 0.5 * (dt[i + 1] + dt[i + 2]);
+				const double span = (dt[i] + dt[i + 1] + dt[i + 2]) / 3.0;
 				if (!(span > 0.0)) continue;
 				const std::array<double, 3> j{
 					(acc[i + 1][0] - acc[i][0]) / span,
@@ -152,9 +152,9 @@ namespace CppProject::Animation
 		{
 			if (!Intersects(other))
 				return 0.0;
-			const double ox = std::min(max[0], other.max[0]) - std::max(min[0], other.min[0]);
-			const double oy = std::min(max[1], other.max[1]) - std::max(min[1], other.min[1]);
-			const double oz = std::min(max[2], other.max[2]) - std::max(min[2], other.min[2]);
+			const double ox = std::min(max[0] - other.min[0], other.max[0] - min[0]);
+			const double oy = std::min(max[1] - other.min[1], other.max[1] - min[1]);
+			const double oz = std::min(max[2] - other.min[2], other.max[2] - min[2]);
 			return std::max(0.0, std::min({ox, oy, oz}));
 		}
 	};

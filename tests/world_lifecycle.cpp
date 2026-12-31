@@ -4588,6 +4588,14 @@ namespace CppProject
 					for (int old = 0; old <= round; ++old)
 						for (IntType previous : retired[old])
 							check(id != previous, "native block sheet retained old owner ID");
+				for (int old = 0; old <= round; ++old)
+					for (IntType previous : retired[old])
+						check(!sprite_exists(previous) && !registered(previous),
+							"native reload kept a retired colormap owner");
+				check(ds_map_size(global::texture_res_map) == registeredBefore,
+					"native block sheet reload grew texture registry");
+				std::fprintf(stderr, "native block sheet reload round=%d map=%lld\n", round + 1,
+					static_cast<long long>(ds_map_size(global::texture_res_map)));
 				const QString label = "reload-" + QString::number(round);
 				check(images(current, label) == freshImages &&
 					exportImage(active->block_preview_texture, label + "-preview") == freshPreview,
@@ -4600,7 +4608,7 @@ namespace CppProject
 					alive += sprite_exists(id) ? 1 : 0;
 					mapped += registered(id) ? 1 : 0;
 				}
-			check(alive == 9 && mapped == 9, "baseline did not retain all old colormap owners");
+			check(alive == 0 && mapped == 0, "native reload retained retired colormap owners");
 			check(ids(mc) == defaultIds && images(defaultIds, "default-after") == defaultImages &&
 				ids(fresh) == freshIds && images(freshIds, "fresh-after") == freshImages &&
 				exportImage(fresh->block_preview_texture, "fresh-preview-after") == freshPreview,
@@ -4609,7 +4617,7 @@ namespace CppProject
 			std::fprintf(stderr, "native block sheet reload retired live=%d registered=%d map before=%lld after=%lld\n",
 				alive, mapped, static_cast<long long>(registeredBefore),
 				static_cast<long long>(ds_map_size(global::texture_res_map)));
-			std::fprintf(stderr, "native block sheet reload baseline retains retired colormaps\n");
+			std::fprintf(stderr, "native block sheet reload releases retired colormaps with exact native preview\n");
 			std::fflush(stderr);
 			qApp->exit(0);
 		}

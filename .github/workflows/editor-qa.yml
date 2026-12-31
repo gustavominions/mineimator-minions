@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts76.cpp'
 
 permissions:
   contents: read
@@ -129,8 +130,8 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native block sheet reload baseline retains retired colormaps' "$smoke/editor.log"
-          grep -F 'native block sheet reload retired live=9 registered=9 ' "$smoke/editor.log"
+          grep -F 'native block sheet reload releases retired colormaps with exact native preview' "$smoke/editor.log"
+          grep -F 'native block sheet reload retired live=0 registered=0 ' "$smoke/editor.log"
 
       - name: save native block sheet reload evidence
         if: always()

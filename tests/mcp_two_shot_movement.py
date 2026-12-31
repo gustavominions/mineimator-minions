@@ -207,8 +207,30 @@ def metrics(on, off):
 
 
 def hide_subject(hidden):
+    global rid
+    assert subject and len(subject)<=32 and len(set(subject))==len(subject)
+    began=time.monotonic()
+    requests=[]
     for sid in subject:
-        call("set_timeline_flags",save_id=sid,hide=hidden)
+        rid+=1
+        requests.append({"jsonrpc":"2.0","id":rid,"method":"tools/call",
+                         "params":{"name":"set_timeline_flags","arguments":{"save_id":sid,"hide":hidden}}})
+    request=urllib.request.Request(url,json.dumps(requests).encode(),
+                                   headers={"Content-Type":"application/json","Accept":"application/json"})
+    with urllib.request.urlopen(request,timeout=120) as response:
+        replies=json.load(response)
+    assert isinstance(replies,list) and len(replies)==len(requests),replies
+    expected=[r["id"] for r in requests]
+    actual=[r["id"] for r in replies]
+    assert actual==expected and len(set(actual))==len(actual),(expected,actual)
+    for sid,reply in zip(subject,replies):
+        assert reply.get("jsonrpc")=="2.0" and "error" not in reply,reply
+        result=reply["result"]
+        assert not result.get("isError"),(sid,result)
+        summary=json.loads(result["content"][0]["text"])
+        assert summary["save_id"]==sid and summary["hide"] is hidden,(sid,hidden,summary)
+    trace.append({"tool":"set_timeline_flags_batch","calls":len(requests),
+                  "ms":round((time.monotonic()-began)*1000,2)})
 
 
 def pair(frame,label,on):

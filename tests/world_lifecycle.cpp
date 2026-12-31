@@ -4655,8 +4655,179 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeBlockSheetColormapReloadTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read block sheet fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "block sheet reload startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create block sheet fixture");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(directory.filePath("colormaps.miproject"));
+			global::_app->project_name = StringType("colormaps");
+			const int cols = global::minecraft_block_sheet_size[e_block_sheet_STATIC16].Value(X_).ToInt();
+			const int rows = global::minecraft_block_sheet_size[e_block_sheet_STATIC16].Value(Y_).ToInt();
+			check(cols > 0 && cols <= 256 && rows > 0 && rows <= 256, "unexpected native block sheet dimensions");
+			QImage sheet(cols * 16, rows * 16, QImage::Format_RGBA8888);
+			check(!sheet.isNull(), "cannot create valid block sheet");
+			for (int y = 0; y < sheet.height(); ++y)
+				for (int x = 0; x < sheet.width(); ++x)
+					sheet.setPixelColor(x, y, QColor(40 + (x / 16) % 180, 80 + (y / 16) % 150, 120, 255));
+			const QString activePath = directory.filePath("active.png");
+			const QString freshPath = directory.filePath("fresh.png");
+			check(sheet.save(activePath, "PNG") && QFile::copy(activePath, freshPath), "cannot save block sheet controls");
+			const QByteArray source = read(activePath);
+			check(!source.isEmpty() && source == read(freshPath), "block sheet controls differ");
+			auto ids = [](obj_resource* resource) {
+				return std::array<IntType, 3>{resource->colormap_grass_texture, resource->colormap_foliage_texture,
+					resource->colormap_dry_foliage_texture};
+			};
+			auto registered = [](IntType id) {
+				return ds_map_exists(global::texture_res_map, id);
+			};
+			auto exportImage = [&](IntType id, const QString& name) {
+				check(sprite_exists(id), "native block sheet texture missing");
+				const QString path = directory.filePath(name + ".png");
+				check(!QFileInfo::exists(path), "duplicate block sheet output");
+				texture_export(id, StringType(path));
+				QImage image(path);
+				check(!image.isNull(), "cannot read native block sheet output");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			auto images = [&](const std::array<IntType, 3>& textures, const QString& label) {
+				return std::array<QImage, 3>{
+					exportImage(textures[0], label + "-grass"), exportImage(textures[1], label + "-foliage"),
+					exportImage(textures[2], label + "-dry")};
+			};
+			const auto defaultIds = ids(mc);
+			const auto defaultImages = images(defaultIds, "default-before");
+			for (IntType id : defaultIds)
+				check(sprite_exists(id), "default pack colormap missing");
+			auto make = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_BLOCK_SHEET);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_BLOCK_SHEET, "cannot create native block sheet");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready, "native valid block sheet did not load");
+				return id;
+			};
+			const IntType activeId = make(activePath), freshId = make(freshPath);
+			auto* active = ObjTypeOpt(obj_resource, activeId);
+			auto* fresh = ObjTypeOpt(obj_resource, freshId);
+			const VarType saveId = active->save_id;
+			const auto freshIds = ids(fresh);
+			const auto freshImages = images(freshIds, "fresh");
+			const auto freshPreview = exportImage(fresh->block_preview_texture, "fresh-preview");
+			check(freshImages == defaultImages && freshPreview.size() == QSize(32, 32),
+				"native fresh block sheet expected default colormaps and real preview");
+			auto owned = [&](const std::array<IntType, 3>& textures) {
+				for (IntType id : textures)
+				{
+					check(sprite_exists(id) && registered(id), "native block sheet owned colormap not registered");
+					for (IntType other : defaultIds)
+						check(id != other, "native block sheet aliases default colormap");
+					for (IntType other : freshIds)
+						check(id != other, "native block sheet aliases fresh control colormap");
+				}
+				check(textures[0] != textures[1] && textures[0] != textures[2] && textures[1] != textures[2],
+					"native block sheet colormaps alias");
+			};
+			std::array<std::array<IntType, 3>, 3> retired;
+			const auto initialIds = ids(active);
+			owned(initialIds);
+			check(images(initialIds, "initial") == freshImages &&
+				exportImage(active->block_preview_texture, "initial-preview") == freshPreview,
+				"native initial block sheet output differs from fresh control");
+			const IntType registeredBefore = ds_map_size(global::texture_res_map);
+			for (int round = 0; round < 3; ++round)
+			{
+				retired[round] = ids(active);
+				global::res_edit = activeId;
+				action_res_reload(scope);
+				check(ObjTypeOpt(obj_resource, activeId) == active && active->save_id == saveId && active->ready,
+					"native reload changed block sheet resource identity");
+				const auto current = ids(active);
+				owned(current);
+				for (IntType id : current)
+					for (int old = 0; old <= round; ++old)
+						for (IntType previous : retired[old])
+							check(id != previous, "native block sheet retained old owner ID");
+				for (int old = 0; old <= round; ++old)
+					for (IntType previous : retired[old])
+						check(!sprite_exists(previous) && !registered(previous),
+							"native reload kept a retired colormap owner");
+				check(ds_map_size(global::texture_res_map) == registeredBefore,
+					"native block sheet reload grew texture registry");
+				std::fprintf(stderr, "native block sheet reload round=%d map=%lld\n", round + 1,
+					static_cast<long long>(ds_map_size(global::texture_res_map)));
+				const QString label = "reload-" + QString::number(round);
+				check(images(current, label) == freshImages &&
+					exportImage(active->block_preview_texture, label + "-preview") == freshPreview,
+					"native block sheet reload changed colormap or rendered preview");
+			}
+			int alive = 0, mapped = 0;
+			for (const auto& textures : retired)
+				for (IntType id : textures)
+				{
+					alive += sprite_exists(id) ? 1 : 0;
+					mapped += registered(id) ? 1 : 0;
+				}
+			check(alive == 0 && mapped == 0, "native reload retained retired colormap owners");
+			check(ids(mc) == defaultIds && images(defaultIds, "default-after") == defaultImages &&
+				ids(fresh) == freshIds && images(freshIds, "fresh-after") == freshImages &&
+				exportImage(fresh->block_preview_texture, "fresh-preview-after") == freshPreview,
+				"native reload changed unrelated or default pack textures");
+			check(read(activePath) == source && read(freshPath) == source, "native reload changed source sheet bytes");
+			std::fprintf(stderr, "native block sheet reload retired live=%d registered=%d map before=%lld after=%lld\n",
+				alive, mapped, static_cast<long long>(registeredBefore),
+				static_cast<long long>(ds_map_size(global::texture_res_map)));
+			std::fprintf(stderr, "native block sheet reload releases retired colormaps with exact native preview\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native block sheet reload fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeBlockSheetColormapReloadTest())
+			return;
 		if (RunNativeFontReloadCacheTest())
 			return;
 		if (RunNativeFontReloadFallbackTest())

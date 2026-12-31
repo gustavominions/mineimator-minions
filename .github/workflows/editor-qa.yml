@@ -111,10 +111,16 @@ jobs:
             exit 1
           fi
 
-      - name: native light strength history and persistence
-        timeout-minutes: 8
+      - name: install sdk
+        run: |
+          python3 -m venv "$RUNNER_TEMP/editor-venv"
+          "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
+
+      - name: native gobo center crop panel oracle
+        timeout-minutes: 25
         run: |
           set -euo pipefail
+          printf 'native gobo center crop revision: %s\n' "$GITHUB_SHA"
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
@@ -122,23 +128,95 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
-          unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 MINEIMATOR_GOBO_CROP_UI_QA=1
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
-          MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
-            "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
-          grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
-          grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+          xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$smoke/editor.pid" ]; then
+                kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=240
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$smoke/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$smoke/editor.log"
+            exit 1
+          fi
+          mapfile -t display_env < "$smoke/display.env"
+          test "${#display_env[@]}" = 2
+          test -s "$smoke/editor.pid"
+          DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" \
+            "$GITHUB_WORKSPACE/tests/mcp_gobo_center_crop_ui.py" --disposable-editor "$port" \
+            --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" \
+            --screenshot "$smoke/gobo-crop-base.png" 2>&1 | tee "$smoke/gobo-crop.log"
+          grep -F 'native physical gobo center crop preserves texture aspect on spot, rectangle and disk, exact direct MCP PNGs, keys, bounds, undo redo and reopen' "$smoke/gobo-crop.log"
+          for case in area-square area-wide area-disk spot; do
+            test -s "$smoke/gobo-crop-$case.png"
+          done
 
-      - name: save native light stop history evidence
+      - name: save gobo center crop evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-light-stop-history
+          name: native-gobo-crop
           path: |
-            ${{ runner.temp }}/editor-smoke/keyframe-paste*.log
+            ${{ runner.temp }}/editor-smoke/gobo-crop.log
+            ${{ runner.temp }}/editor-smoke/gobo-crop*.png
+            ${{ runner.temp }}/editor-smoke/editor.log
+            ${{ runner.temp }}/editor-smoke/health.json
+            ${{ runner.temp }}/editor-smoke/xvfb*.log
             ${{ runner.temp }}/editor-ldd.log
           if-no-files-found: warn
 

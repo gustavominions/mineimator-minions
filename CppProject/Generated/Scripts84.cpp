@@ -11,11 +11,18 @@
 #include "Animation/ChannelCurveEditor.hpp"
 #include <algorithm>
 #include <cmath>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include <QElapsedTimer>
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
 	void RequestLightTemperatureEditor(obj_timeline* light);
 	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1424,6 +1431,43 @@ namespace CppProject
 				tab_control_textfield_group(self, true);
 				draw_textfield_group(self, /*"frame_editor/light/gobo/repeat"*/ STR(4631), sVar(dx), sVar(dy), sVar(dw), null_, null_, null_, snap_min, true, IntType(1), IntType(3));
 				tab_next(self);
+				if (global::tl_edit_amount == IntType(1))
+					if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+						light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+					{
+						tab_control_button_label(self);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+						static QElapsedTimer goboQaTimer;
+						const bool goboQaEnabled = qEnvironmentVariableIntValue("MINEIMATOR_GOBO_CROP_UI_QA") == 1 && App && AppWin &&
+							global::_app->project_name.ToStr().QStr() == QStringLiteral("gobo crop fixture");
+						if (goboQaEnabled && (!goboQaTimer.isValid() || goboQaTimer.elapsed() >= 200))
+						{
+							goboQaTimer.start();
+							const RealType px = sVar(content_x).ToReal(), py = sVar(content_y).ToReal();
+							const RealType pw = sVar(content_width).ToReal(), ph = sVar(content_height).ToReal();
+							const RealType x = sVar(dx).ToReal() + sVar(dw).ToReal() / 2.0, y = sVar(dy).ToReal() + 17.0;
+							const bool visible = y - 17.0 >= py && y + 17.0 < py + ph && x >= px && x < px + pw;
+							std::fprintf(stderr, "GOBO_UI_PANEL wid=%llu x=%.0f y=%.0f w=%.0f h=%.0f\n",
+								static_cast<unsigned long long>(AppWin->winId()), px * App->scale, py * App->scale, pw * App->scale, ph * App->scale);
+							std::fprintf(stderr, "GOBO_UI_CONTROL crop wid=%llu x=%.0f y=%.0f visible=%d\n",
+								static_cast<unsigned long long>(AppWin->winId()), x * App->scale, y * App->scale, visible ? 1 : 0);
+							std::fflush(stderr);
+						}
+#endif
+						if (draw_button_label(self, StringType("frame_editor/light/gobo/center_crop"),
+							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+						{
+							const BoolType changed = ApplyLightGoboCenterCrop(light);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+							if (goboQaEnabled)
+							{
+								std::fprintf(stderr, "GOBO_UI_ACTION crop changed=%d\n", changed ? 1 : 0);
+								std::fflush(stderr);
+							}
+#endif
+						}
+						tab_next(self);
+					}
 			}
 		}
 		sInt(context_menu_group_temp) = null_;

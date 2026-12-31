@@ -170,6 +170,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"

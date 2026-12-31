@@ -12,7 +12,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_two_shot_movement.py'
 
 permissions:
   contents: read
@@ -140,6 +139,7 @@ jobs:
             if ! (grep -Fq 'native two-shot movement planted feet articulated lantern and exact shot exports passed' "$out/$suite.log" &&
               test -s "$out/two-shot-movement/contact-sheet.png" && test -s "$out/two-shot-movement/movement-review.json" &&
               test -s "$out/two-shot-movement/motion-world-review.json" && test -s "$out/two-shot-movement/framing-review.json" &&
+              test -s "$out/two-shot-movement/persistence-review.json" &&
               test -s "$out/two-shot-movement/manifest.json"); then
               echo "$suite: missing motion evidence"
               exit 1

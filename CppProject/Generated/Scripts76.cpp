@@ -336,6 +336,8 @@ namespace CppProject
 					sInt(font_no_aa) = new_minecraft_font(self);
 					sBool(font_minecraft) = true;
 				}
+				else
+					sBool(font_minecraft) = false;
 				break;
 			}
 			

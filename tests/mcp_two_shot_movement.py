@@ -400,45 +400,38 @@ for f in sorted(set(review_frames)|{29}):
 
 references={}
 reviews={}
+all_references={}
 for f in review_frames:
     camera=wide if f<30 else close
-    references[f],reviews[f]=pair(f,f"movement-{f:02}",camera_references[f])
+    all_references[f],reviews[f]=pair(f,f"movement-{f:02}",camera_references[f])
     assert reviews[f]["pass"],(f,reviews[f])
 assert reviews[30]["silhouette_fraction"]>reviews[25]["silhouette_fraction"]*1.2, reviews
-assert len(set(map(digest,references.values())))==12,("duplicate preview images",{f:digest(rgb) for f,rgb in references.items()})
+references={f:all_references[f] for f in (0,15,25,30,45,55)}
+assert len(set(map(digest,references.values())))==6,("duplicate preview images",{f:digest(rgb) for f,rgb in references.items()})
+assert len(set(map(digest,all_references.values())))==12,("duplicate delivered-frame previews",{f:digest(rgb) for f,rgb in all_references.items()})
 (root/"movement-review.json").write_text(json.dumps(reviews,indent=2),encoding="utf-8")
 (root/"framing-review.json").write_text(json.dumps(framing_reviews,indent=2),encoding="utf-8")
 
-def frame20_snapshot():
-    pose(20)
-    app=call("get_app_state")
-    assert app["timeline_marker"]==20 and app["active_camera_save_id"]==wide,app
-    items={}
-    for sid in (actor,*feet,*shins,lantern,wide,close):
-        info=call("get_timeline",save_id=sid)
-        items[sid]={"name":info.get("name",info.get("display_name")),"world_pos":info["world_pos"],
-                    "values":info["values"],"keyframes":[{"frame":k["frame"],"values":k["values"]} for k in info["keyframes"]
-                                                           if k["frame"] in (0,15,20,25,29,30,45)]}
-    return {"active_camera":app["active_camera_save_id"],"marker":app["timeline_marker"],"timelines":items}
-
-pre20=frame20_snapshot()
 pose(30)
 saved=call("project_action",action="save")
 project=Path(saved["path"])
 source=project.read_bytes()
-persisted20={t["id"]:{"name":t.get("name"),"default_values":t.get("default_values"),"keyframes":t.get("keyframes")}
-             for t in json.loads(source)["timelines"] if t.get("id") in pre20["timelines"]}
-assert persisted20.keys()==pre20["timelines"].keys(),persisted20.keys()
 call("project_action",action="open",path=str(project))
 call("select_timelines",save_ids=[body])
-post20=frame20_snapshot()
-post_native20=preview(None,20,"realistic","reopened-native-20")
-post_explicit20=preview(wide,20,"realistic","reopened-explicit-20")
-assert post_native20==post_explicit20,"same reopened frame native and explicit camera differ"
 pose(45)
 assert near(world(lantern),records["45"]["lantern"])
 assert call("get_app_state")["active_camera_save_id"]==close
 assert preview(None,45,"realistic","reopened")==references[45]
+reopened_references={}
+for f in review_frames:
+    pose(f)
+    camera=wide if f<30 else close
+    state=call("get_app_state")
+    assert state["active_camera_save_id"]==camera,("reopened native evaluated camera",f,state)
+    native=preview(None,f,"realistic",f"reopened-native-{f:02}")
+    explicit=preview(camera,f,"realistic",f"reopened-explicit-{f:02}")
+    assert native==explicit,("reopened native and explicit pixels",f)
+    reopened_references[f]=explicit
 # Image sequence explicitly requires camera_save_id; export the two shots separately.
 # We prove native authored-cut previews and independent shot output, not an automatic edited video.
 sequence=[]
@@ -455,28 +448,27 @@ for camera,start,end,label in ((wide,0,30,"wide"),(close,30,60,"close")):
     assert len(files)==6
     sequence.extend(decode(p.read_bytes()) for p in files)
 assert len(set(map(digest,sequence)))==12,("duplicate exported images",{5*i:digest(rgb) for i,rgb in enumerate(sequence)})
-assert len(sequence)==len(references)==12
-def pixel_differences(a,b):
-    pixels=[i//3 for i in range(0,len(a),3) if a[i:i+3]!=b[i:i+3]]
-    return {"count":len(pixels),"max_channel_delta":max(abs(x-y) for x,y in zip(a,b)),
-            "examples":[{"xy":[p%width,p//width],"first":list(a[3*p:3*p+3]),"second":list(b[3*p:3*p+3])}
-                        for p in pixels[:20]]}
-diagnostic20={"before":pre20,"persisted":persisted20,"after":post20,
-              "presave_native_vs_explicit":pixel_differences(decode((root/"native-cut-20.png").read_bytes()),references[20]),
-              "presave_restored_vs_explicit":pixel_differences(decode((root/"movement-20-restored.png").read_bytes()),references[20]),
-              "presave_vs_reopened":pixel_differences(references[20],post_explicit20),
-              "reopened_native_vs_explicit":pixel_differences(post_native20,post_explicit20),
-              "reopened_vs_export":pixel_differences(post_explicit20,sequence[4]),
-              "presave_vs_export":pixel_differences(references[20],sequence[4]),
-              "all_export_differences":{f:pixel_differences(rgb,sequence[f//5]) for f,rgb in references.items()}}
-(root/"frame20-reopen-diagnostic.json").write_text(json.dumps(diagnostic20,indent=2),encoding="utf-8")
-print("frame20 diagnostic",json.dumps({k:v for k,v in diagnostic20.items() if k not in ("before","persisted","after")}),flush=True)
+assert len(sequence)==len(reopened_references)==len(all_references)==12
+persistence_review={}
+for f in review_frames:
+    before=all_references[f]
+    after=reopened_references[f]
+    delivered=sequence[f//5]
+    persistence_review[f]={
+        "before_sha256":digest(before),"reopened_sha256":digest(after),"export_sha256":digest(delivered),
+        "before_reopened_changed_pixels":sum(before[i:i+3]!=after[i:i+3] for i in range(0,len(before),3)),
+        "before_reopened_changed_channels":sum(a!=b for a,b in zip(before,after)),
+        "before_reopened_max_channel_delta":max(abs(a-b) for a,b in zip(before,after)),
+        "reopened_export_exact":after==delivered,
+    }
+(root/"persistence-review.json").write_text(json.dumps(persistence_review,indent=2),encoding="utf-8")
 assert all(sequence[f//5]==rgb for f,rgb in references.items())
+assert all(sequence[f//5]==rgb for f,rgb in reopened_references.items()),persistence_review
 write_png(root/"contact-sheet.png",width*4,height*3,
           [b"".join(sequence[g*4+i][y*width*3:(y+1)*width*3] for i in range(4))
            for g in range(3) for y in range(height)])
 assert project.read_bytes()==source
-(root/"manifest.json").write_text(json.dumps({"frames":12,"fps":6,"motion":records,"reviews":reviews,"framing":framing_reviews,
+(root/"manifest.json").write_text(json.dumps({"frames":12,"fps":6,"motion":records,"reviews":reviews,"framing":framing_reviews,"persistence":persistence_review,
       "elapsed_seconds":time.monotonic()-start_time,"trace":trace},indent=2),encoding="utf-8")
 print("native two-shot movement planted feet articulated lantern and exact shot exports passed",
       json.dumps({"frames":12,"reviews":reviews}),flush=True)

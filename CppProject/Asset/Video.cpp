@@ -81,6 +81,12 @@ namespace CppProject
 					av_frame_unref(frame);
 					return false;
 				}
+				if (frame->width <= 0 || frame->height <= 0 || !sws_isSupportedInput(static_cast<AVPixelFormat>(frame->format)))
+				{
+					error = "Could not convert video frame";
+					av_frame_unref(frame);
+					return false;
+				}
 				int64_t start = input->start_time == AV_NOPTS_VALUE ? 0 : input->start_time;
 				seconds = (frame->best_effort_timestamp - start) * av_q2d(input->time_base);
 				return true;

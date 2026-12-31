@@ -270,6 +270,8 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" | tee "$smoke/video-skip.log"
+          grep -F 'native video plane skip and seek exact PNGs' "$smoke/video-skip.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

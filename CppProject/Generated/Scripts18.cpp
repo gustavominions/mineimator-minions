@@ -686,6 +686,9 @@ namespace CppProject
 				
 				tl_keyframes_copy(self);
 			}
+			else
+				withOne (Object, global::history_data, self->id)
+					history_restore_tl_select(self);
 			tl_keyframes_remove();
 		}
 		
@@ -702,9 +705,10 @@ namespace CppProject
 	{
 		if (global::history_undo)
 		{
-			tl_keyframes_remove();
 			withOne (Object, global::history_data, self->id)
 			{
+				history_restore_tl_select_new(self);
+				tl_keyframes_remove();
 				history_destroy_loaded(self);
 				history_restore_tl_select(self);
 				for (IntType t = IntType(0); t < sInt(load_static_amount); t++)
@@ -726,8 +730,9 @@ namespace CppProject
 			hobj = null_;
 			if (global::history_redo)
 			{
-				fn = idVar(global::history_data, filename);
-				insertpos = idVar(global::history_data, insert_pos);
+				hobj = global::history_data;
+				fn = idVar(hobj, filename);
+				insertpos = idVar(hobj, insert_pos);
 				if (!file_exists_lib(fn))
 					return IntType(0);
 			}
@@ -761,12 +766,17 @@ namespace CppProject
 				
 			}
 			
-			tladd = global::tl_edit;
+			tladd = global::history_redo ? save_id_find(idVar(hobj, save_tl_edit)) : VarType(global::tl_edit);
+			if (tladd == null_)
+				return IntType(0);
 			tl_deselect_all();
 			action_tl_keyframes_load_file(self, fn, tladd, insertpos, null_);
 			project_load_update(self);
 			withOne (obj_history, hobj, self->id)
+			{
 				history_save_loaded(ScopeAny(self));
+				history_save_tl_select_new(self);
+			}
 			
 			project_reset_loaded(self);
 		}
@@ -1029,6 +1039,20 @@ namespace CppProject
 			}
 			else
 			{
+				bool changed = false;
+				withAll (obj_keyframe, self->id)
+					if (self->selected > 0 && self->position != self->move_pos)
+					{
+						changed = true;
+						break;
+					}
+				if (!changed)
+				{
+					sVar(window_busy) = /*""*/ STR(0);
+					sBool(timeline_move_kf_stretch) = false;
+					tl_update_length();
+					return;
+				}
 				withOne (obj_history, history_set(self, ID_action_tl_keyframes_move_done), self->id)
 				{
 					self->kf_move_amount = IntType(0);

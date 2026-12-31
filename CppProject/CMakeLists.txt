@@ -83,6 +83,14 @@ set(QT_INSTALL_DIR "${QT_BASE_DIR}/install")
 set(QT_SOURCE_DIR "${QT_BASE_DIR}/qt5")
 set(LIBZIP_SOURCE_DIR "${DEV_DIR}/Libzip/libzip-1.11.4")
 set(FFMPEG_SOURCE_DIR "${DEV_DIR}/FFmpeg/ffmpeg-5.1.10")
+set(MINEIMATOR_MEDIA_ROOT "" CACHE PATH "Source-built FFmpeg and x264 package (include and lib directories)")
+set(FFMPEG_INCLUDE_DIR "${FFMPEG_SOURCE_DIR}")
+if(NOT "${MINEIMATOR_MEDIA_ROOT}" STREQUAL "")
+	if(NOT IS_ABSOLUTE "${MINEIMATOR_MEDIA_ROOT}" OR NOT IS_DIRECTORY "${MINEIMATOR_MEDIA_ROOT}")
+		message(FATAL_ERROR "MINEIMATOR_MEDIA_ROOT must be an existing absolute directory")
+	endif()
+	set(FFMPEG_INCLUDE_DIR "${MINEIMATOR_MEDIA_ROOT}/include")
+endif()
 set(OPENAL_SOURCE_DIR "${DEV_DIR}/OpenAL/openal-soft-1.24.3")
 set(ZSTD_SOURCE_DIR "${DEV_DIR}/Zstd/zstd-1.5.7")
 
@@ -173,27 +181,37 @@ set(REQUIRED_FILES
 	"${QT_INSTALL_DIR}/include/QtZlib/zlib.h"
 	"${QT_SOURCE_DIR}/qtbase/src/3rdparty/freetype/include/ft2build.h"
 	"${LIBZIP_SOURCE_DIR}/lib/zip.h"
-	"${FFMPEG_SOURCE_DIR}/libavcodec/avcodec.h"
-	"${FFMPEG_SOURCE_DIR}/libavformat/avformat.h"
-	"${FFMPEG_SOURCE_DIR}/libswresample/swresample.h"
-	"${FFMPEG_SOURCE_DIR}/libswscale/swscale.h"
+	"${FFMPEG_INCLUDE_DIR}/libavcodec/avcodec.h"
+	"${FFMPEG_INCLUDE_DIR}/libavformat/avformat.h"
+	"${FFMPEG_INCLUDE_DIR}/libswresample/swresample.h"
+	"${FFMPEG_INCLUDE_DIR}/libswscale/swscale.h"
 	"${OPENAL_SOURCE_DIR}/include/AL/al.h"
 	"${ZSTD_SOURCE_DIR}/lib/zstd.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/Generated/Scripts.hpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/Generated/GmlFunc.hpp"
 )
-set(EXTERNAL_LIBRARY_NAMES libavformat.a libavcodec.a libswresample.a libswscale.a libavutil.a)
+set(MEDIA_LIBRARY_DIR "${EXTERNAL_PLATFORM_DIR}")
+if(NOT "${MINEIMATOR_MEDIA_ROOT}" STREQUAL "")
+	set(MEDIA_LIBRARY_DIR "${MINEIMATOR_MEDIA_ROOT}/lib")
+	list(APPEND REQUIRED_FILES "${FFMPEG_INCLUDE_DIR}/libavutil/avconfig.h")
+endif()
+set(MEDIA_LIBRARY_NAMES libavformat.a libavcodec.a libswresample.a libswscale.a libavutil.a)
 if(WIN32)
-	list(PREPEND EXTERNAL_LIBRARY_NAMES zip.lib OpenAL32.lib zstd_static.lib)
-	list(APPEND EXTERNAL_LIBRARY_NAMES libx264.lib)
+	set(EXTERNAL_LIBRARY_NAMES zip.lib OpenAL32.lib zstd_static.lib)
+	list(APPEND MEDIA_LIBRARY_NAMES libx264.lib)
 else()
-	list(PREPEND EXTERNAL_LIBRARY_NAMES libzip.a libopenal.a libzstd.a)
-	list(APPEND EXTERNAL_LIBRARY_NAMES libx264.a)
+	set(EXTERNAL_LIBRARY_NAMES libzip.a libopenal.a libzstd.a)
+	list(APPEND MEDIA_LIBRARY_NAMES libx264.a)
 endif()
 set(EXTERNAL_LIBRARIES)
 foreach(ARCHIVE IN LISTS EXTERNAL_LIBRARY_NAMES)
 	list(APPEND EXTERNAL_LIBRARIES "${EXTERNAL_PLATFORM_DIR}/${ARCHIVE}")
 endforeach()
+foreach(ARCHIVE IN LISTS MEDIA_LIBRARY_NAMES)
+	list(APPEND EXTERNAL_LIBRARIES "${MEDIA_LIBRARY_DIR}/${ARCHIVE}")
+endforeach()
+message(STATUS "Media headers = ${FFMPEG_INCLUDE_DIR}")
+message(STATUS "Media libraries = ${MEDIA_LIBRARY_DIR}")
 list(APPEND REQUIRED_FILES ${EXTERNAL_LIBRARIES})
 set(MISSING_FILES)
 foreach(REQUIRED_FILE IN LISTS REQUIRED_FILES)
@@ -337,7 +355,7 @@ target_sources(${PROJECT_NAME} PRIVATE ${WORLD_MOC_SOURCES})
 
 option(MINEIMATOR_WORLD_LIFECYCLE_TEST "Build the editor world lifecycle test driver" OFF)
 if(MINEIMATOR_WORLD_LIFECYCLE_TEST)
-	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp" "${REPO_DIR}/tests/camera_lens_ui.cpp" "${REPO_DIR}/tests/composition_guide_ui.cpp")
+	target_sources(${PROJECT_NAME} PRIVATE "${REPO_DIR}/tests/world_lifecycle.cpp" "${REPO_DIR}/tests/grade_file_ui.cpp" "${REPO_DIR}/tests/material_graph_ui.cpp" "${REPO_DIR}/tests/camera_lens_ui.cpp" "${REPO_DIR}/tests/material_map_inspector_ui.cpp")
 	target_compile_definitions(${PROJECT_NAME} PRIVATE MINEIMATOR_WORLD_LIFECYCLE_TEST=1)
 endif()
 source_group("QtGenerated" FILES ${WORLD_MOC_SOURCES})
@@ -360,14 +378,16 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	"${QT_SOURCE_DIR}/qtbase/src/3rdparty/freetype/include"
 )
 
-if(APPLE)
+if(NOT "${MINEIMATOR_MEDIA_ROOT}" STREQUAL "")
+	target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${FFMPEG_INCLUDE_DIR}")
+elseif(APPLE)
 	# Fix FFmpeg include issue with VERSION
 	target_compile_options(${PROJECT_NAME} PRIVATE
-		"SHELL:-idirafter \"${FFMPEG_SOURCE_DIR}\""
+		"SHELL:-idirafter \"${FFMPEG_INCLUDE_DIR}\""
 	)
 else()
 	target_include_directories(${PROJECT_NAME} PRIVATE
-		"${FFMPEG_SOURCE_DIR}"
+		"${FFMPEG_INCLUDE_DIR}"
 	)
 endif()
 

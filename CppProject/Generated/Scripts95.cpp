@@ -229,7 +229,7 @@ namespace CppProject
 		draw_texture(tex, IntType(0), IntType(0));
 	}
 		surface_reset_target();
-		col = surface_getpixel(surf, (IntType)(xx), (IntType)(yy));
+		col = surface_getpixel_once(surf, (IntType)(xx), (IntType)(yy));
 		surface_free(surf);
 		return col;
 	}
@@ -968,6 +968,7 @@ namespace CppProject
 		idVar(to, video_volume) = sVar(video_volume);
 		idVar(to, video_loop) = sVar(video_loop);
 		idVar(to, video_spatial) = sVar(video_spatial);
+		idVar(to, area_disk) = sVar(area_disk);
 		idVar(to, planar_mirror) = sVar(planar_mirror);
 		idVar(to, planar_mirror_mix) = sVar(planar_mirror_mix);
 		idVar(to, planar_mirror_roughness) = sVar(planar_mirror_roughness);

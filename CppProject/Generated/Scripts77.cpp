@@ -720,8 +720,22 @@ namespace CppProject
 					{
 						if (!metadata)
 							return std::nullopt;
-						const auto entry = metadata->map.constFind(StringType(key));
-						if (entry == metadata->map.constEnd())
+						const Map::MapValue* entry = nullptr;
+						const StringType name(key);
+						if (metadata->GetType() == Map::HASH_STRING)
+						{
+							const auto& values = static_cast<const StringHashMap*>(metadata)->hash;
+							const auto found = values.constFind(name);
+							if (found != values.constEnd())
+								entry = &found.value();
+						}
+						else if (metadata->GetType() == Map::MAP)
+						{
+							const auto found = metadata->map.constFind(name);
+							if (found != metadata->map.constEnd())
+								entry = &found.value();
+						}
+						if (!entry)
 							return std::nullopt;
 						const auto numeric = [](const VarType& value) {
 							return is_real(value) && !is_bool(value);

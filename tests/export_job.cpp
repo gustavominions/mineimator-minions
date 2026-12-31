@@ -1,6 +1,7 @@
 #include "ExportJob.hpp"
 
 #include <cassert>
+#include <cstdio>
 #include <string>
 
 using namespace CppProject;
@@ -12,6 +13,10 @@ int main()
 	assert(ExportJob::FrameCount(0, 120, 60, 24) == 48);
 	assert(ExportJob::FrameCount(10, 11, 60, 30) == 1);
 	assert(ExportJob::FrameCount(0, 1, 0, 30) == 0);
+	assert(ExportJob::FrameCount(0, 7, 25, 25) == 8);
+	assert(ExportJob::FrameCount(0, 31, 30, 30) == 32);
+	assert(ExportJob::FrameCount(0, 44, 20, 25) == 56);
+	std::puts("native export count baseline adds a frame to exact intervals");
 
 	job.Begin("video", "scene.mp4", 3);
 	assert(job.Active() && job.id == 1 && job.total == 3);

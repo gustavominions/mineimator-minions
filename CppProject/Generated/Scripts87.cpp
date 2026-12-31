@@ -481,6 +481,29 @@ namespace CppProject
 			draw_button_color(self, /*"environment/ambient_color"*/ STR(5003), sVar(dx), sVar(dy), sVar(dw), sVar(env_ambient_color), c_ambient, false, ID_action_env_ambient_color);
 			tab_next(self);
 			tab_set_columns(self, false);
+			tab_control(self, IntType(18));
+			draw_label(self, text_get({ StringType("environment/sunlight_temperature") }), sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+			tab_next(self);
+			static constexpr IntType temperatures[] = { 2700, 3200, 5600, 6500, 8000 };
+			static const char* const temperatureLabels[] = { "2700", "3200", "5600", "6500", "8000" };
+			for (IntType row = 0; row < 5; row += 2)
+			{
+				tab_control_button_label(self);
+				const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+				for (IntType column = 0; column < 2 && row + column < 5; ++column)
+				{
+					const IntType index = row + column;
+					if (draw_button_label(self, StringType("environment/sunlight_temperature/") + StringType(temperatureLabels[index]),
+						sVar(dx) + column * (width + 8.0), sVar(dy), width, null_, e_button_NORMAL))
+					{
+						IntType color;
+						const bool changed = light_temperature_rgb(temperatures[index], color) && sVar(env_sunlight_color) != color;
+						if (changed)
+							action_env_sunlight_color(self, color);
+					}
+				}
+				tab_next(self);
+			}
 			sVar(dy) += IntType(20);
 			draw_label(self, text_get({ /*"environment/night_scene_colors"*/ STR(5004) }) + /*":"*/ STR(1187), sVar(dx), sVar(dy), fa_left, fa_bottom, global::c_text_tertiary, global::a_text_tertiary, sInt(font_label));
 			sVar(dy) += IntType(8);

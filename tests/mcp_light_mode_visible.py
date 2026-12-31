@@ -77,10 +77,14 @@ def main():
         saved = call("project_action", action="save")
         original = Path(saved["path"]).read_text(encoding="utf-8")
 
-        def test_mask(label, mask):
+        def test_mask(label, mask, *, shadowless=False, physically_hidden=False):
             document = json.loads(original)
             entry = next(tl for tl in document["timelines"] if tl["id"] == light)
             entry["mode_visible"] = mask
+            if shadowless:
+                entry["shadows"] = False
+            if physically_hidden:
+                entry["hide"] = True
             path = root / f"{label}.miproject"
             path.write_text(json.dumps(document), encoding="utf-8")
             assert call("project_action", action="open", path=str(path))["loaded"]
@@ -88,6 +92,10 @@ def main():
             roundtrip = json.loads(path.read_text(encoding="utf-8"))
             entry = next(tl for tl in roundtrip["timelines"] if tl["id"] == light)
             assert [bool(x) for x in entry["mode_visible"]] == [bool(x) for x in mask], entry
+            if shadowless:
+                assert entry["shadows"] is False, entry
+            if physically_hidden:
+                assert entry["hide"] is True, entry
             before = call("get_app_state")
             timelines = [call("get_timeline", save_id=sid) for sid in (camera, cube, light)]
             calls = [("render_camera_frame", dict(camera_save_id=camera, renderer=renderer,
@@ -136,6 +144,39 @@ def main():
         call("history_action",action="redo")
         assert render_current()==dict(shown,standard=hidden["standard"])
         print("native renderer visibility light masks preserve exact images and shadow pass counts",flush=True)
+
+        shadowless_on = test_mask("shadowless-shown", [1,1,1], shadowless=True)
+        shadowless_off = test_mask("shadowless-off", [1,1,1], shadowless=True, physically_hidden=True)
+        shadowless_hidden = test_mask("shadowless-hidden", [0,0,0], shadowless=True)
+        print(json.dumps({"shadowless_on": shadowless_on, "shadowless_off": shadowless_off,
+                          "shadowless_hidden": shadowless_hidden, "casting_hidden": hidden}, indent=2), flush=True)
+        assert shadowless_off == hidden == shadowless_hidden, (shadowless_off, hidden, shadowless_hidden)
+        assert all(shadowless_on[r][0] != shadowless_off[r][0] for r in renderers), (shadowless_on, shadowless_off)
+        assert all(actual[1:] == (0,0) for actual in shadowless_on.values())
+        for index, renderer in enumerate(renderers):
+            mask = [int(i == index) for i in range(3)]
+            actual = test_mask("shadowless-" + renderer, mask, shadowless=True)
+            expected = {r: shadowless_on[r] if r == renderer else shadowless_off[r] for r in renderers}
+            assert actual == expected, (renderer, actual, expected)
+        assert call("project_action",action="open",path=str(root/"shadowless-shown.miproject"))["loaded"]
+        call("select_timelines",save_ids=[cube])
+        assert call("project_action",action="save")["saved"]
+        before = call("get_app_state")
+        assert call("set_renderer_visibility",renderer="standard",targets=[{"save_id":light,"visible":False}])["changed"] == 1
+        expected = dict(shadowless_on,standard=shadowless_off["standard"])
+        assert render_current() == expected
+        assert call("get_app_state")["selected_save_ids"] == before["selected_save_ids"]
+        call("history_action",action="undo")
+        assert render_current() == shadowless_on
+        call("history_action",action="redo")
+        assert render_current() == expected
+        saved = call("project_action",action="save")
+        assert saved["saved"]
+        savedlight = next(tl for tl in json.loads(Path(saved["path"]).read_bytes())["timelines"] if tl["id"] == light)
+        assert savedlight["shadows"] is False and list(map(bool,savedlight["mode_visible"])) == [True,False,True]
+        assert call("project_action",action="open",path=saved["path"])["loaded"]
+        assert render_current() == expected
+        print("native shadowless point light renderer masks match physically hidden pixels, undo, redo and reopen",flush=True)
 
 
 

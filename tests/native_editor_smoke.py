@@ -124,6 +124,7 @@ def main():
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
                         ("mcp_playback_tempo.py", ()),
                         ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_project_frame_slots.py", ()),
                         ("mcp_delete_keyframes_bulk.py", ()),
                         ("mcp_world_export.py", ()),
                         ("mcp_mode_visible.py", ()),

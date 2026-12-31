@@ -207,12 +207,36 @@ def metrics(on, off):
 
 
 def hide_subject(hidden):
+    global rid
+    assert subject and len(subject)<=32 and len(set(subject))==len(subject)
+    began=time.monotonic()
+    requests=[]
     for sid in subject:
-        call("set_timeline_flags",save_id=sid,hide=hidden)
+        rid+=1
+        requests.append({"jsonrpc":"2.0","id":rid,"method":"tools/call",
+                         "params":{"name":"set_timeline_flags","arguments":{"save_id":sid,"hide":hidden}}})
+    request=urllib.request.Request(url,json.dumps(requests).encode(),
+                                   headers={"Content-Type":"application/json","Accept":"application/json"})
+    with urllib.request.urlopen(request,timeout=120) as response:
+        replies=json.load(response)
+    assert isinstance(replies,list) and len(replies)==len(requests),replies
+    expected=[r["id"] for r in requests]
+    actual=[r["id"] for r in replies]
+    assert actual==expected and len(set(actual))==len(actual),(expected,actual)
+    for sid,reply in zip(subject,replies):
+        assert reply.get("jsonrpc")=="2.0" and "error" not in reply,reply
+        result=reply["result"]
+        assert not result.get("isError"),(sid,result)
+        summary=json.loads(result["content"][0]["text"])
+        assert summary["save_id"]==sid and summary["hide"] is hidden,(sid,hidden,summary)
+    trace.append({"tool":"set_timeline_flags_batch","calls":len(requests),
+                  "ms":round((time.monotonic()-began)*1000,2)})
 
 
-def pair(frame,label):
-    on=preview(camera,frame,"realistic",label+"-beauty")
+def pair(frame,label,on):
+    beauty=root/(label+"-beauty.png")
+    beauty.write_bytes((root/f"explicit-cut-{frame:02}.png").read_bytes())
+    assert decode(beauty.read_bytes())==on
     hide_subject(True)
     try:
         off=preview(camera,frame,"realistic",label+"-no-subject")
@@ -356,26 +380,37 @@ for sid in (wide,close):
     assert [k["frame"] for k in authored]==[0,29,30],("unexpected camera keys",sid,authored)
 authored_cut=call("set_camera_cut",camera_save_id=close,frame=30)
 assert authored_cut["authored_camera_save_id"]==close and authored_cut["visible_camera_save_ids"]==[close] and not authored_cut["selection_override"],authored_cut
-for f in (0,15,25,29,30,45,55):
+review_frames=tuple(range(0,60,5))
+camera_references={}
+framing_reviews={}
+for f in sorted(set(review_frames)|{29}):
     pose(f)
     camera=wide if f<30 else close
     state=call("get_app_state")
     cut=call("get_camera_cut",frame=0 if f<29 else 29 if f==29 else 30)
     assert cut["authored_camera_save_id"]==camera and cut["visible_camera_save_ids"]==[camera] and not cut["selection_override"],(f,cut)
     assert state["active_camera_save_id"]==camera,("native evaluated camera",f,camera,state["active_camera_save_id"],state["selected_save_ids"],[(sid,call("get_timeline",save_id=sid)["values"].get("VISIBLE")) for sid in (wide,close)],cut)
-    report=call("get_camera_framing",camera_save_id=camera,target_save_ids=[head,body,*feet],width=width,height=height)
-    assert all(x["status"]=="in_frame" and x["safe80"] and x["optical_depth"]>0 for x in report["targets"]),report
-    assert preview(None,f,"realistic",f"native-cut-{f:02}")==preview(camera,f,"realistic",f"explicit-cut-{f:02}")
+    report=call("get_camera_framing",camera_save_id=camera,target_save_ids=[head,body,*feet,lantern],width=width,height=height)
+    assert all(x["status"]=="in_frame" and x["safe80"] and x["optical_depth"]>0 for x in report["targets"]),(f,report)
+    framing_reviews[f]={"camera_save_id":camera,"targets":report["targets"]}
+    native=preview(None,f,"realistic",f"native-cut-{f:02}")
+    explicit=preview(camera,f,"realistic",f"explicit-cut-{f:02}")
+    assert native==explicit,("native cut pixels",f)
+    camera_references[f]=explicit
 
 references={}
 reviews={}
-for f in (0,15,25,30,45,55):
+all_references={}
+for f in review_frames:
     camera=wide if f<30 else close
-    references[f],reviews[f]=pair(f,f"movement-{f:02}")
+    all_references[f],reviews[f]=pair(f,f"movement-{f:02}",camera_references[f])
     assert reviews[f]["pass"],(f,reviews[f])
 assert reviews[30]["silhouette_fraction"]>reviews[25]["silhouette_fraction"]*1.2, reviews
+references={f:all_references[f] for f in (0,15,25,30,45,55)}
 assert len(set(map(digest,references.values())))==6,("duplicate preview images",{f:digest(rgb) for f,rgb in references.items()})
+assert len(set(map(digest,all_references.values())))==12,("duplicate delivered-frame previews",{f:digest(rgb) for f,rgb in all_references.items()})
 (root/"movement-review.json").write_text(json.dumps(reviews,indent=2),encoding="utf-8")
+(root/"framing-review.json").write_text(json.dumps(framing_reviews,indent=2),encoding="utf-8")
 
 pose(30)
 saved=call("project_action",action="save")
@@ -387,6 +422,16 @@ pose(45)
 assert near(world(lantern),records["45"]["lantern"])
 assert call("get_app_state")["active_camera_save_id"]==close
 assert preview(None,45,"realistic","reopened")==references[45]
+reopened_references={}
+for f in review_frames:
+    pose(f)
+    camera=wide if f<30 else close
+    state=call("get_app_state")
+    assert state["active_camera_save_id"]==camera,("reopened native evaluated camera",f,state)
+    native=preview(None,f,"realistic",f"reopened-native-{f:02}")
+    explicit=preview(camera,f,"realistic",f"reopened-explicit-{f:02}")
+    assert native==explicit,("reopened native and explicit pixels",f)
+    reopened_references[f]=explicit
 # Image sequence explicitly requires camera_save_id; export the two shots separately.
 # We prove native authored-cut previews and independent shot output, not an automatic edited video.
 sequence=[]
@@ -403,12 +448,27 @@ for camera,start,end,label in ((wide,0,30,"wide"),(close,30,60,"close")):
     assert len(files)==6
     sequence.extend(decode(p.read_bytes()) for p in files)
 assert len(set(map(digest,sequence)))==12,("duplicate exported images",{5*i:digest(rgb) for i,rgb in enumerate(sequence)})
+assert len(sequence)==len(reopened_references)==len(all_references)==12
+persistence_review={}
+for f in review_frames:
+    before=all_references[f]
+    after=reopened_references[f]
+    delivered=sequence[f//5]
+    persistence_review[f]={
+        "before_sha256":digest(before),"reopened_sha256":digest(after),"export_sha256":digest(delivered),
+        "before_reopened_changed_pixels":sum(before[i:i+3]!=after[i:i+3] for i in range(0,len(before),3)),
+        "before_reopened_changed_channels":sum(a!=b for a,b in zip(before,after)),
+        "before_reopened_max_channel_delta":max(abs(a-b) for a,b in zip(before,after)),
+        "reopened_export_exact":after==delivered,
+    }
+(root/"persistence-review.json").write_text(json.dumps(persistence_review,indent=2),encoding="utf-8")
 assert all(sequence[f//5]==rgb for f,rgb in references.items())
+assert all(sequence[f//5]==rgb for f,rgb in reopened_references.items()),persistence_review
 write_png(root/"contact-sheet.png",width*4,height*3,
           [b"".join(sequence[g*4+i][y*width*3:(y+1)*width*3] for i in range(4))
            for g in range(3) for y in range(height)])
 assert project.read_bytes()==source
-(root/"manifest.json").write_text(json.dumps({"frames":12,"fps":6,"motion":records,"reviews":reviews,
+(root/"manifest.json").write_text(json.dumps({"frames":12,"fps":6,"motion":records,"reviews":reviews,"framing":framing_reviews,"persistence":persistence_review,
       "elapsed_seconds":time.monotonic()-start_time,"trace":trace},indent=2),encoding="utf-8")
 print("native two-shot movement planted feet articulated lantern and exact shot exports passed",
       json.dumps({"frames":12,"reviews":reviews}),flush=True)

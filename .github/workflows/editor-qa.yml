@@ -1,4 +1,4 @@
-name: editor qa smoke hdr clean product
+name: editor qa smoke standard realistic product
 
 on:
   push:
@@ -114,11 +114,11 @@ jobs:
             exit 1
           fi
 
-      - name: native live smoke resume baseline
+      - name: native Standard and Realistic smoke visibility
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-hdr-clean-product"
+          root="$RUNNER_TEMP/smoke-standard-realistic-product"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -129,7 +129,7 @@ jobs:
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           run_phase() (
             set -euo pipefail
-            phase=valid
+            phase="$1"
             smoke="$root/$phase"
             mkdir -p "$smoke"/{home,config,cache,data,runtime}
             chmod 700 "$smoke/runtime"
@@ -164,19 +164,22 @@ jobs:
             done
             test "$ready" = 1
             python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" \
-              --output-directory "$smoke/evidence" | tee "$smoke/bench.log"
+              --renderer "$phase" --output-directory "$smoke/evidence" | tee "$smoke/bench.log"
           )
-          run_phase
-          grep -F 'native smoke product footprint comparisons ' "$root/valid/bench.log"
-          grep -F 'native standard smoke renders locally evolving density with exact outside scene' "$root/valid/bench.log"
+          run_phase standard
+          run_phase realistic
+          for renderer in standard realistic; do
+            grep -F 'native smoke product footprint comparisons ' "$root/$renderer/bench.log"
+            grep -F "native $renderer smoke renders locally evolving density with exact outside scene" "$root/$renderer/bench.log"
+          done
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-hdr-clean-product
+          name: smoke-standard-realistic-product
           path: |
-            ${{ runner.temp }}/smoke-hdr-clean-product/*/*.log
-            ${{ runner.temp }}/smoke-hdr-clean-product/*/*.txt
-            ${{ runner.temp }}/smoke-hdr-clean-product/*/evidence/*.png
+            ${{ runner.temp }}/smoke-standard-realistic-product/*/*.log
+            ${{ runner.temp }}/smoke-standard-realistic-product/*/*.txt
+            ${{ runner.temp }}/smoke-standard-realistic-product/*/evidence/*.png
           if-no-files-found: error

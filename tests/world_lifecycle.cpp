@@ -3999,8 +3999,8 @@ namespace CppProject
 			const auto restored = metrics(activeId);
 			const double restoredZoom = zoom(activeId);
 			check(restored == initial && restored == metrics(controlId), "restored custom glyph metrics differ from fresh control");
-			check(activeFont->font_minecraft && restoredZoom < initialZoom,
-				"font reload baseline did not retain stale Minecraft scaling");
+			check(!activeFont->font_minecraft && restoredZoom == initialZoom && restoredZoom == zoom(controlId),
+				"font reload retained stale Minecraft scaling");
 			std::fprintf(stderr, "native font reload initial zoom %.9f fallback zoom %.9f restored zoom %.9f metrics %.3f %.3f %.3f %.3f %.3f %.3f\n",
 				initialZoom, fallbackZoom, restoredZoom, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5]);
 			std::fflush(stderr);
@@ -4015,7 +4015,7 @@ namespace CppProject
 				"font reload native save/reopen did not restore valid font dimensions or binding");
 			check(read(source) == fontBytes && read(active) == fontBytes && read(control) == fontBytes &&
 				read(project) == saved && !QFileInfo::exists(absent), "native font reload changed file bytes");
-			std::fprintf(stderr, "native font reload baseline keeps stale fallback scale until reopen\n");
+			std::fprintf(stderr, "native font reload restores custom scaling without reopening\n");
 			std::fflush(stderr);
 			qApp->exit(0);
 		}

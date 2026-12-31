@@ -190,5 +190,29 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-cut-") as tmp:
     assert call("get_camera_cut_sheet")["frames"]==rows
     assert cut(10)["visible_camera_save_ids"]==[b]
     print("native cut eligibility ignores transient modifier dirty flags and rejects authored frame skip, including hidden modifiers",flush=True)
+    cut_before_lock=cut(10)
+    sheet_before_lock=call("get_camera_cut_sheet")
+    call("set_timeline_flags",save_id=b,lock=True)
+    saved=call("project_action",action="save")
+    assert saved["saved"]
+    locked=call("get_timeline",save_id=b)
+    assert locked["lock"]
+    state=call("get_app_state")
+    assert cut(10)==cut_before_lock and call("get_camera_cut_sheet")==sheet_before_lock
+    assert {mode:render(b,mode,10) for mode in modes}==close
+    for sid in (a,b):
+        call("set_camera_cut",camera_save_id=sid,frame=10,error=True)
+    assert call("get_app_state")==state and call("get_timeline",save_id=b)==locked
+    assert call("project_action",action="open",path=saved["path"])["loaded"]
+    call("select_timelines",save_ids=[a])
+    call("set_playback",marker=40,playing=False)
+    locked=call("get_timeline",save_id=b)
+    assert locked["lock"]
+    state=call("get_app_state")
+    assert cut(10)==cut_before_lock and call("get_camera_cut_sheet")==sheet_before_lock
+    assert {mode:render(b,mode,10) for mode in modes}==close
+    call("set_camera_cut",camera_save_id=b,frame=10,error=True)
+    assert call("get_app_state")==state and call("get_timeline",save_id=b)==locked
+    print("native locked camera authored inspection exact render and persistence without editing passed",flush=True)
 print("native aligned camera cut, preview selection policy, one history action, exact renders and reopen passed",flush=True)
 print("native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed",flush=True)

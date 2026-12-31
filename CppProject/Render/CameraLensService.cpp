@@ -277,10 +277,12 @@ namespace CppProject::CameraLens
 					continue;
 				auto* key = Keyframe(camera, frame);
 				if (camera->parent != global::_app->id || camera->hide > 0 ||
-					!camera->animated || camera->lock || CutHasModifiers(camera) || !key ||
+					!camera->animated || CutHasModifiers(camera) || !key ||
 					(edit && !Editable(camera, frame)))
 				{
-					error = "Every scene camera needs an unlocked animated root timeline, no hide flag or authored modifiers, and an existing keyframe at this frame; pause playback before editing.";
+					error = edit ?
+						"Every scene camera needs an unlocked animated root timeline, no hide flag or authored modifiers, and an existing keyframe at this frame; pause playback before editing." :
+						"Every scene camera needs an animated root timeline, no hide flag or authored modifiers, and an existing keyframe at this frame.";
 					return false;
 				}
 				targets.push_back({camera, key});
@@ -1324,9 +1326,9 @@ namespace CppProject::CameraLens
 			if (!Supports(camera))
 				continue;
 			if (camera->parent != global::_app->id || camera->hide > 0 || !camera->animated ||
-				camera->lock || CutHasModifiers(camera) || cameras.size() >= MaxKeyframeBatch)
+				CutHasModifiers(camera) || cameras.size() >= MaxKeyframeBatch)
 			{
-				error = "Cut sheet requires up to 256 animated, unlocked root cameras without hide flags or authored modifiers.";
+				error = "Cut sheet requires up to 256 animated root cameras without hide flags or authored modifiers.";
 				return false;
 			}
 			cameras.push_back(camera);

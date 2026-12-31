@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include <cstdio>
+#include <QDir>
+#include <QFileInfo>
 #include "../World/TextureAnimationTiming.hpp"
 #include "../World/TextureAnimationGeometry.hpp"
 
@@ -675,6 +677,30 @@ namespace CppProject
 				log({ /*"Pack loaded"*/ STR(3644) });
 				move_all_to_texture_page();
 				texture_page_reset();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (qEnvironmentVariableIsSet("MINEIMATOR_PACK_FORMAT_QA_DIR"))
+				{
+					const QString filename = sVar(filename).ToStr().QStr();
+					if (filename.startsWith("pack-format-qa-"))
+					{
+						const bool cached = sBool(pack_cache_loaded);
+						const QString output = QDir(qEnvironmentVariable("MINEIMATOR_PACK_FORMAT_QA_DIR")).filePath(
+							filename + (cached ? "-warm.png" : "-cold.png"));
+						const IntType banner = minecraft_update_pattern_generate(StringType("banner"), c_white,
+							ArrType::From({}), ArrType::From({}), self->id);
+						if (sprite_exists(banner))
+						{
+							texture_export(banner, StringType(output));
+							texture_free(banner);
+						}
+						const StringType cachefile = packcache_directory + sVar(filename) + /*".packcache"*/ STR(2458);
+						const QByteArray cachePath = QFileInfo(cachefile.QStr()).absoluteFilePath().toUtf8();
+						std::fprintf(stderr, "PACK_FORMAT_QA %s %lld %d %s\n", filename.toUtf8().constData(),
+							(long long)sVar(pack_format).ToInt(), int(cached), cachePath.constData());
+						std::fflush(stderr);
+					}
+				}
+#endif
 				withAll (obj_template, self->id)
 					if (self->item_tex == self.otherId)
 						render_generate_item(ScopeAny(self));
@@ -1425,26 +1451,6 @@ namespace CppProject
 				
 			}
 				surface_reset_target();
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-				if (type == /*"diffuse"*/ STR(1060) && qEnvironmentVariableIsSet("MINEIMATOR_TEXTURE_GEOMETRY_QA"))
-				{
-					const QString path = anifiles.ValueRef(t).ToStr().QStr();
-					const QString marker = "assets/minions_geometry/textures/block/";
-					if (path.contains(marker))
-					{
-						const QString textureName = path.mid(path.lastIndexOf(marker) + marker.size());
-						for (int q = 0; q < 4; ++q)
-						{
-							const IntType px = IntType(dx + RealType(blocksize) * (q % 2 ? 0.75 : 0.25));
-							const IntType py = IntType(dy + RealType(blocksize) * (q / 2 ? 0.75 : 0.25));
-							const IntType color = surface_getpixel_once(anisurf.ValueRef(f), px, py).ToInt();
-							std::fprintf(stderr, "TEXTURE_GEOMETRY %s %d %d %d %d %d\n", textureName.toUtf8().constData(), int(f), q,
-								int(color_get_red(color)), int(color_get_green(color)), int(color_get_blue(color)));
-						}
-						std::fflush(stderr);
-					}
-				}
-#endif
 			}
 			if (ds_map_valid(map))
 				ds_map_destroy(map);

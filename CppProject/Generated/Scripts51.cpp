@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <cstdio>
 
 namespace CppProject
 {
@@ -1005,6 +1006,18 @@ namespace CppProject
 		}
 		RealType size = IntType(64) * skinratio;
 		global::shader_mask = (idVar(res, pack_format) < e_minecraft_pack_FORMAT_115);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (qEnvironmentVariableIsSet("MINEIMATOR_PACK_FORMAT_QA_DIR"))
+		{
+			const QString filename = idVar(res, filename).ToStr().QStr();
+			if (filename.startsWith("pack-format-qa-"))
+			{
+				std::fprintf(stderr, "PACK_BANNER_MASK %s %d %s\n", filename.toUtf8().constData(),
+					int(global::shader_mask > 0), DsList(global::minecraft_pattern_list).Value(IntType(0)).ToStr().ToUtf8().constData());
+				std::fflush(stderr);
+			}
+		}
+#endif
 		maskarray[IntType(0)] = texture_create_crop(DsMap(idInt(res, model_texture_map)).Value(patterndir + DsList(global::minecraft_pattern_list).Value(IntType(0))), IntType(0), IntType(0), size, size, false);
 		for (IntType i = IntType(0); i < array_length(VarType::CreateRef(patternlist)); i++)
 		{

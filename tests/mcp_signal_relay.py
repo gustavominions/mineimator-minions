@@ -258,7 +258,7 @@ for y in (-36,-12,12,36):
     block("east buttress",(77,y,27),(.8,.45,4),"#43566C")
 for y in (-34,-12,12,34):
     block("floor rail",(0,y,0),(10,.028,.035),"#667383")
-for x in (-49,55):
+for x in (-70,70):
     block("foreground side frame",(x,-48,19),(.45,.55,3.2),"#182638")
 # Layered set, not a single backdrop: distant elevated signal array.
 for x,h in ((-32,20),(-22,30),(38,24),(48,38)):

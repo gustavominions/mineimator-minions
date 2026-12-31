@@ -49,6 +49,19 @@ int main()
 	const auto plantedReport = AnalyzeMotion(planted, cfg);
 	assert(plantedReport.footSlides.empty());
 
+	MotionQualityConfig cubicCfg;
+	cubicCfg.fps = 1.0;
+	cubicCfg.jerkSpikeThreshold = 5.0;
+	for (const auto& frames : std::vector<std::vector<double>>{{0, 1, 3, 6}, {0, 3, 5, 6}, {0, 2, 4, 6}})
+	{
+		std::vector<MotionSample> cubic;
+		for (double t : frames)
+			cubic.push_back({t, {t * t * t, 0, 0}, {0, 0, 0}});
+		const auto rep = AnalyzeMotion(cubic, cubicCfg);
+		assert(std::abs(rep.maxJerk - 6.0) < 1e-9);
+		assert(rep.jerkSpikes.size() == 1 && std::abs(rep.jerkSpikes[0].value - 6.0) < 1e-9);
+	}
+
 	// AABB clearance & penetration depth
 	const Aabb3D boxA{{0, 0, 0}, {2, 2, 2}};
 	const Aabb3D boxB{{1.5, 0, 0}, {3.5, 2, 2}};

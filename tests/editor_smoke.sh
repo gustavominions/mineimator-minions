@@ -270,6 +270,7 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_value_save.py" --disposable-editor "$port"
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"

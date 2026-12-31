@@ -2240,6 +2240,197 @@ namespace CppProject
 		return true;
 	}
 
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+
+	static void CheckNativeLightStrengthStops(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native light stop fixture directory failed");
+		const QString file=directory.filePath("light-stops.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("light-stops");
+		global::_app->project_file=StringType(file);
+		auto create=[&](IntType type) {
+			auto* light=ObjTypeOpt(obj_timeline,new_tl(type));
+			check(light && light->animated, "Native light fixture missing");
+			return light;
+		};
+		auto* point=create(e_tl_type_POINT_LIGHT);
+		auto* spot=create(e_tl_type_SPOT_LIGHT);
+		auto* area=create(e_tl_type_AREA_LIGHT);
+		area->hide=true;
+		const QString pointSave=point->save_id.ToStr().QStr(), spotSave=spot->save_id.ToStr().QStr(), areaSave=area->save_id.ToStr().QStr();
+		check(!pointSave.isEmpty() && !spotSave.isEmpty() && !areaSave.isEmpty() &&
+			pointSave!=spotSave && pointSave!=areaSave && spotSave!=areaSave, "Native light IDs invalid");
+		auto keyAt=[&](obj_timeline* light, RealType frame, RealType strength) {
+			auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(light->id),frame));
+			check(key && key->position.ToReal()==frame, "Native light key missing");
+			key->value[e_value_LIGHT_STRENGTH]=strength;
+			key->value[e_value_LIGHT_VOLUME_STRENGTH]=RealType(.25);
+			key->value[e_value_LIGHT_SPECULAR_STRENGTH]=RealType(.375);
+			key->value[e_value_LIGHT_COLOR]=make_color_rgb(224,192,160);
+			key->value[e_value_LIGHT_RANGE]=IntType(200);
+			key->value[e_value_TRANSITION]=StringType("linear");
+			return key;
+		};
+		auto* first=keyAt(point,0,.75);
+		auto* later=keyAt(point,10,1.25);
+		auto* neighbor=keyAt(spot,0,.625);
+		auto* zero=keyAt(area,0,0);
+		auto* limit=keyAt(area,10,60000000);
+		tl_update_list(scope);
+		for (auto* light : {point,spot,area})
+			tl_update_values(ScopeAny(light->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		auto select=[&](obj_keyframe* key) {
+			tl_deselect_all();
+			global::_app->timeline_marker=key->position;
+			tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+		};
+		auto authored=[&](IntType overrideKey=null_, RealType strength=0) {
+			QVector<VarType> result;
+			for (const QString& save : {pointSave,spotSave,areaSave})
+			{
+				const auto* light=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+				check(light, "Native light lost");
+				const auto* keys=FindList(light->keyframe_list);
+				check(keys, "Native light key list lost");
+				result << VarType(light->save_id) << VarType(light->type) << VarType(light->shadows)
+					<< VarType(light->realistic_falloff) << VarType(light->hide) << VarType(light->lock)
+					<< VarType(IntType(keys->vec.size()));
+				for (const auto& item : keys->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key, "Native light key lost");
+					result.append(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+						result.append(tl_value_get_save_id(v,key->id==overrideKey && v==e_value_LIGHT_STRENGTH ?
+							VarType(strength) : key->value.Value(v)));
+				}
+			}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* light=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(light->selected) << VarType(light->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		auto state=[&] {
+			auto result=selection();
+			result << VarType(global::_app->history_amount) << VarType(global::_app->history_pos)
+				<< VarType(global::_app->project_changed) << VarType(global::_app->timeline_record_keyframes);
+			return result;
+		};
+		auto reject=[&](obj_timeline* light, RealType factor) {
+			const auto before=state(), values=authored();
+			check(!ApplyLightStrengthStop(light,factor) && state()==before && authored()==values,
+				"Rejected native light stop mutated editor or authored values");
+		};
+		tl_deselect_all();
+		reject(point,2.0);
+		select(first);
+		reject(point,3.0);
+		tl_keyframe_select(later->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		tl_keyframe_select(neighbor->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		global::_app->timeline_marker=IntType(10);
+		reject(point,2.0);
+		select(first);
+		point->lock=true;
+		reject(point,2.0);
+		point->lock=false;
+		select(zero);
+		reject(area,.5);
+		reject(area,2.0);
+		select(limit);
+		reject(area,2.0);
+		select(first);
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop initial save failed");
+		auto savedKeys=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly), "Native light stop save unavailable");
+			QJsonParseError error;
+			const auto project=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && project.isObject(), "Native light stop save invalid");
+			QJsonObject result;
+			for (const auto& entry : project.object()["timelines"].toArray())
+			{
+				const auto row=entry.toObject();
+				const QString id=row["id"].toString();
+				if (id==pointSave || id==spotSave || id==areaSave)
+				{
+					check(row["default_values"].isObject() && row["keyframes"].isObject(), "Native light serialized keys missing");
+					result[id]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]},
+						{"shadows",row["shadows"]},{"realistic_falloff",row["realistic_falloff"]},{"hide",row["hide"]},{"lock",row["lock"]}};
+				}
+			}
+			check(result.size()==3, "Native light stop saved lights missing");
+			return result;
+		};
+		const auto baselineSaved=savedKeys();
+		const auto baseline=authored(), doubled=authored(first->id,1.5);
+		const auto originalSelection=selection();
+		const auto history=global::_app->history_amount;
+		global::_app->timeline_record_keyframes=true;
+		check(ApplyLightStrengthStop(point,2.0) && global::_app->timeline_record_keyframes &&
+			authored()==doubled && selection()==originalSelection && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed, "Native light double or recording isolation failed");
+		global::_app->timeline_record_keyframes=false;
+		check(ApplyLightStrengthStop(point,.5) && authored()==baseline && selection()==originalSelection &&
+			global::_app->history_amount==history+2 && global::_app->history_pos==0, "Native light half failed");
+		action_toolbar_undo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light half undo failed");
+		action_toolbar_undo(scope);
+		check(authored()==baseline && global::_app->history_pos==2, "Native light double undo failed");
+		action_toolbar_redo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light double redo failed");
+		action_toolbar_redo(scope);
+		check(authored()==baseline && global::_app->history_pos==0, "Native light half redo failed");
+		select(neighbor);
+		const auto halfSpot=authored(neighbor->id,.3125);
+		check(ApplyLightStrengthStop(spot,.5) && authored()==halfSpot, "Native spot light stop failed");
+		select(limit);
+		const auto halfArea=authored(limit->id,30000000);
+		check(ApplyLightStrengthStop(area,.5) && authored()==halfArea, "Native area light bounded half failed");
+		action_toolbar_undo(scope);
+		check(authored()==halfSpot, "Native area light undo altered neighboring keys");
+		select(first);
+		const auto finalAuthored=authored(first->id,1.5);
+		check(ApplyLightStrengthStop(point,2.0) && authored()==finalAuthored, "Native light final double failed");
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop save failed");
+		auto expected=baselineSaved;
+		for (const auto& edit : {qMakePair(pointSave,1.5),qMakePair(spotSave,.3125)})
+		{
+			auto row=expected[edit.first].toObject();
+			auto frames=row["keyframes"].toObject();
+			auto key=frames["0"].toObject();
+			check(key["LIGHT_STRENGTH"].isDouble(), "Native light strength omitted from fixture");
+			key["LIGHT_STRENGTH"]=edit.second;
+			frames["0"]=key;
+			row["keyframes"]=frames;
+			expected[edit.first]=row;
+		}
+		check(savedKeys()==expected, "Native light stop serialized unrelated values changed");
+		check(project_load(scope,StringType(file),true) && !global::_app->project_changed, "Native light stop reopen failed");
+		check(project_save(scope) && !global::_app->project_changed && savedKeys()==expected,
+			"Native light stop canonical reopen changed authored values");
+		std::fprintf(stderr,"native light intensity stops preserve selected key bounds, separate history and canonical persistence passed\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -2269,6 +2460,8 @@ namespace CppProject
 		{
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);
+			project_reset(scope);
+			CheckNativeLightStrengthStops(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
 			project_reset(scope);

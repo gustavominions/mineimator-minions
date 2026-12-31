@@ -1145,6 +1145,10 @@
 			"custom": "Custom"
 		},
 		"frames_per_second": "Frames per second",
+		"range_selected": "Selected region: %1 to %2",
+		"range_full": "Full timeline: %1 to %2",
+		"range_frames": "%1 output frames (%2 s)",
+		"range_invalid": "Invalid render range",
 		"include_audio": "Include audio",
 		"remove_background": "Remove background",
 		"blend_mode_warning": "Custom blend modes on objects may not render correctly.",

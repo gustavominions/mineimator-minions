@@ -142,6 +142,18 @@ namespace CppProject
 			choose(open(false), bad);
 			check(project_grade_preset() == authored && global::_app->history_amount == loadedHistory,
 				"invalid file changed authored grade");
+			const QString bomPath = root.filePath("bom.migrade");
+			const QByteArray bomBytes = QByteArray("\xef\xbb\xbf", 3) + expected;
+			QFile bomFile(bomPath);
+			check(bomFile.open(QIODevice::WriteOnly) && bomFile.write(bomBytes) == bomBytes.size(), "BOM fixture write failed");
+			bomFile.close();
+			check(action_project_grade_apply(scope, project_grade_default()), "BOM reset setup failed");
+			const auto bomHistory = global::_app->history_amount;
+			choose(open(false), bomPath);
+			check(project_grade_preset() == neutral && global::_app->history_amount == bomHistory,
+				"old grade chooser unexpectedly accepted UTF8 BOM");
+			std::fprintf(stderr, "native creative grade BOM baseline rejects valid prefixed preset\n");
+			check(action_project_grade_apply(scope, values), "BOM baseline restore failed");
 			auto stale = open(false);
 			check(action_project_grade_apply(scope, project_grade_default()), "stale grade setup failed");
 			const auto staleHistory = global::_app->history_amount;

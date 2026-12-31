@@ -544,37 +544,7 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback",marker=11,playing=False)
     wait_editor_idle()
     assert call("project_action",action="save")["saved"]
-    def open_fraction_panel():
-        call("select_timelines",save_ids=[target])
-        wait_editor_idle()
-        offset=opts.trace.stat().st_size
-        window,x,y=trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",offset)
-        assert window==main
-        click_toolbar(window,x,y)
-        panel,_,_,_=trace(r"ANIM_LAYER_UI update wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
-        assert visible(panel)
-        return panel
-
-    def close_fraction_panel(panel):
-        focus(panel)
-        if sys.platform=="win32":
-            key(0x1B,True)
-            key(0x1B,False)
-        else:
-            command("key","--clearmodifiers","Escape")
-        wait_for(lambda: not visible(panel),"fractional layer panel closed")
-        focus(main)
-        wait_editor_idle()
-
-    def fraction_pixels():
-        focus(main)
-        images={}
-        for marker in (6,9.75,13.5):
-            wait_editor_idle()
-            images[marker]=render_fade(marker)
-        return images
-
-    assert not visible(dialog)
+undefined    assert not visible(dialog)
     precise_pixels=fraction_pixels()
     dialog=open_fraction_panel()
     clean=call("get_app_state")

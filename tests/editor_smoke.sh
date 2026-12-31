@@ -32,10 +32,14 @@ display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
 cd "$GITHUB_WORKSPACE/build-editor"
 app="$PWD/Mine-imator"
-env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST=1 timeout 180 xvfb-run -a -e "$run/pose-clamp-feedback-xvfb.log" -s "$display_args" \
+pose_native="$run/pose-clamp-native"
+mkdir -p "$pose_native"/{home,config,cache,data,runtime}
+chmod 700 "$pose_native/runtime"
+env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$pose_native/home" XDG_CONFIG_HOME="$pose_native/config" \
+  XDG_CACHE_HOME="$pose_native/cache" XDG_DATA_HOME="$pose_native/data" XDG_RUNTIME_DIR="$pose_native/runtime" \
+  MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST=1 timeout 180 xvfb-run -a -e "$run/pose-clamp-feedback-xvfb.log" -s "$display_args" \
   "$app" --gfx gl --no-mcp > "$run/pose-clamp-feedback.log" 2>&1 || { tail -120 "$run/pose-clamp-feedback.log"; exit 1; }
-grep -F 'native pose clamp baseline confirms silent authored destination adjustment, grouped rejection, history and persistence' "$run/pose-clamp-feedback.log"
-exit 0
+grep -F 'native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence' "$run/pose-clamp-feedback.log"
 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
   sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
 wrapper=$!
@@ -121,6 +125,12 @@ async def ping():
 
 anyio.run(ping)
 PY
+python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$run/pose-clamp-mcp.log"
+grep -F 'native pose MCP authored rotation feedback passed' "$run/pose-clamp-mcp.log"
+grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$run/pose-clamp-mcp.log"
+cleanup
+trap - EXIT
+exit 0
 case "$phase" in
 core)
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then

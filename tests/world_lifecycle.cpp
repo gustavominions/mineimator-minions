@@ -2308,8 +2308,17 @@ namespace CppProject
 		const auto neutralParts=neutral["parts"].toObject();
 		check(neutralParts.contains("left_arm") && neutralParts.contains("right_arm"),
 			"Native pose clamp feedback arm inventory missing");
-		success(ApplyNativePose(rig,neutral,0));
-		success(ApplyNativePose(rig,neutral,12));
+		QJsonObject neutralRotations;
+		for (auto it=neutralParts.constBegin();it!=neutralParts.constEnd();++it)
+			neutralRotations[it.key()]=it.value().toObject()["rotation"];
+		for (const auto frame : {0,12})
+		{
+			const auto unchanged=success(ApplyNativePose(rig,neutral,frame));
+			check(unchanged["requested_rotations"].toObject()==neutralRotations &&
+				unchanged["applied_rotations"].toObject()==neutralRotations &&
+				unchanged["clamped_parts"].isArray() && unchanged["clamped_parts"].toArray().isEmpty(),
+				"Native exact pose application feedback differs");
+		}
 		auto* left=partNamed("left_arm");
 		auto* right=partNamed("right_arm");
 		tl_deselect_all();
@@ -2431,7 +2440,7 @@ namespace CppProject
 		const auto history=global::_app->history_amount;
 		const auto selected=selection();
 		const auto grouped=ApplyNativePose(rig,requested,12,true);
-		check(grouped.error.contains("outside native limits") && raw()==before && selection()==selected &&
+		check(grouped.error.contains("outside native limits") && grouped.value.isEmpty() && raw()==before && selection()==selected &&
 			global::_app->history_amount==history && global::_app->history_pos==0 && !global::_app->project_changed,
 			"Native grouped pose must reject destination constraint without edit");
 		animate(0);
@@ -2449,9 +2458,12 @@ namespace CppProject
 			limitsAuthored() &&
 			clamp(left)==30 && clamp(right)==90 && global::_app->timeline_marker==IntType(12),
 			"Native ungrouped pose did not author destination-limited arm and independent arm exactly");
-		check(!result.contains("applied_rotations") && !result.contains("clamped_parts"),
-			"Baseline unexpectedly reports actual authored pose");
-		std::fprintf(stderr,"native pose clamp baseline completed=%d left requested=90 authored=30 right requested=45 authored=45\n",completed.size());
+		check(result["requested_rotations"].toObject()==rotations(requested) &&
+			result["applied_rotations"].toObject()==authored(12) &&
+			result["applied_rotations"].toObject()==rotations(effective) &&
+			result["clamped_parts"].toArray()==QJsonArray{QString("left_arm")},
+			"Native ungrouped pose feedback does not report exact authored rotations or adjusted part");
+		std::fprintf(stderr,"native pose clamp feedback completed=%d left requested=90 authored=30 right requested=45 authored=45\n",completed.size());
 		const auto after=raw();
 		const int delta=int(global::_app->history_amount-history);
 		check(delta>0 && global::_app->history_pos==0 && global::_app->project_changed,
@@ -2491,7 +2503,7 @@ namespace CppProject
 			!global::_app->project_changed,"Native pose clamp reopened authored destination or preview differs");
 		check(project_save(scope) && serialized()==saved && !global::_app->project_changed,
 			"Native pose clamp canonical resave differs");
-		std::fprintf(stderr,"native pose clamp baseline confirms silent authored destination adjustment, grouped rejection, history and persistence\n");
+		std::fprintf(stderr,"native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence\n");
 		std::fflush(stderr);
 	}
 

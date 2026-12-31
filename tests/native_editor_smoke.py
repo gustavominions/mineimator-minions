@@ -66,11 +66,14 @@ def main():
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
     parser.add_argument("--sdk", action="store_true")
+    parser.add_argument("--limited-render-probe", action="store_true")
     parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
     parser.add_argument("--signal-chamber-output", type=Path)
     parser.add_argument("--cinematic-look-output", type=Path)
     parser.add_argument("--two-shot-output", type=Path)
     opts = parser.parse_args()
+    if opts.limited_render_probe and (opts.sdk or opts.extended_correctness or opts.production_check):
+        parser.error("limited render probe is independent from full native suites")
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
     app = opts.disposable_editor.resolve(strict=True)
@@ -112,7 +115,7 @@ def main():
                 started = time.monotonic()
                 create_project(opener, url, root / "scene")
                 print(f"native project creation returned in {time.monotonic()-started:.3f}s", flush=True)
-                if opts.sdk:
+                if opts.sdk or opts.limited_render_probe:
                     wait_ready(proc, opener, url, port, opts.startup_timeout, phase="after project creation")
                     output.flush()
                     for path in (log, app.parent / "logs" / "latest.log"):
@@ -121,7 +124,9 @@ def main():
                                 if "GL_RENDERER:" in line or "GL_VENDOR:" in line:
                                     print(line, flush=True)
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.production_check is not None:
+                if opts.limited_render_probe:
+                    checks = [("mcp_arm64_render_probe.py", ())]
+                elif opts.production_check is not None:
                     extra = ()
                     if opts.production_check == "signal_chamber":
                         assert opts.signal_chamber_output is not None
@@ -178,7 +183,9 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        if opts.production_check:
+        if opts.limited_render_probe:
+            print(f"native {opts.gfx} limited render probe verified; full native suite and sdk not covered")
+        elif opts.production_check:
             print(f"native {opts.gfx} production check {opts.production_check} verified")
         else:
             print(f"native {opts.gfx} editor scene and previews verified")

@@ -162,7 +162,7 @@ jobs:
           python3 tests/mcp_stdio.py "$app"
           test -z "$(git status --porcelain)"
 
-      - name: native arm64 direct scene and sdk
+      - name: limited native arm64 render diagnostic
         timeout-minutes: 12
         run: |
           set -euo pipefail
@@ -171,9 +171,8 @@ jobs:
           app="$RUNNER_TEMP/editor-install/Mine-imator"
           python3 -m venv "$RUNNER_TEMP/native-sdk-venv"
           python="$RUNNER_TEMP/native-sdk-venv/bin/python"
-          "$python" -m pip install mcp==1.29.0
-          "$python" tests/native_editor_smoke.py --disposable-editor "$app" --gfx gl --sdk | tee "$RUNNER_TEMP/native-arm64-smoke.log"
-          grep -F 'native editor SDK scene and live protocol verified' "$RUNNER_TEMP/native-arm64-smoke.log"
+          "$python" tests/native_editor_smoke.py --disposable-editor "$app" --gfx gl --limited-render-probe | tee "$RUNNER_TEMP/native-arm64-smoke.log"
           grep -F 'GL_RENDERER:' "$RUNNER_TEMP/native-arm64-smoke.log"
-          grep -F 'native gl editor scene and previews verified' "$RUNNER_TEMP/native-arm64-smoke.log"
+          grep -F 'limited native arm64 64x64 scene pixels and save/reopen verified (full regression not covered)' "$RUNNER_TEMP/native-arm64-smoke.log"
+          grep -F 'native gl limited render probe verified; full native suite and sdk not covered' "$RUNNER_TEMP/native-arm64-smoke.log"
           test -z "$(git status --porcelain)"

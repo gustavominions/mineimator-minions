@@ -1,20 +1,21 @@
-name: native save values benchmark
+name: native save values clean proof
 
 on:
   push:
     branches:
       - native-save-values-stage
     paths:
-      - '.github/workflows/native-save-values-stage.yml'
-      - 'tests/native_save_values_abba.sh'
-      - 'tests/native_save_values_abba.py'
+      - '.github/workflows/native-save-values-clean-stage.yml'
+      - 'tests/native_save_values_clean.sh'
+      - 'tests/native_save_values_clean.py'
       - 'CppProject/Generated/Scripts64.cpp'
+      - 'tests/mcp_timeline_value_save.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-save-values-stage-${{ github.ref }}
+  group: native-save-values-clean-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -210,14 +211,14 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native timeline save exact abba
+      - name: native timeline save clean proof
         timeout-minutes: 20
         env:
           ASSET_TESTS: true
           RENDER_BENCH: false
           RENDER_TESTS: true
           NATIVE_ATLAS_OPTIN: false
-        run: bash "$GITHUB_WORKSPACE/tests/native_save_values_abba.sh"
+        run: bash "$GITHUB_WORKSPACE/tests/native_save_values_clean.sh"
 
       - name: report benchmark diagnostics
         if: failure()
@@ -230,9 +231,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-save-values-stage
+          name: native-save-values-clean-stage
           path: |
-            ${{ runner.temp }}/editor-smoke/save-values-abba.log
+            ${{ runner.temp }}/editor-smoke/save-values-clean.log
+            ${{ runner.temp }}/editor-smoke/timeline-value-save.log
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
           retention-days: 7

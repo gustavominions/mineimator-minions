@@ -5,6 +5,10 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_texture_animation_geometry.py'
+      - 'CppProject/Generated/Scripts76.cpp'
+      - 'CppProject/World/TextureAnimationTiming.hpp'
+      - 'CppProject/Function/PackCache.cpp'
 
 permissions:
   contents: read

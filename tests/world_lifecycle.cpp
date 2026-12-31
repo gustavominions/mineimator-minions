@@ -4020,11 +4020,56 @@ namespace CppProject
 			const QString first = directory.filePath("first.miobject");
 			const QByteArray firstLog = save(first, false, false);
 			const QByteArray expected = read(first);
-			const auto json = QJsonDocument::fromJson(expected);
-			const auto timelines = json.object().value("timelines").toArray();
-			check(firstLog.contains("Object saved") && json.isObject() && timelines.size() == 1 &&
-				timelines.at(0).toObject().value("id").toString() == "nativeobjectexport01",
-				"successful native object export lost selected camera");
+			check(firstLog.contains("Object saved"),
+				QString("successful native object export did not log completion: ") + QString::fromUtf8(firstLog));
+			auto parse = [&](const QByteArray& bytes, const QString& kind) {
+				QJsonParseError error;
+				const auto document = QJsonDocument::fromJson(bytes, &error);
+				check(document.isObject() && error.error == QJsonParseError::NoError,
+					QString("%1 JSON parse failed at %2: %3").arg(kind).arg(error.offset).arg(error.errorString()));
+				return document.object();
+			};
+			const QJsonArray timelines = parse(expected, "native object export").value("timelines").toArray();
+			const QJsonArray authoredTimelines = parse(authored, "authored project").value("timelines").toArray();
+			const QString cameraSaveId = camera->save_id.ToStr().QStr();
+			check(cameraSaveId == "nativeobjectexport01" && camera->save, "selected camera was not marked for export");
+			auto findTimeline = [&](const QJsonArray& entries, const QString& id) {
+				QJsonObject result;
+				int matches = 0;
+				QStringList ids;
+				for (const QJsonValue& value : entries)
+				{
+					const QJsonObject entry = value.toObject();
+					const QString candidate = entry.value("id").toString();
+					ids.append(candidate);
+					if (candidate == id)
+					{
+						result = entry;
+						++matches;
+					}
+				}
+				check(matches == 1, QString("expected one timeline %1, found %2 among %3")
+					.arg(id).arg(matches).arg(ids.join(", ")));
+				return result;
+			};
+			const auto exportedCamera = findTimeline(timelines, cameraSaveId);
+			const auto authoredCamera = findTimeline(authoredTimelines, cameraSaveId);
+			const auto exportedKeys = exportedCamera.value("keyframes").toObject();
+			const auto authoredKeys = authoredCamera.value("keyframes").toObject();
+			const QString posX = DsList(global::value_name_list).Value(e_value_POS_X).ToStr().QStr();
+			check(exportedCamera.value("name") == authoredCamera.value("name") &&
+				exportedCamera.value("type") == authoredCamera.value("type") &&
+				exportedKeys == authoredKeys && exportedKeys.value("8").toObject().value(posX).toDouble() == 17,
+				"successful native object export did not preserve authored camera animation");
+			QStringList expectedIds, exportedIds;
+			withAll (obj_timeline, global::_app->id)
+				if (self->save)
+					expectedIds.append(self->save_id.ToStr().QStr());
+			for (const QJsonValue& entry : timelines)
+				exportedIds.append(entry.toObject().value("id").toString());
+			expectedIds.sort();
+			exportedIds.sort();
+			check(expectedIds == exportedIds, "native object export differs from selected dependency closure");
 			const QString failed = directory.filePath("available/failed.miobject");
 			const QByteArray failureLog = save(failed, true, false);
 			check(failureLog.contains("Saving object") && failureLog.contains(failed.toUtf8()) &&

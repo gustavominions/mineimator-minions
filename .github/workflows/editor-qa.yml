@@ -192,7 +192,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/clip.log"
-          grep -F 'native animation clip import baseline rejects single UTF-8 BOM' "$smoke/clip.log"
+          grep -F 'native animation clip import accepts single UTF-8 BOM with strict history and unchanged source' "$smoke/clip.log"
           grep -F 'native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed' "$smoke/clip.log"
 
       - name: save native animation clip evidence

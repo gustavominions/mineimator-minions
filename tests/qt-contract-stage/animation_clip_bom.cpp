@@ -51,10 +51,10 @@ int main(int argc, char** argv)
 		assert(readBytes(path) == data);
 	};
 	verify("plain-copy.miclip", bytes, true);
-	verify("bom.miclip", bom + bytes, false);
+	verify("bom.miclip", bom + bytes, true);
 	QByteArray full = bom + bytes;
 	full.append(QByteArray(AnimationClipFile::MaxBytes - full.size(), ' '));
-	verify("bom-max.miclip", full, false);
+	verify("bom-max.miclip", full, true);
 	verify("bom-over.miclip", full + ' ', false);
 	verify("double.miclip", bom + bom + bytes, false);
 	verify("bom-only.miclip", bom, false);
@@ -65,6 +65,6 @@ int main(int argc, char** argv)
 	verify("bad-utf8.miclip", bom + bad, false);
 	verify("bad-json.miclip", bom + QByteArray("{"), false);
 	assert(readBytes(original) == bytes && readBytes(repeat) == bytes);
-	std::printf("animation clip BOM baseline rejects optional UTF-8 prefix; canonical SHA256 %s\n",
+	std::printf("animation clip BOM accepts bounded optional UTF-8 prefix; canonical SHA256 %s\n",
 		QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().constData());
 }

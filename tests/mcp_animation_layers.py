@@ -207,10 +207,22 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
         bad.write_bytes(data)
         call("import_animation_layer_clip",path=str(bad),name="invalid-import",error=True)
         assert call("get_app_state")==stable and document()==expected
-    call("import_animation_layer_clip",path=str(bom_file),name="bom imported walk",error=True)
-    assert call("get_app_state")==stable and document()==expected
+    bom_imported=call("import_animation_layer_clip",path=str(bom_file),name="bom imported walk")
+    bom_id=bom_imported["clip_id"]
+    assert bom_id not in (clip,unused) and bom_imported["tempo"]==original_content["tempo"]
+    expected_bom=json.loads(json.dumps(expected))
+    expected_bom["clips"].append(dict(original_content,id=bom_id,name="bom imported walk"))
+    expected_bom["clips"].sort(key=lambda item:item["id"])
+    assert document()==expected_bom
+    assert persistent_keys(call("get_timeline",save_id=target))==persistent_keys(baseline)
+    call("history_action",action="undo")
+    assert document()==expected
+    call("history_action",action="redo")
+    assert document()==expected_bom
+    call("history_action",action="undo")
+    assert document()==expected and persistent_keys(call("get_timeline",save_id=target))==persistent_keys(baseline)
     assert clip_file.read_bytes()==copy_file.read_bytes()==clip_bytes and bom_file.read_bytes()==bom_bytes
-    print("native animation clip import baseline rejects single UTF-8 BOM",flush=True)
+    print("native animation clip import accepts single UTF-8 BOM with strict history and unchanged source",flush=True)
     previous_track=track(target)
     assert [item["id"] for item in previous_track]==[layer]
     previous_keys=persistent_keys(call("get_timeline",save_id=target))
@@ -265,7 +277,7 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     before_keys=persistent_keys(call("get_timeline",save_id=fresh))
     assert [frame for frame,_ in before_keys]==[0],before_keys
     before_values=call("get_timeline",save_id=fresh)["values"]
-    imported=call("import_animation_layer_clip",path=str(clip_file))
+    imported=call("import_animation_layer_clip",path=str(bom_file))
     imported_id=imported["clip_id"]
     assert imported_id!=clip and imported["tempo"]==30 and imported["length"]==10
     assert document()["tracks"]==[] and persistent_keys(call("get_timeline",save_id=fresh))==before_keys
@@ -339,7 +351,7 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert reopened_document==layered_document and reopened_track==layered_track,(reopened_document,layered_document)
     assert persistent_keys(reopened_timeline)==before_keys
     assert reopened_images==layered,(reopened_images,layered,reopened_timeline["world_pos"],call("get_app_state"))
-    assert clip_file.read_bytes()==clip_bytes
+    assert clip_file.read_bytes()==clip_bytes and bom_file.read_bytes()==bom_bytes
     print("native reusable animation layer clip file, source tempo, weighted repeats, exact baked render and history passed",flush=True)
     second=call("set_animation_layer",save_id=fresh,clip_id=imported_id,start_frame=14,weight=0.5,mask=1)["layer_id"]
     stack=track(fresh)

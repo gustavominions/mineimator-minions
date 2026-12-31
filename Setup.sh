@@ -284,6 +284,18 @@ copy_built_file() {
 }
 
 build_ffmpeg() {
+    media_library_directory="$external_lib_directory"
+    if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
+        case "$MINEIMATOR_MEDIA_ROOT" in
+            /*) ;;
+            *) echo "Media package root must be absolute." >&2; exit 1 ;;
+        esac
+        if [ -e "$MINEIMATOR_MEDIA_ROOT" ] || [ -L "$MINEIMATOR_MEDIA_ROOT" ]; then
+            echo "Media package root must not already exist." >&2
+            exit 1
+        fi
+        media_library_directory="$MINEIMATOR_MEDIA_ROOT/lib"
+    fi
     for required_command in make nasm yasm pkg-config; do
         require_command "$required_command"
     done
@@ -383,11 +395,14 @@ build_ffmpeg() {
         make -j1 install
     )
 
-    copy_built_file "$x264_install_directory/lib/libx264.a" "$external_lib_directory"
-    
+    if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
+        mkdir -p "$MINEIMATOR_MEDIA_ROOT/include"
+        cp -R "$ffmpeg_install_directory/include/." "$MINEIMATOR_MEDIA_ROOT/include/"
+    fi
+    copy_built_file "$x264_install_directory/lib/libx264.a" "$media_library_directory"
+
     for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
-        copy_built_file "$ffmpeg_install_directory/lib/$library" "$external_lib_directory"
-    
+        copy_built_file "$ffmpeg_install_directory/lib/$library" "$media_library_directory"
     done
 }
 

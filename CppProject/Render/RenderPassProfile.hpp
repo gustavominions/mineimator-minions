@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 
 namespace CppProject
 {
@@ -50,29 +49,6 @@ namespace CppProject
 			}
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
-
-		class SubpassClock
-		{
-		public:
-			SubpassClock() : enabled(active != nullptr)
-			{
-				if (enabled)
-					last = std::chrono::steady_clock::now();
-			}
-			bool Enabled() const { return enabled; }
-			void Mark(const char* name)
-			{
-				if (!enabled)
-					return;
-				const auto now = std::chrono::steady_clock::now();
-				const double ms = std::chrono::duration<double, std::milli>(now - last).count();
-				std::fprintf(stderr, "native indirect subpass %s %.6f ms\n", name, ms);
-				last = std::chrono::steady_clock::now();
-			}
-		private:
-			bool enabled;
-			std::chrono::steady_clock::time_point last;
-		};
 
 		struct StorageStats
 		{

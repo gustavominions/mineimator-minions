@@ -8,7 +8,6 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
-#include "Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -295,7 +294,6 @@ namespace CppProject
 	
 	VarType render_high_ssao()
 	{
-		RenderPassProfile::SubpassClock diagnostic;
 		VarType ssaow, ssaoh;
 		IntType surfidx0, surfidx1;
 		if (global::renderer_current == e_renderer_STANDARD)
@@ -332,7 +330,6 @@ namespace CppProject
 		gpu_set_texrepeat(true);
 	}
 		surface_reset_target();
-		diagnostic.Mark("ssao_eval");
 		for (IntType i = IntType(0); i < global::_app->project_render_ssao_blur_passes; i++)
 		{
 			global::render_surface[surfidx1] = surface_require(global::render_surface.Value(surfidx1), ssaow, ssaoh);
@@ -349,7 +346,6 @@ namespace CppProject
 			draw_surface_exists(global::render_surface.Value(surfidx0), IntType(0), IntType(0));
 		}
 			surface_reset_target();
-			diagnostic.Mark("ssao_blur_x");
 			surface_set_target((IntType)(global::render_surface.Value(surfidx0)));
 		{
 			draw_clear(c_white);
@@ -359,13 +355,11 @@ namespace CppProject
 			draw_surface_exists(global::render_surface.Value(surfidx1), IntType(0), IntType(0));
 		}
 			surface_reset_target();
-			diagnostic.Mark("ssao_blur_y");
 			withOne (Object, global::render_shader_obj, noone)
 				shader_clear();
 			
 		}
 		render_pass_capture(e_render_pass_AO, global::render_surface.Value(surfidx0));
-		diagnostic.Mark("ssao_capture");
 		return global::render_surface.Value(surfidx0);
 	}
 	

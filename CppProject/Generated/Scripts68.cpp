@@ -419,15 +419,6 @@ namespace CppProject
 	
 	void render_high_indirect()
 	{
-		RenderPassProfile::SubpassClock diagnostic;
-		auto finish = [&](const char* name)
-		{
-			if (!diagnostic.Enabled() || !IS_OPENGL)
-				return;
-			GFX->glFinish();
-			diagnostic.Mark(name);
-		};
-		finish("sync_indirect_initial_drain");
 		RealType ww, hh;
 		VarType previoussurf, indirectsurf;
 		ww = ceil(global::render_width * global::_app->project_render_indirect_resolution);
@@ -438,7 +429,6 @@ namespace CppProject
 	{
 		gpu_set_texrepeat(false);
 		draw_clear_alpha(c_black, 1.0);
-		finish("sync_hit_target_clear");
 		global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_high_indirect_hit);
 		withOne (Object, global::render_shader_obj, noone)
 		{
@@ -447,7 +437,6 @@ namespace CppProject
 		}
 		
 		gpu_set_blendmode_ext(bm_one, bm_zero);
-		finish("sync_hit_setup");
 		draw_blank(IntType(0), IntType(0), ww, hh);
 		gpu_set_blendmode(bm_normal);
 		withOne (Object, global::render_shader_obj, noone)
@@ -456,7 +445,6 @@ namespace CppProject
 		gpu_set_texrepeat(true);
 	}
 		surface_reset_target();
-		finish("sync_hit_draw_wait");
 		for (IntType bounce = IntType(0); bounce < global::_app->project_render_indirect_bounces; bounce++)
 		{
 			previoussurf = (bounce == IntType(0) ? VarType(global::render_surface_shadows) : VarType(global::render_surface_hdr.Value(IntType(1))));
@@ -464,7 +452,6 @@ namespace CppProject
 			surface_set_target((IntType)(global::render_surface_hdr.ValueRef(IntType(0))));
 		{
 			draw_clear_alpha(c_black, 0.0);
-			finish("sync_source_target_clear");
 			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_high_indirect_source);
 			withOne (Object, global::render_shader_obj, noone)
 			{
@@ -472,19 +459,16 @@ namespace CppProject
 				shader_high_indirect_source_set(self, previoussurf, bounce > IntType(0));
 			}
 			
-			finish("sync_source_setup");
 			draw_surface_exists(global::render_surface_mask, IntType(0), IntType(0));
 			withOne (Object, global::render_shader_obj, noone)
 				shader_clear();
 			
 		}
 			surface_reset_target();
-			finish("sync_source_draw_wait");
 			global::render_surface_hdr[IntType(1)] = surface_require(global::render_surface_hdr.Value(IntType(1)), global::render_width, global::render_height, false, surface_rgba16float);
 			surface_set_target((IntType)(global::render_surface_hdr.ValueRef(IntType(1))));
 		{
 			draw_clear_alpha(c_black, 0.0);
-			finish("sync_resolve_target_clear");
 			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_high_indirect_resolve);
 			withOne (Object, global::render_shader_obj, noone)
 			{
@@ -494,7 +478,6 @@ namespace CppProject
 			
 			gpu_set_texfilter(false);
 			gpu_set_blendmode_ext(bm_one, bm_zero);
-			finish("sync_resolve_setup");
 			draw_surface_ext((IntType)(global::render_surface_indirect_raydata), IntType(0), IntType(0), (RealType)global::render_width / ww, (RealType)global::render_height / hh, 0.0, c_white, 1.0);
 			gpu_set_blendmode(bm_normal);
 			withOne (Object, global::render_shader_obj, noone)
@@ -502,14 +485,12 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
-			finish("sync_resolve_draw_wait");
 		}
 		if (global::_app->project_render_indirect_blur_radius > IntType(0))
 		{
 			surface_set_target((IntType)(global::render_surface_hdr.ValueRef(IntType(0))));
 		{
 			draw_clear_alpha(c_black, 0.0);
-			finish("sync_blur_target_clear");
 			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_high_indirect_blur);
 			withOne (Object, global::render_shader_obj, noone)
 			{
@@ -518,7 +499,6 @@ namespace CppProject
 			}
 			
 			gpu_set_blendmode_ext(bm_one, bm_zero);
-			finish("sync_blur_setup");
 			draw_surface_exists(global::render_surface_hdr.Value(IntType(1)), IntType(0), IntType(0));
 			gpu_set_blendmode(bm_normal);
 			withOne (Object, global::render_shader_obj, noone)
@@ -526,21 +506,17 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
-			finish("sync_blur_draw_wait");
 		}
 		indirectsurf = (global::_app->project_render_indirect_blur_radius > IntType(0) ? VarType(global::render_surface_hdr.Value(IntType(0))) : VarType(global::render_surface_hdr.Value(IntType(1))));
 		surface_set_target((IntType)(global::render_surface_shadows));
 	{
 		gpu_set_blendmode(bm_add);
-		finish("sync_add_target_setup");
 		draw_surface_exists(indirectsurf, IntType(0), IntType(0));
 		gpu_set_blendmode(bm_normal);
 	}
 		surface_reset_target();
-		finish("sync_add_draw_wait");
 		render_pass_capture(e_render_pass_INDIRECT, indirectsurf);
 		render_pass_capture(e_render_pass_INDIRECT_SHADOWS, global::render_surface_shadows);
-		finish("sync_indirect_capture");
 	}
 	
 	VarType render_high_lighting(VarType ssaosurf)

@@ -6269,6 +6269,8 @@
 				"custom": "Custom temperature..."
 			},
 			"strength": "Strength",
+			"strength_stop_down": "-1 stop (half)",
+			"strength_stop_up": "+1 stop (double)",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",

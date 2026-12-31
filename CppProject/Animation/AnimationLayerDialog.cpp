@@ -204,10 +204,6 @@ namespace CppProject
 				for (auto* button : {up, down, solo, unmuteAll})
 					stackActions->addWidget(button);
 				tracks->addLayout(stackActions);
-				moveToPlayhead = new QPushButton("Move selected layer to playhead");
-				TargetName(moveToPlayhead, "layerMoveToPlayhead");
-				moveToPlayhead->setToolTip("Move the saved layer to the current marker. Keep its other properties and unapplied form edits.");
-				tracks->addWidget(moveToPlayhead);
 				columns->addWidget(tracksBox, 1);
 				root->addLayout(columns, 1);
 				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
@@ -234,7 +230,6 @@ namespace CppProject
 				connect(update, &QPushButton::clicked, this, [this] { EditLayer(true); });
 				connect(up, &QPushButton::clicked, this, [this] { MoveLayer(-1); });
 				connect(down, &QPushButton::clicked, this, [this] { MoveLayer(1); });
-				connect(moveToPlayhead, &QPushButton::clicked, this, [this] { MoveLayerToPlayhead(); });
 				connect(solo, &QPushButton::clicked, this, [this] { ActiveSet(false); });
 				connect(unmuteAll, &QPushButton::clicked, this, [this] { ActiveSet(true); });
 				connect(remove, &QPushButton::clicked, this, [this]
@@ -276,7 +271,7 @@ namespace CppProject
 				Refresh(true, QString(), true);
 			}
 
-			void Refresh(bool force = false, const QString& wantedLayer = QString(), bool reset = false, bool preserveFields = false)
+			void Refresh(bool force = false, const QString& wantedLayer = QString(), bool reset = false)
 			{
 				const auto nextCatalog = global::_app ? global::_app->animation_clip_catalog : nullptr;
 				const auto* tl = FindAnimationLayerTarget(targetId);
@@ -285,7 +280,7 @@ namespace CppProject
 				{
 					const QString clipId = reset ? QString() : SelectedId(clips);
 					const QString layerId = reset ? QString() : wantedLayer.isEmpty() ? SelectedId(layers) : wantedLayer;
-					const bool reloadFields = !preserveFields && (force || nextTrack != track || reset);
+					const bool reloadFields = force || nextTrack != track || reset;
 					const QSignalBlocker clipSignals(clips), layerSignals(layers);
 					catalog = nextCatalog;
 					track = nextTrack;
@@ -380,7 +375,6 @@ namespace CppProject
 				loadClip->setEnabled(idle);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
-				moveToPlayhead->setEnabled(editable && layerSelected);
 				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
 				const int row = layers->currentRow();
 				up->setEnabled(editable && row > 0);
@@ -412,23 +406,6 @@ namespace CppProject
 				const auto& layer = (*track)[row];
 				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
 					{"clip_id", layer.clipId}, {"start_frame", layer.sample.start}, {"order", destination}});
-			}
-
-			void MoveLayerToPlayhead()
-			{
-				if (!AnimationLayerEditorIdle())
-				{
-					status->setText("Finish the current editor operation first.");
-					return;
-				}
-				if (!CurrentTrack() || !track)
-					return;
-				const int row = layers->currentRow();
-				if (row < 0 || row >= track->size())
-					return;
-				const auto& layer = (*track)[row];
-				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
-					{"clip_id", layer.clipId}, {"start_frame", global::_app->timeline_marker.ToReal()}}, true);
 			}
 
 			void ActiveSet(bool all)
@@ -513,7 +490,7 @@ namespace CppProject
 				picker->open();
 			}
 
-			void Run(const QString& action, const QJsonObject& args, bool startOnly = false)
+			void Run(const QString& action, const QJsonObject& args)
 			{
 				const auto result = ExecuteAnimationLayerAction(action, args);
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
@@ -535,15 +512,6 @@ namespace CppProject
 					SelectId(clips, result.value.value("clip_id").toString());
 					UpdateEnabled();
 					status->setText(result.value.value("changed").toBool() ? "Saved to project history." : "Clip name is unchanged.");
-					return;
-				}
-				if (startOnly)
-				{
-					const bool changed = result.value["changed"].toBool();
-					if (changed)
-						Refresh(true, result.value["layer_id"].toString(), false, true);
-					start->setText(Number(args["start_frame"].toDouble()));
-					status->setText(changed ? "Saved to project history." : "Layer already starts at playhead.");
 					return;
 				}
 				Refresh(true, result.value.value("layer_id").toString());
@@ -725,7 +693,6 @@ namespace CppProject
 			QPushButton* remove;
 			QPushButton* up;
 			QPushButton* down;
-			QPushButton* moveToPlayhead;
 			QPushButton* solo;
 			QPushButton* unmuteAll;
 		};

@@ -359,7 +359,7 @@ jobs:
           anyio.run(ping)
           PY
           python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port" | tee "$smoke/locked-cut.log"
-          grep -F 'native locked camera baseline blocks authored inspection until unlock' "$smoke/locked-cut.log"
+          grep -F 'native locked camera authored inspection exact render and persistence without editing passed' "$smoke/locked-cut.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -692,7 +692,7 @@ jobs:
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
             grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
-            grep -F 'native locked camera cut sheet baseline rejects read-only inspection' "$smoke/camera-lens-ui.log"
+            grep -F 'native locked camera cut sheet refresh and marker jump preserve lock and history' "$smoke/camera-lens-ui.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'

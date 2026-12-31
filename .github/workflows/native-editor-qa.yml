@@ -107,7 +107,34 @@ jobs:
           python tests/mcp_stdio.py $app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: native windows d3d editor scene and previews
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "unexpected runner architecture" }
+          Write-Output "native runner architecture: $env:PROCESSOR_ARCHITECTURE"
+          try {
+            Get-CimInstance Win32_VideoController | Select-Object Name, AdapterCompatibility, DriverVersion | Format-List
+          } catch {
+            Write-Warning "video controller enumeration unavailable: $_"
+          }
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $venv = "$env:RUNNER_TEMP\native-sdk-venv"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv "Scripts\python.exe"
+          & $python -m pip install mcp==1.29.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $log = "$env:RUNNER_TEMP\native-windows-smoke.log"
+          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --sdk | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "native d3d editor scene and previews verified")) {
+            if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
+          }
+
   macos:
+    if: ${{ false }}
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:

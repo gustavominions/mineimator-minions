@@ -47,15 +47,11 @@ namespace CppProject
 		return !image.isNull() && image.size() == expected;
 	}
 
-	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
+	static bool save_sequence_frame_at(VarType surf, BoolType straightAlpha, const QString& target, QString& failure)
 	{
-		const int digits = QString::number(qulonglong(lastExport.total)).size();
-		const QString directory = QString::fromStdString(lastExport.path);
-		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
-		const QString target = QDir(directory).filePath(filename);
 		QFileInfo info(target);
-		if (!QFileInfo(directory).isDir() || QFileInfo(directory).canonicalFilePath() != directory ||
-			info.exists() || info.isSymLink())
+		const QString directory = info.absolutePath();
+		if (!QFileInfo(directory).isDir() || info.exists() || info.isSymLink())
 		{
 			failure = "PNG sequence destination is unavailable or occupied: " + target;
 			return false;
@@ -77,6 +73,28 @@ namespace CppProject
 			return false;
 		}
 		return true;
+	}
+
+	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
+	{
+		const int digits = QString::number(qulonglong(lastExport.total)).size();
+		const QString directory = QString::fromStdString(lastExport.path);
+		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
+		const QString target = QDir(directory).filePath(filename);
+		if (!QFileInfo(directory).isDir() || QFileInfo(directory).canonicalFilePath() != directory)
+		{
+			failure = "PNG sequence destination is unavailable or occupied: " + target;
+			return false;
+		}
+		return save_sequence_frame_at(surf, straightAlpha, target, failure);
+	}
+
+	static StringType native_sequence_frame_path(VarType filename, RealType frame, RealType totalframes)
+	{
+		const IntType totallen = string_length(string(totalframes));
+		StringType numstr = string(frame);
+		numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
+		return filename_new_ext(filename, /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15);
 	}
 
 	VarType eval_solve(VarType a, VarType b, VarType op)
@@ -179,7 +197,7 @@ namespace CppProject
 		if (lastExport.mcpStarted && lastExport.type == "image_sequence")
 			fn = StringType(QString::fromStdString(lastExport.path));
 		else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
-			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);
+			fn = native_sequence_frame_path(sStr(export_filename), RealType(1), RealType(lastExport.total));
 		else
 			fn = sStr(export_filename);
 		
@@ -365,16 +383,13 @@ namespace CppProject
 				}
 				else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
 				{
-					RealType totalframes;
-					IntType totallen;
-					StringType numstr;
-					totalframes = RealType(lastExport.total);
-					totallen = string_length(string(totalframes));
-					numstr = string(sReal(exportmovie_frame) + IntType(1));
-					numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
-					if (!surface_save_lib(sVar(export_surface), filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15), !global::render_background))
+					const StringType targetPath = native_sequence_frame_path(sStr(export_filename),
+						sReal(exportmovie_frame) + IntType(1), RealType(lastExport.total));
+					const QString target = targetPath.QStr();
+					QString failure;
+					if (!save_sequence_frame_at(sVar(export_surface), !global::render_background, target, failure))
 					{
-						lastExport.Fail("frame image save failed");
+						lastExport.Fail(failure.toStdString());
 						export_done_movie(self);
 						error(/*"error/export_movie"*/ STR(119));
 						return false;

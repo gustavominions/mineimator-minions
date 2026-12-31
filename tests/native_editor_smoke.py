@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--sdk", action="store_true")
     parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
     parser.add_argument("--signal-chamber-output", type=Path)
     parser.add_argument("--cinematic-look-output", type=Path)
@@ -105,6 +106,17 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
+                if opts.sdk:
+                    subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),
+                                    "--port", str(port), "--executable", str(app), "--disposable-editor"],
+                                   env=env, check=True, timeout=120)
+                    print("native editor SDK scene and live protocol verified", flush=True)
+                    output.flush()
+                    for path in (log, app.parent / "logs" / "latest.log"):
+                        if path.is_file():
+                            for line in path.read_text(errors="replace").splitlines():
+                                if "GL_RENDERER:" in line or "GL_VENDOR:" in line or "Graphics device:" in line:
+                                    print(line, flush=True)
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
                 if opts.production_check is not None:
                     extra = ()

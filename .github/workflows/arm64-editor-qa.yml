@@ -64,7 +64,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19-arm64/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19-arm64/install
-          key: qt-static-macos15-arm64-${{ steps.compiler.outputs.hash }}-${{ env.QT5_COMMIT }}-${{ env.QTBASE_COMMIT }}-${{ hashFiles('Setup.sh') }}-v1
+          key: qt-static-macos15-arm64-${{ steps.compiler.outputs.hash }}-${{ env.QT5_COMMIT }}-${{ env.QTBASE_COMMIT }}-dc10fbebe12d9f1122a2448dc80cbbb070232a76e1f784ec460ac2a6efdf2533-v1
 
       - name: extract dependency sources
         run: sh Setup.sh Sources arm64
@@ -160,4 +160,20 @@ jobs:
           DYLD_PRINT_LIBRARIES=1 "$app" --ignore-gamingoverlay 2>"$RUNNER_TEMP/editor-dyld.log"
           grep -F "editor-install/Data/Libraries/libomp.dylib" "$RUNNER_TEMP/editor-dyld.log"
           python3 tests/mcp_stdio.py "$app"
+          test -z "$(git status --porcelain)"
+
+      - name: native arm64 editor scene and previews
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          uname -m
+          system_profiler SPDisplaysDataType || true
+          app="$RUNNER_TEMP/editor-install/Mine-imator"
+          python3 -m venv "$RUNNER_TEMP/native-sdk-venv"
+          python="$RUNNER_TEMP/native-sdk-venv/bin/python"
+          "$python" -m pip install mcp==1.29.0
+          "$python" tests/native_editor_smoke.py --disposable-editor "$app" --gfx gl --sdk | tee "$RUNNER_TEMP/native-arm64-smoke.log"
+          grep -F 'native editor SDK scene and live protocol verified' "$RUNNER_TEMP/native-arm64-smoke.log"
+          grep -F 'GL_RENDERER:' "$RUNNER_TEMP/native-arm64-smoke.log"
+          grep -F 'native gl editor scene and previews verified' "$RUNNER_TEMP/native-arm64-smoke.log"
           test -z "$(git status --porcelain)"

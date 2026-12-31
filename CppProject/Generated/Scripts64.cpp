@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PoseLibraryRuntime.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
 
@@ -158,7 +160,17 @@ namespace CppProject
 		if (!CollectAnimationLayerDocument(animationLayers))
 			return false;
 		debug_timer_start();
-		project_save_start(fn, true, animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat));
+		const auto poses = global::_app->pose_library;
+		if (poses)
+		{
+			PoseCatalog validated;
+			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
+				return false;
+		}
+		project_save_start(fn, true, AnimationLayerJson::HasFadedLayers(animationLayers) ? IntType(AnimationLayerFadeProjectFormat) :
+			AnimationLayerJson::HasRepeatedLayers(animationLayers) ? IntType(AnimationLayerRepeatProjectFormat) :
+			HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
 		project_save_environment(self);
@@ -166,6 +178,8 @@ namespace CppProject
 		project_save_markers(self);
 		if (!animationLayers.clips.isEmpty())
 			SaveAnimationLayerDocument(animationLayers);
+		if (poses)
+			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
@@ -226,7 +240,8 @@ namespace CppProject
 			}
 			if (strict && resource->type == e_res_type_PACK)
 				src = project_save_pack_source(src, resource->filename.ToStr());
-			if (strict)
+			if (strict || (resource->type != e_res_type_MODEL && resource->type != e_res_type_PACK &&
+				resource->type != e_res_type_PACK_UNZIPPED))
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));
 			return true;
@@ -390,6 +405,51 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct ProjectSaveTreeOrder
+	{
+		struct Entry
+		{
+			QHash<IntType, IntType> positions;
+			int queries = 0;
+			bool ready = false;
+			bool compatible = true;
+		};
+
+		IntType Find(IntType listId, IntType timeline)
+		{
+			const List* list = FindList(listId);
+			if (!list || list->vec.size() < 64)
+				return ds_list_find_index(listId, timeline);
+			Entry& entry = lists[listId];
+			if (!entry.ready && entry.compatible && ++entry.queries >= 4)
+			{
+				entry.positions.reserve(list->vec.size());
+				for (IntType i = 0; i < list->vec.size(); ++i)
+				{
+					const VarType& value = list->vec[i].value;
+					if (!value.IsInt() || value.IsVariantRef() ||
+						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
+					{
+						entry.positions.clear();
+						entry.compatible = false;
+						break;
+					}
+					const IntType id = value.Int();
+					if (!entry.positions.contains(id))
+						entry.positions.insert(id, i);
+				}
+				entry.ready = entry.compatible;
+			}
+			if (!entry.ready || timeline < -(IntType(1) << 53) || timeline > (IntType(1) << 53))
+				return ds_list_find_index(listId, timeline);
+			return entry.positions.value(timeline, -IntType(1));
+		}
+
+		QHash<IntType, Entry> lists;
+	};
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order);
+
 	void project_save_objects(ScopeAny self)
 	{
 		json_save_array_start(/*"templates"*/ STR(3111));
@@ -400,9 +460,10 @@ namespace CppProject
 		
 		json_save_array_done();
 		json_save_array_start(/*"timelines"*/ STR(3112));
+		ProjectSaveTreeOrder treeOrder;
 		withAll (obj_timeline, self->id)
 			if (self->save)
-				project_save_timeline(ScopeAny(self));
+				project_save_timeline_indexed(ScopeAny(self), &treeOrder);
 		
 		json_save_array_done();
 		json_save_array_start(/*"resources"*/ STR(339));
@@ -645,6 +706,8 @@ namespace CppProject
 		json_save_var_color(StringType("grade_lift_color"), sInt(project_grade_lift_color));
 		json_save_var_color(StringType("grade_gamma_color"), sInt(project_grade_gamma_color));
 		json_save_var_color(StringType("grade_gain_color"), sInt(project_grade_gain_color));
+		json_save_var(StringType("grade_contrast"), sReal(project_grade_contrast));
+		json_save_var(StringType("grade_pivot"), sReal(project_grade_pivot));
 		json_save_var(/*"render_godray_step"*/ STR(3331), sVar(project_render_godray_step));
 		withOne (obj_render_preset, DsMap(global::render_preset_map).Value(sArr(project_render_preset).Value(e_renderer_STANDARD)), self->id)
 			render_preset_save_settings(self, e_renderer_STANDARD);
@@ -973,6 +1036,11 @@ namespace CppProject
 
 	void project_save_timeline(ScopeAny self)
 	{
+		project_save_timeline_indexed(self, nullptr);
+	}
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order)
+	{
 		VarType partof = sVar(part_of);
 		if (partof != null_ && !idBool(partof, save))
 			partof = null_;
@@ -981,6 +1049,8 @@ namespace CppProject
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
 		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
+		if (sVar(type) == e_tl_type_AREA_LIGHT && sVar(area_disk) > 0)
+			json_save_var_bool(StringType("area_disk"), true);
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));
@@ -1192,7 +1262,8 @@ namespace CppProject
 		else
 			json_save_var_save_id(/*"parent"*/ STR(1407), global::_app->id);
 		
-		json_save_var(/*"parent_tree_index"*/ STR(3459), ds_list_find_index(idInt(sVar(parent), tree_list), self->id));
+		const IntType parentList = idInt(sVar(parent), tree_list);
+		json_save_var(/*"parent_tree_index"*/ STR(3459), order ? order->Find(parentList, self->id) : ds_list_find_index(parentList, self->id));
 		if (sArr(value_type).Value(e_value_type_HIERARCHY))
 		{
 			json_save_var_bool(/*"lock_bend"*/ STR(2758), sVar(lock_bend));

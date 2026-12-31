@@ -31,7 +31,7 @@ def compound(name, *items):
 def sequence(name, t, values):
     return tag(9, name, bytes([t]) + pack(">i", len(values)) + b"".join(values))
 
-def make_region(folder, block, varying=False):
+def make_region(folder, block, varying=False, data_version=2975, y_pos=-4, biome="minecraft:plains", skylight=True):
     folder.mkdir(parents=True, exist_ok=True)
     sky, blocklight = bytearray(), bytearray()
     for i in range(2048):
@@ -40,14 +40,14 @@ def make_region(folder, block, varying=False):
         blocklight.append((1 + x // 4) | ((1 + (x + 1) // 4) << 4))
     locations = bytearray(4096)
     body = bytearray()
-    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 if varying else [block]
+    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 + ["minecraft:cave_air"] * 2 if varying else [block]
     for x, material in enumerate(materials):
-        lava = x >= 2
+        lava = 2 <= x <= 5
         unlit = 2 <= x <= 3
         palette = [text("Name", material) + (compound("Properties", text("level", "0")) if lava else b"") + b"\0"]
         packed = b""
-        if x in (3, 5):
-            palette.append(text("Name", "minecraft:stone") + b"\0")
+        if x in (3, 5, 7):
+            palette.append(text("Name", "minecraft:void_air" if x == 7 else "minecraft:stone") + b"\0")
             words = [0] * 255 + [1 << 60]
             packed = tag(12, "data", pack(">i", len(words)) + b"".join(pack(">q", word) for word in words))
         light = b""
@@ -55,14 +55,14 @@ def make_region(folder, block, varying=False):
             stored = bytes([255]) * 2048 if x == 4 else bytes([255]) * 2047 + bytes([15])
             light = tag(7, "BlockLight", pack(">i", 2048) + stored)
         elif not unlit:
-            light = (tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048))
+            light = ((tag(7, "SkyLight", pack(">i", 2048) + (bytes(sky) if varying else bytes([255]) * 2048)) if skylight else b"")
                      + tag(7, "BlockLight", pack(">i", 2048) + (bytes(blocklight) if varying else bytes(2048))))
         section = (tag(1, "Y", bytes([4]))
                    + compound("block_states", sequence("palette", 10, palette), packed)
-                   + compound("biomes", sequence("palette", 8, [string("minecraft:plains")]))
+                   + compound("biomes", sequence("palette", 8, [string(biome)]))
                    + light + b"\0")
-        chunk = compound("", integer("DataVersion", 2975), integer("xPos", x),
-                         integer("yPos", -4), integer("zPos", 0), text("Status", "full"),
+        chunk = compound("", integer("DataVersion", data_version), integer("xPos", x),
+                         integer("yPos", y_pos), integer("zPos", 0), text("Status", "minecraft:full" if data_version >= 4554 else "full"),
                          long("LastUpdate", 0), long("InhabitedTime", 0),
                          tag(1, "isLightOn", b"\0" if unlit else b"\x01"),
                          sequence("sections", 10, [section]),
@@ -87,8 +87,8 @@ level = compound("", compound("Data", text("LevelName", "fixture world"),
 make_region(p / "region", "minecraft:stone", True)
 make_region(p / "DIM-1" / "region", "minecraft:netherrack")
 
-def player_fields(x, y, z, yaw, pitch, dimension, uuid_tail):
-    return (integer("DataVersion", 2975)
+def player_fields(x, y, z, yaw, pitch, dimension, uuid_tail, data_version=2975):
+    return (integer("DataVersion", data_version)
             + tag(11, "UUID", pack(">iiiii", 4, 0, 0, 0, uuid_tail))
             + sequence("Pos", 6, [pack(">d", n) for n in (x, y, z)])
             + sequence("Rotation", 5, [pack(">f", n) for n in (yaw, pitch)])
@@ -115,3 +115,22 @@ def player_world(folder, embedded=False):
 
 player_world(p / "player-order")
 player_world(p / "player-embedded", True)
+
+def respawn_world(folder, dimension, embedded=False):
+    folder.mkdir(parents=True, exist_ok=True)
+    data = (text("LevelName", "1.21.9 respawn fixture")
+            + integer("version", 19133) + integer("DataVersion", 4554)
+            + compound("spawn", text("dimension", dimension),
+                       tag(11, "pos", pack(">iiii", 3, 8, 81, 9)),
+                       tag(5, "yaw", pack(">f", 0)), tag(5, "pitch", pack(">f", 0))))
+    if embedded:
+        data += compound("Player", player_fields(6, 81, 7, 0, 0, "minecraft:overworld", 4, 4554))
+    (folder / "level.dat").write_bytes(gzip.compress(compound("", compound("Data", data)), mtime=0))
+    make_region(folder / "region", "minecraft:stone", data_version=4554)
+    if dimension == "minecraft:the_nether":
+        make_region(folder / "DIM-1" / "region", "minecraft:netherrack", data_version=4554, y_pos=0,
+                    biome="minecraft:nether_wastes", skylight=False)
+
+respawn_world(p / "spawn-nether", "minecraft:the_nether")
+respawn_world(p / "spawn-player", "minecraft:the_nether", True)
+respawn_world(p / "spawn-unknown", "fixture:missing")

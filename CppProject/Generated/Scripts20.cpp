@@ -208,8 +208,89 @@ namespace CppProject
 				action_tl_only_render_glow_tree(DsList(idInt(tl, tree_list)).Value(i), nval, hobj);
 	}
 	
+	static BoolType apply_explicit_parent(ScopeAny self, obj_history* history, BoolType undo)
+	{
+		const VarType id = save_id_find(history->parent_explicit_id);
+		const VarType parent = save_id_find(undo ? history->parent_explicit_old_parent : history->new_parent);
+		obj_timeline* tl = id == null_ ? nullptr : ObjTypeOpt(obj_timeline, id.ToInt());
+		if (!tl || parent == null_ || (parent != global::_app->id && !ObjTypeOpt(obj_timeline, parent.ToInt())) ||
+			id == parent || tl_has_child(ScopeAny(tl->id), parent))
+			return false;
+		const ArrType& positions = undo ? history->parent_explicit_old_positions : history->parent_explicit_new_positions;
+		const IntType count = ds_list_size(tl->keyframe_list);
+		if (positions.Size() != 0 && positions.Size() != count + 2)
+			return false;
+		for (IntType k = 0; positions.Size() != 0 && k < count; ++k)
+			if (!ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(k).ToInt()))
+				return false;
+		const IntType index = undo ? history->parent_explicit_old_index : history->new_index;
+		tl_set_parent(ScopeAny(tl->id), parent, index, false, null_, false);
+		if (positions.Size() != 0)
+		{
+			tl_value_set_vec3(ScopeAny(tl->id), e_value_POS_X, positions.Value(0));
+			tl_value_set_vec3(ScopeAny(tl->id), e_value_POS_X, positions.Value(1), true);
+			for (IntType k = 0; k < count; ++k)
+			{
+				auto* key = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(k).ToInt());
+				for (IntType axis = 0; axis < 3; ++axis)
+					key->value[e_value_POS_X + axis] = positions.Value(k + 2).Value(axis);
+			}
+			tl_update_values(ScopeAny(tl->id));
+		}
+		tl_update_list(self);
+		tl_update_matrix(self);
+		return true;
+	}
+
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions)
+	{
+		obj_timeline* tl = ObjTypeOpt(obj_timeline, timeline);
+		if (!tl || tl->parent == parent || parent == null_ || tl->parent == null_ ||
+			(parent != global::_app->id && !ObjTypeOpt(obj_timeline, parent.ToInt())) ||
+			tl_has_child(ScopeAny(timeline), parent) || timeline == parent)
+			return false;
+		const IntType oldIndex = ds_list_find_index(idInt(tl->parent, tree_list), timeline);
+		if (oldIndex < 0)
+			return false;
+		ArrType oldPositions;
+		const IntType count = ds_list_size(tl->keyframe_list);
+		if (positions.Size() != 0)
+		{
+			if (positions.Size() != count + 2)
+				return false;
+			oldPositions.Append(tl_value_get_vec3(ScopeAny(timeline), e_value_POS_X));
+			oldPositions.Append(tl_value_get_vec3(ScopeAny(timeline), e_value_POS_X, true));
+			for (IntType k = 0; k < count; ++k)
+			{
+				auto* key = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(k).ToInt());
+				if (!key)
+					return false;
+				oldPositions.Append(point3D(key->value.Value(e_value_POS_X), key->value.Value(e_value_POS_Y), key->value.Value(e_value_POS_Z)));
+			}
+		}
+		auto* history = static_cast<obj_history*>(Obj(history_set(self, ID_action_tl_parent)));
+		history->parent_explicit = true;
+		history->parent_explicit_id = save_id_get(timeline);
+		history->parent_explicit_old_parent = save_id_get(tl->parent);
+		history->parent_explicit_old_index = oldIndex;
+		history->new_parent = save_id_get(parent);
+		history->new_index = ds_list_size(idInt(parent, tree_list));
+		history->parent_explicit_old_positions = oldPositions;
+		history->parent_explicit_new_positions = positions;
+		return apply_explicit_parent(self, history, false);
+	}
+
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj)
 	{
+		if (global::history_undo || global::history_redo)
+		{
+			auto* history = static_cast<obj_history*>(Obj(global::history_data));
+			if (history->parent_explicit)
+			{
+				apply_explicit_parent(self, history, global::history_undo);
+				return;
+			}
+		}
 		if (global::history_undo)
 		{
 			withOne (Object, global::history_data, self->id)

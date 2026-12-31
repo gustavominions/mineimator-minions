@@ -747,7 +747,7 @@ namespace CppProject
 		render_world_done();
 	}
 		surface_reset_target();
-		VarType tl = surface_getpixel(surf, (IntType)(gmlGlobal::mouse_x - sVar(content_x)), (IntType)(gmlGlobal::mouse_y - sVar(content_y)));
+		VarType tl = surface_getpixel_once(surf, (IntType)(gmlGlobal::mouse_x - sVar(content_x)), (IntType)(gmlGlobal::mouse_y - sVar(content_y)));
 		if (tl > IntType(0))
 		{
 			if (!ctrl && !keyboard_check(vk_control))

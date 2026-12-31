@@ -220,9 +220,46 @@ with tempfile.TemporaryDirectory(prefix="minions-spatial-graph-") as tmp:
                    for i, (actual, expected) in enumerate(zip(reopened[mode], references[True][mode])) if actual != expected]
         print(mode, "reopen changed pixels", len(changed), "samples", changed[:8], flush=True)
         assert not changed, (mode, changed[:8])
+    swapped = checker()
+    swapped["nodes"][0]["value"] = [0, 0, 1]
+    swapped["nodes"][1]["value"] = [1, 0, 0]
+    swapped_active = call("set_shader_graph", save_id=a, graph=swapped)
+    swapped_pixels = {mode: render(camera, mode) for mode in modes}
+    assert all(swapped_pixels[mode] != references[True][mode] for mode in modes)
+    math = checker()
+    math["version"] = 3
+    math["nodes"][3]["inputs"][2] = 5
+    math["nodes"].append({"id": 5, "op": "one_minus", "inputs": [3]})
+    math_active = call("set_shader_graph", save_id=a, graph=math)
+    assert math_active["graph"] == math and math_active["outputs"] == swapped_active["outputs"]
+    for mode in modes:
+        assert render(camera, mode) == swapped_pixels[mode], (mode, "math mask inversion differs from V2")
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    bad = dict(math, nodes=math["nodes"] + [{"id": 6, "op": "divide", "inputs": [3, 3]}])
+    call("set_shader_graph", save_id=a, graph=bad, error=True)
+    bad = dict(math, version=2)
+    call("set_shader_graph", save_id=a, graph=bad, error=True)
+    assert call("get_shader_graph", save_id=a) == math_active and not call("get_app_state")["project_changed"]
+    call("history_action", action="undo")
+    assert call("get_shader_graph", save_id=a) == swapped_active
+    assert {mode: render(camera, mode) for mode in modes} == swapped_pixels
+    call("history_action", action="redo")
+    assert call("get_shader_graph", save_id=a) == math_active
+    assert {mode: render(camera, mode) for mode in modes} == swapped_pixels
+    saved = call("project_action", action="save")
+    assert saved["saved"]
+    native = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+    records = {entry["id"]: entry for entry in native["timelines"]}
+    assert json.loads(records[a]["material_graph"]) == math
+    call("project_action", action="open", path=saved["path"])
+    assert call("get_shader_graph", save_id=a) == math_active
+    assert {mode: render(camera, mode) for mode in modes} == swapped_pixels
+    call("set_shader_graph", save_id=a, graph=graph)
+    assert {mode: render(camera, mode) for mode in modes} == references[True]
     copy_id = call("duplicate_timeline", save_id=a)["save_id"]
     assert call("get_shader_graph", save_id=copy_id)["graph"] == graph
     call("set_shader_graph", save_id=copy_id, graph=None)
     assert call("get_shader_graph", save_id=a)["graph"] == graph
 
-print("spatial UV checker native render, texture alpha, history, persistence and duplicate")
+print("spatial UV checker native render, texture alpha, V3 mask inversion, history, persistence and duplicate")

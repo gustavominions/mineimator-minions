@@ -61,6 +61,11 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--sdk", action="store_true")
+    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
+    parser.add_argument("--signal-chamber-output", type=Path)
+    parser.add_argument("--cinematic-look-output", type=Path)
+    parser.add_argument("--two-shot-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -101,8 +106,31 @@ def main():
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
+                if opts.sdk:
+                    subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),
+                                    "--port", str(port), "--executable", str(app), "--disposable-editor"],
+                                   env=env, check=True, timeout=120)
+                    print("native editor SDK scene and live protocol verified", flush=True)
+                    output.flush()
+                    for path in (log, app.parent / "logs" / "latest.log"):
+                        if path.is_file():
+                            for line in path.read_text(errors="replace").splitlines():
+                                if "GL_RENDERER:" in line or "GL_VENDOR:" in line:
+                                    print(line, flush=True)
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.extended_correctness:
+                if opts.production_check is not None:
+                    extra = ()
+                    if opts.production_check == "signal_chamber":
+                        assert opts.signal_chamber_output is not None
+                        extra = ("--output-directory", str(opts.signal_chamber_output.resolve()))
+                    elif opts.production_check == "cinematic_look":
+                        assert opts.cinematic_look_output is not None
+                        extra = ("--output-directory", str(opts.cinematic_look_output.resolve()))
+                    elif opts.production_check == "two_shot_movement":
+                        assert opts.two_shot_output is not None
+                        extra = ("--output-directory", str(opts.two_shot_output.resolve()))
+                    checks = [(f"mcp_{opts.production_check}.py", extra)]
+                elif opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
@@ -136,7 +164,10 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        print(f"native {opts.gfx} editor scene and previews verified")
+        if opts.production_check:
+            print(f"native {opts.gfx} production check {opts.production_check} verified")
+        else:
+            print(f"native {opts.gfx} editor scene and previews verified")
 
 
 if __name__ == "__main__":

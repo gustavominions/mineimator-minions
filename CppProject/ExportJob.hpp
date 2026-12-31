@@ -10,11 +10,31 @@ namespace CppProject
 {
 	enum class ExportPhase { Idle, Starting, Running, Succeeded, Failed, Cancelled };
 
+	struct ExportPlan
+	{
+		double startFrame, endFrame, tempo, fps;
+		int64_t width, height;
+		std::optional<int64_t> bitrate;
+		std::string renderer;
+		bool includeAudio, removeBackground, watermark;
+		std::optional<int> pngCompression;
+	};
+
 	struct ExportJob
 	{
 		uint64_t id = 0;
 		uint64_t frames = 0;
 		uint64_t total = 0;
+		uint64_t skippedFrames = 0;
+		bool resumeExisting = false;
+		uint64_t completedSamples = 0;
+		int lastFrameSamples = 0;
+		int sampleOverride = 0;
+		int pngCompression = -1;
+		uint64_t renderIterations = 0;
+		uint64_t currentFrameIterations = 0;
+		uint64_t lastFrameIterations = 0;
+		std::optional<ExportPlan> plan;
 		ExportPhase phase = ExportPhase::Idle;
 		bool mcpStarted = false;
 		bool queueStarted = false;
@@ -33,7 +53,9 @@ namespace CppProject
 				!std::isfinite(start) || !std::isfinite(end))
 				return 0;
 
-			double count = std::ceil((end - start) / tempo * fps);
+			const double span = end - start;
+			const double scaled = span * fps;
+			double count = std::ceil(std::isfinite(scaled) ? scaled / tempo : span / tempo * fps);
 			if (!std::isfinite(count) || count >= 0x1p53)
 				return 0;
 			return count > 1 ? uint64_t(count) : 1;
@@ -59,6 +81,14 @@ namespace CppProject
 			++id;
 			frames = 0;
 			total = count;
+			skippedFrames = 0;
+			resumeExisting = false;
+			completedSamples = 0;
+			lastFrameSamples = 0;
+			sampleOverride = 0;
+			pngCompression = -1;
+			renderIterations = currentFrameIterations = lastFrameIterations = 0;
+			plan.reset();
 			phase = ExportPhase::Starting;
 			mcpStarted = fromMcp;
 			queueStarted = false;
@@ -70,6 +100,27 @@ namespace CppProject
 			cameraSaveId.clear();
 			camera.reset();
 			previousCamera.reset();
+		}
+
+		void SetSampleOverride(int count)
+		{
+			if (phase == ExportPhase::Starting && mcpStarted && count >= 1 && count <= 256)
+				sampleOverride = count;
+		}
+
+		void SetPngCompression(int level)
+		{
+			if (phase == ExportPhase::Starting && mcpStarted && type == "image_sequence" && level >= 0 && level <= 9)
+			{
+				pngCompression = level;
+				if (plan)
+					plan->pngCompression = level;
+			}
+		}
+
+		template<class T> T EffectiveSamples(const T& fallback) const
+		{
+			return Active() && mcpStarted && sampleOverride ? T(sampleOverride) : fallback;
 		}
 
 		void PinCamera(int64_t id, int64_t previous, std::string saveId)
@@ -98,10 +149,28 @@ namespace CppProject
 				phase = ExportPhase::Running;
 		}
 
-		void Frame()
+		void ObserveRenderIterations(uint64_t iterations)
+		{
+			if (phase == ExportPhase::Running && iterations >= renderIterations)
+			{
+				currentFrameIterations += iterations - renderIterations;
+				renderIterations = iterations;
+			}
+		}
+
+		void Frame(int samples = 0)
 		{
 			if (phase == ExportPhase::Running)
+			{
 				++frames;
+				lastFrameIterations = currentFrameIterations;
+				currentFrameIterations = 0;
+				if (sampleOverride && samples > 0)
+				{
+					lastFrameSamples = samples;
+					completedSamples += uint64_t(samples);
+				}
+			}
 		}
 
 		void Fail(std::string message, int64_t code = -1)
@@ -138,6 +207,15 @@ namespace CppProject
 				Fail("incomplete export");
 		}
 	};
+
+	struct NativeMovieRange
+	{
+		bool selected;
+		double start, end, fps;
+		uint64_t frames;
+	};
+
+	NativeMovieRange ReadNativeMovieRange(double fps);
 
 	inline ExportJob lastExport;
 }

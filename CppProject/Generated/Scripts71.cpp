@@ -15,6 +15,7 @@
 #include "Asset/Surface.hpp"
 #include "Asset/Shader.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "AppHandler.hpp"
 #include <array>
 #include <cstdio>
 #endif

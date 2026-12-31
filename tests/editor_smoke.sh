@@ -181,6 +181,8 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" | tee "$smoke/pose-recipe.log"
+  grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$smoke/pose-recipe.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
@@ -191,6 +193,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
 fi
 ;;
 authoring)

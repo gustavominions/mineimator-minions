@@ -3,6 +3,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <QHash>
+#include <QVector>
 #include <QUuid>
 #include <cmath>
 #include <memory>
@@ -51,6 +53,43 @@ namespace CppProject
 				for (const QJsonValue& value : rotation)
 					if (!value.isDouble() || !std::isfinite(value.toDouble()))
 						return false;
+			}
+			if (parts.size() > 32)
+			{
+				QHash<QString, int> indices;
+				indices.reserve(parts.size());
+				int i = 0;
+				for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
+					indices.insert(it.key(), i++);
+				QVector<int> parents;
+				parents.reserve(parts.size());
+				for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
+				{
+					const QString parent = it.value().toObject()["parent"].toString();
+					const int index = parent.isEmpty() ? -1 : indices.value(parent, -1);
+					if (!parent.isEmpty() && index < 0)
+						return false;
+					parents.append(index);
+				}
+				QVector<quint8> states(parts.size(), 0);
+				for (int start = 0; start < parents.size(); ++start)
+				{
+					int part = start;
+					while (part >= 0 && states[part] == 0)
+					{
+						states[part] = 1;
+						part = parents[part];
+					}
+					if (part >= 0 && states[part] == 1)
+						return false;
+					part = start;
+					while (part >= 0 && states[part] == 1)
+					{
+						states[part] = 2;
+						part = parents[part];
+					}
+				}
+				return true;
 			}
 			for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
 			{

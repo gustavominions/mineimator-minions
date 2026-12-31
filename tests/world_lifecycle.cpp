@@ -156,7 +156,7 @@ namespace CppProject
 
 	static void CheckPreviewVertexReuse()
 	{
-		Region region("r.0.0.mca");
+		Region region("r.0.0.mca", "overworld");
 		QByteArray data = QByteArray::fromHex(
 			"0a0000"
 			"03000b4461746156657273696f6e00000e74"

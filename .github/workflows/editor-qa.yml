@@ -35,6 +35,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Function/Builder.cpp'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

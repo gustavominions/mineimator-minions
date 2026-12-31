@@ -995,7 +995,22 @@ namespace CppProject
 		if (Region::loader && (Region::loader->IsActive() || Region::loader->HasPause()))
 			return false;
 
-		World::Open(StringType(self->world_regions_dir).QStr());
+		const QDir regionsDir(StringType(self->world_regions_dir).QStr());
+		QDir worldDir(regionsDir);
+		while (!worldDir.exists("level.dat") && worldDir.cdUp()) {}
+
+		QString dimension;
+		if (worldDir.exists("level.dat"))
+		{
+			const QString relative = worldDir.relativeFilePath(regionsDir.absolutePath());
+			if (relative == "region" || relative == "dimensions/minecraft/overworld/region")
+				dimension = "overworld";
+			else if (relative == "DIM-1/region" || relative == "dimensions/minecraft/the_nether/region")
+				dimension = "the_nether";
+			else if (relative == "DIM1/region" || relative == "dimensions/minecraft/the_end/region")
+				dimension = "the_end";
+		}
+		World::Open(regionsDir, dimension);
 
 		// Missing regions in dimension
 		if (!World::regions.count())
@@ -1020,10 +1035,6 @@ namespace CppProject
 		}
 
 		WorldBox box(WorldVec(boxStart.x, boxStart.y, boxStart.z), WorldVec(boxEnd.x, boxEnd.y, boxEnd.z));
-
-		// Find level.dat above the dimension's region directory
-		QDir worldDir(StringType(self->world_regions_dir).QStr());
-		while (!worldDir.exists("level.dat") && worldDir.cdUp()) {}
 
 		// Extract DataVersion and create schematic exporter
 		std::unique_ptr<SchematicExport> schematic;

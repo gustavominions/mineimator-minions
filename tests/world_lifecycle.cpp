@@ -2504,15 +2504,22 @@ namespace CppProject
 		check(AnimationLayerJson::DecodeProject(persisted,decoded),"Native layer placement saved document rejected by decoder");
 		check(AnimationLayerJson::Encode(decoded)==storedExpected,"Native layer placement decoded document changed authored fields");
 		check(project_load(scope,StringType(file),true),"Native layer placement project load rejected");
-		const auto reopenedDocument=document();
-		if (reopenedDocument!=expected)
-			std::fprintf(stderr,"layer placement reopened mismatch expected=%s actual=%s\n",
-				QJsonDocument(expected).toJson(QJsonDocument::Compact).constData(),
-				QJsonDocument(reopenedDocument).toJson(QJsonDocument::Compact).constData());
-		check(reopenedDocument==expected,"Native layer placement reopened catalog or track differs");
 		check(!global::_app->project_changed,"Native layer placement reopened project unexpectedly dirty");
 		auto* reopened=ObjTypeOpt(obj_timeline,save_id_find(StringType(targetSave)).ToInt());
 		check(reopened,"Native layer placement target lost on load");
+		global::_app->timeline_marker=RealType(4.5);
+		app_update_animate(scope,false,null_,true);
+		const auto reopenedDocument=document();
+		if (reopenedDocument!=expected)
+			std::fprintf(stderr,"layer placement evaluated reopen mismatch expected=%s actual=%s\n",
+				QJsonDocument(expected).toJson(QJsonDocument::Compact).constData(),
+				QJsonDocument(reopenedDocument).toJson(QJsonDocument::Compact).constData());
+		check(reopenedDocument==expected && !global::_app->project_changed &&
+			reopened->world_pos.Value(X_).ToReal()==baseX,"Native evaluated layer placement catalog, support or initial pose differs");
+		global::_app->timeline_marker=RealType(9);
+		app_update_animate(scope,false,null_,true);
+		check(reopened->world_pos.Value(X_).ToReal()==activeX && document()==expected && !global::_app->project_changed,
+			"Native reopened layer placement active pose differs");
 		global::_app->timeline_marker=RealType(4.5);
 		app_update_animate(scope,false,null_,true);
 		check(reopened->world_pos.Value(X_).ToReal()==baseX && project_save(scope) && savedBase()==initialBase &&

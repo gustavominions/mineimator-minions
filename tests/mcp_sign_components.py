@@ -109,8 +109,9 @@ def wait_ready(filename):
 def sign_states(document):
     signs=[]
     for row in document["timelines"]:
-        if row.get("block_build_name")!="oak_sign":
+        if row["type"]!="special_block" or row.get("block_build_name")!="sign":
             continue
+        assert row["model"]=={"name":"sign","state":{"wood":"oak","variant":"standing"}},row
         faces={}
         for child in document["timelines"]:
             if child.get("part_of")!=row["id"] or child["type"]!="text":

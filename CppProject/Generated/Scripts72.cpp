@@ -272,6 +272,11 @@ namespace CppProject
 				{
 					areaHalfX = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
 					areaHalfZ = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) }) * 0.5;
+					if (idVar(light, area_disk) > 0)
+					{
+						areaHalfZ = areaHalfX;
+						lightKind = IntType(3);
+					}
 					areaAxis = vec3(idVar(light, matrix).Value(IntType(0)), idVar(light, matrix).Value(IntType(1)), idVar(light, matrix).Value(IntType(2)));
 					if (areaHalfX <= IntType(0) || areaHalfZ <= IntType(0) || vec3_length(areaAxis) <= 0.000001)
 						continue;
@@ -752,7 +757,7 @@ namespace CppProject
 		resdif = res_eval(resdif);
 		render_apply_res(resdif);
 		VarType colorres = (idVar(resdif, type) == e_res_type_PACK ? VarType(resdif) : VarType(global::mc_res));
-		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(colorres, block_colors_fast)) : ArrType(idArr(colorres, block_colors)));
+		render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(colorres, block_colors_fast) : idArr(colorres, block_colors)));
 		BoolType hasmat, hasnorm;
 		hasmat = false;
 		hasnorm = false;

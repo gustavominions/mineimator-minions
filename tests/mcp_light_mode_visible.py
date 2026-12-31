@@ -117,6 +117,26 @@ def main():
             assert actual == expected, (renderer, actual, expected)
             selective[renderer] = actual
         print(json.dumps({"shown": shown, "hidden": hidden, "selective": selective}, indent=2))
+        assert call("project_action",action="open",path=str(root/"shown.miproject"))["loaded"]
+        def render_current():
+            calls=[("render_camera_frame",dict(camera_save_id=camera,renderer=r,width=320,height=180,
+                    samples=2,frame=0,remove_background=True,profile=True)) for r in renderers]
+            return dict(zip(renderers,map(digest,request(calls))))
+        call("select_timelines",save_ids=[cube])
+        call("project_action",action="save")
+        before=call("get_app_state")
+        applied=call("set_renderer_visibility",renderer="standard",targets=[{"save_id":light,"visible":False}])
+        assert applied["changed"]==1
+        mask=call("get_timeline",save_id=light)["renderer_visibility"]
+        assert mask=={"quick":True,"standard":False,"realistic":True}
+        assert call("get_app_state")["selected_save_ids"]==before["selected_save_ids"]
+        assert render_current()==dict(shown,standard=hidden["standard"])
+        call("history_action",action="undo")
+        assert render_current()==shown
+        call("history_action",action="redo")
+        assert render_current()==dict(shown,standard=hidden["standard"])
+        print("native renderer visibility light masks preserve exact images and shadow pass counts",flush=True)
+
 
 
 if __name__ == "__main__":

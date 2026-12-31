@@ -1386,7 +1386,7 @@ namespace CppProject
 						sampleHeight = RealType(geometry->height) * (flow ? 0.5 : 1.0);
 					}
 					RealType scaleX = (RealType)blocksize / sampleWidth;
-					RealType scaleY = geometry ? (RealType)blocksize / sampleHeight : scaleX;
+					RealType scaleY = geometry ? RealType((RealType)blocksize / sampleHeight) : scaleX;
 					draw_texture_part(tex, dx, dy, sourceX, sourceY, sampleWidth, sampleHeight, scaleX, scaleY);
 					if (opaque > 0)
 					{

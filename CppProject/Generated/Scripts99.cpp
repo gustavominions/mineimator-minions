@@ -9,11 +9,13 @@
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Asset/DataStructure.hpp"
 
 namespace CppProject
 {
 	RealType tl_update_ik_calculate(ScopeAny self)
 	{
+		auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
 		if (sVar(value).Value(e_value_IK_TARGET) == null_ && !(global::debug_show_bones && sVar(selected) > 0))
 		{
 			BoolType hadtarget = sVar(ik_target_prev) != null_;
@@ -28,6 +30,7 @@ namespace CppProject
 				sVar(ik_target_pos) = ArrType::From({ IntType(0), IntType(0), IntType(0) });
 				sVar(ik_target_angle_pos) = ArrType::From({ IntType(0), IntType(0), IntType(0) });
 				sVar(ik_matrix_prev) = null_;
+				timeline->ik_solver_parent_matrix = null_;
 				sVar(ik_blend_prev) = sVar(value).Value(e_value_IK_BLEND);
 				sVar(ik_angle_offset_prev) = sVar(value).Value(e_value_IK_ANGLE_OFFSET);
 			}
@@ -63,12 +66,33 @@ namespace CppProject
 		sVar(ik_target_angle_prev) = sVar(value).Value(e_value_IK_TARGET_ANGLE);
 		if (sVar(ik_matrix_prev) != null_)
 			matupdate = (matupdate || !array_equals(VarType::CreateRef(sVar(ik_matrix_prev)), VarType::CreateRef(sVar(matrix))));
+		const VarType modelPart = sVar(model_part);
+		const IntType bendPart = idInt(modelPart, bend_part);
+		const VarType bendOffset = idVar(modelPart, bend_offset);
+		const BoolType bendInvert = idArr(modelPart, bend_invert).RealValue(X_) > 0;
+		bool sameParentMatrix = timeline->ik_solver_parent_matrix != null_;
+		if (sameParentMatrix)
+		{
+			MatrixType& previous = timeline->ik_solver_parent_matrix.Mat();
+			for (IntType i = 0; i < 16 && sameParentMatrix; ++i)
+				sameParentMatrix = previous.Real(i) == mat.Real(i);
+		}
+		matupdate = matupdate || !sameParentMatrix ||
+			timeline->ik_solver_model_part != modelPart || timeline->ik_solver_bend_part != bendPart ||
+			timeline->ik_solver_bend_offset != bendOffset || timeline->ik_solver_bend_end_offset != offset ||
+			timeline->ik_solver_bend_invert != bendInvert;
 		blendupdate = (sVar(ik_blend_prev) != sVar(value).Value(e_value_IK_BLEND));
 		sVar(ik_blend_prev) = sVar(value).Value(e_value_IK_BLEND);
 		if (!blendupdate && !targetupdate && !poleupdate && !matupdate && (sVar(value).Value(e_value_IK_ANGLE_OFFSET) == sVar(ik_angle_offset_prev)))
 			return IntType(0);
 		sVar(ik_angle_offset_prev) = sVar(value).Value(e_value_IK_ANGLE_OFFSET);
 		sVar(ik_matrix_prev) = sVar(matrix);
+		timeline->ik_solver_parent_matrix = matrix_copy(mat);
+		timeline->ik_solver_model_part = modelPart;
+		timeline->ik_solver_bend_part = bendPart;
+		timeline->ik_solver_bend_offset = bendOffset;
+		timeline->ik_solver_bend_end_offset = offset;
+		timeline->ik_solver_bend_invert = bendInvert;
 		haspole = (sVar(value).Value(e_value_IK_TARGET_ANGLE) != null_ && sVar(value).Value(e_value_IK_TARGET) != null_);
 		if (haspole)
 		{
@@ -131,9 +155,9 @@ namespace CppProject
 		if (sVar(value).Value(e_value_IK_TARGET) != null_)
 		{
 			endpos = idVar(sVar(value).Value(e_value_IK_TARGET), world_pos);
+			sVar(ik_target_pos) = point3D_copy(endpos);
 			for (IntType i = IntType(0); i <= Z_; i++)
 				endpos[i] = lerp(jointpos[IntType(2)].Value(i), endpos.Value(i), sVar(value).Value(e_value_IK_BLEND));
-			sVar(ik_target_pos) = endpos;
 			jointlength[IntType(0)] = point3D_distance(jointpos.ValueRef(IntType(0)), jointpos.ValueRef(IntType(1)));
 			jointlength[IntType(1)] = point3D_distance(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(2)));
 			jointlength[IntType(2)] = IntType(0);
@@ -258,9 +282,9 @@ namespace CppProject
 					const auto& layer = stored.sample;
 					if (!layer.enabled || !layer.clip || layer.clip->keys.empty() || !layer.mask || layer.weight == 0)
 						continue;
-					const double end = layer.start + (layer.clip->keys.back().frame * global::_app->project_tempo.ToReal() / layer.clip->tempo) / layer.speed;
-					if (std::isfinite(end))
-						len = max({ len, RealType(std::ceil(end)) });
+					const auto end = AnimationClipEnd(layer, global::_app->project_tempo.ToReal());
+					if (end)
+						len = max({ len, RealType(std::ceil(*end)) });
 				}
 			}
 			if (ds_list_size(self->keyframe_list) == IntType(0))
@@ -368,6 +392,16 @@ namespace CppProject
 		return true;
 	}
 	
+	static bool tl_filter_last(IntType listId, VarType value)
+	{
+		const List* list = FindList(listId);
+		if (!list || list->vec.empty())
+			return true;
+		if (!(list->vec.back().value == value))
+			return false;
+		return ds_list_find_index(listId, value) == IntType(list->vec.size() - 1);
+	}
+
 	void tl_update_list_indent(ScopeAny self, RealType tllevel)
 	{
 		sReal(indent_level) = tllevel;
@@ -377,7 +411,7 @@ namespace CppProject
 			sArr(level_display).Append(true);
 			if (idInt(sInt(parent_filter), parent_filter) != global::_app->id)
 			{
-				if (ds_list_find_index(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter), sInt(parent_filter)) == (ds_list_size(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter)) - IntType(1)))
+				if (tl_filter_last(idInt(idInt(sInt(parent_filter), parent_filter), tree_list_filter), sInt(parent_filter)))
 					sArr(level_display)[sInt(level) - IntType(2)] = false;
 			}
 		}
@@ -507,6 +541,35 @@ namespace CppProject
 			}
 		if (!hasmatrixtarget)
 			return null_;
+		if (global::_app->project_matrix_order_key.IsArray())
+		{
+			const ArrType& key = global::_app->project_matrix_order_key.Arr();
+			IntType index = 0;
+			bool matches = true;
+			auto match = [&](const VarType& value) {
+				return index < key.Size() && !(key.ValueRef(index++) != value);
+			};
+			for (IntType i = 0; i < tlamount; ++i)
+			{
+				const VarType curtl = DsList(global::_app->project_timeline_list).Value(i);
+				const ArrType targets = tl_constraint_matrix_targets(curtl);
+				if (!match(curtl) || !match(idVar(curtl, parent)) || !match(VarType(targets.Size())))
+				{
+					matches = false;
+					break;
+				}
+				for (IntType j = 0; j < targets.Size(); ++j)
+					if (!match(targets.ValueRef(j)))
+					{
+						matches = false;
+						break;
+					}
+				if (!matches)
+					break;
+			}
+			if (matches && index == key.Size())
+				return global::_app->project_matrix_order_cache;
+		}
 		orderkey = ArrType::From({});
 		matrixtargets = ArrType::From({});
 		for (IntType i = IntType(0); i < tlamount; i++)
@@ -690,6 +753,11 @@ namespace CppProject
 				idBool(curtl, update_matrix) = true;
 				idBool(curtl, modifier_shake_update) = false;
 			}
+			if (idBool(curtl, modifier_values_applied) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_REACTIVE) > 0 &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_STRENGTH) != IntType(0) &&
+				idVar(curtl, value).Value(e_value_MODIFIER_AUDIO_SOURCE) != null_)
+				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
 			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl)))
@@ -738,6 +806,7 @@ namespace CppProject
 				if (transformupdate)
 				{
 					posebend = tl_update_transform(self, usepaths, updatepose, hasik);
+					BoolType audioReactiveApplied = false;
 					if (sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_INTENSITY) != IntType(0))
 					{
 						RealType shaketime;
@@ -785,6 +854,7 @@ namespace CppProject
 							RealType s_boost = max({ 0.01, IntType(1) + resp * 0.5 });
 							MatrixType audiomat = matrix_create(vec3(IntType(0), IntType(0), resp * IntType(4)), vec3(IntType(0)), vec3(s_boost, s_boost, s_boost));
 							sVar(matrix) = matrix_multiply(audiomat, sVar(matrix));
+							audioReactiveApplied = true;
 						}
 					}
 					BoolType copyrotation = false;
@@ -900,7 +970,10 @@ namespace CppProject
 								sVar(matrix)[MAT_X + axis] = (abs(posbasisdet) > 0.000001 ? RealType(constrainedposmat.RealValue(MAT_X + axis)) : RealType(copyposbefore.RealValue(axis)));
 						}
 					}
-					if (sBool(modifier_values_applied) && sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)
+					const bool lookatApplied = sBool(modifier_values_applied) &&
+						sVar(value).Value(e_value_LOOK_AT_TARGET) != null_ &&
+						sVar(value).Value(e_value_LOOK_AT_BLEND) != IntType(0);
+					if (lookatApplied)
 					{
 						MatrixType lookmat;
 						ArrType lookrot;
@@ -915,7 +988,7 @@ namespace CppProject
 						sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
 						sMat(matrix_rotation) = lookrot;
 					}
-					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0)
+					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_)) || lookatApplied || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
 					{
 						sVar(world_pos) = matrix_position(sVar(matrix));
 						if (!copyrotation)
@@ -924,22 +997,6 @@ namespace CppProject
 							matrix_remove_scale(VarType::CreateRef(sMat(matrix_rotation)));
 						}
 						sMat(matrix_render) = matrix_multiply(matrix_create(point3D_mul(sVar(rot_point_render), -IntType(1)), vec3(IntType(0)), vec3(IntType(1))), sVar(matrix));
-					}
-					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_)
-					{
-						ArrType targetrot, bendik;
-						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
-						targetrot[MAT_X] = IntType(0);
-						targetrot[MAT_Y] = IntType(0);
-						targetrot[MAT_Z] = IntType(0);
-						matrix_remove_scale(VarType::CreateRef(targetrot));
-						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
-						for (IntType axis = X_; axis <= Z_; axis++)
-						{
-							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
-							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
-						}
-						updateflags = (IntType)updateflags | (IntType)e_tl_update_BEND;
 					}
 					if (sVec(bend_pose_inherit).Real(X_) != posebend.Real(X_) || sVec(bend_pose_inherit).Real(Y_) != posebend.Real(Y_) || sVec(bend_pose_inherit).Real(Z_) != posebend.Real(Z_))
 					{
@@ -1007,6 +1064,22 @@ namespace CppProject
 					sArr(value_inherit)[e_value_BEND_ANGLE_X] = sVar(value).Value(e_value_BEND_ANGLE_X) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Y] = sVar(value).Value(e_value_BEND_ANGLE_Y) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Z] = sVar(value).Value(e_value_BEND_ANGLE_Z) * (IntType(1) - ikblend);
+					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_ &&
+						sVar(value).Value(e_value_BEND_IK_INFLUENCE) != IntType(0))
+					{
+						ArrType targetrot, bendik;
+						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
+						targetrot[MAT_X] = IntType(0);
+						targetrot[MAT_Y] = IntType(0);
+						targetrot[MAT_Z] = IntType(0);
+						matrix_remove_scale(VarType::CreateRef(targetrot));
+						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
+						for (IntType axis = X_; axis <= Z_; axis++)
+						{
+							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
+							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
+						}
+					}
 					if (sVar(type) == e_tl_type_MODEL_PART && sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_BEND) > 0)
 					{
 						VarType bendshakeoffset, bendshakestrength;

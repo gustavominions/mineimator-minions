@@ -852,7 +852,10 @@ namespace CppProject
 		e_composition_guide_RULE_OF_THIRDS,
 		e_composition_guide_RADIAL,
 		e_composition_guide_TRIANGLE,
-		e_composition_guide_CIRCULAR
+		e_composition_guide_CIRCULAR,
+		e_composition_guide_CENTER,
+		e_composition_guide_SAFE_AREA,
+		e_composition_guide_CINEMA
 	};
 	
 	enum e_bench_tab
@@ -5406,6 +5409,12 @@ namespace CppProject
 		BoolType first;
 		BoolType folder_shift;
 		BoolType folder_explicit = false;
+		BoolType parent_explicit = false;
+		VarType parent_explicit_id;
+		VarType parent_explicit_old_parent;
+		IntType parent_explicit_old_index;
+		ArrType parent_explicit_old_positions;
+		ArrType parent_explicit_new_positions;
 		ArrType save_var_old_value;
 		ArrType save_var_new_value;
 		VarType tl_context_save_id;
@@ -5621,6 +5630,14 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		VarType area_disk{false};
+		struct AudioReactiveRef
+		{
+			QString owner;
+			RealType frame;
+			enum Slot { Default, Current, Keyframe } slot;
+		};
+		QVector<AudioReactiveRef> audio_reactive_refs;
 		std::shared_ptr<const StoredAnimationTrack> animation_layer_instances;
 		VarType hobj;
 		VarType block_build_waterlogged;
@@ -7900,6 +7917,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;
 		VarType value;
@@ -7973,6 +7991,10 @@ namespace CppProject
 		VarType audio_spatial;
 		VarType audio_radius;
 		VarType audio_falloff;
+		RealType audio_fade_in = 0.0;
+		RealType audio_fade_out = 0.0;
+		RealType audio_pan = 0.0;
+		IntType audio_fade_curve = 1;
 		VarType video_start;
 		VarType video_volume;
 		VarType video_loop;
@@ -8205,6 +8227,12 @@ namespace CppProject
 		VarType ik_target_angle_prev;
 		VarType ik_target_angle_pos;
 		VarType ik_matrix_prev;
+		VarType ik_solver_parent_matrix = null_;
+		VarType ik_solver_model_part = null_;
+		IntType ik_solver_bend_part = null_;
+		VarType ik_solver_bend_offset = null_;
+		VarType ik_solver_bend_end_offset = null_;
+		BoolType ik_solver_bend_invert = false;
 		VarType ik_angle_offset_prev;
 		VarType ik_blend_prev;
 		BoolType part_matrix_update_ik;
@@ -9492,9 +9520,9 @@ namespace CppProject
 	void action_tl_lock_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_marker_color(ScopeAny self, VarType color);
 	void action_tl_marker_delete(ScopeAny self);
-	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color);
+	RealType action_tl_marker_edit(ScopeAny self, VarType name, VarType color, BoolType separate = false);
 	void action_tl_marker_editor(ScopeAny self, IntType marker);
-	void action_tl_marker_new(ScopeAny self);
+	IntType action_tl_marker_new(ScopeAny self, VarType pos = null_, VarType name = null_, VarType color = null_, BoolType showeditor = true);
 	void action_tl_marker_pos(ScopeAny self);
 	void action_tl_mode_visible(ScopeAny self, VarType enabled, VarType tl = null_, VarType hobj = null_);
 	BoolType action_tl_modifier_add(ScopeAny self, IntType modifiertype = e_modifier_PATH);
@@ -9506,6 +9534,7 @@ namespace CppProject
 	void action_tl_only_render_glow(ScopeAny self, VarType enabled);
 	void action_tl_only_render_glow_tree(VarType tl, VarType nval, VarType hobj);
 	void action_tl_parent(ScopeAny self, VarType par, IntType index, VarType hobj = null_);
+	BoolType action_tl_parent_explicit(ScopeAny self, IntType timeline, VarType parent, const ArrType& positions);
 	void action_tl_parent_tree(ScopeAny self, VarType hobj, VarType newparent, IntType newindex);
 	void action_tl_path_closed(ScopeAny self, VarType enabled);
 	void action_tl_path_closed_tree(VarType tl, VarType nval, VarType hobj);
@@ -9522,6 +9551,10 @@ namespace CppProject
 	void action_tl_path_smooth(ScopeAny self, VarType enabled);
 	void action_tl_path_smooth_tree(VarType tl, VarType nval, VarType hobj);
 	BoolType action_tl_place(ScopeAny self, BoolType restore = false);
+	inline constexpr int AreaDiskProjectFormat = 42;
+	bool HasDiskAreaLights();
+	bool area_disk_apply(obj_timeline* tl, BoolType enable);
+	void action_tl_area_disk(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror(ScopeAny self, VarType enable);
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add);
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add);
@@ -9835,10 +9868,10 @@ namespace CppProject
 	RealType block_texture_get_frame(BoolType realtime = false);
 	void block_tile_entity_banner(Scope<obj_builder_thread> self, IntType map);
 	void block_tile_entity_decorated_pot(Scope<obj_builder_thread> self, IntType map);
-	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map);
-	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map);
+	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map, VarType dataVersion = IntType(0));
+	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map, VarType dataVersion = IntType(0));
 	VarType block_tile_entity_sign_component(VarType component, BoolType parsejson = false);
-	VarType block_tile_entity_sign_text(VarType map);
+	VarType block_tile_entity_sign_text(VarType map, BoolType parsejson = true);
 	RealType block_tile_entity_skull(Scope<obj_builder_thread> self, VarType map);
 	RealType bool_to_float(VarType value);
 	RealType buffer_is_eof();
@@ -9901,7 +9934,7 @@ namespace CppProject
 	BoolType builder_read_schematic(Scope<obj_builder> self, VarType map);
 	void builder_read_schematic_blocks(Scope<obj_builder>);
 	BoolType builder_read_schematic_data(Scope<obj_builder>, IntType, IntType, IntType, IntType);
-	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly = false);
+	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly = false, VarType dataVersion = IntType(0));
 	void builder_set_block(ScopeAny, IntType, IntType, IntType, IntType, IntType, BoolType);
 	VarType builder_set_model(Scope<obj_builder_thread> self, BoolType ongeneration = false);
 	void builder_set_neighbor_face(Scope<obj_builder_thread>, IntType, IntType);
@@ -10979,6 +11012,7 @@ namespace CppProject
 	BoolType surface_get_depth_enabled(IntType);
 	IntType surface_get_max_size();
 	VarType surface_require(VarType surf, VarType w, VarType h, BoolType depth = true, IntType format = surface_rgba8unorm, BoolType depthonly = false);
+	IntType surface_prepare_save_lib(VarType surf, BoolType straightalpha);
 	RealType surface_save_lib(VarType surf, VarType fn, BoolType straightalpha = false);
 	IntType tab_add_category(Scope<obj_tab> self, StringType name, VarType icon, IntType script, BoolType show);
 	void tab_build_hotbars(ScopeAny self);
@@ -14883,6 +14917,7 @@ namespace CppProject
 	#define ID_action_project_grade_gain_color IntType(3302)
 	#define ID_action_project_grade_contrast IntType(3303)
 	#define ID_action_project_grade_pivot IntType(3304)
+	#define ID_action_tl_area_disk IntType(3308)
 	#define ID_action_project_grade_apply IntType(3305)
 	#define ID_action_project_grade_copy IntType(3306)
 	#define ID_action_project_grade_paste IntType(3307)
@@ -18579,6 +18614,7 @@ namespace CppProject
 	#define M_project_grade_gain_color IntType(3695)
 	#define M_project_grade_contrast IntType(3696)
 	#define M_project_grade_pivot IntType(3697)
+	#define M_area_disk IntType(3700)
 	#define M_tbx_grade_contrast IntType(3698)
 	#define M_tbx_grade_pivot IntType(3699)
 	

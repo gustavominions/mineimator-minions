@@ -167,7 +167,9 @@ namespace CppProject
 			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
 				return false;
 		}
-		project_save_start(fn, true, poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+		project_save_start(fn, true, AnimationLayerJson::HasFadedLayers(animationLayers) ? IntType(AnimationLayerFadeProjectFormat) :
+			AnimationLayerJson::HasRepeatedLayers(animationLayers) ? IntType(AnimationLayerRepeatProjectFormat) :
+			HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
 			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
@@ -238,7 +240,8 @@ namespace CppProject
 			}
 			if (strict && resource->type == e_res_type_PACK)
 				src = project_save_pack_source(src, resource->filename.ToStr());
-			if (strict)
+			if (strict || (resource->type != e_res_type_MODEL && resource->type != e_res_type_PACK &&
+				resource->type != e_res_type_PACK_UNZIPPED))
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));
 			return true;
@@ -402,6 +405,51 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct ProjectSaveTreeOrder
+	{
+		struct Entry
+		{
+			QHash<IntType, IntType> positions;
+			int queries = 0;
+			bool ready = false;
+			bool compatible = true;
+		};
+
+		IntType Find(IntType listId, IntType timeline)
+		{
+			const List* list = FindList(listId);
+			if (!list || list->vec.size() < 64)
+				return ds_list_find_index(listId, timeline);
+			Entry& entry = lists[listId];
+			if (!entry.ready && entry.compatible && ++entry.queries >= 4)
+			{
+				entry.positions.reserve(list->vec.size());
+				for (IntType i = 0; i < list->vec.size(); ++i)
+				{
+					const VarType& value = list->vec[i].value;
+					if (!value.IsInt() || value.IsVariantRef() ||
+						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
+					{
+						entry.positions.clear();
+						entry.compatible = false;
+						break;
+					}
+					const IntType id = value.Int();
+					if (!entry.positions.contains(id))
+						entry.positions.insert(id, i);
+				}
+				entry.ready = entry.compatible;
+			}
+			if (!entry.ready || timeline < -(IntType(1) << 53) || timeline > (IntType(1) << 53))
+				return ds_list_find_index(listId, timeline);
+			return entry.positions.value(timeline, -IntType(1));
+		}
+
+		QHash<IntType, Entry> lists;
+	};
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order);
+
 	void project_save_objects(ScopeAny self)
 	{
 		json_save_array_start(/*"templates"*/ STR(3111));
@@ -412,9 +460,10 @@ namespace CppProject
 		
 		json_save_array_done();
 		json_save_array_start(/*"timelines"*/ STR(3112));
+		ProjectSaveTreeOrder treeOrder;
 		withAll (obj_timeline, self->id)
 			if (self->save)
-				project_save_timeline(ScopeAny(self));
+				project_save_timeline_indexed(ScopeAny(self), &treeOrder);
 		
 		json_save_array_done();
 		json_save_array_start(/*"resources"*/ STR(339));
@@ -987,6 +1036,11 @@ namespace CppProject
 
 	void project_save_timeline(ScopeAny self)
 	{
+		project_save_timeline_indexed(self, nullptr);
+	}
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order)
+	{
 		VarType partof = sVar(part_of);
 		if (partof != null_ && !idBool(partof, save))
 			partof = null_;
@@ -995,6 +1049,8 @@ namespace CppProject
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
 		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
+		if (sVar(type) == e_tl_type_AREA_LIGHT && sVar(area_disk) > 0)
+			json_save_var_bool(StringType("area_disk"), true);
 		if (sVar(type) == e_tl_type_MODIFIER)
 			json_save_var(/*"modifier_type"*/ STR(3409), sInt(modifier_type));
 		json_save_var_save_id(/*"temp"*/ STR(3189), sVar(temp));
@@ -1023,19 +1079,20 @@ namespace CppProject
 				json_save_var(/*"planar_mirror_roughness"*/ STR(3422), sVar(planar_mirror_roughness));
 				json_save_var_color(/*"planar_mirror_tint"*/ STR(3423), sVar(planar_mirror_tint));
 			}
-			if (sVar(smoke_sim_enabled) > 0)
-			{
-				json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));
-				json_save_var_bool(/*"smoke_sim_emit"*/ STR(3425), sVar(smoke_sim_emit));
-				json_save_var_bool(/*"smoke_sim_live_preview"*/ STR(3426), sVar(smoke_sim_live_preview));
-				json_save_var(/*"smoke_sim_density"*/ STR(3427), sVar(smoke_sim_density));
-				json_save_var(/*"smoke_sim_buoyancy"*/ STR(3428), sVar(smoke_sim_buoyancy));
-				json_save_var(/*"smoke_sim_dissipation"*/ STR(3429), sVar(smoke_sim_dissipation));
-				json_save_var(/*"smoke_sim_emission_strength"*/ STR(3430), sVar(smoke_sim_emission_strength));
-				json_save_var(/*"smoke_sim_resolution"*/ STR(3431), sVar(smoke_sim_resolution));
-				json_save_var_bool(/*"smoke_sim_baked"*/ STR(3432), sVar(smoke_sim_baked));
-				json_save_var_bool(/*"smoke_sim_affect_simulations"*/ STR(3433), sVar(smoke_sim_affect_simulations));
-			}
+		}
+		if (sVar(smoke_sim_enabled) > 0 && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
+			sVar(type) == e_tl_type_SPHERE || sVar(type) == e_tl_type_CYLINDER || sVar(type) == e_tl_type_CONE))
+		{
+			json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));
+			json_save_var_bool(/*"smoke_sim_emit"*/ STR(3425), sVar(smoke_sim_emit));
+			json_save_var_bool(/*"smoke_sim_live_preview"*/ STR(3426), sVar(smoke_sim_live_preview));
+			json_save_var(/*"smoke_sim_density"*/ STR(3427), sVar(smoke_sim_density));
+			json_save_var(/*"smoke_sim_buoyancy"*/ STR(3428), sVar(smoke_sim_buoyancy));
+			json_save_var(/*"smoke_sim_dissipation"*/ STR(3429), sVar(smoke_sim_dissipation));
+			json_save_var(/*"smoke_sim_emission_strength"*/ STR(3430), sVar(smoke_sim_emission_strength));
+			json_save_var(/*"smoke_sim_resolution"*/ STR(3431), sVar(smoke_sim_resolution));
+			json_save_var_bool(/*"smoke_sim_baked"*/ STR(3432), sVar(smoke_sim_baked));
+			json_save_var_bool(/*"smoke_sim_affect_simulations"*/ STR(3433), sVar(smoke_sim_affect_simulations));
 		}
 		json_save_var(/*"render_depth"*/ STR(3434), sVar(render_depth));
 		json_save_var_bool(/*"render_depth_custom"*/ STR(3435), sVar(render_depth_custom));
@@ -1206,7 +1263,8 @@ namespace CppProject
 		else
 			json_save_var_save_id(/*"parent"*/ STR(1407), global::_app->id);
 		
-		json_save_var(/*"parent_tree_index"*/ STR(3459), ds_list_find_index(idInt(sVar(parent), tree_list), self->id));
+		const IntType parentList = idInt(sVar(parent), tree_list);
+		json_save_var(/*"parent_tree_index"*/ STR(3459), order ? order->Find(parentList, self->id) : ds_list_find_index(parentList, self->id));
 		if (sArr(value_type).Value(e_value_type_HIERARCHY))
 		{
 			json_save_var_bool(/*"lock_bend"*/ STR(2758), sVar(lock_bend));

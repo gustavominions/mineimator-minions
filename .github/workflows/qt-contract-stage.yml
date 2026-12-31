@@ -6,8 +6,8 @@ on:
     paths:
       - '.github/workflows/qt-contract-stage.yml'
       - 'tests/qt-contract-stage/CMakeLists.txt'
-      - 'tests/grade_preset_utf8.cpp'
-      - 'CppProject/Render/GradePresetUtf8.hpp'
+      - 'tests/qt-contract-stage/animation_clip_bom.cpp'
+      - 'CppProject/Animation/AnimationClipFile.hpp'
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ env:
   JOBS: "4"
   QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
   QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
-  QT_CONTRACT_TARGETS: 'grade_preset_utf8'
+  QT_CONTRACT_TARGETS: 'animation_clip_bom'
 
 jobs:
   windows:
@@ -103,6 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
+          brew list --versions libomp || brew install libomp
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
       - name: identify compiler
@@ -116,7 +117,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-macos15-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
+          key: qt-static-macos15-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: extract dependency sources
         run: sh Setup.sh Sources x86_64
@@ -193,7 +194,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources

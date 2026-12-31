@@ -193,6 +193,24 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
         bad.write_bytes(data)
         call("import_animation_layer_clip",path=str(bad),error=True)
         assert call("get_app_state")==stable and document()==expected
+    bom_file=root/"walk-bom.miclip"
+    bom_bytes=b"\xef\xbb\xbf"+clip_bytes
+    bom_file.write_bytes(bom_bytes)
+    invalid_bom_name=json.dumps(dict(json.loads(clip_bytes),clip=dict(original_content,name="invalid-utf8"))).encode().replace(b"invalid-utf8",b"\xff",1)
+    for filename,data in {
+        "bom-only.miclip":b"\xef\xbb\xbf",
+        "double-bom.miclip":b"\xef\xbb\xbf"+bom_bytes,
+        "bom-invalid-utf8.miclip":b"\xef\xbb\xbf"+invalid_bom_name,
+        "bom-oversize.miclip":b"\xef\xbb\xbf"+b" "*131070,
+    }.items():
+        bad=root/filename
+        bad.write_bytes(data)
+        call("import_animation_layer_clip",path=str(bad),name="invalid-import",error=True)
+        assert call("get_app_state")==stable and document()==expected
+    call("import_animation_layer_clip",path=str(bom_file),name="bom imported walk",error=True)
+    assert call("get_app_state")==stable and document()==expected
+    assert clip_file.read_bytes()==copy_file.read_bytes()==clip_bytes and bom_file.read_bytes()==bom_bytes
+    print("native animation clip import baseline rejects single UTF-8 BOM",flush=True)
     previous_track=track(target)
     assert [item["id"] for item in previous_track]==[layer]
     previous_keys=persistent_keys(call("get_timeline",save_id=target))

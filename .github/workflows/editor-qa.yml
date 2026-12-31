@@ -1,4 +1,4 @@
-name: native decorated pot baseline
+name: native decorated pot baseline coordinates
 
 on:
   workflow_dispatch:

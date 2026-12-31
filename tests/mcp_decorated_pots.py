@@ -92,9 +92,10 @@ def pot_states(document):
         face={side:values["sherd_"+side] for side in sides}
         live=call("get_timeline",save_id=row["id"])
         pots.append((live["world_pos"],row["id"],face,model["name"]))
-    pots.sort(key=lambda p:p[0][0])
+    pots.sort(key=lambda p:-p[0][1])
     assert len(pots)==3,("expected all three extracted native decorated pots",pots,document["timelines"])
-    assert len({p[0][0] for p in pots})==3,pots
+    assert len({p[0][0] for p in pots})==1 and len({p[0][2] for p in pots})==1,pots
+    assert [pots[i][0][1]-pots[i+1][0][1] for i in range(2)]==[128,128],pots
     return pots
 
 
@@ -153,7 +154,7 @@ with tempfile.TemporaryDirectory(prefix="minions-decorated-pots-") as tmp:
     if opts.pot_output:
         (opts.pot_output/"review.json").write_text(json.dumps(review,indent=2),encoding="utf-8")
     full_state=legacy[0]["face"]
-    assert len(set(full_state.values()))==4 and "none" not in full_state.values(),legacy
+    assert full_state==full,legacy
     assert legacy[1]["face"]=={side:full_state[side] if side in partial else "none" for side in sides},legacy
     assert legacy[2]["face"]==dict.fromkeys(sides,"none"),legacy
     assert all(legacy_images[(0,side)]!=legacy_images[(2,side)] for side in sides), "legacy sherds must visibly differ from blank pot on every face"

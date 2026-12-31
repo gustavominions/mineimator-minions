@@ -7,6 +7,7 @@
 #include "Asset/Sprite.hpp"
 #include "Render/TexturePage.hpp"
 
+#include <cstdio>
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -242,6 +243,19 @@ namespace CppProject
 		if (!file.exists() || !file.isFile())
 			return {};
 
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (qEnvironmentVariableIsSet("MINEIMATOR_PACK_FORMAT_QA_DIR"))
+		{
+			const QString name = res->filename.ToStr().QStr();
+			if (name.startsWith("pack-format-qa-"))
+			{
+				std::fprintf(stderr, "PACK_CACHE_QA_FILE %s %lld %lld %s\n", name.toUtf8().constData(),
+					(long long)file.size(), (long long)file.lastModified().toMSecsSinceEpoch(),
+					file.absoluteFilePath().toUtf8().constData());
+				std::fflush(stderr);
+			}
+		}
+#endif
 		return { file.size(), file.lastModified().toMSecsSinceEpoch() };
 	}
 
@@ -342,7 +356,22 @@ namespace CppProject
 
 		const Source sourceInfo = SourceInfo();
 		if (sourceInfo.size >= 0 && (sourceInfo.size != sourceSize || sourceInfo.modified != sourceModified))
+		{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (qEnvironmentVariableIsSet("MINEIMATOR_PACK_FORMAT_QA_DIR"))
+			{
+				const QString name = res->filename.ToStr().QStr();
+				if (name.startsWith("pack-format-qa-"))
+				{
+					std::fprintf(stderr, "PACK_CACHE_QA_SOURCE %s %lld %lld %lld %lld\n",
+						name.toUtf8().constData(), (long long)sourceSize, (long long)sourceModified,
+						(long long)sourceInfo.size, (long long)sourceInfo.modified);
+					std::fflush(stderr);
+				}
+			}
+#endif
 			return Reject("source changed");
+		}
 
 		return true;
 	}

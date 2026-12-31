@@ -47,7 +47,7 @@ def png(base):
 def lines():
     return args.trace.read_text(encoding="utf-8",errors="replace")
 
-def wait_report(filename, project, cache):
+def wait_report(filename,project,offset,cache=None):
     pat=re.compile(r"PACK_FORMAT_QA "+re.escape(filename)+r" (-?\d+) ([01]) (.+)")
     maskpat=re.compile(r"PACK_BANNER_MASK "+re.escape(filename)+r" ([01]) (.+)")
     until=time.monotonic()+180
@@ -55,23 +55,49 @@ def wait_report(filename, project, cache):
     while time.monotonic()<until:
         app=call("get_app_state")
         entries=call("list_resources")["resources"]
-        report=[m for m in pat.finditer(lines()) if int(m.group(2))==cache]
-        masks=list(maskpat.finditer(lines()))
-        last=(app,entries,[(m.group(1),m.group(2),m.group(3)) for m in report])
+        trace=lines()[offset:]
+        reports=list(pat.finditer(trace))
+        masks=list(maskpat.finditer(trace))
+        last=(app,entries,[(m.group(1),m.group(2),m.group(3)) for m in reports])
         if app["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve()==project.resolve() and \
-            any(x["filename"]==filename and x["ready"] for x in entries) and report and masks:
-            m=report[-1]
-            output=args.output/(filename+("-warm.png" if cache else "-cold.png"))
+            any(x["filename"]==filename and x["ready"] for x in entries) and reports and masks:
+            m=reports[-1]
+            actual_cache=int(m.group(2))
+            output=args.output/(filename+("-warm.png" if actual_cache else "-cold.png"))
             if output.is_file():
+                assert cache is None or actual_cache==cache,("unexpected native cache status",filename,cache,actual_cache,trace[-2000:])
                 with Image.open(output) as image:
                     rgba=image.convert("RGBA")
                     assert rgba.size==(64,64),rgba.size
                     pixels=rgba.tobytes()
-                cachefile=Path(m.group(3).strip())
-                if cache or (cachefile.is_file() and cachefile.stat().st_size>0):
-                    return int(m.group(1)),int(masks[-1].group(1)),masks[-1].group(2),pixels
+                return int(m.group(1)),int(masks[-1].group(1)),masks[-1].group(2),pixels,Path(m.group(3).strip()),actual_cache,output
         time.sleep(.25)
     raise AssertionError(("native pack format report/cache missing",filename,cache,last))
+
+def cache_stamp(path):
+    try:
+        stat=path.stat()
+        if stat.st_size>0:
+            return stat.st_ino,stat.st_mtime_ns,stat.st_size
+    except FileNotFoundError:
+        pass
+    return None
+
+def wait_cache(path,previous=None):
+    until=time.monotonic()+60
+    while time.monotonic()<until:
+        stamp=cache_stamp(path)
+        if stamp is not None and stamp!=previous:
+            return stamp
+        time.sleep(.1)
+    raise AssertionError(("native cache writer did not commit",str(path),previous,cache_stamp(path)))
+
+def source_stamp(path):
+    try:
+        stat=path.stat()
+        return str(path),stat.st_size,stat.st_mtime_ns//1000000
+    except FileNotFoundError:
+        return str(path),None,None
 
 args.output.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="minions-modern-pack-format-") as tmp:
@@ -91,16 +117,43 @@ with tempfile.TemporaryDirectory(prefix="minions-modern-pack-format-") as tmp:
             archive.writestr("pack.mcmeta",json.dumps({"pack":{"description":"original banner format test",**metadata}}))
             archive.writestr("assets/minecraft/textures/entity/banner/banner_base.png",png(True))
             archive.writestr("assets/minecraft/textures/entity/banner/base.png",png(False))
+        offset=len(lines())
         imported=call("import_asset",path=str(pack),type="pack")
         filename=imported["filename"]
         projectfile=project/(name+".miproject")
-        cold=wait_report(filename,projectfile,0)
+        cold=wait_report(filename,projectfile,offset,0)
+        (args.output/(filename+"-initial.png")).write_bytes(cold[6].read_bytes())
+        initial_cache=wait_cache(cold[4])
+        shared=Path.home()/"Mine-imator"/"Packs"/filename
+        print("native source before save",name,source_stamp(project/filename),source_stamp(shared),flush=True)
         saved=Path(call("project_action",action="save")["path"])
         assert (project/filename).read_bytes()==pack.read_bytes()
+        print("native source after save",name,source_stamp(project/filename),source_stamp(shared),flush=True)
         call("project_action",action="new",name="pack format teardown")
+        offset=len(lines())
         assert call("project_action",action="open",path=str(saved))["loaded"]
-        warm=wait_report(filename,saved,1)
-        assert warm==cold,(name,cold[:3],warm[:3])
+        reopened=wait_report(filename,saved,offset)
+        assert reopened[:4]==cold[:4],(name,cold[:3],reopened[:3])
+        (args.output/(filename+"-first-reopen.png")).write_bytes(reopened[6].read_bytes())
+        print("native first reopen",name,"cache",reopened[5],flush=True)
+        if reopened[5]==0:
+            changed=re.findall(r"PACK_CACHE_QA_SOURCE "+re.escape(filename)+r" (-?\d+) (-?\d+) (-?\d+) (-?\d+)",lines()[offset:])
+            assert len(changed)==1,(name,"unexpected first reopen cache miss",changed,lines()[offset:][-2000:])
+            old_size,old_time,new_size,new_time=map(int,changed[0])
+            assert old_size==new_size==pack.stat().st_size and old_time!=new_time,(name,changed)
+            source_files=re.findall(r"PACK_CACHE_QA_FILE "+re.escape(filename)+r" (-?\d+) (-?\d+) (.+)",lines()[offset:])
+            matches=[Path(path.strip()) for size,mtime,path in source_files if int(size)==new_size and int(mtime)==new_time]
+            assert matches and all(path.resolve() in {(project/filename).resolve(),shared.resolve()} for path in matches),(name,source_files)
+            assert any(source_stamp(path)[1:]==(new_size,new_time) for path in matches),(name,source_files)
+            print("native cache refreshed after first save changed source timestamp",name,changed[0],flush=True)
+            wait_cache(reopened[4],initial_cache)
+            call("project_action",action="new",name="pack format teardown")
+            offset=len(lines())
+            assert call("project_action",action="open",path=str(saved))["loaded"]
+            warm=wait_report(filename,saved,offset,1)
+        else:
+            warm=reopened
+        assert warm[5]==1 and warm[:4]==cold[:4],(name,cold[:3],warm[:3],warm[5])
         print("native pack format roundtrip",name,"format",cold[0],"mask",cold[1],"pattern",cold[2],flush=True)
         outcomes[name]=(wanted,cold)
     legacy=outcomes["legacy"][1]

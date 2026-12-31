@@ -3856,8 +3856,7 @@ namespace CppProject
 			if (frames == 3)
 				check(target == expected && QFileInfo(target).isFile(), "short PNG toast control does not open first frame");
 			else
-				check(target == prefix + "_1.png" && !QFileInfo(target).exists() && QFileInfo(expected).isFile(),
-					"padded PNG toast baseline did not target missing first frame");
+				check(target == expected && QFileInfo(target).isFile(), "padded PNG toast did not target first frame");
 			std::fprintf(stderr, "native legacy PNG toast %d-frame first SHA256 %s\n", frames,
 				QCryptographicHash::hash(read(expected), QCryptographicHash::Sha256).toHex().constData());
 			std::fflush(stderr);
@@ -3867,7 +3866,7 @@ namespace CppProject
 				prepare();
 				return true;
 			}
-			std::fprintf(stderr, "native legacy PNG toast baseline links missing padded frame\n");
+			std::fprintf(stderr, "native legacy PNG toast opens actual padded first frame\n");
 			std::fflush(stderr);
 			phase = -1;
 			qApp->exit(0);

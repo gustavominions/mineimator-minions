@@ -532,12 +532,27 @@ namespace CppProject
 				const double startValue = start->text().toDouble(&startOk);
 				const double speedValue = speed->text().toDouble(&speedOk);
 				const double weightValue = weight->text().toDouble(&weightOk);
-				const double fadeInValue = fadeIn->text().toDouble(&fadeInOk) / 100.0;
-				const double fadeOutValue = fadeOut->text().toDouble(&fadeOutOk) / 100.0;
+				const double fadeInPercent = fadeIn->text().toDouble(&fadeInOk);
+				const double fadeOutPercent = fadeOut->text().toDouble(&fadeOutOk);
+				double fadeInValue = fadeInPercent / 100.0;
+				double fadeOutValue = fadeOutPercent / 100.0;
 				if (!startOk || !speedOk || !weightOk || !fadeInOk || !fadeOutOk)
 				{
 					status->setText("Start, speed, weight and fades must be numbers.");
 					return;
+				}
+				if (existing && track)
+				{
+					const QString id = SelectedId(layers);
+					for (const auto& layer : *track)
+						if (layer.id == id)
+						{
+							if (fadeInPercent == layer.sample.fadeIn * 100.0)
+								fadeInValue = layer.sample.fadeIn;
+							if (fadeOutPercent == layer.sample.fadeOut * 100.0)
+								fadeOutValue = layer.sample.fadeOut;
+							break;
+						}
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},

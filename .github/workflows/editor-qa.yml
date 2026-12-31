@@ -438,7 +438,7 @@ jobs:
             grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
             grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
             grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
-            grep -F 'native animation layer percentage baseline changes untouched fractional fades and history' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer untouched fractional fades exact no-op history weight edits and reopen passed' "$smoke/animation-layer-panel.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \

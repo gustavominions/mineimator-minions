@@ -555,11 +555,39 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     offset=opts.trace.stat().st_size
     click_control(dialog,"update")
     trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
-    rounded=dict(precise,fade_in=roundtrip,fade_out=roundtrip)
-    assert tracks(target)==[rounded] and call("get_app_state")["project_changed"],tracks(target)
-    assert call("history_action",action="undo")["ok"]
-    assert tracks(target)==[precise]
+    assert tracks(target)==[precise] and call("get_app_state")==clean,tracks(target)
     assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==precise_pixels
-    print("native animation layer percentage baseline changes untouched fractional fades and history",flush=True)
+    set_text(dialog,"weight","0.6")
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
+    weighted=dict(precise,weight=0.6)
+    assert tracks(target)==[weighted],tracks(target)
+    weighted_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    assert weighted_pixels!=precise_pixels
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[precise]
+    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==precise_pixels
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[faded],tracks(target)
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[precise]
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[weighted]
+    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==weighted_pixels
+    wait_editor_idle()
+    set_text(dialog,"fadeIn","20")
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
+    changed=dict(weighted,fade_in=0.2)
+    assert tracks(target)==[changed],tracks(target)
+    changed_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    assert changed_pixels!=weighted_pixels
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[weighted]
+    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==weighted_pixels
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[changed]
+    saved=call("project_action",action="save")
+    assert saved["saved"] and call("project_action",action="open",path=saved["path"])["loaded"]
+    wait_editor_idle()
+    assert tracks(target)==[changed]
+    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==changed_pixels
+    print("native animation layer untouched fractional fades exact no-op history weight edits and reopen passed",flush=True)
     call("project_action", action="new", name="layer-panel-finished", folder=tmp)
 print("native animation layer panel physical controls, history, persistence and reset passed")

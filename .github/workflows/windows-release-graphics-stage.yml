@@ -223,6 +223,7 @@ jobs:
             python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --camera-checks --movie-range | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native release graphical checks failed" }
             $cameraOutput = Get-Content -Raw $proof
+            if ($cameraOutput -notmatch "native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified" -or $cameraOutput -notmatch "native partial audio export restarts authored fade despite matching project timestamp") { throw "missing native partial audio fade baseline evidence" }
             if ($cameraOutput -notmatch 'native font binding project released and temporary directory removed') { throw "missing disposable font cleanup evidence" }
             if ($cameraOutput -notmatch 'native movie popup range summary follows selected and full timeline, output fps and actual export' -or $cameraOutput -notmatch 'native GUI MP4 visibility schedules exact expected visible/hidden clip gains') { throw "missing native movie range and output evidence" }
             if ($cameraOutput -notmatch 'native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers' -or

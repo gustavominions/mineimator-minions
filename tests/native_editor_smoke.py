@@ -129,6 +129,7 @@ def main():
                         ("mcp_transport_backpressure.py", ()),
                     ])
                 if opts.movie_range:
+                    checks.append(("mcp_audio_clip_export.py", ()))
                     checks.append(("mcp_native_movie_hidden_audio.py", ("--fixture-directory", str(root / "native-movie-audio"))))
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

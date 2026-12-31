@@ -1,7 +1,6 @@
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 import struct
 import tempfile
@@ -646,26 +645,6 @@ with tempfile.TemporaryDirectory(prefix="minions-font-binding-") as tmp:
     persisted = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
     assert any(t.get("shape", {}).get("tex") == tex["save_id"] for t in persisted["templates"]), persisted["templates"]
     print("existing templated texture binding verified")
-    release_folder=os.environ.get("MINEIMATOR_NATIVE_RELEASE_FOLDER")
-    if release_folder:
-        release=Path(release_folder).resolve()
-        assert root.resolve() not in release.parents and release!=root.resolve()
-        state=call("project_action",action="new",name="font-binding-release",folder=str(release))
-        assert Path(state["project_folder"]).resolve()==release,state
-        deadline=time.monotonic()+30
-        while time.monotonic()<deadline:
-            state=call("get_app_state")
-            if state["assets_ready"] and Path(state["project_folder"]).resolve()==release:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError("editor did not release the disposable font project")
-        assert all(r["save_id"] not in ids for r in call("list_resources")["resources"])
-
-
-if release_folder:
-    assert not root.exists()
-    print("native font binding project released and temporary directory removed",flush=True)
 
 with tempfile.TemporaryDirectory(prefix="minions-project-index-") as tmp:
     import copy

@@ -107,7 +107,17 @@ jobs:
           python tests/mcp_stdio.py $app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native windows d3d editor scene and previews
+      - name: generate native d3d shader cache
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $manifest = "$env:RUNNER_TEMP\native-d3d-shaders.json"
+          python tests/native_d3d_cache_stage.py --disposable-editor $app --source-root "$env:GITHUB_WORKSPACE" --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: warm native windows d3d editor scene and previews
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -132,6 +142,10 @@ jobs:
           foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "native d3d editor scene and previews verified")) {
             if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
           }
+          $nativeLog = "$env:RUNNER_TEMP\editor-install\logs\latest.log"
+          if (Select-String -Path $nativeLog -Pattern 'Compiling .* \((vs|ps|gs)_4_0\)' -Quiet) { throw "warm native run unexpectedly recompiled shaders" }
+          & $python tests/native_d3d_cache_stage.py --disposable-editor $app --source-root "$env:GITHUB_WORKSPACE" --manifest "$env:RUNNER_TEMP\native-d3d-shaders.json" --verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
     if: ${{ false }}

@@ -104,7 +104,9 @@ def main():
                 cwd=app.parent, env=env, stdout=output, stderr=subprocess.STDOUT,
             )
             try:
+                started = time.monotonic()
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                print(f"native editor assets ready after {time.monotonic()-started:.3f}s", flush=True)
                 create_project(opener, url, root / "scene")
                 if opts.sdk:
                     subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),

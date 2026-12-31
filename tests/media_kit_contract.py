@@ -27,12 +27,24 @@ def configure(path,root,success=True):
     return result.stdout
 def matching(path,media_dir,header_dir):
     link=(path/"CMakeFiles"/"Mine-imator.dir"/"link.txt").read_text()
-    args=shlex.split(link)
-    found=[str(Path(s).resolve()) for s in args if Path(s).name in names]
+    link_args=shlex.split(link)
+    found=[str(Path(s).resolve()) for s in link_args if Path(s).name in names]
     expected=[str(vendor/n) for n in other]+[str(media_dir/n) for n in media]
     assert found==expected,(found,expected)
     flags=(path/"CMakeFiles"/"Mine-imator.dir"/"flags.make").read_text()
     assert str(header_dir) in flags,flags
+    compiler_flags=[]
+    for name in ("CXX_DEFINES","CXX_INCLUDES","CXX_FLAGS"):
+        line=next(line for line in flags.splitlines() if line.startswith(name+" ="))
+        compiler_flags.extend(shlex.split(line.split("=",1)[1]))
+    result=subprocess.run([args.compiler,*compiler_flags,"-M","-x","c++","-"],
+        input="#include <libavutil/macros.h>\n",text=True,capture_output=True,timeout=30,check=True)
+    fallback=source/"External"/"Sources"/"libavutil"/"avconfig.h"
+    generated=kit/"include"/"libavutil"/"avconfig.h"
+    expected_config=generated if media_dir==kit/"lib" else fallback
+    unexpected_config=fallback if media_dir==kit/"lib" else generated
+    assert str(expected_config) in result.stdout and str(unexpected_config) not in result.stdout,result.stdout
+    print("native media avconfig dependency",expected_config,flush=True)
     return found
 with tempfile.TemporaryDirectory(prefix="media-kit-contract-") as tmp:
     root=Path(tmp)

@@ -1,5 +1,6 @@
 #pragma once
 #include "Animation/ChannelCurves.hpp"
+#include "Animation/ChannelCurveMath.hpp"
 #include "Generated/Scripts.hpp"
 #include <QCache>
 
@@ -21,6 +22,14 @@ namespace CppProject
 		return value;
 	}
 
+	inline RealType EvaluateChannelBezier(const ChannelCurves::Bezier& curve, RealType t)
+	{
+		return EvaluateIndependentCurve(curve.inX, curve.inY, curve.outX, curve.outY, t, [&] {
+			return ease_bezier_curve(VecType(0.0, 0.0), VecType(curve.inX, curve.inY),
+				VecType(curve.outX, curve.outY), VecType(1.0, 1.0), t);
+		});
+	}
+
 	inline VarType ChannelCurveProgress(const VarType& encoded, IntType channel, RealType t, const VarType& shared)
 	{
 		if (channel < e_value_POS_X || channel > e_value_SCA_Z)
@@ -31,8 +40,7 @@ namespace CppProject
 		const auto& override = (*curves)[channel - e_value_POS_X];
 		if (!override)
 			return shared;
-		return ease_bezier_curve(VecType(0.0, 0.0), VecType(override->inX, override->inY),
-			VecType(override->outX, override->outY), VecType(1.0, 1.0), t);
+		return EvaluateChannelBezier(*override, t);
 	}
 
 	inline bool CommitChannelCurveValue(obj_timeline* tl, obj_keyframe* key, const StringType& encoded)

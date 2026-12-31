@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <cstdio>
 
 namespace CppProject
 {
@@ -1370,6 +1371,21 @@ namespace CppProject
 				
 			}
 				surface_reset_target();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (type == /*"diffuse"*/ STR(1060) && qEnvironmentVariableIsSet("MINEIMATOR_TEXTURE_TIMING_QA"))
+				{
+					const QString path = anifiles.ValueRef(t).ToStr().QStr();
+					const QString marker = "assets/minions_timing/textures/block/";
+					if (path.contains(marker))
+					{
+						const QString textureName = path.mid(path.lastIndexOf(marker) + marker.size());
+						const IntType color = surface_getpixel_once(anisurf.ValueRef(f), IntType(dx + RealType(blocksize) * 0.5), IntType(dy + RealType(blocksize) * 0.5)).ToInt();
+						std::fprintf(stderr, "TEXTURE_TIMING %s %d %d %d %d\n", textureName.toUtf8().constData(), int(f),
+							int(color_get_red(color)), int(color_get_green(color)), int(color_get_blue(color)));
+						std::fflush(stderr);
+					}
+				}
+#endif
 			}
 			if (ds_map_valid(map))
 				ds_map_destroy(map);

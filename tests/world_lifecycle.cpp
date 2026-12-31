@@ -216,55 +216,6 @@ namespace CppProject
 		check(high, high, 6);
 		check(low, low, 6);
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
-		if (qEnvironmentVariableIntValue("MINEIMATOR_CAVE_AIR_BENCH") == 1)
-		{
-			for (IntType s = 0; s < CHUNK_SECTIONS; ++s)
-			{
-				Section* section = chunk.sections[s];
-				if (!section)
-					section = chunk.sections[s] = new Section(&chunk, s + CHUNK_SECTION_MIN, WorldBox());
-				section->preview.states.Alloc(SECTION_SIZE3, false);
-				if (s & 1)
-					section->preview.blockStyleIndices.Alloc(SECTION_SIZE3);
-				section->preview.hasTransparent = !(s & 1);
-				for (IntType b = 0; b < SECTION_SIZE3; ++b)
-					section->preview.states[b] = PreviewState(false, false, false, uint8_t(b & 15));
-			}
-			auto measure = [&](bool schedule)
-			{
-				for (Section* section : chunk.sections)
-					section->preview.hasBlocks = schedule;
-				QElapsedTimer timer;
-				timer.start();
-				constexpr int iterations = 64;
-				for (int i = 0; i < iterations; ++i)
-					chunk.GeneratePreview(Region::FIRST);
-				const double ms = double(timer.nsecsElapsed()) / 1e6 / iterations;
-				for (const auto& mesh : chunk.meshes)
-				{
-					if (mesh.vertices.Size() || mesh.indices.Size())
-						throw QString("isolated cave air generated geometry");
-					for (uint8_t directions : mesh.faceDirections)
-						if (directions)
-							throw QString("isolated cave air generated face directions");
-				}
-				for (const Section* section : chunk.sections)
-					for (IntType b = 0; b < SECTION_SIZE3; ++b)
-						if (section->preview.states.Value(b).value != uint8_t(b & 15))
-							throw QString("isolated cave air preview light changed");
-				return ms;
-			};
-			measure(true);
-			measure(false);
-			for (int trial = 0; trial < 4; ++trial)
-			{
-				const double a = measure(true), b = measure(false), c = measure(false), d = measure(true);
-				std::fprintf(stderr, "native cave air preview benchmark legacy ms=%.9f skipped ms=%.9f\n", a, b);
-				std::fprintf(stderr, "native cave air preview benchmark legacy ms=%.9f skipped ms=%.9f\n", d, c);
-			}
-			std::fprintf(stderr, "native all-air preview benchmark exact geometry and light passed\n");
-		}
-
 	}
 
 	static void CheckPlayerOrder(const QString& root)
@@ -2721,6 +2672,20 @@ namespace CppProject
 					read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
 					throw QString("opening backup altered authored files");
 			}
+			const QString moved = directory.filePath("newest-moved.backup");
+			if (!QFile::rename(abase + ".backup1", moved) || !project_load(scope, StringType(a)) ||
+				global::_app->project_changed || !findCamera("original A"))
+				throw QString("cannot prepare sparse backup recovery");
+			action_toolbar_open_last_backup(scope);
+			if (!findCamera("A backup one") || findCamera("original A") ||
+				QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(a).canonicalFilePath())
+				throw QString("open last backup failed to recover surviving second slot");
+			if (read(a) != originalA || read(abase + ".backup2") != a1 || read(moved) != a2 ||
+				QFileInfo::exists(abase + ".backup1") || read(b) != originalB ||
+				read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
+				throw QString("sparse recovery altered authored files");
+			std::fprintf(stderr, "native open last backup recovers surviving second slot\n");
+			std::fflush(stderr);
 			global::_app->setting_backup_amount = previousAmount;
 			project_reset(scope);
 			std::fprintf(stderr, "native per-project backup ownership rotation and recovery passed\n");

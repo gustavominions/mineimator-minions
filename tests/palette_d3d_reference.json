@@ -1,0 +1,17 @@
+{
+  "four native block types:quick:320x180": {
+    "0": "1a35ba6dcff473dc2cf77d2579c4e12a3662acbb10706e26e86b7db765dc9f05",
+    "5": "fae02760065f6403b9e7944efd3cd478bac88c8b344419adddea42c57b4612a7",
+    "10": "ec0db3f7c8295179aff4bc605a2bb5bbfda82237fd79cc4b725875d28c28a8a5"
+  },
+  "four native block types:realistic:320x180": {
+    "0": "768bf384a58baec4931b550f773131f5c38ab6fea0e76ca86955307366295f0e",
+    "5": "99dfd15aee440de24c0e05e53dc72140e30d0da3afe262e27b59cc28db1b4739",
+    "10": "22ba5c764dc465b4824fb90f615fa76070e18500eadada57a76d844e57e97d8a"
+  },
+  "four native block types:standard:320x180": {
+    "0": "14209693817b7ea06c362996b121f28addff16e4d8d23c939d87978d0a2708de",
+    "5": "23cdf4e96eb1efd7ccfaceddcd54e25db7509ec4bae614d0d37f4af872030f36",
+    "10": "d0168bb529cfeac078bf0cd8bfa40d4610dcef43b7f15a768c549b7b3d1df86b"
+  }
+}

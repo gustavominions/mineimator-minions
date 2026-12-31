@@ -117,7 +117,7 @@ jobs:
           python tests/native_d3d_cache_stage.py --disposable-editor $app --source-root "$env:GITHUB_WORKSPACE" --manifest $manifest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: warm native d3d block palette baseline
+      - name: warm native d3d block palette candidate
         timeout-minutes: 12
         shell: pwsh
         env:
@@ -144,9 +144,9 @@ jobs:
           if ($encodingProbe -ne ([string][char]0x03a9)) { throw "native diagnostics UTF-8 pipe failed" }
           $log = "$env:RUNNER_TEMP\native-windows-smoke.log"
           $shaderSource = Get-Content CppProject/Asset/Shader.cpp -Raw
-          if (!$shaderSource.Contains("ArrType arr = arrOrMatrix.ToArr();")) { throw "expected legacy palette source" }
+          if (!$shaderSource.Contains('uni.name == QLatin1String("uBlockColors");') -or !$shaderSource.Contains("submit(static_cast<const VarType&>(arrOrMatrix).Arr(), std::true_type{});")) { throw "expected clean direct palette source" }
           if ($shaderSource.Contains("PaletteStage")) { throw "stage-only shader diagnostics present" }
-          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --palette-check | Tee-Object -FilePath $log
+          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --palette-check --palette-reference "$env:GITHUB_WORKSPACE\tests\palette_d3d_reference.json" | Tee-Object -FilePath $log
           $paletteExit = $LASTEXITCODE
           $nativeLog = "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           Select-String -Path $nativeLog -Pattern 'Session started|Resources loaded|Loaded assets successfully|Graphics device:' | ForEach-Object { Write-Output $_.Line }
@@ -158,7 +158,7 @@ jobs:
           if ($compileLines.Count -ne 0) { throw "warm native run unexpectedly recompiled shaders (manifest verification exit $manifestExit)" }
           if ($manifestExit -ne 0) { exit $manifestExit }
           if ($paletteExit -ne 0) { exit $paletteExit }
-          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "PALETTE_REFERENCE", "native block palette exact mixed materials and animated colors passed", "native d3d block palette baseline and sdk verified")) {
+          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "PALETTE_REFERENCE", "native block palette exact mixed materials and animated colors passed", "native d3d block palette candidate and sdk verified")) {
             if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
           }
 

@@ -106,7 +106,7 @@ def wait_ready(filename):
     raise AssertionError(("sign scenery did not become ready",filename,resources,app))
 
 
-def sign_states(document):
+def sign_states(document,spacing=128):
     signs=[]
     for row in document["timelines"]:
         if row["type"]!="special_block" or row.get("block_build_name")!="sign":
@@ -131,7 +131,7 @@ def sign_states(document):
     signs.sort(key=lambda p:-p[0][1])
     assert len(signs)==2,("expected native sign blocks",signs,document["timelines"])
     assert signs[0][0][0]==signs[1][0][0] and signs[0][0][2]==signs[1][0][2]
-    assert signs[0][0][1]-signs[1][0][1]==128,signs
+    assert signs[0][0][1]-signs[1][0][1]==spacing,signs
     return signs
 
 
@@ -177,12 +177,80 @@ def exercise(directory,modern):
     return rows,images
 
 
+
+def mixed_world(directory):
+    world=directory/"mixed-world"
+    region_dir=world/"region"
+    region_dir.mkdir(parents=True)
+    level=root(container("Data",number("version",19133),number("DataVersion",3700),
+                         text("LevelName","Mixed sign QA"),number("SpawnX",15),
+                         number("SpawnY",65),number("SpawnZ",0)))
+    (world/"level.dat").write_bytes(gzip.compress(level,mtime=0))
+    region=bytearray(8192)
+    for chunk_x,version,modern,local_x in ((0,3700,False,15),(1,4325,True,0)):
+        words=[0]*256
+        words[0]=1 << (local_x*4)
+        section=compound(number("Y",4,1),
+            container("block_states",nlist("palette",10,[compound(text("Name","minecraft:air")),
+                      compound(text("Name","minecraft:oak_sign"),container("Properties",text("rotation","0"),
+                               text("waterlogged","false")))]),
+                      tag(12,"data",be("i",256)+be("q"*256,*words))),
+            container("biomes",nlist("palette",8,[string("minecraft:plains")])),
+            array("SkyLight",bytes([255])*2048),array("BlockLight",bytes(2048)))
+        entity=compound(text("id","minecraft:sign"),number("x",16*chunk_x+local_x),
+                        number("y",64),number("z",0),
+                        *(face_data(name,lines,modern,False) for name,lines in literal.items()),
+                        number("is_waxed",0,1))
+        data=root(number("DataVersion",version),number("xPos",chunk_x),number("zPos",0),
+                  number("yPos",-4),text("Status","minecraft:full"),nlist("sections",10,[section]),
+                  nlist("block_entities",10,[entity]))
+        import zlib
+        compressed=zlib.compress(data)
+        record=be("I",len(compressed)+1)+bytes([2])+compressed
+        count=(len(record)+4095)//4096
+        sector=len(region)//4096
+        region[chunk_x*4:chunk_x*4+4]=be("I",(sector<<8)|count)
+        region.extend(record+bytes(count*4096-len(record)))
+    (region_dir/"r.0.0.mca").write_bytes(region)
+    return world
+
+
+def exercise_mixed(directory):
+    from mcp_world_export import read_nbt
+    world=mixed_world(directory)
+    before={p:p.read_bytes() for p in world.rglob("*") if p.is_file()}
+    source=directory/"mixed.schem"
+    call("project_action",action="new",name="mixed",folder=str(directory/"mixed"))
+    result=call("export_world_schematic",world_path=str(world),dimension="overworld",
+                start=[0,64,0],end=[32,65,1],output_path=str(source))
+    assert result["saved"] and Path(result["path"])==source,result
+    doc=read_nbt(gzip.decompress(source.read_bytes()))
+    doc=doc.get("Schematic",doc)
+    assert doc["DataVersion"]==4325,doc["DataVersion"]
+    entities=doc["Blocks"]["BlockEntities"]
+    assert len(entities)==2,entities
+    assert all(p.read_bytes()==data for p,data in before.items())
+    imported=call("import_asset_to_scene",path=str(source))
+    assert imported["ok"] and imported["created_count"]>=1,imported
+    wait_ready(source.name)
+    call("set_playback",marker=0,playing=False)
+    path=Path(call("project_action",action="save")["path"])
+    signs=sign_states(json.loads(path.read_bytes()),spacing=16)
+    rows=[{"position":p[0],"faces":p[2]} for p in signs]
+    print("native mixed world sign text",json.dumps(rows),flush=True)
+    assert call("project_action",action="open",path=str(path))["loaded"]
+    wait_ready(source.name)
+    assert [{"position":p[0],"faces":p[2]} for p in sign_states(json.loads(path.read_bytes()),spacing=16)]==rows
+    return rows
+
+
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     directory=Path(tmp)
     legacy,legacy_images=exercise(directory,False)
     modern,modern_images=exercise(directory,True)
-    review={"legacy":legacy,"modern":modern,
+    mixed=exercise_mixed(directory)
+    review={"legacy":legacy,"modern":modern,"mixed":mixed,
             "legacy_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in legacy_images.items()},
             "modern_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in modern_images.items()}}
     print("native sign component review",json.dumps(review),flush=True)
@@ -191,6 +259,7 @@ with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     assert {i:row["faces"] for i,row in enumerate(legacy)}==expected,review
     assert modern[1]==legacy[1],review
     assert all(modern_images[(1,d)]==legacy_images[(1,d)] for d in ("neg-y","neg-x","pos-x","pos-y")),review
+    assert all(row['faces']==expected[0] for row in mixed),review
     assert modern==legacy,review
     assert modern_images==legacy_images,review
 print("native versioned sign literal and structured component text preserves both rendered sides",flush=True)

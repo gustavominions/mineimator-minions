@@ -1,4 +1,4 @@
-name: native sign component baseline authored defaults
+name: native sign component mixed world baseline
 
 on:
   workflow_dispatch:

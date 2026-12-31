@@ -32,6 +32,12 @@ if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
   mkdir -p "$HOME/Mine-imator"
   printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
 fi
+unset MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT
+if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ] && [ "$phase" = core ]; then
+  test ! -e "$run/trim-palette"
+  mkdir "$run/trim-palette"
+  export MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT="$run/trim-palette"
+fi
 port=47321
 display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -178,6 +184,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$run/pot-export"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_trim_palette.py" --disposable-editor "$port" --trim-output "$run/trim-palette"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"

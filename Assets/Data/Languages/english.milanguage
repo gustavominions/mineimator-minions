@@ -1145,6 +1145,10 @@
 			"custom": "Custom"
 		},
 		"frames_per_second": "Frames per second",
+		"range_selected": "Selected region: %1 to %2",
+		"range_full": "Full timeline: %1 to %2",
+		"range_frames": "%1 output frames (%2 s)",
+		"range_invalid": "Invalid render range",
 		"include_audio": "Include audio",
 		"remove_background": "Remove background",
 		"blend_mode_warning": "Custom blend modes on objects may not render correctly.",
@@ -1353,6 +1357,7 @@
 			"standard": "Standard mode",
 			"realistic": "Realistic mode",
 			"pass": "Render pass",
+			"scopes_snapshot": "Viewport scopes snapshot",
 			"pass/": {
 				"combined": "Combined",
 				"depth": "Depth",
@@ -6252,7 +6257,8 @@
 				"3200": "3200 K",
 				"5600": "5600 K",
 				"6500": "6500 K",
-				"8000": "8000 K"
+				"8000": "8000 K",
+				"custom": "Custom temperature..."
 			},
 			"strength": "Strength",
 			"volume_strength": "Volume strength",

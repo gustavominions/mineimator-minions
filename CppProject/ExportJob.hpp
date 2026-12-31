@@ -206,5 +206,14 @@ namespace CppProject
 		}
 	};
 
+	struct NativeMovieRange
+	{
+		bool selected;
+		double start, end, fps;
+		uint64_t frames;
+	};
+
+	NativeMovieRange ReadNativeMovieRange(double fps);
+
 	inline ExportJob lastExport;
 }

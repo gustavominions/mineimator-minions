@@ -900,6 +900,14 @@ namespace CppProject
 		return StartNativeMovieExport(self, fn);
 	}
 
+	NativeMovieRange ReadNativeMovieRange(double fps)
+	{
+		const bool selected = global::_app->timeline_region_start != null_;
+		const double start = selected ? global::_app->timeline_region_start.ToReal() : 0.0;
+		const double end = selected ? global::_app->timeline_region_end.ToReal() : global::_app->timeline_length.ToReal();
+		return {selected, start, end, fps, ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps)};
+	}
+
 	RealType StartNativeMovieExport(ScopeAny self, StringType fn)
 	{
 		if (fn == /*""*/ STR(0))
@@ -923,9 +931,9 @@ namespace CppProject
 			sVar(exportmovie_marker_end) = sVar(timeline_length);
 		}
 		
+		const auto range = ReadNativeMovieRange(sVar(exportmovie_framespersecond).ToReal());
 		lastExport.Begin(sVar(exportmovie_format) == /*"png"*/ STR(112) ? "image_sequence" : "video",
-			fn.ToStdString(), ExportJob::FrameCount(sVar(exportmovie_marker_start).ToReal(),
-				sVar(exportmovie_marker_end).ToReal(), sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal()));
+			fn.ToStdString(), range.frames);
 		if (!lastExport.total)
 		{
 			lastExport.Fail("invalid frame range");

@@ -7991,6 +7991,10 @@ namespace CppProject
 		VarType audio_spatial;
 		VarType audio_radius;
 		VarType audio_falloff;
+		RealType audio_fade_in = 0.0;
+		RealType audio_fade_out = 0.0;
+		RealType audio_pan = 0.0;
+		IntType audio_fade_curve = 1;
 		VarType video_start;
 		VarType video_volume;
 		VarType video_loop;

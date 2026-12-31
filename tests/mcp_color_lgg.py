@@ -192,6 +192,29 @@ with tempfile.TemporaryDirectory(prefix="minions-project-lgg-") as tmp:
         call_raw("render_camera_frame",{"camera_save_id":camera,"tone_histogram":invalid},error=True)
     assert call("get_app_state")==clean
     print("native render tone histograms match exact PNG pixels, RGB luma and alpha coverage in all renderers",flush=True)
+    lut_path=root/"swap.cube"
+    lut_text='TITLE "Swap #1" # exported title\nLUT_3D_SIZE 2\n'
+    lut_text+="".join(f"{b} {g} {r}\n" for b in (0,1) for g in (0,1) for r in (0,1))
+    lut_path.write_text(lut_text,encoding="utf-8-sig")
+    for mode in ("standard","realistic"):
+        for alpha in (False,True):
+            args={"camera_save_id":camera,"renderer":mode,"width":96,"height":64,"frame":0,"samples":2,"remove_background":alpha}
+            def lut_preview(**extra):
+                result=call_raw("render_camera_frame",dict(args,**extra))
+                return (json.loads(result["content"][0]["text"]),
+                        rgba_pixels(base64.b64decode(result["content"][1]["data"],validate=True)))
+            _,original_rgb=lut_preview()
+            metadata,swapped=lut_preview(lut_path=str(lut_path),lut_intensity=1)
+            expected_swap=bytearray(original_rgb)
+            for i in range(0,len(expected_swap),4):
+                if expected_swap[i+3]:
+                    expected_swap[i],expected_swap[i+2]=expected_swap[i+2],expected_swap[i]
+            assert metadata["lut_applied"] and metadata["lut_size"]==2 and metadata["lut_type"]=="3d"
+            assert swapped==expected_swap and (alpha or swapped!=original_rgb)
+            _,neutral=lut_preview(lut_path=str(lut_path),lut_intensity=0)
+            assert neutral==original_rgb
+    assert call("get_app_state")==clean
+    print("native 3d cube LUT BOM and quoted title preserve exact swapped RGB pixels, alpha and neutral preview",flush=True)
     before = grade()
     assert set_lgg() == before
     assert call("get_app_state") == clean

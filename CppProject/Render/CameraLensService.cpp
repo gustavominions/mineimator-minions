@@ -19,6 +19,9 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QTableWidget>
+#include <QStringList>
 
 namespace CppProject::CameraLens
 {
@@ -321,6 +324,155 @@ namespace CppProject::CameraLens
 				{"selection_override", authored != active}, {"visible_camera_save_ids", visible}, {"cameras", cameras}};
 		}
 
+		class ShotListDialog final : public QDialog
+		{
+		public:
+			explicit ShotListDialog(QWidget* parent) : QDialog(parent, Qt::Tool)
+			{
+				setAttribute(Qt::WA_DeleteOnClose);
+				setWindowTitle("Camera cut sheet");
+				setObjectName("cameraShotListDialog");
+				auto* layout = new QVBoxLayout(this);
+				auto* help = new QLabel("Authored camera keyframes only. Unaligned keys and selection overrides are shown; interpolated intervals are not evaluated.", this);
+				help->setWordWrap(true);
+				layout->addWidget(help);
+				table = new QTableWidget(0,5,this);
+				table->setObjectName("cameraShotListRows");
+				table->setHorizontalHeaderLabels({"Frame","Status","Visible cameras","Native preview","Missing keys"});
+				table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+				table->setSelectionBehavior(QAbstractItemView::SelectRows);
+				table->setSelectionMode(QAbstractItemView::SingleSelection);
+				layout->addWidget(table);
+				status = new QLabel(this);
+				status->setObjectName("cameraShotListStatus");
+				status->setWordWrap(true);
+				layout->addWidget(status);
+				auto* buttons = new QHBoxLayout;
+				previous = new QPushButton("Previous",this);
+				previous->setObjectName("cameraShotListPrevious");
+				next = new QPushButton("Next",this);
+				next->setObjectName("cameraShotListNext");
+				auto* refresh = new QPushButton("Refresh",this);
+				refresh->setObjectName("cameraShotListRefresh");
+				buttons->addWidget(previous);
+				buttons->addWidget(next);
+				buttons->addWidget(refresh);
+				go = new QPushButton("Go to selected frame",this);
+				go->setObjectName("cameraShotListGo");
+				go->setToolTip("Move the paused timeline marker without changing the selected cameras or the pinned lens key.");
+				buttons->addWidget(go);
+				layout->addLayout(buttons);
+				connect(previous,&QPushButton::clicked,this,[this] { offset=std::max(0,offset-PageSize); Refresh(); });
+				connect(next,&QPushButton::clicked,this,[this] { offset+=PageSize; Refresh(); });
+				connect(refresh,&QPushButton::clicked,this,[this] { Refresh(); });
+				connect(table,&QTableWidget::itemSelectionChanged,this,[this] { go->setEnabled(table->currentRow()>=0 && !table->selectedItems().isEmpty()); });
+				connect(go,&QPushButton::clicked,this,[this] { Go(); });
+				resize(840,420);
+				Refresh();
+			}
+
+		private:
+			static QString Name(const QString& id)
+			{
+				if (id.isEmpty()) return "None";
+				const VarType found = save_id_find(StringType(id));
+				const auto* camera = ObjTypeOpt(obj_timeline, found.ToInt());
+				return camera ? camera->display_name.ToStr().QStr() : id;
+			}
+
+			static QString Names(const QJsonArray& ids)
+			{
+				QStringList names;
+				for (const auto& id : ids)
+					names.append(Name(id.toString()));
+				return names.join(", ");
+			}
+
+			void Go()
+			{
+				if (!global::_app || load_active() || global::frame_inline_target != null_ ||
+					global::_app->window_state != "" || global::_app->window_busy != "" ||
+					global::_app->timeline_playing || global::history_undo || global::history_redo)
+				{
+					status->setText("Pause playback and finish the editor operation before going to a frame.");
+					return;
+				}
+				const int index=table->currentRow();
+				auto* cell=index>=0 && !table->selectedItems().isEmpty() ? table->item(index,0) : nullptr;
+				bool ok=false;
+				const double frame=cell ? cell->text().toDouble(&ok) : 0;
+				if (!ok || !ValidKeyframeFrame(frame))
+					return;
+				QJsonObject current;
+				QString error;
+				if (!ReadCutSheet(offset, PageSize, current, error))
+				{
+					Refresh();
+					return;
+				}
+				const auto frames=current["frames"].toArray();
+				if (index>=frames.size() || frames[index].toObject()["frame"].toDouble(-1)!=frame)
+				{
+					Refresh();
+					status->setText("Shot list changed. Select the current frame again.");
+					return;
+				}
+				ScopeAny app(global::_app->id);
+				global::_app->timeline_marker=RealType(frame);
+				app_update_animate(app,false,null_,true);
+				view_changed();
+				status->setText(QString("Timeline marker at frame %1. Camera selection and pinned lens key unchanged.").arg(frame));
+			}
+
+			void Refresh()
+			{
+				QJsonObject result;
+				QString error;
+				table->setRowCount(0);
+				previous->setEnabled(false);
+				next->setEnabled(false);
+				go->setEnabled(false);
+				if (!ReadCutSheet(offset, PageSize, result, error))
+				{
+					status->setText(error);
+					return;
+				}
+				const int total = result["total"].toInt();
+				if (offset >= total && offset)
+				{
+					offset = total > 0 ? ((total-1)/PageSize)*PageSize : 0;
+					Refresh();
+					return;
+				}
+				const auto rows = result["frames"].toArray();
+				table->setRowCount(rows.size());
+				for (int i=0; i<rows.size(); ++i)
+				{
+					const auto row = rows[i].toObject();
+					QString preview = row.contains("native_camera_with_current_selection") ?
+						Name(row["native_camera_with_current_selection"].toString()) : "Unavailable";
+					if (row["selection_override"].toBool()) preview += " (selection override)";
+					const QString values[]{QString::number(row["frame"].toDouble(),'g',17),row["status"].toString(),
+						Names(row["visible_camera_save_ids"].toArray()),preview,Names(row["missing_camera_save_ids"].toArray())};
+					for (int c=0; c<5; ++c)
+						table->setItem(i,c,new QTableWidgetItem(values[c]));
+				}
+				table->resizeColumnsToContents();
+				status->setText(QString("%1-%2 of %3 authored frames").arg(rows.isEmpty() ? 0 : offset+1)
+					.arg(offset+rows.size()).arg(total));
+				previous->setEnabled(offset>0);
+				next->setEnabled(!result["next_offset"].isNull());
+			}
+
+			static constexpr int PageSize=8;
+			int offset=0;
+			QTableWidget* table;
+			QLabel* status;
+			QPushButton* previous;
+			QPushButton* next;
+			QPushButton* go;
+		};
+
 		class Editor final : public QDialog
 		{
 		public:
@@ -503,6 +655,18 @@ namespace CppProject::CameraLens
 						cutStatus->setText(QString("Cut authored at frame %1 (%2 changed)%3")
 							.arg(this->frame).arg(result["changed"].toInt())
 							.arg(result["selection_override"].toBool() ? ". Current camera selection overrides preview." : ""));
+				});
+				auto* shotList = new QPushButton("Open camera cut sheet");
+				shotList->setObjectName("cameraShotListOpen");
+				layout->addWidget(shotList);
+				connect(shotList,&QPushButton::clicked,this,[this] {
+					if (auto* existing = findChild<QDialog*>("cameraShotListDialog"))
+					{
+						existing->show();
+						existing->raise();
+					}
+					else
+						(new ShotListDialog(this))->show();
 				});
 				Reading reading;
 				QString error;

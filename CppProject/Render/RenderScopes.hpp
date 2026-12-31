@@ -19,6 +19,12 @@ namespace CppProject::Render
 		std::int64_t visiblePixels = 0;
 	};
 
+	struct RgbRange
+	{
+		std::array<double,3> minimum{1,1,1};
+		std::array<double,3> maximum{};
+	};
+
 	struct VectorscopeSummary
 	{
 		std::int64_t visiblePixels = 0;
@@ -34,15 +40,28 @@ namespace CppProject::Render
 	{
 		std::vector<WaveformColumn> waveform;
 		VectorscopeSummary vectorscope;
+		int densitySide = 0;
+		std::vector<std::int64_t> density;
+		std::vector<RgbRange> rgbRange;
+		std::vector<std::array<std::int64_t,256>> histogram;
 	};
 
-	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32)
+	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false, bool toneHistogram = false)
 	{
 		RenderScopes scopes;
 		if (!rgba || width <= 0 || height <= 0)
 			return scopes;
 		const int cols = std::clamp(waveformColumns, 1, std::min(width, 256));
 		scopes.waveform.resize(static_cast<std::size_t>(cols));
+		if (rgbParade)
+			scopes.rgbRange.resize(std::size_t(cols));
+		if (toneHistogram)
+			scopes.histogram.resize(4);
+		if (densitySide > 0)
+		{
+			scopes.densitySide = std::clamp(densitySide, 3, 257);
+			scopes.density.resize(std::size_t(scopes.densitySide) * scopes.densitySide);
+		}
 		for (auto& c : scopes.waveform)
 			c.minLuma = 1.0;
 
@@ -77,7 +96,33 @@ namespace CppProject::Render
 				wc.meanG += g;
 				wc.meanB += b;
 				++wc.visiblePixels;
+				if (toneHistogram)
+				{
+					++scopes.histogram[0][row[0]];
+					++scopes.histogram[1][row[1]];
+					++scopes.histogram[2][row[2]];
+					++scopes.histogram[3][(2126*row[0]+7152*row[1]+722*row[2]+5000)/10000];
+				}
+				if (rgbParade)
+				{
+					auto& range = scopes.rgbRange[std::size_t(col)];
+					const double channels[]{r,g,b};
+					for (int c = 0; c < 3; ++c)
+					{
+						range.minimum[c] = std::min(range.minimum[c], channels[c]);
+						range.maximum[c] = std::max(range.maximum[c], channels[c]);
+					}
+				}
 
+				if (scopes.densitySide)
+				{
+					const int scale = scopes.densitySide - 1;
+					const int cbCode = -1146 * row[0] - 3854 * row[1] + 5000 * row[2];
+					const int crCode = 5000 * row[0] - 4542 * row[1] - 458 * row[2];
+					const int dx = int((std::int64_t(cbCode + 1275000) * scale + 1275000) / 2550000);
+					const int dy = int((std::int64_t(1275000 - crCode) * scale + 1275000) / 2550000);
+					++scopes.density[std::size_t(dy) * scopes.densitySide + dx];
+				}
 				++totalVisible;
 				sumCb += cb;
 				sumCr += cr;

@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <cstdio>
+#include <QFile>
+#include <QJsonDocument>
 #include "Asset/DataStructure.hpp"
 #include "../World/PackFormatVersion.hpp"
 
@@ -662,7 +665,55 @@ namespace CppProject
 			{
 				VarType packmap = DsMap(map).Value(/*"pack"*/ STR(940));
 				sVar(pack_format) = value_get_real(DsMap(packmap).Value(/*"pack_format"*/ STR(3690)));
-				if (!ds_map_exists((IntType)packmap, /*"pack_format"*/ STR(3690)))
+				const bool hasLegacy = ds_map_exists((IntType)packmap, /*"pack_format"*/ STR(3690));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				const QString diagnosticName = sVar(filename).ToStr().QStr();
+				const bool diagnostic = qEnvironmentVariableIsSet("MINEIMATOR_PACK_FORMAT_QA_DIR") &&
+					diagnosticName.startsWith("pack-format-qa-");
+				if (diagnostic)
+				{
+					const Map* m = FindMap((IntType)packmap);
+					std::fprintf(stderr, "PACK_PARSE_QA %s legacy_exists=%d legacy_value=%lld map_type=%d keys=%d\n",
+						diagnosticName.toUtf8().constData(), int(hasLegacy), (long long)sVar(pack_format).ToInt(),
+						m ? int(m->GetType()) : -1, m ? int(m->map.size()) : -1);
+					if (m)
+					{
+						for (auto it = m->map.constBegin(); it != m->map.constEnd(); ++it)
+						{
+							const StringType key = it.key().ToStr();
+							std::fprintf(stderr, "PACK_PARSE_KEY %s name=%s key_id=%lld ds=%lld type=%d real=%d bool=%d value=%s\n",
+								diagnosticName.toUtf8().constData(), key.ToUtf8().constData(), (long long)key.id,
+								(long long)it->dsType, int(it->value.GetType()), int(is_real(it->value)), int(is_bool(it->value)),
+								it->value.ToStr().ToUtf8().constData());
+							if (it->dsType == ds_type_list)
+							{
+								const List* list = FindList(it->value);
+								if (list)
+									for (const auto& elem : list->vec)
+										std::fprintf(stderr, "PACK_PARSE_LIST %s key=%s ds=%lld type=%d real=%d bool=%d value=%s\n",
+											diagnosticName.toUtf8().constData(), key.ToUtf8().constData(), (long long)elem.dsType,
+											int(elem.value.GetType()), int(is_real(elem.value)), int(is_bool(elem.value)), elem.value.ToStr().ToUtf8().constData());
+							}
+						}
+						for (const char* name : {"min_format", "max_format"})
+						{
+							const StringType needle(name);
+							std::fprintf(stderr, "PACK_PARSE_LOOKUP %s key=%s id=%lld found=%d\n",
+								diagnosticName.toUtf8().constData(), name, (long long)needle.id,
+								int(m->map.constFind(needle) != m->map.constEnd()));
+						}
+					}
+					QFile source(fn.QStr());
+					if (source.open(QIODevice::ReadOnly))
+					{
+						const auto document = QJsonDocument::fromJson(source.readAll());
+						std::fprintf(stderr, "PACK_PARSE_QT %s %s\n", diagnosticName.toUtf8().constData(),
+							document.toJson(QJsonDocument::Compact).constData());
+					}
+					std::fflush(stderr);
+				}
+#endif
+				if (!hasLegacy)
 				{
 					const Map* metadata = FindMap((IntType)packmap);
 					const auto endpoint = [metadata](const char* key, bool upper) -> std::optional<PackFormatVersion>
@@ -691,7 +742,19 @@ namespace CppProject
 							return std::nullopt;
 						return PackFormatVersion::Create(entry->value.ToReal(), std::nullopt, upper);
 					};
-					if (const auto format = ModernPackFormat(endpoint("min_format", false), endpoint("max_format", true)))
+					const auto min = endpoint("min_format", false);
+					const auto max = endpoint("max_format", true);
+					const auto format = ModernPackFormat(min, max);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (diagnostic)
+					{
+						std::fprintf(stderr, "PACK_PARSE_RESULT %s min=%d,%d max=%d,%d format=%d\n",
+							diagnosticName.toUtf8().constData(), min ? min->major : -1, min ? min->minor : -1,
+							max ? max->major : -1, max ? max->minor : -1, format ? *format : -1);
+						std::fflush(stderr);
+					}
+#endif
+					if (format)
 						sVar(pack_format) = IntType(*format);
 				}
 			}

@@ -35,6 +35,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Asset/Video.cpp'
+      - 'CppProject/Function/Audio.cpp'
 
 permissions:
   contents: read

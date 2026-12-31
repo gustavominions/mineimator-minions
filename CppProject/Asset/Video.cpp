@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <cstdio>
+#include <QFileInfo>
 
 extern "C"
 {
@@ -16,8 +18,12 @@ namespace CppProject
 	Video::Video(const QString& filename)
 	{
 		QByteArray path = filename.toUtf8();
-		if (avformat_open_input(&format, path.constData(), nullptr, nullptr) < 0 ||
-			avformat_find_stream_info(format, nullptr) < 0)
+		const QFileInfo info(filename);
+		std::fprintf(stderr, "VIDEO_DIAG path=%s exists=%d size=%lld mov=%d h264=%d\n", path.constData(), int(info.isFile()), static_cast<long long>(info.size()), av_find_input_format("mov") != nullptr, avcodec_find_decoder(AV_CODEC_ID_H264) != nullptr);
+		const int opened = avformat_open_input(&format, path.constData(), nullptr, nullptr);
+		const int inspected = opened < 0 ? opened : avformat_find_stream_info(format, nullptr);
+		std::fprintf(stderr, "VIDEO_DIAG open=%d stream_info=%d streams=%u\n", opened, inspected, format ? format->nb_streams : 0);
+		if (opened < 0 || inspected < 0)
 		{
 			error = "Could not open video";
 			return;
@@ -26,6 +32,7 @@ namespace CppProject
 		const AVCodec* decoder = nullptr;
 		stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, &decoder, 0);
 		hasAudio = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0) >= 0;
+		std::fprintf(stderr, "VIDEO_DIAG stream=%d decoder=%s audio=%d\n", stream, decoder ? decoder->name : "none", int(hasAudio));
 		if (stream < 0 || !decoder)
 		{
 			error = "No supported video stream";
@@ -39,8 +46,10 @@ namespace CppProject
 			duration = (double)format->duration / AV_TIME_BASE;
 
 		codec = avcodec_alloc_context3(decoder);
-		if (!codec || avcodec_parameters_to_context(codec, input->codecpar) < 0 ||
-			avcodec_open2(codec, decoder, nullptr) < 0 || !(duration > 0))
+		const int params = codec ? avcodec_parameters_to_context(codec, input->codecpar) : -1;
+		const int codecOpen = params < 0 ? params : avcodec_open2(codec, decoder, nullptr);
+		std::fprintf(stderr, "VIDEO_DIAG duration=%.9f params=%d codec_open=%d\n", duration, params, codecOpen);
+		if (!codec || params < 0 || codecOpen < 0 || !(duration > 0))
 		{
 			error = "Could not initialize video decoder or determine duration";
 			return;

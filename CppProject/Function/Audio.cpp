@@ -11,6 +11,7 @@
 #include "AppHandler.hpp"
 
 #include <QSet>
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -94,6 +95,7 @@ namespace CppProject
 		Video video((StringType(global::load_folder) + "/" + res->filename).QStr());
 		if (!video.valid || !video.FrameAt(0) || !video.valid || video.image.isNull())
 		{
+			std::fprintf(stderr, "VIDEO_DIAG load failed: %s\n", video.error.toUtf8().constData());
 			DEBUG("Video load failed: " + video.error);
 			error("error/load_video");
 			return;

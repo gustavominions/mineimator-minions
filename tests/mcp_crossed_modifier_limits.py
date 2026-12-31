@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
                               "TRANSITION": "linear"})
     assert {row["save_id"] for row in call("list_modifiers", save_id=target)["modifiers"]} == {rot_mod, pos_mod}
 
-    def sample(frame, expected_rot=None):
+    def sample(frame, expected_rot=None, expected_pos=None):
         state = call("set_playback", marker=frame, playing=False)
         assert state["timeline_marker"] == frame and not state["timeline_playing"], state
         maxrot, maxpos = (30, 40) if frame == 0 else (120, 60)
@@ -85,6 +85,8 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
         assert values["LIMIT_POS_MAX_X"] == pvalues["LIMIT_POS_MAX_X"] == maxpos
         if expected_rot is not None:
             assert values["ROT_X"] == expected_rot, (frame, values)
+        if expected_pos is not None:
+            assert values["POS_X"] == expected_pos, (frame, values)
 
     def snapshot():
         return {sid: keys(sid) for sid in (target, other, rot_mod, pos_mod)}
@@ -109,13 +111,15 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
     def reopen(path, expected):
         rows = persisted(path)
         assert call("project_action", action="open", path=str(path))["loaded"]
-        sample(0, min(expected[target][0]["values"]["ROT_X"], 30))
-        sample(12, min(expected[target][12]["values"]["ROT_X"], 120))
+        for frame, maxrot, maxpos in [(0, 30, 40), (12, 120, 60)]:
+            values=expected[target][frame]["values"]
+            pos=values.get("POS_X")
+            sample(frame, min(values["ROT_X"], maxrot), None if pos is None else min(pos,maxpos))
         for sid in (target, other, rot_mod, pos_mod):
             actual = keys(sid)
             assert set(actual) == set(expected[sid]), (sid, actual, expected[sid])
             for frame, row in actual.items():
-                for channel in ("ROT_X", "POS_Y", "LIMIT_ROT_MAX_ENABLED_X", "LIMIT_ROT_MAX_X",
+                for channel in ("ROT_X", "POS_X", "POS_Y", "LIMIT_ROT_MAX_ENABLED_X", "LIMIT_ROT_MAX_X",
                                 "LIMIT_POS_MAX_ENABLED_X", "LIMIT_POS_MAX_X", "TRANSITION"):
                     assert row["values"].get(channel) == expected[sid][frame]["values"].get(channel), (sid, frame, channel)
                 assert row.get("curve") == expected[sid][frame].get("curve")
@@ -129,16 +133,16 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
     save()
     select_control()
     edit(target, 12, {"ROT_X": 90})
-    forward = changed(initial, {12: 30})
+    forward = changed(initial, {12: 90})
     actual_forward = rotation(target, 12)
-    print("crossed limit baseline forward requested=90 destination_max=120 authored=", actual_forward, flush=True)
+    print("crossed limit forward requested=90 destination_max=120 authored=", actual_forward, flush=True)
     assert snapshot() == forward, (snapshot(), forward)
-    sample(12, 30)
+    sample(12, 90)
     select_control()
     edit(target, 0, {"ROT_X": 90})
-    reverse = changed(forward, {0: 90})
+    reverse = changed(forward, {0: 30})
     actual_reverse = rotation(target, 0)
-    print("crossed limit baseline reverse requested=90 destination_max=30 authored=", actual_reverse, flush=True)
+    print("crossed limit reverse requested=90 destination_max=30 authored=", actual_reverse, flush=True)
     assert snapshot() == reverse, (snapshot(), reverse)
     sample(0, 30)
     assert call("get_app_state")["project_changed"]
@@ -151,11 +155,11 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
     call("history_action", action="redo")
     assert snapshot() == reverse
     reopen(save(), reverse)
-    print("native crossed limit baseline serial destination keys differ from evaluated limits; undo redo and persistence verified", flush=True)
+    print("native crossed limit serial edits use destination rotation limits, exact undo redo and persistence verified", flush=True)
 
     sample(0, 30)
     edit(target, 0, {"ROT_X": 5})
-    sample(12, 30)
+    sample(12, 90)
     edit(target, 12, {"ROT_X": 10})
     sample(0, 5)
     batch_initial = snapshot()
@@ -166,16 +170,41 @@ with tempfile.TemporaryDirectory(prefix="minions-crossed-limits-") as folder:
                              {"frame": 0, "values": {"ROT_X": 80}}])
     assert result["completed"] == 2 and not result["undo_grouped"] and [row["frame"] for row in result["keyframes"]] == [12, 0], result
     actual_batch = [row["values"]["ROT_X"] for row in result["keyframes"]]
-    print("crossed limit baseline batch requested=[70,80] destination_max=[120,30] authored=", actual_batch, flush=True)
-    assert actual_batch == [30, 30] and snapshot() == changed(batch_initial, {12: 30, 0: 30}), result
+    print("crossed limit batch requested=[70,80] destination_max=[120,30] authored=", actual_batch, flush=True)
+    assert actual_batch == [70, 30] and snapshot() == changed(batch_initial, {12: 70, 0: 30}), result
     batch_final = snapshot()
     call("history_action", action="undo")
-    assert snapshot() == changed(batch_initial, {12: 30})
+    assert snapshot() == changed(batch_initial, {12: 70})
     call("history_action", action="undo")
     assert snapshot() == batch_initial
     call("history_action", action="redo")
-    assert snapshot() == changed(batch_initial, {12: 30})
+    assert snapshot() == changed(batch_initial, {12: 70})
     call("history_action", action="redo")
     assert snapshot() == batch_final
     reopen(save(), batch_final)
-    print("native crossed limit baseline batch uses stale authored bound, native history and persistence verified", flush=True)
+    print("native crossed limit batch uses each destination rotation limit, native history and persistence verified", flush=True)
+
+    sample(0, 30)
+    before_position=snapshot()
+    select_control()
+    edit(target, 12, {"POS_X": 55})
+    position_forward=copy.deepcopy(before_position)
+    position_forward[target][12]["values"]["POS_X"]=55
+    assert snapshot()==position_forward, (snapshot(),position_forward)
+    sample(12, 70, 55)
+    select_control()
+    edit(target, 0, {"POS_X": 55})
+    position_reverse=copy.deepcopy(position_forward)
+    position_reverse[target][0]["values"]["POS_X"]=40
+    assert snapshot()==position_reverse, (snapshot(),position_reverse)
+    sample(0, 30, 40)
+    call("history_action", action="undo")
+    assert snapshot()==position_forward
+    call("history_action", action="undo")
+    assert snapshot()==before_position
+    call("history_action", action="redo")
+    assert snapshot()==position_forward
+    call("history_action", action="redo")
+    assert snapshot()==position_reverse
+    reopen(save(),position_reverse)
+    print("native crossed position limit edits preserve independent rotation and modifier keys, history and persistence verified",flush=True)

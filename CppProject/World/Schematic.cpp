@@ -718,13 +718,13 @@ namespace CppProject
 			{
 				entity->value["Id"] = new NbtString("minecraft:decorated_pot");
 
-				NbtList* sherds = new NbtList(TAG_STRING);
+				NbtCompound* sherds = new NbtCompound;
 				data->value["sherds"] = sherds;
-				sherds->value.Alloc(4);
 
 				VarType modelState = temp->GetVarRef(M_model_state);
 				Map* names = FindMap(global::minecraft_sherd_map);
 				const char* sides[] = { "sherd_front", "sherd_left", "sherd_right", "sherd_back" };
+				const char* fields[] = { "front", "left", "right", "back" };
 				for (int side = 0; side < 4; side++)
 				{
 					VarType value = state_vars_get_value(modelState, StringType(sides[side]));
@@ -739,7 +739,13 @@ namespace CppProject
 						}
 					}
 
-					sherds->value[side] = new NbtString(item);
+					if (item != "minecraft:brick")
+					{
+						NbtCompound* stack = new NbtCompound;
+						stack->value["id"] = new NbtString(item);
+						stack->value["count"] = new NbtInt(1);
+						sherds->value[fields[side]] = stack;
+					}
 				}
 			}
 		}

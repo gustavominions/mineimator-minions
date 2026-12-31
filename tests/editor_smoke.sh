@@ -16,7 +16,12 @@ export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
 export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
 export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
 export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ] && [ "$phase" = core ]; then
+  test ! -e "$run/pot-export"
+  mkdir "$run/pot-export"
+  export MINEIMATOR_NATIVE_POT_EXPORT_ROOT="$run/pot-export"
+fi
 if [ "$ASSET_TESTS" = true ]; then
   export QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
   if [ "$phase" = core ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1; fi
@@ -172,6 +177,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$run/pot-export"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
@@ -198,8 +204,9 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_crossed_modifier_limits.py" --disposable-editor "$port" | tee "$run/crossed-limits.log"
-  grep -F 'native crossed limit baseline serial destination keys differ from evaluated limits; undo redo and persistence verified' "$run/crossed-limits.log"
-  grep -F 'native crossed limit baseline batch uses stale authored bound, native history and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed limit serial edits use destination rotation limits, exact undo redo and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed limit batch uses each destination rotation limit, native history and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed position limit edits preserve independent rotation and modifier keys, history and persistence verified' "$run/crossed-limits.log"
 fi
 ;;
 authoring)

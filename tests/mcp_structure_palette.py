@@ -61,7 +61,14 @@ def structure(mode):
     else:
         palette=nlist("palette",10,[state("north"),state("east")])
         indices=(0,1)
-    blocks=[compound(number("state",idx),nlist("pos",3,[be("i",x),be("i",0),be("i",0)]))
+    decorations=dict(zip(("front","left","right","back"),("angler","archer","arms_up","blade")))
+    if modern:
+        sherds=container("sherds",*(container(side,text("id","minecraft:"+name+"_pottery_sherd"),number("count",1))
+                                    for side,name in decorations.items()))
+    else:
+        sherds=nlist("sherds",8,[string("minecraft:"+name+"_pottery_sherd") for name in decorations.values()])
+    blocks=[compound(number("state",idx),nlist("pos",3,[be("i",x),be("i",0),be("i",0)]),
+                     container("nbt",text("id","minecraft:decorated_pot"),sherds))
             for x,idx in zip((0,8),indices)]
     return root(number("DataVersion",5009 if modern else 3700),
                 nlist("size",3,[be("i",9),be("i",1),be("i",1)]),
@@ -144,6 +151,10 @@ def exercise(directory,mode,reference=None):
             call("set_timeline_flags",save_id=row["save_id"],hide=True)
         empty=call("render_camera_frame",image=True,camera_save_id=camera,renderer="standard",
                    frame=0,width=192,height=128,samples=1)
+        print("native structure visibility",mode,hashlib.sha256(empty).hexdigest(),
+              hashlib.sha256(images[(1,"pos-y")]).hexdigest(),flush=True)
+        if opts.structure_output:
+            (opts.structure_output/f"{mode}-hidden.png").write_bytes(empty)
         assert empty!=images[(1,"pos-y")],("native reference pot must visibly render",mode)
     for row in items:
         call("set_timeline_flags",save_id=row["save_id"],hide=False)

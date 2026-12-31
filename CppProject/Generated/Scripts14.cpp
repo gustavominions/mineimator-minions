@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
 
 namespace CppProject
 {
@@ -60,8 +61,59 @@ namespace CppProject
 		app_update_tl_edit(self);
 	}
 	
+	static bool CanDuplicateAnimationTracks()
+	{
+		if (!global::_app->animation_clip_catalog)
+			return true;
+		int tracks = 0, layers = 0;
+		QVector<IntType> pending;
+		const auto* context = ObjTypeOpt(obj_timeline, global::list_item_value.ToInt());
+		const bool useSelection = !context || context->selected > 0;
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+		{
+			const auto* tl = ObjTypeOpt(obj_timeline, id);
+			if (!tl)
+				continue;
+			if (const auto track = AnimationTrackOf(tl); track && !track->isEmpty())
+			{
+				++tracks;
+				layers += track->size();
+			}
+			if ((useSelection ? tl->selected > 0 : tl == context) &&
+				(tl->part_of == null_ || tl->block_timeline) && !tl->parent_is_selected)
+				pending.append(id);
+		}
+		QSet<IntType> visited;
+		while (!pending.isEmpty())
+		{
+			const IntType id = pending.takeLast();
+			if (visited.contains(id))
+				continue;
+			visited.insert(id);
+			const auto* tl = ObjTypeOpt(obj_timeline, id);
+			if (!tl)
+				continue;
+			if (const auto track = AnimationTrackOf(tl); track && !track->isEmpty())
+			{
+				++tracks;
+				layers += track->size();
+				if (tracks > MaxAnimationLayerTracks || layers > MaxAnimationLayerInstances)
+					return false;
+			}
+			if (const List* children = FindList(tl->tree_list))
+				for (const auto& child : children->vec)
+					pending.append(child.value.ToInt());
+		}
+		return true;
+	}
+
 	void action_tl_duplicate(ScopeAny self)
 	{
+		if (!global::history_undo && !global::history_redo && !CanDuplicateAnimationTracks())
+		{
+			toast_new(self, e_toast_NEGATIVE, StringType("animation layer limit reached; duplicate fewer layered objects"));
+			return;
+		}
 		if (global::history_undo)
 		{
 			withOne (Object, global::history_data, self->id)

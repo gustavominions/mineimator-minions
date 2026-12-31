@@ -12,6 +12,8 @@ namespace CppProject
 {
 	inline constexpr int AnimationLayerRepeatProjectFormat = 43;
 	inline constexpr int AnimationLayerFadeProjectFormat = 44;
+	inline constexpr int MaxAnimationLayerTracks = 256;
+	inline constexpr int MaxAnimationLayerInstances = 1024;
 	struct NamedAnimationClip
 	{
 		QString name;
@@ -207,7 +209,7 @@ namespace CppProject
 				!std::isfinite(projectTempo) || projectTempo <= 0)
 				return false;
 			const QJsonArray clips = obj.value("clips").toArray(), tracks = obj.value("tracks").toArray();
-			if (clips.isEmpty() || clips.size() > 256 || tracks.size() > 256)
+			if (clips.isEmpty() || clips.size() > 256 || tracks.size() > MaxAnimationLayerTracks)
 				return false;
 			AnimationLayerDocument document;
 			int totalKeys = 0, totalLayers = 0;
@@ -236,7 +238,7 @@ namespace CppProject
 					document.tracks.contains(target) || layers.isEmpty() || layers.size() > 16)
 					return false;
 				totalLayers += layers.size();
-				if (totalLayers > 1024)
+				if (totalLayers > MaxAnimationLayerInstances)
 					return false;
 				QSet<QString> ids;
 				StoredAnimationTrack decoded;

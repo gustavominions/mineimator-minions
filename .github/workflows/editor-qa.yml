@@ -116,11 +116,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
-      - name: native fog colored depth order oracle
+      - name: native emission glow stale panel oracle
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          printf 'native fog depth order revision: %s\n' "$GITHUB_SHA"
+          printf 'native emission glow stale revision: %s\n' "$GITHUB_SHA"
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
@@ -195,19 +195,21 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" \
-            "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" \
-            --reference "$GITHUB_WORKSPACE/tests/fog_depth_order_reference.json" --report "$smoke/fog-depth-order.json" 2>&1 | tee "$smoke/fog-depth-order.log"
-          grep -F 'native disjoint fog composes back to front from both camera directions, exact overlapping and one-layer controls passed' "$smoke/fog-depth-order.log"
-          test -s "$smoke/fog-depth-order.json"
+            "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port" \
+            --baseline --report "$smoke/emission-glow-stale.json" 2>&1 | tee "$smoke/emission-glow-stale.log"
+          grep -F 'native emission glow stale buffer reproduced' "$smoke/emission-glow-stale.log"
+          test -s "$smoke/emission-glow-stale.json"
+          grep -F 'EMISSION_GLOW_FRAME' "$smoke/editor.log" || grep -F 'EMISSION_GLOW_FRAME' "$GITHUB_WORKSPACE/build-editor/logs/latest.log"
 
-      - name: save fog depth order evidence
+      - name: save emission glow stale evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-fog-depth-order-budget
+          name: native-emission-glow-stale
           path: |
-            ${{ runner.temp }}/editor-smoke/fog-depth-order.log
-            ${{ runner.temp }}/editor-smoke/fog-depth-order.json
+            ${{ runner.temp }}/editor-smoke/emission-glow-stale.log
+            ${{ runner.temp }}/editor-smoke/emission-glow-stale.json
+            ${{ runner.temp }}/editor-smoke/emission-glow-png/**/*.png
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb*.log

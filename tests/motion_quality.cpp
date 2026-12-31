@@ -2,7 +2,6 @@
 
 #include <cassert>
 #include <cmath>
-#include <cstdio>
 #include <vector>
 
 using namespace CppProject::Animation;
@@ -75,9 +74,9 @@ int main()
 	const Aabb3D touching{{10, 2, 2}, {11, 3, 3}};
 	assert(enclosing.Intersects(contained) && enclosing.Intersects(asymmetric));
 	assert(enclosing.Intersects(touching) && enclosing.PenetrationDepth(touching) == 0.0);
-	assert(enclosing.PenetrationDepth(contained) == 2.0);
-	assert(contained.PenetrationDepth(enclosing) == 2.0);
-	assert(enclosing.PenetrationDepth(asymmetric) == 1.0);
-	std::puts("native AABB containment baseline reports overlap width instead of minimum separation");
+	assert(enclosing.PenetrationDepth(contained) == 6.0);
+	assert(contained.PenetrationDepth(enclosing) == 6.0);
+	assert(enclosing.PenetrationDepth(asymmetric) == 2.0);
+	assert(asymmetric.PenetrationDepth(enclosing) == 2.0);
 	return 0;
 }

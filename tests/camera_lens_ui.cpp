@@ -597,6 +597,41 @@ namespace CppProject
 				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
 				"Native shot jump to start changed authored state");
 			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
+			QJsonObject unlockedSheet, unlockedCut;
+			check(CameraLens::ReadCutSheet(0,8,unlockedSheet,error) && CameraLens::ReadCut(0,unlockedCut,error),
+				"Native unlocked cut control missing");
+			check(!lastCamera->lock && lastCamera != firstCamera, "Native lock fixture not distinct");
+			action_tl_lock(scope,lastCamera->id);
+			check(lastCamera->lock && firstCamera->selected && !lastCamera->selected, "Native camera lock did not apply");
+			const auto lockedHistory=global::_app->history_amount;
+			const auto lockedChanged=global::_app->project_changed;
+			const auto lockedMarker=global::_app->timeline_marker;
+			QJsonObject lockedSheet, lockedCut;
+			check(CameraLens::ReadCutSheet(0,8,lockedSheet,error) && lockedSheet==unlockedSheet &&
+				CameraLens::ReadCut(0,lockedCut,error) && lockedCut==unlockedCut, "Native locked inspection changed cut data");
+			shotRefresh->click();
+			const auto lockedFrames=lockedSheet["frames"].toArray();
+			check(rows->rowCount()==lockedFrames.size() && shotNext->isEnabled(), "Native locked cut sheet did not refresh");
+			for (int i=0; i<lockedFrames.size(); ++i)
+			{
+				const auto row=lockedFrames[i].toObject();
+				check(rows->item(i,0)->text().toDouble()==row["frame"].toDouble() &&
+					rows->item(i,1)->text()==row["status"].toString(), "Native locked cut sheet row changed");
+			}
+			check(global::_app->history_amount==lockedHistory && global::_app->project_changed==lockedChanged &&
+				global::_app->timeline_marker==lockedMarker, "Native locked inspection mutated scene");
+			shotNext->click();
+			rows->selectRow(0);
+			const double lockedDestination=rows->item(0,0)->text().toDouble();
+			check(go->isEnabled() && lockedDestination!=lockedMarker, "Locked cut sheet jump fixture missing");
+			go->click();
+			check(global::_app->timeline_marker==lockedDestination && global::_app->history_amount==lockedHistory &&
+				global::_app->project_changed==lockedChanged && lastCamera->lock && firstCamera->selected && !lastCamera->selected,
+				"Native locked cut sheet jump changed authored state");
+			cutApply->click();
+			check(global::_app->history_amount==lockedHistory && global::_app->timeline_marker==lockedDestination &&
+				lastCamera->lock && cutStatus->text().contains("unlocked"), "Locked cut authoring was not rejected");
+			std::fprintf(stderr,"native locked camera cut sheet refresh and marker jump preserve lock and history\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

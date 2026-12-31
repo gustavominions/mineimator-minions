@@ -533,5 +533,33 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback", marker=11, playing=False)
     expected_at_11 = base + 7.5 * ((5/7.5)**2 * (3-2*(5/7.5)))
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - expected_at_11) < 1e-6
+    fraction=1/3
+    roundtrip=(fraction*100)/100
+    assert roundtrip!=fraction,(fraction,roundtrip)
+    precise=dict(faded,fade_in=fraction,fade_out=fraction)
+    call("set_animation_layer",save_id=target,layer_id=faded["id"],clip_id=clip,
+         start_frame=faded["start"],fade_in=fraction,fade_out=fraction)
+    assert tracks(target)==[precise],tracks(target)
+    call("select_timelines",save_ids=[target])
+    call("set_playback",marker=11,playing=False)
+    wait_editor_idle()
+    assert call("project_action",action="save")["saved"]
+    offset=opts.trace.stat().st_size
+    main,x,y=trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",offset)
+    click_toolbar(main,x,y)
+    dialog,_,_,_=trace(r"ANIM_LAYER_UI update wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+    assert visible(dialog)
+    precise_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    clean=call("get_app_state")
+    assert not clean["project_changed"]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"update")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
+    rounded=dict(precise,fade_in=roundtrip,fade_out=roundtrip)
+    assert tracks(target)==[rounded] and call("get_app_state")["project_changed"],tracks(target)
+    assert call("history_action",action="undo")["ok"]
+    assert tracks(target)==[precise]
+    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==precise_pixels
+    print("native animation layer percentage baseline changes untouched fractional fades and history",flush=True)
     call("project_action", action="new", name="layer-panel-finished", folder=tmp)
 print("native animation layer panel physical controls, history, persistence and reset passed")

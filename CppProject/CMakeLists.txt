@@ -378,7 +378,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	"${QT_SOURCE_DIR}/qtbase/src/3rdparty/freetype/include"
 )
 
-if(APPLE)
+if(NOT "${MINEIMATOR_MEDIA_ROOT}" STREQUAL "")
+	target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${FFMPEG_INCLUDE_DIR}")
+elseif(APPLE)
 	# Fix FFmpeg include issue with VERSION
 	target_compile_options(${PROJECT_NAME} PRIVATE
 		"SHELL:-idirafter \"${FFMPEG_INCLUDE_DIR}\""

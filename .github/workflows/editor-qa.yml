@@ -35,6 +35,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/media_kit_contract.py'
+      - 'CppProject/CMakeLists.txt'
 
 permissions:
   contents: read

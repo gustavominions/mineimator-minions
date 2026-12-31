@@ -150,10 +150,19 @@ namespace CppProject
 			check(action_project_grade_apply(scope, project_grade_default()), "BOM reset setup failed");
 			const auto bomHistory = global::_app->history_amount;
 			choose(open(false), bomPath);
-			check(project_grade_preset() == neutral && global::_app->history_amount == bomHistory,
-				"old grade chooser unexpectedly accepted UTF8 BOM");
-			std::fprintf(stderr, "native creative grade BOM baseline rejects valid prefixed preset\n");
-			check(action_project_grade_apply(scope, values), "BOM baseline restore failed");
+			check(project_grade_preset() == authored && global::_app->history_amount == bomHistory + 1,
+				"native BOM load did not apply as one grade history action");
+			action_toolbar_undo(scope);
+			check(project_grade_preset() == neutral, "BOM grade undo failed");
+			action_toolbar_redo(scope);
+			check(project_grade_preset() == authored, "BOM grade redo failed");
+			const auto bomLoadedHistory = global::_app->history_amount;
+			choose(open(false), bomPath);
+			check(project_grade_preset() == authored && global::_app->history_amount == bomLoadedHistory,
+				"BOM grade no-op added history");
+			check(bomFile.open(QIODevice::ReadOnly) && bomFile.readAll() == bomBytes, "native BOM import changed input");
+			bomFile.close();
+			std::fprintf(stderr, "native creative grade BOM chooser import and history passed\n");
 			auto stale = open(false);
 			check(action_project_grade_apply(scope, project_grade_default()), "stale grade setup failed");
 			const auto staleHistory = global::_app->history_amount;

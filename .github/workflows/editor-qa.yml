@@ -271,6 +271,8 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_grade_preset.py" --disposable-editor "$port" | tee "$smoke/grade-bom.log"
+          grep -F 'native grade BOM import strict bytes exact render and persistence passed' "$smoke/grade-bom.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -573,7 +575,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_GRADE_FILE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/grade-file-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/grade-file-ui.log" 2>&1
             grep -F 'native creative grade file chooser save/load, no-op, cancel, stale and reset checks passed' "$smoke/grade-file-ui.log"
-            grep -F 'native creative grade BOM baseline rejects valid prefixed preset' "$smoke/grade-file-ui.log"
+            grep -F 'native creative grade BOM chooser import and history passed' "$smoke/grade-file-ui.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \

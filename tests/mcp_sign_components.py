@@ -117,7 +117,10 @@ def sign_states(document):
             if child.get("part_of")!=row["id"] or child["type"]!="text":
                 continue
             live=call("get_timeline",save_id=child["id"])
-            value=live["values"]["TEXT"]
+            assert child["animated"] is False and live["animated"] is False,(child,live)
+            assert "TEXT" not in child["current_values"],child
+            value=child["default_values"]["TEXT"]
+            assert isinstance(value,str) and live["values"].get("TEXT",value)==value,(child,live)
             first=value.split("\n",1)[0]
             side="front" if first.endswith("front") else "back" if first.endswith("back") else None
             assert side and side not in faces,(row,child,value)

@@ -1,4 +1,4 @@
-name: native sign component baseline extraction
+name: native sign component baseline authored defaults
 
 on:
   workflow_dispatch:

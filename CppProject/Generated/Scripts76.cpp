@@ -213,6 +213,12 @@ namespace CppProject
 				
 				sArr(block_sheet_texture_material)[e_block_sheet_STATIC16] = texture_duplicate(sArr(block_sheet_texture).Value(e_block_sheet_STATIC16));
 				sArr(block_sheet_texture_normal)[e_block_sheet_STATIC16] = texture_duplicate(sArr(block_sheet_texture).Value(e_block_sheet_STATIC16));
+				if (sInt(colormap_grass_texture) != null_)
+					texture_free(sInt(colormap_grass_texture));
+				if (sInt(colormap_foliage_texture) != null_)
+					texture_free(sInt(colormap_foliage_texture));
+				if (sInt(colormap_dry_foliage_texture) != null_)
+					texture_free(sInt(colormap_dry_foliage_texture));
 				sInt(colormap_grass_texture) = texture_duplicate(idInt(global::mc_res, colormap_grass_texture));
 				sInt(colormap_foliage_texture) = texture_duplicate(idInt(global::mc_res, colormap_foliage_texture));
 				sInt(colormap_dry_foliage_texture) = texture_duplicate(idInt(global::mc_res, colormap_dry_foliage_texture));

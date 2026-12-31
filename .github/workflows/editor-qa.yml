@@ -240,14 +240,14 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: optimized native block palette parity
+      - name: optimized native block material restore abba
         timeout-minutes: 20
         env:
           ASSET_TESTS: true
           RENDER_BENCH: false
           RENDER_TESTS: true
           NATIVE_ATLAS_OPTIN: false
-        run: bash "$GITHUB_WORKSPACE/tests/native_palette_clean.sh"
+        run: bash "$GITHUB_WORKSPACE/tests/native_block_restore_abba.sh"
 
       - name: native restart and isolated editor checks
         if: ${{ false }}
@@ -368,6 +368,7 @@ jobs:
             grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
@@ -394,6 +395,10 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/font-cache.log" 2>&1
             grep -F 'native font cache initial ' "$smoke/font-cache.log"
             grep -F 'native font cache refreshes only affected glyph textures after valid reload' "$smoke/font-cache.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/block-sheet-colormap-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/block-sheet-colormap.log" 2>&1
+            grep -F 'native block sheet reload retired live=0 registered=0 ' "$smoke/block-sheet-colormap.log"
+            grep -F 'native block sheet reload releases retired colormaps with exact native preview' "$smoke/block-sheet-colormap.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

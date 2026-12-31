@@ -459,6 +459,103 @@ namespace CppProject
 			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
 				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
 			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
+			auto* exposureApplyKeys = dialog->findChild<QPushButton*>("cameraExposureApplyKeys");
+			check(exposureApplyKeys && exposureApplyKeys->isEnabled(), "Selected exposure key control missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(10));
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(20));
+			check(CameraLens::ApplyExposures({{camera,10,0},{camera,20,-1}}, resultExposure, error),
+				"Native distinct exposure fixture failed");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native unrelated exposure creation failed");
+			obj_timeline* otherExposure = nullptr;
+			if (const auto* children = FindList(other->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
+						child && child->parent == other->id && child->type == e_tl_type_CAMERA_EFFECT &&
+						child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+						otherExposure = child;
+			check(otherExposure, "Native unrelated direct exposure missing");
+			action_tl_keyframe_create(scope, otherExposure->id, IntType(0));
+			check(CameraLens::ApplyExposures({{other,0,2}}, resultExposure, error), "Native unrelated exposure fixture failed");
+			auto findExposureKey = [](obj_timeline* timeline, double frame) -> obj_keyframe* {
+				if (const auto* keys = FindList(timeline->keyframe_list))
+					for (const auto& item : keys->vec)
+						if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt());
+							key && key->timeline == timeline->id && key->position.ToReal() == frame)
+							return key;
+				return nullptr;
+			};
+			auto* exposure0 = findExposureKey(exposureEffect,0);
+			auto* exposure10 = findExposureKey(exposureEffect,10);
+			auto* exposure20 = findExposureKey(exposureEffect,20);
+			auto* unrelatedExposure0 = findExposureKey(otherExposure,0);
+			auto* root0 = findExposureKey(camera,0);
+			check(exposure0 && exposure10 && exposure20 && unrelatedExposure0 && root0, "Native exposure keys missing");
+			const auto rootFov = root0->value.Value(e_value_CAM_FOV).ToReal();
+			auto exposureValues = [&] {
+				const std::array<CameraLens::ExposureTarget,4> rows{{{camera,0,0},{camera,10,0},{camera,20,0},{other,0,0}}};
+				std::array<double,4> values{};
+				for (int i=0; i<4; ++i)
+				{
+					QJsonObject read;
+					check(CameraLens::ReadExposure(rows[i].camera, rows[i].frame, read, error), "Native exposure read failed");
+					values[i] = read["multiplier"].toDouble();
+				}
+				check(root0->value.Value(e_value_CAM_FOV).ToReal() == rootFov, "Exposure batch changed camera FOV");
+				return values;
+			};
+			const std::array<double,4> initialExposure{2,1,0.5,4}, changedExposure{0.25,0.25,0.5,4};
+			check(exposureValues() == initialExposure, "Native distinguishable exposure controls missing");
+			tl_deselect_all();
+			tl_keyframe_select(root0->id);
+			tl_keyframe_select(unrelatedExposure0->id);
+			app_update_tl_edit(scope);
+			auto exposureState = [&] {
+				return std::array<double,4>{global::_app->history_amount, global::_app->history_pos,
+					global::_app->project_changed ? 1.0 : 0.0, global::_app->timeline_marker.ToReal()};
+			};
+			const auto emptyState = exposureState();
+			const auto emptyEditing = global::tl_edit;
+			exposure->setText("-2");
+			exposureApplyKeys->click();
+			check(exposureValues() == initialExposure && exposureState() == emptyState && global::tl_edit == emptyEditing &&
+				exposureStatus->text().contains("1 to 256") && root0->selected && unrelatedExposure0->selected,
+				"Exposure batch accepted only unrelated selected keys");
+			tl_keyframe_select(exposure0->id);
+			tl_keyframe_select(exposure10->id);
+			app_update_tl_edit(scope);
+			auto exposureSelection = [&] {
+				return exposure0->selected && exposure10->selected && !exposure20->selected &&
+					root0->selected && unrelatedExposure0->selected && exposureEffect->keyframe_select_amount == 2 &&
+					otherExposure->keyframe_select_amount == 1 && camera->keyframe_select_amount == 1;
+			};
+			check(exposureSelection(), "Native selected exposure and unrelated keys missing");
+			const auto exposureBatchBefore = exposureState();
+			const auto exposureBatchEditing = global::tl_edit;
+			check(exposureBatchBefore[1] == 0, "Native exposure fixture contains pending redo");
+			exposure->setText("9");
+			exposureApplyKeys->click();
+			check(exposureValues() == initialExposure && exposureState() == exposureBatchBefore && exposureSelection() &&
+				global::tl_edit == exposureBatchEditing && exposureStatus->text().contains("-8 to +8"), "Invalid exposure batch changed native state");
+			exposure->setText("-2");
+			exposureApplyKeys->click();
+			const auto exposureBatchAfter = exposureState();
+			check(exposureValues() == changedExposure && exposureSelection() && exposureStatus->text().contains("2 changed") &&
+				exposureBatchAfter[0] == exposureBatchBefore[0]+1 && exposureBatchAfter[1] == 0 &&
+				exposureBatchAfter[3] == exposureBatchBefore[3] && global::tl_edit == exposureBatchEditing,
+				"Native selected exposure batch did not isolate two keys in one history event");
+			exposureApplyKeys->click();
+			check(exposureValues() == changedExposure && exposureState() == exposureBatchAfter && exposureSelection() &&
+				global::tl_edit == exposureBatchEditing && exposureStatus->text().contains("0 changed"), "Repeated exposure batch changed state");
+			action_toolbar_undo(scope);
+			check(exposureValues() == initialExposure && exposureState()[0] == exposureBatchAfter[0] && exposureState()[1] == 1,
+				"Native selected exposure batch undo did not restore every key");
+			action_toolbar_redo(scope);
+			check(exposureValues() == changedExposure && exposureState()[0] == exposureBatchAfter[0] && exposureState()[1] == 0,
+				"Native selected exposure batch redo did not restore every key");
+			std::fprintf(stderr, "native camera selected effect exposure keys grouped history and isolation passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			auto* subject = createCamera();

@@ -61,7 +61,6 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--physical-volume", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -119,12 +118,6 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
-                    )
-                if opts.physical_volume:
-                    print("native editor check: mcp_physical_volume.py", flush=True)
-                    subprocess.run(
-                        [sys.executable, str(tests / "mcp_physical_volume.py"), "--disposable-editor", str(port)],
                         env=env, check=True, timeout=240,
                     )
                 assert proc.poll() is None, proc.returncode

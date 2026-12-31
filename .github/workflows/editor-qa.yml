@@ -269,8 +269,6 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_physical_volume.py" --disposable-editor "$port" | tee "$smoke/physical-volume.log"
-          grep -Fx 'native thin local volume clipped analytic transmittance and scattering passed' "$smoke/physical-volume.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

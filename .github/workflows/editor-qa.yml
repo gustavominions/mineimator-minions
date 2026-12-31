@@ -659,6 +659,10 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/font-cache.log" 2>&1
             grep -F 'native font cache initial ' "$smoke/font-cache.log"
             grep -F 'native font cache refreshes only affected glyph textures after valid reload' "$smoke/font-cache.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/block-sheet-colormap-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/block-sheet-colormap.log" 2>&1
+            grep -F 'native block sheet reload retired live=0 registered=0 ' "$smoke/block-sheet-colormap.log"
+            grep -F 'native block sheet reload releases retired colormaps with exact native preview' "$smoke/block-sheet-colormap.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

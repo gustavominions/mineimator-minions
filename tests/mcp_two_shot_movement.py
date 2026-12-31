@@ -329,6 +329,7 @@ for f in (1,3,8,12,14,16,18,23,28,29,31,37,52):
 assert records["45"]["lantern"][2]>records["30"]["lantern"][2]+3,records
 (root/"motion-world-review.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
 
+pose(0)
 key=create("area_light","warm overhead key",{"POS_X":-28,"POS_Y":-22,"POS_Z":78,"ROT_X":90,"ROT_Z":0,
     "LIGHT_RANGE":180,"LIGHT_STRENGTH":.8,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD2A0",
     "LIGHT_AREA_SIZE_X":68,"LIGHT_AREA_SIZE_Z":68})
@@ -341,16 +342,23 @@ for name,pos,rng,strength,color in [
            {"LIGHT_RANGE":rng,"LIGHT_STRENGTH":strength,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":color})
 wide=create("camera","crossing wide",{"POS_X":-6,"POS_Y":-122,"POS_Z":29,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"CAM_FOV":45})
 close=create("camera","lantern raise medium",{"POS_X":6,"POS_Y":-96,"POS_Z":28,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"CAM_FOV":45})
-keys(wide,[(0,{"VISIBLE":True,"POS_X":-6,"TRANSITION":"linear"}),(30,{"VISIBLE":True,"POS_X":6})])
-keys(close,[(0,{"VISIBLE":False}),(30,{"VISIBLE":False})])
+keys(wide,[(0,{"VISIBLE":True,"POS_X":-6,"TRANSITION":"linear"}),
+           (29,{"VISIBLE":True,"POS_X":5.6,"TRANSITION":"linear"}),
+           (30,{"VISIBLE":True,"POS_X":6})])
+keys(close,[(0,{"VISIBLE":False}),(29,{"VISIBLE":False}),(30,{"VISIBLE":False})])
 call("select_timelines",save_ids=[body])
-call("set_camera_cut",camera_save_id=close,frame=30)
-for f in (0,15,25,30,45,55):
+for sid in (wide,close):
+    authored=call("get_timeline",save_id=sid)["keyframes"]
+    assert [k["frame"] for k in authored]==[0,29,30],("unexpected camera keys",sid,authored)
+authored_cut=call("set_camera_cut",camera_save_id=close,frame=30)
+assert authored_cut["authored_camera_save_id"]==close and authored_cut["visible_camera_save_ids"]==[close] and not authored_cut["selection_override"],authored_cut
+for f in (0,15,25,29,30,45,55):
     pose(f)
     camera=wide if f<30 else close
-    assert call("get_app_state")["active_camera_save_id"]==camera
-    cut=call("get_camera_cut",frame=0 if f<30 else 30)
-    assert cut["authored_camera_save_id"]==camera and cut["visible_camera_save_ids"]==[camera]
+    state=call("get_app_state")
+    cut=call("get_camera_cut",frame=0 if f<29 else 29 if f==29 else 30)
+    assert cut["authored_camera_save_id"]==camera and cut["visible_camera_save_ids"]==[camera] and not cut["selection_override"],(f,cut)
+    assert state["active_camera_save_id"]==camera,("native evaluated camera",f,camera,state["active_camera_save_id"],state["selected_save_ids"],[(sid,call("get_timeline",save_id=sid)["values"].get("VISIBLE")) for sid in (wide,close)],cut)
     report=call("get_camera_framing",camera_save_id=camera,target_save_ids=[head,body,*feet],width=width,height=height)
     assert all(x["status"]=="in_frame" and x["safe80"] and x["optical_depth"]>0 for x in report["targets"]),report
     assert preview(None,f,"realistic",f"native-cut-{f:02}")==preview(camera,f,"realistic",f"explicit-cut-{f:02}")

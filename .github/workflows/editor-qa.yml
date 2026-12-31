@@ -35,6 +35,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_two_shot_movement.py'
 
 permissions:
   contents: read

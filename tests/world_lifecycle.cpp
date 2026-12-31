@@ -4973,27 +4973,50 @@ namespace CppProject
 				for (const QString& key : authored[i].keys())
 					if (row.contains(key))
 						saved.insert(key, row[key]);
-				if (i == 4)
-					check(saved == authored[i], "legacy surface smoke controls did not serialize exactly");
+				if (i < 5)
+					check(saved == authored[i], "native authored smoke controls did not serialize exactly");
 				else
-					check(saved.isEmpty(), "baseline unexpectedly serialized UI smoke shape/default fields");
+					check(saved.isEmpty(), "disabled default shape wrote unexpected smoke fields");
 			}
 			check(project_load(scope, StringType(file), true), "native smoke shape reopen failed");
 			for (int i = 0; i < 6; ++i)
 			{
 				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(StringType(saveIds[i])).ToInt());
 				check(tl && tl->type == types[i], "native smoke shape identity or type lost");
-				check(fields(tl) == (i == 4 ? authored[i] : defaults),
-					"native smoke shape baseline did not reset controls to defaults");
+				check(fields(tl) == authored[i], "native smoke shape reopened settings differ");
 				shapes[i] = tl;
 			}
 			global::_app->timeline_marker = IntType(1);
-			check(volume_simulation_live_update(Scope<obj_timeline>(shapes[0]->id), shapes[0]->id) == 0,
-				"baseline unexpectedly retained enabled cube smoke simulation");
+			check(firstAtlas(shapes[0], "reopened") == initialAtlas,
+				"native reopened cube first step density atlas differs");
+			const QString resavedFile = directory.filePath("smoke-shapes-resaved.miproject");
+			check(project_save(scope, StringType(resavedFile)), "native reopened smoke shape resave failed");
+			const QJsonDocument resaved = QJsonDocument::fromJson(read(resavedFile));
+			check(resaved.isObject(), "native smoke shape resave is not JSON");
+			auto savedRows = [&](const QJsonArray& rows) {
+				QJsonObject result;
+				for (const auto& value : rows)
+				{
+					const auto row = value.toObject();
+					const QString id = row["id"].toString();
+					for (int i = 0; i < 6; ++i)
+						if (id == saveIds[i])
+						{
+							QJsonObject smoke;
+							for (const QString& key : authored[i].keys())
+								if (row.contains(key))
+									smoke.insert(key, row[key]);
+							result.insert(id, smoke);
+						}
+				}
+				return result;
+			};
+			check(savedRows(resaved.object()["timelines"].toArray()) == savedRows(timelines),
+				"native smoke shape resave changed serialized controls");
 			check(read(file) == original, "native smoke shape reopen altered source bytes");
 			std::fprintf(stderr, "native smoke shape atlas %dx%d exact deterministic first step\n",
 				initialAtlas.width(),initialAtlas.height());
-			std::fprintf(stderr, "native smoke shape baseline loses four authored UI smoke settings on reopen\n");
+			std::fprintf(stderr, "native smoke shapes preserve authored controls and exact first-step density atlas on reopen\n");
 			std::fflush(stderr);
 			qApp->exit(0);
 		}

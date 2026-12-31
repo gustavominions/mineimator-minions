@@ -32,8 +32,15 @@ int main()
 	assert(retarget.unmatchedTargets.size() == 1 && retarget.unmatchedTargets[0] == "Cape");
 	const auto ambiguousSource = MatchRigBones({"Arm A", "Arm-A", "Head"}, {"arm_a", "head"});
 	const auto ambiguousTarget = MatchRigBones({"Left_Arm", "Head"}, {"left arm", "left-arm", "head"});
-	assert(ambiguousSource.matched.size() == 2 && ambiguousSource.matched.at("arm_a") == "Arm A");
-	assert(ambiguousTarget.matched.size() == 3);
-	std::puts("native retarget baseline matches ambiguous normalized bones");
+	assert(ambiguousSource.matched.size() == 1 && ambiguousSource.matched.at("head") == "Head");
+	assert(ambiguousSource.unmatchedTargets == std::vector<std::string>{"arm_a"});
+	assert(ambiguousTarget.matched.size() == 1 && ambiguousTarget.matched.at("head") == "Head");
+	assert((ambiguousTarget.unmatchedTargets == std::vector<std::string>{"left arm", "left-arm"}));
+	const auto duplicates = MatchRigBones({"Arm", "Arm", "!!!", "Head"}, {"arm", "???", "head", "head"});
+	assert(duplicates.matched.empty());
+	assert((duplicates.unmatchedTargets == std::vector<std::string>{"arm", "???", "head", "head"}));
+	const auto reversed = MatchRigBones({"Arm-A", "Head", "Arm A"}, {"head", "arm_a"});
+	assert(reversed.matched == ambiguousSource.matched && reversed.unmatchedTargets == ambiguousSource.unmatchedTargets);
+	std::puts("native retarget skips ambiguous normalized source and target bones");
 	return 0;
 }

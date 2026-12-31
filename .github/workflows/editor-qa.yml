@@ -35,7 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_retarget_ambiguity.py'
 
 permissions:
   contents: read
@@ -272,7 +271,7 @@ jobs:
           anyio.run(ping)
           PY
           python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port" | tee "$smoke/retarget-ambiguity.log"
-          grep -F 'native retarget baseline changes ambiguous target rotation' "$smoke/retarget-ambiguity.log"
+          grep -F 'native retarget leaves ambiguous target unchanged and applies unique bone' "$smoke/retarget-ambiguity.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

@@ -81,6 +81,12 @@ with tempfile.TemporaryDirectory(prefix="minions-retarget-") as tmp:
     report = call("retarget_pose", source_save_id=source, target_save_id=target)
     call("set_playback", marker=0, playing=False)
     assert [angle(sp[p]) for p in ("Arm A", "Arm-A", "Head")] == [11, 22, 33]
-    assert report["matched_count"] == 2 and report["unmatched_count"] == 0, report
-    assert angle(tp["arm_a"]) in (11, 22) and angle(tp["head"]) == 33, report
-print("native retarget baseline changes ambiguous target rotation")
+    assert report["matched_count"] == 1 and report["unmatched"] == ["arm_a"], report
+    assert report["matched"] == [{"target": "head", "source": "Head"}], report
+    assert angle(tp["arm_a"]) == 7 and angle(tp["head"]) == 33, report
+    saved = call("project_action", action="save")
+    assert saved["saved"] and call("project_action", action="open", path=saved["path"])["loaded"]
+    call("set_playback", marker=0, playing=False)
+    assert angle(tp["arm_a"]) == 7 and angle(tp["head"]) == 33
+    call("project_action", action="new", name="retarget-finished", folder=str(directory / "done"))
+print("native retarget leaves ambiguous target unchanged and applies unique bone")

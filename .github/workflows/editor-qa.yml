@@ -1,10 +1,10 @@
-name: native authored pot schema product
+name: native armor trim relocation baseline
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native authored pot schema regression
+        description: focused native armor trim relocation regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: authored-pot-schema-baseline-${{ github.ref }}
+  group: armor-trim-relocation-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native authored pot schema regression
+      - name: native armor trim relocation regression
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -129,8 +129,8 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          mkdir -p "$smoke/pot-export"
-          export MINEIMATOR_NATIVE_POT_EXPORT_ROOT="$smoke/pot-export"
+          mkdir -p "$smoke/trim-palette"
+          export MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT="$smoke/trim-palette"
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -195,20 +195,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$smoke/pot-export" 2>&1 | tee "$smoke/pot-export.log"
-          grep -Fq 'native authored 26.3 pot export uses named item stacks and preserves rendered reimport' "$smoke/pot-export.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_trim_palette.py" --disposable-editor "$port" --trim-output "$smoke/trim-palette" 2>&1 | tee "$smoke/trim-palette.log"
+          grep -Fq 'native legacy trim palette relocation preserves exact model textures and rendered armor composite' "$smoke/trim-palette.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native authored pot schema evidence
+      - name: native armor trim relocation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-authored-pot-schema-baseline-gl
+          name: native-armor-trim-relocation-baseline-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/pot-export.log
-            ${{ runner.temp }}/editor-smoke/pot-export
+            ${{ runner.temp }}/editor-smoke/trim-palette.log
+            ${{ runner.temp }}/editor-smoke/trim-palette
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

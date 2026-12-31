@@ -6818,8 +6818,108 @@ namespace CppProject
 		}
 	}
 
+	static void RunNativeTrimPaletteProbe()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT");
+		if (root.isEmpty() || !global::_app || load_active() || global::_app->window_state != "")
+			return;
+		const QDir directory(root);
+		const char* packs[] = {"control", "legacy", "modern", "both"};
+		const char* phases[] = {"cold", "reopen", "warm"};
+		try
+		{
+			for (const char* pack : packs)
+			for (const char* phase : phases)
+			{
+				const QString label = QString(pack) + "-" + phase;
+				const QString report = directory.filePath(label + ".json");
+				if (!QFileInfo::exists(directory.filePath(label + ".request")) || QFileInfo::exists(report))
+					continue;
+				const QString filename = QString(pack) + ".zip";
+				obj_resource* resource = nullptr;
+				for (IntType id : Object::GetAll(ID_obj_resource))
+				{
+					auto* candidate = ObjTypeOpt(obj_resource, id);
+					if (candidate && candidate->type == e_res_type_PACK && candidate->filename.ToStr().QStr() == filename)
+					{
+						if (resource)
+							throw QString("duplicate native trim fixture pack");
+						resource = candidate;
+					}
+				}
+				if (!resource || !resource->ready)
+					continue;
+				auto exportImage = [&](IntType id, const QString& suffix)
+				{
+					if (!sprite_exists(id))
+						throw QString("native trim texture missing: ") + suffix;
+					const QString path = directory.filePath(label + "-" + suffix + ".png");
+					if (QFileInfo::exists(path))
+						throw QString("native trim fixture output exists: ") + path;
+					texture_export(id, StringType(path));
+					QImage image(path);
+					if (image.isNull())
+						throw QString("cannot read native trim fixture image: ") + path;
+					return image.convertToFormat(QImage::Format_RGBA8888);
+				};
+				auto palette = [&](const char* key, const QString& suffix)
+				{
+					const auto image = exportImage(DsMap(resource->model_texture_map).Value(StringType(key)).ToInt(), suffix);
+					if (image.width() * image.height() != 8)
+						throw QString("unexpected native armor palette dimension");
+					QJsonArray pixels;
+					for (int y = 0; y < image.height(); ++y)
+					for (int x = 0; x < image.width(); ++x)
+						pixels.append(qint64(image.pixelColor(x, y).rgba()));
+					return pixels;
+				};
+				QJsonObject result{{"pack", filename}, {"cache", bool(resource->pack_cache_loaded)},
+					{"format", int(resource->pack_format.ToInt())}};
+				result["base"] = palette("palettes/trim_base", "base");
+				result["gold"] = palette("palettes/trim/gold", "gold");
+				ArrType armor = ArrType::From({StringType("iron"), c_white, StringType("sentry"), StringType("gold"),
+					StringType("none"), c_white, StringType("none"), StringType("none"),
+					StringType("none"), c_white, StringType("none"), StringType("none"),
+					StringType("none"), c_white, StringType("none"), StringType("none")});
+				const VarType previousShader = global::render_shader_obj;
+				ArrType skins = minecraft_update_armor_generate(StringType("armor"), armor, resource->id);
+				try
+				{
+					const auto image = exportImage(skins.Value(0).ToInt(), "armor");
+					result["armor_size"] = QJsonArray{image.width(), image.height()};
+				}
+				catch (const QString&)
+				{
+					for (IntType i = 0; i < skins.Size(); ++i)
+						if (skins.Value(i) != null_)
+							texture_free(skins.Value(i));
+					global::render_shader_obj = previousShader;
+					throw;
+				}
+				for (IntType i = 0; i < skins.Size(); ++i)
+					if (skins.Value(i) != null_)
+						texture_free(skins.Value(i));
+				global::render_shader_obj = previousShader;
+				QFile file(report);
+				const QByteArray bytes = QJsonDocument(result).toJson(QJsonDocument::Compact);
+				if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+					throw QString("cannot write native trim report");
+				file.close();
+				std::fprintf(stderr, "native armor palette case %s %s\n", qPrintable(label), bytes.constData());
+				std::fflush(stderr);
+			}
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native trim palette fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakePathTest())
 			return;

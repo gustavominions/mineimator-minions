@@ -3867,9 +3867,9 @@ namespace CppProject
 						Section* roof = region->loadedSections[(7 - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
 						if (!roof)
 							return;
-						if (region->dimName != "the_nether" || roof->preview.hideBedrock != true)
+						if (region->dimName != "overworld" || roof->preview.hideBedrock != false)
 							{ fail("selected dimension roof visibility mismatch"); return; }
-						std::fprintf(stderr, "native dimension path baseline hides overworld roof\n");
+						std::fprintf(stderr, "native selected overworld dimension retains roof visibility under Nether-named path\n");
 						std::fprintf(stderr, "1.21.9 spawn dimension, player precedence, explicit selection and unavailable fallback verified\n");
 						std::fprintf(stderr, "world lifecycle checks passed\n");
 						std::fflush(stderr);

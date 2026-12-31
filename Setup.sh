@@ -284,7 +284,6 @@ copy_built_file() {
 }
 
 build_ffmpeg() {
-    media_library_directory="$external_lib_directory"
     if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
         case "$MINEIMATOR_MEDIA_ROOT" in
             /*) ;;
@@ -294,7 +293,6 @@ build_ffmpeg() {
             echo "Media package root must not already exist." >&2
             exit 1
         fi
-        media_library_directory="$MINEIMATOR_MEDIA_ROOT/lib"
     fi
     for required_command in make nasm yasm pkg-config; do
         require_command "$required_command"
@@ -396,14 +394,25 @@ build_ffmpeg() {
     )
 
     if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
-        mkdir -p "$MINEIMATOR_MEDIA_ROOT/include"
-        cp -R "$ffmpeg_install_directory/include/." "$MINEIMATOR_MEDIA_ROOT/include/"
+        mkdir -p "$(dirname "$MINEIMATOR_MEDIA_ROOT")"
+        mkdir "$MINEIMATOR_MEDIA_ROOT"
+        (
+            trap 'rm -rf -- "$MINEIMATOR_MEDIA_ROOT"' 0
+            trap 'exit 1' HUP INT TERM
+            mkdir "$MINEIMATOR_MEDIA_ROOT/include"
+            cp -R "$ffmpeg_install_directory/include/." "$MINEIMATOR_MEDIA_ROOT/include/"
+            copy_built_file "$x264_install_directory/lib/libx264.a" "$MINEIMATOR_MEDIA_ROOT/lib"
+            for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
+                copy_built_file "$ffmpeg_install_directory/lib/$library" "$MINEIMATOR_MEDIA_ROOT/lib"
+            done
+            trap - 0 HUP INT TERM
+        )
+    else
+        copy_built_file "$x264_install_directory/lib/libx264.a" "$external_lib_directory"
+        for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
+            copy_built_file "$ffmpeg_install_directory/lib/$library" "$external_lib_directory"
+        done
     fi
-    copy_built_file "$x264_install_directory/lib/libx264.a" "$media_library_directory"
-
-    for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
-        copy_built_file "$ffmpeg_install_directory/lib/$library" "$media_library_directory"
-    done
 }
 
 build_libzip() {

@@ -125,11 +125,13 @@ def delta(a,b):
 
 
 def create(kind,name,values):
+    values={k:round(v,4) if isinstance(v,float) and k in ("POS_X","POS_Y","POS_Z") else v for k,v in values.items()}
     return call("create_object",type=kind,name=name,values=values)["save_id"]
 
 
 def keys(target,rows):
     for frame,values in rows:
+        values={k:round(v,4) if isinstance(v,float) and k in ("POS_X","POS_Y","POS_Z") else v for k,v in values.items()}
         call("set_timeline_values",save_id=target,frame=frame,values=values)
 
 
@@ -383,7 +385,8 @@ source=project.read_bytes()
 call("project_action",action="open",path=str(project))
 call("select_timelines",save_ids=[body])
 for f in (15,25,50):
-    assert preview(None,f,"realistic",f"reopened-{f}")==references[f]
+    reopened=preview(None,f,"realistic",f"reopened-{f}")
+    assert reopened==references[f],(f,digest(reopened),digest(references[f]),sum(reopened[i]!=references[f][i] for i in range(len(reopened))))
 sequence=[]
 for index,(camera,start,end) in enumerate(zip(cameras,(0,20,40),(20,40,60))):
     output=root/f"shot-{index+1}"

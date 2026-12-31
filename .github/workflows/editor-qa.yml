@@ -271,7 +271,7 @@ jobs:
           anyio.run(ping)
           PY
           python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port" | tee "$smoke/channel-linear.log"
-          grep -F 'native independent linear handle baseline approximates exact frame and changes rendered position' "$smoke/channel-linear.log"
+          grep -F 'native independent linear handles exact frame progression and preview parity after reopen' "$smoke/channel-linear.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

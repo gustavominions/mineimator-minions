@@ -191,26 +191,15 @@ with tempfile.TemporaryDirectory(prefix="minions-channel-curves-") as tmp:
     actual = [curve_x(frame) for frame in samples]
     expected = [10+frame/10 for frame in samples]
     curved_png = rendered()
-    def de_casteljau(t):
-        a,b,c = .1*t,.1+.8*t,.9+.1*t
-        ab,bc = a+(b-a)*t,b+(c-b)*t
-        return ab+(bc-ab)*t
-    def old_progress(t):
-        lo,hi,p = 0.,1.,.5
-        for _ in range(10):
-            x = de_casteljau(p)
-            if abs(t-x)<.001:
-                break
-            if t>x: lo = p
-            else: hi = p
-            p = (lo+hi)*.5
-        return de_casteljau(p)
-    old = [10+1000*old_progress(frame/10000) for frame in samples]
-    assert all(math.isclose(a,b,abs_tol=1e-4) for a,b in zip(actual,old)), (actual,old)
-    assert abs(actual[0]-expected[0])>.4, (actual,expected)
+    assert all(math.isclose(a,b,abs_tol=1e-4) for a,b in zip(actual,expected)), (actual,expected)
+    saved = call("project_action",action="save")
+    assert saved["saved"] and call("project_action",action="open",path=saved["path"])["loaded"]
+    assert authored(target)==original_linear
+    assert all(math.isclose(curve_x(frame),value,abs_tol=1e-4) for frame,value in zip(samples,expected))
+    assert rendered()==curved_png
     assert set_curve(target, "POS_X", clear=True)["changed"]
     assert all(math.isclose(curve_x(frame),value,abs_tol=1e-4) for frame,value in zip(samples,expected))
-    assert rendered() != curved_png, "legacy linear override unexpectedly renders identically"
-    print("native independent linear handle baseline approximates exact frame and changes rendered position",flush=True)
+    assert rendered()==curved_png, "exact linear override and shared linear rendered differently"
+    print("native independent linear handles exact frame progression and preview parity after reopen",flush=True)
     call("project_action",action="new",name="channel-linear-finished",folder=tmp)
 print("independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified")

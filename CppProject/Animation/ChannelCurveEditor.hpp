@@ -60,12 +60,6 @@ namespace CppProject
 		return a.inX == b.inX && a.inY == b.inY && a.outX == b.outX && a.outY == b.outY;
 	}
 
-	inline RealType EvaluateChannelBezier(const ChannelCurves::Bezier& curve, RealType t)
-	{
-		return ease_bezier_curve(VecType(0.0, 0.0), VecType(curve.inX, curve.inY),
-			VecType(curve.outX, curve.outY), VecType(1.0, 1.0), t);
-	}
-
 	inline VarType PreviewChannelCurveProgress(const obj_keyframe* key, IntType channel, RealType t, const VarType& shared)
 	{
 		const auto& drag = ActiveChannelCurveDrag();

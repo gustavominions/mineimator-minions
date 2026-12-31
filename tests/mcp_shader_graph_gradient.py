@@ -39,8 +39,10 @@ def ramp(bin):
     return tuple((a * (den - bin) + b * bin + den // 2) // den for a, b in zip(LOW, HIGH))
 
 
-def png(path, axis, cutout):
+def png(path, axis, cutout, cells=0):
     n = 128
+    if cutout and cells:
+        assert n % (2*cells) == 0
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
@@ -49,7 +51,8 @@ def png(path, axis, cutout):
     for y in range(n):
         row = bytearray([0])
         for x in range(n):
-            rgb = ramp((x if axis == "u" else y) * STEPS // n) if axis else (255, 255, 255)
+            index=x if axis=="u" else y
+            rgb=(HIGH if (index*2*cells//n)&1 else LOW) if cells else ramp(index*STEPS//n) if axis else (255,255,255)
             alpha = 0 if cutout and 12 <= x % 32 < 20 and 12 <= y % 32 < 20 else 255
             row.extend((*rgb, alpha))
         rows.append(row)
@@ -125,12 +128,13 @@ def gradient(axis, steps=STEPS):
 
 
 def compare(baked, actual, bands, label):
+    count=len(bands)
     assert [p[3] for p in baked] == [p[3] for p in actual], (label, "alpha mismatch")
     kinds = []
     for i, pixel in enumerate(baked):
-        matches = [k for k in range(STEPS) if bands[k][i] == pixel]
-        kinds.append(matches[0] if len(matches) == 1 else STEPS if len(matches) == STEPS else -1)
-    counts = [0] * (STEPS + 1)
+        matches = [k for k in range(count) if bands[k][i] == pixel]
+        kinds.append(matches[0] if len(matches) == 1 else count if len(matches) == count else -1)
+    counts = [0] * (count + 1)
     failures = []
     for y in range(1, 191):
         for x in range(1, 191):
@@ -142,7 +146,7 @@ def compare(baked, actual, bands, label):
             if actual[i] != baked[i]:
                 failures.append((x, y, k, actual[i], baked[i]))
     print(label, "exact ramp interiors", counts, "mismatch", len(failures), flush=True)
-    assert all(count > 10 for count in counts[:STEPS]) and counts[-1] > 1000, (label, counts)
+    assert all(count > 10 for count in counts[:count]) and counts[-1] > 1000, (label, counts)
     assert not failures, (label, failures[:12])
 
 
@@ -209,6 +213,85 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
             assert {mode: render(camera, mode) for mode in modes} == spatial
             axis_images[axis] = spatial
         assert all(axis_images["u"][mode] != axis_images["v"][mode] for mode in modes)
+        stripe_images={}
+        unaligned_stripe_images={}
+        stripe_cells=4 if cutout else 3
+        for axis in ("u","v"):
+            def stripes(cells):
+                return {"version":8,"nodes":[
+                    {"id":1,"op":"color","value":[v/255 for v in LOW]},
+                    {"id":2,"op":"color","value":[v/255 for v in HIGH]},
+                    {"id":3,"op":"uv_stripes","axis":axis,"cells":cells,"inputs":[1,2]}],"outputs":{"tint":3}}
+            path=folder/f"stripes-{int(cutout)}-{axis}.png"
+            png(path,axis,cutout,stripe_cells)
+            resource=call("import_asset",type="texture",path=str(path))
+            assert resource["ready"]
+            call("set_shader_graph",save_id=shape,graph=None)
+            call("bind_resource",save_id=shape,slot="texture",resource_save_id=resource["save_id"])
+            baked={mode:render(camera,mode) for mode in modes}
+            call("bind_resource",save_id=shape,slot="texture",resource_save_id=resources[None])
+            assert {mode:render(camera,mode) for mode in modes}==original
+            one=stripes(1)
+            call("set_shader_graph",save_id=shape,graph=gradient(axis,2))
+            two_step={mode:render(camera,mode) for mode in modes}
+            call("set_shader_graph",save_id=shape,graph=one)
+            assert {mode:render(camera,mode) for mode in modes}==two_step
+            stripe=stripes(stripe_cells)
+            result=call("set_shader_graph",save_id=shape,graph=stripe)
+            assert result["graph"]==stripe and result["outputs"]["tint"]=={
+                "type":"uv_stripes","axis":axis,"cells":stripe_cells,"low":[v/255 for v in LOW],"high":[v/255 for v in HIGH]}
+            spatial={mode:render(camera,mode) for mode in modes}
+            for mode in modes:
+                compare(baked[mode],spatial[mode],[bands[mode][0],bands[mode][-1]],("stripe",cutout,axis,mode))
+            assert all(spatial[mode]!=two_step[mode] for mode in modes)
+            call("history_action",action="undo")
+            assert call("get_shader_graph",save_id=shape)["graph"]==one
+            assert {mode:render(camera,mode) for mode in modes}==two_step
+            call("history_action",action="redo")
+            assert call("get_shader_graph",save_id=shape)==result
+            assert {mode:render(camera,mode) for mode in modes}==spatial
+            stripe_images[axis]=spatial
+            if cutout and axis=="v":
+                saved8=call("project_action",action="save")
+                stable=call("get_app_state")
+                for invalid in (stripes(0),stripes(65),dict(stripe,version=7),
+                    dict(stripe,nodes=stripe["nodes"]+[{"id":4,"op":"red","inputs":[3]}],
+                         outputs={"tint":3,"roughness":4})):
+                    call("set_shader_graph",save_id=shape,graph=invalid,error=True)
+                    assert call("get_shader_graph",save_id=shape)==result and call("get_app_state")==stable
+                call("project_action",action="open",path=saved8["path"])
+                assert call("get_shader_graph",save_id=shape)==result
+                assert {mode:render(camera,mode) for mode in modes}==spatial
+                snap=folder/"stripes.migraph"
+                assert call("export_shader_graph",save_id=shape,output_path=str(snap))["version"]==8
+                assert json.loads(snap.read_bytes())==stripe
+                previous=call("get_shader_graph",save_id=ordinary)
+                imported=call("import_shader_graph",save_id=ordinary,path=str(snap))
+                assert imported.pop("changed") and imported==dict(result,save_id=ordinary)
+                call("history_action",action="undo")
+                assert call("get_shader_graph",save_id=ordinary)==previous
+            if cutout:
+                three=stripes(3)
+                call("set_shader_graph",save_id=shape,graph=three)
+                unaligned={mode:render(camera,mode) for mode in modes}
+                for mode in modes:
+                    assert [p[3] for p in unaligned[mode]]==[p[3] for p in spatial[mode]]
+                    assert unaligned[mode]!=spatial[mode] and unaligned[mode]!=two_step[mode]
+                unaligned_stripe_images[axis]=unaligned
+                call("history_action",action="undo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==stripe
+                assert {mode:render(camera,mode) for mode in modes}==spatial
+                call("history_action",action="redo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==three
+                assert {mode:render(camera,mode) for mode in modes}==unaligned
+                call("history_action",action="undo")
+                assert call("get_shader_graph",save_id=shape)["graph"]==stripe
+                assert {mode:render(camera,mode) for mode in modes}==spatial
+        assert all(stripe_images["u"][mode]!=stripe_images["v"][mode] for mode in modes)
+        if cutout:
+            assert all(unaligned_stripe_images["u"][mode]!=unaligned_stripe_images["v"][mode] for mode in modes)
+        assert call("set_shader_graph",save_id=shape,graph=graph)==active
+        assert {mode:render(camera,mode) for mode in modes}==axis_images["v"]
 
     saved = call("project_action", action="save")
     assert saved["saved"]
@@ -236,4 +319,5 @@ with tempfile.TemporaryDirectory(prefix="minions-gradient-") as tmp:
     call("set_shader_graph", save_id=copy_id, graph=None)
     assert call("get_shader_graph", save_id=shape)["graph"] == graph
 
+print("UV stripes V8 native U/V repeated tint, exact one-cell ramp parity, baked interiors, alpha, lighting and reuse passed")
 print("UV gradient native U/V RGB ramp, alpha, lighting, history, exact reload and duplicate")

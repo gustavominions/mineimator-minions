@@ -1,0 +1,10 @@
+{
+  "mixed": {
+    "realistic": "f1a1a12ade197edfc27037c68639325e8dcee831452d130b3a8723862b1026d0",
+    "standard": "c2a9e7ba0b9d1ac67814adab9e2db965c99fc544209e77161e1a09cb22b64469"
+  },
+  "shadowless": {
+    "realistic": "c9edfe95e85d519f9fbfaf3def5ec0fa013a492d85406e7c891a1cc1761afbdd",
+    "standard": "1dd18c6b7428d7a8a648ed82b5f276ebb2e36242f6da0348dfcb4d0467d20336"
+  }
+}

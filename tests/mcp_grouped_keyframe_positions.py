@@ -40,6 +40,15 @@ def selected_keys(sid):
             if item["selected"]]
 
 
+def full_keys(sid):
+    return call("get_timeline", save_id=sid)["keyframes"]
+
+
+def authored(records):
+    return {sid: [{k:v for k,v in item.items() if k != "selected"} for item in items]
+            for sid, items in records.items()}
+
+
 def target(sid, frame, position):
     return {"save_id": sid, "frame": frame, "position": position}
 
@@ -58,20 +67,25 @@ with tempfile.TemporaryDirectory(prefix="minions-grouped-positions-") as tmp:
             {"frame": 10, "values": {"POS_X": i + 11, "POS_Y": i + 12, "POS_Z": i + 13, "ROT_Z": 30 + i}},
         ])
 
+    call("set_keyframe_channel_curve", save_id=a, frame=0, channel="POS_X",
+         ease_in=[.2,.1], ease_out=[.8,.9])
     call("select_timelines", save_ids=[other])
     call("set_playback", marker=6.5, playing=False)
     saved = call("project_action", action="save")
     assert saved["saved"]
     ids = (a, b, other, parent, child)
     before = {sid: keys(sid) for sid in ids}
+    full_before = {sid: full_keys(sid) for sid in ids}
     state = call("get_app_state")
     selection = {sid: selected_keys(sid) for sid in ids}
     assert state["selected_save_ids"] == [other] and state["timeline_marker"] == 6.5
     assert state["project_changed"] is False
 
-    requested = [target(a, 0, [22, 33, 44]), target(b, 10, [55, 66, 77]), target(a, 10, [88, 99, 111])]
+    requested = [target(a, 0, [22, before[a][0]["POS_Y"], before[a][0]["POS_Z"]]),
+                 target(b, 10, [55, 66, 77]), target(a, 10, [88, 99, 111])]
     def unchanged():
         assert {sid: keys(sid) for sid in ids} == before
+        assert {sid: full_keys(sid) for sid in ids} == full_before
         assert call("get_app_state") == state
         assert {sid: selected_keys(sid) for sid in ids} == selection
 
@@ -95,6 +109,7 @@ with tempfile.TemporaryDirectory(prefix="minions-grouped-positions-") as tmp:
     result = call("set_keyframe_positions", targets=requested)
     assert result == {"changed": 3, "undo_grouped": True,
                       "targets": [dict(item, changed=True) for item in requested]}, result
+    legacy_result = result
     expected = {sid: {frame: dict(values) for frame, values in frames.items()}
                 for sid, frames in before.items()}
     for item in requested:
@@ -103,16 +118,45 @@ with tempfile.TemporaryDirectory(prefix="minions-grouped-positions-") as tmp:
     assert {sid: keys(sid) for sid in ids} == expected
     assert call("get_app_state") == dict(state, project_changed=True)
     assert {sid: selected_keys(sid) for sid in ids} == selection
+    full_after = {sid: full_keys(sid) for sid in ids}
+    for sid in ids:
+        assert [{k:v for k,v in item.items() if k != "values"} for item in full_after[sid]] == [
+                {k:v for k,v in item.items() if k != "values"} for item in full_before[sid]], sid
 
     result = call("set_keyframe_positions", targets=requested)
     assert result["changed"] == 0
     assert {sid: keys(sid) for sid in ids} == expected
     call("history_action", action="undo")
-    assert {sid: keys(sid) for sid in ids} == before, "all three edits must undo together"
+    assert {sid: full_keys(sid) for sid in ids} == full_before, "all three edits must undo together"
     call("history_action", action="redo")
-    assert {sid: keys(sid) for sid in ids} == expected
+    assert {sid: full_keys(sid) for sid in ids} == full_after
+    legacy_saved = call("project_action", action="save")
+    assert legacy_saved["saved"]
+    legacy_native = {t["id"]:t for t in json.loads(Path(legacy_saved["path"]).read_bytes())["timelines"]}
+
+    call("history_action", action="undo")
+    assert {sid: full_keys(sid) for sid in ids} == full_before
+    general = call("set_keyframe_transforms", targets=requested)
+    assert general == legacy_result
+    assert {sid: full_keys(sid) for sid in ids} == full_after
+    assert call("get_app_state")["timeline_marker"] == state["timeline_marker"]
+    call("select_timelines", save_ids=[parent])
+    alternate_selection = call("get_app_state")["selected_save_ids"]
+    assert parent in alternate_selection and a not in alternate_selection and b not in alternate_selection
+    call("history_action", action="undo")
+    assert authored({sid:full_keys(sid) for sid in ids}) == authored(full_before)
+    assert call("get_app_state")["selected_save_ids"] == alternate_selection
+    call("select_timelines", save_ids=[other])
+    call("history_action", action="redo")
+    assert {sid:full_keys(sid) for sid in ids} == full_after
+    assert call("get_app_state")["selected_save_ids"] == [other]
 
     saved = call("project_action", action="save")
+    shared_native = {t["id"]:t for t in json.loads(Path(saved["path"]).read_bytes())["timelines"]}
+    for sid in ids:
+        for field in ("keyframes", "default_values"):
+            assert shared_native[sid].get(field) == legacy_native[sid].get(field), (sid,field)
     call("project_action", action="open", path=saved["path"])
     assert {sid: keys(sid) for sid in ids} == expected
 print("native grouped keyframe positions, selection, history and persistence verified")
+print("shared native transform history: legacy and general API exact existing keys, independent curve and native saved values verified")

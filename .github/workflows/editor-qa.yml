@@ -1,14 +1,12 @@
-name: editor qa smoke hdr composite product
+name: editor qa smoke hdr clean product
 
 on:
   push:
     branches: [save-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_smoke_binding.py'
+      - 'tests/mcp_smoke_visibility.py'
       - 'CppProject/Generated/Scripts71.cpp'
-      - 'CppProject/Generated/Scripts69.cpp'
-      - 'CppProject/Gml/RenderFunc.cpp'
 
 permissions:
   contents: read
@@ -120,7 +118,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-hdr-composite-product"
+          root="$RUNNER_TEMP/smoke-hdr-clean-product"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -138,7 +136,6 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_NATIVE_SMOKE_BIND_TRACE=1 MINEIMATOR_NATIVE_SMOKE_COMPOSITE_TRACE=1 MINEIMATOR_NATIVE_SMOKE_TONEMAP_TRACE=1
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
@@ -166,23 +163,20 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_binding.py" --disposable-editor "$port" \
-              --trace "$smoke/editor.log" --evidence "$smoke/evidence" | tee "$smoke/bench.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" \
+              --output-directory "$smoke/evidence" | tee "$smoke/bench.log"
           )
           run_phase
-          grep -F 'native smoke binding decoded comparisons ' "$root/valid/bench.log"
-          grep -F 'native smoke binding exact ordinary controls and actual resolved density texture verified' "$root/valid/bench.log"
-          grep -F 'native smoke volume preserves transparent outside and composites to distinct HDR surface' "$root/valid/bench.log"
-          grep -F 'native smoke tonemap preserves distinct HDR source and opaque output' "$root/valid/bench.log"
-          grep -F 'native smoke product renders locally evolving density with exact outside scene' "$root/valid/bench.log"
+          grep -F 'native smoke product footprint comparisons ' "$root/valid/bench.log"
+          grep -F 'native standard smoke renders locally evolving density with exact outside scene' "$root/valid/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-hdr-composite-product
+          name: smoke-hdr-clean-product
           path: |
-            ${{ runner.temp }}/smoke-hdr-composite-product/*/*.log
-            ${{ runner.temp }}/smoke-hdr-composite-product/*/*.txt
-            ${{ runner.temp }}/smoke-hdr-composite-product/*/evidence/*.png
+            ${{ runner.temp }}/smoke-hdr-clean-product/*/*.log
+            ${{ runner.temp }}/smoke-hdr-clean-product/*/*.txt
+            ${{ runner.temp }}/smoke-hdr-clean-product/*/evidence/*.png
           if-no-files-found: error

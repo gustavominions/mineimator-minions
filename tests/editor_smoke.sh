@@ -16,7 +16,12 @@ export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
 export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
 export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
 export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ] && [ "$phase" = core ]; then
+  test ! -e "$run/pot-export"
+  mkdir "$run/pot-export"
+  export MINEIMATOR_NATIVE_POT_EXPORT_ROOT="$run/pot-export"
+fi
 if [ "$ASSET_TESTS" = true ]; then
   export QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
   if [ "$phase" = core ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1; fi
@@ -170,7 +175,9 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$run/pot-export"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
@@ -256,6 +263,7 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" --report "$smoke/fog-black-light.json"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" --report "$smoke/fog-depth-order.json"
   python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
@@ -267,6 +275,7 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
   if [ "$SOURCE_MEDIA_KIT" = true ]; then

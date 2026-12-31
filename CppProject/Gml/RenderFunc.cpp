@@ -16,15 +16,11 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <cstdio>
 #include <QSaveFile>
 #include <QImageWriter>
 
 namespace CppProject
 {
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-	thread_local bool smokeBindingTraceActive = false;
-#endif
 	IntType gpu_get_blendmode()
 	{
 		if (GFX->blendSrcFactor == bm_src_alpha && GFX->blendDstFactor == bm_one)
@@ -650,16 +646,6 @@ namespace CppProject
 	{
 		if (GFX->shader->IsLoaded())
 			GFX->shader->SubmitTexture(stage, tex);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (smokeBindingTraceActive)
-		{
-			const bool loaded = GFX->shader->IsLoaded();
-			const IntType resolved = loaded && stage >= 0 && stage < 32 && stage < GFX->shader->numSamplers ?
-				GFX->shader->samplerState[stage].currentTexId : -1;
-			std::fprintf(stderr, "SMOKE_BIND_STAGE stage=%lld requested=%lld resolved=%lld loaded=%d\n",
-				static_cast<long long>(stage),static_cast<long long>(tex),static_cast<long long>(resolved),int(loaded));
-		}
-#endif
 	}
 
 	void vertex_begin(IntType buffer, IntType format)

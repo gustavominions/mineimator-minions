@@ -1,9 +1,11 @@
 #include "World/World.hpp"
+#include "World/Schematic.hpp"
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Animation/PoseLibraryService.hpp"
+#include "Animation/NativeTimelineEdit.hpp"
 #include <QListWidget>
 #include "Animation/AnimationLayerMixer.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
@@ -2245,6 +2247,312 @@ namespace CppProject
 		}
 		return true;
 	}
+
+	static void CheckNativePoseClampFeedback(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native pose clamp feedback fixture directory failed");
+		const QString file=directory.filePath("pose-clamp-feedback.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("pose-clamp-feedback");
+		global::_app->project_file=StringType(file);
+		auto createRig=[&]() -> obj_timeline* {
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench, "Native pose clamp feedback bench missing");
+			const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new, oldModel=bench->model_name;
+			bench->model_name=StringType("human");
+			global::_app->bench_tab=e_bench_tab_CHARACTER;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model_name=oldModel;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_CHARACTER)
+						return tl;
+			throw QString("Native pose clamp feedback rig missing");
+		};
+		auto* rig=createRig();
+		const QString rigId=rig->save_id.ToStr().QStr();
+		check(!rigId.isEmpty(),"Native pose clamp feedback rig ID missing");
+		auto findRig=[&] {
+			auto* tl=ObjTypeOpt(obj_timeline,save_id_find(StringType(rigId)).ToInt());
+			check(tl && tl->type==e_tl_type_CHARACTER,"Native pose clamp feedback rig lost");
+			return tl;
+		};
+		auto partNamed=[&](const QString& name) -> obj_timeline* {
+			const auto* root=findRig();
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL_PART &&
+					tl->part_of==root->id && tl->model_part_name.ToStr().QStr()==name)
+					return tl;
+			throw QString("Native pose clamp feedback part missing: %1").arg(name);
+		};
+		auto key=[&](obj_timeline* part,double frame) {
+			auto* kf=NativeTimelineEdit::FindKeyframe(part,frame);
+			check(kf && kf->position.ToReal()==frame,"Native pose clamp feedback key missing");
+			return kf;
+		};
+		auto animate=[&](double frame) {
+			global::_app->timeline_marker=RealType(frame);
+			app_update_animate(scope,false,null_,true);
+		};
+		auto success=[&](const PoseActionResult& result) {
+			check(result.error.isEmpty(),result.error);
+			return result.value;
+		};
+		animate(0);
+		const auto neutral=success(CaptureNativePose(rig))["pose"].toObject();
+		const auto neutralParts=neutral["parts"].toObject();
+		check(neutralParts.contains("left_arm") && neutralParts.contains("right_arm"),
+			"Native pose clamp feedback arm inventory missing");
+		QJsonObject neutralRotations;
+		for (auto it=neutralParts.constBegin();it!=neutralParts.constEnd();++it)
+			neutralRotations[it.key()]=it.value().toObject()["rotation"];
+		for (const auto frame : {0,12})
+		{
+			const auto unchanged=success(ApplyNativePose(rig,neutral,frame));
+			check(unchanged["requested_rotations"].toObject()==neutralRotations &&
+				unchanged["applied_rotations"].toObject()==neutralRotations &&
+				unchanged["clamped_parts"].isArray() && unchanged["clamped_parts"].toArray().isEmpty(),
+				"Native exact pose application feedback differs");
+		}
+		auto* left=partNamed("left_arm");
+		auto* right=partNamed("right_arm");
+		tl_deselect_all();
+		tl_select(ScopeAny(left->id));
+		app_update_tl_edit(scope);
+		check(action_tl_modifier_add(scope,e_modifier_LIMIT_ROT),"Native pose clamp rotation limit modifier creation failed");
+		auto* modifier=ObjTypeOpt(obj_timeline,tl_modifier_find(left->id,e_modifier_LIMIT_ROT).ToInt());
+		check(modifier && modifier->type==e_tl_type_MODIFIER && modifier->parent==left->id,
+			"Native pose clamp rotation limit modifier missing");
+		const QString modifierId=modifier->save_id.ToStr().QStr();
+		check(!modifierId.isEmpty(),"Native pose clamp modifier ID missing");
+		auto findModifier=[&] {
+			auto* mod=ObjTypeOpt(obj_timeline,save_id_find(StringType(modifierId)).ToInt());
+			check(mod && mod->type==e_tl_type_MODIFIER && mod->modifier_type==e_modifier_LIMIT_ROT &&
+				mod->parent==partNamed("left_arm")->id,"Native pose clamp modifier lost");
+			return mod;
+		};
+		for (const auto frame : {0,12,24})
+		{
+			const QList<QPair<IntType,VarType>> edits{
+				qMakePair(IntType(e_value_LIMIT_ROT_MAX_ENABLED_X),VarType(true)),
+				qMakePair(IntType(e_value_LIMIT_ROT_MAX_X),VarType(IntType(frame==24 ? 120 : 30)))};
+			check(NativeTimelineEdit::ApplyTimelineEdits(modifier,RealType(frame),true,edits),
+				"Native pose clamp limit key authoring failed");
+		}
+		auto limitsAuthored=[&] {
+			auto* mod=findModifier();
+			for (const auto frame : {0,12,24})
+			{
+				const auto* kf=key(mod,frame);
+				if (!(kf->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0) ||
+					kf->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal()!=(frame==24 ? 120 : 30))
+					return false;
+			}
+			return true;
+		};
+		check(limitsAuthored(),"Native pose clamp modifier authored values differ");
+		auto clamp=[&](obj_timeline* part) {
+			return tl_value_clamp_constraint(ScopeAny(part->id),e_value_ROT_X,tl_value_clamp(e_value_ROT_X,IntType(90))).ToReal();
+		};
+		auto checkLimit=[&](double frame,double expected) {
+			animate(frame);
+			auto* arm=partNamed("left_arm");
+			auto* mod=findModifier();
+			const auto modValue=mod->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal();
+			const auto armValue=arm->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal();
+			std::fprintf(stderr,"native pose clamp limit marker=%.0f mod_enabled=%d mod_max=%.17g arm_enabled=%d arm_max=%.17g left_clamp=%.17g right_clamp=%.17g\n",
+				frame,mod->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 ? 1 : 0,modValue,
+				arm->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 ? 1 : 0,armValue,clamp(arm),clamp(partNamed("right_arm")));
+			check(modValue==expected && armValue==expected &&
+				mod->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 && arm->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 &&
+				clamp(arm)==std::min(90.0,expected) && clamp(partNamed("right_arm"))==90,
+				"Native pose clamp evaluated rotation limit differs");
+		};
+		checkLimit(24,120);
+		checkLimit(0,30);
+		checkLimit(12,30);
+		auto requested=neutral;
+		auto requestedParts=neutralParts;
+		for (const QString& name : {QString("left_arm"),QString("right_arm")})
+		{
+			auto part=requestedParts[name].toObject();
+			auto rotation=part["rotation"].toArray();
+			rotation[0]=(name=="left_arm" ? 90 : 45);
+			part["rotation"]=rotation;
+			requestedParts[name]=part;
+		}
+		requested["parts"]=requestedParts;
+		auto effective=requested;
+		auto effectiveParts=requestedParts;
+		auto leftPart=effectiveParts["left_arm"].toObject();
+		auto leftRotation=leftPart["rotation"].toArray();
+		leftRotation[0]=30;
+		leftPart["rotation"]=leftRotation;
+		effectiveParts["left_arm"]=leftPart;
+		effective["parts"]=effectiveParts;
+		check(effective!=requested && effective!=neutral,"Native pose clamp feedback fixture lacks distinction");
+		auto authored=[&](double frame) {
+			QJsonObject parts;
+			for (auto it=neutralParts.constBegin();it!=neutralParts.constEnd();++it)
+			{
+				auto* kf=key(partNamed(it.key()),frame);
+				parts[it.key()]=QJsonArray{kf->value.Value(e_value_ROT_X).ToReal(),
+					kf->value.Value(e_value_ROT_Y).ToReal(),kf->value.Value(e_value_ROT_Z).ToReal()};
+			}
+			return parts;
+		};
+		auto rotations=[](const QJsonObject& pose) {
+			QJsonObject result;
+			const auto parts=pose["parts"].toObject();
+			for (auto it=parts.constBegin();it!=parts.constEnd();++it)
+				result[it.key()]=it.value().toObject()["rotation"];
+			return result;
+		};
+		auto raw=[] {
+			QVector<VarType> result;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* kf=ObjTypeOpt(obj_keyframe,id))
+				{
+					result << VarType(id) << kf->position;
+					for (IntType v=0;v<e_value_amount;++v)
+						result << tl_value_get_save_id(v,kf->value.Value(v));
+				}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(tl->selected) << VarType(tl->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* kf=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(kf->selected);
+			return result;
+		};
+		const auto before=raw();
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(neutral),"Native pose clamp authored setup differs");
+		check(project_save(scope) && !global::_app->project_changed,"Native pose clamp initial clean save failed");
+		const auto history=global::_app->history_amount;
+		const auto selected=selection();
+		const auto grouped=ApplyNativePose(rig,requested,12,true);
+		check(grouped.error.contains("outside native limits") && grouped.value.isEmpty() && raw()==before && selection()==selected &&
+			global::_app->history_amount==history && global::_app->history_pos==0 && !global::_app->project_changed,
+			"Native grouped pose must reject destination constraint without edit");
+		animate(0);
+		check(clamp(left)==30 && global::_app->timeline_marker==IntType(0),"Native pose clamp start marker not distinct");
+		const auto result=success(ApplyNativePose(rig,requested,12));
+		const auto completed=result["completed"].toArray();
+		QSet<QString> names;
+		for (const auto& item : completed) names.insert(item.toString());
+		check(completed.size()==neutralParts.size() && names.size()==neutralParts.size() &&
+			result["frame"].toDouble()==12 && !result["undo_grouped"].toBool() &&
+			result["save_id"].toString()==rigId,"Native ungrouped pose completion shape differs");
+		for (auto it=neutralParts.constBegin();it!=neutralParts.constEnd();++it)
+			check(names.contains(it.key()),"Native ungrouped pose completion missing part");
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			limitsAuthored() &&
+			clamp(left)==30 && clamp(right)==90 && global::_app->timeline_marker==IntType(12),
+			"Native ungrouped pose did not author destination-limited arm and independent arm exactly");
+		check(result["requested_rotations"].toObject()==rotations(requested) &&
+			result["applied_rotations"].toObject()==authored(12) &&
+			result["applied_rotations"].toObject()==rotations(effective) &&
+			result["clamped_parts"].toArray()==QJsonArray{QString("left_arm")},
+			"Native ungrouped pose feedback does not report exact authored rotations or adjusted part");
+		std::fprintf(stderr,"native pose clamp feedback completed=%d left requested=90 authored=30 right requested=45 authored=45\n",completed.size());
+		const auto after=raw();
+		const int delta=int(global::_app->history_amount-history);
+		check(delta>0 && global::_app->history_pos==0 && global::_app->project_changed,
+			"Native ungrouped pose did not create history");
+		for (int i=0;i<delta;++i) action_toolbar_undo(scope);
+		check(raw()==before && authored(12)==rotations(neutral) && global::_app->history_pos==delta,
+			"Native pose clamp undo did not preserve original keys");
+		for (int i=0;i<delta;++i) action_toolbar_redo(scope);
+		check(raw()==after && authored(12)==rotations(effective) && global::_app->history_pos==0 &&
+			global::_app->history_amount==history+delta,"Native pose clamp redo differs");
+		animate(12);
+		check(success(CaptureNativePose(rig))["pose"].toObject()==effective,"Native pose clamp actual preview differs");
+		check(project_save(scope) && !global::_app->project_changed,"Native pose clamp saved project failed");
+		auto serialized=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly),"Native pose clamp saved file missing");
+			QJsonParseError error;
+			const auto doc=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && doc.isObject(),"Native pose clamp invalid saved project");
+			QJsonObject value;
+			for (const auto& item : doc.object()["timelines"].toArray())
+			{
+				const auto row=item.toObject();
+				value[row["id"].toString()]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]}};
+			}
+			check(value.size()>=neutralParts.size()+1,"Native pose clamp serialized timelines missing");
+			return value;
+		};
+		const auto saved=serialized();
+		check(project_load(scope,StringType(file),true),"Native pose clamp reopen failed");
+		check(limitsAuthored(),"Native pose clamp reopened modifier authored keys differ");
+		checkLimit(24,120);
+		checkLimit(0,30);
+		check(authored(0)==rotations(neutral),"Native pose clamp reopened frame zero differs");
+		checkLimit(12,30);
+		check(authored(12)==rotations(effective) && success(CaptureNativePose(findRig()))["pose"].toObject()==effective &&
+			!global::_app->project_changed,"Native pose clamp reopened authored destination or preview differs");
+		check(project_save(scope) && serialized()==saved && !global::_app->project_changed,
+			"Native pose clamp canonical resave differs");
+		std::fprintf(stderr,"native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativePoseClampFeedbackTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native pose clamp feedback startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativePoseClampFeedback(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native pose clamp feedback failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native pose clamp feedback failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 
 	static void CheckNativePosePlayheadUi(ScopeAny scope)
 	{
@@ -6461,8 +6769,58 @@ namespace CppProject
 		return true;
 	}
 
+	static void RunNativeAuthoredPotExportProbe()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_POT_EXPORT_ROOT");
+		static bool done = false;
+		if (done || root.isEmpty() || !QFileInfo::exists(root + "/request"))
+			return;
+		done = true;
+		try
+		{
+			if (!global::_app)
+				throw QString("editor unavailable");
+			obj_timeline* scenery = nullptr;
+			List* timelines = FindList(global::_app->project_timeline_list);
+			if (!timelines)
+				throw QString("no project timelines");
+			for (const auto& entry : timelines->vec)
+			{
+				obj_timeline* tl = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+				if (tl && tl->type == e_tl_type_SCENERY)
+				{
+					if (scenery)
+						throw QString("expected one authored scenery root");
+					scenery = tl;
+				}
+			}
+			if (!scenery)
+				throw QString("missing authored scenery");
+			const QString path = root + "/authored.schem";
+			if (QFileInfo::exists(path))
+				throw QString("authored fixture output already exists");
+			SchematicExport exportFile(scenery);
+			exportFile.Save(path);
+			if (!QFileInfo::exists(path) || QFileInfo(path).size() <= 0)
+				throw QString("authored export did not create output");
+			QFile complete(root + "/complete");
+			if (!complete.open(QIODevice::WriteOnly) || complete.write("ok\n") != 3)
+				throw QString("cannot write completion marker");
+			complete.close();
+			std::fprintf(stderr, "native authored scenery pot schematic exported\n");
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native authored scenery export fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakePathTest())
 			return;
 		if (RunNativeSmokeShapePersistenceTest())
@@ -6491,7 +6849,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

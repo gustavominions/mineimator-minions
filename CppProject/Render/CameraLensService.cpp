@@ -575,6 +575,33 @@ namespace CppProject::CameraLens
 					else
 						exposureStatus->setText(result["changed"].toInt() ? "Exposure saved to effect keyframe." : "Exposure is unchanged.");
 				});
+				auto* exposureApplyKeys = new QPushButton("Apply exposure to selected effect keys");
+				exposureApplyKeys->setObjectName("cameraExposureApplyKeys");
+				exposureApplyKeys->setToolTip("Select keys on this camera's light-management effect. One undo restores the batch.");
+				layout->addWidget(exposureApplyKeys);
+				connect(exposureApplyKeys, &QPushButton::clicked, this, [this, exposure, exposureStatus] {
+					bool ok = false;
+					const double stops = exposure->text().toDouble(&ok);
+					if (!ok)
+					{
+						exposureStatus->setText("Enter exposure from -8 to +8 stops.");
+						return;
+					}
+					auto* camera = Target();
+					QVector<ExposureTarget> targets;
+					if (auto* effect = DirectCameraEffect(camera, e_cam_fx_LIGHT_MANAGEMENT))
+						if (const auto* keys = FindList(effect->keyframe_list))
+							for (const auto& entry : keys->vec)
+								if (auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+									key && key->timeline == effect->id && key->selected)
+									targets.push_back({camera, key->position.ToReal(), stops});
+					QJsonObject result;
+					QString error;
+					if (!ApplyExposures(targets, result, error))
+						exposureStatus->setText(error);
+					else
+						exposureStatus->setText(QString("Exposure saved to selected effect keys (%1 changed).").arg(result["changed"].toInt()));
+				});
 				auto* focusLabel = new QLabel("Focus at current marker (target pivot)");
 				layout->addWidget(focusLabel);
 				focusTarget = new QComboBox;

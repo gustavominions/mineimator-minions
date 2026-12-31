@@ -137,5 +137,9 @@ int main()
 	check(LatestProjectBackup(latest) == latest + ".backup1", "numbered backup fallback");
 
 
+	QString sparseRecovery = root.filePath("sparse-recovery");
+	check(writeFile(sparseRecovery + ".backup3", "third"), "create sparse recovery backup");
+	check(LatestProjectBackup(sparseRecovery).isEmpty(), "baseline misses surviving third backup");
+	std::cout << "native backup recovery baseline ignores surviving numbered slots\n";
 	std::cout << "project backup rotation checks passed\n";
 }

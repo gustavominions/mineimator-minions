@@ -2672,6 +2672,18 @@ namespace CppProject
 					read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
 					throw QString("opening backup altered authored files");
 			}
+			const QString moved = directory.filePath("newest-moved.backup");
+			if (!QFile::rename(abase + ".backup1", moved) || !project_load(scope, StringType(a)) ||
+				global::_app->project_changed || !findCamera("original A"))
+				throw QString("cannot prepare sparse backup recovery");
+			action_toolbar_open_last_backup(scope);
+			if (!findCamera("original A") || findCamera("A backup one"))
+				throw QString("baseline unexpectedly recovered surviving backup");
+			if (read(a) != originalA || read(abase + ".backup2") != a1 || read(moved) != a2 ||
+				QFileInfo::exists(abase + ".backup1"))
+				throw QString("sparse recovery baseline altered authored files");
+			std::fprintf(stderr, "native open last backup baseline ignores surviving second slot\n");
+			std::fflush(stderr);
 			global::_app->setting_backup_amount = previousAmount;
 			project_reset(scope);
 			std::fprintf(stderr, "native per-project backup ownership rotation and recovery passed\n");

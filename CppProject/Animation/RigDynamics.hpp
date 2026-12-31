@@ -118,8 +118,17 @@ namespace CppProject::Animation
 				for (int k = 0; k < 3; ++k)
 				{
 					const double tgt = prevT[k] + (nextT[k] - prevT[k]) * alpha;
-					const double acc = cfg.stiffness * (tgt - pos[k]) - cfg.damping * vel[k] + (k == 2 ? cfg.gravity * 0.05 : 0.0);
-					vel[k] += acc * h;
+					const double gravity = k == 2 ? cfg.gravity * 0.05 : 0.0;
+					if (h * (2.0 * cfg.damping + h * cfg.stiffness) >= 4.0)
+					{
+						vel[k] = (vel[k] + h * (cfg.stiffness * (tgt - pos[k]) + gravity)) /
+							(1.0 + h * (cfg.damping + h * cfg.stiffness));
+					}
+					else
+					{
+						const double acc = cfg.stiffness * (tgt - pos[k]) - cfg.damping * vel[k] + gravity;
+						vel[k] += acc * h;
+					}
 					pos[k] += vel[k] * h;
 				}
 			}

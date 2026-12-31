@@ -277,6 +277,7 @@ jobs:
             "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
           grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
           grep -F 'native lens reopen refreshed committed focal and preserved all drafts' "$smoke/camera-lens-ui.log"
+          grep -F 'native camera selected effect exposure keys grouped history and isolation passed' "$smoke/camera-lens-ui.log"
           grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
           grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
           grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"
@@ -284,7 +285,7 @@ jobs:
           grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
           grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
           grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
-          grep -F 'native camera selected effect exposure keys grouped history and isolation passed' "$smoke/camera-lens-ui.log"
+          grep -F 'native authored cut preview resolves actual camera override without authored changes, stale and locked controls passed' "$smoke/camera-lens-ui.log"
           exit 0
           xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
             sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
@@ -703,6 +704,7 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
             grep -F 'native lens reopen refreshed committed focal and preserved all drafts' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera selected effect exposure keys grouped history and isolation passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"

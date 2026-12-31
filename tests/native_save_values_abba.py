@@ -212,6 +212,13 @@ with tempfile.TemporaryDirectory(prefix="native-save-values-") as tmp:
         open_scene(path, count+len(existing))
         call("camera_look_at", save_id=camera, pos=[0,-350,900], target=[0,side*6,12])
         call("set_playback", marker=0, playing=False)
+        aimed = call("get_timeline", save_id=camera)["values"]
+        canonical = {axis: float(f"{float(aimed.get(axis, 0)):.5f}") for axis in ("ROT_X", "ROT_Y", "ROT_Z")}
+        call("set_timeline_values", save_id=camera, frame=0, values=canonical)
+        authored = snapshot([camera])[camera]
+        key = next(k for k in authored["keyframes"] if k["frame"] == 0)
+        assert all(authored["values"].get(axis, 0) == v and key["values"].get(axis, 0) == v
+                   for axis, v in canonical.items()), (canonical, authored)
         controls = existing + [large["timelines"][len(existing)+i]["id"] for i in (0, count//2, count-1)]
         abba(f"{count} " + ("animated" if animate else "no-key") + " cubes",
              path, camera, cube, controls, count+len(existing),

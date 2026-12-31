@@ -168,7 +168,7 @@ namespace CppProject
 						valid = res_load_scenery_block_map(self, blocksonly);
 					
 					if (valid)
-						builder_read_schematic_tile_entities(self, blocksonly, DsMap(schmap).Value(StringType("DataVersion")));
+						builder_read_schematic_tile_entities(self, blocksonly);
 				}
 				
 			}

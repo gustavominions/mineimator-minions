@@ -796,8 +796,6 @@ namespace CppProject
 			entities.value.Alloc(entities.value.Size() + 1);
 			entities.value[entities.value.Size() - 1] = output;
 			output->value["Id"] = new NbtString(id);
-			if (id == "minecraft:sign" || id == "minecraft:hanging_sign" || id == "Sign" || id == "sign" || id == "hanging_sign")
-				output->value["MineimatorDataVersion"] = new NbtInt(int32_t(dataVersion));
 
 			NbtIntArray* position = new NbtIntArray;
 			output->value["Pos"] = position;

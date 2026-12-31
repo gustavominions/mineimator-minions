@@ -10,7 +10,7 @@
 
 namespace CppProject
 {
-	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly, VarType dataVersion)
+	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly)
 	{
 		if (blocksonly)
 			return IntType(0);
@@ -65,15 +65,7 @@ namespace CppProject
 							if (self->block_current == null_)
 								continue;
 							self->block_state_id_current = builder_get_state_id(self, self->build_pos.IntValue(X_), self->build_pos.IntValue(Y_), self->build_pos.IntValue(Z_));
-							if (scr == ID_block_tile_entity_sign || scr == ID_block_tile_entity_hanging_sign)
-							{
-								VarType entityVersion = DsMap(entity).Value(StringType("MineimatorDataVersion"));
-								if (!is_real(entityVersion) || entityVersion < IntType(0) || entityVersion > IntType(2147483647) || entityVersion != floor(entityVersion))
-									entityVersion = dataVersion;
-								script_execute(ScopeAny(self), { scr, data, entityVersion });
-							}
-							else
-								script_execute(ScopeAny(self), { scr, data });
+							script_execute(ScopeAny(self), { scr, data });
 						}
 					}
 				}

@@ -1,10 +1,10 @@
-name: native versioned sign component product
+name: native structure palette baseline
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native sign component regression
+        description: focused native structure palette regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sign-component-baseline-${{ github.ref }}
+  group: structure-palette-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native sign component regression
+      - name: native structure palette regression
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -193,20 +193,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port" --sign-output "$smoke/signs" 2>&1 | tee "$smoke/signs.log"
-          grep -Fq 'native versioned sign literal and structured component text preserves both rendered sides' "$smoke/signs.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port" --structure-output "$smoke/structures" 2>&1 | tee "$smoke/structures.log"
+          grep -Fq 'native versioned structure palette preserves model state and rendered placement' "$smoke/structures.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native sign component evidence
+      - name: native structure palette evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-sign-component-baseline-gl
+          name: native-structure-palette-baseline-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/signs.log
-            ${{ runner.temp }}/editor-smoke/signs
+            ${{ runner.temp }}/editor-smoke/structures.log
+            ${{ runner.temp }}/editor-smoke/structures
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

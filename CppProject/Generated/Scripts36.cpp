@@ -733,7 +733,7 @@ namespace CppProject
 						if (self->block_current == null_)
 							continue;
 						self->block_state_id_current = builder_get_state_id(self, self->build_pos.IntValue(X_), self->build_pos.IntValue(Y_), self->build_pos.IntValue(Z_));
-						script_execute(ScopeAny(self), { scr, data, DsMap(map).Value(StringType("MinecraftDataVersion")) });
+						script_execute(ScopeAny(self), { scr, data });
 					}
 				}
 			}
@@ -924,7 +924,7 @@ namespace CppProject
 					self->block_state_id_current = builder_get_state_id(self, self->build_pos.IntValue(X_), self->build_pos.IntValue(Y_), self->build_pos.IntValue(Z_));
 					VarType scr = asset_get_index(/*"block_tile_entity_"*/ STR(1571) + string_replace(string_lower(entity), /*"minecraft:"*/ STR(1138), /*""*/ STR(0)));
 					if (scr > -IntType(1))
-						script_execute(ScopeAny(self), { scr, blocknbt, DsMap(structuremap).Value(StringType("DataVersion")) });
+						script_execute(ScopeAny(self), { scr, blocknbt });
 				}
 			}
 			

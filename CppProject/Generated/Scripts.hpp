@@ -9868,10 +9868,10 @@ namespace CppProject
 	RealType block_texture_get_frame(BoolType realtime = false);
 	void block_tile_entity_banner(Scope<obj_builder_thread> self, IntType map);
 	void block_tile_entity_decorated_pot(Scope<obj_builder_thread> self, IntType map);
-	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map, VarType dataVersion = IntType(0));
-	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map, VarType dataVersion = IntType(0));
+	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map);
+	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map);
 	VarType block_tile_entity_sign_component(VarType component, BoolType parsejson = false);
-	VarType block_tile_entity_sign_text(VarType map, BoolType parsejson = true);
+	VarType block_tile_entity_sign_text(VarType map);
 	RealType block_tile_entity_skull(Scope<obj_builder_thread> self, VarType map);
 	RealType bool_to_float(VarType value);
 	RealType buffer_is_eof();
@@ -9934,7 +9934,7 @@ namespace CppProject
 	BoolType builder_read_schematic(Scope<obj_builder> self, VarType map);
 	void builder_read_schematic_blocks(Scope<obj_builder>);
 	BoolType builder_read_schematic_data(Scope<obj_builder>, IntType, IntType, IntType, IntType);
-	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly = false, VarType dataVersion = IntType(0));
+	RealType builder_read_schematic_tile_entities(Scope<obj_builder> self, BoolType blocksonly = false);
 	void builder_set_block(ScopeAny, IntType, IntType, IntType, IntType, IntType, BoolType);
 	VarType builder_set_model(Scope<obj_builder_thread> self, BoolType ongeneration = false);
 	void builder_set_neighbor_face(Scope<obj_builder_thread>, IntType, IntType);

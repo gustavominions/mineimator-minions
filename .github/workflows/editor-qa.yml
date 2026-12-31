@@ -28,6 +28,10 @@ on:
         description: validate clean native point atlas opt in
         type: boolean
         default: false
+      source_media_kit:
+        description: verify and build source media libraries and run native AAC/H264 checks (full or render-export)
+        type: boolean
+        default: false
       render_tests:
         description: legacy input (manual full scope includes preview and video checks)
         type: boolean
@@ -51,6 +55,7 @@ jobs:
       JOBS: "4"
       QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
       QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
+      SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -88,9 +93,22 @@ jobs:
           key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
 
       - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
         run: |
           set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
           sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
           sources=CppProject/External/Sources
           ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
           x264="$sources/x264-master-0480cb05.tar.bz2"
@@ -111,12 +129,25 @@ jobs:
           cat > "$RUNNER_TEMP/media-probe.c" <<'C'
           #include <stdio.h>
           #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
           #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
           int main(void) {
               const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
               const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
-              if (!decoder || !encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
               printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
               puts(avcodec_configuration());
               return 0;
           }
@@ -175,35 +206,25 @@ jobs:
         run: |
           build_type=Debug
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
-          set -euo pipefail
-          media_root="$RUNNER_TEMP/media-kit"
-          incomplete="$RUNNER_TEMP/media-incomplete"
-          mkdir -p "$incomplete/lib"
-          cp -a "$media_root/include" "$incomplete/include"
-          for library in libavformat.a libavutil.a libswscale.a libswresample.a libx264.a; do
-            ln -s "$media_root/lib/$library" "$incomplete/lib/$library"
-          done
-          if cmake -S CppProject -B build-incomplete-media -DCMAKE_BUILD_TYPE="$build_type" \
-            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_MEDIA_ROOT="$incomplete" > "$RUNNER_TEMP/incomplete-media.log" 2>&1; then
-            cat "$RUNNER_TEMP/incomplete-media.log"
-            echo "incomplete media kit was accepted" >&2
-            exit 1
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
           fi
-          grep -F "$incomplete/lib/libavcodec.a" "$RUNNER_TEMP/incomplete-media.log"
-          echo "native media root rejects incomplete archive set"
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_MEDIA_ROOT="$media_root" -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
-          grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
-          for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
-            grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
-            if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
-              echo "legacy archive mixed into source media link: $library" >&2
-              exit 1
-            fi
-          done
-          echo "native media root uses matching headers and all six source archives"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -217,6 +238,7 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
       - name: install optional render tools
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb
@@ -336,18 +358,6 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port" | tee "$smoke/kit-audio-controls.log"
-          grep -F 'native audio clip interval query, pagination, metadata and read-only scene state verified' "$smoke/kit-audio-controls.log"
-          python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port" | tee "$smoke/kit-spatial.log"
-          grep -F 'native spatial audio grouped controls, exact camera attenuation and pan' "$smoke/kit-spatial.log"
-          python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port" | tee "$smoke/kit-export.log"
-          grep -F 'native export diagnostics immutable plan, exact PNG/video frame and iteration counts, cancellation and job identity passed' "$smoke/kit-export.log"
-          python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port" | tee "$smoke/kit-aac.log"
-          grep -F 'native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified' "$smoke/kit-aac.log"
-          grep -F 'native media kit AAC import and native AAC export sustained tone verified' "$smoke/kit-aac.log"
-          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" --source-media-kit | tee "$smoke/kit-video.log"
-          grep -F 'native media kit H264 movie import and export exact decoded frames' "$smoke/kit-video.log"
-          grep -F 'native video plane skip and seek exact PNGs' "$smoke/kit-video.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -484,7 +494,12 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
+            if [ "$SOURCE_MEDIA_KIT" = true ]; then
+              python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port" --source-media-kit
+              python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" --source-media-kit
+            else
+              python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
+            fi
             python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"

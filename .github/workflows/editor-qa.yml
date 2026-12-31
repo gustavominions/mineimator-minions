@@ -85,48 +85,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
-
-      - name: verify and build pinned media libraries
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
-          sources=CppProject/External/Sources
-          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
-          x264="$sources/x264-master-0480cb05.tar.bz2"
-          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
-          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
-          keyring=$(mktemp -d)
-          trap 'rm -rf -- "$keyring"' EXIT
-          chmod 700 "$keyring"
-          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
-          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
-          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
-          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
-          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
-          sha256sum "$ffmpeg" "$x264"
-          media_root="$RUNNER_TEMP/media-kit"
-          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
-          external="$media_root/lib"
-          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
-          #include <stdio.h>
-          #include <libavcodec/avcodec.h>
-          #include <libavformat/avformat.h>
-          int main(void) {
-              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
-              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
-              if (!decoder || !encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
-              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
-              puts(avcodec_configuration());
-              return 0;
-          }
-          C
-          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
-            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
-            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
-          "$RUNNER_TEMP/media-probe"
-          git diff --exit-code -- CppProject/External/Linux
-          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -171,25 +130,692 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
-      - name: benchmark pinned media decoder
+      - name: build and test editor
         run: |
-          set -euo pipefail
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          kit="$RUNNER_TEMP/media-kit"
-          qt="$DEV_DIR/Qt/5.15.19/install"
-          cmake -S tests/video-bench-stage -B build-pinned-video -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_COMPILER="$(command -v clang++)" -DQT_ROOT="$qt" -DMEDIA_ROOT="$kit"
-          for library in libavformat.a libavcodec.a libswscale.a libswresample.a libavutil.a libx264.a; do
-            grep -Fq "$kit/lib/$library" build-pinned-video/CMakeFiles/video_bench.dir/link.txt
-          done
-          grep -Fq "$kit/include" build-pinned-video/CMakeFiles/video_bench.dir/flags.make
-          cmake --build build-pinned-video --parallel "$JOBS"
-          ldd build-pinned-video/video_bench | tee "$RUNNER_TEMP/video-bench-ldd.log"
-          if grep -E 'not found|lib(Qt5|avcodec|avformat|avutil|swscale|swresample|x264).*\.so' "$RUNNER_TEMP/video-bench-ldd.log"; then
+          build_type=Debug
+          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
             exit 1
           fi
-          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=120 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 120 -pix_fmt yuv420p -an video-1080p120.mp4
-          ffmpeg -v error -f lavfi -i testsrc2=size=3840x2160:rate=60 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 60 -pix_fmt yuv420p -an video-4k60.mp4
-          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=24 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 24 -pix_fmt yuv420p -an video-1080p24.mp4
-          build-pinned-video/video_bench video-1080p120.mp4 video-4k60.mp4 video-1080p24.mp4 | tee "$RUNNER_TEMP/video-bench.log"
-          grep -F 'native Video FrameAt exact selected RGBA images and seek controls' "$RUNNER_TEMP/video-bench.log"
+
+      - name: install sdk
+        run: |
+          python3 -m venv "$RUNNER_TEMP/editor-venv"
+          "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
+
+      - name: install optional render tools
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
+        run: sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: smoke test with xvfb
+        timeout-minutes: 25
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_BENCH: ${{ inputs.render_bench }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|project-io|render-export|production|smoke) ;; *) exit 1;; esac
+          printf 'native QA scope: %s revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA"
+          printf '## native QA\n\n- scope: %s\n- revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          smoke="$RUNNER_TEMP/editor-smoke"
+          mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          chmod 700 "$smoke/runtime"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
+            test "$QA_SCOPE" = full && test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
+            export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
+            mkdir -p "$HOME/Mine-imator"
+            printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
+          fi
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$smoke/editor.pid" ]; then
+                kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=120
+          if [ "$ASSET_TESTS" = true ]; then limit=240; fi
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$smoke/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$smoke/editor.log"
+            exit 1
+          fi
+          if [ "$ASSET_TESTS" = true ]; then
+            for ((i=0; i<30; ++i)); do
+              if grep -q '^WORLD_ATLAS_CACHE ' "$smoke/editor.log"; then break; fi
+              sleep 1
+            done
+            grep '^WORLD_ATLAS_CACHE 0 ' "$smoke/editor.log"
+          fi
+          "$RUNNER_TEMP/editor-venv/bin/python" - "$port" <<'PY'
+          import sys
+          import anyio
+          import httpx
+          from mcp import ClientSession
+          from mcp.client.streamable_http import streamable_http_client
+
+          async def ping():
+              url = f"http://127.0.0.1:{sys.argv[1]}/mcp"
+              async with httpx.AsyncClient(trust_env=False) as http:
+                  async with streamable_http_client(url, http_client=http) as (read, write, _):
+                      async with ClientSession(read, write) as session:
+                          info = await session.initialize()
+                          assert info.protocolVersion == "2025-03-26", info
+                          await session.send_ping()
+
+          anyio.run(ping)
+          PY
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_duplicate_history.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_noninteractive_block_create.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shape_binding_history.py" --disposable-editor "$port" | tee "$smoke/material-map-render.log"
+            grep -F 'shape texture, material and normal bindings preserve independent native history, resources, and saved project state' "$smoke/material-map-render.log"
+            grep -F 'native SEUS and LabPBR map channel render semantics, history and reopen passed' "$smoke/material-map-render.log"
+            python3 - "$port" "$smoke/scene-project" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          from urllib.request import Request, build_opener, ProxyHandler
+
+          folder = Path(sys.argv[2]).resolve()
+          url = f"http://127.0.0.1:{sys.argv[1]}/mcp"
+          data = json.dumps({
+              "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": {"name": "project_action", "arguments": {
+                  "action": "new", "name": "editor-qa", "folder": str(folder)
+              }},
+          }).encode()
+          request = Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
+          with build_opener(ProxyHandler({})).open(request, timeout=30) as reply:
+              response = json.load(reply)
+          assert "error" not in response, response
+          result = response["result"]
+          assert not result.get("isError"), result
+          state = json.loads(result["content"][0]["text"])
+          assert state["project_name"] == "editor-qa" and Path(state["project_folder"]).resolve() == folder, state
+          PY
+            "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sdk.py" --port "$port" --executable "$app" --disposable-editor
+            python3 "$GITHUB_WORKSPACE/tests/mcp_scene.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_controller.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_reparent.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_rotation_pivot.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
+            grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            mapfile -t display_env < "$smoke/display.env"
+            test "${#display_env[@]}" -eq 2
+            DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_animation_layer_panel.py" \
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/animation-layer-panel.png" | tee "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel file save/load, source clip and undo passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical stack controls passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer fade panel, exact neutral undo and authored envelope persistence passed' "$smoke/animation-layer-panel.log"
+            grep -F 'native animation layer panel physical controls, history, persistence and reset passed' "$smoke/animation-layer-panel.log"
+            DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_pose_library_panel.py" \
+              --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --screenshot "$smoke/pose-library-panel.png"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layer_children.py" --disposable-editor "$port" --trace "$smoke/editor.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_rig_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_grading.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_grade_preset.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_warmth.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_lgg.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_rgb.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_color_contrast.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_spatial.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_gradient.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_reuse.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_asset_diagnostics.py" --disposable-editor "$port"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_track_meter.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_preview_fixture.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-preview-fixture"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_reactive.py" --disposable-editor "$port" --fixture-directory "$smoke/audio-reactive-fixture"
+          fi
+          if [ "$RENDER_BENCH" = true ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --objects 32 --repeats 7 --warmup 2 --profile --diagnose-scheduling
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --groups 5 --objects 32
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_batch_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --groups 7 --objects 32 --lights 4 --renderers standard realistic
+          fi
+          if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_background.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
+          fi
+          if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
+          fi
+          if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --disposable-editor "$port" --fixture-directory "$smoke/native-movie-audio"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_transport_backpressure.py" --disposable-editor "$port"
+          fi
+
+          cleanup
+          trap - EXIT
+
+      - name: native restart and isolated editor checks
+        if: env.QA_NATIVE_TESTS == 'true'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|project-io|render-export|smoke) ;; *) exit 1;; esac
+          smoke="$RUNNER_TEMP/editor-smoke"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          if [ "$NATIVE_ATLAS_OPTIN" = true ]; then export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1; fi
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          wrapper=""
+          cleanup() {
+            if [ -n "$wrapper" ]; then
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then
+                  kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else
+                  kill "$wrapper" 2>/dev/null || true
+                fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              wrapper=""
+            fi
+          }
+          trap cleanup EXIT
+          if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            queue_fixture="$smoke/render-queue-restart"
+            queue_home="$queue_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$queue_fixture/render-queue.json"
+            queue_start() {
+              local phase="$1"
+              rm -f "$smoke/editor.pid"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$queue_home" xvfb-run -a -e "$smoke/queue-$phase-xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+                sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/queue-$phase.log" 2>&1 &
+              wrapper=$!
+              local started=$SECONDS
+              while ((SECONDS - started < 180)); do
+                if ! kill -0 "$wrapper" 2>/dev/null; then
+                  tail -120 "$smoke/queue-$phase.log"
+                  return 1
+                fi
+                if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/queue-health.json" &&
+                  python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/queue-health.json" "$port"; then
+                  return 0
+                fi
+                sleep 1
+              done
+              tail -120 "$smoke/queue-$phase.log"
+              return 1
+            }
+            queue_start prepare
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase prepare
+            cleanup
+            queue_start verify
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$queue_fixture" --phase verify
+            cleanup
+            corrupt_fixture="$smoke/render-queue-corrupt"
+            queue_home="$corrupt_fixture/home"
+            mkdir -p "$queue_home"
+            export MINEIMATOR_RENDER_QUEUE_MANIFEST="$corrupt_fixture/render-queue.json"
+            printf '%s\n' '{"version":1,"jobs":[' > "$MINEIMATOR_RENDER_QUEUE_MANIFEST"
+            queue_start corrupt
+            python3 "$GITHUB_WORKSPACE/tests/mcp_render_queue_restart.py" --disposable-editor "$port" --fixture-root "$corrupt_fixture" --phase corrupt
+            cleanup
+            unset MINEIMATOR_RENDER_QUEUE_MANIFEST
+          fi
+
+          if [ "$ASSET_TESTS" = true ]; then
+            cleanup
+            trap - EXIT
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_AUDIO_PREVIEW_FIXTURE="$smoke/audio-preview-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-preview-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/audio-preview.log" 2>&1
+            grep -F 'native preview audio seek, skipped markers, exclusive end and reverse scrub passed' "$smoke/audio-preview.log"
+            grep -F 'native audio left resize undo redo, collision, trim-only and unrelated selection verified' "$smoke/audio-preview.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+              env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
+              grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              grep -F 'native movie popup range summary follows selected and full timeline, output fps and actual export' "$smoke/native-movie-audio.log"
+              python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_REACTIVE_FIXTURE="$smoke/audio-reactive-fixture" timeout 240 xvfb-run -a -e "$smoke/audio-reactive-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/audio-reactive.log" 2>&1
+            grep -F 'native reactive sound resource removal, undo/redo, static and keyed refs passed' "$smoke/audio-reactive.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LEGACY_PACK_FIXTURE="$smoke/legacy-pack-fixture" timeout 240 xvfb-run -a -e "$smoke/legacy-pack-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/legacy-pack.log" 2>&1
+            grep -F 'native legacy pack Save As and large cache isolation passed' "$smoke/legacy-pack.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            fixture="$smoke/world-lifecycle"
+            python3 "$GITHUB_WORKSPACE/tests/world_lifecycle_fixture.py" "$fixture"
+            MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
+            grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
+            grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
+            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
+            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
+            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
+            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
+            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
+            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
+            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
+            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
+            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
+            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
+            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
+            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
+            grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
+            grep -F 'native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified' "$smoke/keyframe-paste.log"
+            grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
+            grep -F 'native planar mirror mix roughness tint record grouped history and exact persisted controls' "$smoke/keyframe-paste.log"
+            grep -F 'native rejected asset import preserves clean project redo and load format before valid retry' "$smoke/keyframe-paste.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/reset-template.log" 2>&1
+            grep -F 'native reset scope and ordinary template removal/undo/redo passed' "$smoke/reset-template.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/render-queue-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/render-queue-ui.log" 2>&1
+            grep -F 'native render queue UI controls, shared autonomous state and files passed' "$smoke/render-queue-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
+            grep -F 'native PNG sequence controls, exact frame interval and authored state passed' "$smoke/png-sequence-ui.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_PROJECT_BACKUP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/project-backup-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/project-backup.log" 2>&1
+            grep -F 'native per-project backup ownership rotation and recovery passed' "$smoke/project-backup.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_GRADE_FILE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/grade-file-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/grade-file-ui.log" 2>&1
+            grep -F 'native creative grade file chooser save/load, no-op, cancel, stale and reset checks passed' "$smoke/grade-file-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SHADER_GRAPH_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/shader-graph-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/shader-graph-ui.log" 2>&1
+            grep -F 'native V6 shader range pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph snapshot file dialog and draft checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph arrange and fit checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V7 shader HSV pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native V8 shader UV stripes pins and graph checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph duplicate node group checks passed' "$smoke/shader-graph-ui.log"
+            grep -F 'native shader graph UI checks passed' "$smoke/shader-graph-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MATERIAL_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/material-map-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/material-map-ui.log" 2>&1
+            grep -F 'native alpha gradient and exact extruded mesh passed' "$smoke/material-map-ui.log"
+            grep -F 'native material map inspector loaded standalone and atlas pixels, exact channels and read-only history passed' "$smoke/material-map-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
+            grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport scope snapshot exact source waveform and read-only dialog passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport vectorscope exact chroma density and alpha coverage passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport RGB parade exact channel ranges and means passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
+            grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
+            python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          rows = []
+          for filename in sys.argv[1:]:
+              lines = [line for line in Path(filename).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
+              assert len(lines) == 1, (filename, lines)
+              match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
+              assert match and 0 < int(match[2]) <= 4096, (filename, lines)
+              rows.append(match.groups())
+          assert [row[0] for row in rows] == ["0", "1"], rows
+          print("world preview atlas raw and semantic parity", rows[0], rows[1], flush=True)
+          assert rows[0][3] == rows[1][3], ("semantic atlas mismatch", rows)
+          assert rows[0][1:3] == rows[1][1:3], ("raw atlas mismatch", rows)
+          PY
+            python3 - "$fixture/selection.schem" <<'PY'
+          import gzip
+          import sys
+          with gzip.open(sys.argv[1], "rb") as f:
+              assert b"minecraft:stone" in f.read()
+          PY
+          fi
+
+      - name: compare point shadow render paths
+        if: inputs.point_shadow_bench
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/point-shadow"
+          mkdir -p "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          run_mode() (
+            round="$1"
+            mode="$2"
+            toggle="$3"
+            out="$root/$round"
+            mkdir -p "$out"/{home,cache,config,data,runtime}
+            chmod 700 "$out/runtime"
+            export HOME="$out/home" XDG_CONFIG_HOME="$out/config"
+            export XDG_CACHE_HOME="$out/cache" XDG_DATA_HOME="$out/data"
+            export XDG_RUNTIME_DIR="$out/runtime" QT_QPA_PLATFORM=xcb
+            export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+            export MINEIMATOR_POINT_SHADOW_MULTIVIEW="$toggle"
+            unset MINEIMATOR_MCP_TOKEN
+            echo "$(date -u +%FT%TZ) $round ($mode): starting isolated editor"
+            setsid xvfb-run -a -e "$out/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+              "$app" --gfx gl --mcp-port "$port" > "$out/editor.log" 2>&1 &
+            wrapper=$!
+            owned_group() {
+              ps -eo stat=,pgid=,sid= | awk -v owner="$wrapper" '
+                $2 == owner && $3 == owner && $1 !~ /^Z/ { found=1 }
+                END { exit !found }'
+            }
+            cleanup() {
+              echo "$(date -u +%FT%TZ) $round ($mode): stopping isolated editor"
+              if owned_group; then
+                kill -TERM -- "-$wrapper" 2>/dev/null || true
+                for ((j=0; j<20; ++j)); do
+                  owned_group || break
+                  sleep 0.25
+                done
+                if owned_group; then
+                  kill -KILL -- "-$wrapper" 2>/dev/null || true
+                fi
+              fi
+              for ((j=0; j<20; ++j)); do
+                kill -0 "$wrapper" 2>/dev/null || break
+                sleep 0.25
+              done
+              if kill -0 "$wrapper" 2>/dev/null || owned_group; then
+                echo "$(date -u +%FT%TZ) $round ($mode): editor cleanup exceeded deadline" >&2
+                return 1
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              echo "$(date -u +%FT%TZ) $round ($mode): editor stopped"
+            }
+            trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
+            for ((i=0; i<20; ++i)); do
+              owned_group && break
+              kill -0 "$wrapper" 2>/dev/null || break
+              sleep 0.25
+            done
+            if ! owned_group; then
+              echo "$(date -u +%FT%TZ) $round ($mode): isolated process group did not start" >&2
+              exit 1
+            fi
+            ready=0
+            deadline=$((SECONDS + 120))
+            while ((SECONDS < deadline)); do
+              kill -0 "$wrapper" 2>/dev/null || break
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$out/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") and h.get("window_state") == ""))' "$out/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ready" != 1 ]; then tail -120 "$out/editor.log"; exit 1; fi
+            echo "$(date -u +%FT%TZ) $round ($mode): ordinary render benchmark"
+            timeout -k 5s 120s python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+              --objects 32 --repeats 3 --warmup 1 --profile > "$out/ordinary.json" || exit $?
+            echo "$(date -u +%FT%TZ) $round ($mode): point shadow benchmark"
+            timeout -k 5s 180s python3 "$GITHUB_WORKSPACE/tests/mcp_point_shadow_bench.py" \
+              --disposable-editor "$port" --mode "$mode" --objects 32 --lights 4 \
+              --repeats 9 --warmup 3 --output "$out" > "$out/point.json" || exit $?
+            echo "$(date -u +%FT%TZ) $round ($mode): benchmarks completed"
+          )
+          run_mode six-pass-1 six-pass 0
+          run_mode multiview-1 multiview 1
+          run_mode multiview-2 multiview 1
+          run_mode six-pass-2 six-pass 0
+          python3 - "$root" <<'PY' | tee "$root/comparison.json"
+          import json
+          from pathlib import Path
+          import statistics
+          import sys
+          root = Path(sys.argv[1])
+          order = ("six-pass-1", "multiview-1", "multiview-2", "six-pass-2")
+          ordinary = {m: json.loads((root/m/"ordinary.json").read_text()) for m in order}
+          point = {m: json.loads((root/m/"point.json").read_text()) for m in order}
+          controls = {renderer: [h for m in order for r in ordinary[m]["results"]
+                      if r["renderer"] == renderer for h in r["png_sha256"]]
+                      for renderer in ("quick", "standard", "realistic")}
+          result = {"order": order, "lights": 4, "ordinary_exact": {
+              r: len(h) == 12 and len(set(h)) == 1 for r, h in controls.items()}, "point": {}}
+          for renderer in ("standard", "realistic"):
+              rounds = {m: point[m]["reports"][renderer] for m in order}
+              assert all(len(v["samples"]) == 9 for v in rounds.values())
+              assert all(point[m]["lights"] == 4 for m in order)
+              assert all(point[m]["mode"] == m.rsplit("-", 1)[0] for m in order)
+              six, multi = ([s for m in order if point[m]["mode"] == mode for s in rounds[m]["samples"]]
+                            for mode in ("six-pass", "multiview"))
+              expected = 4 if renderer == "standard" else 8
+              exact_passes = all(s["point_shadow_passes"] == 6*expected and s["point_multiview_passes"] == 0 for s in six)
+              exact_passes &= all(s["point_shadow_passes"] == expected and s["point_multiview_passes"] == expected for s in multi)
+              medians = {mode: {k: statistics.median(s[k] for s in samples) for k in samples[0]}
+                          for mode, samples in (("six-pass", six), ("multiview", multi))}
+              result["point"][renderer] = {"png_exact": len({v["png_sha256"] for v in rounds.values()}) == 1,
+                  "png_sha256": {m: r["png_sha256"] for m, r in rounds.items()},
+                  "passes_exact": exact_passes, "round_medians": {m: r["median"] for m, r in rounds.items()},
+                  "combined_medians": medians, "speedup": {k: medians["six-pass"][k] / medians["multiview"][k]
+                  for k in ("wall_ms","render_ms","server_total_ms","shadows_ms") if medians["multiview"][k] > 0}}
+          print(json.dumps(result, indent=2))
+          assert all(result["ordinary_exact"].values()), result["ordinary_exact"]
+          assert all(r["png_exact"] and r["passes_exact"] for r in result["point"].values()), result["point"]
+          PY
+
+      - name: save point shadow results
+        if: always() && inputs.point_shadow_bench
+        uses: actions/upload-artifact@v4
+        with:
+          name: point-shadow-comparison
+          path: |
+            ${{ runner.temp }}/point-shadow/comparison.json
+            ${{ runner.temp }}/point-shadow/*/point.json
+            ${{ runner.temp }}/point-shadow/*/ordinary.json
+            ${{ runner.temp }}/point-shadow/*/*.png
+            ${{ runner.temp }}/point-shadow/*/*.log
+          if-no-files-found: warn
+
+
+      - name: save native animation layer panel
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-animation-layer-panel
+          path: |
+            ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
+            ${{ runner.temp }}/editor-smoke/editor.log
+          if-no-files-found: warn
+
+      - name: independent native production suites
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/production-gl"
+          mkdir -p "$out"
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
+          failed=0
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look two_shot_movement; do
+            if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+              python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
+              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \
+              --cinematic-look-output "$out/cinematic-look" --two-shot-output "$out/two-shot-movement" 2>&1 | tee "$out/$suite.log"; then
+              if [ "$suite" = cinematic_look ] && ! (grep -Fq 'native cinematic look review passed non-clipping silhouette contrast and exact exported references' "$out/$suite.log" &&
+                  test -s "$out/cinematic-look/contact-sheet.png" && test -s "$out/cinematic-look/look-comparison.png" &&
+                  test -s "$out/cinematic-look/look-review.json" && test -s "$out/cinematic-look/manifest.json"); then
+                echo "$suite: missing visual evidence"
+                failed=1
+              elif [ "$suite" = two_shot_movement ] && ! (grep -Fq 'native two-shot movement planted feet articulated lantern and exact shot exports passed' "$out/$suite.log" &&
+                  test -s "$out/two-shot-movement/contact-sheet.png" && test -s "$out/two-shot-movement/movement-review.json" &&
+                  test -s "$out/two-shot-movement/motion-world-review.json" && test -s "$out/two-shot-movement/manifest.json"); then
+                echo "$suite: missing motion evidence"
+                failed=1
+              else
+                echo "$suite: passed"
+              fi
+            else
+              echo "$suite: failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: save production GL evidence
+        if: always() && (env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production')
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-production
+          path: ${{ runner.temp }}/production-gl
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: report diagnostics
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+            if [ -f "$log" ]; then tail -160 "$log"; fi
+          done

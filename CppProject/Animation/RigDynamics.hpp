@@ -50,6 +50,12 @@ namespace CppProject::Animation
 
 		const double siny = 2.0 * (q.w * q.z + q.x * q.y);
 		const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+		if (std::hypot(siny, cosy) <= 1e-12)
+		{
+			const double yaw = std::atan2(2.0 * (q.w * q.z - q.x * q.y),
+				1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+			return {0.0, std::copysign(90.0, sinp), yaw * R2D};
+		}
 		const double rz = std::atan2(siny, cosy);
 		return {rx * R2D, ry * R2D, rz * R2D};
 	}

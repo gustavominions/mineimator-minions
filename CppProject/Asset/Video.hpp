@@ -27,10 +27,12 @@ namespace CppProject
 		QString error;
 
 	private:
-		bool ReadFrame(QImage& output, double& seconds);
+		bool ReadFrame(double& seconds);
+		bool ConvertFrame(AVFrame* selected, QImage& output);
 		AVFormatContext* format = nullptr;
 		AVCodecContext* codec = nullptr;
 		AVFrame* frame = nullptr;
+		AVFrame* selected = nullptr;
 		AVPacket* packet = nullptr;
 		SwsContext* scaler = nullptr;
 		int stream = -1;
@@ -38,6 +40,6 @@ namespace CppProject
 		bool packetPending = false;
 		double currentTime = -1;
 		double nextTime = -1;
-		QImage nextImage;
+		bool nextPending = false;
 	};
 }

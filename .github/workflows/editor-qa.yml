@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa glow frame controls
 
 on:
   workflow_dispatch:

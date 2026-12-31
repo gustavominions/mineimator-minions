@@ -1,6 +1,7 @@
 #include "Animation/AnimationClip.hpp"
 #include <cassert>
 #include <cstring>
+#include <cstdio>
 #include <limits>
 
 using namespace CppProject;
@@ -143,4 +144,17 @@ int main()
 	assert(EvaluateAnimationClipInstances(base, {fade}, 11.5, 60, output));
 	assert(std::memcmp(output.data(), neutral.data(), sizeof(neutral)) == 0);
 
+	const auto fastClip = std::make_shared<const AnimationClip>(AnimationClip{20, {{0, initial}, {7, final}}});
+	AnimationClipInstance fast{fastClip, 10, 2.1, 1, LayerAll, true};
+	assert(ValidateAnimationClipInstance(fast));
+	assert(AnimationClipEnd(fast, 12) == 12);
+	assert(SampleAnimationClip(fast, std::nextafter(10.0, 0.0), 12, sample) == AnimationClipSample::Inactive);
+	assert(SampleAnimationClip(fast, 10, 12, sample) == AnimationClipSample::Active && sample.pose == initial);
+	assert(SampleAnimationClip(fast, 11, 12, sample) == AnimationClipSample::Active);
+	assert(std::abs(sample.pose[0] - 16) < 1e-12);
+	assert(SampleAnimationClip(fast, std::nextafter(12.0, 10.0), 12, sample) == AnimationClipSample::Active);
+	assert(std::abs(sample.pose[0] - final[0]) < 1e-12);
+	assert(SampleAnimationClip(fast, std::nextafter(12.0, 13.0), 12, sample) == AnimationClipSample::Inactive);
+	assert(SampleAnimationClip(fast, 12, 12, sample) == AnimationClipSample::Inactive);
+	std::puts("native single-cycle endpoint baseline loses terminal key");
 }

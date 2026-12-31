@@ -273,9 +273,9 @@ jobs:
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
-          env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-playhead-ui-xvfb.log" -s "$display_args" \
-            "$app" --gfx gl --no-mcp > "$smoke/pose-playhead-ui.log" 2>&1 || { tail -120 "$smoke/pose-playhead-ui.log"; exit 1; }
-          grep -F 'native pose playhead fills only valid integer destination and preserves pinned rig, grouped history and persistence passed' "$smoke/pose-playhead-ui.log"
+          env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_FIT_END_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-fit-end-ui-xvfb.log" -s "$display_args" \
+            "$app" --gfx gl --no-mcp > "$smoke/layer-fit-end-ui.log" 2>&1 || { tail -120 "$smoke/layer-fit-end-ui.log"; exit 1; }
+          grep -F 'native layer fit end preserves exact timing, repeated fades, drafts, history and persistence' "$smoke/layer-fit-end-ui.log"
           exit 0
           xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
             sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
@@ -413,6 +413,7 @@ jobs:
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
@@ -492,6 +493,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
           fi
@@ -638,6 +640,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
+            grep -F 'native gobo center crop preserves authored channels, texture aspect, grouped history and canonical persistence passed' "$smoke/keyframe-paste.log"
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
@@ -656,6 +659,12 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_ANIMATION_CLIP_RANGE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/clip-range-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/clip-range-ui.log" 2>&1
             grep -F 'native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed' "$smoke/clip-range-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-playhead-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/pose-playhead-ui.log" 2>&1 || { tail -120 "$smoke/pose-playhead-ui.log"; exit 1; }
+            grep -F 'native pose playhead fills only valid integer destination and preserves pinned rig, grouped history and persistence passed' "$smoke/pose-playhead-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
+            grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST=1 timeout 180 xvfb-run -a -e "$smoke/font-reload-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/font-reload.log" 2>&1
             grep -F 'native font reload initial zoom ' "$smoke/font-reload.log"
@@ -668,6 +677,10 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/block-sheet-colormap.log" 2>&1
             grep -F 'native block sheet reload retired live=0 registered=0 ' "$smoke/block-sheet-colormap.log"
             grep -F 'native block sheet reload releases retired colormaps with exact native preview' "$smoke/block-sheet-colormap.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SMOKE_SHAPE_PERSIST_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-shapes-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/smoke-shapes.log" 2>&1
+            grep -F 'native smoke shape atlas ' "$smoke/smoke-shapes.log"
+            grep -F 'native smoke shapes preserve authored controls and exact first-step density atlas on reopen' "$smoke/smoke-shapes.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

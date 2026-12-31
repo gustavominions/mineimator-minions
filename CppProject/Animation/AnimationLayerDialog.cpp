@@ -143,6 +143,13 @@ namespace CppProject
 				auto* form = new QFormLayout;
 				start = new QLineEdit("0");
 				speed = new QLineEdit("1");
+				endFrame = new QLineEdit;
+				TargetName(endFrame, "layerEndFrame");
+				endLabel = new QLabel("End frame");
+				TargetName(endLabel, "layerEndLabel");
+				fitEnd = new QPushButton("Fit end");
+				TargetName(fitEnd, "layerFitEnd");
+				fitEnd->setToolTip("Retime the saved layer to the end frame. Its start and cycle count stay fixed; fade percentages stay fixed and their durations scale.");
 				weight = new QLineEdit("1");
 				fadeIn = new QLineEdit("0");
 				fadeOut = new QLineEdit("0");
@@ -173,6 +180,10 @@ namespace CppProject
 				TargetName(mute, "mute");
 				form->addRow("Start frame", start);
 				form->addRow("Speed", speed);
+				auto* endRow = new QHBoxLayout;
+				endRow->addWidget(endFrame, 1);
+				endRow->addWidget(fitEnd);
+				form->addRow(endLabel, endRow);
 				form->addRow("Weight", weight);
 				form->addRow("Cycles", cycles);
 				form->addRow("Fade in (% of layer)", fadeIn);
@@ -204,6 +215,10 @@ namespace CppProject
 				for (auto* button : {up, down, solo, unmuteAll})
 					stackActions->addWidget(button);
 				tracks->addLayout(stackActions);
+				moveToPlayhead = new QPushButton("Move selected layer to playhead");
+				TargetName(moveToPlayhead, "layerMoveToPlayhead");
+				moveToPlayhead->setToolTip("Move the saved layer to the current marker. Keep its other properties and unapplied form edits.");
+				tracks->addWidget(moveToPlayhead);
 				columns->addWidget(tracksBox, 1);
 				root->addLayout(columns, 1);
 				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
@@ -230,6 +245,8 @@ namespace CppProject
 				connect(update, &QPushButton::clicked, this, [this] { EditLayer(true); });
 				connect(up, &QPushButton::clicked, this, [this] { MoveLayer(-1); });
 				connect(down, &QPushButton::clicked, this, [this] { MoveLayer(1); });
+				connect(moveToPlayhead, &QPushButton::clicked, this, [this] { MoveLayerToPlayhead(); });
+				connect(fitEnd, &QPushButton::clicked, this, [this] { FitLayerEnd(); });
 				connect(solo, &QPushButton::clicked, this, [this] { ActiveSet(false); });
 				connect(unmuteAll, &QPushButton::clicked, this, [this] { ActiveSet(true); });
 				connect(remove, &QPushButton::clicked, this, [this]
@@ -261,6 +278,7 @@ namespace CppProject
 				captureEnd->setText(Number(global::_app ? global::_app->timeline_length.ToReal() : 0));
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
+				endFrame->clear();
 				weight->setText("1");
 				fadeIn->setText("0");
 				fadeOut->setText("0");
@@ -271,7 +289,7 @@ namespace CppProject
 				Refresh(true, QString(), true);
 			}
 
-			void Refresh(bool force = false, const QString& wantedLayer = QString(), bool reset = false)
+			void Refresh(bool force = false, const QString& wantedLayer = QString(), bool reset = false, bool preserveFields = false)
 			{
 				const auto nextCatalog = global::_app ? global::_app->animation_clip_catalog : nullptr;
 				const auto* tl = FindAnimationLayerTarget(targetId);
@@ -280,7 +298,7 @@ namespace CppProject
 				{
 					const QString clipId = reset ? QString() : SelectedId(clips);
 					const QString layerId = reset ? QString() : wantedLayer.isEmpty() ? SelectedId(layers) : wantedLayer;
-					const bool reloadFields = force || nextTrack != track || reset;
+					const bool reloadFields = !preserveFields && (force || nextTrack != track || reset);
 					const QSignalBlocker clipSignals(clips), layerSignals(layers);
 					catalog = nextCatalog;
 					track = nextTrack;
@@ -327,6 +345,8 @@ namespace CppProject
 					SelectId(clips, layer.clipId);
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
+					const auto end = AnimationClipEnd(layer.sample, global::_app->project_tempo.ToReal());
+					endFrame->setText(end ? Number(*end) : QString());
 					weight->setText(Number(layer.sample.weight));
 					fadeIn->setText(Number(layer.sample.fadeIn * 100));
 					fadeOut->setText(Number(layer.sample.fadeOut * 100));
@@ -375,6 +395,14 @@ namespace CppProject
 				loadClip->setEnabled(idle);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
+				moveToPlayhead->setEnabled(editable && layerSelected);
+				const int selectedRow = layers->currentRow();
+				const auto* selected = track && selectedRow >= 0 && selectedRow < track->size() ? &(*track)[selectedRow] : nullptr;
+				const auto end = selected && global::_app ? AnimationClipEnd(selected->sample, global::_app->project_tempo.ToReal()) : std::nullopt;
+				endLabel->setText(end ? QString("End (%1)").arg(Number(*end)) : QString("End frame"));
+				const bool hasSpan = end && *end > selected->sample.start;
+				endFrame->setEnabled(editable && hasSpan);
+				fitEnd->setEnabled(editable && hasSpan);
 				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
 				const int row = layers->currentRow();
 				up->setEnabled(editable && row > 0);
@@ -406,6 +434,48 @@ namespace CppProject
 				const auto& layer = (*track)[row];
 				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
 					{"clip_id", layer.clipId}, {"start_frame", layer.sample.start}, {"order", destination}});
+			}
+
+			void FitLayerEnd()
+			{
+				if (!AnimationLayerEditorIdle())
+				{
+					status->setText("Finish the current editor operation first.");
+					return;
+				}
+				if (!CurrentTrack() || !track)
+					return;
+				const int row = layers->currentRow();
+				if (row < 0 || row >= track->size())
+					return;
+				const auto& layer = (*track)[row];
+				bool ok = false;
+				const double requested = endFrame->text().toDouble(&ok);
+				const auto fit = ok ? FitAnimationClipEnd(layer.sample, requested, global::_app->project_tempo.ToReal()) : std::nullopt;
+				if (!fit)
+				{
+					status->setText("Enter a valid end frame after the saved start, up to 1000000.");
+					return;
+				}
+				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
+					{"clip_id", layer.clipId}, {"start_frame", layer.sample.start}, {"speed", fit->speed}}, false, fit->end);
+			}
+
+			void MoveLayerToPlayhead()
+			{
+				if (!AnimationLayerEditorIdle())
+				{
+					status->setText("Finish the current editor operation first.");
+					return;
+				}
+				if (!CurrentTrack() || !track)
+					return;
+				const int row = layers->currentRow();
+				if (row < 0 || row >= track->size())
+					return;
+				const auto& layer = (*track)[row];
+				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
+					{"clip_id", layer.clipId}, {"start_frame", global::_app->timeline_marker.ToReal()}}, true);
 			}
 
 			void ActiveSet(bool all)
@@ -490,7 +560,7 @@ namespace CppProject
 				picker->open();
 			}
 
-			void Run(const QString& action, const QJsonObject& args)
+			void Run(const QString& action, const QJsonObject& args, bool startOnly = false, std::optional<double> fittedEnd = std::nullopt)
 			{
 				const auto result = ExecuteAnimationLayerAction(action, args);
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
@@ -512,6 +582,26 @@ namespace CppProject
 					SelectId(clips, result.value.value("clip_id").toString());
 					UpdateEnabled();
 					status->setText(result.value.value("changed").toBool() ? "Saved to project history." : "Clip name is unchanged.");
+					return;
+				}
+				if (fittedEnd)
+				{
+					const bool changed = result.value["changed"].toBool();
+					if (changed)
+						Refresh(true, result.value["layer_id"].toString(), false, true);
+					speed->setText(Number(args["speed"].toDouble()));
+					endFrame->setText(Number(*fittedEnd));
+					status->setText(changed ? QString("Layer retimed. Actual end: %1.").arg(Number(*fittedEnd)) :
+						QString("Layer timing unchanged. Actual end: %1.").arg(Number(*fittedEnd)));
+					return;
+				}
+				if (startOnly)
+				{
+					const bool changed = result.value["changed"].toBool();
+					if (changed)
+						Refresh(true, result.value["layer_id"].toString(), false, true);
+					start->setText(Number(args["start_frame"].toDouble()));
+					status->setText(changed ? "Saved to project history." : "Layer already starts at playhead.");
 					return;
 				}
 				Refresh(true, result.value.value("layer_id").toString());
@@ -605,7 +695,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 19>{add, update, remove, mute, start, weight, speed, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
+					for (QWidget* widget : std::array<QWidget*, 21>{add, update, remove, mute, start, weight, speed, endFrame, fitEnd, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -674,6 +764,9 @@ namespace CppProject
 			QLineEdit* captureEnd;
 			QLineEdit* start;
 			QLineEdit* speed;
+			QLineEdit* endFrame;
+			QLabel* endLabel;
+			QPushButton* fitEnd;
 			QLineEdit* weight;
 			QLineEdit* fadeIn;
 			QLineEdit* fadeOut;
@@ -693,6 +786,7 @@ namespace CppProject
 			QPushButton* remove;
 			QPushButton* up;
 			QPushButton* down;
+			QPushButton* moveToPlayhead;
 			QPushButton* solo;
 			QPushButton* unmuteAll;
 		};

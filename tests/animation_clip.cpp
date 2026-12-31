@@ -179,5 +179,34 @@ int main()
 	fast.speed = -1;
 	assert(!ValidateAnimationClipInstance(fast));
 	assert(SampleAnimationClip(fast, 10, 12, sample) == AnimationClipSample::Invalid);
+	AnimationClipInstance retime{clip, 4, 1, .5, LayerPosition, true};
+	retime.cycles = 3;
+	retime.fadeIn = .25;
+	retime.fadeOut = .25;
+	const auto originalEnd = AnimationClipEnd(retime, 60);
+	assert(originalEnd == 64);
+	const auto sameFit = FitAnimationClipEnd(retime, *originalEnd, 60);
+	assert(sameFit && sameFit->speed == retime.speed && sameFit->end == *originalEnd);
+	const auto shorterFit = FitAnimationClipEnd(retime, 34, 60);
+	assert(shorterFit && shorterFit->speed == 2 && shorterFit->end == 34);
+	retime.speed = shorterFit->speed;
+	assert(AnimationClipEnd(retime, 60) == shorterFit->end);
+	assert(SampleAnimationClip(retime, 9, 60, sample) == AnimationClipSample::Active && sample.pose[0] == 16);
+	assert(SampleAnimationClip(retime, 14, 60, sample) == AnimationClipSample::Active && sample.pose == initial);
+	assert(SampleAnimationClip(retime, 34, 60, sample) == AnimationClipSample::Inactive);
+	for (double invalid : {4.0, 3.0, 1000001.0, std::numeric_limits<double>::infinity(),
+		std::numeric_limits<double>::quiet_NaN()})
+		assert(!FitAnimationClipEnd(retime, invalid, 60));
+	assert(!FitAnimationClipEnd(retime, 34, 0));
+	retime.start = 0;
+	const double quantizedRequest = 1.0 / 13.0;
+	const auto quantized = FitAnimationClipEnd(retime, quantizedRequest, 24);
+	assert(quantized && quantized->end != quantizedRequest);
+	retime.speed = quantized->speed;
+	assert(AnimationClipEnd(retime, 24) == quantized->end);
+	retime.clip = std::make_shared<const AnimationClip>(AnimationClip{20, {{0, initial}}});
+	retime.cycles = 1;
+	retime.fadeIn = retime.fadeOut = 0;
+	assert(!FitAnimationClipEnd(retime, 4, 60));
 	std::puts("native single-cycle endpoint preserves terminal key and boundaries");
 }

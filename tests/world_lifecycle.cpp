@@ -2694,6 +2694,336 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeLayerFitEndUi(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(),"Native layer retiming fixture directory failed");
+		const QString file=directory.filePath("layer-retiming.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("layer-retiming");
+		global::_app->project_file=StringType(file);
+		auto createCube=[&]() -> obj_timeline* {
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"Native layer retiming bench missing");
+			const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new;
+			bench->shape_type=e_shape_type_CUBE;
+			global::_app->bench_tab=e_bench_tab_SHAPE;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_CUBE)
+						return tl;
+			throw QString("Native layer retiming cube missing");
+		};
+		auto* source=createCube();
+		auto* target=createCube();
+		check(source && target && source!=target,"Native independent layer retiming cubes missing");
+		if (source->parent!=global::_app->id) tl_set_parent(ScopeAny(source->id),global::_app->id);
+		if (target->parent!=global::_app->id) tl_set_parent(ScopeAny(target->id),global::_app->id);
+		check(source->parent==global::_app->id && target->parent==global::_app->id,"Native layer retiming root cubes missing");
+		const QString sourceSave=source->save_id.ToStr().QStr(),targetSave=target->save_id.ToStr().QStr();
+		const std::array<IntType,9> channels{e_value_POS_X,e_value_POS_Y,e_value_POS_Z,
+			e_value_ROT_X,e_value_ROT_Y,e_value_ROT_Z,e_value_SCA_X,e_value_SCA_Y,e_value_SCA_Z};
+		auto keyAt=[&](obj_timeline* tl,double frame,double x) {
+			obj_keyframe* key=nullptr;
+			if (const auto* keys=FindList(tl->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* candidate=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+						candidate && candidate->position.ToReal()==frame)
+						key=candidate;
+			if (!key)
+				key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(tl->id),RealType(frame)));
+			check(key && key->position.ToReal()==frame,"Native layer retiming key missing");
+			const std::array<double,9> pose{x,0,0,0,0,0,1,1,1};
+			for (int i=0;i<int(channels.size());++i) key->value[channels[i]]=RealType(pose[i]);
+			key->value[e_value_TRANSITION]=StringType("linear");
+			key->value[e_value_CHANNEL_CURVES]=StringType("");
+			tl->animated=true;
+		};
+		keyAt(source,0,10);
+		keyAt(source,8,26);
+		keyAt(target,0,100);
+		tl_update_list(scope);
+		tl_update_values(ScopeAny(source->id));
+		tl_update_values(ScopeAny(target->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		global::_app->project_tempo=IntType(24);
+		auto action=[](const QString& name,const QJsonObject& args) {
+			const auto result=ExecuteAnimationLayerAction(name,args);
+			if (!result.ok()) throw result.error;
+			return result.value;
+		};
+		const QString clip=action("create_animation_layer_clip",{{"save_id",sourceSave},
+			{"name","retime clip"},{"start_frame",0},{"end_frame",8}})["clip_id"].toString();
+		const QString stillClip=action("create_animation_layer_clip",{{"save_id",sourceSave},
+			{"name","still clip"},{"start_frame",0},{"end_frame",0}})["clip_id"].toString();
+		global::_app->project_tempo=IntType(48);
+		tl_update_length();
+		const QString movedId=action("set_animation_layer",{{"save_id",targetSave},{"clip_id",clip},
+			{"start_frame",2},{"speed",1},{"weight",.5},{"mask",int(LayerPosition)},{"cycles",2},
+			{"fade_in",1.0/3.0},{"fade_out",.2},{"fade_curve","linear"}})["layer_id"].toString();
+		const QString controlId=action("set_animation_layer",{{"save_id",targetSave},{"clip_id",stillClip},
+			{"start_frame",2.25},{"weight",.3},{"mask",int(LayerRotation)}})["layer_id"].toString();
+		const QString unrelatedId=action("set_animation_layer",{{"save_id",sourceSave},{"clip_id",clip},
+			{"start_frame",7.125},{"enabled",false}})["layer_id"].toString();
+		check(!clip.isEmpty() && !stillClip.isEmpty() && !movedId.isEmpty() && !controlId.isEmpty() &&
+			!unrelatedId.isEmpty(),"Native retiming catalog or tracks missing");
+		auto document=[&] { return action("list_animation_layers",{{"include_keys",true}}); };
+		auto sample=[&](obj_timeline* cube,double marker) {
+			global::_app->timeline_marker=RealType(marker);
+			app_update_animate(scope,false,null_,true);
+			return cube->world_pos.Value(X_).ToReal();
+		};
+		check(sample(target,1)==100,"Native retiming base pose differs");
+		const double oldFade=sample(target,12),oldSeam=sample(target,18),oldLate=sample(target,19);
+		check(oldFade==62.5 && oldSeam==55 && oldLate<100 && oldLate!=oldSeam &&
+			sample(target,34)==100,"Native original repeated fade or cycle timing differs");
+		check(sample(target,7)!=oldFade,"Native original and fitted times accidentally coincide");
+		tl_deselect_all();
+		tl_select(ScopeAny(target->id));
+		app_update_tl_edit(scope);
+		QueueAnimationLayerDialog();
+		qApp->processEvents();
+		QPointer<QDialog> dialog;
+		for (auto* widget : QApplication::topLevelWidgets())
+			if (widget->objectName()=="animationLayersDialog") dialog=qobject_cast<QDialog*>(widget);
+		check(dialog && dialog->isVisible(),"Native retiming panel missing");
+		auto* layers=dialog->findChild<QListWidget*>("layers");
+		auto* fit=dialog->findChild<QPushButton*>("layerFitEnd");
+		auto* end=dialog->findChild<QLineEdit*>("layerEndFrame");
+		auto* endLabel=dialog->findChild<QLabel*>("layerEndLabel");
+		auto* status=dialog->findChild<QLabel*>("animationLayerStatus");
+		auto* start=dialog->findChild<QLineEdit*>("start");
+		auto* speed=dialog->findChild<QLineEdit*>("speed");
+		auto* weight=dialog->findChild<QLineEdit*>("weight");
+		auto* fadeIn=dialog->findChild<QLineEdit*>("fadeIn");
+		auto* fadeOut=dialog->findChild<QLineEdit*>("fadeOut");
+		auto* cycles=dialog->findChild<QSpinBox*>("cycles");
+		auto* mute=dialog->findChild<QCheckBox*>("mute");
+		auto* curve=dialog->findChild<QComboBox*>("fadeCurve");
+		check(layers && layers->count()==2 && fit && end && endLabel && status && start && speed &&
+			weight && fadeIn && fadeOut && cycles && mute && curve,"Native retiming controls missing");
+		auto select=[&](const QString& id) {
+			for (int i=0;i<layers->count();++i)
+				if (layers->item(i)->data(Qt::UserRole).toString()==id)
+				{
+					layers->setCurrentRow(i);
+					return;
+				}
+			throw QString("Native retiming layer row missing");
+		};
+		select(controlId);
+		check(!fit->isEnabled() && !end->isEnabled() && end->text()=="2.25","Native zero-duration layer fit not disabled");
+		select(movedId);
+		check(fit->isVisible() && fit->isEnabled() && end->text()=="34" && endLabel->text().contains("34"),
+			"Native retiming original end not evaluated using clip tempo and cycles");
+		auto selection=[] {
+			QVector<VarType> v{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+					v << VarType(id) << VarType(tl->selected) << VarType(tl->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id)) v << VarType(id) << VarType(key->selected);
+			return v;
+		};
+		auto keys=[&] {
+			QVector<VarType> v;
+			for (const auto* tl : {source,target})
+			{
+				const auto* list=FindList(tl->keyframe_list);
+				check(list,"Native retiming base key list missing");
+				v << tl->save_id << VarType(IntType(list->vec.size()));
+				for (const auto& item : list->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key,"Native retiming base key missing");
+					v << key->position;
+					for (IntType n=0;n<e_value_amount;++n)
+						v << tl_value_get_save_id(n,key->value.Value(n));
+				}
+			}
+			return v;
+		};
+		tl_deselect_all();
+		tl_select(ScopeAny(source->id));
+		app_update_tl_edit(scope);
+		const auto baseKeys=keys();
+		check(project_save(scope) && !global::_app->project_changed,"Native retiming initial save failed");
+		auto readSaved=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly),"Native retiming saved project unavailable");
+			QJsonParseError error;
+			const auto parsed=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && parsed.isObject(),"Native retiming saved project invalid");
+			return parsed.object();
+		};
+		auto savedBase=[&] {
+			QJsonObject base;
+			for (const auto& entry : readSaved()["timelines"].toArray())
+			{
+				const auto tl=entry.toObject();
+				const QString id=tl["id"].toString();
+				if (id==sourceSave || id==targetSave)
+					base[id]=QJsonObject{{"defaults",tl["default_values"]},{"keyframes",tl["keyframes"]}};
+			}
+			check(base.size()==2,"Native retiming serialized base cubes missing");
+			return base;
+		};
+		const auto initialBase=savedBase(),initial=document();
+		auto expected=initial;
+		auto tracks=initial["tracks"].toArray();
+		int changedRows=0;
+		for (int t=0;t<tracks.size();++t)
+		{
+			auto track=tracks[t].toObject();
+			if (track["target"].toString()!=targetSave) continue;
+			auto entries=track["layers"].toArray();
+			for (int i=0;i<entries.size();++i)
+			{
+				auto layer=entries[i].toObject();
+				if (layer["id"].toString()!=movedId) continue;
+				check(i==0 && layer["start"].toDouble()==2 && layer["speed"].toDouble()==1 &&
+					layer["cycles"].toInt()==2 && layer["fade_in"].toDouble()==1.0/3.0,
+					"Native retiming exact authored values missing");
+				layer["speed"]=2;
+				entries[i]=layer;
+				++changedRows;
+			}
+			track["layers"]=entries;
+			tracks[t]=track;
+		}
+		expected["tracks"]=tracks;
+		check(changedRows==1,"Native retiming expected document invalid");
+		const auto history=global::_app->history_amount;
+		const auto beforeSelection=selection();
+		start->setText("123");
+		speed->setText("9");
+		weight->setText("0.9");
+		fadeIn->setText("99");
+		fadeOut->setText("1");
+		cycles->setValue(4);
+		mute->setChecked(true);
+		curve->setCurrentIndex(curve->findData(QString("smoothstep")));
+		auto draftsPreserved=[&](const QString& wantedSpeed) {
+			return start->text()=="123" && speed->text()==wantedSpeed && weight->text()=="0.9" &&
+				fadeIn->text()=="99" && fadeOut->text()=="1" && cycles->value()==4 && mute->isChecked() &&
+				curve->currentData().toString()=="smoothstep";
+		};
+		for (const QString& bad : {QString("2"),QString("1"),QString("1000001"),QString("not a number")})
+		{
+			end->setText(bad);
+			fit->click();
+			check(end->text()==bad && status->text().contains("valid end frame") && document()==initial &&
+				keys()==baseKeys && selection()==beforeSelection && global::_app->history_amount==history &&
+				!global::_app->project_changed && draftsPreserved("9"),"Native invalid fit modified authored values or drafts");
+		}
+		end->setText("18");
+		fit->click();
+		check(document()==expected && keys()==baseKeys && selection()==beforeSelection &&
+			global::_app->history_amount==history+1 && global::_app->history_pos==0 && global::_app->project_changed &&
+			end->text()=="18" && endLabel->text().contains("18") && status->text().contains("Actual end: 18") &&
+			draftsPreserved("2") && layers->currentItem()->data(Qt::UserRole).toString()==movedId,
+			"Native retiming did not preserve exact other values or drafts");
+		auto fittedSamples=[&](obj_timeline* cube) {
+			check(sample(cube,7)==oldFade && sample(cube,10)==oldSeam && sample(cube,18)==100 &&
+				sample(cube,19)==100,"Native fitted fade, cycle seam or end pose differs");
+			sample(cube,7);
+		};
+		fittedSamples(target);
+		check(project_save(scope) && !global::_app->project_changed && savedBase()==initialBase,
+			"Native retiming save altered base keys");
+		const auto noOpSelection=selection();
+		fit->click();
+		check(document()==expected && keys()==baseKeys && selection()==noOpSelection &&
+			global::_app->history_amount==history+1 && global::_app->history_pos==0 && !global::_app->project_changed &&
+			draftsPreserved("2") && status->text().contains("timing unchanged"),"Native repeat fit was not an exact no-op");
+		action_toolbar_undo(scope);
+		check(document()==initial && keys()==baseKeys && global::_app->history_pos==1 && global::_app->project_changed &&
+			sample(target,12)==oldFade && sample(target,18)==oldSeam && sample(target,19)==oldLate,"Native retiming undo failed");
+		action_toolbar_redo(scope);
+		check(document()==expected && keys()==baseKeys && global::_app->history_pos==0 &&
+			global::_app->history_amount==history+1 && global::_app->project_changed,"Native retiming redo failed");
+		fittedSamples(target);
+		check(project_save(scope) && !global::_app->project_changed && savedBase()==initialBase,"Native retiming final save failed");
+		auto storedExpected=expected;
+		auto storedTracks=storedExpected["tracks"].toArray();
+		for (int i=0;i<storedTracks.size();++i)
+		{
+			auto track=storedTracks[i].toObject();
+			track.remove("supported");
+			storedTracks[i]=track;
+		}
+		storedExpected["tracks"]=storedTracks;
+		const auto persisted=readSaved();
+		AnimationLayerDocument decoded;
+		check(persisted["animation_layers"].toObject()==storedExpected &&
+			AnimationLayerJson::DecodeProject(persisted,decoded) && AnimationLayerJson::Encode(decoded)==storedExpected,
+			"Native retiming serialized layer document differs");
+		check(project_load(scope,StringType(file),true),"Native retiming reopen failed");
+		auto* reopened=ObjTypeOpt(obj_timeline,save_id_find(StringType(targetSave)).ToInt());
+		check(reopened && global::_app->project_tempo.ToReal()==48,"Native retiming reopened tempo or target differs");
+		fittedSamples(reopened);
+		check(document()==expected && !global::_app->project_changed &&
+			project_save(scope) && savedBase()==initialBase && readSaved()["animation_layers"].toObject()==storedExpected,
+			"Native retiming reopened authored document, pose or base keys differ");
+		qApp->processEvents();
+		check(!dialog || !dialog->isVisible(),"Native retiming panel survived project load");
+		std::fprintf(stderr,"native layer fit end preserves exact timing, repeated fades, drafts, history and persistence\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeLayerFitEndUiTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_LAYER_FIT_END_UI_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native layer retiming startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeLayerFitEndUi(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native layer retiming failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native layer retiming failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+
 	static void CheckNativeLayerMoveToPlayheadUi(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
@@ -5870,8 +6200,271 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeSmokeBakePathTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read owned smoke bake file: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native smoke bake startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			const QString ownedEnv = qEnvironmentVariable("MINEIMATOR_SMOKE_BAKE_OWNED_ROOT");
+			QTemporaryDir localRoot;
+			check(localRoot.isValid(), "cannot create native smoke bake root");
+			const QFileInfo owner(ownedEnv.isEmpty() ? localRoot.path() : ownedEnv);
+			check(owner.isDir() && !owner.isSymLink() && !owner.canonicalFilePath().isEmpty() &&
+				(ownedEnv.isEmpty() || owner.canonicalFilePath() == QDir::cleanPath(ownedEnv)),
+				"smoke bake owned root not canonical");
+			const QString root = owner.canonicalFilePath();
+			const QString build = QDir::cleanPath(file_directory_get().QStr());
+			if (!ownedEnv.isEmpty())
+			{
+				const QFileInfo buildInfo(build);
+				check(build == QDir(root).filePath("build-editor") && buildInfo.isDir() &&
+					!buildInfo.isSymLink() && buildInfo.canonicalFilePath() == build,
+					"native fallback does not match owned debug build");
+			}
+			QTemporaryDir directory(root + "/project-XXXXXX");
+			check(directory.isValid() && QFileInfo(directory.path()).canonicalFilePath() == directory.path() &&
+				directory.path().startsWith(root + "/"), "cannot create fresh owned smoke project");
+			const QString project = directory.path();
+			const QString file = directory.filePath("baked-volume.miproject");
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			global::_app->project_folder = StringType(project);
+			global::_app->project_file = StringType(file);
+			global::_app->project_name = StringType("baked volume");
+			const auto before = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			check(bench, "native smoke bake bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			const VarType oldShape = bench->shape_type;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(scope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			bench->shape_type = oldShape;
+			obj_timeline* cube = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CUBE)
+						cube = tl;
+			check(cube && cube->project_folder.QStr().isEmpty(), "native shape unexpectedly has project folder");
+			const QString sid = cube->save_id.ToStr().QStr();
+			check(!sid.isEmpty() && sid != "." && sid != ".." && !sid.contains('/') && !sid.contains('\\'),
+				"unexpected native smoke bake save id");
+			tl_deselect_all();
+			tl_select(ScopeAny(cube->id));
+			app_update_tl_edit(scope);
+			action_tl_frame_smoke_enabled(scope, true);
+			action_tl_frame_smoke_emit(scope, true);
+			action_tl_frame_smoke_live_preview(scope, true);
+			action_tl_frame_smoke_density(scope, RealType(175), false);
+			action_tl_frame_smoke_buoyancy(scope, RealType(75), false);
+			action_tl_frame_smoke_dissipation(scope, RealType(85), false);
+			check(cube->smoke_sim_enabled > 0 && !(cube->smoke_sim_baked > 0), "native smoke bake authoring failed");
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			check(project_save(scope), "cannot save ordinary smoke project before bake");
+			const QString suffix = "/.mine-imator-volume-cache/" + sid;
+			const QString expectedDir = project + suffix;
+			const QString fallbackDir = build + suffix;
+			check(!QFileInfo(project + "/.mine-imator-volume-cache").exists() &&
+				!QFileInfo(project + "/.mine-imator-volume-cache").isSymLink(), "project cache destination not fresh");
+			if (!ownedEnv.isEmpty())
+				check(!QFileInfo(build + "/.mine-imator-volume-cache").exists() &&
+					!QFileInfo(build + "/.mine-imator-volume-cache").isSymLink(), "owned fallback not fresh");
+			const StringType savedFolder = global::_app->project_folder;
+			global::_app->project_folder = StringType("");
+			const QString unsavedDir = QDir::cleanPath(volume_simulation_bake_cache_directory(
+				Scope<obj_timeline>(cube->id),cube->id).QStr());
+			global::_app->project_folder = savedFolder;
+			check(unsavedDir == fallbackDir, "native unsaved smoke fallback changed");
+			const QString chosenDir = QDir::cleanPath(volume_simulation_bake_cache_directory(
+				Scope<obj_timeline>(cube->id), cube->id).QStr());
+			check(chosenDir == expectedDir && chosenDir != fallbackDir && chosenDir.startsWith(root + "/"),
+				"native cache destination differs from verified owned project");
+			std::array<QString, 3> paths;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				paths[frame] = QDir::cleanPath(volume_simulation_bake_cache_path(
+					Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+				check(paths[frame] == chosenDir + "/frame_" + QString::number(frame) + ".vxsmoke" &&
+					!QFileInfo(paths[frame]).exists() && !QFileInfo(paths[frame]).isSymLink(), "unsafe smoke bake frame path");
+			}
+			global::_app->timeline_length = IntType(2);
+			action_tl_frame_smoke_bake();
+			check(cube->smoke_sim_baked > 0 && QFileInfo(expectedDir).isDir(),
+				"native bake did not create project cache");
+			if (!ownedEnv.isEmpty())
+				check(!QFileInfo(fallbackDir).exists(), "native bake wrote to owned fallback");
+			check(QFileInfo(chosenDir).canonicalFilePath() == chosenDir &&
+				QDir(chosenDir).entryList(QDir::Files | QDir::NoDotAndDotDot).size() == 3,
+				"native owned cache does not contain exactly three frames");
+			std::array<QByteArray, 3> cache;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				check(QFileInfo(paths[frame]).canonicalFilePath() == paths[frame], "native cache escaped owned root");
+				cache[frame] = read(paths[frame]);
+				QByteArray index(4, '\0');
+				index[0] = char(frame);
+				check(cache[frame].size() == 20 + 32 * 32 * 32 && cache[frame].left(4) == "VXSM" &&
+					cache[frame].mid(16,4) == index, "native smoke bake frame bytes invalid");
+			}
+			auto atlas = [&](obj_timeline* tl, const QString& label) {
+				global::_app->timeline_marker = IntType(1);
+				check(volume_simulation_live_update(Scope<obj_timeline>(tl->id),tl->id) > 0 &&
+					smoke_simulation_info(tl->id).Value(4) > 0 && sprite_exists(tl->smoke_sim_surface),
+					"native baked density atlas missing");
+				const QString imagePath = directory.filePath(label + ".png");
+				texture_export(tl->smoke_sim_surface, StringType(imagePath));
+				QImage image(imagePath);
+				check(!image.isNull(), "cannot read native baked atlas");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			const QImage baked = atlas(cube,"baked");
+			check(project_save(scope), "cannot save native baked smoke project");
+			const QByteArray original = read(file);
+			const QJsonDocument document = QJsonDocument::fromJson(original);
+			check(document.isObject(), "baked native project is not JSON");
+			QJsonObject saved;
+			for (const auto& value : document.object()["timelines"].toArray())
+				if (value.toObject()["id"].toString() == sid)
+					saved = value.toObject();
+			check(saved["smoke_sim_baked"].toBool() && saved["smoke_sim_enabled"].toBool(),
+				"native baked project did not persist flags");
+			check(project_load(scope,StringType(file),true), "native baked smoke reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && cube->type == e_tl_type_CUBE && cube->smoke_sim_baked > 0 &&
+				cube->project_folder.QStr().isEmpty() &&
+				QDir::cleanPath(volume_simulation_bake_cache_directory(Scope<obj_timeline>(cube->id),cube->id).QStr()) == expectedDir,
+				"native bake did not keep project cache path after reopen");
+			check(atlas(cube,"reopened") == baked, "native project baked atlas changed");
+			for (int frame = 0; frame < 3; ++frame)
+				check(read(paths[frame]) == cache[frame], "native bake cache changed on reopening");
+			check(QFileInfo(expectedDir).isDir() && read(file) == original, "native bake reopen changed project/source path");
+			QString legacyPath;
+			if (!ownedEnv.isEmpty())
+			{
+				const QString legacyBase = build + "/.mine-imator-volume-cache";
+				check(build.startsWith(root + "/") && !QFileInfo(legacyBase).exists() &&
+					!QFileInfo(legacyBase).isSymLink() && QDir().mkpath(fallbackDir) &&
+					QFileInfo(fallbackDir).canonicalFilePath() == fallbackDir,
+					"cannot create verified owned legacy cache control");
+				legacyPath = fallbackDir + "/frame_1.vxsmoke";
+				QFile legacy(legacyPath);
+				check(legacy.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+					legacy.write(cache[1]) == cache[1].size(), "cannot write owned legacy cache fixture");
+				legacy.close();
+				check(QFileInfo(legacyPath).canonicalFilePath() == legacyPath && read(legacyPath) == cache[1],
+					"owned legacy cache fixture differs");
+			}
+			QTemporaryDir second(root + "/project-copy-XXXXXX");
+			check(second.isValid() && QFileInfo(second.path()).canonicalFilePath() == second.path() &&
+				second.path().startsWith(root + "/") && second.path() != project, "cannot create independent owned project");
+			const QString secondFile = second.filePath("copied-volume.miproject");
+			QJsonObject secondDoc = document.object();
+			QJsonArray secondRows = secondDoc["timelines"].toArray();
+			bool edited = false;
+			for (int i = 0; i < secondRows.size(); ++i)
+			{
+				QJsonObject row = secondRows[i].toObject();
+				if (row["id"].toString() == sid)
+				{
+					row["smoke_sim_live_preview"] = false;
+					secondRows[i] = row;
+					edited = true;
+				}
+			}
+			check(edited, "native copied project shape missing");
+			secondDoc["timelines"] = secondRows;
+			const QByteArray secondBytes = QJsonDocument(secondDoc).toJson(QJsonDocument::Compact);
+			QFile secondOutput(secondFile);
+			check(secondOutput.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+				secondOutput.write(secondBytes) == secondBytes.size(), "cannot write owned copied project");
+			secondOutput.close();
+			check(project_load(scope,StringType(secondFile),true), "native copied baked project reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			const QString secondDir = second.path() + suffix;
+			check(cube && cube->smoke_sim_baked > 0 && !(cube->smoke_sim_live_preview > 0) &&
+				QDir::cleanPath(volume_simulation_bake_cache_directory(Scope<obj_timeline>(cube->id),cube->id).QStr()) == secondDir &&
+				secondDir != expectedDir && secondDir != fallbackDir &&
+				!QFileInfo(second.path() + "/.mine-imator-volume-cache").exists() &&
+				!QFileInfo(second.path() + "/.mine-imator-volume-cache").isSymLink(),
+				"native copied project did not get its own fresh cache path");
+			global::_app->timeline_marker = IntType(1);
+			check(volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id) == 0 &&
+				!sprite_exists(cube->smoke_sim_surface) && read(secondFile) == secondBytes,
+				"native copied project read another project's cache or mutated source");
+			std::array<QString,3> secondPaths;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				secondPaths[frame] = QDir::cleanPath(volume_simulation_bake_cache_path(
+					Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+				check(secondPaths[frame] == secondDir + "/frame_" + QString::number(frame) + ".vxsmoke" &&
+					!QFileInfo(secondPaths[frame]).exists() && !QFileInfo(secondPaths[frame]).isSymLink(),
+					"unsafe copied project bake path");
+			}
+			tl_deselect_all();
+			tl_select(ScopeAny(cube->id));
+			global::_app->timeline_length = IntType(2);
+			action_tl_frame_smoke_bake();
+			check(cube->smoke_sim_baked > 0 && QFileInfo(secondDir).canonicalFilePath() == secondDir &&
+				atlas(cube,"copied-baked") == baked, "native copied project could not rebake its own exact density");
+			for (int frame = 0; frame < 3; ++frame)
+				check(QFileInfo(secondPaths[frame]).canonicalFilePath() == secondPaths[frame] &&
+					read(secondPaths[frame]) == cache[frame] && read(paths[frame]) == cache[frame],
+					"native copied project rebake changed source cache or produced different frame");
+			check(read(file) == original && read(secondFile) == secondBytes &&
+				(legacyPath.isEmpty() || read(legacyPath) == cache[1]), "native rebake changed project or legacy cache files");
+			std::fprintf(stderr,"native smoke bake isolated same-id projects and retained legacy fixture=%d\n",
+				int(!legacyPath.isEmpty()));
+			std::fprintf(stderr,"native smoke bake verified project-owned frames=3 bytes=%lld atlas=%dx%d\n",
+				static_cast<long long>(cache[1].size()),baked.width(),baked.height());
+			std::fprintf(stderr,"native smoke bake stores project-owned cache and rebakes copied project independently\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr,"native smoke bake path fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSmokeBakePathTest())
+			return;
 		if (RunNativeSmokeShapePersistenceTest())
 			return;
 		if (RunNativeBlockSheetColormapReloadTest())
@@ -5898,7 +6491,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

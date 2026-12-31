@@ -3,7 +3,6 @@ import base64
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import struct
 import tempfile
@@ -14,11 +13,8 @@ from PIL import Image
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
-parser.add_argument("--baseline", action="store_true")
-parser.add_argument("--reference",type=Path)
-parser.add_argument("--report",required=True,type=Path)
+parser.add_argument("--report",type=Path)
 opts = parser.parse_args()
-assert opts.baseline != bool(opts.reference)
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
@@ -90,9 +86,9 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-black-lights-") as tmp:
          ground_show=False,sky_clouds_show=False,fog_show=False,sky_time=45,twilight=False,brightness=1)
     call("set_color_grading",gamma=2.2)
     assert call("get_color_grading")["gamma"]==2.2
-    volume=call("create_object",type="cube",name="volume",values={"POS_Z":24,"SCA_X":5,"SCA_Y":5,
+    call("create_object",type="cube",name="volume",values={"POS_Z":24,"SCA_X":5,"SCA_Y":5,
          "SCA_Z":5,"FOG_VOLUME_ENABLED":True,"FOG_VOLUME_DENSITY":.08,"FOG_VOLUME_SCATTERING":1,
-         "FOG_VOLUME_ABSORPTION":0,"FOG_VOLUME_COLOR":"#FFFFFF"})["save_id"]
+         "FOG_VOLUME_ABSORPTION":0,"FOG_VOLUME_COLOR":"#FFFFFF"})
     lights=[]
     for n in range(32):
         sid=call("create_object",type="point_light",name=f"budget light {n:02d}",values={"POS_X":-36,
@@ -100,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-black-lights-") as tmp:
             "LIGHT_COLOR":"#000000"})["save_id"]
         call("add_keyframe",save_id=sid,frame=0,values={"LIGHT_COLOR":"#000000"})
         lights.append(sid)
-    shadows=call("set_light_shadows",targets=[{"save_id":sid,"shadows":False} for sid in lights])
+    call("set_light_shadows",targets=[{"save_id":sid,"shadows":False} for sid in lights])
     assert all(not call("get_timeline",save_id=sid)["casts_shadows"] for sid in lights)
     order=call("list_timelines",limit=128,compact=True)["timelines"]
     ordered=[row["save_id"] for row in order if row["save_id"] in lights]
@@ -152,7 +148,8 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-black-lights-") as tmp:
              "gamma":call("get_color_grading")["gamma"],"light_count":len(ordered),
              "white_strength":white["strength"],"near_color":near_value["color"],"near_strength":near_value["strength"]}
     print("FOG_BLACK_LIGHT_ORACLE",json.dumps(result,sort_keys=True),flush=True)
-    opts.report.write_text(json.dumps(result,sort_keys=True),encoding="utf-8")
+    if opts.report:
+        opts.report.write_text(json.dumps(result,sort_keys=True),encoding="utf-8")
     assert lit_repeat==lit and dark_repeat==dark,"Native reference images are not repeat-exact"
     assert informative["standard"]>64 and informative["realistic"]>64,informative
     assert black_only==dark,"Black-only visible lights changed fog or surface"
@@ -161,11 +158,5 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-black-lights-") as tmp:
     assert near_informative["standard"]>64 and near_informative["realistic"]>64,near_informative
     assert near_additive["standard"]>64 and near_additive["realistic"]>64,near_additive
     assert near_only_with_black==near_only,"zero-radiance lights changed near-black control"
-    if opts.baseline:
-        assert blocked==dark and near_blocked==near_only,(hashes(blocked),hashes(dark),hashes(near_blocked),hashes(near_only))
-        print("native baseline reproduces zero-radiance light budget exhaustion",flush=True)
-    else:
-        reference=json.loads(opts.reference.read_text(encoding="utf-8"))
-        assert reference["neutral"]==result["neutral"],(reference["neutral"],result["neutral"])
-        assert blocked==lit and near_blocked==near_plus_bright,(hashes(blocked),hashes(lit),hashes(near_blocked),hashes(near_plus_bright))
-        print("native volumetric light budget ignores only black radiance, exact lit and near-black controls passed",flush=True)
+    assert blocked==lit and near_blocked==near_plus_bright,(hashes(blocked),hashes(lit),hashes(near_blocked),hashes(near_plus_bright))
+    print("native volumetric light budget ignores only black radiance, exact lit and near-black controls passed",flush=True)

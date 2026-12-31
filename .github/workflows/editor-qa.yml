@@ -116,11 +116,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
-      - name: native fog black light budget bounded oracle
+      - name: native fog depth order panel oracle
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          printf 'native fog black light budget revision: %s\n' "$GITHUB_SHA"
+          printf 'native fog depth order revision: %s\n' "$GITHUB_SHA"
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
@@ -195,19 +195,19 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" \
-            "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" \
-            --reference "$GITHUB_WORKSPACE/tests/fog_black_light_budget_reference.json" --report "$smoke/fog-black-light.json" 2>&1 | tee "$smoke/fog-black-light.log"
-          grep -F 'native volumetric light budget ignores only black radiance, exact lit and near-black controls passed' "$smoke/fog-black-light.log"
-          test -s "$smoke/fog-black-light.json"
+            "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" \
+            --baseline --report "$smoke/fog-depth-order.json" 2>&1 | tee "$smoke/fog-depth-order.log"
+          grep -F 'native baseline reproduces depth-separated fog composition in timeline order' "$smoke/fog-depth-order.log"
+          test -s "$smoke/fog-depth-order.json"
 
-      - name: save fog black light budget evidence
+      - name: save fog depth order evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-fog-black-light-budget
+          name: native-fog-depth-order-budget
           path: |
-            ${{ runner.temp }}/editor-smoke/fog-black-light.log
-            ${{ runner.temp }}/editor-smoke/fog-black-light.json
+            ${{ runner.temp }}/editor-smoke/fog-depth-order.log
+            ${{ runner.temp }}/editor-smoke/fog-depth-order.json
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb*.log

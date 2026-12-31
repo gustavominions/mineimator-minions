@@ -154,10 +154,10 @@ def bindings(job):
     return rows
 
 
-def composite(job):
+def composite(job,prefix="SMOKE_COMP_"):
     rows=[]
     for line in opts.trace.read_text(errors="replace").splitlines():
-        if not line.startswith("SMOKE_COMP_"):
+        if not line.startswith(prefix):
             continue
         kind,*fields=line.split()
         row=dict(field.split("=") for field in fields)
@@ -223,7 +223,8 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
         done=terminal(started["job_id"])
         trace=bindings(int(started["job_id"]))
         comp=composite(int(started["job_id"]))
-        print("native smoke binding status "+json.dumps({"label":label,"status":done,"bindings":trace,"composite":comp},sort_keys=True),flush=True)
+        tone=composite(int(started["job_id"]),"SMOKE_TONE_")
+        print("native smoke binding status "+json.dumps({"label":label,"status":done,"bindings":trace,"composite":comp,"tonemap":tone},sort_keys=True),flush=True)
         assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==8 and done["camera_save_id"]==camera,done
         assert sorted(p.name for p in target.iterdir())==names
         frames=[png(target/name) for name in names]
@@ -236,12 +237,12 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
                     "timeline_marker","project_tempo"):
             assert before[key]==after[key],(label,key,before[key],after[key])
         assert seed_path.read_bytes()==seed_bytes and all(path.read_bytes()==data for path,data in sources.values())
-        return frames,trace,comp
+        return frames,trace,comp,tone
 
-    empty,empty_trace,empty_comp=run("empty","empty")
-    disabled,disabled_trace,disabled_comp=run("disabled-a","disabled")
-    disabled_b,disabled_b_trace,disabled_b_comp=run("disabled-b","disabled")
-    enabled,enabled_trace,enabled_comp=run("enabled","enabled")
+    empty,empty_trace,empty_comp,empty_tone=run("empty","empty")
+    disabled,disabled_trace,disabled_comp,disabled_tone=run("disabled-a","disabled")
+    disabled_b,disabled_b_trace,disabled_b_comp,disabled_b_tone=run("disabled-b","disabled")
+    enabled,enabled_trace,enabled_comp,enabled_tone=run("enabled","enabled")
     positive=[diff_pixels(a,b) for a,b in zip(empty,disabled)]
     smoke_diff=[diff_pixels(a,b) for a,b in zip(disabled,enabled)]
     evolution=[diff_pixels(enabled[0],frame) for frame in enabled]
@@ -275,3 +276,33 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
     assert not any(opacity) and not any(nonblack) and not any(evolution) and all(count==192*128 for count in smoke_diff), (
         "native composite diagnostic changed observed transparent scene",opacity,nonblack,evolution,smoke_diff)
     print("native smoke composite diagnostic reproduces transparent output after correct density binding",flush=True)
+    for label,rows in (("empty",empty_tone),("disabled-a",disabled_tone),("disabled-b",disabled_b_tone),("enabled",enabled_tone)):
+        assert len(rows)==8, (label,rows)
+        for frame in (0,7):
+            keys=[r for r in rows if r["output"]==frame and r["kind"]=="SMOKE_TONE_IDENT"]
+            snapshots=[r for r in rows if r["output"]==frame and r["kind"]=="SMOKE_TONE_READ"]
+            assert len(keys)==1 and len(snapshots)==3,(label,keys,snapshots)
+            ident=keys[0]
+            phase={r["phase"]:r for r in snapshots}
+            assert set(phase)=={"input_before_clear","input_after_clear","destination_after"}, phase
+            assert all(r["safe"]==1 and r["state_equal"]==1 and r["width"]==192 and r["height"]==128 for r in snapshots),snapshots
+            before=phase["input_before_clear"]
+            cleared=phase["input_after_clear"]
+            dest=phase["destination_after"]
+            assert before["id"]==cleared["id"]==ident["source"] and dest["id"]==ident["dest"]
+            assert before["opaque"]==before["rgb"]==192*128,(label,before)
+            if label=="enabled":
+                comp_dest=[r for r in enabled_comp if r["kind"]=="SMOKE_COMP_READ" and r["phase"]=="destination_after" and r["output"]==frame]
+                assert len(comp_dest)==1 and comp_dest[0]["id"]==before["id"] and comp_dest[0]["opaque"]==before["opaque"]
+                assert ident["alias"]==1 and ident["source"]==ident["dest"] and before["format"]==0
+                assert ident["index_before"]==0 and ident["index_after"]==1
+                assert ident["dest"] in (ident["material"],ident["post0"])
+                assert not cleared["opaque"] and not cleared["alpha"] and not cleared["rgb"],cleared
+                assert not dest["opaque"] and not dest["alpha"] and not dest["rgb"],dest
+            else:
+                assert ident["alias"]==0 and ident["source"]!=ident["dest"]
+                assert before["format"]==4 and dest["format"]==0
+                assert before["opaque"]==cleared["opaque"]==dest["opaque"]==192*128
+                assert before==dict(cleared,phase="input_before_clear"),(label,before,cleared)
+                assert dest["rgb"]==192*128,(label,dest)
+    print("native smoke tonemap aliases its own opaque input and clears it while neutral controls remain distinct",flush=True)

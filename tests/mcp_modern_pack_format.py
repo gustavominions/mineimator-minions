@@ -20,7 +20,7 @@ args=parser.parse_args()
 uri=f"http://127.0.0.1:{args.disposable_editor}/mcp"
 rid=0
 
-def call(name,**values):
+def call(name, /, **values):
     global rid
     rid+=1
     req=urllib.request.Request(uri,json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call","params":{"name":name,"arguments":values}}).encode(),

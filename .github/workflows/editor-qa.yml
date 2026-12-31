@@ -5,6 +5,10 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_modern_pack_format.py'
+      - 'CppProject/Generated/Scripts77.cpp'
+      - 'CppProject/World/PackFormatVersion.hpp'
+      - 'CppProject/Function/PackCache.cpp'
 
 permissions:
   contents: read

@@ -1,7 +1,6 @@
 #include "Render/HdrExrWriter.hpp"
 #include "Render/ShaderIrCompiler.hpp"
 #include "Render/MaterialGraphGradient.hpp"
-#include <cstdio>
 
 #include <cassert>
 #include <cmath>
@@ -46,8 +45,8 @@ int main()
 	assert(!CheckerHigh(0.1f, 0.1f, 3));
 	assert(!CheckerHigh(1.1f, 0.1f, 3));
 	assert(CheckerHigh(-0.5f, 0.1f, 3));
-	assert(CompileGraphToShader(spatial, ShaderTarget::Glsl330).find("floor(vUv * 3.000000)") != std::string::npos);
-	assert(CompileGraphToShader(spatial, ShaderTarget::HlslSm5).find("floor(vUv * 3.000000)") != std::string::npos);
+	assert(CompileGraphToShader(spatial, ShaderTarget::Glsl330).find("floor(fract(vUv) * 3.000000)") != std::string::npos);
+	assert(CompileGraphToShader(spatial, ShaderTarget::HlslSm5).find("floor(frac(vUv) * 3.000000)") != std::string::npos);
 	spatial.checker.reset();
 
 	GradientTintBinding gradient;
@@ -67,13 +66,13 @@ int main()
 	for (const auto target : {ShaderTarget::Glsl330, ShaderTarget::HlslSm5})
 	{
 		const auto code = CompileGraphToShader(spatial, target);
-		assert(code.find("floor(clamp(vUv.x, 0.0, 0.999999) * 3.000000) / 2.000000") != std::string::npos);
-		assert(code.find(target == ShaderTarget::Glsl330 ? "outTint = mix(" : "outTint = lerp(") != std::string::npos);
+		assert(code.find(target == ShaderTarget::Glsl330 ? "float local = fract(vUv.x)" : "float local = frac(vUv.x)") != std::string::npos);
+		assert(code.find("min(2.000000, floor(local * 3.000000))") != std::string::npos);
+		assert(code.find("floor((numerator + 1.000000) / 2.000000) / 255.0") != std::string::npos);
 	}
 	spatial.gradient->pattern = GradientPattern::Stripes;
 	spatial.gradient->steps = 3;
 	const auto stripes = CompileGraphToShader(spatial, ShaderTarget::Glsl330);
-	assert(stripes.find("step(0.5, fract(vUv.x * 3.000000))") != std::string::npos);
-	std::puts("shader IR baseline generated absolute checker UV, clamped unrounded ramp and unbounded stripe source against wrapped byte reference");
+	assert(stripes.find("min(5.000000, floor(local * 6.000000))") != std::string::npos);
 	return 0;
 }

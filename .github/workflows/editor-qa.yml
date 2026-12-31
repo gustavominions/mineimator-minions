@@ -269,6 +269,8 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_shader_ir_spatial_compile.py" --disposable-editor "$port" | tee "$smoke/shader-ir-spatial.log"
+          grep -F "native OpenGL spatial checker ramp and stripe generated fragments compiled" "$smoke/shader-ir-spatial.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

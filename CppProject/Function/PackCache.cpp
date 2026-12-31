@@ -18,7 +18,7 @@
 
 namespace CppProject
 {
-	static constexpr uchar PACK_CACHE_FORMAT = 3;
+	static constexpr uchar PACK_CACHE_FORMAT = 4;
 	static constexpr qint64 PACK_CACHE_MAX_IMAGE_BYTES = 512LL * 1024 * 1024;
 
 	IntType BlockJsonHash(const Map* hashes);

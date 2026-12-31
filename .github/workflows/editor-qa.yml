@@ -1,13 +1,13 @@
-name: editor qa smoke resume controlled reset
+name: editor qa smoke texture binding
 
 on:
   push:
     branches: [save-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_smoke_resume.py'
-      - 'CppProject/Generated/Scripts108.cpp'
-      - 'CppProject/Generated/Scripts44.cpp'
+      - 'tests/mcp_smoke_binding.py'
+      - 'CppProject/Generated/Scripts71.cpp'
+      - 'CppProject/Gml/RenderFunc.cpp'
 
 permissions:
   contents: read
@@ -119,7 +119,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-resume-baseline"
+          root="$RUNNER_TEMP/smoke-binding-baseline"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -137,7 +137,7 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_NATIVE_SMOKE_RESUME_TRACE=1 MINEIMATOR_NATIVE_SMOKE_RESUME_RESET=1
+            export MINEIMATOR_NATIVE_SMOKE_BIND_TRACE=1
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
@@ -165,20 +165,21 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" \
-              --trace "$smoke/editor.log" | tee "$smoke/bench.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_binding.py" --disposable-editor "$port" \
+              --trace "$smoke/editor.log" --evidence "$smoke/evidence" | tee "$smoke/bench.log"
           )
           run_phase
-          grep -F 'native smoke uninterrupted references exact and initial domains empty' "$root/valid/bench.log"
-          grep -F 'native smoke resumed missing-frame pixel differences ' "$root/valid/bench.log"
-          grep -F 'native smoke resume baseline changes missing rendered pixels after skipped frames' "$root/valid/bench.log"
+          grep -F 'native smoke binding decoded comparisons ' "$root/valid/bench.log"
+          grep -F 'native smoke binding positive ordinary cube, live atlas and wrong resolved texture verified' "$root/valid/bench.log"
+          grep -F 'native smoke binding baseline renders nonzero density atlas as blank texture' "$root/valid/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-resume-baseline
+          name: smoke-binding-baseline
           path: |
-            ${{ runner.temp }}/smoke-resume-baseline/*/*.log
-            ${{ runner.temp }}/smoke-resume-baseline/*/*.txt
+            ${{ runner.temp }}/smoke-binding-baseline/*/*.log
+            ${{ runner.temp }}/smoke-binding-baseline/*/*.txt
+            ${{ runner.temp }}/smoke-binding-baseline/*/evidence/*.png
           if-no-files-found: error

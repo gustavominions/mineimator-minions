@@ -10,9 +10,16 @@
 #include <utility>
 #include "Asset/DataStructure.hpp"
 #include "ExportJob.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "Asset/Sprite.hpp"
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	extern thread_local bool smokeBindingTraceActive;
+#endif
 	void render_shadow_cache_free()
 	{
 		ArrType keys;
@@ -158,7 +165,42 @@ namespace CppProject
 				shader_use(self);
 			
 			matrix_set(matrix_world, self->matrix_render);
-			render_set_texture(null_, sprite_get_texture(self->smoke_sim_surface, IntType(0)));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			static const bool smokeProbe = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BIND_TRACE") == 1;
+			if (smokeProbe && lastExport.Active() && self->name == StringType("smoke volume"))
+			{
+				const IntType spriteId = self->smoke_sim_surface;
+				const IntType textureId = sprite_get_texture(spriteId,IntType(0));
+				const auto info = smoke_simulation_info(self->id);
+				int nonzero = 0, width = 0, height = 0;
+				if (const auto* sprite = FindSprite(spriteId); sprite && !sprite->frames.isEmpty())
+				{
+					const auto& image = sprite->frames[0]->image;
+					if (image.format() == QImage::Format_RGBA8888)
+					{
+						width = image.width();
+						height = image.height();
+						for (int y = 0; y < height; ++y)
+						{
+							const uchar* line = image.constScanLine(y);
+							for (int x = 0; x < width; ++x)
+								nonzero += line[4*x+3] > 0 ? 1 : 0;
+						}
+					}
+				}
+				std::fprintf(stderr,
+					"SMOKE_BIND_PROBE job=%llu output=%llu sprite=%lld texture=%lld sprite_valid=%d texture_is_sprite=%d active=%lld atlas_width=%d atlas_height=%d alpha_nonzero=%d surface_mode=%d\n",
+					static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+					static_cast<long long>(spriteId),static_cast<long long>(textureId),int(sprite_exists(spriteId)),
+					int(sprite_exists(textureId)),static_cast<long long>(info.Value(4).ToInt()),width,height,nonzero,
+					int(global::shader_texture_surface > 0));
+				smokeBindingTraceActive = true;
+				render_set_texture(null_,textureId);
+				smokeBindingTraceActive = false;
+			}
+			else
+#endif
+				render_set_texture(null_, sprite_get_texture(self->smoke_sim_surface, IntType(0)));
 			vbuffer_render(idVar(self->temp, shape_vbuffer));
 			withOne (Object, global::render_shader_obj, self->id)
 				shader_clear();

@@ -7,11 +7,13 @@ import time
 import urllib.request
 import zlib
 import hashlib
+import copy
 
 
 parser = argparse.ArgumentParser(description="native PNG sequence regression for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
 parser.add_argument("--trace", required=True, type=Path)
+parser.add_argument("--evidence", required=True, type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -134,122 +136,107 @@ def png_rgba(data):
         previous = row
     return bytes(rgba)
 
-def steps(job):
-    rows = []
-    for line in opts.trace.read_text(errors="replace").splitlines():
-        if not line.startswith("SMOKE_RESUME_STEP "):
-            continue
-        fields = dict(field.split("=") for field in line.split()[1:])
-        if int(fields.pop("job")) == job:
-            rows.append({key:float(value) if key=="before_max" else int(value) for key,value in fields.items()})
-    return rows
 
-
-def resets(job):
+def bindings(job):
     rows=[]
+    pending=None
     for line in opts.trace.read_text(errors="replace").splitlines():
-        if not line.startswith("SMOKE_RESUME_RESET "):
-            continue
-        fields=dict(field.split("=") for field in line.split()[1:])
-        if int(fields.pop("job"))==job:
-            rows.append({key:float(value) if key=="after_max" else int(value) for key,value in fields.items()})
+        if line.startswith("SMOKE_BIND_PROBE "):
+            fields={key:int(value) for key,value in (item.split("=") for item in line.split()[1:])}
+            if fields.pop("job")==job:
+                assert pending is None,("missing actual shader stage submission",pending)
+                pending=fields
+        elif line.startswith("SMOKE_BIND_STAGE ") and pending is not None:
+            pending.update({key:int(value) for key,value in (item.split("=") for item in line.split()[1:])})
+            rows.append(pending)
+            pending=None
+    assert pending is None,("missing actual shader stage submission",pending)
     return rows
 
 
 def diff_pixels(a,b):
-    rgba_a,rgba_b = png_rgba(a),png_rgba(b)
-    assert len(rgba_a) == len(rgba_b) == 192*128*4
-    return sum(rgba_a[i:i+4] != rgba_b[i:i+4] for i in range(0,len(rgba_a),4))
+    rgba_a,rgba_b=png_rgba(a),png_rgba(b)
+    assert len(rgba_a)==len(rgba_b)==192*128*4
+    return sum(rgba_a[i:i+4]!=rgba_b[i:i+4] for i in range(0,len(rgba_a),4))
 
 
-with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
-    root = Path(tmp)
-    call("project_action",action="new",name="smoke-seed",folder=str(root/"project"))
-    camera = call("create_object",type="camera",name="smoke camera")["save_id"]
-    cube = call("create_object",type="cube",name="smoke volume",
-                values={"SCA_X":3,"SCA_Y":3,"SCA_Z":3,"POS_Z":24,"ALPHA":0.35,"RGB_MUL":"#FFFFFF"})["save_id"]
+opts.evidence.mkdir(parents=True,exist_ok=False)
+with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
+    root=Path(tmp)
+    call("project_action",action="new",name="smoke-visibility-seed",folder=str(root/"project"))
+    camera=call("create_object",type="camera",name="smoke camera")["save_id"]
+    cube=call("create_object",type="cube",name="smoke volume",
+              values={"SCA_X":3,"SCA_Y":3,"SCA_Z":3,"POS_Z":24,"ALPHA":1,"RGB_MUL":"#FF8030"})["save_id"]
     call("camera_look_at",save_id=camera,pos=[0,-150,60],target=[0,0,24])
     call("set_environment",ground_show=False,sky_clouds_show=False)
     call("set_playback",marker=7,tempo=30,playing=False)
-    seed_path = Path(call("project_action",action="save")["path"])
-    seed_bytes = seed_path.read_bytes()
-    document = json.loads(seed_bytes)
-    row = next(t for t in document["timelines"] if t["id"]==cube)
+    seed_path=Path(call("project_action",action="save")["path"])
+    seed_bytes=seed_path.read_bytes()
+    enabled_doc=json.loads(seed_bytes)
+    row=next(t for t in enabled_doc["timelines"] if t["id"]==cube)
     row.update(smoke_sim_enabled=True,smoke_sim_emit=True,smoke_sim_live_preview=True,
                smoke_sim_density=3.75,smoke_sim_buoyancy=0.75,smoke_sim_dissipation=0.9,
                smoke_sim_emission_strength=1.5,smoke_sim_resolution=32,
                smoke_sim_baked=False,smoke_sim_affect_simulations=True)
-    project = seed_path.with_name("smoke-live.miproject")
-    source = json.dumps(document,ensure_ascii=True,separators=(",",":")).encode()
-    project.write_bytes(source)
-    base = dict(camera_save_id=camera,width=192,height=128,fps=30,start_frame=0,end_frame=8,
-                renderer="standard",remove_background=True)
-    names = [f"frame_{i}.png" for i in range(1,9)]
+    disabled_doc=copy.deepcopy(enabled_doc)
+    next(t for t in disabled_doc["timelines"] if t["id"]==cube)["smoke_sim_enabled"]=False
+    empty_doc=copy.deepcopy(disabled_doc)
+    empty_doc["timelines"]=[t for t in empty_doc["timelines"] if t["id"]!=cube]
+    sources={}
+    for label,doc in (("enabled",enabled_doc),("disabled",disabled_doc),("empty",empty_doc)):
+        path=seed_path.with_name(label+".miproject")
+        source=json.dumps(doc,ensure_ascii=True,separators=(",",":")).encode()
+        path.write_bytes(source)
+        sources[label]=(path,source)
+    base=dict(camera_save_id=camera,width=192,height=128,fps=30,start_frame=0,end_frame=8,
+              renderer="standard",remove_background=False)
+    names=[f"frame_{i}.png" for i in range(1,9)]
 
-    def ready_project():
+    def run(label,source_label):
+        project,source=sources[source_label]
         assert call("project_action",action="open",path=str(project))["loaded"]
         def ready():
             app=call("get_app_state")
             return app if app["assets_ready"] and not app["window_state"] and Path(app["project_file"]).resolve()==project.resolve() else None
-        app=wait(ready)
+        before=wait(ready)
         wait(lambda:call("render_queue_status")["editor_idle"])
-        assert not app["project_changed"] and app["project_tempo"]==30
-        return app
-
-    def run(label,skip=None):
-        before=ready_project()
+        assert not before["project_changed"] and before["project_tempo"]==30
         target=root/label
-        occupied={}
-        if skip is not None:
-            target.mkdir()
-            for name,data in zip(names[:4],skip[:4]):
-                path=target/name
-                path.write_bytes(data)
-                stat=path.stat()
-                occupied[name]=(data,stat.st_mtime_ns,stat.st_ino,stat.st_size)
-        args=dict(base,output_directory=str(target))
-        if skip is not None:
-            args["resume_existing"]=True
-        started=call("export_image_sequence",**args)
+        started=call("export_image_sequence",output_directory=str(target),**base)
         assert started["started"] and started["total_frames"]==8,started
         done=terminal(started["job_id"])
-        trace=steps(int(started["job_id"]))
-        reset=resets(int(started["job_id"]))
-        print("native smoke resume status "+json.dumps({"label":label,"status":done,"reset":reset,"steps":trace},sort_keys=True),flush=True)
-        assert len(reset)==1 and reset[0]["result"]==1 and reset[0]["after_active"]==0 and reset[0]["after_max"]==0,(label,reset)
-        assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==8,done
-        if skip is None:
-            assert "skipped_frames" not in done or done["skipped_frames"]==0,done
-        else:
-            assert done["skipped_frames"]==4,done
-        assert done["camera_save_id"]==camera
+        trace=bindings(int(started["job_id"]))
+        print("native smoke binding status "+json.dumps({"label":label,"status":done,"bindings":trace},sort_keys=True),flush=True)
+        assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==8 and done["camera_save_id"]==camera,done
         assert sorted(p.name for p in target.iterdir())==names
-        for name,previous in occupied.items():
-            path=target/name
-            stat=path.stat()
-            assert (path.read_bytes(),stat.st_mtime_ns,stat.st_ino,stat.st_size)==previous,name
         frames=[png(target/name) for name in names]
+        for i in (0,7):
+            (opts.evidence/f"{label}-{i+1}.png").write_bytes(frames[i])
+        print("native smoke binding PNG "+json.dumps({"label":label,"sha256":[hashlib.sha256(data).hexdigest() for data in frames]},sort_keys=True),flush=True)
         wait(lambda:call("render_queue_status")["editor_idle"])
         after=call("get_app_state")
         for key in ("active_camera_save_id","project_changed","project_video_width","project_video_height",
                     "timeline_marker","project_tempo"):
-            assert after[key]==before[key],(label,key,before[key],after[key])
-        assert project.read_bytes()==source and seed_path.read_bytes()==seed_bytes
-        print("native smoke resume trace "+json.dumps({"label":label,"steps":trace,
-              "png":[hashlib.sha256(data).hexdigest() for data in frames]},sort_keys=True),flush=True)
-        assert trace and trace[0]["before_active"]==0 and trace[0]["before_max"]==0, (label,trace)
+            assert before[key]==after[key],(label,key,before[key],after[key])
+        assert seed_path.read_bytes()==seed_bytes and all(path.read_bytes()==data for path,data in sources.values())
         return frames,trace
 
-    first,trace_a=run("full-a")
-    second,trace_b=run("full-b")
-    assert first==second and trace_a==trace_b, "uninterrupted native smoke references are not deterministic"
-    assert {row["output"] for row in trace_a}==set(range(8)),trace_a
-    assert all(any(row["before_active"]>0 for row in trace_a if row["output"]==i) for i in range(1,8)),trace_a
-    print("native smoke uninterrupted references exact and initial domains empty",flush=True)
-    resumed,trace_resume=run("resumed",first)
-    assert resumed[:4]==first[:4]
-    assert {row["output"] for row in trace_resume}==set(range(4,8)),trace_resume
-    differences=[diff_pixels(a,b) for a,b in zip(first[4:],resumed[4:])]
-    assert any(differences), ("native resumed live-smoke missing frames were pixel-exact",differences)
-    print("native smoke resumed missing-frame pixel differences "+json.dumps(differences),flush=True)
-    print("native smoke resume baseline changes missing rendered pixels after skipped frames",flush=True)
+    empty,empty_trace=run("empty","empty")
+    disabled,disabled_trace=run("disabled-a","disabled")
+    disabled_b,disabled_b_trace=run("disabled-b","disabled")
+    enabled,enabled_trace=run("enabled","enabled")
+    positive=[diff_pixels(a,b) for a,b in zip(empty,disabled)]
+    smoke_diff=[diff_pixels(a,b) for a,b in zip(disabled,enabled)]
+    evolution=[diff_pixels(enabled[0],frame) for frame in enabled]
+    print("native smoke binding decoded comparisons "+json.dumps({"cube_vs_empty":positive,
+          "enabled_vs_disabled":smoke_diff,"enabled_evolution":evolution},sort_keys=True),flush=True)
+    assert disabled==disabled_b and not empty_trace and not disabled_trace and not disabled_b_trace, "ordinary visible controls not deterministic"
+    assert all(p>0 for p in positive), ("ordinary cube not visible",positive)
+    assert {row["output"] for row in enabled_trace}==set(range(8)),enabled_trace
+    assert all(row["sprite_valid"]==1 and row["texture_is_sprite"]==0 and row["texture"]>0 and row["sprite"]!=row["texture"] and
+               row["active"]>0 and row["atlas_width"]==192 and row["atlas_height"]==192 and row["alpha_nonzero"]>0 and
+               row["loaded"]==1 and row["requested"]==0 and row["resolved"]>0 and row["resolved"]!=row["texture"]
+               for row in enabled_trace),enabled_trace
+    print("native smoke binding positive ordinary cube, live atlas and wrong resolved texture verified",flush=True)
+    assert not any(smoke_diff) and not any(evolution),("native enabled smoke already changes rendered output",smoke_diff,evolution)
+    print("native smoke binding baseline renders nonzero density atlas as blank texture",flush=True)

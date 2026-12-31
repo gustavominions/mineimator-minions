@@ -8,7 +8,6 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
-#include <cstdio>
 
 namespace CppProject
 {
@@ -436,16 +435,6 @@ namespace CppProject
 		}
 		if (!(static_cast<obj_timeline*>(Obj(tl))->smoke_sim_live_preview > 0))
 			return IntType(0);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		static const bool resumeTrace = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_RESUME_TRACE") == 1;
-		if (resumeTrace && lastExport.Active() && global::_app->window_state == "export_movie")
-		{
-			const auto before = smoke_simulation_info(tl);
-			std::fprintf(stderr, "SMOKE_RESUME_STEP job=%llu output=%llu marker=%lld before_active=%lld before_max=%.9g\n",
-				static_cast<unsigned long long>(lastExport.id), static_cast<unsigned long long>(lastExport.frames),
-				static_cast<long long>(frame), static_cast<long long>(before.Value(4).ToInt()), before.Value(5).ToReal());
-		}
-#endif
 		smoke_simulation_frame_begin(tl, frame);
 		RealType dt = 1.0 / max({ IntType(1), global::_app->project_tempo });
 		VarType emit_val = ((static_cast<obj_timeline*>(Obj(tl))->smoke_sim_emit > 0) ? VarType(static_cast<obj_timeline*>(Obj(tl))->smoke_sim_density) : VarType(0.0));

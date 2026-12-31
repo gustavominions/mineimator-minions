@@ -3514,11 +3514,33 @@ namespace CppProject
 				if (bool(popup->include_hidden) != include)
 					action_toolbar_export_include_hidden(scope);
 				check(bool(popup->include_hidden) == include && bool(popup->include_audio), "native movie popup toggles failed");
+				const auto marker = global::_app->timeline_marker;
+				const auto history = global::_app->history_amount;
+				const auto changed = global::_app->project_changed;
+				const auto range = ReadNativeMovieRange(popup->framespersecond.ToReal());
+				check(range.selected && range.start == 0 && range.end == 20 && range.fps == 20 && range.frames == 20,
+					"native movie selected range summary differs");
+				action_toolbar_exportmovie_frame_rate(scope, IntType(30));
+				const auto faster = ReadNativeMovieRange(popup->framespersecond.ToReal());
+				check(faster.selected && faster.start == 0 && faster.end == 20 && faster.fps == 30 && faster.frames == 30,
+					"native movie range did not follow output fps");
+				action_toolbar_exportmovie_frame_rate(scope, IntType(20));
+				const auto regionStart = global::_app->timeline_region_start;
+				const auto regionEnd = global::_app->timeline_region_end;
+				global::_app->timeline_region_start = null_;
+				global::_app->timeline_region_end = null_;
+				const auto full = ReadNativeMovieRange(popup->framespersecond.ToReal());
+				check(!full.selected && full.start == 0 && full.end == global::_app->timeline_length.ToReal() &&
+					full.frames == std::max(1.0, std::ceil(full.end)), "native full timeline range differs");
+				global::_app->timeline_region_start = regionStart;
+				global::_app->timeline_region_end = regionEnd;
+				check(global::_app->timeline_marker == marker && global::_app->history_amount == history &&
+					global::_app->project_changed == changed && !lastExport.Active(), "native range summary mutated editor");
 				global::render_hidden = !include;
 				const QString path = QDir(root).filePath(include ? "included.mp4" : "excluded.mp4");
 				check(!QFileInfo::exists(path), "native output already exists");
 				StartNativeMovieExport(scope, StringType(path));
-				check(lastExport.Active() && lastExport.total == 20 && bool(global::render_hidden) == include,
+				check(lastExport.Active() && lastExport.total == range.frames && bool(global::render_hidden) == include,
 					"native movie export did not start with chosen visibility and interval");
 				phase++;
 				return true;
@@ -3537,6 +3559,7 @@ namespace CppProject
 				QFileInfo(QDir(root).filePath("included.mp4")).size() > 0, "missing native movie outputs");
 			project_reset(scope);
 			std::fprintf(stderr, "native GUI movie hidden audio toggle and authored project passed\n");
+			std::fprintf(stderr, "native movie popup range summary follows selected and full timeline, output fps and actual export\n");
 			std::fflush(stderr);
 			phase = -1;
 			qApp->exit(0);

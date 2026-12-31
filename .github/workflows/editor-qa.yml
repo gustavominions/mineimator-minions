@@ -48,8 +48,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: project-io
-      QA_NATIVE_TESTS: "true"
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -506,6 +506,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
               env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
               grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              grep -F 'native movie popup range summary follows selected and full timeline, output fps and actual export' "$smoke/native-movie-audio.log"
               python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -545,32 +546,6 @@ jobs:
             grep -F 'native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified' "$smoke/keyframe-paste.log"
             grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
             grep -F 'native planar mirror mix roughness tint record grouped history and exact persisted controls' "$smoke/keyframe-paste.log"
-            grep -F 'native rejected asset import preserves clean project redo and load format before valid retry' "$smoke/keyframe-paste.log"
-          fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
-            grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
-            grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
-            grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
-            cat "$smoke/keyframe-paste.log"
-            grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
-            grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
-            grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"
-            grep -F 'native distortion amount and zoom undo redo preserve independent channels and unrelated camera' "$smoke/keyframe-paste.log"
-            grep -F 'native particle sprite angle and spin undo redo preserve scale and scale growth' "$smoke/keyframe-paste.log"
-            grep -F 'native particle spawn path undo redo preserves path selection, clear and separate particle template' "$smoke/keyframe-paste.log"
-            grep -F 'native particle type history coalesces same emitter edits but preserves independent emitter undo redo' "$smoke/keyframe-paste.log"
-            grep -F 'native resource material format history preserves independent textures and exact authored save' "$smoke/keyframe-paste.log"
-            grep -F 'native image import replay retains exact project filename, resource identity and original bytes' "$smoke/keyframe-paste.log"
-            grep -F 'native Save As media rejects missing files and preserves original project before exact retry' "$smoke/keyframe-paste.log"
-            grep -F 'native block rescale bounded geometry normals and exact control PNGs preserved after project reopen' "$smoke/keyframe-paste.log"
-            grep -F 'native undo and redo after save mark project changed, unavailable history remains clean, exact persisted tempo verified' "$smoke/keyframe-paste.log"
-            grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
-            grep -F 'native planar mirror mix roughness tint record grouped history and exact persisted controls' "$smoke/keyframe-paste.log"
-            grep -F 'native newer project asset rejection dialog and unchanged live scene and file verified' "$smoke/keyframe-paste.log"
             grep -F 'native rejected asset import preserves clean project redo and load format before valid retry' "$smoke/keyframe-paste.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
@@ -617,6 +592,7 @@ jobs:
             grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
+            grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -790,6 +766,26 @@ jobs:
           path: |
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
+          if-no-files-found: warn
+
+      - name: native production manifest id baseline
+        if: always()
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/production-manifest-gl"
+          mkdir -p "$out"
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
+          xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+            python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl --manifest-id-baseline 2>&1 | tee "$out/baseline.log"
+          grep -F 'native production manifest padded id stored but unreachable confirmed' "$out/baseline.log"
+
+      - name: save production manifest baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-production-manifest-baseline
+          path: ${{ runner.temp }}/production-manifest-gl
           if-no-files-found: warn
 
       - name: report diagnostics

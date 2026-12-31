@@ -34,7 +34,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_production_manifest_ids.py'
 
 permissions:
   contents: read
@@ -769,7 +768,7 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
 
-      - name: native production manifest id baseline
+      - name: native production manifest id product
         if: always()
         timeout-minutes: 8
         run: |
@@ -778,14 +777,14 @@ jobs:
           mkdir -p "$out"
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
-            python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl --manifest-id-baseline 2>&1 | tee "$out/baseline.log"
-          grep -F 'native production manifest padded id stored but unreachable confirmed' "$out/baseline.log"
+            python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl --manifest-id-product 2>&1 | tee "$out/product.log"
+          grep -F 'native production manifest canonical ids remain reachable and rejection preserves exact bytes' "$out/product.log"
 
-      - name: save production manifest baseline
+      - name: save production manifest product
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-gl-production-manifest-baseline
+          name: native-gl-production-manifest-product
           path: ${{ runner.temp }}/production-manifest-gl
           if-no-files-found: warn
 

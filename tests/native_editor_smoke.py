@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--manifest-id-baseline", action="store_true")
+    parser.add_argument("--manifest-id-product", action="store_true")
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -103,8 +103,8 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.manifest_id_baseline:
-                    checks = [("mcp_production_manifest_ids.py", ("--baseline",))]
+                if opts.manifest_id_product:
+                    checks = [("mcp_production_manifest_ids.py", ())]
                 elif opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),

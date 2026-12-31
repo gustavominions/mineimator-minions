@@ -386,7 +386,12 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
         return [x_at(target, marker) for marker in (9,10,11,12,13,12,10)]
     assert persistent_keys(call("get_timeline", save_id=target)) == before_keys
     actual = speed_positions()
-    assert actual == [1,11,16,1,1,1,11],actual
-    print("native single-cycle speed baseline drops exact terminal frame",flush=True)
+    expected = [1,11,16,21,1,21,11]
+    assert all(abs(x-y)<1e-6 for x,y in zip(actual,expected)),actual
+    saved=call("project_action",action="save")["path"]
+    call("project_action",action="open",path=saved)
+    assert all(abs(x-y)<1e-6 for x,y in zip(speed_positions(),expected))
+    assert persistent_keys(call("get_timeline", save_id=target)) == before_keys
+    print("native single-cycle speed preserves exact terminal frame and adjacent inactive markers",flush=True)
     call("project_action", action="new", name="layer-test-finished", folder=tmp)
 print("native animation layers persistence, history and evaluation passed")

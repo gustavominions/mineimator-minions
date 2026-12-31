@@ -9,14 +9,12 @@
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/ChannelCurveEditor.hpp"
-#include <cstdio>
-#include "../AppHandler.hpp"
-#include "../AppWindow.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace CppProject
 {
+	void RequestLightTemperatureEditor(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -752,31 +750,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	static void trace_channel_curve_control(ScopeAny self, IntType id, RealType x, RealType y, RealType w, RealType h)
-	{
-		if (!qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") || !AppWin)
-			return;
-		static IntType last[5]{-1000,-1000,-1000,-1000,-1000};
-		const IntType now = App->GetMsec();
-		if (now - last[id] < 500)
-			return;
-		last[id] = now;
-		std::fprintf(stderr, "V4_CONTROL id=%lld wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f top=%.1f bottom=%.1f\n",
-			(long long)id, (unsigned long long)AppWin->winId(), (double)((x+w/2)*App->scale),
-			(double)((y+h/2)*App->scale), (double)(w*App->scale), (double)(h*App->scale),
-			(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-		std::fflush(stderr);
-	}
-
-	static void trace_channel_curve_action(IntType id)
-	{
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA"))
-		{
-			std::fprintf(stderr, "V4_ACTION id=%lld\n", (long long)id);
-			std::fflush(stderr);
-		}
-	}
-
 	static void tab_frame_editor_channel_curve(ScopeAny self, obj_timeline* tl, IntType channel)
 	{
 		const RealType width = (RealType)sVar(dw);
@@ -807,8 +780,6 @@ namespace CppProject
 		draw_outline(buttonX, y, buttonW, 22, 1, global::c_border, global::a_border, true);
 		draw_label(self, StringType(independent ? "use shared" : "new bezier"), buttonX + buttonW / 2.0, y + 11.0,
 			fa_center, fa_middle, global::c_text_secondary, 1, sInt(font_label));
-		if (channel == 0)
-			trace_channel_curve_control(self, independent ? 4 : 3, buttonX, y, buttonW, 22);
 		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, buttonX, y, buttonW, 22))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
@@ -835,8 +806,6 @@ namespace CppProject
 					if (!StoreChannelCurve(tl, key, channel, seed))
 						error(StringType("could not set independent curve"));
 				}
-				if (channel == 0)
-					trace_channel_curve_action(independent ? 4 : 3);
 				tab_next(self);
 				return;
 			}
@@ -886,22 +855,6 @@ namespace CppProject
 		line(gx, gy + gh, hx[0], hy[0], global::c_accent);
 		line(gx + gw, gy, hx[1], hy[1], global::c_accent);
 		clip_end();
-		if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && AppWin && channel == 0)
-		{
-			static IntType last = -1000;
-			const IntType now = App->GetMsec();
-			if (now - last >= 500)
-			{
-				last = now;
-				const IntType color = rawY[0] == hy[0] ? global::c_accent : global::c_error;
-				std::fprintf(stderr, "V4_HANDLE wid=%llu x=%.1f y=%.1f w=%.1f h=%.1f rgb=%lld,%lld,%lld top=%.1f bottom=%.1f\n",
-					(unsigned long long)AppWin->winId(), (double)(hx[0]*App->scale), (double)(hy[0]*App->scale),
-					(double)(gw*App->scale), (double)(gh*App->scale), (long long)color_get_red(color),
-					(long long)color_get_green(color), (long long)color_get_blue(color),
-					(double)((RealType)sVar(content_y)*App->scale), (double)(((RealType)sVar(content_y)+(RealType)sVar(content_height))*App->scale));
-				std::fflush(stderr);
-			}
-		}
 		IntType picked = -1;
 		RealType nearest = 1000.0;
 		for (IntType i = 0; i < 2; ++i)
@@ -935,11 +888,6 @@ namespace CppProject
 			drag.offsetX = drag.startX - hx[picked];
 			drag.offsetY = drag.startY - hy[picked];
 			sVar(window_busy) = ChannelCurveDragBusy();
-			if (qEnvironmentVariableIsSet("MINEIMATOR_CURVE_CARDS_QA") && channel == 0)
-			{
-				std::fprintf(stderr, "V4_BEGIN handle=%lld\n", (long long)picked);
-				std::fflush(stderr);
-			}
 		}
 		if (dragging)
 			sInt(mouse_cursor) = cr_handpoint;
@@ -978,17 +926,11 @@ namespace CppProject
 		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
 		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
 			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
-		if (!expanded)
-			trace_channel_curve_control(self, 1, hx, hy, width, 22);
 		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
 		{
 			sInt(mouse_cursor) = cr_handpoint;
 			if (sBool(mouse_left_pressed))
-			{
 				expanded = !expanded;
-				if (expanded)
-					trace_channel_curve_action(1);
-			}
 		}
 		tab_next(self);
 		if (!expanded)
@@ -1024,17 +966,11 @@ namespace CppProject
 				draw_box(ax, y + 24.0, 20, 18, false, global::c_level_top, 1);
 			draw_label(self, StringType(axis == 0 ? "x" : axis == 1 ? "y" : "z"), ax + 10.0,
 				y + 33.0, fa_center, fa_middle, colors[axis], 1, sInt(font_label));
-			if (axis == 0 && group == 0)
-				trace_channel_curve_control(self, 2, ax, y + 24.0, 20, 18);
 			if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, ax, y + 24.0, 20, 18))
 			{
 				sInt(mouse_cursor) = cr_handpoint;
 				if (sBool(mouse_left_pressed))
-				{
 					selectedAxis = selectedAxis == axis ? -1 : axis;
-					if (selectedAxis == 0 && group == 0)
-						trace_channel_curve_action(2);
-				}
 			}
 		}
 
@@ -1240,8 +1176,6 @@ namespace CppProject
 				draw_image(ID_spr_handle, 0, graphX + graphW, graphY + graphH * 5.0 / 6.0, .75,
 					graphH * 2.0 / 3.0, selected ? global::c_accent : global::c_text_secondary, 1, 0);
 
-			if ((RealType)a->position == 10.0)
-				trace_channel_curve_control(self, 0, x, y, cardWidth, cardHeight);
 			if (app_mouse_box(self, x, y, cardWidth, cardHeight) && sBool(content_mouseon) &&
 				sVar(window_busy) == STR(0))
 			{
@@ -1256,8 +1190,6 @@ namespace CppProject
 		{
 			action_tl_keyframe_select_single(self, timeline, chosen);
 			global::_app->timeline_marker = static_cast<obj_keyframe*>(Obj(chosen))->position;
-			if (global::_app->timeline_marker == IntType(10))
-				trace_channel_curve_action(0);
 		}
 	}
 
@@ -1356,6 +1288,38 @@ namespace CppProject
 		tab_control_color(self);
 		draw_button_color(self, /*"frame_editor/light/color"*/ STR(4615), sVar(dx), sVar(dy), sVar(dw), idVar(global::tl_edit, value).Value(e_value_LIGHT_COLOR), c_white, false, ID_action_tl_frame_light_color);
 		tab_next(self);
+		tab_control(self, IntType(18));
+		draw_label(self, text_get({ StringType("frame_editor/light/temperature") }), sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+		tab_next(self);
+		static constexpr IntType temperatures[] = { 2700, 3200, 5600, 6500, 8000 };
+		static const char* const temperatureLabels[] = { "2700", "3200", "5600", "6500", "8000" };
+		for (IntType row = 0; row < 5; row += 2)
+		{
+			tab_control_button_label(self);
+			const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+			for (IntType column = 0; column < 2 && row + column < 5; ++column)
+			{
+				const IntType index = row + column;
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/") + StringType(temperatureLabels[index]),
+					sVar(dx) + column * (width + 8.0), sVar(dy), width, null_, e_button_NORMAL))
+				{
+					IntType color;
+					if (light_temperature_rgb(temperatures[index], color))
+						action_tl_frame_light_color(self, color);
+				}
+			}
+			tab_next(self);
+		}
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/custom"),
+					sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					RequestLightTemperatureEditor(light);
+				tab_next(self);
+			}
 		if (!static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->has_area_light)
 		{
 			tab_control_dragger(self);
@@ -1364,14 +1328,26 @@ namespace CppProject
 		}
 		else
 		{
+			const bool singleArea = global::tl_edit_amount == IntType(1) && idVar(global::tl_edit, type) == e_tl_type_AREA_LIGHT;
+			const bool disk = singleArea && idVar(global::tl_edit, area_disk) > 0;
+			if (singleArea)
+			{
+				tab_control_switch(self);
+				draw_switch(self, StringType("frame_editor/light/area_disk"), sVar(dx), sVar(dy), disk,
+					ID_action_tl_area_disk, StringType("frame_editor/light/area_disk_tip"), idVar(global::tl_edit, lock) > 0);
+				tab_next(self);
+			}
 			global::axis_edit = X_;
 			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/x"*/ STR(4617), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
+			draw_dragger(self, disk ? StringType("frame_editor/light/area_size/diameter") : StringType(STR(4617)), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
 			tab_next(self);
-			global::axis_edit = Z_;
-			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
-			tab_next(self);
+			if (!disk)
+			{
+				global::axis_edit = Z_;
+				tab_control_dragger(self);
+				draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
+				tab_next(self);
+			}
 		}
 		
 		tab_control_dragger(self);

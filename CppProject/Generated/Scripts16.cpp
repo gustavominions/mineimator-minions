@@ -7,6 +7,19 @@
 */
 
 #include "Scripts.hpp"
+#include <array>
+#include <cmath>
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QPointer>
+#include <QScopedValueRollback>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QColor>
 
 namespace CppProject
 {
@@ -304,6 +317,192 @@ namespace CppProject
 		tl_value_set_done();
 	}
 	
+	static std::array<RealType, 3> light_temperature_linear(RealType kelvin)
+	{
+		struct Lobe
+		{
+			IntType channel;
+			RealType amplitude, center, left, right;
+		};
+		static constexpr Lobe lobes[] = {
+			{ 0, 0.362, 442.0, 0.0624, 0.0374 },
+			{ 0, 1.056, 599.8, 0.0264, 0.0323 },
+			{ 0, -0.065, 501.1, 0.0490, 0.0382 },
+			{ 1, 0.821, 568.8, 0.0213, 0.0247 },
+			{ 1, 0.286, 530.9, 0.0613, 0.0322 },
+			{ 2, 1.217, 437.0, 0.0845, 0.0278 },
+			{ 2, 0.681, 459.0, 0.0385, 0.0725 }
+		};
+		std::array<RealType, 3> xyz{};
+		for (IntType wavelength = 380; wavelength <= 780; wavelength += 5)
+		{
+			const RealType relative = 560.0 / wavelength;
+			const RealType radiance = relative * relative * relative * relative * relative /
+				std::expm1(1.438776877e7 / (wavelength * kelvin));
+			for (const Lobe& lobe : lobes)
+			{
+				const RealType distance = wavelength - lobe.center;
+				const RealType t = distance * (distance < 0.0 ? lobe.left : lobe.right);
+				xyz[lobe.channel] += radiance * lobe.amplitude * std::exp(-0.5 * t * t);
+			}
+		}
+		return {
+			3.2404542 * xyz[0] - 1.5371385 * xyz[1] - 0.4985314 * xyz[2],
+			-0.9692660 * xyz[0] + 1.8760108 * xyz[1] + 0.0415560 * xyz[2],
+			0.0556434 * xyz[0] - 0.2040259 * xyz[1] + 1.0572252 * xyz[2]
+		};
+	}
+
+	BoolType light_temperature_rgb(RealType kelvin, IntType& color)
+	{
+		if (!std::isfinite(kelvin) || kelvin < 1000.0 || kelvin > 20000.0)
+			return false;
+		if (kelvin == 6500.0)
+		{
+			color = c_white;
+			return true;
+		}
+		static const auto white = light_temperature_linear(6500.0);
+		auto rgb = light_temperature_linear(kelvin);
+		for (IntType i = 0; i < 3; ++i)
+			rgb[i] = std::max(0.0, rgb[i] / white[i]);
+		const RealType peak = std::max({ rgb[0], rgb[1], rgb[2] });
+		if (!(peak > 0.0) || !std::isfinite(peak))
+			return false;
+		color = make_color_rgb(IntType(std::lround(255.0 * rgb[0] / peak)),
+			IntType(std::lround(255.0 * rgb[1] / peak)), IntType(std::lround(255.0 * rgb[2] / peak)));
+		return true;
+	}
+
+	namespace
+	{
+		QPointer<QDialog> temperatureDialog;
+		quint64 temperatureGeneration = 0;
+
+		obj_keyframe* SelectedLightTemperatureKey(obj_timeline* light)
+		{
+			if (!global::_app || !light || !type_is_light(light->type) || !light->animated || light->lock ||
+				!light->selected || light->keyframe_select_amount != 1 || global::tl_edit_amount != 1 || global::tl_edit != light->id)
+				return nullptr;
+			auto* key = ObjTypeOpt(obj_keyframe, light->keyframe_select.ToInt());
+			if (!key || !key->selected || key->timeline != light->id ||
+				key->position != global::_app->timeline_marker)
+				return nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* other = ObjTypeOpt(obj_timeline, id); other && other != light && other->selected)
+					return nullptr;
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (auto* other = ObjTypeOpt(obj_keyframe, id); other && other != key && other->selected)
+					return nullptr;
+			return key;
+		}
+	}
+
+	void CloseLightTemperatureEditor()
+	{
+		++temperatureGeneration;
+		if (temperatureDialog)
+		{
+			temperatureDialog->close();
+			temperatureDialog.clear();
+		}
+	}
+
+	QDialog* OpenLightTemperatureEditor(obj_timeline* light)
+	{
+		auto* key = SelectedLightTemperatureKey(light);
+		if (!key || !App || !App->mainWindow)
+			return nullptr;
+		if (temperatureDialog)
+			temperatureDialog->close();
+		auto* dialog = new QDialog(App->mainWindow, Qt::Tool);
+		dialog->setAttribute(Qt::WA_DeleteOnClose);
+		dialog->setObjectName("lightTemperatureDialog");
+		dialog->setWindowTitle("Light color temperature");
+		temperatureDialog = dialog;
+		const auto lightId = light->id, keyId = key->id;
+		const QString save = light->save_id.ToStr().QStr();
+		const double frame = key->position.ToReal();
+		const auto generation = temperatureGeneration;
+		auto* layout = new QVBoxLayout(dialog);
+		layout->addWidget(new QLabel(QString("%1, frame %2").arg(light->display_name.ToStr().QStr()).arg(frame), dialog));
+		auto* kelvin = new QDoubleSpinBox(dialog);
+		kelvin->setObjectName("lightTemperatureKelvin");
+		kelvin->setRange(1000, 20000);
+		kelvin->setDecimals(1);
+		kelvin->setSingleStep(100);
+		kelvin->setSuffix(" K");
+		kelvin->setValue(6500);
+		layout->addWidget(kelvin);
+		auto* swatch = new QLabel(dialog);
+		swatch->setObjectName("lightTemperatureSwatch");
+		swatch->setMinimumHeight(28);
+		layout->addWidget(swatch);
+		auto update = [=] {
+			IntType color;
+			if (light_temperature_rgb(kelvin->value(), color))
+			{
+				const QColor rgb(color_get_red(color), color_get_green(color), color_get_blue(color));
+				swatch->setText(rgb.name().toUpper());
+				swatch->setStyleSheet(QString("background:%1; color:%2").arg(rgb.name(),
+					rgb.lightness() > 127 ? "#000000" : "#FFFFFF"));
+			}
+		};
+		QObject::connect(kelvin, qOverload<double>(&QDoubleSpinBox::valueChanged), dialog, [=](double) { update(); });
+		update();
+		auto* status = new QLabel("Applies an RGB tint to this existing light key.", dialog);
+		layout->addWidget(status);
+		auto* apply = new QPushButton("Apply color", dialog);
+		apply->setObjectName("lightTemperatureApply");
+		layout->addWidget(apply);
+		QObject::connect(apply, &QPushButton::clicked, dialog, [=] {
+			auto* target = ObjTypeOpt(obj_timeline, lightId);
+			auto* current = SelectedLightTemperatureKey(target);
+			if (generation != temperatureGeneration || !current || current->id != keyId ||
+				target->save_id.ToStr().QStr() != save || current->position.ToReal() != frame ||
+				load_active() || global::_app->window_state != "" || global::_app->window_busy != "" ||
+				global::_app->timeline_playing || global::frame_inline_target != null_ ||
+				global::history_undo || global::history_redo)
+			{
+				status->setText("Select the original unlocked light key while playback is paused.");
+				return;
+			}
+			IntType color;
+			if (!light_temperature_rgb(kelvin->value(), color))
+				return;
+			if (current->value.Value(e_value_LIGHT_COLOR) != color)
+			{
+				ScopeAny app(global::_app->id);
+				tl_value_set_start(app, ID_action_tl_frame_light_color, false);
+				tl_value_set(app, e_value_LIGHT_COLOR, color, false);
+				QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
+					record(global::_app->timeline_record_keyframes, false);
+				tl_value_set_done();
+			}
+			status->setText("Color applied to the selected key.");
+		});
+		dialog->show();
+		return dialog;
+	}
+
+	void RequestLightTemperatureEditor(obj_timeline* light)
+	{
+		auto* key = SelectedLightTemperatureKey(light);
+		if (!key || !App || !App->mainWindow)
+			return;
+		const IntType id = light->id, keyId = key->id;
+		const double frame = key->position.ToReal();
+		const QString save = light->save_id.ToStr().QStr();
+		const auto generation = temperatureGeneration;
+		QTimer::singleShot(0, App->mainWindow, [=] {
+			auto* target = ObjTypeOpt(obj_timeline, id);
+			auto* current = SelectedLightTemperatureKey(target);
+			if (generation == temperatureGeneration && current && current->id == keyId &&
+				current->position.ToReal() == frame && target->save_id.ToStr().QStr() == save)
+				OpenLightTemperatureEditor(target);
+		});
+	}
+
 	void action_tl_frame_light_color(ScopeAny self, VarType color)
 	{
 		tl_value_set_start(self, ID_action_tl_frame_light_color, true);

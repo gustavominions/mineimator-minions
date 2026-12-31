@@ -168,7 +168,13 @@ namespace CppProject
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
 		global::history_redo = true;
-		if (layerHistory)
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Redo"*/ STR(129), StringType("pose library") });
+			global::_app->pose_library = poseHistory->after;
+		}
+		else if (layerHistory)
 		{
 			log({ /*"Redo"*/ STR(129), StringType("animation layer") });
 			ReplayAnimationLayerHistory(*layerHistory, true);
@@ -185,6 +191,7 @@ namespace CppProject
 		if (global::obj_edit == null_)
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
 		global::history_redo = false;
+		sInt(project_changed) = true;
 		sBool(history_resource_update) = true;
 		global::render_samples = -IntType(1);
 		render_world_changed();
@@ -227,7 +234,13 @@ namespace CppProject
 		global::render_preset_edit = idInt(global::history_data, save_render_preset_edit);
 		global::save_id_seed = idInt(global::history_data, save_save_id_seed);
 		global::history_undo = true;
-		if (layerHistory)
+		const auto poseHistory = static_cast<obj_history*>(Obj(global::history_data))->pose_library_history;
+		if (poseHistory)
+		{
+			log({ /*"Undo"*/ STR(132), StringType("pose library") });
+			global::_app->pose_library = poseHistory->before;
+		}
+		else if (layerHistory)
 		{
 			log({ /*"Undo"*/ STR(132), StringType("animation layer") });
 			ReplayAnimationLayerHistory(*layerHistory, false);
@@ -245,6 +258,7 @@ namespace CppProject
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
 		global::history_undo = false;
 		sReal(history_pos)++;
+		sInt(project_changed) = true;
 		sBool(history_resource_update) = true;
 		global::render_samples = -IntType(1);
 		render_world_changed();

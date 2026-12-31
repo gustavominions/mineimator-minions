@@ -1,5 +1,8 @@
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/MaterialPresetLibrary.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Render/MaterialGraphLayout.hpp"
+#include "Render/MaterialGraphEdit.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -7,6 +10,7 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
@@ -44,6 +48,7 @@ namespace CppProject::MaterialGraph
 		constexpr qreal Width = 180;
 		constexpr qreal PinSize = 12;
 		constexpr int CheckerPalette = int(OpNames.size());
+		constexpr int StripePalette = CheckerPalette + 1;
 
 		class Canvas : public QGraphicsView
 		{
@@ -52,10 +57,16 @@ namespace CppProject::MaterialGraph
 		protected:
 			void wheelEvent(QWheelEvent* event) override
 			{
+				if (!event->angleDelta().y())
+				{
+					QGraphicsView::wheelEvent(event);
+					return;
+				}
+				const qreal current = transform().m11();
 				const qreal factor = event->angleDelta().y() > 0 ? 1.12 : 1.0 / 1.12;
-				const qreal next = transform().m11() * factor;
-				if (next >= .25 && next <= 3.0)
-					scale(factor, factor);
+				const qreal next = std::clamp(current * factor, std::min<qreal>(.25, current), qreal(3));
+				if (next != current)
+					scale(next / current, next / current);
 				event->accept();
 			}
 		};
@@ -125,6 +136,7 @@ namespace CppProject::MaterialGraph
 				for (std::size_t i = 0; i < OpNames.size(); ++i)
 					opBox->addItem(QString::fromLatin1(OpNames[i]), int(i));
 				opBox->addItem("uv_checker", CheckerPalette);
+				opBox->addItem("uv_stripes", StripePalette);
 				tools->addWidget(opBox);
 				auto button = [](const QString& label, const QString& name) {
 					auto* item = new QPushButton(label);
@@ -133,12 +145,48 @@ namespace CppProject::MaterialGraph
 				};
 				auto* add = addButton = button("Add node", "shaderAddNode");
 				auto* remove = removeButton = button("Delete selected", "shaderDeleteNode");
+				auto* duplicate = duplicateButton = button("Duplicate selected", "shaderDuplicateNodes");
+				auto* searchBox = new QLineEdit;
+				searchBox->setObjectName("shaderNodeSearch");
+				searchBox->setPlaceholderText("Filter nodes...");
+				searchBox->setMaximumWidth(140);
+				connect(searchBox, &QLineEdit::textChanged, this, [this](const QString& query) {
+					const QString q = query.trimmed().toLower();
+					for (auto it = cards.constBegin(); it != cards.constEnd(); ++it)
+					{
+						const Node* n = Find(it.key());
+						const bool match = q.isEmpty() || (n && NodeName(*n).toLower().contains(q));
+						it.value()->setOpacity(match ? 1.0 : 0.25);
+					}
+				});
+				auto* presetCombo = new QComboBox;
+				presetCombo->setObjectName("shaderPresetCombo");
+				for (const auto& p : BuiltinMaterialPresets())
+					presetCombo->addItem(QString::fromLatin1(p.name), QString::fromLatin1(p.id));
+				auto* loadPreset = button("Load preset", "shaderLoadPreset");
+				connect(loadPreset, &QPushButton::clicked, this, [this, presetCombo] {
+					if (unavailable) return;
+					const auto* p = FindMaterialPreset(presetCombo->currentData().toString());
+					if (!p) return;
+					auto doc = LoadDocument(QString::fromLatin1(p->graphJson));
+					if (!doc || !doc->compiled) return;
+					UseDocument(doc);
+					pending = 0;
+					clearRequested = false;
+					dirty = doc->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
 				auto* clear = clearButton = button("Clear graph", "shaderClearGraph");
 				auto* reload = button("Discard / reload", "shaderReloadGraph");
 				auto* discard = button("Discard / close", "shaderDiscardGraph");
 				auto* apply = applyButton = button("Apply", "shaderApplyGraph");
 				tools->addWidget(add);
 				tools->addWidget(remove);
+				tools->addWidget(duplicate);
+				tools->addWidget(searchBox);
+				tools->addWidget(presetCombo);
+				tools->addWidget(loadPreset);
 				tools->addStretch();
 				tools->addWidget(clear);
 				tools->addWidget(reload);
@@ -184,9 +232,49 @@ namespace CppProject::MaterialGraph
 					clearRequested = false;
 					Validation();
 				});
+				gradientAxisLabel = new QLabel("Axis");
+				gradientAxisBox = new QComboBox;
+				gradientAxisBox->setObjectName("shaderGradientAxis");
+				gradientAxisBox->addItem("u", int(GradientAxis::U));
+				gradientAxisBox->addItem("v", int(GradientAxis::V));
+				form->addRow(gradientAxisLabel, gradientAxisBox);
+				gradientStepsLabel = new QLabel("Steps");
+				gradientStepsBox = new QSpinBox;
+				gradientStepsBox->setObjectName("shaderGradientSteps");
+				gradientStepsBox->setRange(2, int(MaxGradientSteps));
+				form->addRow(gradientStepsLabel, gradientStepsBox);
+				connect(gradientAxisBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+					if (unavailable || !gradientNode || inspected != gradientNode || index < 0)
+						return;
+					const auto axis = static_cast<GradientAxis>(gradientAxisBox->itemData(index).toInt());
+					if (gradientAxis == axis)
+						return;
+					gradientAxis = axis;
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				});
+				connect(gradientStepsBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+					if (unavailable || !gradientNode || inspected != gradientNode || gradientSteps == NodeId(value))
+						return;
+					gradientSteps = NodeId(value);
+					dirty = true;
+					clearRequested = false;
+					Validation();
+				});
 				colorButton = button("Choose color", "shaderChooseColor");
 				form->addRow(colorButton);
-				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom.");
+				loadButton = button("Load graph...", "shaderLoadGraphFile");
+				saveButton = button("Save draft...", "shaderSaveGraphFile");
+				form->addRow(loadButton);
+				form->addRow(saveButton);
+				auto* arrange = button("Arrange nodes", "shaderArrangeGraph");
+				auto* fit = button("Fit graph", "shaderFitGraph");
+				form->addRow(arrange);
+				form->addRow(fit);
+				connect(arrange, &QPushButton::clicked, this, [this] { Arrange(); });
+				connect(fit, &QPushButton::clicked, this, [this] { Fit(); });
+				auto* help = new QLabel("Click an output pin, then an input pin. Right-click an input to disconnect. Drag cards to arrange and scroll to zoom. Arrange nodes and Fit graph only change the canvas.");
 				help->setWordWrap(true);
 				form->addRow(help);
 				content->addWidget(inspector);
@@ -198,11 +286,13 @@ namespace CppProject::MaterialGraph
 
 				connect(add, &QPushButton::clicked, this, [this] { AddNode(); });
 				connect(remove, &QPushButton::clicked, this, [this] { RemoveSelected(); });
+				connect(duplicate, &QPushButton::clicked, this, [this] { DuplicateSelected(); });
 				connect(clear, &QPushButton::clicked, this, [this] {
 					if (unavailable)
 						return;
 					draft = Graph{};
-					checkerMask = checkerCells = 0;
+					checkerMask = checkerCells = gradientNode = gradientSteps = 0;
+					gradientAxis = GradientAxis::U;
 					pending = 0;
 					clearRequested = true;
 					dirty = true;
@@ -213,6 +303,8 @@ namespace CppProject::MaterialGraph
 				connect(discard, &QPushButton::clicked, this, [this] { ForceClose(); });
 				connect(apply, &QPushButton::clicked, this, [this] { ApplyDraft(); });
 				connect(colorButton, &QPushButton::clicked, this, [this] { ChooseColor(); });
+				connect(loadButton, &QPushButton::clicked, this, [this] { LoadGraphFile(); });
+				connect(saveButton, &QPushButton::clicked, this, [this] { SaveGraphFile(); });
 				connect(scene, &QGraphicsScene::selectionChanged, this, [this] {
 					if (!rebuilding)
 						Inspector();
@@ -282,10 +374,28 @@ namespace CppProject::MaterialGraph
 			{
 				Compiled result;
 				QString error;
-				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error))
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, result, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
 					Status("Draft: " + error);
 				else
 					Status(dirty ? "Draft ready. Apply to update the scene." : "Graph is up to date.");
+			}
+			void UseDocument(const std::shared_ptr<const Document>& document)
+			{
+				draft = document && document->compiled ? document->compiled->graph : Graph{};
+				checkerMask = checkerCells = gradientNode = gradientSteps = 0;
+				gradientAxis = GradientAxis::U;
+				if (document && document->compiled && document->compiled->checker)
+				{
+					checkerMask = document->compiled->checker->mask;
+					checkerCells = document->compiled->checker->cells;
+				}
+				if (document && document->compiled && document->compiled->gradient)
+				{
+					gradientNode = document->compiled->gradient->node;
+					gradientAxis = document->compiled->gradient->axis;
+					gradientSteps = document->compiled->gradient->steps;
+					gradientPattern = document->compiled->gradient->pattern;
+				}
 			}
 			void Reload()
 			{
@@ -298,17 +408,14 @@ namespace CppProject::MaterialGraph
 				base = CurrentText(timeline);
 				const auto& document = timeline->materialGraph;
 				unavailable = document && !document->compiled;
-				draft = document && document->compiled ? document->compiled->graph : Graph{};
-				checkerMask = checkerCells = 0;
-				if (document && document->compiled && document->compiled->checker)
-				{
-					checkerMask = document->compiled->checker->mask;
-					checkerCells = document->compiled->checker->cells;
-				}
+				UseDocument(document);
 				addButton->setEnabled(!unavailable);
 				removeButton->setEnabled(!unavailable);
+				duplicateButton->setEnabled(!unavailable);
 				clearButton->setEnabled(!unavailable);
 				applyButton->setEnabled(!unavailable);
+				loadButton->setEnabled(!unavailable);
+				saveButton->setEnabled(!unavailable);
 				positions.clear();
 				pending = 0;
 				dirty = false;
@@ -319,6 +426,90 @@ namespace CppProject::MaterialGraph
 				else
 					Validation();
 			}
+			std::shared_ptr<const Document> DraftDocument(QString& error)
+			{
+				if (clearRequested)
+				{
+					error = "No graph to save.";
+					return nullptr;
+				}
+				Compiled compiled;
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
+					return nullptr;
+				return MakeDocument(std::move(compiled));
+			}
+			void ChooseGraphFile(bool save, std::function<void(const QString&)> accepted)
+			{
+				auto* picker = new QFileDialog(this);
+				picker->setObjectName("shaderGraphFileDialog");
+				picker->setAttribute(Qt::WA_DeleteOnClose);
+				picker->setOption(QFileDialog::DontUseNativeDialog, true);
+				picker->setWindowTitle(save ? "Save material graph" : "Load material graph");
+				picker->setNameFilter("Material graph (*.migraph)");
+				picker->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+				picker->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+				if (save)
+				{
+					picker->setDefaultSuffix("migraph");
+					picker->setOption(QFileDialog::DontConfirmOverwrite, true);
+				}
+				connect(picker, &QFileDialog::accepted, this, [picker, accepted = std::move(accepted)] {
+					const QString path = picker->selectedFiles().value(0);
+					if (!path.isEmpty())
+						accepted(path);
+				});
+				static_cast<QDialog*>(picker)->open();
+			}
+			void SaveGraphFile()
+			{
+				if (unavailable || !Target())
+					return;
+				QString error;
+				auto document = DraftDocument(error);
+				if (!document)
+				{
+					Status("Draft: " + error);
+					return;
+				}
+				ChooseGraphFile(true, [this, document](const QString& path) {
+					QString written, error;
+					if (!WriteGraphFile(path, document, written, error))
+						Status("Save graph: " + error);
+					else
+						Status("Saved graph file. Scene unchanged.");
+				});
+			}
+			void LoadGraphFile()
+			{
+				if (unavailable || !Target())
+					return;
+				if (dirty)
+				{
+					Status("Apply or discard the current draft before loading a graph.");
+					return;
+				}
+				ChooseGraphFile(false, [this](const QString& path) {
+					auto* timeline = Target();
+					if (!timeline || unavailable || dirty || CurrentText(timeline) != base)
+					{
+						Status("Material changed elsewhere. Reload before loading.");
+						return;
+					}
+					QString error;
+					const auto document = ReadGraphFile(path, error);
+					if (!document)
+					{
+						Status("Load graph: " + error);
+						return;
+					}
+					UseDocument(document);
+					pending = 0;
+					clearRequested = false;
+					dirty = document->serialized != base;
+					Rebuild(false);
+					Validation();
+				});
+			}
 			std::optional<Type> OutputType(NodeId id, unsigned depth = 0)
 			{
 				if (depth >= MaxNodes)
@@ -326,9 +517,9 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(id);
 				if (!node)
 					return {};
-				if (node->op == Op::Scalar)
+				if (node->op == Op::Scalar || ChannelExtract(node->op) || RangeMath(node->op) || NoiseMath(node->op))
 					return Type::Scalar;
-				if (node->op == Op::Color || node->op == Op::ScaleColor)
+				if (node->op == Op::Color || node->op == Op::ScaleColor || node->op == Op::Gradient || node->op == Op::CombineRgb || HsvMath(node->op) || node->op == Op::ColorTemperature || BlendMath(node->op))
 					return Type::Color;
 				return OutputType(node->inputs[0], depth + 1);
 			}
@@ -339,7 +530,11 @@ namespace CppProject::MaterialGraph
 				const Node* node = Find(target);
 				if (!node)
 					return {};
-				if (node->op == Op::ScaleColor)
+				if (node->op == Op::Gradient || ChannelExtract(node->op) || BlendMath(node->op))
+					return Type::Color;
+				if (node->op == Op::CombineRgb || RangeMath(node->op) || node->op == Op::ColorTemperature || NoiseMath(node->op))
+					return Type::Scalar;
+				if (node->op == Op::ScaleColor || HsvMath(node->op))
 					return index == 0 ? Type::Color : Type::Scalar;
 				if (node->op == Op::Mix && index == 2)
 					return Type::Scalar;
@@ -392,6 +587,11 @@ namespace CppProject::MaterialGraph
 					Status("Choose an output pin first.");
 					return;
 				}
+				if (pending == gradientNode && gradientNode && (target || index != int(Socket::Tint)))
+				{
+					Status("UV gradient must connect directly to tint.");
+					return;
+				}
 				QSet<NodeId> visited;
 				if (target && Depends(pending, target, visited))
 				{
@@ -425,7 +625,9 @@ namespace CppProject::MaterialGraph
 			}
 			QString NodeName(const Node& node) const
 			{
-				return node.id == checkerMask ? QString("uv_checker") : QString::fromLatin1(OpNames[std::size_t(node.op)]);
+				return node.id == checkerMask ? QString("uv_checker") :
+					node.id == gradientNode && gradientPattern == GradientPattern::Stripes ? QString("uv_stripes") :
+					QString::fromLatin1(OpNames[std::size_t(node.op)]);
 			}
 			QString ConstantText(const Node& node) const
 			{
@@ -440,11 +642,16 @@ namespace CppProject::MaterialGraph
 				if (auto* label = constantLabels.value(node.id, nullptr))
 					label->setText(ConstantText(node));
 			}
-			void Rebuild()
+			void Rebuild(bool preservePositions = true)
 			{
 				rebuilding = true;
-				for (auto it = cards.begin(); it != cards.end(); ++it)
-					positions[it.key()] = it.value()->pos();
+				if (preservePositions)
+				{
+					for (auto it = cards.begin(); it != cards.end(); ++it)
+						positions[it.key()] = it.value()->pos();
+				}
+				else
+					positions.clear();
 				scene->clear();
 				cards.clear();
 				ports.clear();
@@ -463,7 +670,14 @@ namespace CppProject::MaterialGraph
 					Label(card, QString("%1  #%2").arg(NodeName(node)).arg(node.id), 10, 8);
 					for (int k = 0; k < arity; ++k)
 					{
-						const QString inputName = node.op == Op::Mix && k == 2 ? "factor" :
+						const QString inputName = node.op == Op::CombineRgb ? QString("rgb").mid(k, 1) :
+							ChannelExtract(node.op) ? "rgb" : node.op == Op::Gradient ? (k == 0 ? "low" : "high") :
+							RangeMath(node.op) ? (k == 0 ? "value" : node.op == Op::Step ? "edge" : k == 1 ? "low" : "high") :
+							HsvMath(node.op) ? (k == 0 ? "rgb" : node.op == Op::HueShift ? "turns" : "factor") :
+							node.op == Op::ColorTemperature ? "kelvin" :
+							NoiseMath(node.op) ? (k == 0 ? "x" : k == 1 ? "y" : node.op == Op::ValueNoise ? "seed" : "lacunarity") :
+							node.op == Op::Power ? (k == 0 ? "base" : "exp") :
+							node.op == Op::Mix && k == 2 ? "factor" :
 							node.op == Op::ScaleColor && k == 1 ? "factor" :
 							Arity(node.op) == 1 ? "value" : k == 0 ? "a" : "b";
 						Label(card, inputName, 13, 37 + k * 24);
@@ -504,6 +718,35 @@ namespace CppProject::MaterialGraph
 				rebuilding = false;
 				RefreshWires();
 				Inspector();
+				scene->setSceneRect(scene->itemsBoundingRect().adjusted(-180, -120, 180, 120));
+			}
+			void Fit()
+			{
+				const QRectF bounds = scene->itemsBoundingRect();
+				if (bounds.isEmpty())
+					return;
+				scene->setSceneRect(bounds.adjusted(-180, -120, 180, 120));
+				view->fitInView(bounds.adjusted(-24, -24, 24, 24), Qt::KeepAspectRatio);
+				const qreal scale = view->transform().m11();
+				if (scale > 3)
+					view->scale(3 / scale, 3 / scale);
+				view->centerOn(bounds.center());
+			}
+			void Arrange()
+			{
+				const auto layout = ArrangeGraph(draft);
+				if (layout.empty())
+					return;
+				rebuilding = true;
+				for (const auto& slot : layout)
+					if (auto* card = cards.value(slot.id, nullptr))
+					{
+						const QPointF pos(qreal(slot.column) * 240, qreal(slot.row) * 170);
+						card->setPos(pos);
+						positions[slot.id] = pos;
+					}
+				rebuilding = false;
+				RefreshWires();
 				scene->setSceneRect(scene->itemsBoundingRect().adjusted(-180, -120, 180, 120));
 			}
 			void RefreshWires()
@@ -554,6 +797,12 @@ namespace CppProject::MaterialGraph
 					Status("Only one UV checker is supported per graph.");
 					return;
 				}
+				if ((chosen == CheckerPalette && gradientNode) ||
+					((chosen == int(Op::Gradient) || chosen == StripePalette) && (checkerMask || gradientNode)))
+				{
+					Status("Only one spatial node is supported per graph.");
+					return;
+				}
 				if (draft.nodes.size() >= MaxNodes)
 				{
 					Status("Graph node limit reached.");
@@ -563,11 +812,18 @@ namespace CppProject::MaterialGraph
 				node.id = 1;
 				while (Find(node.id))
 					++node.id;
-				node.op = chosen == CheckerPalette ? Op::Scalar : static_cast<Op>(chosen);
+				node.op = chosen == CheckerPalette ? Op::Scalar : chosen == StripePalette ? Op::Gradient : static_cast<Op>(chosen);
 				if (chosen == CheckerPalette)
 				{
 					checkerMask = node.id;
 					checkerCells = 3;
+				}
+				else if (node.op == Op::Gradient)
+				{
+					gradientNode = node.id;
+					gradientAxis = GradientAxis::U;
+					gradientPattern = chosen == StripePalette ? GradientPattern::Stripes : GradientPattern::Ramp;
+					gradientSteps = chosen == StripePalette ? 4 : MaxGradientSteps;
 				}
 				else if (node.op == Op::Scalar)
 					node.constant[0] = .5;
@@ -593,6 +849,51 @@ namespace CppProject::MaterialGraph
 				view->ensureVisible(cards[node.id]);
 				Validation();
 			}
+			void DuplicateSelected()
+			{
+				if (unavailable)
+					return;
+				std::vector<NodeId> selected;
+				QRectF bounds;
+				for (auto* item : scene->selectedItems())
+				{
+					const NodeId id = item->data(0).toUInt();
+					if (id && item->data(1).toString() == "node")
+					{
+						selected.push_back(id);
+						bounds = bounds.united(item->sceneBoundingRect());
+					}
+				}
+				if (selected.empty())
+				{
+					Status("Select nodes to duplicate.");
+					return;
+				}
+				Compiled validated;
+				QString error;
+				if (!CompileDocumentGraph(draft, checkerMask, checkerCells, validated, error, gradientNode, gradientAxis, gradientSteps, gradientPattern))
+				{
+					Status("Duplicate: " + error);
+					return;
+				}
+				const auto result = DuplicateNodes(draft, std::move(selected), checkerMask ? checkerMask : gradientNode);
+				if (!result)
+				{
+					Status(QString::fromLatin1(DuplicateMessage(result.error)));
+					return;
+				}
+				const QPointF offset(scene->itemsBoundingRect().right() - bounds.left() + 40, 0);
+				for (const auto& mapping : result.ids)
+					positions[mapping.second] = cards.value(mapping.first)->pos() + offset;
+				pending = 0;
+				dirty = true;
+				clearRequested = false;
+				Rebuild();
+				for (const auto& mapping : result.ids)
+					cards.value(mapping.second)->setSelected(true);
+				view->ensureVisible(cards.value(result.ids.front().second));
+				Validation();
+			}
 			void RemoveSelected()
 			{
 				if (unavailable)
@@ -608,6 +909,11 @@ namespace CppProject::MaterialGraph
 					return;
 				if (removed.contains(checkerMask))
 					checkerMask = checkerCells = 0;
+				if (removed.contains(gradientNode))
+				{
+					gradientNode = gradientSteps = 0;
+					gradientAxis = GradientAxis::U;
+				}
 				draft.nodes.erase(std::remove_if(draft.nodes.begin(), draft.nodes.end(),
 					[&](const Node& node) { return removed.contains(node.id); }), draft.nodes.end());
 				for (Node& node : draft.nodes)
@@ -631,6 +937,7 @@ namespace CppProject::MaterialGraph
 				inspected = node ? node->id : 0;
 				selectedLabel->setText(node ? QString("Node %1: %2").arg(node->id).arg(NodeName(*node)) : "No node selected");
 				const bool checker = node && node->id == checkerMask;
+				const bool gradient = node && node->id == gradientNode;
 				const bool color = node && node->op == Op::Color;
 				const bool scalar = node && node->op == Op::Scalar && !checker;
 				checkerCellsLabel->setVisible(checker);
@@ -639,6 +946,19 @@ namespace CppProject::MaterialGraph
 				{
 					const QSignalBlocker block(checkerCellsBox);
 					checkerCellsBox->setValue(int(checkerCells));
+				}
+				gradientAxisLabel->setVisible(gradient);
+				gradientAxisBox->setVisible(gradient);
+				gradientStepsLabel->setVisible(gradient);
+				gradientStepsBox->setVisible(gradient);
+				if (gradient)
+				{
+					const QSignalBlocker axisBlock(gradientAxisBox), stepsBlock(gradientStepsBox);
+					gradientAxisBox->setCurrentIndex(gradientAxisBox->findData(int(gradientAxis)));
+					const bool stripes = gradientPattern == GradientPattern::Stripes;
+					gradientStepsLabel->setText(stripes ? "Repeats" : "Steps");
+					gradientStepsBox->setRange(stripes ? 1 : 2, stripes ? int(MaxStripeCells) : int(MaxGradientSteps));
+					gradientStepsBox->setValue(int(gradientSteps));
 				}
 				for (int i = 0; i < 3; ++i)
 				{
@@ -724,14 +1044,13 @@ namespace CppProject::MaterialGraph
 				std::shared_ptr<const Document> document;
 				if (!clearRequested)
 				{
-					Compiled compiled;
 					QString error;
-					if (!CompileDocumentGraph(draft, checkerMask, checkerCells, compiled, error))
+					document = DraftDocument(error);
+					if (!document)
 					{
 						Status("Draft: " + error);
 						return;
 					}
-					document = MakeDocument(std::move(compiled));
 				}
 				if (!SetDocument(timeline, std::move(document)))
 				{
@@ -748,19 +1067,28 @@ namespace CppProject::MaterialGraph
 			QString targetSaveId, base;
 			Graph draft;
 			bool dirty = false, clearRequested = false, rebuilding = false, forced = false, unavailable = false;
-			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0;
+			NodeId pending = 0, inspected = 0, checkerMask = 0, checkerCells = 0, gradientNode = 0, gradientSteps = 0;
+			GradientAxis gradientAxis = GradientAxis::U;
+			GradientPattern gradientPattern = GradientPattern::Ramp;
 			QGraphicsScene* scene = nullptr;
 			Canvas* view = nullptr;
 			QComboBox* opBox = nullptr;
 			QLabel* selectedLabel = nullptr;
 			QLabel* status = nullptr;
 			QPushButton* colorButton = nullptr;
+			QPushButton* loadButton = nullptr;
+			QPushButton* saveButton = nullptr;
 			QPushButton* addButton = nullptr;
 			QPushButton* removeButton = nullptr;
+			QPushButton* duplicateButton = nullptr;
 			QPushButton* clearButton = nullptr;
 			QPushButton* applyButton = nullptr;
 			QSpinBox* checkerCellsBox = nullptr;
 			QLabel* checkerCellsLabel = nullptr;
+			QLabel* gradientAxisLabel = nullptr;
+			QLabel* gradientStepsLabel = nullptr;
+			QComboBox* gradientAxisBox = nullptr;
+			QSpinBox* gradientStepsBox = nullptr;
 			std::array<QLineEdit*, 3> fields{};
 			std::array<QLabel*, 3> fieldLabels{};
 			QHash<NodeId, QPointF> positions;

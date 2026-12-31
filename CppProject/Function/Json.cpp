@@ -23,7 +23,7 @@ namespace CppProject
 
 	IntType json_load_from_string(StringType json, IntType typeMapId)
 	{
-		if (json.IsEmpty() || (!json.StartsWith("{") && !json.StartsWith("[")))
+		if (json.IsEmpty())
 			return -1;
 
 		IntHashMap* typeMap = FindSubAssetOpt(IntHashMap, Map, typeMapId);

@@ -117,7 +117,7 @@ jobs:
           python tests/native_d3d_cache_stage.py --disposable-editor $app --source-root "$env:GITHUB_WORKSPACE" --manifest $manifest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: warm native windows d3d editor scene and previews
+      - name: warm native d3d shadowless alpha baseline
         timeout-minutes: 12
         shell: pwsh
         env:
@@ -137,17 +137,15 @@ jobs:
           python -m venv $venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $python = Join-Path $venv "Scripts\python.exe"
-          & $python -m pip install mcp==1.29.0
+          & $python -m pip install mcp==1.29.0 Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $encodingProbe = & $python -c "import sys; assert sys.stdout.encoding.lower().replace('-', '') == 'utf8'; print(chr(0x03a9))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($encodingProbe -ne ([string][char]0x03a9)) { throw "native diagnostics UTF-8 pipe failed" }
           $log = "$env:RUNNER_TEMP\native-windows-smoke.log"
-          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --sdk | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "native d3d editor scene and previews verified")) {
-            if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
-          }
+          $alphaOutput = "$env:RUNNER_TEMP\native-d3d-shadowless-alpha"
+          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --shadowless-alpha-output $alphaOutput --shadowless-alpha-baseline | Tee-Object -FilePath $log
+          $alphaExit = $LASTEXITCODE
           $nativeLog = "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           Select-String -Path $nativeLog -Pattern 'Session started|Resources loaded|Loaded assets successfully|Graphics device:' | ForEach-Object { Write-Output $_.Line }
           $compileLines = @(Select-String -Path $nativeLog -Pattern 'Compiling .* \((vs|ps|gs)_4_0\)')
@@ -157,6 +155,10 @@ jobs:
           $manifestExit = $LASTEXITCODE
           if ($compileLines.Count -ne 0) { throw "warm native run unexpectedly recompiled shaders (manifest verification exit $manifestExit)" }
           if ($manifestExit -ne 0) { exit $manifestExit }
+          if ($alphaExit -ne 0) { exit $alphaExit }
+          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "SHADOWLESS_ALPHA_ORACLE", "native shadowless alpha baseline defect reproduced", "native d3d shadowless alpha baseline and sdk verified")) {
+            if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
+          }
 
   macos:
     if: ${{ false }}

@@ -5,6 +5,7 @@
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include <cmath>
+#include <array>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -3881,8 +3882,157 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeFontReloadFallbackTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native font reload fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native font reload startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create native font reload fixture");
+			const QString project = directory.filePath("text.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(project);
+			global::_app->project_name = StringType("font reload");
+			const StringType bundledFont = fonts_directory + StringType("noto_regular.ttf");
+			const QString source = bundledFont.QStr();
+			const QByteArray fontBytes = read(source);
+			const QString active = directory.filePath("restored.ttf");
+			const QString control = directory.filePath("control.ttf");
+			const QString absent = directory.filePath("temporarily-unavailable.ttf");
+			check(QFile::copy(source, active) && QFile::copy(source, control) && read(active) == fontBytes &&
+				read(control) == fontBytes, "cannot create native font copies");
+			auto makeFont = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_FONT);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_FONT, "cannot create native font resource");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready && !resource->font_minecraft, "valid custom font did not load");
+				return id;
+			};
+			const IntType activeId = makeFont(active), controlId = makeFont(control);
+			auto* activeFont = ObjTypeOpt(obj_resource, activeId);
+			const VarType activeSaveId = activeFont->save_id;
+			const VarType controlSaveId = ObjTypeOpt(obj_resource, controlId)->save_id;
+			const IntType textId = new_tl(e_tl_type_TEXT);
+			auto* text = ObjTypeOpt(obj_timeline, textId);
+			check(text != nullptr && !text->has_temp, "cannot create standalone native text");
+			text->text_font = activeId;
+			const VarType textSaveId = text->save_id;
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			const StringType sample("Native font reload: typography");
+			const IntType preview = global::_app->res_preview;
+			check(ObjTypeOpt(obj_preview, preview) != nullptr, "missing native resource preview");
+			auto metrics = [&](IntType id) {
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->ready && res_eval_font(id) == id, "font resource is not ready");
+				std::array<double, 6> values{};
+				const IntType oldFont = draw_get_font();
+				const std::array<IntType, 3> fonts{resource->font, resource->font_no_aa, resource->font_preview};
+				for (size_t i = 0; i < fonts.size(); ++i)
+				{
+					check(font_exists(fonts[i]), "missing native font atlas");
+					draw_set_font(fonts[i]);
+					values[i * 2] = string_width(sample);
+					values[i * 2 + 1] = string_height(sample);
+				}
+				draw_set_font(oldFont);
+				return values;
+			};
+			auto zoom = [&](IntType id) {
+				idVar(preview, view_width) = IntType(640);
+				idVar(preview, view_height) = IntType(480);
+				idReal(preview, xyangle) = IntType(45);
+				idReal(preview, zangle) = IntType(20);
+				idReal(preview, fov) = IntType(45);
+				preview_zoom_text(preview, sample, id);
+				return double(idReal(preview, zoom));
+			};
+			const auto initial = metrics(activeId);
+			const double initialZoom = zoom(activeId);
+			check(initial == metrics(controlId) && initialZoom == zoom(controlId) && initial[0] > 0 &&
+				initial[1] > 0 && std::isfinite(initialZoom), "native font controls differ");
+			auto reload = [&]() {
+				global::res_edit = activeId;
+				action_res_reload(scope);
+				check(ObjTypeOpt(obj_resource, activeId) == activeFont && activeFont->save_id == activeSaveId &&
+					ObjTypeOpt(obj_timeline, textId) == text && text->text_font == activeId,
+					"font reload changed resource identity or text binding");
+			};
+			check(QFile::rename(active, absent) && !QFileInfo::exists(active), "cannot move temporary font aside");
+			reload();
+			check(activeFont->font_minecraft && metrics(activeId) != initial,
+				"missing font did not enter native Minecraft fallback");
+			const double fallbackZoom = zoom(activeId);
+			check(QFile::rename(absent, active) && read(active) == fontBytes, "cannot restore temporary font");
+			reload();
+			const auto restored = metrics(activeId);
+			const double restoredZoom = zoom(activeId);
+			check(restored == initial && restored == metrics(controlId), "restored custom glyph metrics differ from fresh control");
+			check(!activeFont->font_minecraft && restoredZoom == initialZoom && restoredZoom == zoom(controlId),
+				"font reload retained stale Minecraft scaling");
+			std::fprintf(stderr, "native font reload initial zoom %.9f fallback zoom %.9f restored zoom %.9f metrics %.3f %.3f %.3f %.3f %.3f %.3f\n",
+				initialZoom, fallbackZoom, restoredZoom, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5]);
+			std::fflush(stderr);
+			check(project_save(scope), "cannot save native font reload project");
+			const QByteArray saved = read(project);
+			check(project_load(scope, StringType(project), true), "cannot reopen native font reload project");
+			const IntType reopenedId = save_id_find(activeSaveId), reopenedControl = save_id_find(controlSaveId);
+			auto* reopenedFont = ObjTypeOpt(obj_resource, reopenedId);
+			auto* reopenedText = ObjTypeOpt(obj_timeline, save_id_find(textSaveId).ToInt());
+			check(reopenedFont && !reopenedFont->font_minecraft && reopenedText && reopenedText->text_font == reopenedId &&
+				metrics(reopenedId) == initial && metrics(reopenedControl) == initial && zoom(reopenedId) == initialZoom,
+				"font reload native save/reopen did not restore valid font dimensions or binding");
+			check(read(source) == fontBytes && read(active) == fontBytes && read(control) == fontBytes &&
+				read(project) == saved && !QFileInfo::exists(absent), "native font reload changed file bytes");
+			std::fprintf(stderr, "native font reload restores custom scaling without reopening\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native font reload fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeFontReloadFallbackTest())
+			return;
 		if (RunNativeLegacyPngToastTest())
 			return;
 		if (RunNativeLegacyPngCollisionTest())

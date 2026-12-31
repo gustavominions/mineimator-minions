@@ -61,12 +61,21 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--sdk", action="store_true")
+    parser.add_argument("--shadowless-alpha-output", type=Path)
+    parser.add_argument("--shadowless-alpha-baseline", action="store_true")
+    parser.add_argument("--shadowless-alpha-reference", type=Path)
     parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
     parser.add_argument("--signal-chamber-output", type=Path)
     parser.add_argument("--cinematic-look-output", type=Path)
     parser.add_argument("--two-shot-output", type=Path)
     opts = parser.parse_args()
+    if opts.shadowless_alpha_output:
+        if opts.gfx != "d3d" or opts.production_check or opts.extended_correctness:
+            parser.error("shadowless alpha D3D diagnostic is independent from full native suites")
+        if opts.shadowless_alpha_baseline == bool(opts.shadowless_alpha_reference):
+            parser.error("choose explicit shadowless alpha baseline or D3D reference")
+    elif opts.shadowless_alpha_baseline or opts.shadowless_alpha_reference:
+        parser.error("shadowless alpha diagnostic requires an output directory")
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
     app = opts.disposable_editor.resolve(strict=True)
@@ -108,7 +117,8 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 print(f"native editor assets ready after {time.monotonic()-started:.3f}s", flush=True)
                 create_project(opener, url, root / "scene")
-                if opts.sdk:
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.shadowless_alpha_output:
                     subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),
                                     "--port", str(port), "--executable", str(app), "--disposable-editor"],
                                    env=env, check=True, timeout=120)
@@ -116,11 +126,14 @@ def main():
                     output.flush()
                     for path in (log, app.parent / "logs" / "latest.log"):
                         if path.is_file():
-                            for line in path.read_text(errors="replace").splitlines():
-                                if "GL_RENDERER:" in line or "GL_VENDOR:" in line or "Graphics device:" in line:
+                            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                                if "Graphics device:" in line:
                                     print(line, flush=True)
-                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.production_check is not None:
+                    extra = ("--output", str(opts.shadowless_alpha_output.resolve()))
+                    extra += (("--expect-baseline",) if opts.shadowless_alpha_baseline else
+                              ("--reference", str(opts.shadowless_alpha_reference.resolve())))
+                    checks = [("mcp_shadowless_alpha.py", extra)]
+                elif opts.production_check is not None:
                     extra = ()
                     if opts.production_check == "signal_chamber":
                         assert opts.signal_chamber_output is not None
@@ -166,7 +179,10 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        if opts.production_check:
+        if opts.shadowless_alpha_output:
+            variant = "baseline" if opts.shadowless_alpha_baseline else "candidate"
+            print(f"native d3d shadowless alpha {variant} and sdk verified")
+        elif opts.production_check:
             print(f"native {opts.gfx} production check {opts.production_check} verified")
         else:
             print(f"native {opts.gfx} editor scene and previews verified")

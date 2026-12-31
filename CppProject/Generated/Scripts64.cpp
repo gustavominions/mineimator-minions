@@ -12,9 +12,27 @@
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
+#include <QFile>
+#include <chrono>
+#include <cstdio>
 
 namespace CppProject
 {
+	static bool stageBorrowValues = false;
+	static long long stageDefaultCalls = 0, stageCurrentCalls = 0, stageBorrowedCalls = 0, stageValuesNs = 0;
+	static bool saveValuesPlain(const ArrType& values)
+	{
+		if (values.Size() < e_value_amount)
+			return false;
+		for (IntType v = 0; v < e_value_amount; ++v)
+		{
+			const VarType& val = values.ValueRef(v);
+			if (val.IsContainer() || val.IsRealRef() || val.IsVariantRef())
+				return false;
+		}
+		return true;
+	}
+
 	void project_reset_backup(ScopeAny self)
 	{
 		sInt(backup_next) = current_time() + IntType(1000) * IntType(60) * sVar(setting_backup_time);
@@ -149,6 +167,10 @@ namespace CppProject
 	
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
+		const auto stageTotalBegin = std::chrono::steady_clock::now();
+		static const QString stageFlag = qEnvironmentVariable("MINEIMATOR_SAVE_VALUES_FLAG");
+		stageBorrowValues = !stageFlag.isEmpty() && QFile::exists(stageFlag);
+		stageDefaultCalls = stageCurrentCalls = stageBorrowedCalls = stageValuesNs = 0;
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });
@@ -181,6 +203,10 @@ namespace CppProject
 		if (poses)
 			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
+		const auto stageTotalNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - stageTotalBegin).count();
+		std::fprintf(stderr, "NATIVE_SAVE_VALUES %d %lld %lld %lld %lld %lld\n", int(stageBorrowValues), stageDefaultCalls, stageCurrentCalls, stageBorrowedCalls, stageValuesNs, static_cast<long long>(stageTotalNs));
+		std::fflush(stderr);
+		stageBorrowValues = false;
 		debug_timer_stop(/*"project_save"*/ STR(3514));
 		if (!saved)
 			return false;
@@ -1244,9 +1270,29 @@ namespace CppProject
 				json_save_array_value(save_id_get(DsList(sInt(part_list)).Value(p)));
 			json_save_array_done();
 		}
-		project_save_values(/*"default_values"*/ STR(3455), sArr(value_default), global::_app->value_default);
+		const auto stageBegin = std::chrono::steady_clock::now();
+		const bool plainDefaults = stageBorrowValues && saveValuesPlain(sArr(value_default));
+		++stageDefaultCalls;
+		if (plainDefaults && saveValuesPlain(global::_app->value_default))
+		{
+			++stageBorrowedCalls;
+			project_save_keyframe_values(/*"default_values"*/ STR(3455), VarType::CreateRef(sArr(value_default)), global::_app->value_default);
+		}
+		else
+			project_save_values(/*"default_values"*/ STR(3455), sArr(value_default), global::_app->value_default);
 		if (!(sVar(animated) > 0))
-			project_save_values(/*"current_values"*/ STR(3456), sVar(value), sArr(value_default));
+		{
+			++stageCurrentCalls;
+			const VarType& values = sVar(value);
+			if (plainDefaults && values.IsArray() && !values.IsArrayRef() && !values.IsVariantRef() && saveValuesPlain(values.Arr()))
+			{
+				++stageBorrowedCalls;
+				project_save_keyframe_values(/*"current_values"*/ STR(3456), values, sArr(value_default));
+			}
+			else
+				project_save_values(/*"current_values"*/ STR(3456), sVar(value), sArr(value_default));
+		}
+		stageValuesNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - stageBegin).count();
 		json_save_object_start(/*"keyframes"*/ STR(88));
 		for (IntType k = IntType(0); k < ds_list_size(sInt(keyframe_list)); k++)
 		{

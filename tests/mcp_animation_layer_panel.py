@@ -544,7 +544,41 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback",marker=11,playing=False)
     wait_editor_idle()
     assert call("project_action",action="save")["saved"]
-undefined    assert not visible(dialog)
+    def ready_fraction_editor():
+        window,x,y=trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)")
+        assert window==main
+        x,y=int(x),int(y)
+        move(window,x-16,y,client=True)
+        offset=opts.trace.stat().st_size
+        move(window,x,y,client=True)
+        trace(r"(ANIM_LAYER_ACTION_READY idle=1[^\n]*\nANIM_LAYER_BUTTON_HOVER)",offset)
+        return window,x,y
+
+    def open_fraction_panel():
+        call("select_timelines",save_ids=[target])
+        window,x,y=ready_fraction_editor()
+        move(window,x-16,y,client=True)
+        offset=opts.trace.stat().st_size
+        click_toolbar(window,x,y)
+        panel,_,_,_=trace(r"ANIM_LAYER_UI update wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+        assert visible(panel)
+        return panel
+
+    def close_fraction_panel(panel):
+        focus(panel)
+        if sys.platform=="win32":
+            key(0x1B,True)
+            key(0x1B,False)
+        else:
+            command("key","--clearmodifiers","Escape")
+        wait_for(lambda: not visible(panel),"fractional layer panel closed")
+        focus(main)
+
+    def fraction_pixels():
+        ready_fraction_editor()
+        return {marker:render_fade(marker) for marker in (6,9.75,13.5)}
+
+    assert not visible(dialog)
     precise_pixels=fraction_pixels()
     dialog=open_fraction_panel()
     clean=call("get_app_state")

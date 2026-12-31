@@ -6865,12 +6865,15 @@ namespace CppProject
 				auto palette = [&](const char* key, const QString& suffix)
 				{
 					const auto image = exportImage(DsMap(resource->model_texture_map).Value(StringType(key)).ToInt(), suffix);
-					if (image.width() * image.height() != 8)
-						throw QString("unexpected native armor palette dimension");
+					if (image.size() != QSize(8, 8))
+						throw QString("unexpected native square armor palette dimension: %1x%2").arg(image.width()).arg(image.height());
 					QJsonArray pixels;
-					for (int y = 0; y < image.height(); ++y)
-					for (int x = 0; x < image.width(); ++x)
-						pixels.append(qint64(image.pixelColor(x, y).rgba()));
+					for (int x = 0; x < 8; ++x)
+						pixels.append(qint64(image.pixelColor(x, 0).rgba()));
+					for (int y = 1; y < 8; ++y)
+					for (int x = 0; x < 8; ++x)
+						if (image.pixelColor(x, y).rgba() != 0)
+							throw QString("native armor palette padding is not transparent");
 					return pixels;
 				};
 				QJsonObject result{{"pack", filename}, {"cache", bool(resource->pack_cache_loaded)},

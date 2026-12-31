@@ -1,4 +1,4 @@
-name: native armor trim relocation baseline
+name: native armor trim relocation square palette baseline
 
 on:
   workflow_dispatch:

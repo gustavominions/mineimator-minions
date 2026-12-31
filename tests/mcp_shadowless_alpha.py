@@ -117,7 +117,14 @@ with tempfile.TemporaryDirectory(prefix="minions-shadowless-alpha-") as tmp:
         current = {tl["id"]:tl for tl in persisted["timelines"]}
         assert bool(current[front]["hide"])==front_hidden and bool(current[back]["hide"])==back_hidden
         assert current[front]["alpha_mode"]==alpha_mode and not current[light]["shadows"]
-        assert abs(call("get_timeline",save_id=front)["values"]["ALPHA"]-alpha)<1e-6
+        saved_front = current[front]
+        default_alpha = saved_front["default_values"].get("ALPHA",1)
+        assert default_alpha == 1, saved_front
+        saved_values = saved_front["keyframes"]["0"] if saved_front["animated"] else saved_front["current_values"]
+        live_values = call("get_timeline",save_id=front)["values"]
+        for source in (saved_values,live_values):
+            actual_alpha = source.get("ALPHA",default_alpha) if alpha == 1 else source["ALPHA"]
+            assert type(actual_alpha) in (int,float) and abs(actual_alpha-alpha)<1e-6,(label,source,alpha)
         state=ready()
         values=[call("get_timeline",save_id=sid) for sid in (front,back,light,camera)]
         images[label]={}

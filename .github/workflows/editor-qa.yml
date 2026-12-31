@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_shadowless_alpha.py'
+      - 'CppProject/Asset/Shaders/shader_high_light_point_shadowless.fsh'
 
 permissions:
   contents: read

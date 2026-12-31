@@ -14,6 +14,7 @@
 #include "Animation/NativeTimelineEdit.hpp"
 #include "ExportJob.hpp"
 #include "World/World.hpp"
+#include "World/WorldChunkLod.hpp"
 #include "Render/RenderPassProfile.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialPresetLibrary.hpp"
@@ -39,9 +40,11 @@
 #include "Render/VertexBufferRenderer.hpp"
 #include "Render/GLWidget.hpp"
 #include "Asset/Surface.hpp"
+#include "Library/AudioClipTiming.hpp"
 #include "Library/AudioTrackMeter.hpp"
 #include "Asset/Sound.hpp"
 #include <QOpenGLContext>
+#include <QOpenGLShader>
 
 #include <QBuffer>
 #include <QColor>
@@ -2097,7 +2100,83 @@ namespace CppProject
 			QJsonObject p;
 			p["save_id"] = MakeProp("string", "Shape timeline save_id with a committed material graph");
 			p["target"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"glsl", "hlsl", "both"}}, {"default", "both"}};
-			tools.append(MakeToolDef("compile_shader_graph_ir", "Compile a shape timeline's validated V1-V10 material graph into typed GLSL 330 and/or HLSL SM5 shader functions.", p, {"save_id"}));
+			p["verify_gpu"] = QJsonObject{{"type", "boolean"}, {"default", true}, {"description", "Compile the generated shader against the active OpenGL or D3D11 GPU driver to verify validity"}};
+			tools.append(MakeToolDef("compile_shader_graph_ir", "Compile a shape timeline's validated V1-V10 material graph into typed GLSL 330 and/or HLSL SM5 shader functions and optionally verify compilation on the live GPU driver.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["save_ids"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Optional subset of timeline save_ids to inspect (defaults to entire scene)"}};
+			tools.append(MakeToolDef("validate_rig_dag", "Validate parent, IK target/pole, look-at, and path constraint dependencies as an acyclic DAG and return topological evaluation order.", p));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Timeline save_id to receive secondary damped spring keyframes");
+			p["target_save_id"] = MakeProp("string", "Optional driver timeline save_id (defaults to parent timeline or save_id itself)");
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["step"] = QJsonObject{{"type", "number"}, {"minimum", 0.25}, {"default", 1.0}};
+			p["stiffness"] = QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"default", 40.0}};
+			p["damping"] = QJsonObject{{"type", "number"}, {"minimum", 0.0}, {"default", 6.0}};
+			p["gravity"] = QJsonObject{{"type", "number"}, {"default", -9.8}};
+			p["substeps"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 32}, {"default", 4}};
+			p["mode"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"position", "rotation_lag"}}, {"default", "position"}};
+			p["gain"] = QJsonObject{{"type", "number"}, {"default", 1.5}, {"description", "Rotation lag degrees per world unit offset when mode=rotation_lag"}};
+			tools.append(MakeToolDef("apply_spring_dynamics", "Simulate deterministic damped spring secondary motion (capes, hair, props) over a frame range and bake keyframes with full undo/redo.", p, {"save_id", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Foot or IK target timeline save_id to lock to the ground plane");
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["step"] = QJsonObject{{"type", "number"}, {"minimum", 0.25}, {"default", 1.0}};
+			p["ground_z"] = QJsonObject{{"type", "number"}, {"default", 0.0}, {"description", "World ground height Z (overridden if ground_save_id is set)"}};
+			p["ground_save_id"] = MakeProp("string", "Optional floor object save_id whose top surface provides ground Z");
+			p["foot_offset"] = QJsonObject{{"type", "number"}, {"default", 0.0}, {"description", "Vertical offset added to ground_z"}};
+			p["blend_frames"] = QJsonObject{{"type", "number"}, {"minimum", 0}, {"default", 0.0}, {"description", "Optional smooth ease-in/out frames at lock boundaries"}};
+			tools.append(MakeToolDef("lock_foot_contact", "Lock a foot or IK target timeline to a ground plane over [start_frame, end_frame] to eliminate foot sliding.", p, {"save_id", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_ids"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Subject timeline save_ids to audit"}};
+			p["obstacle_save_ids"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Optional obstacle timeline save_ids (if omitted, tests pairs within save_ids)"}};
+			p["start_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["end_frame"] = QJsonObject{{"type", "number"}, {"minimum", 0}};
+			p["step"] = QJsonObject{{"type", "number"}, {"minimum", 0.25}, {"default", 1.0}};
+			p["half_extent"] = QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"default", 8.0}, {"description", "Base proxy AABB half-extent in world units scaled by object scale"}};
+			tools.append(MakeToolDef("analyze_motion_clearance", "Read-only multiframe AABB interpenetration and clearance detector across subject and obstacle timelines.", p, {"save_ids", "start_frame", "end_frame"}));
+		}
+		{
+			QJsonObject p;
+			p["save_id"] = MakeProp("string", "Audio track timeline save_id");
+			p["fade_in_seconds"] = QJsonObject{{"type", "number"}, {"minimum", 0.0}, {"description", "Optional fade-in duration in seconds"}};
+			p["fade_out_seconds"] = QJsonObject{{"type", "number"}, {"minimum", 0.0}, {"description", "Optional fade-out duration in seconds"}};
+			p["pan"] = QJsonObject{{"type", "number"}, {"minimum", -1.0}, {"maximum", 1.0}, {"description", "Optional stereo pan (-1 left, 0 center, +1 right)"}};
+			p["fade_curve"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"linear", "equal_power", "s_curve"}}, {"description", "Optional fade curve shape"}};
+			tools.append(MakeToolDef("configure_audio_envelope", "Get or set native audio track fade-in, fade-out, fade curve, and stereo pan applied during movie audio mixing.", p, {"save_id"}));
+		}
+		{
+			QJsonObject p;
+			p["light_save_id"] = MakeProp("string", "Optional light timeline save_id to read position and strength from");
+			p["emitter_radius"] = QJsonObject{{"type", "number"}, {"minimum", 0.01}, {"default", 4.0}};
+			p["radiance"] = QJsonObject{{"type", "number"}, {"minimum", 0.0}, {"default", 1.0}};
+			p["surface_pos"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Target surface [x, y, z]"}};
+			p["surface_normal"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Unit surface normal [nx, ny, nz]"}};
+			p["volume_box"] = QJsonObject{{"type", "object"}, {"description", "Optional local volume {min:[x,y,z], max:[x,y,z], sigma_a, sigma_s, anisotropy_g, steps}"}};
+			p["ray_origin"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional ray origin [x, y, z] for local volume raymarch"}};
+			p["ray_dir"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional ray direction [dx, dy, dz]"}};
+			p["ray_distance"] = QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"default", 100.0}};
+			tools.append(MakeToolDef("evaluate_physical_lighting", "Read-only physical area emitter irradiance, penumbra half-angle, and local linear-space volume raymarch evaluator.", p));
+		}
+		{
+			QJsonObject p;
+			p["camera_save_id"] = MakeProp("string", "Optional camera save_id (defaults to active or first camera)");
+			p["chunk_radius"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 64}, {"default", 16}};
+			p["lod0_dist"] = QJsonObject{{"type", "number"}, {"minimum", 16.0}, {"default", 128.0}};
+			p["lod1_dist"] = QJsonObject{{"type", "number"}, {"minimum", 32.0}, {"default", 256.0}};
+			p["lod2_dist"] = QJsonObject{{"type", "number"}, {"minimum", 64.0}, {"default", 512.0}};
+			p["max_render_dist"] = QJsonObject{{"type", "number"}, {"minimum", 64.0}, {"default", 1024.0}};
+			p["max_active_chunks"] = QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}, {"default", 512}};
+			tools.append(MakeToolDef("plan_world_streaming", "Compute deterministic frustum culling and multi-tier LOD streaming plan for large worlds from the active camera.", p));
 		}
 		{
 			QJsonObject p;
@@ -2701,6 +2780,8 @@ namespace CppProject
 				name != "list_material_presets" && name != "list_grade_presets" && name != "get_lens_presets" && name != "render_preflight" &&
 				name != "introspect_capabilities" && name != "get_scene_snapshot" && name != "sample_timeline_motion" &&
 				name != "list_motion_presets" && name != "check_camera_visibility" && name != "check_shot_continuity" && name != "compile_shader_graph_ir" &&
+				name != "validate_rig_dag" && name != "analyze_motion_clearance" &&
+				name != "evaluate_physical_lighting" && name != "plan_world_streaming" &&
 				name != "capture_viewport" &&
 				!(name == "project_action" && args["action"].toString().toLower() == "list_presets"))
 			{
@@ -2820,6 +2901,13 @@ namespace CppProject
 		if (name == "check_shot_continuity") return ToolCheckShotContinuity(args);
 		if (name == "production_manifest") return ToolProductionManifest(args);
 		if (name == "compile_shader_graph_ir") return ToolCompileShaderGraphIr(args);
+		if (name == "validate_rig_dag") return ToolValidateRigDag(args);
+		if (name == "apply_spring_dynamics") return ToolApplySpringDynamics(args);
+		if (name == "lock_foot_contact") return ToolLockFootContact(args);
+		if (name == "analyze_motion_clearance") return ToolAnalyzeMotionClearance(args);
+		if (name == "configure_audio_envelope") return ToolConfigureAudioEnvelope(args);
+		if (name == "evaluate_physical_lighting") return ToolEvaluatePhysicalLighting(args);
+		if (name == "plan_world_streaming") return ToolPlanWorldStreaming(args);
 		if (name == "project_action") return ToolProjectAction(args);
 		if (name == "import_asset") return ToolImportAsset(args);
 		if (name == "export_world_schematic") return ToolExportWorldSchematic(args);
@@ -11072,6 +11160,8 @@ namespace CppProject
 		QJsonObject histogram;
 		QJsonObject scopesObj;
 		QString savedExrPath;
+		QString exrSource;
+		double exrMaxVal = 0.0;
 		{
 			QImage image = imageSurface->ToImage();
 			if (hasRegion)
@@ -11139,8 +11229,48 @@ namespace CppProject
 			const QString exrPath = args["exr_path"].toString().trimmed();
 			if (!exrPath.isEmpty())
 			{
-				const QImage rgba = image.format() == QImage::Format_RGBA8888 ? image : image.convertToFormat(QImage::Format_RGBA8888);
-				const auto exrBytes = Render::EncodeLinearRgbaExr(rgba.constBits(), rgba.width(), rgba.height());
+				std::vector<std::uint8_t> exrBytes;
+				const bool canReadNativeHdr = !hasRegion && !args.contains("lut_path") &&
+					!args.contains("selective_hsl") && !args.contains("denoise") &&
+					renderPass == e_render_pass_COMBINED && renderer == e_renderer_REALISTIC;
+				if (canReadNativeHdr && global::render_surface_hdr.Size() > 0)
+				{
+					Surface* hdrSurf = FindSurface(global::render_surface_hdr.Value(IntType(0)).ToInt());
+					if (hdrSurf && hdrSurf->frameBuffer &&
+						hdrSurf->size.width() == width && hdrSurf->size.height() == height &&
+						(hdrSurf->frameBuffer->format == surface_rgba32float || hdrSurf->frameBuffer->format == surface_rgba16float))
+					{
+						const int nPx = width * height;
+						if (hdrSurf->frameBuffer->format == surface_rgba32float)
+						{
+							std::vector<float> fbuf(std::size_t(nPx) * 4u, 0.0f);
+							hdrSurf->frameBuffer->CopyData(true, reinterpret_cast<uchar*>(fbuf.data()));
+							for (float v : fbuf)
+								if (std::isfinite(v) && v > exrMaxVal) exrMaxVal = v;
+							exrBytes = Render::EncodeLinearFloatRgbaExr(fbuf.data(), width, height);
+							exrSource = "hdr_float32";
+						}
+						else
+						{
+							std::vector<std::uint16_t> hbuf(std::size_t(nPx) * 4u, 0u);
+							hdrSurf->frameBuffer->CopyData(true, reinterpret_cast<uchar*>(hbuf.data()));
+							for (std::uint16_t h : hbuf)
+							{
+								const float v = Render::DecodeHalfToFloat(h);
+								if (std::isfinite(v) && v > exrMaxVal) exrMaxVal = v;
+							}
+							exrBytes = Render::EncodeLinearHalfRgbaExr(hbuf.data(), width, height);
+							exrSource = "hdr_float16";
+						}
+					}
+				}
+				if (exrBytes.empty())
+				{
+					const QImage rgba = image.format() == QImage::Format_RGBA8888 ? image : image.convertToFormat(QImage::Format_RGBA8888);
+					exrBytes = Render::EncodeLinearRgbaExr(rgba.constBits(), rgba.width(), rgba.height());
+					exrSource = "srgb_linearized";
+					exrMaxVal = 1.0;
+				}
 				if (exrBytes.empty() || !QDir().mkpath(QFileInfo(exrPath).absolutePath()))
 					return MakeTextResult("Failed to encode linear OpenEXR file.", true);
 				QSaveFile exrFile(exrPath);
@@ -11231,7 +11361,11 @@ namespace CppProject
 		if (!savePath.isEmpty())
 			meta["saved_path"] = savePath;
 		if (!savedExrPath.isEmpty())
+		{
 			meta["exr_path"] = savedExrPath;
+			meta["exr_source"] = exrSource;
+			meta["exr_max_value"] = exrMaxVal;
+		}
 
 		mark("response");
 		renderSucceeded = true;
@@ -12610,12 +12744,612 @@ namespace CppProject
 		if (!tl || !MaterialGraph::Supports(tl) || !tl->materialGraph || !tl->materialGraph->compiled)
 			return MakeTextResult("Shape timeline with a committed material graph is required.", true);
 		const QString target = args["target"].toString("both").trimmed().toLower();
+		const bool verifyGpu = args["verify_gpu"].toBool(true);
+		const std::string glslIr = MaterialGraph::CompileGraphToShader(*tl->materialGraph->compiled, MaterialGraph::ShaderTarget::Glsl330);
+		const std::string hlslIr = MaterialGraph::CompileGraphToShader(*tl->materialGraph->compiled, MaterialGraph::ShaderTarget::HlslSm5);
 		QJsonObject out{{"save_id", tl->save_id.ToStr().QStr()}};
 		if (target == "glsl" || target == "both")
-			out["glsl"] = QString::fromStdString(MaterialGraph::CompileGraphToShader(*tl->materialGraph->compiled, MaterialGraph::ShaderTarget::Glsl330));
+			out["glsl"] = QString::fromStdString(glslIr);
 		if (target == "hlsl" || target == "both")
-			out["hlsl"] = QString::fromStdString(MaterialGraph::CompileGraphToShader(*tl->materialGraph->compiled, MaterialGraph::ShaderTarget::HlslSm5));
+			out["hlsl"] = QString::fromStdString(hlslIr);
+		if (verifyGpu)
+		{
+			bool ok = false;
+			QString backend = "none";
+			QString logText;
+		#if OS_WINDOWS
+			if (IS_D3D11)
+			{
+				backend = "d3d11";
+				const std::string fullHlsl = hlslIr +
+					"\nfloat4 main(float2 vUv : TEXCOORD0) : SV_TARGET {\n"
+					"    float3 c; float r, m, e;\n"
+					"    eval_material_graph(vUv, c, r, m, e);\n"
+					"    return float4(c + e * 0.001 + r * 0.001 + m * 0.001, 1.0);\n"
+					"}\n";
+				ID3DBlob* blob = nullptr;
+				ID3DBlob* errs = nullptr;
+				const HRESULT hr = D3DCompile(fullHlsl.c_str(), fullHlsl.size(), nullptr, nullptr, nullptr,
+					"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &blob, &errs);
+				ok = SUCCEEDED(hr) && blob != nullptr;
+				if (errs)
+					logText = QString::fromUtf8(static_cast<const char*>(errs->GetBufferPointer()), int(errs->GetBufferSize()));
+				if (errs) errs->Release();
+				if (blob) blob->Release();
+			}
+			else
+		#endif
+			if (IS_OPENGL)
+			{
+				backend = "opengl";
+				if (QOpenGLContext::currentContext() || (GFX && GFX->glContext))
+				{
+					const QString fullGlsl = QString::fromLatin1("#version 120\n") +
+						QString::fromStdString(glslIr) +
+						QString::fromLatin1(
+							"\nvoid main() {\n"
+							"    vec3 c; float r, m, e;\n"
+							"    eval_material_graph(vec2(0.5, 0.5), c, r, m, e);\n"
+							"    gl_FragColor = vec4(c + vec3(e * 0.001 + r * 0.001 + m * 0.001), 1.0);\n"
+							"}\n");
+					QOpenGLShader shader(QOpenGLShader::Fragment);
+					ok = shader.compileSourceCode(fullGlsl);
+					logText = shader.log();
+				}
+				else
+					logText = "No active OpenGL context";
+			}
+			out["gpu_verified"] = ok;
+			out["gpu_backend"] = backend;
+			if (!logText.isEmpty())
+				out["gpu_log"] = logText;
+		}
 		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolValidateRigDag(const QJsonObject& args)
+	{
+		QSet<QString> filter;
+		if (args.contains("save_ids") && args["save_ids"].isArray())
+		{
+			for (const auto& v : args["save_ids"].toArray())
+				filter.insert(v.toString().trimmed());
+		}
+
+		std::map<std::string, std::vector<std::string>> deps;
+		int edgeCount = 0;
+		auto addEdge = [&](const std::string& from, const VarType& targetRef) {
+			if (targetRef == null_ || targetRef == global::_app->id) return;
+			if (auto* dep = ObjTypeOpt(obj_timeline, targetRef.ToInt()))
+			{
+				const std::string to = dep->save_id.ToStr().QStr().toStdString();
+				if (!to.empty())
+				{
+					deps[from].push_back(to);
+					if (deps.find(to) == deps.end()) deps[to] = {};
+					++edgeCount;
+				}
+			}
+		};
+
+		const int constraintChannels[] = {
+			e_value_IK_TARGET, e_value_IK_TARGET_ANGLE, e_value_LOOK_AT_TARGET,
+			e_value_PATH_OBJ, e_value_BEND_IK_TARGET
+		};
+
+		withAll(obj_timeline, noone)
+		{
+			obj_timeline* tl = ObjTypeOpt(obj_timeline, self->id);
+			if (!tl) continue;
+			const QString sid = tl->save_id.ToStr().QStr();
+			if (!filter.isEmpty() && !filter.contains(sid)) continue;
+			const std::string node = sid.toStdString();
+			if (deps.find(node) == deps.end()) deps[node] = {};
+			addEdge(node, tl->parent);
+			for (int ch : constraintChannels)
+				addEdge(node, tl->value.Value(ch));
+		}
+
+		const auto res = Animation::ValidateConstraintDag(deps);
+		QJsonArray orderArr, cycleArr;
+		for (const auto& s : res.order) orderArr.append(QString::fromStdString(s));
+		for (const auto& s : res.cycleNodes) cycleArr.append(QString::fromStdString(s));
+		return MakeJsonResult(QJsonObject{
+			{"valid", res.valid},
+			{"node_count", int(deps.size())},
+			{"edge_count", edgeCount},
+			{"evaluation_order", orderArr},
+			{"cycle_nodes", cycleArr}
+		});
+	}
+
+	QJsonObject McpServer::ToolApplySpringDynamics(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image" ||
+			global::_app->timeline_playing)
+			return MakeTextResult("Pause playback and finish active exports before applying spring dynamics.", true);
+		obj_timeline* tl = FindTimelineBySaveId(args["save_id"].toString());
+		if (!tl) return MakeTextResult("Timeline not found.", true);
+		obj_timeline* driver = tl;
+		if (args.contains("target_save_id") && !args["target_save_id"].toString().trimmed().isEmpty())
+		{
+			driver = FindTimelineBySaveId(args["target_save_id"].toString());
+			if (!driver) return MakeTextResult("Driver target timeline not found.", true);
+		}
+		else if (tl->parent != global::_app->id)
+		{
+			if (auto* p = ObjTypeOpt(obj_timeline, tl->parent.ToInt()))
+				driver = p;
+		}
+		const double sf = args["start_frame"].toDouble(-1.0);
+		const double ef = args["end_frame"].toDouble(-1.0);
+		const double step = std::max(0.25, args["step"].toDouble(1.0));
+		if (!std::isfinite(sf) || !std::isfinite(ef) || sf < 0.0 || ef <= sf)
+			return MakeTextResult("Provide valid start_frame < end_frame.", true);
+		const QString mode = args["mode"].toString("position").trimmed().toLower();
+		if (mode != "position" && mode != "rotation_lag")
+			return MakeTextResult("mode must be 'position' or 'rotation_lag'.", true);
+
+		QVector<double> frames;
+		for (double f = sf; f <= ef + 1e-6 && frames.size() < 240; f += step)
+			frames.push_back(f);
+		if (frames.size() < 2)
+			return MakeTextResult("Frame range must produce at least 2 samples.", true);
+
+		auto* app = global::_app;
+		const VarType prevMarker = app->timeline_marker;
+		const VarType prevMarkerPrev = app->timeline_marker_previous;
+		VarType savedEnv = null_;
+		std::vector<std::array<double, 3>> driverPos;
+		driverPos.reserve(frames.size());
+		{
+			auto restore = qScopeGuard([&]() {
+				app->timeline_marker = prevMarker;
+				app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+				app->timeline_marker_previous = prevMarkerPrev;
+			});
+			for (int i = 0; i < frames.size(); ++i)
+			{
+				app->timeline_marker = frames[i];
+				VarType env = app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+				if (i == 0) savedEnv = env;
+				driverPos.push_back({
+					driver->world_pos.Value(X_).ToReal(),
+					driver->world_pos.Value(Y_).ToReal(),
+					driver->world_pos.Value(Z_).ToReal()
+				});
+			}
+		}
+
+		const double fps = std::max(1.0, app->project_tempo.ToReal());
+		Animation::SpringConfig cfg;
+		cfg.stiffness = std::max(0.1, args["stiffness"].toDouble(40.0));
+		cfg.damping = std::max(0.0, args["damping"].toDouble(6.0));
+		cfg.gravity = args["gravity"].toDouble(-9.8);
+		cfg.dt = step / fps;
+		cfg.substeps = std::clamp(args["substeps"].toInt(4), 1, 32);
+		const double gain = args["gain"].toDouble(1.5);
+
+		const auto simulated = Animation::SimulateSpringFollower(driverPos, cfg);
+		int keysWritten = 0;
+		double maxDisplacement = 0.0;
+		const QString sid = tl->save_id.ToStr().QStr();
+		for (int i = 0; i < frames.size() && i < int(simulated.size()); ++i)
+		{
+			const double dx = simulated[i][0] - driverPos[i][0];
+			const double dy = simulated[i][1] - driverPos[i][1];
+			const double dz = simulated[i][2] - driverPos[i][2];
+			maxDisplacement = std::max(maxDisplacement, std::sqrt(dx * dx + dy * dy + dz * dz));
+			QJsonObject vals;
+			if (mode == "position")
+			{
+				vals["POS_X"] = simulated[i][0];
+				vals["POS_Y"] = simulated[i][1];
+				vals["POS_Z"] = simulated[i][2];
+			}
+			else
+			{
+				vals["ROT_X"] = std::clamp(dy * gain, -85.0, 85.0);
+				vals["ROT_Y"] = std::clamp(-dx * gain, -85.0, 85.0);
+				vals["ROT_Z"] = std::clamp(dz * gain * 0.5, -85.0, 85.0);
+			}
+			QJsonObject r = ToolAddKeyframe(QJsonObject{{"save_id", sid}, {"frame", frames[i]}, {"values", vals}});
+			if (!r["isError"].toBool()) ++keysWritten;
+		}
+		return MakeJsonResult(QJsonObject{
+			{"save_id", sid},
+			{"driver_save_id", driver->save_id.ToStr().QStr()},
+			{"mode", mode},
+			{"keyframes_written", keysWritten},
+			{"max_displacement", maxDisplacement}
+		});
+	}
+
+	QJsonObject McpServer::ToolLockFootContact(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image" ||
+			global::_app->timeline_playing)
+			return MakeTextResult("Pause playback and finish active exports before locking foot contact.", true);
+		obj_timeline* tl = FindTimelineBySaveId(args["save_id"].toString());
+		if (!tl) return MakeTextResult("Timeline not found.", true);
+		const double sf = args["start_frame"].toDouble(-1.0);
+		const double ef = args["end_frame"].toDouble(-1.0);
+		const double step = std::max(0.25, args["step"].toDouble(1.0));
+		if (!std::isfinite(sf) || !std::isfinite(ef) || sf < 0.0 || ef <= sf)
+			return MakeTextResult("Provide valid start_frame < end_frame.", true);
+
+		double groundZ = args["ground_z"].toDouble(0.0);
+		if (args.contains("ground_save_id") && !args["ground_save_id"].toString().trimmed().isEmpty())
+		{
+			obj_timeline* g = FindTimelineBySaveId(args["ground_save_id"].toString());
+			if (!g) return MakeTextResult("Ground object timeline not found.", true);
+			groundZ = g->world_pos.Value(Z_).ToReal() + std::max(0.0, g->value.Value(e_value_SCA_Z).ToReal()) * 8.0;
+		}
+		const double footOffset = args["foot_offset"].toDouble(0.0);
+		const double targetZ = groundZ + footOffset;
+		const double blendFrames = std::max(0.0, args["blend_frames"].toDouble(0.0));
+
+		QVector<double> frames;
+		for (double f = sf; f <= ef + 1e-6 && frames.size() < 240; f += step)
+			frames.push_back(f);
+		if (frames.size() < 2)
+			return MakeTextResult("Frame range must produce at least 2 samples.", true);
+
+		auto* app = global::_app;
+		const VarType prevMarker = app->timeline_marker;
+		const VarType prevMarkerPrev = app->timeline_marker_previous;
+		VarType savedEnv = null_;
+		QVector<std::array<double, 3>> origPos;
+		origPos.reserve(frames.size());
+		{
+			auto restore = qScopeGuard([&]() {
+				app->timeline_marker = prevMarker;
+				app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+				app->timeline_marker_previous = prevMarkerPrev;
+			});
+			for (int i = 0; i < frames.size(); ++i)
+			{
+				app->timeline_marker = frames[i];
+				VarType env = app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+				if (i == 0) savedEnv = env;
+				origPos.push_back({
+					tl->value.Value(e_value_POS_X).ToReal(),
+					tl->value.Value(e_value_POS_Y).ToReal(),
+					tl->value.Value(e_value_POS_Z).ToReal()
+				});
+			}
+		}
+
+		const double plantX = origPos[0][0];
+		const double plantY = origPos[0][1];
+		int keysWritten = 0;
+		const QString sid = tl->save_id.ToStr().QStr();
+		for (int i = 0; i < frames.size(); ++i)
+		{
+			double w = 1.0;
+			if (blendFrames > 0.0)
+			{
+				const double distStart = frames[i] - sf;
+				const double distEnd = ef - frames[i];
+				const double wIn = std::clamp(distStart / blendFrames, 0.0, 1.0);
+				const double wOut = std::clamp(distEnd / blendFrames, 0.0, 1.0);
+				w = std::min(wIn, wOut);
+			}
+			QJsonObject vals{
+				{"POS_X", origPos[i][0] + (plantX - origPos[i][0]) * w},
+				{"POS_Y", origPos[i][1] + (plantY - origPos[i][1]) * w},
+				{"POS_Z", origPos[i][2] + (targetZ - origPos[i][2]) * w}
+			};
+			QJsonObject r = ToolAddKeyframe(QJsonObject{{"save_id", sid}, {"frame", frames[i]}, {"values", vals}});
+			if (!r["isError"].toBool()) ++keysWritten;
+		}
+		return MakeJsonResult(QJsonObject{
+			{"save_id", sid},
+			{"plant_x", plantX},
+			{"plant_y", plantY},
+			{"target_z", targetZ},
+			{"keyframes_written", keysWritten}
+		});
+	}
+
+	QJsonObject McpServer::ToolAnalyzeMotionClearance(const QJsonObject& args)
+	{
+		if (global::_app->window_state.QStr() == "export_movie" || global::_app->window_state.QStr() == "export_image" ||
+			global::_app->timeline_playing)
+			return MakeTextResult("Pause playback and finish active exports before analyzing clearance.", true);
+		const QJsonArray subArr = args["save_ids"].toArray();
+		if (subArr.isEmpty() || subArr.size() > 32)
+			return MakeTextResult("save_ids must contain 1 to 32 timeline IDs.", true);
+		QVector<obj_timeline*> subjects, obstacles;
+		for (const auto& v : subArr)
+		{
+			obj_timeline* tl = FindTimelineBySaveId(v.toString().trimmed());
+			if (!tl) return MakeTextResult("Timeline not found: " + v.toString(), true);
+			subjects.push_back(tl);
+		}
+		const bool hasExplicitObstacles = args.contains("obstacle_save_ids") && args["obstacle_save_ids"].isArray() && !args["obstacle_save_ids"].toArray().isEmpty();
+		if (hasExplicitObstacles)
+		{
+			for (const auto& v : args["obstacle_save_ids"].toArray())
+			{
+				obj_timeline* tl = FindTimelineBySaveId(v.toString().trimmed());
+				if (!tl) return MakeTextResult("Obstacle timeline not found: " + v.toString(), true);
+				obstacles.push_back(tl);
+			}
+		}
+		const double sf = args["start_frame"].toDouble(-1.0);
+		const double ef = args["end_frame"].toDouble(-1.0);
+		const double step = std::max(0.25, args["step"].toDouble(1.0));
+		const double baseHalf = std::max(0.1, args["half_extent"].toDouble(8.0));
+		if (!std::isfinite(sf) || !std::isfinite(ef) || sf < 0.0 || ef <= sf)
+			return MakeTextResult("Provide valid start_frame < end_frame.", true);
+
+		QVector<double> frames;
+		for (double f = sf; f <= ef + 1e-6 && frames.size() < 128; f += step)
+			frames.push_back(f);
+		if (frames.isEmpty())
+			return MakeTextResult("No frames to analyze.", true);
+
+		auto makeAabb = [&](obj_timeline* tl) {
+			const double x = tl->world_pos.Value(X_).ToReal();
+			const double y = tl->world_pos.Value(Y_).ToReal();
+			const double z = tl->world_pos.Value(Z_).ToReal();
+			const double hx = std::max(0.1, std::abs(tl->value.Value(e_value_SCA_X).ToReal())) * baseHalf;
+			const double hy = std::max(0.1, std::abs(tl->value.Value(e_value_SCA_Y).ToReal())) * baseHalf;
+			const double hz = std::max(0.1, std::abs(tl->value.Value(e_value_SCA_Z).ToReal())) * baseHalf;
+			return Animation::Aabb3D{{x - hx, y - hy, z - hz}, {x + hx, y + hy, z + hz}};
+		};
+
+		auto* app = global::_app;
+		const VarType prevMarker = app->timeline_marker;
+		const VarType prevMarkerPrev = app->timeline_marker_previous;
+		const VarType prevChanged = app->project_changed;
+		VarType savedEnv = null_;
+		auto restore = qScopeGuard([&]() {
+			app->timeline_marker = prevMarker;
+			app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+			app->timeline_marker_previous = prevMarkerPrev;
+			app->project_changed = prevChanged;
+		});
+
+		QJsonArray penetrations;
+		double maxPen = 0.0;
+		for (int fi = 0; fi < frames.size(); ++fi)
+		{
+			app->timeline_marker = frames[fi];
+			VarType env = app_update_animate(ScopeAny(app->id), true, savedEnv, true);
+			if (fi == 0) savedEnv = env;
+
+			if (hasExplicitObstacles)
+			{
+				for (obj_timeline* a : subjects)
+				{
+					const auto boxA = makeAabb(a);
+					for (obj_timeline* b : obstacles)
+					{
+						if (a == b) continue;
+						const double d = boxA.PenetrationDepth(makeAabb(b));
+						if (d > 1e-6)
+						{
+							maxPen = std::max(maxPen, d);
+							penetrations.append(QJsonObject{
+								{"frame", frames[fi]},
+								{"a_save_id", a->save_id.ToStr().QStr()},
+								{"b_save_id", b->save_id.ToStr().QStr()},
+								{"depth", d}
+							});
+						}
+					}
+				}
+			}
+			else
+			{
+				for (int i = 0; i < subjects.size(); ++i)
+				{
+					const auto boxA = makeAabb(subjects[i]);
+					for (int j = i + 1; j < subjects.size(); ++j)
+					{
+						const double d = boxA.PenetrationDepth(makeAabb(subjects[j]));
+						if (d > 1e-6)
+						{
+							maxPen = std::max(maxPen, d);
+							penetrations.append(QJsonObject{
+								{"frame", frames[fi]},
+								{"a_save_id", subjects[i]->save_id.ToStr().QStr()},
+								{"b_save_id", subjects[j]->save_id.ToStr().QStr()},
+								{"depth", d}
+							});
+						}
+					}
+				}
+			}
+		}
+
+		return MakeJsonResult(QJsonObject{
+			{"clear", penetrations.isEmpty()},
+			{"max_penetration", maxPen},
+			{"collision_count", penetrations.size()},
+			{"penetrations", penetrations}
+		});
+	}
+
+	QJsonObject McpServer::ToolConfigureAudioEnvelope(const QJsonObject& args)
+	{
+		obj_timeline* tl = FindTimelineBySaveId(args["save_id"].toString());
+		if (!tl || tl->type != e_tl_type_AUDIO_TRACK)
+			return MakeTextResult("An existing audio track timeline save_id is required.", true);
+		bool changed = false;
+		if (args.contains("fade_in_seconds"))
+		{
+			const double v = args["fade_in_seconds"].toDouble(-1.0);
+			if (!std::isfinite(v) || v < 0.0) return MakeTextResult("fade_in_seconds must be >= 0.", true);
+			tl->audio_fade_in = v;
+			changed = true;
+		}
+		if (args.contains("fade_out_seconds"))
+		{
+			const double v = args["fade_out_seconds"].toDouble(-1.0);
+			if (!std::isfinite(v) || v < 0.0) return MakeTextResult("fade_out_seconds must be >= 0.", true);
+			tl->audio_fade_out = v;
+			changed = true;
+		}
+		if (args.contains("pan"))
+		{
+			const double v = args["pan"].toDouble(0.0);
+			if (!std::isfinite(v) || v < -1.0 || v > 1.0) return MakeTextResult("pan must be in [-1, 1].", true);
+			tl->audio_pan = v;
+			changed = true;
+		}
+		if (args.contains("fade_curve"))
+		{
+			const QString c = args["fade_curve"].toString().trimmed().toLower();
+			if (c == "linear") tl->audio_fade_curve = 0;
+			else if (c == "equal_power") tl->audio_fade_curve = 1;
+			else if (c == "s_curve") tl->audio_fade_curve = 2;
+			else return MakeTextResult("fade_curve must be linear, equal_power, or s_curve.", true);
+			changed = true;
+		}
+		if (changed)
+			global::_app->project_changed = true;
+
+		const QString curveName = tl->audio_fade_curve == 0 ? "linear" : (tl->audio_fade_curve == 2 ? "s_curve" : "equal_power");
+		const auto panGains = AudioStereoPanGain(tl->audio_pan);
+		return MakeJsonResult(QJsonObject{
+			{"save_id", tl->save_id.ToStr().QStr()},
+			{"fade_in_seconds", tl->audio_fade_in},
+			{"fade_out_seconds", tl->audio_fade_out},
+			{"pan", tl->audio_pan},
+			{"fade_curve", curveName},
+			{"left_gain", panGains.left},
+			{"right_gain", panGains.right},
+			{"changed", changed}
+		});
+	}
+
+	QJsonObject McpServer::ToolEvaluatePhysicalLighting(const QJsonObject& args)
+	{
+		auto readVec3 = [](const QJsonValue& v, std::array<double, 3> def) -> std::array<double, 3> {
+			const QJsonArray a = v.toArray();
+			if (a.size() == 3)
+				return {a[0].toDouble(def[0]), a[1].toDouble(def[1]), a[2].toDouble(def[2])};
+			return def;
+		};
+		auto normalize3 = [](std::array<double, 3> v) -> std::array<double, 3> {
+			const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+			return l > 1e-12 ? std::array<double, 3>{v[0] / l, v[1] / l, v[2] / l} : std::array<double, 3>{0.0, 0.0, 1.0};
+		};
+
+		std::array<double, 3> lightPos{0.0, 0.0, 40.0};
+		double radiance = std::max(0.0, args["radiance"].toDouble(1.0));
+		if (args.contains("light_save_id") && !args["light_save_id"].toString().trimmed().isEmpty())
+		{
+			obj_timeline* ltl = FindTimelineBySaveId(args["light_save_id"].toString());
+			if (!ltl) return MakeTextResult("Light timeline not found.", true);
+			lightPos = {ltl->world_pos.Value(X_).ToReal(), ltl->world_pos.Value(Y_).ToReal(), ltl->world_pos.Value(Z_).ToReal()};
+			const double str = ltl->value.Value(e_value_LIGHT_STRENGTH).ToReal();
+			if (str > 0.0 && !args.contains("radiance"))
+				radiance = str;
+		}
+		const double radius = std::max(0.01, args["emitter_radius"].toDouble(4.0));
+		const auto surfPos = readVec3(args["surface_pos"], {0.0, 0.0, 0.0});
+		const auto surfNorm = normalize3(readVec3(args["surface_normal"], {0.0, 0.0, 1.0}));
+		const std::array<double, 3> toLight{lightPos[0] - surfPos[0], lightPos[1] - surfPos[1], lightPos[2] - surfPos[2]};
+		const double dist = std::sqrt(toLight[0] * toLight[0] + toLight[1] * toLight[1] + toLight[2] * toLight[2]);
+		const auto lightDir = normalize3(toLight);
+		const double nDotL = std::max(0.0, surfNorm[0] * lightDir[0] + surfNorm[1] * lightDir[1] + surfNorm[2] * lightDir[2]);
+		const double irradiance = Render::AreaEmitterIrradiance(radiance, radius, dist, nDotL);
+		const double penumbraDeg = Render::AreaPenumbraHalfAngleRad(radius, std::max(dist, 1e-4)) * (180.0 / Render::Pi);
+
+		QJsonObject out{
+			{"distance", dist},
+			{"n_dot_l", nDotL},
+			{"area_irradiance", irradiance},
+			{"penumbra_half_angle_deg", penumbraDeg}
+		};
+
+		if (args.contains("volume_box") && args["volume_box"].isObject())
+		{
+			const QJsonObject vb = args["volume_box"].toObject();
+			Render::LocalVolumeBox box;
+			box.min = readVec3(vb["min"], {-20.0, -20.0, 0.0});
+			box.max = readVec3(vb["max"], {20.0, 20.0, 40.0});
+			box.sigmaA = std::max(0.0, vb["sigma_a"].toDouble(0.02));
+			box.sigmaS = std::max(0.0, vb["sigma_s"].toDouble(0.08));
+			box.anisotropyG = std::clamp(vb["anisotropy_g"].toDouble(0.4), -0.99, 0.99);
+			const int steps = std::clamp(vb["steps"].toInt(64), 4, 256);
+			const auto rayOrigin = readVec3(args["ray_origin"], {0.0, -60.0, 16.0});
+			const auto rayDir = normalize3(readVec3(args["ray_dir"], {0.0, 1.0, 0.0}));
+			const double rayDist = std::max(0.1, args["ray_distance"].toDouble(120.0));
+			const auto vr = Render::IntegrateLocalVolumeRay(
+				rayOrigin, rayDir, rayDist, box, lightDir, {radiance, radiance, radiance}, steps);
+			out["volume"] = QJsonObject{
+				{"transmittance", vr.transmittance},
+				{"in_scattered", QJsonArray{vr.inScattered[0], vr.inScattered[1], vr.inScattered[2]}},
+				{"steps_taken", vr.stepsTaken}
+			};
+		}
+		return MakeJsonResult(out);
+	}
+
+	QJsonObject McpServer::ToolPlanWorldStreaming(const QJsonObject& args)
+	{
+		obj_timeline* cam = nullptr;
+		if (args.contains("camera_save_id") && !args["camera_save_id"].toString().trimmed().isEmpty())
+			cam = FindTimelineBySaveId(args["camera_save_id"].toString());
+		else if (global::_app->timeline_camera != null_)
+			cam = ObjTypeOpt(obj_timeline, global::_app->timeline_camera.ToInt());
+		if (!cam)
+		{
+			withAll(obj_timeline, noone)
+			{
+				obj_timeline* tl = ObjTypeOpt(obj_timeline, self->id);
+				if (tl && tl->type == e_tl_type_CAMERA) { cam = tl; break; }
+			}
+		}
+
+		WorldLod::Vec3 camPos{0.0, 0.0, 64.0};
+		WorldLod::Vec3 camFwd{0.0, 1.0, 0.0};
+		double vfov = 45.0;
+		double aspect = 16.0 / 9.0;
+		if (cam)
+		{
+			camPos = {cam->world_pos.Value(X_).ToReal(), cam->world_pos.Value(Y_).ToReal(), cam->world_pos.Value(Z_).ToReal()};
+			const double rx = cam->value.Value(e_value_ROT_X).ToReal() * (3.14159265358979323846 / 180.0);
+			const double rz = cam->value.Value(e_value_ROT_Z).ToReal() * (3.14159265358979323846 / 180.0);
+			camFwd = { -std::sin(rz) * std::cos(rx), std::cos(rz) * std::cos(rx), -std::sin(rx) };
+			const double f = cam->value.Value(e_value_CAM_FOV).ToReal();
+			if (f >= 5.0 && f <= 165.0) vfov = f;
+		}
+
+		const int radius = std::clamp(args["chunk_radius"].toInt(16), 1, 64);
+		WorldLod::LodConfig cfg;
+		cfg.lod0MaxDist = std::max(16.0, args["lod0_dist"].toDouble(128.0));
+		cfg.lod1MaxDist = std::max(cfg.lod0MaxDist, args["lod1_dist"].toDouble(256.0));
+		cfg.lod2MaxDist = std::max(cfg.lod1MaxDist, args["lod2_dist"].toDouble(512.0));
+		cfg.maxRenderDist = std::max(cfg.lod2MaxDist, args["max_render_dist"].toDouble(1024.0));
+		cfg.maxActiveChunks = std::size_t(std::clamp(args["max_active_chunks"].toInt(512), 1, 4096));
+
+		const int centerCx = int(std::floor(camPos.x / 16.0));
+		const int centerCz = int(std::floor(camPos.y / 16.0));
+		std::vector<WorldLod::ChunkCoord> chunks;
+		chunks.reserve(std::size_t((2 * radius + 1) * (2 * radius + 1)));
+		for (int dx = -radius; dx <= radius; ++dx)
+			for (int dz = -radius; dz <= radius; ++dz)
+				chunks.push_back({centerCx + dx, centerCz + dz, -64, 320, WorldLod::LodLevel::Culled});
+
+		const auto frustum = WorldLod::BuildCameraFrustum(camPos, camFwd, {0.0, 0.0, 1.0}, vfov, aspect, 1.0, cfg.maxRenderDist);
+		const auto plan = WorldLod::ComputeStreamingPlan(chunks, camPos, frustum, cfg);
+
+		return MakeJsonResult(QJsonObject{
+			{"camera_save_id", cam ? cam->save_id.ToStr().QStr() : QString()},
+			{"total_evaluated", qint64(plan.totalEvaluated)},
+			{"active_chunks", qint64(plan.active.size())},
+			{"frustum_culled", qint64(plan.frustumCulled)},
+			{"distance_culled", qint64(plan.distanceCulled)},
+			{"budget_culled", qint64(plan.budgetCulled)},
+			{"lod_counts", QJsonArray{qint64(plan.lodCounts[0]), qint64(plan.lodCounts[1]), qint64(plan.lodCounts[2]), qint64(plan.lodCounts[3])}},
+			{"estimated_vertex_ratio", plan.estimatedVertexRatio}
+		});
 	}
 
 	QJsonObject McpServer::ToolListEnums()

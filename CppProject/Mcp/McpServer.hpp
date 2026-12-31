@@ -160,6 +160,13 @@ namespace CppProject
 		QJsonObject ToolCheckShotContinuity(const QJsonObject& args);
 		QJsonObject ToolProductionManifest(const QJsonObject& args);
 		QJsonObject ToolCompileShaderGraphIr(const QJsonObject& args);
+		QJsonObject ToolValidateRigDag(const QJsonObject& args);
+		QJsonObject ToolApplySpringDynamics(const QJsonObject& args);
+		QJsonObject ToolLockFootContact(const QJsonObject& args);
+		QJsonObject ToolAnalyzeMotionClearance(const QJsonObject& args);
+		QJsonObject ToolConfigureAudioEnvelope(const QJsonObject& args);
+		QJsonObject ToolEvaluatePhysicalLighting(const QJsonObject& args);
+		QJsonObject ToolPlanWorldStreaming(const QJsonObject& args);
 		QJsonObject ToolProjectAction(const QJsonObject& args);
 		QJsonObject ToolImportAsset(const QJsonObject& args);
 		QJsonObject ToolImportAssetToScene(const QJsonObject& args);

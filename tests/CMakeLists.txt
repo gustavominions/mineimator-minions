@@ -18,7 +18,7 @@ foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette 
 endforeach()
 
 if(TARGET Qt5::Core)
-	foreach(TEST keyframe_batch project_backup legacy_vertex_inputs material_graph_json animation_layer_document production_manifest_ids motion_library)
+	foreach(TEST keyframe_batch project_backup legacy_vertex_inputs material_graph_json animation_layer_document production_manifest_ids motion_library grade_preset_utf8)
 		add_executable(${TEST} ${TEST}.cpp)
 		target_compile_features(${TEST} PRIVATE cxx_std_17)
 		target_include_directories(${TEST} PRIVATE "../CppProject")

@@ -1397,16 +1397,21 @@ namespace CppProject
 			}
 				surface_reset_target();
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-				if (type == /*"diffuse"*/ STR(1060) && qEnvironmentVariableIsSet("MINEIMATOR_TEXTURE_TIMING_QA"))
+				if (type == /*"diffuse"*/ STR(1060) && qEnvironmentVariableIsSet("MINEIMATOR_TEXTURE_GEOMETRY_QA"))
 				{
 					const QString path = anifiles.ValueRef(t).ToStr().QStr();
-					const QString marker = "assets/minions_timing/textures/block/";
+					const QString marker = "assets/minions_geometry/textures/block/";
 					if (path.contains(marker))
 					{
 						const QString textureName = path.mid(path.lastIndexOf(marker) + marker.size());
-						const IntType color = surface_getpixel_once(anisurf.ValueRef(f), IntType(dx + RealType(blocksize) * 0.5), IntType(dy + RealType(blocksize) * 0.5)).ToInt();
-						std::fprintf(stderr, "TEXTURE_TIMING %s %d %d %d %d\n", textureName.toUtf8().constData(), int(f),
-							int(color_get_red(color)), int(color_get_green(color)), int(color_get_blue(color)));
+						for (int q = 0; q < 4; ++q)
+						{
+							const IntType px = IntType(dx + RealType(blocksize) * (q % 2 ? 0.75 : 0.25));
+							const IntType py = IntType(dy + RealType(blocksize) * (q / 2 ? 0.75 : 0.25));
+							const IntType color = surface_getpixel_once(anisurf.ValueRef(f), px, py).ToInt();
+							std::fprintf(stderr, "TEXTURE_GEOMETRY %s %d %d %d %d %d\n", textureName.toUtf8().constData(), int(f), q,
+								int(color_get_red(color)), int(color_get_green(color)), int(color_get_blue(color)));
+						}
 						std::fflush(stderr);
 					}
 				}

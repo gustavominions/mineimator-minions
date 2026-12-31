@@ -1,20 +1,16 @@
-name: texture timing native
+name: texture geometry native
 
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_texture_animation_timing.py'
-      - 'CppProject/Generated/Scripts76.cpp'
-      - 'CppProject/World/TextureAnimationTiming.hpp'
-      - 'CppProject/Function/PackCache.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: texture-timing-${{ github.ref }}
+  group: texture-geometry-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -58,7 +54,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -120,11 +116,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
-      - name: native texture timing baseline
+      - name: native texture geometry baseline
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          printf 'native texture timing revision: %s\n' "$GITHUB_SHA"
+          printf 'native texture geometry revision: %s\n' "$GITHUB_SHA"
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
@@ -133,7 +129,7 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          export MINEIMATOR_TEXTURE_TIMING_QA=1 QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_TEXTURE_GEOMETRY_QA=1 QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -219,19 +215,19 @@ jobs:
           echo 'native SDK session initialized and pinged'
           python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" | tee "$smoke/pack-persistence.log"
           grep -F 'project-local and shared-cache resource pack Save As and collision isolation verified; fixture released' "$smoke/pack-persistence.log"
-          python3 "$GITHUB_WORKSPACE/tests/mcp_texture_animation_timing.py" --disposable-editor "$port" --trace "$smoke/editor.log" | tee "$smoke/texture-timing.log"
-          grep -F 'native texture animation atlas: weighted, equal and interpolated timing passed' "$smoke/texture-timing.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_texture_animation_geometry.py" --disposable-editor "$port" --trace "$smoke/editor.log" | tee "$smoke/texture-geometry.log"
+          grep -F 'native texture animation geometry: legacy, reordered horizontal, rectangular weighted grid and interpolation passed' "$smoke/texture-geometry.log"
 
       - name: upload native timing evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-texture-timing
+          name: native-texture-geometry
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb*.log
             ${{ runner.temp }}/editor-smoke/pack-persistence.log
-            ${{ runner.temp }}/editor-smoke/texture-timing.log
+            ${{ runner.temp }}/editor-smoke/texture-geometry.log
             ${{ runner.temp }}/editor-ldd.log
           if-no-files-found: warn

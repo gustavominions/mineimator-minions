@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
 
     before = snapshot("before")
     manual = {}
-    for angle in (-45,45):
+    for angle in (-45,22.5,45):
         call("set_timeline_values", save_id=limb, frame=0, values={"BEND_ANGLE_X":angle})
         manual[angle] = snapshot("manual-"+str(angle))
     assert any(displacement(before,m)>1 and before[1]!=m[1] for m in manual.values()), (
@@ -206,6 +206,12 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
     call("set_timeline_values", save_id=target, frame=0, values={"ROT_X":-45})
     zero = snapshot("zero")
     assert displacement(before,zero)<1e-5 and before[1]==zero[1]
+    call("set_timeline_values", save_id=limb, frame=0, values={"BEND_ANGLE_X":45})
+    zero_authored = snapshot("zero-authored")
+    assert displacement(manual[45],zero_authored)<1e-5 and manual[45][1]==zero_authored[1]
+    call("set_timeline_values", save_id=limb, frame=0, values={"BEND_ANGLE_X":0})
+    zero_restored = snapshot("zero-restored")
+    assert displacement(before,zero_restored)<1e-5 and before[1]==zero_restored[1]
     edit = call("configure_ik", save_id=limb, frame=0, bend_ik_influence=1)
     assert edit["bend_ik_modifier_save_id"] == modifier
     active = {-45:snapshot("active--45")}
@@ -214,6 +220,18 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
     actual = call("configure_ik", save_id=limb)
     assert actual["bend_ik_target_save_id"]==target and actual["bend_ik_influence"]==1
     assert call("get_timeline", save_id=limb)["values"].get("BEND_ANGLE_X",0)==0
+    moving = [angle for angle,p in active.items() if displacement(zero,p)>1 and zero[1]!=p[1]]
+    assert len(moving)==1, ("one native arm bend direction must clamp",[(k,v[0]) for k,v in active.items()])
+    direction = moving[0]
+    assert displacement(active[direction],manual[45])<1e-5
+    assert displacement(active[-direction],manual[-45])<1e-5
+    call("set_timeline_values", save_id=target, frame=0, values={"ROT_X":direction})
+    call("configure_ik", save_id=limb, frame=0, bend_ik_influence=.5)
+    half = snapshot("half")
+    assert displacement(half,manual[22.5])<1e-5 and half[1]!=zero[1]
+    call("configure_ik", save_id=limb, frame=0, bend_ik_influence=1)
+    full = snapshot("full")
+    assert displacement(full,active[direction])<1e-5 and full[1]==active[direction][1]
     path = Path(call("project_action", action="save")["path"])
     data = json.loads(path.read_bytes())
     key = next(t for t in data["timelines"] if t["id"]==modifier)["keyframes"]["0"]
@@ -222,9 +240,10 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
     reopened = snapshot("reopened")
     actual = call("configure_ik", save_id=limb)
     assert actual["bend_ik_target_save_id"]==target and actual["bend_ik_influence"]==1
-    assert displacement(active[45],reopened)<1e-5 and active[45][1]==reopened[1]
-    records = [("before",before),("manual--45",manual[-45]),("manual-45",manual[45]),
-               ("zero",zero),("active--45",active[-45]),("active-45",active[45]),("reopened",reopened)]
+    assert displacement(full,reopened)<1e-5 and full[1]==reopened[1]
+    records = [("before",before),("manual--45",manual[-45]),("manual-22.5",manual[22.5]),("manual-45",manual[45]),
+               ("zero",zero),("zero-authored",zero_authored),("zero-restored",zero_restored),
+               ("active--45",active[-45]),("active-45",active[45]),("half",half),("full",full),("reopened",reopened)]
     review = {label:{"positions":value[0],"distance_from_before":displacement(before,value),
                      "png_sha256":hashlib.sha256(value[1]).hexdigest()} for label,value in records}
     print("native Bend-IK orientation response",json.dumps(review),flush=True)

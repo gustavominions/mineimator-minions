@@ -995,22 +995,6 @@ namespace CppProject
 						}
 						sMat(matrix_render) = matrix_multiply(matrix_create(point3D_mul(sVar(rot_point_render), -IntType(1)), vec3(IntType(0)), vec3(IntType(1))), sVar(matrix));
 					}
-					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_)
-					{
-						ArrType targetrot, bendik;
-						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
-						targetrot[MAT_X] = IntType(0);
-						targetrot[MAT_Y] = IntType(0);
-						targetrot[MAT_Z] = IntType(0);
-						matrix_remove_scale(VarType::CreateRef(targetrot));
-						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
-						for (IntType axis = X_; axis <= Z_; axis++)
-						{
-							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
-							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
-						}
-						updateflags = (IntType)updateflags | (IntType)e_tl_update_BEND;
-					}
 					if (sVec(bend_pose_inherit).Real(X_) != posebend.Real(X_) || sVec(bend_pose_inherit).Real(Y_) != posebend.Real(Y_) || sVec(bend_pose_inherit).Real(Z_) != posebend.Real(Z_))
 					{
 						sVec(bend_pose_inherit) = posebend;
@@ -1077,6 +1061,22 @@ namespace CppProject
 					sArr(value_inherit)[e_value_BEND_ANGLE_X] = sVar(value).Value(e_value_BEND_ANGLE_X) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Y] = sVar(value).Value(e_value_BEND_ANGLE_Y) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Z] = sVar(value).Value(e_value_BEND_ANGLE_Z) * (IntType(1) - ikblend);
+					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_ &&
+						sVar(value).Value(e_value_BEND_IK_INFLUENCE) != IntType(0))
+					{
+						ArrType targetrot, bendik;
+						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
+						targetrot[MAT_X] = IntType(0);
+						targetrot[MAT_Y] = IntType(0);
+						targetrot[MAT_Z] = IntType(0);
+						matrix_remove_scale(VarType::CreateRef(targetrot));
+						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
+						for (IntType axis = X_; axis <= Z_; axis++)
+						{
+							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
+							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
+						}
+					}
 					if (sVar(type) == e_tl_type_MODEL_PART && sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_BEND) > 0)
 					{
 						VarType bendshakeoffset, bendshakestrength;

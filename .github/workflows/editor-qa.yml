@@ -1,4 +1,4 @@
-name: native bend ik baseline
+name: native bend ik applied
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bend-ik-baseline-${{ github.ref }}
+  group: bend-ik-applied-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -193,20 +193,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik-baseline" 2>&1 | tee "$smoke/bend-ik-baseline.log"
-          grep -Fq 'native Bend-IK target orientation moves attached markers and render, with persisted influence' "$smoke/bend-ik-baseline.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik-applied" 2>&1 | tee "$smoke/bend-ik-applied.log"
+          grep -Fq 'native Bend-IK target orientation moves attached markers and render, with persisted influence' "$smoke/bend-ik-applied.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native bend ik baseline evidence
+      - name: native bend ik applied evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-bend-ik-baseline-gl
+          name: native-bend-ik-applied-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/bend-ik-baseline.log
-            ${{ runner.temp }}/editor-smoke/bend-ik-baseline
+            ${{ runner.temp }}/editor-smoke/bend-ik-applied.log
+            ${{ runner.temp }}/editor-smoke/bend-ik-applied
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

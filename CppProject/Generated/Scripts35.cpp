@@ -300,12 +300,12 @@ namespace CppProject
 		DsMap(static_cast<obj_builder*>(Obj(global::mc_builder))->block_decorated_pot_sherds_map)[self->build_pos_index] = state;
 	}
 	
-	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map)
+	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map, VarType dataVersion)
 	{
-		block_tile_entity_sign(self, map);
+		block_tile_entity_sign(self, map, dataVersion);
 	}
 	
-	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map)
+	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map, VarType dataVersion)
 	{
 		if (!(idVar(self->block_current, timeline) > 0) || idVar(self->block_current, tl_type) != /*"sign"*/ STR(4))
 			return IntType(0);
@@ -313,11 +313,13 @@ namespace CppProject
 		StringType colorname;
 		ds_map_delete(static_cast<obj_builder*>(Obj(global::mc_builder))->block_text_front_map, self->build_pos_index);
 		ds_map_delete(static_cast<obj_builder*>(Obj(global::mc_builder))->block_text_back_map, self->build_pos_index);
+		constexpr IntType directSignTextDataVersion = 4298;
+		const BoolType parsejson = !(is_real(dataVersion) && dataVersion >= directSignTextDataVersion && dataVersion <= IntType(2147483647) && dataVersion == floor(dataVersion));
 		frontmap = DsMap(map).Value(/*"front_text"*/ STR(1514));
 		backmap = DsMap(map).Value(/*"back_text"*/ STR(1515));
 		if (ds_map_valid(frontmap))
 		{
-			text = block_tile_entity_sign_text(frontmap);
+			text = block_tile_entity_sign_text(frontmap, parsejson);
 			if (string_replace_all(string_remove_newline(text), /*" "*/ STR(158), /*""*/ STR(0)) != /*""*/ STR(0))
 			{
 				colorname = value_get_string(DsMap(frontmap).Value(/*"color"*/ STR(42)), /*"black"*/ STR(1504)).Str();
@@ -329,7 +331,7 @@ namespace CppProject
 			}
 			if (ds_map_valid(backmap))
 			{
-				text = block_tile_entity_sign_text(backmap);
+				text = block_tile_entity_sign_text(backmap, parsejson);
 				if (string_replace_all(string_remove_newline(text), /*" "*/ STR(158), /*""*/ STR(0)) != /*""*/ STR(0))
 				{
 					colorname = value_get_string(DsMap(backmap).Value(/*"color"*/ STR(42)), /*"black"*/ STR(1504)).Str();
@@ -426,7 +428,7 @@ namespace CppProject
 		return result;
 	}
 	
-	VarType block_tile_entity_sign_text(VarType map)
+	VarType block_tile_entity_sign_text(VarType map, BoolType parsejson)
 	{
 		VarType messages, text;
 		messages = DsMap(map).Value(/*"messages"*/ STR(1531));
@@ -438,7 +440,7 @@ namespace CppProject
 			VarType line;
 			line = /*""*/ STR(0);
 			if (i < ds_list_size((IntType)(messages)))
-				line = block_tile_entity_sign_component(DsList(messages).Value(i), true);
+				line = block_tile_entity_sign_component(DsList(messages).Value(i), parsejson);
 			if (line == /*""*/ STR(0))
 				line = /*" "*/ STR(158);
 			if (i > IntType(0))

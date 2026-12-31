@@ -342,6 +342,9 @@ namespace CppProject
 		sInt(model_texture_material_map) = ds_map_create();
 		sInt(model_texture_normal_map) = ds_map_create();
 		IntType sharedtextures = ds_map_create();
+		const VarType packFormat = sVar(pack_format);
+		const BoolType legacyTrimPalettes = self->id != global::mc_res && is_real(packFormat) &&
+			packFormat >= IntType(15) && packFormat < IntType(89) && packFormat == floor(packFormat);
 		for (IntType t = IntType(0); t < ds_list_size((IntType)(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_texture_list)); t++)
 		{
 			VarType name;
@@ -349,6 +352,21 @@ namespace CppProject
 			IntType tex;
 			name = DsList(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_texture_list).Value(t);
 			fname = global::load_assets_dir + mc_textures_directory + name + /*".png"*/ STR(15);
+			if (legacyTrimPalettes)
+			{
+				const StringType textureName = name.Str();
+				StringType oldName = /*""*/ STR(0);
+				if (textureName == /*"palettes/trim_base"*/ STR(2726))
+					oldName = StringType("trims/color_palettes/trim_palette");
+				else if (textureName.StartsWith("palettes/trim/"))
+					oldName = StringType("trims/color_palettes/") + textureName.Mid(14);
+				if (oldName != /*""*/ STR(0) && !file_exists_lib(fname))
+				{
+					StringType legacyFile = global::load_assets_dir + mc_textures_directory + oldName + /*".png"*/ STR(15);
+					if (file_exists_lib(legacyFile))
+						fname = legacyFile;
+				}
+			}
 			matfname = global::load_assets_dir + mc_textures_directory + name + /*"_s.png"*/ STR(3678);
 			norfname = global::load_assets_dir + mc_textures_directory + name + /*"_n.png"*/ STR(3679);
 			if (file_exists_lib(fname))

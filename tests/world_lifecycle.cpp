@@ -4029,8 +4029,149 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeFontReloadCacheTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FONT_RELOAD_CACHE_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native font cache fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native font cache startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create native font cache fixture");
+			const QString project = directory.filePath("text.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(project);
+			global::_app->project_name = StringType("font cache");
+			const StringType notoFile = fonts_directory + StringType("noto_regular.ttf");
+			const StringType rubikFile = fonts_directory + StringType("rubik_medium.ttf");
+			const QString noto = notoFile.QStr(), rubik = rubikFile.QStr();
+			const QByteArray notoBytes = read(noto), rubikBytes = read(rubik);
+			check(!notoBytes.isEmpty() && !rubikBytes.isEmpty() && notoBytes != rubikBytes, "font cache controls identical");
+			const QString active = directory.filePath("active.ttf"), control = directory.filePath("control.ttf");
+			const QString unrelated = directory.filePath("unrelated.ttf");
+			check(QFile::copy(noto, active) && QFile::copy(rubik, control) && QFile::copy(noto, unrelated),
+				"cannot create native font cache copies");
+			auto makeFont = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_FONT);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_FONT, "cannot create native font cache resource");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready && !resource->font_minecraft && font_exists(resource->font), "valid cache font did not load");
+				return id;
+			};
+			const IntType activeId = makeFont(active), controlId = makeFont(control), unrelatedId = makeFont(unrelated);
+			auto* activeFont = ObjTypeOpt(obj_resource, activeId);
+			const VarType activeSaveId = activeFont->save_id;
+			const StringType sample("Typography: Minecraft 123");
+			auto makeText = [&](IntType font) {
+				const IntType id = new_tl(e_tl_type_TEXT);
+				auto* text = ObjTypeOpt(obj_timeline, id);
+				check(text && !text->has_temp, "cannot create native cached text");
+				text->text_font = font;
+				text->value[e_value_TEXT] = sample;
+				return id;
+			};
+			const IntType textId = makeText(activeId), freshId = makeText(controlId), otherId = makeText(unrelatedId);
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			const IntType preview = global::_app->res_preview;
+			check(ObjTypeOpt(obj_preview, preview) != nullptr, "missing native cache preview");
+			auto generate = [&](IntType owner, IntType font) {
+				return render_generate_text(ScopeAny(owner), sample, font, false, StringType("center"),
+					StringType("center"), true, IntType(1)) > 0;
+			};
+			auto textureId = [&](IntType owner, int slot) {
+				const IntType id = idArr(owner, text_texture).Value(slot).ToInt();
+				check(id != null_, "native text cache texture missing");
+				return id;
+			};
+			auto atlas = [&](IntType owner, const QString& label, int slot) {
+				const QString path = directory.filePath(label + QString::number(slot) + ".png");
+				check(!QFileInfo::exists(path), "duplicate font cache fixture image");
+				texture_export(textureId(owner, slot), StringType(path));
+				const QImage image(path);
+				check(!image.isNull() && image.width() > 0 && image.height() > 0, "native text atlas image missing");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			check(generate(textId, activeId) && generate(freshId, controlId) && generate(otherId, unrelatedId) &&
+				generate(preview, activeId), "initial native text generation did not populate cache");
+			const std::array<QImage, 2> initial{atlas(textId, "initial", 0), atlas(textId, "initial", 1)};
+			const std::array<QImage, 2> fresh{atlas(freshId, "fresh", 0), atlas(freshId, "fresh", 1)};
+			const std::array<QImage, 2> other{atlas(otherId, "other", 0), atlas(otherId, "other", 1)};
+			const std::array<QImage, 2> previewBefore{atlas(preview, "preview-before", 0), atlas(preview, "preview-before", 1)};
+			check(initial != fresh && other == initial && previewBefore == initial, "native font glyph controls differ unexpectedly");
+			const std::array<IntType, 2> otherTextures{textureId(otherId, 0), textureId(otherId, 1)};
+			check(!generate(textId, activeId) && !generate(freshId, controlId) && !generate(otherId, unrelatedId) &&
+				!generate(preview, activeId), "unchanged font cache did not hit");
+			check(QFile::remove(active) && QFile::copy(rubik, active) && read(active) == rubikBytes,
+				"cannot replace disposable font with valid alternate");
+			global::res_edit = activeId;
+			action_res_reload(scope);
+			check(ObjTypeOpt(obj_resource, activeId) == activeFont && activeFont->save_id == activeSaveId &&
+				activeFont->ready && !activeFont->font_minecraft && font_exists(activeFont->font) &&
+				ObjTypeOpt(obj_timeline, textId)->text_font == activeId, "native valid font reload changed identity or binding");
+			const bool generated = generate(textId, activeId);
+			const bool previewGenerated = generate(preview, activeId);
+			const std::array<QImage, 2> restored{atlas(textId, "restored", 0), atlas(textId, "restored", 1)};
+			const std::array<QImage, 2> previewRestored{atlas(preview, "preview-restored", 0), atlas(preview, "preview-restored", 1)};
+			check(generated && previewGenerated && restored == fresh && previewRestored == fresh && restored != initial,
+				"font reload did not regenerate exact fresh native glyph textures");
+			check(!generate(otherId, unrelatedId) && !generate(freshId, controlId) &&
+				textureId(otherId, 0) == otherTextures[0] && textureId(otherId, 1) == otherTextures[1] &&
+				atlas(otherId, "other-after", 0) == other[0] && atlas(otherId, "other-after", 1) == other[1],
+				"native font reload invalidated an unrelated cache");
+			check(!generate(textId, activeId) && !generate(preview, activeId), "second unchanged font generation missed cache");
+			check(read(noto) == notoBytes && read(rubik) == rubikBytes && read(active) == rubikBytes &&
+				read(control) == rubikBytes && read(unrelated) == notoBytes, "font reload changed source or control files");
+			std::fprintf(stderr, "native font cache initial %dx%d fresh %dx%d restored %dx%d timeline regenerated %d preview regenerated %d\n",
+				initial[0].width(), initial[0].height(), fresh[0].width(), fresh[0].height(),
+				restored[0].width(), restored[0].height(), int(generated), int(previewGenerated));
+			std::fprintf(stderr, "native font cache refreshes only affected glyph textures after valid reload\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native font cache fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeFontReloadCacheTest())
+			return;
 		if (RunNativeFontReloadFallbackTest())
 			return;
 		if (RunNativeLegacyPngToastTest())

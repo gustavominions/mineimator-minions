@@ -660,11 +660,10 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-light-slots-") as tmp:
         call("set_timeline_flags", save_id=sid, hide=False)
     crowded = render(camera)
     print("FOG_LIGHT_CAPACITY", off, lit, crowded, flush=True)
-    assert all(crowded[r] == off[r] and crowded[r] != lit[r] for r in ("standard","realistic")), (off,lit,crowded)
-    print("native baseline confirms 31 black lights suppress late contributing volumetric light",flush=True)
+    assert all(crowded[r] == lit[r] for r in ("standard","realistic")), (off,lit,crowded)
     call("set_timeline_flags", save_id=area, hide=True)
     crowded_off = render(camera)
     assert all(crowded_off[r] == off[r] for r in ("standard","realistic"))
-    print("native baseline off controls match exact legacy fog render",flush=True)
+    print("native black lights do not consume volumetric emitter slots and later contributing light renders exactly",flush=True)
 
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

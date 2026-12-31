@@ -400,7 +400,7 @@ jobs:
             grep -F 'native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen' "$smoke/light-beam.log"
             grep -F 'native grouped light beam area dimensions and disk diameter match raw keys, exact renders, history and persistence' "$smoke/light-beam.log"
             grep -F 'native static spotlight beam radius and edge match raw values, exact render and undo history' "$smoke/light-beam.log"
-            grep -F 'native baseline confirms 31 black lights suppress late contributing volumetric light' "$smoke/light-beam.log"
+            grep -F 'native black lights do not consume volumetric emitter slots and later contributing light renders exactly' "$smoke/light-beam.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
           fi

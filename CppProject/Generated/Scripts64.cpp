@@ -12,6 +12,9 @@
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
@@ -149,6 +152,17 @@ namespace CppProject
 	
 	BoolType project_save(ScopeAny self, VarType fn)
 	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		static const bool pngSaveTrace = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PNG_SAVE_TRACE") == 1;
+		const bool trace = pngSaveTrace && sVar(project_name) == StringType("png-sequence");
+		auto traceSave = [&](const char* phase, int saved) {
+			if (trace)
+				std::fprintf(stderr,"PNG_SAVE_NATIVE phase=%s saved=%d history_pos=%.17g history_amount=%.17g marker=%.17g changed=%lld samples=%.17g\n",
+					phase,saved,static_cast<double>(sReal(history_pos)),static_cast<double>(sReal(history_amount)),
+					static_cast<double>(sReal(timeline_marker)),static_cast<long long>(sInt(project_changed)),static_cast<double>(sVar(project_render_samples).ToReal()));
+		};
+		traceSave("enter",-1);
+#endif
 		if (fn == /*""*/ STR(0))
 			fn = sVar(project_file);
 		log({ /*"Saving project"*/ STR(3513), fn });
@@ -182,6 +196,9 @@ namespace CppProject
 			SavePoseLibrary(*poses);
 		BoolType saved = project_save_done();
 		debug_timer_stop(/*"project_save"*/ STR(3514));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		traceSave("written",int(saved));
+#endif
 		if (!saved)
 			return false;
 		log({ /*"Project saved"*/ STR(3515) });
@@ -190,6 +207,9 @@ namespace CppProject
 			sInt(project_changed) = false;
 			sBool(recent_add_wait) = true;
 		}
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		traceSave("return",1);
+#endif
 		return true;
 	}
 	

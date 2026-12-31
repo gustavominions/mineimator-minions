@@ -232,7 +232,8 @@ namespace CppProject
 				{"completed", completed}, {"undo_grouped", true}, {"changed_parts", changed}});
 		}
 
-		QJsonArray completed;
+		QJsonArray completed, clamped;
+		QJsonObject requested, applied;
 		for (auto it = items.constBegin(); it != items.constEnd(); ++it)
 		{
 			obj_timeline* part = parts.value(it.key());
@@ -244,10 +245,28 @@ namespace CppProject
 			if (!ApplyTimelineEdits(part, frame, true, edits))
 				return {QJsonObject{{"completed", completed}, {"failed_part", it.key()},
 					{"error", "Failed to apply pose part."}}, "Failed to apply pose part."};
+			const auto* key = FindKeyframe(part, frame);
+			if (!key)
+				return {QJsonObject{{"completed", completed}, {"failed_part", it.key()},
+					{"error", "Applied pose keyframe is missing."}}, "Applied pose keyframe is missing."};
+			QJsonArray authored;
+			for (IntType channel : {e_value_ROT_X, e_value_ROT_Y, e_value_ROT_Z})
+			{
+				const double value = key->value.Value(channel).ToReal();
+				if (!std::isfinite(value))
+					return {QJsonObject{{"completed", completed}, {"failed_part", it.key()},
+						{"error", "Applied pose rotation is nonfinite."}}, "Applied pose rotation is nonfinite."};
+				authored.append(value);
+			}
+			requested[it.key()] = rotation;
+			applied[it.key()] = authored;
+			if (authored != rotation)
+				clamped.append(it.key());
 			completed.append(it.key());
 		}
 		return PoseSuccess(QJsonObject{{"save_id", root->save_id.ToStr().QStr()},
-			{"frame", frame}, {"completed", completed}, {"undo_grouped", false}});
+			{"frame", frame}, {"completed", completed}, {"undo_grouped", false},
+			{"requested_rotations", requested}, {"applied_rotations", applied}, {"clamped_parts", clamped}});
 	}
 
 

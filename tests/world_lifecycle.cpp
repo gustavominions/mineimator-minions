@@ -3588,8 +3588,128 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeLegacyPngCollisionTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_LEGACY_PNG_COLLISION_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QTemporaryDir directory;
+		static QString project, prefix;
+		static QByteArray projectBytes, occupiedBytes;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native PNG fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native legacy PNG collision timed out");
+			if (!global::_app || load_active() || global::mc_res == null_)
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready || lastExport.Active())
+				return true;
+			ScopeAny scope(global::_app->id);
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				check(directory.isValid(), "cannot create native PNG fixture directory");
+				project_reset(scope);
+				const QString folder = directory.filePath("project");
+				check(QDir().mkpath(folder), "cannot create native PNG fixture project");
+				project = QDir(folder).filePath("scene.miproject");
+				prefix = directory.filePath("legacy");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(project);
+				global::_app->project_name = StringType("legacy PNG");
+				global::_app->project_video_width = IntType(64);
+				global::_app->project_video_height = IntType(66);
+				global::_app->project_tempo = IntType(30);
+				const IntType camera = new_tl(e_tl_type_CAMERA);
+				check(ObjTypeOpt(obj_timeline, camera) != nullptr, "cannot create native PNG camera");
+				tl_keyframe_add(ScopeAny(camera), IntType(3));
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				global::_app->timeline_region_start = IntType(0);
+				global::_app->timeline_region_end = IntType(3);
+				global::_app->timeline_marker = IntType(1);
+				check(project_save(scope), "cannot save native PNG project");
+				projectBytes = read(project);
+				QImage occupied(64, 66, QImage::Format_RGBA8888);
+				occupied.fill(QColor(251, 14, 173, 255));
+				check(occupied.save(prefix + "_2.png"), "cannot write existing numbered PNG");
+				occupiedBytes = read(prefix + "_2.png");
+				check(!QFileInfo::exists(prefix + ".png") && !QFileInfo::exists(prefix + "_1.png") &&
+					!QFileInfo::exists(prefix + "_3.png"), "unexpected original fixture output");
+				action_toolbar_export_movie(scope);
+				phase = 1;
+				return true;
+			}
+			if (phase == 1)
+			{
+				auto* popup = ObjTypeOpt(obj_popup, global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current != popup->id)
+					return true;
+				action_toolbar_exportmovie_format(scope, StringType("png"));
+				action_toolbar_exportmovie_frame_rate(scope, IntType(30));
+				action_toolbar_export_renderer(scope, e_renderer_STANDARD);
+				const auto range = ReadNativeMovieRange(popup->framespersecond.ToReal());
+				check(range.selected && range.start == 0 && range.end == 3 && range.frames == 3,
+					"legacy PNG fixture range differs");
+				StartNativeMovieExport(scope, StringType(prefix + ".png"));
+				check(lastExport.Active() && !lastExport.mcpStarted && lastExport.type == "image_sequence" &&
+					lastExport.total == 3, "legacy PNG path did not start");
+				phase = 2;
+				return true;
+			}
+			check(global::_app->window_state != "export_movie", "native PNG export failed to leave movie state");
+			const QImage first(prefix + "_1.png");
+			check(!first.isNull() && first.width() == 64 && first.height() == 66, "native PNG first output missing");
+			check(read(project) == projectBytes && !global::_app->project_changed &&
+				global::_app->timeline_marker == IntType(1), "native PNG export altered original project or marker");
+			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == 3,
+				"legacy PNG baseline did not finish");
+			check(read(prefix + "_2.png") != occupiedBytes && QFileInfo::exists(prefix + "_3.png"),
+				"legacy PNG baseline did not overwrite existing numbered file");
+			std::fprintf(stderr, "native legacy PNG baseline overwrites occupied numbered frame\n");
+			const QByteArray hash = QCryptographicHash::hash(read(prefix + "_1.png"), QCryptographicHash::Sha256).toHex();
+			std::fprintf(stderr, "native legacy PNG first frame SHA256 %s\n", hash.constData());
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native legacy PNG collision failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeLegacyPngCollisionTest())
+			return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

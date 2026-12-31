@@ -14,6 +14,7 @@
 
 namespace CppProject
 {
+	void RequestLightTemperatureEditor(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1309,6 +1310,16 @@ namespace CppProject
 			}
 			tab_next(self);
 		}
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/custom"),
+					sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					RequestLightTemperatureEditor(light);
+				tab_next(self);
+			}
 		if (!static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->has_area_light)
 		{
 			tab_control_dragger(self);

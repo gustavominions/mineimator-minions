@@ -1,4 +1,7 @@
 import argparse
+import base64
+import hashlib
+import struct
 import math
 import json
 from pathlib import Path
@@ -7,6 +10,7 @@ import urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
+parser.add_argument("--bend-output", type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -145,3 +149,88 @@ with tempfile.TemporaryDirectory(prefix="minions-ik-") as tmp:
     assert math.dist(new_a[2],new_b[2]) < .25 and math.dist(new_a[1],new_b[1]) > 1, (new_a,new_b)
 
 print("native IK guide controllers: actual solved joint response, target/pole refs, rejection, reuse, reusable rig import and save/reopen passed")
+
+with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
+    root = Path(tmp)
+    call("project_action", action="new", name="bend-ik oracle", folder=str(root))
+    previous = timelines()
+    character = call("create_object", type="character", name="bend character")["save_id"]
+    parts = [sid for sid in timelines() if sid not in previous and sid != character]
+    supported = [sid for sid in parts if call("configure_ik", save_id=sid)["bend_ik_supported"]]
+    limbs = [sid for sid in supported if "arm" in timelines()[sid]["name"].lower()]
+    assert limbs, ("default human must have a Bend-IK arm", supported)
+    limb = limbs[0]
+    markers = [
+        call("create_object", type="cube", name="bend probe a", parent_save_id=limb,
+             values={"POS_Z":-10,"SCA_X":.18,"SCA_Y":.18,"SCA_Z":.18,"RGB_MUL":"#EE7030"})["save_id"],
+        call("create_object", type="cube", name="bend probe b", parent_save_id=limb,
+             values={"POS_Y":6,"POS_Z":-10,"SCA_X":.18,"SCA_Y":.18,"SCA_Z":.18,"RGB_MUL":"#30A0EE"})["save_id"]
+    ]
+    target = call("create_object", type="controller", name="bend orientation", values={"POS_X":40})["save_id"]
+    unrelated = call("create_object", type="controller", name="unrelated",
+                     values={"POS_X":80,"POS_Y":20})["save_id"]
+    camera = call("create_object", type="camera", name="bend camera",
+                  values={"POS_X":0,"POS_Y":-125,"POS_Z":20,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"CAM_FOV":45})["save_id"]
+    call("set_playback", marker=0, playing=False)
+    unrelated_before = pos(unrelated)
+
+    def snapshot(label):
+        call("set_playback", marker=0, playing=False)
+        positions = [pos(sid) for sid in markers]
+        result = raw("render_camera_frame", {"camera_save_id":camera,"renderer":"standard",
+                                              "frame":0,"width":192,"height":128,"samples":1})
+        png = base64.b64decode(result["content"][1]["data"],validate=True)
+        assert png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II",png[16:24]) == (192,128)
+        if opts.bend_output:
+            opts.bend_output.mkdir(parents=True, exist_ok=True)
+            (opts.bend_output/(label+".png")).write_bytes(png)
+        assert pos(unrelated) == unrelated_before
+        return positions,png
+
+    def displacement(a,b):
+        return max(math.dist(x,y) for x,y in zip(a[0],b[0]))
+
+    before = snapshot("before")
+    manual = {}
+    for angle in (-45,45):
+        call("set_timeline_values", save_id=limb, frame=0, values={"BEND_ANGLE_X":angle})
+        manual[angle] = snapshot("manual-"+str(angle))
+    assert any(displacement(before,m)>1 and before[1]!=m[1] for m in manual.values()), (
+        "authored limb bend must affect native attached markers and render",before[0],{k:v[0] for k,v in manual.items()})
+    call("set_timeline_values", save_id=limb, frame=0, values={"BEND_ANGLE_X":0})
+    restored = snapshot("restored")
+    assert displacement(before,restored)<1e-5 and before[1]==restored[1]
+    edit = call("configure_ik", save_id=limb, frame=0, bend_ik_target_save_id=target,bend_ik_influence=0)
+    modifier = edit["bend_ik_modifier_save_id"]
+    assert modifier and edit["bend_ik_supported"]
+    call("set_timeline_values", save_id=target, frame=0, values={"ROT_X":-45})
+    zero = snapshot("zero")
+    assert displacement(before,zero)<1e-5 and before[1]==zero[1]
+    edit = call("configure_ik", save_id=limb, frame=0, bend_ik_influence=1)
+    assert edit["bend_ik_modifier_save_id"] == modifier
+    active = {-45:snapshot("active--45")}
+    call("set_timeline_values", save_id=target, frame=0, values={"ROT_X":45})
+    active[45] = snapshot("active-45")
+    actual = call("configure_ik", save_id=limb)
+    assert actual["bend_ik_target_save_id"]==target and actual["bend_ik_influence"]==1
+    assert call("get_timeline", save_id=limb)["values"].get("BEND_ANGLE_X",0)==0
+    path = Path(call("project_action", action="save")["path"])
+    data = json.loads(path.read_bytes())
+    key = next(t for t in data["timelines"] if t["id"]==modifier)["keyframes"]["0"]
+    assert key["BEND_IK_TARGET"]==target and key.get("BEND_IK_INFLUENCE",1)==1
+    assert call("project_action", action="open", path=str(path))["loaded"]
+    reopened = snapshot("reopened")
+    actual = call("configure_ik", save_id=limb)
+    assert actual["bend_ik_target_save_id"]==target and actual["bend_ik_influence"]==1
+    assert displacement(active[45],reopened)<1e-5 and active[45][1]==reopened[1]
+    records = [("before",before),("manual--45",manual[-45]),("manual-45",manual[45]),
+               ("zero",zero),("active--45",active[-45]),("active-45",active[45]),("reopened",reopened)]
+    review = {label:{"positions":value[0],"distance_from_before":displacement(before,value),
+                     "png_sha256":hashlib.sha256(value[1]).hexdigest()} for label,value in records}
+    print("native Bend-IK orientation response",json.dumps(review),flush=True)
+    if opts.bend_output:
+        (opts.bend_output/"review.json").write_text(json.dumps(review,indent=2),encoding="utf-8")
+    assert any(displacement(zero,p)>1 and zero[1]!=p[1] for p in active.values()), review
+    assert displacement(active[-45],active[45])>1 and active[-45][1]!=active[45][1], review
+    print("native Bend-IK target orientation moves attached markers and render, with persisted influence",flush=True)
+

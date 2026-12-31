@@ -620,7 +620,7 @@ jobs:
           env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
             "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
           grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
-          grep -F 'native focus target baseline retains stale snapshot after object creation' "$smoke/camera-lens-ui.log"
+          grep -F 'native focus target refresh preserves selection and applies new object depth' "$smoke/camera-lens-ui.log"
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

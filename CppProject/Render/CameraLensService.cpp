@@ -571,14 +571,12 @@ namespace CppProject::CameraLens
 				layout->addWidget(focusLabel);
 				focusTarget = new QComboBox;
 				focusTarget->setObjectName("cameraFocusTarget");
-				focusTarget->addItem("Choose a target", QString());
-				if (auto* timelines = FindList(global::_app->project_timeline_list))
-					for (const auto& item : timelines->vec)
-						if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
-							if (tl != camera && tl->type != e_tl_type_CAMERA_EFFECT &&
-								tl->type != e_tl_type_AUDIO_TRACK && tl->type != e_tl_type_MODIFIER)
-								focusTarget->addItem(tl->display_name.ToStr().QStr(), tl->save_id.ToStr().QStr());
-				layout->addWidget(focusTarget);
+				auto* targetsRow = new QHBoxLayout;
+				targetsRow->addWidget(focusTarget, 1);
+				auto* refreshTargets = new QPushButton("Refresh targets");
+				refreshTargets->setObjectName("cameraFocusRefresh");
+				targetsRow->addWidget(refreshTargets);
+				layout->addLayout(targetsRow);
 				focusApply = new QPushButton("Focus to target");
 				focusApply->setObjectName("cameraFocusApply");
 				focusApply->setEnabled(false);
@@ -590,6 +588,8 @@ namespace CppProject::CameraLens
 				connect(focusTarget, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
 					focusApply->setEnabled(index > 0);
 				});
+				connect(refreshTargets, &QPushButton::clicked, this, [this] { RefreshFocusTargets(); });
+				RefreshFocusTargets();
 				connect(focusApply, &QPushButton::clicked, this, [this] {
 					const QString sid = focusTarget->currentData().toString();
 					const VarType id = save_id_find(StringType(sid));
@@ -710,6 +710,25 @@ namespace CppProject::CameraLens
 			{
 				auto* camera = ObjTypeOpt(obj_timeline, cameraId);
 				return Supports(camera) && camera->save_id.ToStr().QStr() == saveId ? camera : nullptr;
+			}
+
+			void RefreshFocusTargets()
+			{
+				const QString previous = focusTarget->currentData().toString();
+				auto* camera = Target();
+				const QSignalBlocker block(focusTarget);
+				focusTarget->clear();
+				focusTarget->addItem("Choose a target", QString());
+				if (camera)
+					if (auto* timelines = FindList(global::_app->project_timeline_list))
+						for (const auto& item : timelines->vec)
+							if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+								if (tl != camera && tl->type != e_tl_type_CAMERA_EFFECT &&
+									tl->type != e_tl_type_AUDIO_TRACK && tl->type != e_tl_type_MODIFIER)
+									focusTarget->addItem(tl->display_name.ToStr().QStr(), tl->save_id.ToStr().QStr());
+				const int index = previous.isEmpty() ? 0 : std::max(0, focusTarget->findData(previous));
+				focusTarget->setCurrentIndex(index);
+				focusApply->setEnabled(index > 0);
 			}
 
 			void Preview()

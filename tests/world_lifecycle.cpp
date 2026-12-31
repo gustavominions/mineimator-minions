@@ -3706,6 +3706,24 @@ namespace CppProject
 								{ fail("lava preview emission differs between uniform and packed palettes"); return; }
 						}
 						std::fprintf(stderr, "uniform and packed lava preview emission verified\n");
+						for (IntType slot : {6, 7})
+						{
+							Section* cave = region->loadedSections[base + slot];
+							if (!cave || cave->preview.hasBlocks != false || !cave->preview.states.Size() ||
+								cave->preview.blockStyleIndices.Size() != (slot == 7 ? SECTION_SIZE3 : 0))
+								{ fail("cave air preview geometry flag or palette mismatch"); return; }
+							const auto first = cave->GetPreviewState({0, 0, 0}, Region::FIRST);
+							const auto second = cave->GetPreviewState({2, 0, 0}, Region::FIRST);
+							const auto last = cave->GetPreviewState({15, 15, 15}, Region::FIRST);
+							if (first.IsBlock() || first.IsWaterlogged() || second.IsBlock() || second.IsWaterlogged() ||
+								last.IsBlock() || last.IsWaterlogged() || first.GetLight() != 3 || second.GetLight() != 4 || last.GetLight() != 13)
+								{ fail("cave air state or neighboring light changed"); return; }
+							Chunk* chunk = region->chunks[slot];
+							for (const auto& mesh : chunk->meshes)
+								if (mesh.faceDirections[64 / SECTION_SIZE - CHUNK_SECTION_MIN])
+									{ fail("nonrendering cave air produced mesh faces"); return; }
+						}
+						std::fprintf(stderr, "native cave air skips empty section mesh and retains exact light\n");
 
 						select();
 						World::preview->exportFilename = output;

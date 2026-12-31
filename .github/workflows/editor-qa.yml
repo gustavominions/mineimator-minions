@@ -35,6 +35,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'CppProject/Generated/Scripts68.cpp'
 
 permissions:
   contents: read

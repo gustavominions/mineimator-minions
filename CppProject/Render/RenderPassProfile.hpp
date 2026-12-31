@@ -59,6 +59,7 @@ namespace CppProject
 				if (enabled)
 					last = std::chrono::steady_clock::now();
 			}
+			bool Enabled() const { return enabled; }
 			void Mark(const char* name)
 			{
 				if (!enabled)

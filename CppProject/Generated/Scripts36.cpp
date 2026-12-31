@@ -399,6 +399,14 @@ namespace CppProject
 				mcid = DsMap(state).Value(/*"Name"*/ STR(1543));
 				if (!is_string(mcid))
 					mcid = DsMap(state).Value(/*"name"*/ STR(1383));
+				if (!is_string(mcid))
+					mcid = DsMap(state).Value(/*"id"*/ STR(137));
+				if (!is_string(mcid))
+				{
+					VarType wrapped = DsMap(state).Value(/*""*/ STR(0));
+					if (is_string(wrapped))
+						return builder_read_block_state(wrapped);
+				}
 				prop = DsMap(state).Value(/*"Properties"*/ STR(1539));
 				if (!ds_map_valid(prop))
 					prop = DsMap(state).Value(/*"properties"*/ STR(1533));

@@ -1,10 +1,10 @@
-name: native sponge painting roundtrip baseline
+name: native authored pot schema baseline
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native painting roundtrip regression
+        description: focused native authored pot schema regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: painting-roundtrip-baseline-${{ github.ref }}
+  group: authored-pot-schema-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -109,7 +109,7 @@ jobs:
         run: |
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=Debug \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=OFF
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native painting roundtrip regression
+      - name: native authored pot schema regression
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -129,6 +129,8 @@ jobs:
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          mkdir -p "$smoke/pot-export"
+          export MINEIMATOR_NATIVE_POT_EXPORT_ROOT="$smoke/pot-export"
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -193,20 +195,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_painting_roundtrip.py" --disposable-editor "$port" --painting-output "$smoke/paintings" 2>&1 | tee "$smoke/paintings.log"
-          grep -Fq 'native sponge painting export preserves variant, facing, position and rendered import' "$smoke/paintings.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$smoke/pot-export" 2>&1 | tee "$smoke/pot-export.log"
+          grep -Fq 'native authored 26.3 pot export uses named item stacks and preserves rendered reimport' "$smoke/pot-export.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native painting roundtrip evidence
+      - name: native authored pot schema evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-painting-roundtrip-baseline-gl
+          name: native-authored-pot-schema-baseline-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/paintings.log
-            ${{ runner.temp }}/editor-smoke/paintings
+            ${{ runner.temp }}/editor-smoke/pot-export.log
+            ${{ runner.temp }}/editor-smoke/pot-export
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

@@ -539,7 +539,13 @@ namespace CppProject::CameraLens
 					if (!ApplyLenses(targets, result, error))
 						status->setText(error);
 					else
+					{
 						status->setText(QString("Lens saved to selected keys (%1 changed).").arg(result["changed"].toInt()));
+						Reading authored;
+						const auto desired = VerticalFov(mm, gate);
+						if (desired && Read(camera, gate, this->frame, authored, error) && authored.verticalFov == *desired)
+							RememberLens(authored.verticalFov);
+					}
 				});
 				auto* exposure = new QLineEdit;
 				exposure->setObjectName("cameraExposureStops");
@@ -674,7 +680,15 @@ namespace CppProject::CameraLens
 				QString error;
 				if (Read(camera, DefaultSensorHeight, frame, reading, error) ||
 					Read(camera, DefaultSensorHeight, std::nullopt, reading, error))
+				{
 					focal->setText(QString::number(reading.focal, 'g', 17));
+					RememberLens(reading.verticalFov);
+				}
+				else
+				{
+					committedFocal = focal->text();
+					committedSensor = sensor->text();
+				}
 				connect(presets, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
 					const int mm = presets->itemData(index).toInt();
 					if (mm > 0)
@@ -696,7 +710,10 @@ namespace CppProject::CameraLens
 					else if (!Apply(Target(), this->frame, mm, gate, result, changed, error))
 						status->setText(error);
 					else
+					{
 						status->setText(changed ? "Lens saved to camera keyframe." : "Lens is unchanged.");
+						RememberLens(result.verticalFov);
+					}
 					Preview();
 				});
 				Preview();
@@ -707,7 +724,34 @@ namespace CppProject::CameraLens
 				return Target() == camera && requestedFrame == frame;
 			}
 
+			void RefreshLens()
+			{
+				if (focal->text() == committedFocal && sensor->text() == committedSensor)
+				{
+					bool ok = false;
+					const double gate = sensor->text().toDouble(&ok);
+					Reading current;
+					QString error;
+					if (ok && Read(Target(), gate, frame, current, error) &&
+						(!committedFov || current.verticalFov != *committedFov))
+					{
+						const QSignalBlocker block(presets);
+						presets->setCurrentIndex(0);
+						focal->setText(QString::number(current.focal, 'g', 17));
+						RememberLens(current.verticalFov);
+					}
+				}
+				Preview();
+			}
+
 		private:
+			void RememberLens(double fov)
+			{
+				committedFov = fov;
+				committedFocal = focal->text();
+				committedSensor = sensor->text();
+			}
+
 			obj_timeline* Target() const
 			{
 				auto* camera = ObjTypeOpt(obj_timeline, cameraId);
@@ -747,6 +791,8 @@ namespace CppProject::CameraLens
 			IntType cameraId;
 			QString saveId;
 			double frame;
+			std::optional<double> committedFov;
+			QString committedFocal, committedSensor;
 			QComboBox* presets = nullptr;
 			QLineEdit* focal = nullptr;
 			QLineEdit* sensor = nullptr;
@@ -1468,6 +1514,7 @@ namespace CppProject::CameraLens
 			return nullptr;
 		if (editor && editor->Matches(camera, frame))
 		{
+			editor->RefreshLens();
 			editor->show();
 			editor->raise();
 			return editor;

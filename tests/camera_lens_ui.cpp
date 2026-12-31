@@ -341,9 +341,16 @@ namespace CppProject
 					global::tl_edit == editing, "Reopening lens mutated authored state");
 			};
 			reopenLens(original.verticalFov);
-			check(focal->text() == "35" && preview->text().contains("37.84929"),
-				"Baseline unexpectedly refreshed the stale lens after undo");
-			std::fprintf(stderr, "native lens reopen stale committed focal baseline reproduced\n");
+			check(focal->text().toDouble() == original.focal && preset->currentData().toInt() == 0 &&
+				preview->text().contains(QString::number(original.verticalFov, 'f', 5)),
+				"Lens reopen did not refresh the committed focal after undo");
+			const auto noOpAmount = global::_app->history_amount;
+			const auto noOpPosition = global::_app->history_pos;
+			const auto noOpDirty = global::_app->project_changed;
+			apply->click();
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov &&
+				global::_app->history_amount == noOpAmount && global::_app->history_pos == noOpPosition &&
+				global::_app->project_changed == noOpDirty, "Applying refreshed lens was not a no-op");
 			const QString committedText = focal->text();
 			focal->setText("83.125");
 			action_toolbar_redo(scope);
@@ -363,6 +370,9 @@ namespace CppProject
 			preset->setCurrentIndex(0);
 			focal->setText(committedText);
 			reopenLens(37.84929);
+			check(focal->text().toDouble() == reading.focal,
+				"Restoring committed input did not resume lens refresh");
+			std::fprintf(stderr, "native lens reopen refreshed committed focal and preserved all drafts\n");
 			action_tl_keyframe_create(scope, camera->id, IntType(10));
 			CameraLens::Reading beforeBatch0, beforeBatch10;
 			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&

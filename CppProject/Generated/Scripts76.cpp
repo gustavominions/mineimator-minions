@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "../World/TextureAnimationTiming.hpp"
 
 namespace CppProject
 {
@@ -1289,10 +1290,34 @@ namespace CppProject
 				aniframes = images;
 			
 			anilength = aniframes * frametime;
+			TextureAnimationTiming timing;
+			if (framelist != null_)
+			{
+				const RealType limit = global::minecraft_block_animated_sheet_frame_count.ToReal() * 1.5;
+				const RealType defaultTime = frametime.ToReal();
+				const IntType count = ds_list_size((IntType)framelist);
+				if (count <= limit)
+				{
+					for (IntType i = 0; i < count; ++i)
+					{
+						RealType duration = defaultTime;
+						if (ds_list_is_map((IntType)framelist, i))
+						{
+							const VarType value = DsMap(DsList(framelist).Value(i)).Value(StringType("time"));
+							if (is_real(value))
+								duration = TextureAnimationTiming::Duration(value.ToReal(), defaultTime);
+						}
+						timing.Add(duration, defaultTime);
+					}
+					if (timing.Changed())
+						anilength = timing.Total();
+				}
+			}
 			if (anilength > global::minecraft_block_animated_sheet_frame_count * 1.5)
 			{
 				aniframes = IntType(1);
 				anilength = IntType(1);
+				timing = TextureAnimationTiming();
 			}
 			aniloops = max({ IntType(1), round((RealType)global::minecraft_block_animated_sheet_frame_count / anilength) });
 			for (RealType f = IntType(0); f < framecount; f++)
@@ -1305,7 +1330,7 @@ namespace CppProject
 				if (tex != null_)
 				{
 					VarType image, nextimage;
-					image = aniprogress * aniframes;
+					image = timing.Changed() ? VarType(timing.Position(aniprogress.ToReal())) : VarType(aniprogress * aniframes);
 					nextimage = floor(image) + IntType(1);
 					if (framelist != null_)
 					{

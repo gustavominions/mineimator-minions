@@ -57,7 +57,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -114,11 +114,11 @@ jobs:
             exit 1
           fi
 
-      - name: native legacy PNG collision
+      - name: native legacy PNG toast
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/legacy-png-collision"
+          smoke="$RUNNER_TEMP/legacy-png-toast"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -128,15 +128,16 @@ jobs:
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_LEGACY_PNG_COLLISION_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+          MINEIMATOR_NATIVE_LEGACY_PNG_TOAST_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native legacy PNG sequence rejects occupied numbered frame without overwrite' "$smoke/editor.log"
-          grep -F 'native legacy PNG first frame SHA256 ' "$smoke/editor.log"
+          grep -F 'native legacy PNG toast baseline links missing padded frame' "$smoke/editor.log"
+          grep -F 'native legacy PNG toast 3-frame first SHA256 ' "$smoke/editor.log"
+          grep -F 'native legacy PNG toast 10-frame first SHA256 ' "$smoke/editor.log"
 
       - name: save native legacy PNG evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-legacy-png-collision
-          path: ${{ runner.temp }}/legacy-png-collision/*.log
+          name: native-legacy-png-toast
+          path: ${{ runner.temp }}/legacy-png-toast/*.log
           if-no-files-found: error

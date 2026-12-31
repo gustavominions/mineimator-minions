@@ -108,50 +108,59 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-black-lights-") as tmp:
     black,bright=ordered[:-1],ordered[-1]
     near=black[-1]
     print("FOG_LIGHT_NATIVE_ORDER",json.dumps(ordered),flush=True)
-    assert output(bright,color="#FFFFFF")["color"]=="#FFFFFF"
+    white=output(bright,color="#FFFFFF",strength=.5)
+    assert white["color"]=="#FFFFFF" and white["strength"]==.5
     call("set_playback",marker=0,playing=False)
     assert call("project_action",action="save")["saved"]
     visibility(black,True)
     visibility([bright],False)
     lit=render(camera)
-    assert render(camera)==lit
+    lit_repeat=render(camera)
     visibility([bright],True)
     dark=render(camera)
-    assert render(camera)==dark
+    dark_repeat=render(camera)
     informative=changed(dark,lit)
-    assert informative["standard"]>64 and informative["realistic"]>64,informative
     visibility(black,False)
-    assert render(camera)==dark,"Black-only visible lights changed fog or surface"
+    black_only=render(camera)
     visibility([bright],False)
     blocked=render(camera)
     visibility([near],True)
     below=render(camera)
-    assert below==lit,"30 black lights below cap must preserve useful light"
     visibility([near],False)
 
     control=output(near,color="#FFFFFF",volume_strength=0)
     assert control["color"]=="#FFFFFF" and control["volume_strength"]==0
     zero_volume=render(camera)
-    assert zero_volume==lit,"Zero-volume light consumed fog budget or changed pure fog"
-    near_value=output(near,color="#000001",volume_strength=1,strength=500000)
-    assert near_value["color"]=="#000001" and near_value["strength"]==500000 and near_value["volume_strength"]==1
+    near_value=output(near,color="#102040",volume_strength=1,strength=20)
+    assert near_value["color"]=="#102040" and near_value["strength"]==20 and near_value["volume_strength"]==1
     near_blocked=render(camera)
     visibility(black[:-1],True)
     near_plus_bright=render(camera)
     visibility([bright],True)
     near_only=render(camera)
     near_informative=changed(dark,near_only)
-    assert near_informative["standard"]>64 and near_informative["realistic"]>64,near_informative
-    assert all(near_plus_bright[r]!=lit[r] for r in ("standard","realistic")),"near-black nonzero radiance was lost"
+    near_additive=changed(lit,near_plus_bright)
     visibility(black[:-1],False)
-    assert render(camera)==near_only,"zero-radiance lights changed near-black control"
+    near_only_with_black=render(camera)
     result={"neutral":{"lit":hashes(lit),"dark":hashes(dark),"below":hashes(below),
              "zero_volume":hashes(zero_volume),"near_plus_bright":hashes(near_plus_bright),"near_only":hashes(near_only)},
+             "control_repeats":{"lit":hashes(lit_repeat),"dark":hashes(dark_repeat),"black_only":hashes(black_only),
+             "near_only_with_black":hashes(near_only_with_black)},
              "blocked":hashes(blocked),"near_blocked":hashes(near_blocked),
-             "informative":informative,"near_informative":near_informative,
-             "gamma":call("get_color_grading")["gamma"],"light_count":len(ordered)}
+             "informative":informative,"near_informative":near_informative,"near_additive":near_additive,
+             "blocked_vs_dark":changed(dark,blocked),"near_blocked_vs_near_only":changed(near_only,near_blocked),
+             "gamma":call("get_color_grading")["gamma"],"light_count":len(ordered),
+             "white_strength":white["strength"],"near_color":near_value["color"],"near_strength":near_value["strength"]}
     print("FOG_BLACK_LIGHT_ORACLE",json.dumps(result,sort_keys=True),flush=True)
     opts.report.write_text(json.dumps(result,sort_keys=True),encoding="utf-8")
+    assert lit_repeat==lit and dark_repeat==dark,"Native reference images are not repeat-exact"
+    assert informative["standard"]>64 and informative["realistic"]>64,informative
+    assert black_only==dark,"Black-only visible lights changed fog or surface"
+    assert below==lit,"30 black lights below cap must preserve useful light"
+    assert zero_volume==lit,"Zero-volume light consumed fog budget or changed pure fog"
+    assert near_informative["standard"]>64 and near_informative["realistic"]>64,near_informative
+    assert near_additive["standard"]>64 and near_additive["realistic"]>64,near_additive
+    assert near_only_with_black==near_only,"zero-radiance lights changed near-black control"
     if opts.baseline:
         assert blocked==dark and near_blocked==near_only,(hashes(blocked),hashes(dark),hashes(near_blocked),hashes(near_only))
         print("native baseline reproduces zero-radiance light budget exhaustion",flush=True)

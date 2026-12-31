@@ -5,8 +5,8 @@ on:
     branches: [export-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts55.cpp'
+      - 'tests/mcp_pose.py'
+      - 'CppProject/Animation/PoseFile.hpp'
 
 permissions:
   contents: read
@@ -114,29 +114,91 @@ jobs:
             exit 1
           fi
 
-      - name: native object export
-        timeout-minutes: 5
+      - name: native pose BOM import
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/object-export-failure"
+          smoke="$RUNNER_TEMP/native-pose-bom"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_OBJECT_SAVE_FAILURE_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native object export baseline reports false success' "$smoke/editor.log"
-          grep -F 'native object export successful SHA256 ' "$smoke/editor.log"
+          app="$PWD/Mine-imator"
+          xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$smoke/editor.pid" ]; then
+                kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=240
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$smoke/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
+              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$smoke/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$smoke/editor.log"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$smoke/pose.log"
+          grep -F 'native pose import baseline rejects single UTF-8 BOM' "$smoke/pose.log"
+          grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$smoke/pose.log"
 
-      - name: save native object export evidence
+      - name: save native pose evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-object-export-failure
-          path: ${{ runner.temp }}/object-export-failure/*.log
+          name: native-pose-bom
+          path: ${{ runner.temp }}/native-pose-bom/*.log
           if-no-files-found: error

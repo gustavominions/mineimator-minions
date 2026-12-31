@@ -1,4 +1,4 @@
-name: native authored pot schema baseline
+name: native authored pot schema product
 
 on:
   workflow_dispatch:

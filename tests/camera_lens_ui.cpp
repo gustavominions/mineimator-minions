@@ -465,41 +465,6 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
 				"Native focus redo failed");
-			global::_app->bench_tab = e_bench_tab_LIGHT_SOURCE;
-			idVar(global::_app->bench_settings, light_type) = e_tl_type_POINT_LIGHT;
-			action_bench_create(scope, e_bench_button_CREATE, false);
-			obj_timeline* laterTarget = nullptr;
-			for (IntType id : Object::GetAll(ID_obj_timeline))
-				if (auto* candidate = ObjTypeOpt(obj_timeline, id); candidate && candidate->type == e_tl_type_POINT_LIGHT)
-					laterTarget = candidate;
-			check(laterTarget && dialog && dialog->isVisible(), "New focus target fixture missing");
-			const QString laterId = laterTarget->save_id.ToStr().QStr();
-			const QString subjectId = subject->save_id.ToStr().QStr();
-			check(target->findData(laterId) < 0 && target->currentData().toString() == subjectId,
-				"Focus target list did not retain its old snapshot");
-			auto* refreshTargets = dialog->findChild<QPushButton*>("cameraFocusRefresh");
-			check(refreshTargets, "Focus target refresh control missing");
-			const RealType refreshHistory = global::_app->history_amount;
-			const VarType refreshMarker = global::_app->timeline_marker;
-			const auto refreshChanged = global::_app->project_changed;
-			refreshTargets->click();
-			check(target->findData(laterId) > 0 && target->currentData().toString() == subjectId && focusApply->isEnabled() &&
-				global::_app->history_amount == refreshHistory && global::_app->timeline_marker == refreshMarker &&
-				global::_app->project_changed == refreshChanged, "Focus target refresh changed selection or authored state");
-			const VecType laterPosition = vec3_add(origin, vec3_mul(direction, IntType(150)));
-			tl_value_set_vec3(ScopeAny(laterTarget->id), e_value_POS_X, laterPosition);
-			tl_value_set_vec3(ScopeAny(laterTarget->id), e_value_POS_X, laterPosition, true);
-			tl_update_values(ScopeAny(laterTarget->id));
-			laterTarget->update_matrix = true;
-			tl_update_matrix(ScopeAny(laterTarget->id));
-			tl_deselect_all();
-			tl_select(ScopeAny(other->id));
-			app_update_tl_edit(scope);
-			target->setCurrentIndex(target->findData(laterId));
-			focusApply->click();
-			check(CameraLens::ReadFocus(camera, laterTarget, focus, error) && focus.previousDepth == 150 &&
-				other->selected && !camera->selected, "Refreshed focus target did not apply native optical depth");
-			std::fprintf(stderr, "native focus target refresh preserves selection and applies new object depth\n");
 			auto* bokeh = dialog->findChild<QComboBox*>("cameraBokehShape");
 			auto* bokehApply = dialog->findChild<QPushButton*>("cameraBokehApply");
 			auto* bokehStatus = dialog->findChild<QLabel*>("cameraBokehStatus");

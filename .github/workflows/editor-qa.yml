@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts108.cpp'
 
 permissions:
   contents: read
@@ -132,8 +133,9 @@ jobs:
           cd "$MINEIMATOR_SMOKE_BAKE_OWNED_ROOT/build-editor"
           MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native smoke bake baseline stores project frames in owned application fallback' "$smoke/editor.log"
-          grep -F 'native smoke bake verified owned fallback frames=3 ' "$smoke/editor.log"
+          grep -F 'native smoke bake stores project-owned cache and rebakes copied project independently' "$smoke/editor.log"
+          grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/editor.log"
+          grep -F 'native smoke bake isolated same-id projects and retained legacy fixture=1' "$smoke/editor.log"
 
       - name: save native smoke bake evidence
         if: always()

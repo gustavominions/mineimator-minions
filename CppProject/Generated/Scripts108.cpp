@@ -410,9 +410,9 @@ namespace CppProject
 		return clamp(round(val), IntType(0), IntType(5));
 	}
 	
-	StringType volume_simulation_bake_cache_directory(Scope<obj_timeline> self, IntType tl)
+	StringType volume_simulation_bake_cache_directory(Scope<obj_timeline>, IntType tl)
 	{
-		StringType base = (self->project_folder != /*""*/ STR(0) ? StringType(self->project_folder) : StringType(file_directory_get()));
+		StringType base = (global::_app && global::_app->project_folder != /*""*/ STR(0) ? StringType(global::_app->project_folder) : StringType(file_directory_get()));
 		return base + /*"/.mine-imator-volume-cache/"*/ STR(5775) + static_cast<obj_timeline*>(Obj(tl))->save_id;
 	}
 	

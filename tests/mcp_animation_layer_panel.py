@@ -601,19 +601,19 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     weighted_pixels=fraction_pixels()
     assert weighted_pixels!=precise_pixels
     dialog=open_fraction_panel()
-    assert call("history_action",action="undo")["ok"] and tracks(target)==[precise]
-    assert call("history_action",action="undo")["ok"] and tracks(target)==[faded],tracks(target)
-    assert call("history_action",action="redo")["ok"] and tracks(target)==[precise]
-    assert call("history_action",action="redo")["ok"] and tracks(target)==[weighted]
     set_text(dialog,"fadeIn","20")
     offset=opts.trace.stat().st_size
     click_control(dialog,"update")
     trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
     changed=dict(weighted,fade_in=0.2)
     assert tracks(target)==[changed],tracks(target)
-    assert call("history_action",action="undo")["ok"] and tracks(target)==[weighted]
-    assert call("history_action",action="redo")["ok"] and tracks(target)==[changed]
     close_fraction_panel(dialog)
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[weighted]
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[precise]
+    assert call("history_action",action="undo")["ok"] and tracks(target)==[faded],tracks(target)
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[precise]
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[weighted]
+    assert call("history_action",action="redo")["ok"] and tracks(target)==[changed]
     saved=call("project_action",action="save")
     assert saved["saved"] and call("project_action",action="open",path=saved["path"])["loaded"]
     wait_editor_idle()

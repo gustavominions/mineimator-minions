@@ -26,8 +26,6 @@ if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
   mkdir -p "$HOME/Mine-imator"
   printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
 fi
-export MINEIMATOR_PALETTE_BORROW_FLAG="$smoke/palette-borrow.flag"
-rm -f "$MINEIMATOR_PALETTE_BORROW_FLAG"
 port=47321
 display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -111,9 +109,10 @@ async def ping():
 
 anyio.run(ping)
 PY
-python3 "$GITHUB_WORKSPACE/tests/native_palette_abba.py" --disposable-editor "$port" --flag "$MINEIMATOR_PALETTE_BORROW_FLAG" --editor-log "$smoke/editor.log" | tee "$smoke/palette-abba.log"
-grep -F 'native palette copy exact PNG ABBA passed' "$smoke/palette-abba.log"
-grep -F 'PALETTE_ABBA 0' "$smoke/editor.log"
-grep -F 'PALETTE_ABBA 1' "$smoke/editor.log"
+grep -F 'uni.name == QLatin1String("uBlockColors");' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"
+grep -F 'submit(static_cast<const VarType&>(arrOrMatrix).Arr(), std::true_type{});' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"
+if grep -E 'PaletteStage|PALETTE_ABBA|MINEIMATOR_PALETTE_BORROW_FLAG' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"; then exit 1; fi
+python3 "$GITHUB_WORKSPACE/tests/native_palette_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/palette_gl_reference.json" | tee "$smoke/palette-clean.log"
+grep -F 'native block palette exact mixed materials and animated colors passed' "$smoke/palette-clean.log"
 cleanup
 trap - EXIT

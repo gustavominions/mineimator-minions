@@ -12,8 +12,6 @@
 #include "Render/VertexBufferRenderer.hpp"
 #include "Type/ArrType.hpp"
 #include <type_traits>
-#include <QFile>
-#include <QDebug>
 #include "World/World.hpp"
 
 #undef __glext_h_
@@ -24,31 +22,6 @@
 
 namespace CppProject
 {
-	static bool paletteStageActive = false;
-	static bool paletteStageBorrow = false;
-	static qint64 paletteStageCalls = 0;
-	static qint64 paletteStageValues = 0;
-	static qint64 paletteStageBorrowed = 0;
-	static qint64 paletteStageCopied = 0;
-
-	void PaletteStageStart(bool image)
-	{
-		static const QString flag = qEnvironmentVariable("MINEIMATOR_PALETTE_BORROW_FLAG");
-		paletteStageActive = image && !flag.isEmpty();
-		if (!paletteStageActive)
-			return;
-		paletteStageBorrow = QFile::exists(flag);
-		paletteStageCalls = paletteStageValues = paletteStageBorrowed = paletteStageCopied = 0;
-	}
-
-	void PaletteStageEnd()
-	{
-		if (!paletteStageActive)
-			return;
-		qInfo().noquote() << "PALETTE_ABBA" << int(paletteStageBorrow) << paletteStageCalls <<
-			paletteStageValues << paletteStageBorrowed << paletteStageCopied;
-		paletteStageActive = false;
-	}
 	QVector<Shader*> Shader::allShaders;
 	bool Shader::saveConverted = false;
 	TexturePage* Shader::currentPage = nullptr;
@@ -700,15 +673,6 @@ namespace CppProject
 		const bool palette = arrOrMatrix.IsArrayRef() && uni.isArray && uni.type == VEC4 &&
 			uni.name == QLatin1String("uBlockColors");
 		auto submit = [&](const ArrType& arr, auto borrowed) {
-			if (paletteStageActive && palette)
-			{
-				++paletteStageCalls;
-				paletteStageValues += arr.Size();
-				if constexpr (decltype(borrowed)::value)
-					paletteStageBorrowed += arr.Size();
-				else
-					paletteStageCopied += arr.Size();
-			}
 			// Find number of floats
 			IntType floatsNum = arr.Size();
 			if (arrOrMatrix.IsVec()) // Vector
@@ -752,7 +716,7 @@ namespace CppProject
 			else
 				WriteUniformValue(uni, floats, uni.totalBufferSize);
 		};
-		if (palette && paletteStageActive && paletteStageBorrow)
+		if (palette)
 			submit(static_cast<const VarType&>(arrOrMatrix).Arr(), std::true_type{});
 		else
 			submit(arrOrMatrix.ToArr(), std::false_type{});

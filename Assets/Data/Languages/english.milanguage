@@ -6287,6 +6287,7 @@
 			"spot_radius": "Spot radius",
 			"gobo/": {
 				"texture": "Gobo texture",
+				"center_crop": "Center crop to beam",
 				"offset": "Offset",
 				"offset/": {
 					"x": "Horizontal",

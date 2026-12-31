@@ -2312,19 +2312,61 @@ namespace CppProject
 		success(ApplyNativePose(rig,neutral,12));
 		auto* left=partNamed("left_arm");
 		auto* right=partNamed("right_arm");
-		auto* first=key(left,0);
-		auto* later=key(left,12);
-		first->value[e_value_LIMIT_ROT_MAX_ENABLED_X]=true;
-		first->value[e_value_LIMIT_ROT_MAX_X]=IntType(120);
-		later->value[e_value_LIMIT_ROT_MAX_ENABLED_X]=true;
-		later->value[e_value_LIMIT_ROT_MAX_X]=IntType(30);
+		tl_deselect_all();
+		tl_select(ScopeAny(left->id));
+		app_update_tl_edit(scope);
+		check(action_tl_modifier_add(scope,e_modifier_LIMIT_ROT),"Native pose clamp rotation limit modifier creation failed");
+		auto* modifier=ObjTypeOpt(obj_timeline,tl_modifier_find(left->id,e_modifier_LIMIT_ROT).ToInt());
+		check(modifier && modifier->type==e_tl_type_MODIFIER && modifier->parent==left->id,
+			"Native pose clamp rotation limit modifier missing");
+		const QString modifierId=modifier->save_id.ToStr().QStr();
+		check(!modifierId.isEmpty(),"Native pose clamp modifier ID missing");
+		auto findModifier=[&] {
+			auto* mod=ObjTypeOpt(obj_timeline,save_id_find(StringType(modifierId)).ToInt());
+			check(mod && mod->type==e_tl_type_MODIFIER && mod->modifier_type==e_modifier_LIMIT_ROT &&
+				mod->parent==partNamed("left_arm")->id,"Native pose clamp modifier lost");
+			return mod;
+		};
+		for (const auto frame : {0,12,24})
+		{
+			const QList<QPair<IntType,VarType>> edits{
+				qMakePair(IntType(e_value_LIMIT_ROT_MAX_ENABLED_X),VarType(true)),
+				qMakePair(IntType(e_value_LIMIT_ROT_MAX_X),VarType(IntType(frame==24 ? 120 : 30)))};
+			check(NativeTimelineEdit::ApplyTimelineEdits(modifier,RealType(frame),true,edits),
+				"Native pose clamp limit key authoring failed");
+		}
+		auto limitsAuthored=[&] {
+			auto* mod=findModifier();
+			for (const auto frame : {0,12,24})
+			{
+				const auto* kf=key(mod,frame);
+				if (!(kf->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0) ||
+					kf->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal()!=(frame==24 ? 120 : 30))
+					return false;
+			}
+			return true;
+		};
+		check(limitsAuthored(),"Native pose clamp modifier authored values differ");
 		auto clamp=[&](obj_timeline* part) {
 			return tl_value_clamp_constraint(ScopeAny(part->id),e_value_ROT_X,tl_value_clamp(e_value_ROT_X,IntType(90))).ToReal();
 		};
-		animate(0);
-		check(clamp(left)==90 && clamp(right)==90,"Native pose clamp initial frame bound differs");
-		animate(12);
-		check(clamp(left)==30 && clamp(right)==90,"Native pose clamp destination frame bound differs");
+		auto checkLimit=[&](double frame,double expected) {
+			animate(frame);
+			auto* arm=partNamed("left_arm");
+			auto* mod=findModifier();
+			const auto modValue=mod->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal();
+			const auto armValue=arm->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal();
+			std::fprintf(stderr,"native pose clamp limit marker=%.0f mod_enabled=%d mod_max=%.17g arm_enabled=%d arm_max=%.17g left_clamp=%.17g right_clamp=%.17g\n",
+				frame,mod->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 ? 1 : 0,modValue,
+				arm->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 ? 1 : 0,armValue,clamp(arm),clamp(partNamed("right_arm")));
+			check(modValue==expected && armValue==expected &&
+				mod->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 && arm->value.Value(e_value_LIMIT_ROT_MAX_ENABLED_X)>0 &&
+				clamp(arm)==std::min(90.0,expected) && clamp(partNamed("right_arm"))==90,
+				"Native pose clamp evaluated rotation limit differs");
+		};
+		checkLimit(24,120);
+		checkLimit(0,30);
+		checkLimit(12,30);
 		auto requested=neutral;
 		auto requestedParts=neutralParts;
 		for (const QString& name : {QString("left_arm"),QString("right_arm")})
@@ -2393,7 +2435,7 @@ namespace CppProject
 			global::_app->history_amount==history && global::_app->history_pos==0 && !global::_app->project_changed,
 			"Native grouped pose must reject destination constraint without edit");
 		animate(0);
-		check(clamp(left)==90 && global::_app->timeline_marker==IntType(0),"Native pose clamp start marker not distinct");
+		check(clamp(left)==30 && global::_app->timeline_marker==IntType(0),"Native pose clamp start marker not distinct");
 		const auto result=success(ApplyNativePose(rig,requested,12));
 		const auto completed=result["completed"].toArray();
 		QSet<QString> names;
@@ -2404,8 +2446,7 @@ namespace CppProject
 		for (auto it=neutralParts.constBegin();it!=neutralParts.constEnd();++it)
 			check(names.contains(it.key()),"Native ungrouped pose completion missing part");
 		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
-			key(left,0)->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal()==120 &&
-			key(left,12)->value.Value(e_value_LIMIT_ROT_MAX_X).ToReal()==30 &&
+			limitsAuthored() &&
 			clamp(left)==30 && clamp(right)==90 && global::_app->timeline_marker==IntType(12),
 			"Native ungrouped pose did not author destination-limited arm and independent arm exactly");
 		check(!result.contains("applied_rotations") && !result.contains("clamped_parts"),
@@ -2441,11 +2482,12 @@ namespace CppProject
 		};
 		const auto saved=serialized();
 		check(project_load(scope,StringType(file),true),"Native pose clamp reopen failed");
-		animate(0);
-		check(authored(0)==rotations(neutral) && clamp(partNamed("left_arm"))==90,"Native pose clamp reopened frame zero differs");
-		animate(12);
-		check(authored(12)==rotations(effective) && clamp(partNamed("left_arm"))==30 &&
-			clamp(partNamed("right_arm"))==90 && success(CaptureNativePose(findRig()))["pose"].toObject()==effective &&
+		check(limitsAuthored(),"Native pose clamp reopened modifier authored keys differ");
+		checkLimit(24,120);
+		checkLimit(0,30);
+		check(authored(0)==rotations(neutral),"Native pose clamp reopened frame zero differs");
+		checkLimit(12,30);
+		check(authored(12)==rotations(effective) && success(CaptureNativePose(findRig()))["pose"].toObject()==effective &&
 			!global::_app->project_changed,"Native pose clamp reopened authored destination or preview differs");
 		check(project_save(scope) && serialized()==saved && !global::_app->project_changed,
 			"Native pose clamp canonical resave differs");

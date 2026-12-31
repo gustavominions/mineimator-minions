@@ -242,7 +242,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native core smoke with xvfb
+      - name: native pose modifier clamp baseline
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}

@@ -15,19 +15,8 @@
 
 namespace CppProject
 {
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-	void BeginSparseOrderTrial();
-	void EndSparseOrderTrial();
-#endif
 	BoolType project_load(ScopeAny self, VarType fn, BoolType quiet)
 	{
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		struct TrialGuard
-		{
-			TrialGuard() { BeginSparseOrderTrial(); }
-			~TrialGuard() { EndSparseOrderTrial(); }
-		} trialGuard;
-#endif
 		if (fn == /*""*/ STR(0))
 			fn = file_dialog_open_project(self);
 		if (fn == /*""*/ STR(0))

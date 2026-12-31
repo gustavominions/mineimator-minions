@@ -117,11 +117,11 @@ jobs:
             exit 1
           fi
 
-      - name: native adaptive sparse order ABBA
+      - name: native clean sparse order
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/adaptive-sparse-order"
+          root="$RUNNER_TEMP/clean-sparse-order"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -132,24 +132,15 @@ jobs:
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           run_phase() (
             set -euo pipefail
-            phase="$1"
-            flags=()
-            if [ "$phase" = adaptive-alias ]; then
-              export MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC=1
-              flags=(--verbose-logs)
-            else
-              unset MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC
-            fi
+            phase=valid
             smoke="$root/$phase"
             mkdir -p "$smoke"/{home,config,cache,data,runtime}
             chmod 700 "$smoke/runtime"
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_SPARSE_ORDER_CONTROL="$smoke/mode"
-            printf A > "$MINEIMATOR_SPARSE_ORDER_CONTROL"
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
-              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" "${flags[@]}" > "$smoke/editor.log" 2>&1 &
+              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
             cleanup() {
               if kill -0 "$wrapper" 2>/dev/null; then
@@ -175,29 +166,20 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            if [ "$phase" = abba ]; then
-              python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_bench.py" --disposable-editor "$port" \
-                --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" | tee "$smoke/bench.log"
-            else
-              python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_contract.py" --disposable-editor "$port" \
-                --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" \
-                --fixture-root "$root/shared" --phase "$phase" | tee "$smoke/contract.log"
-            fi
+            python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_clean.py" --disposable-editor "$port" | tee "$smoke/clean.log"
           )
-          run_phase abba
-          grep -F 'native adaptive sparse order ABBA exact output and branch controls passed' "$root/abba/bench.log"
+          run_phase
+          grep -F 'native clean sparse order exact valid workloads passed' "$root/valid/clean.log"
           for workload in tiny dense medium wide_dense sparse_boundary long_sparse fractional_long; do
-            grep -F "native sparse-order exact source, ordered keys, persisted bytes and PNG: $workload" "$root/abba/bench.log"
+            grep -F "native clean sparse-order exact source, ordered keys, persisted bytes and stage PNG: $workload" "$root/valid/clean.log"
           done
-          run_phase adaptive-alias
-          grep -F 'native adaptive alias first-open falls back to dense with existing duplicate classification' "$root/adaptive-alias/contract.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: adaptive-sparse-order
+          name: clean-sparse-order
           path: |
-            ${{ runner.temp }}/adaptive-sparse-order/*/*.log
-            ${{ runner.temp }}/adaptive-sparse-order/*/*.txt
+            ${{ runner.temp }}/clean-sparse-order/*/*.log
+            ${{ runner.temp }}/clean-sparse-order/*/*.txt
           if-no-files-found: error

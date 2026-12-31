@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <cstdio>
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Asset/Buffer.hpp"
 #include <algorithm>
@@ -354,15 +353,6 @@ namespace CppProject
 	
 	void keyframe_event_destroy(Scope<obj_keyframe> self)
 	{
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		if (qEnvironmentVariableIntValue("MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC") == 1 &&
-			!ObjTypeOpt(obj_timeline, self->timeline.ToInt()))
-		{
-			std::fprintf(stderr, "SPARSE_CONTRACT_ORPHAN_DESTROY missing_timeline=%lld keyframe=%lld\n",
-				static_cast<long long>(self->timeline.ToInt()), static_cast<long long>(self->id));
-			std::fflush(stderr);
-		}
-#endif
 		ds_list_delete_value(idInt(self->timeline, keyframe_list), self->id);
 	}
 	

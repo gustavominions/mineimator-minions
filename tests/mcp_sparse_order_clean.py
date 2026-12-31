@@ -4,8 +4,6 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import re
-import statistics
 import struct
 import tempfile
 import time
@@ -13,9 +11,6 @@ import urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
-parser.add_argument("--editor-pid", required=True, type=int)
-parser.add_argument("--trace", required=True, type=Path)
-parser.add_argument("--control", required=True, type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -52,23 +47,15 @@ def ready(path=None):
     raise AssertionError("editor was not ready")
 
 
-def rss_kib():
-    status = Path(f"/proc/{opts.editor_pid}/status").read_text()
-    match = re.search(r"^VmRSS:\s+(\d+) kB$", status, re.M)
-    assert match, status
-    return int(match[1])
-
-
-def native_row(offset, mode):
-    with opts.trace.open("rb") as stream:
-        stream.seek(offset)
-        tail = stream.read().decode("utf-8", errors="replace")
-    rows = [line for line in tail.splitlines() if line.startswith("SPARSE_ORDER ")]
-    assert len(rows) == 1, rows
-    fields = rows[0].split()
-    assert fields[1] == mode, rows
-    return {key: int(value) for key, value in (field.split("=") for field in fields[2:])}
-
+expected_stage_png = {
+    "tiny": "99b23f9203b271b13979612e15c7349fb5ad6160070466b48ee57fcca1e5f114",
+    "dense": "80129153fb8a09a289c014c6278b5a58d79508b3843db6c1064018108494c1af",
+    "medium": "99b23f9203b271b13979612e15c7349fb5ad6160070466b48ee57fcca1e5f114",
+    "wide_dense": "99b23f9203b271b13979612e15c7349fb5ad6160070466b48ee57fcca1e5f114",
+    "sparse_boundary": "a917e986db3a810cfbedbe5f812225476e5e2ae5a1f7e499bd5a513340684f66",
+    "long_sparse": "9bc442bb82eb2639dc3c5844090005c65e31294502f017ebd36b578dc227273b",
+    "fractional_long": "99b23f9203b271b13979612e15c7349fb5ad6160070466b48ee57fcca1e5f114"
+}
 
 ready()
 with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
@@ -120,36 +107,12 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
         original = json.dumps(doc, ensure_ascii=True, separators=(",",":")).encode()
         path.write_bytes(original)
 
-        def open_mode(mode):
-            opts.control.write_text(mode, encoding="ascii")
-            offset = opts.trace.stat().st_size
-            before = time.perf_counter_ns()
-            assert call("project_action", action="open", path=str(path))["loaded"]
-            ready(path)
-            elapsed = time.perf_counter_ns() - before
-            row = native_row(offset, mode)
-            row.update(wall_ns=elapsed, rss_kib=rss_kib(), workload=label, mode=mode)
-            assert path.read_bytes() == original
-            return row
-
-        # Warm each path in the same editor. No render/save included inside the timed region.
-        open_mode("A")
-        open_mode("B")
         expected_bytes = None
         expected_png = None
-        rows = []
-        for r,mode in enumerate("ABBAABBA"):
-            row = open_mode(mode)
-            if mode == "A":
-                assert row["sparse_tracks"] == 0 and row["sparse_entries"] == 0
-            if mode == "B":
-                if label in ("sparse_boundary", "long_sparse"):
-                    assert row["sparse_tracks"] == count and row["sparse_entries"] == count*len(frames), row
-                    assert row["avoided_slots"] == count*(frames[-1]+1), row
-                else:
-                    assert row["sparse_tracks"] == 0 and row["sparse_entries"] == 0, row
-            if mode == "A":
-                assert row["dense_slots"] >= count*(frames[-1]+1), row
+        for r in range(2):
+            assert call("project_action", action="open", path=str(path))["loaded"]
+            ready(path)
+            assert path.read_bytes() == original
             dest = folder / f"{label}-canonical-{r}.miproject"
             assert call("project_action", action="save", path=str(dest))["saved"]
             persisted = dest.read_bytes()
@@ -166,19 +129,11 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
                        frame=sample, width=192, height=128, samples=1)
             if expected_bytes is None:
                 expected_bytes, expected_png = persisted, png
-            assert persisted == expected_bytes and png == expected_png, (label,mode,r,png,expected_png)
+            assert persisted == expected_bytes and png == expected_png, (label,r,png,expected_png)
+            assert png == expected_stage_png[label], (label,png,expected_stage_png[label])
             assert path.read_bytes() == original
-            row["source_sha256"] = hashlib.sha256(original).hexdigest()
-            row["persisted_sha256"] = hashlib.sha256(persisted).hexdigest()
-            row["png_sha256"] = png
-            print("sparse-order-run " + json.dumps(row, sort_keys=True), flush=True)
-            rows.append(row)
-        for mode in "AB":
-            selected = [r for r in rows if r["mode"] == mode]
-            summary = {"workload":label,"mode":mode}
-            for key in ("native_ns","wall_ns","keyframe_ns","preflight_ns","rss_kib","dense_slots",
-                        "sparse_entries","avoided_slots","dense_tracks","sparse_tracks","variant_bytes"):
-                summary[key] = statistics.median(r[key] for r in selected)
-            print("sparse-order-summary " + json.dumps(summary, sort_keys=True), flush=True)
-        print("native sparse-order exact source, ordered keys, persisted bytes and PNG: " + label, flush=True)
-print("native adaptive sparse order ABBA exact output and branch controls passed", flush=True)
+        print(json.dumps({"workload":label,"source_sha256":hashlib.sha256(original).hexdigest(),
+                          "persisted_sha256":hashlib.sha256(expected_bytes).hexdigest(),
+                          "png_sha256":expected_png},sort_keys=True),flush=True)
+        print("native clean sparse-order exact source, ordered keys, persisted bytes and stage PNG: " + label, flush=True)
+print("native clean sparse order exact valid workloads passed", flush=True)

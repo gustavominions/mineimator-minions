@@ -233,10 +233,19 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
     assert disabled==disabled_b and not empty_trace and not disabled_trace and not disabled_b_trace, "ordinary visible controls not deterministic"
     assert all(p>0 for p in positive), ("ordinary cube not visible",positive)
     assert {row["output"] for row in enabled_trace}==set(range(8)),enabled_trace
+    empty_ref="eac1261f5ae2ba8fd1fed69d5ff1a3b532b40127f8b04e3bb65a8b7c61180da2"
+    disabled_ref="f07e31913d8d5c5460d26e4a51790735f96c0f546d38ea6cb218f08bf21b1eab"
+    assert all(hashlib.sha256(frame).hexdigest()==empty_ref for frame in empty), "native empty control changed from baseline"
+    assert all(hashlib.sha256(frame).hexdigest()==disabled_ref for frame in disabled), "native disabled cube changed from baseline"
     assert all(row["sprite_valid"]==1 and row["texture_is_sprite"]==0 and row["texture"]>0 and row["sprite"]!=row["texture"] and
                row["active"]>0 and row["atlas_width"]==192 and row["atlas_height"]==192 and row["alpha_nonzero"]>0 and
-               row["loaded"]==1 and row["requested"]==0 and row["resolved"]>0 and row["resolved"]!=row["texture"]
+               row["loaded"]==1 and row["surface_mode"]==0 and row["requested"]==row["texture"]==row["resolved"]
                for row in enabled_trace),enabled_trace
-    print("native smoke binding positive ordinary cube, live atlas and wrong resolved texture verified",flush=True)
-    assert not any(smoke_diff) and not any(evolution),("native enabled smoke already changes rendered output",smoke_diff,evolution)
-    print("native smoke binding baseline renders nonzero density atlas as blank texture",flush=True)
+    print("native smoke binding exact ordinary controls and actual resolved density texture verified",flush=True)
+    rgba=[png_rgba(frame) for frame in enabled]
+    opacity=[sum(alpha==255 for alpha in pixels[3::4]) for pixels in rgba]
+    nonblack=[sum(any(pixels[i:i+3]) for i in range(0,len(pixels),4)) for pixels in rgba]
+    print("native smoke binding opaque and nonblack pixels "+json.dumps({"opaque":opacity,"nonblack":nonblack}),flush=True)
+    assert all(count==192*128 for count in opacity) and all(count>0 for count in nonblack), ("native smoke scene not opaque/nonblank",opacity,nonblack)
+    assert all(count>0 for count in smoke_diff) and any(evolution), ("native smoke has no visible evolving effect",smoke_diff,evolution)
+    print("native smoke binding product renders visible evolving density with preserved opaque scene",flush=True)

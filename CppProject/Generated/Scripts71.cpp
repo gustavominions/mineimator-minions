@@ -195,12 +195,12 @@ namespace CppProject
 					int(sprite_exists(textureId)),static_cast<long long>(info.Value(4).ToInt()),width,height,nonzero,
 					int(global::shader_texture_surface > 0));
 				smokeBindingTraceActive = true;
-				render_set_texture(null_,textureId);
+				render_set_texture(null_,spriteId);
 				smokeBindingTraceActive = false;
 			}
 			else
 #endif
-				render_set_texture(null_, sprite_get_texture(self->smoke_sim_surface, IntType(0)));
+				render_set_texture(null_, self->smoke_sim_surface);
 			vbuffer_render(idVar(self->temp, shape_vbuffer));
 			withOne (Object, global::render_shader_obj, self->id)
 				shader_clear();

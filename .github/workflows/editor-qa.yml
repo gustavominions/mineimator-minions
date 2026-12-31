@@ -1,4 +1,4 @@
-name: editor qa smoke texture binding
+name: editor qa smoke texture binding product
 
 on:
   push:
@@ -119,7 +119,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-binding-baseline"
+          root="$RUNNER_TEMP/smoke-binding-product"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -170,16 +170,16 @@ jobs:
           )
           run_phase
           grep -F 'native smoke binding decoded comparisons ' "$root/valid/bench.log"
-          grep -F 'native smoke binding positive ordinary cube, live atlas and wrong resolved texture verified' "$root/valid/bench.log"
-          grep -F 'native smoke binding baseline renders nonzero density atlas as blank texture' "$root/valid/bench.log"
+          grep -F 'native smoke binding exact ordinary controls and actual resolved density texture verified' "$root/valid/bench.log"
+          grep -F 'native smoke binding product renders visible evolving density with preserved opaque scene' "$root/valid/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-binding-baseline
+          name: smoke-binding-product
           path: |
-            ${{ runner.temp }}/smoke-binding-baseline/*/*.log
-            ${{ runner.temp }}/smoke-binding-baseline/*/*.txt
-            ${{ runner.temp }}/smoke-binding-baseline/*/evidence/*.png
+            ${{ runner.temp }}/smoke-binding-product/*/*.log
+            ${{ runner.temp }}/smoke-binding-product/*/*.txt
+            ${{ runner.temp }}/smoke-binding-product/*/evidence/*.png
           if-no-files-found: error

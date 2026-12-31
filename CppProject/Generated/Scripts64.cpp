@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <cstdio>
+#endif
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
@@ -207,6 +210,9 @@ namespace CppProject
 						if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
 							entry->show = category == tab->environment;
 					}
+					DsMap(global::collapse_map)[/*"environment/sky"*/ STR(183)] = true;
+					std::fprintf(stderr, "SUNLIGHT_UI_SETUP sky=1\n");
+					std::fflush(stderr);
 				}
 			}
 #endif

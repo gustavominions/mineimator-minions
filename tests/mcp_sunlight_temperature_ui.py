@@ -116,6 +116,9 @@ if sys.platform == "win32":
             user32.mouse_event(0x800, 0, 0, ctypes.c_uint(-120 if down else 120).value, 0)
             time.sleep(0.08)
 
+    def current_window():
+        return owned(user32.GetForegroundWindow())
+
     def capture(window, path):
         focus(window)
         x, y, w, h = bounds(window)
@@ -164,6 +167,9 @@ elif sys.platform == "linux":
         move(window, x, y)
         command("click", "--repeat", 3, "--delay", 80, 5 if down else 4)
 
+    def current_window():
+        return owned(int(command("getwindowfocus")))
+
     def capture(window, path):
         focus(window)
         x, y, w, h = bounds(window)
@@ -174,7 +180,14 @@ else:
     parser.error("physical sunlight fixture requires Windows or Linux X11")
 
 def panel(offset):
-    return tuple(map(int, trace(r"SUNLIGHT_UI_PANEL wid=(\d+) x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", offset)))
+    try:
+        return tuple(map(int, trace(r"SUNLIGHT_UI_PANEL wid=(\d+) x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", offset)))
+    except AssertionError:
+        try:
+            capture(current_window(), opts.screenshot.with_name("sunlight-panel-failure.png"))
+        except (AssertionError, OSError, subprocess.SubprocessError) as exc:
+            print(f"owned panel failure capture unavailable: {exc}", file=sys.stderr)
+        raise
 
 def control(name):
     last_y = None
@@ -264,8 +277,10 @@ with tempfile.TemporaryDirectory(prefix="minions-sunlight-temperature-") as tmp:
          ground_show=False,fog_show=False,sunlight_strength=1,sunlight_color=white,ambient_color="#101010",brightness=1)
     call("set_playback",marker=0,playing=False)
     call("select_timelines",save_ids=[cube])
+    setup_offset=opts.trace.stat().st_size
     saved=call("project_action",action="save")
     assert saved["saved"]
+    trace(r"(SUNLIGHT_UI_SETUP sky=1)",setup_offset)
     path=Path(saved["path"])
     base_env=environment()
     assert base_env["sunlight_color"]==white

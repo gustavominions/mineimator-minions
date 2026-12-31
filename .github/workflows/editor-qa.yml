@@ -5,6 +5,9 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_sunlight_temperature_ui.py'
+      - 'CppProject/Generated/Scripts64.cpp'
+      - 'CppProject/Generated/Scripts87.cpp'
 
 permissions:
   contents: read

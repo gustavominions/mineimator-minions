@@ -1,10 +1,10 @@
-name: native structure palette 26.3 product
+name: native sponge painting roundtrip baseline
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native structure palette regression
+        description: focused native painting roundtrip regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: structure-palette-baseline-${{ github.ref }}
+  group: painting-roundtrip-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native structure palette regression
+      - name: native painting roundtrip regression
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -193,20 +193,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port" --structure-output "$smoke/structures" 2>&1 | tee "$smoke/structures.log"
-          grep -Fq 'native versioned structure palette preserves model state and rendered placement' "$smoke/structures.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_painting_roundtrip.py" --disposable-editor "$port" --painting-output "$smoke/paintings" 2>&1 | tee "$smoke/paintings.log"
+          grep -Fq 'native sponge painting export preserves variant, facing, position and rendered import' "$smoke/paintings.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native structure palette evidence
+      - name: native painting roundtrip evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-structure-palette-baseline-gl
+          name: native-painting-roundtrip-baseline-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/structures.log
-            ${{ runner.temp }}/editor-smoke/structures
+            ${{ runner.temp }}/editor-smoke/paintings.log
+            ${{ runner.temp }}/editor-smoke/paintings
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

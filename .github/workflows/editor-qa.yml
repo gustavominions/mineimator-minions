@@ -270,8 +270,6 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port" | tee "$smoke/retarget-ambiguity.log"
-          grep -F 'native retarget leaves ambiguous target unchanged and applies unique bone' "$smoke/retarget-ambiguity.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -334,6 +332,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"

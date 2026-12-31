@@ -133,4 +133,4 @@ def respawn_world(folder, dimension, embedded=False):
 
 respawn_world(p / "spawn-nether", "minecraft:the_nether")
 respawn_world(p / "spawn-player", "minecraft:the_nether", True)
-respawn_world(p / "spawn-unknown", "fixture:missing")
+respawn_world(p / "the_nether" / "spawn-unknown", "fixture:missing")

@@ -3851,7 +3851,7 @@ namespace CppProject
 					{
 						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
 							{ fail("explicit Nether preview with overworld player did not use Nether spawn"); return; }
-						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-unknown")), StringType(""), false);
+						world_import_select_world(scope, StringType(QDir(root).filePath("the_nether/spawn-unknown")), StringType(""), false);
 						if (global::_app->world_import_dimension != "overworld")
 							{ fail("unavailable spawn dimension did not fall back to overworld"); return; }
 						advance("explicit Nether spawn origin verified; unsupported spawn fallback requested");
@@ -3859,10 +3859,17 @@ namespace CppProject
 					break;
 
 				case 12:
-					if (ready("spawn-unknown/region"))
+					if (ready("the_nether/spawn-unknown/region"))
 					{
 						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(0, 80, 0)))
 							{ fail("unavailable spawn dimension incorrectly reused coordinates"); return; }
+						Region* region = World::regions.first();
+						Section* roof = region->loadedSections[(7 - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
+						if (!roof)
+							return;
+						if (region->dimName != "the_nether" || roof->preview.hideBedrock != true)
+							{ fail("selected dimension roof visibility mismatch"); return; }
+						std::fprintf(stderr, "native dimension path baseline hides overworld roof\n");
 						std::fprintf(stderr, "1.21.9 spawn dimension, player precedence, explicit selection and unavailable fallback verified\n");
 						std::fprintf(stderr, "world lifecycle checks passed\n");
 						std::fflush(stderr);

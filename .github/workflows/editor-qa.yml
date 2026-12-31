@@ -35,7 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_two_shot_movement.py'
 
 permissions:
   contents: read
@@ -50,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: production
-      QA_NATIVE_TESTS: false
+      QA_SCOPE: project-io
+      QA_NATIVE_TESTS: true
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -527,6 +526,7 @@ jobs:
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+            grep -F 'native dimension path baseline hides overworld roof' "$smoke/world-lifecycle.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
@@ -772,18 +772,31 @@ jobs:
 
       - name: independent native production suites
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/production-gl"
           mkdir -p "$out"
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           failed=0
-          for suite in two_shot_movement; do
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look two_shot_movement; do
             if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
               python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
-              --production-check "$suite" --signal-chamber-output "$out/two-shot-movement" 2>&1 | tee "$out/$suite.log"; then
-              echo "$suite: passed"
+              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \
+              --cinematic-look-output "$out/cinematic-look" --two-shot-output "$out/two-shot-movement" 2>&1 | tee "$out/$suite.log"; then
+              if [ "$suite" = cinematic_look ] && ! (grep -Fq 'native cinematic look review passed non-clipping silhouette contrast and exact exported references' "$out/$suite.log" &&
+                  test -s "$out/cinematic-look/contact-sheet.png" && test -s "$out/cinematic-look/look-comparison.png" &&
+                  test -s "$out/cinematic-look/look-review.json" && test -s "$out/cinematic-look/manifest.json"); then
+                echo "$suite: missing visual evidence"
+                failed=1
+              elif [ "$suite" = two_shot_movement ] && ! (grep -Fq 'native two-shot movement planted feet articulated lantern and exact shot exports passed' "$out/$suite.log" &&
+                  test -s "$out/two-shot-movement/contact-sheet.png" && test -s "$out/two-shot-movement/movement-review.json" &&
+                  test -s "$out/two-shot-movement/motion-world-review.json" && test -s "$out/two-shot-movement/manifest.json"); then
+                echo "$suite: missing motion evidence"
+                failed=1
+              else
+                echo "$suite: passed"
+              fi
             else
               echo "$suite: failed"
               failed=1
@@ -795,7 +808,7 @@ jobs:
         if: always() && (env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production')
         uses: actions/upload-artifact@v4
         with:
-          name: native-gl-two-shot-movement
+          name: native-gl-production
           path: ${{ runner.temp }}/production-gl
           if-no-files-found: warn
           retention-days: 7

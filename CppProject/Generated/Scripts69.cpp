@@ -8,7 +8,6 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
-#include <QDebug>
 #include <cmath>
 
 namespace CppProject
@@ -185,11 +184,6 @@ namespace CppProject
 			if (global::render_cascades_count == IntType(2))
 				distance = min({ distance, maxdis2 });
 		
-		if (global::render_active == /*"image"*/ STR(145))
-			qInfo() << "SUN_DEPTH_RANGE" << (IntType)global::renderer_current << (IntType)global::render_pass
-				<< global::cam_from.RealValue(X_) << global::cam_from.RealValue(Y_) << global::cam_from.RealValue(Z_)
-				<< scenemin.RealValue(Z_) << scenemax.RealValue(Z_) << distance.ToReal()
-				<< far_.ToReal() << (IntType)global::render_cascades_count;
 		rangechanged = (idVar(pool, sun_shadow_distance) != distance || idVar(pool, sun_shadow_camera) != global::render_camera || idVar(pool, sun_shadow_far) != far_ || array_length(VarType::CreateRef(idArr(pool, sun_shadow_bounds))) != IntType(2) || !vec3_equals(idArr(pool, sun_shadow_bounds).ValueRef(IntType(0)), scenemin) || !vec3_equals(idArr(pool, sun_shadow_bounds).ValueRef(IntType(1)), scenemax));
 		if (rangechanged)
 		{

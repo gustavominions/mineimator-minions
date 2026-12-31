@@ -690,7 +690,7 @@ namespace CppProject
 	
 	VarType render_fx_emission_glow(VarType prevsurf)
 	{
-		if (!surface_exists((IntType)(global::render_surface_glow)))
+		if (!global::render_glow || !surface_exists((IntType)(global::render_surface_glow)))
 			return prevsurf;
 		VarType intensity = global::render_camera_effects.Value(e_value_CAM_FX_EMISSION_GLOW_INTENSITY);
 		if (intensity <= IntType(0))

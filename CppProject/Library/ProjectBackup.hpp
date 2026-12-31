@@ -23,6 +23,8 @@ namespace CppProject
 			return {};
 		QFileInfo single(base + ".backup");
 		QFileInfo numbered(base + ".backup1");
+		for (int i = 2; !numbered.isFile() && i <= 20; ++i)
+			numbered.setFile(base + ".backup" + QString::number(i));
 		if (!single.isFile())
 			return numbered.isFile() ? numbered.filePath() : QString();
 		if (!numbered.isFile())

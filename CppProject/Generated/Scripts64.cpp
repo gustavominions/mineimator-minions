@@ -167,7 +167,9 @@ namespace CppProject
 			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
 				return false;
 		}
-		project_save_start(fn, true, HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
+		project_save_start(fn, true, AnimationLayerJson::HasFadedLayers(animationLayers) ? IntType(AnimationLayerFadeProjectFormat) :
+			AnimationLayerJson::HasRepeatedLayers(animationLayers) ? IntType(AnimationLayerRepeatProjectFormat) :
+			HasDiskAreaLights() ? IntType(AreaDiskProjectFormat) : poses ? IntType(PoseLibraryProjectFormat) : HasChannelCurves() ? IntType(ChannelCurves::ProjectFormat) :
 			(animationLayers.clips.isEmpty() ? project_format : IntType(AnimationLayerProjectFormat)));
 		project_save_project(self);
 		project_save_render(self);
@@ -187,6 +189,27 @@ namespace CppProject
 		{
 			sInt(project_changed) = false;
 			sBool(recent_add_wait) = true;
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if (qEnvironmentVariableIntValue("MINEIMATOR_SUNLIGHT_UI_QA") == 1 && global::_app->project_name.ToStr().QStr() == QStringLiteral("sunlight temperature fixture"))
+			{
+				auto* tab = ObjTypeOpt(obj_tab, global::_app->properties);
+				if (tab)
+				{
+					tab_show(self, tab->id, true);
+					if (auto* scroll = ObjTypeOpt(obj_scrollbar, tab->scroll))
+					{
+						scroll->value = IntType(0);
+						scroll->value_goal = IntType(0);
+					}
+					for (IntType i = 0; i < tab->category_amount; ++i)
+					{
+						const VarType category = tab->category.Value(i);
+						if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
+							entry->show = category == tab->environment;
+					}
+				}
+			}
+#endif
 		}
 		return true;
 	}
@@ -238,7 +261,8 @@ namespace CppProject
 			}
 			if (strict && resource->type == e_res_type_PACK)
 				src = project_save_pack_source(src, resource->filename.ToStr());
-			if (strict)
+			if (strict || (resource->type != e_res_type_MODEL && resource->type != e_res_type_PACK &&
+				resource->type != e_res_type_PACK_UNZIPPED))
 				return file_exists_lib(src) && (src == dst || file_copy_lib(src, dst));
 			res_save(ScopeAny(resource));
 			return true;
@@ -402,6 +426,51 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct ProjectSaveTreeOrder
+	{
+		struct Entry
+		{
+			QHash<IntType, IntType> positions;
+			int queries = 0;
+			bool ready = false;
+			bool compatible = true;
+		};
+
+		IntType Find(IntType listId, IntType timeline)
+		{
+			const List* list = FindList(listId);
+			if (!list || list->vec.size() < 64)
+				return ds_list_find_index(listId, timeline);
+			Entry& entry = lists[listId];
+			if (!entry.ready && entry.compatible && ++entry.queries >= 4)
+			{
+				entry.positions.reserve(list->vec.size());
+				for (IntType i = 0; i < list->vec.size(); ++i)
+				{
+					const VarType& value = list->vec[i].value;
+					if (!value.IsInt() || value.IsVariantRef() ||
+						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
+					{
+						entry.positions.clear();
+						entry.compatible = false;
+						break;
+					}
+					const IntType id = value.Int();
+					if (!entry.positions.contains(id))
+						entry.positions.insert(id, i);
+				}
+				entry.ready = entry.compatible;
+			}
+			if (!entry.ready || timeline < -(IntType(1) << 53) || timeline > (IntType(1) << 53))
+				return ds_list_find_index(listId, timeline);
+			return entry.positions.value(timeline, -IntType(1));
+		}
+
+		QHash<IntType, Entry> lists;
+	};
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order);
+
 	void project_save_objects(ScopeAny self)
 	{
 		json_save_array_start(/*"templates"*/ STR(3111));
@@ -412,9 +481,10 @@ namespace CppProject
 		
 		json_save_array_done();
 		json_save_array_start(/*"timelines"*/ STR(3112));
+		ProjectSaveTreeOrder treeOrder;
 		withAll (obj_timeline, self->id)
 			if (self->save)
-				project_save_timeline(ScopeAny(self));
+				project_save_timeline_indexed(ScopeAny(self), &treeOrder);
 		
 		json_save_array_done();
 		json_save_array_start(/*"resources"*/ STR(339));
@@ -987,6 +1057,11 @@ namespace CppProject
 
 	void project_save_timeline(ScopeAny self)
 	{
+		project_save_timeline_indexed(self, nullptr);
+	}
+
+	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order)
+	{
 		VarType partof = sVar(part_of);
 		if (partof != null_ && !idBool(partof, save))
 			partof = null_;
@@ -1208,7 +1283,8 @@ namespace CppProject
 		else
 			json_save_var_save_id(/*"parent"*/ STR(1407), global::_app->id);
 		
-		json_save_var(/*"parent_tree_index"*/ STR(3459), ds_list_find_index(idInt(sVar(parent), tree_list), self->id));
+		const IntType parentList = idInt(sVar(parent), tree_list);
+		json_save_var(/*"parent_tree_index"*/ STR(3459), order ? order->Find(parentList, self->id) : ds_list_find_index(parentList, self->id));
 		if (sArr(value_type).Value(e_value_type_HIERARCHY))
 		{
 			json_save_var_bool(/*"lock_bend"*/ STR(2758), sVar(lock_bend));

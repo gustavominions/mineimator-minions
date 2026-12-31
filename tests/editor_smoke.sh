@@ -105,7 +105,16 @@ if [ "$ASSET_TESTS" = true ] && [ "$phase" = core ]; then
     if grep -q '^WORLD_ATLAS_CACHE ' "$run/editor.log"; then break; fi
     sleep 1
   done
-  grep '^WORLD_ATLAS_CACHE 0 ' "$run/editor.log"
+  python3 - "$run/editor.log" <<'PY'
+from pathlib import Path
+import re
+import sys
+lines = [line for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
+assert len(lines) == 1, lines
+match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
+assert match and 0 < int(match[2]) <= 4096, lines
+print(lines[0])
+PY
 fi
 "$RUNNER_TEMP/editor-venv/bin/python" - "$port" <<'PY'
 import sys

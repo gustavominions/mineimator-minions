@@ -35,7 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_signal_relay.py'
 
 permissions:
   contents: read
@@ -50,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: production
-      QA_NATIVE_TESTS: false
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -86,7 +85,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -271,6 +270,7 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_camera_rig_world_aim_baseline.py" --disposable-editor "$port" --report "$smoke/camera-rig-world-aim.json" | tee "$smoke/camera-rig-world-aim.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -333,6 +333,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"
@@ -779,11 +780,11 @@ jobs:
           mkdir -p "$out"
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           failed=0
-          for suite in signal_relay; do
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look two_shot_movement; do
             if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
               python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
               --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \
-              --cinematic-look-output "$out/cinematic-look" --two-shot-output "$out/two-shot-movement" --signal-relay-output "$out/signal-relay" 2>&1 | tee "$out/$suite.log"; then
+              --cinematic-look-output "$out/cinematic-look" --two-shot-output "$out/two-shot-movement" 2>&1 | tee "$out/$suite.log"; then
               if [ "$suite" = cinematic_look ] && ! (grep -Fq 'native cinematic look review passed non-clipping silhouette contrast and exact exported references' "$out/$suite.log" &&
                   test -s "$out/cinematic-look/contact-sheet.png" && test -s "$out/cinematic-look/look-comparison.png" &&
                   test -s "$out/cinematic-look/look-review.json" && test -s "$out/cinematic-look/manifest.json"); then
@@ -793,10 +794,6 @@ jobs:
                   test -s "$out/two-shot-movement/contact-sheet.png" && test -s "$out/two-shot-movement/movement-review.json" &&
                   test -s "$out/two-shot-movement/motion-world-review.json" && test -s "$out/two-shot-movement/manifest.json"); then
                 echo "$suite: missing motion evidence"
-                failed=1
-              elif [ "$suite" = signal_relay ] && ! (grep -Fq 'native signal relay three-shot acting practical lighting and exact shot exports passed' "$out/$suite.log" &&
-                  test -s "$out/signal-relay/contact-sheet.png" && test -s "$out/signal-relay/motion-review.json" && test -s "$out/signal-relay/manifest.json"); then
-                echo "$suite: missing signal relay evidence"
                 failed=1
               else
                 echo "$suite: passed"

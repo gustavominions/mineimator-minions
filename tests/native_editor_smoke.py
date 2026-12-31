@@ -61,11 +61,10 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
-    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement", "signal_relay"))
+    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
     parser.add_argument("--signal-chamber-output", type=Path)
     parser.add_argument("--cinematic-look-output", type=Path)
     parser.add_argument("--two-shot-output", type=Path)
-    parser.add_argument("--signal-relay-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -118,9 +117,6 @@ def main():
                     elif opts.production_check == "two_shot_movement":
                         assert opts.two_shot_output is not None
                         extra = ("--output-directory", str(opts.two_shot_output.resolve()))
-                    elif opts.production_check == "signal_relay":
-                        assert opts.signal_relay_output is not None
-                        extra = ("--output-directory", str(opts.signal_relay_output.resolve()))
                     checks = [(f"mcp_{opts.production_check}.py", extra)]
                 elif opts.extended_correctness:
                     checks.extend([

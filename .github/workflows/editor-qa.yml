@@ -400,6 +400,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
+            python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order.py" --disposable-editor "$port" | tee "$smoke/sparse-order.log"
+            grep -F 'native sparse order exact valid workloads passed' "$smoke/sparse-order.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_resource_persistence.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"

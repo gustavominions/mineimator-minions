@@ -270,6 +270,8 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/layer-speed-endpoint.log"
+          grep -F 'native single-cycle speed baseline drops exact terminal frame' "$smoke/layer-speed-endpoint.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

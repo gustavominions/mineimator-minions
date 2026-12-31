@@ -123,19 +123,22 @@ namespace CppProject::Render
 			return {0.0, 0.0, 0.0};
 		std::array<double, 3> accum{0.0, 0.0, 0.0};
 		double weightSum = 0.0;
-		const int stepY = std::max(1, height / 16);
-		const int stepX = std::max(1, width / 32);
-		for (int y = 0; y < height; y += stepY)
+		std::vector<std::array<double, 2>> longitude(static_cast<std::size_t>(width));
+		for (int x = 0; x < width; ++x)
+		{
+			const double u = (double(x) + 0.5) / double(width);
+			const double phi = u * 2.0 * Pi + rotationRad;
+			longitude[x] = {std::cos(phi), std::sin(phi)};
+		}
+		for (int y = 0; y < height; ++y)
 		{
 			const double v = (double(y) + 0.5) / double(height);
 			const double theta = v * Pi; // [0, pi] from +Z pole to -Z pole
 			const double sinT = std::sin(theta);
 			const double cosT = std::cos(theta);
-			for (int x = 0; x < width; x += stepX)
+			for (int x = 0; x < width; ++x)
 			{
-				const double u = (double(x) + 0.5) / double(width);
-				const double phi = u * 2.0 * Pi + rotationRad;
-				const std::array<double, 3> dir{sinT * std::cos(phi), sinT * std::sin(phi), cosT};
+				const std::array<double, 3> dir{sinT * longitude[x][0], sinT * longitude[x][1], cosT};
 				const double ndotl = dir[0] * normalUnit[0] + dir[1] * normalUnit[1] + dir[2] * normalUnit[2];
 				if (ndotl <= 0.0) continue;
 				const double w = ndotl * sinT;

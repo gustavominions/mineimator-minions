@@ -366,5 +366,27 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layers-") as tmp:
     assert track(fresh)==solo_stack and images()==layered
     assert persistent_keys(call("get_timeline",save_id=fresh))==before_keys
     print("native animation layer order and active set exact history and render passed",flush=True)
+    call("project_action", action="new", name="layer-speed-endpoint", folder=tmp)
+    call("set_playback", tempo=20, marker=0, playing=False)
+    source = call("create_object", type="cube", name="speed-source")["save_id"]
+    target = call("create_object", type="cube", name="speed-target")["save_id"]
+    for frame, x in ((0, 11), (7, 21)):
+        call("set_timeline_values", save_id=source, frame=frame,
+             values={"POS_X": x, "TRANSITION": "linear"})
+    call("set_timeline_values", save_id=target, values={"POS_X": 1})
+    before_keys = persistent_keys(call("get_timeline", save_id=target))
+    call("set_playback", marker=0, playing=False)
+    clip = call("create_animation_layer_clip", save_id=source, name="fractional-speed", start_frame=0, end_frame=7)["clip_id"]
+    call("set_playback", tempo=12, marker=0, playing=False)
+    sentinel = call("create_object", type="cube", name="timeline-end-control")["save_id"]
+    call("set_timeline_values", save_id=sentinel, frame=20, values={"POS_X": 5})
+    call("set_playback", marker=0, playing=False)
+    layer = call("set_animation_layer", save_id=target, clip_id=clip, start_frame=10, speed=2.1, mask=1)["layer_id"]
+    def speed_positions():
+        return [x_at(target, marker) for marker in (9,10,11,12,13,12,10)]
+    assert persistent_keys(call("get_timeline", save_id=target)) == before_keys
+    actual = speed_positions()
+    assert actual == [1,11,16,1,1,1,11],actual
+    print("native single-cycle speed baseline drops exact terminal frame",flush=True)
     call("project_action", action="new", name="layer-test-finished", folder=tmp)
 print("native animation layers persistence, history and evaluation passed")

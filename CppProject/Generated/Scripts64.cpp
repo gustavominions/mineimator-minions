@@ -158,8 +158,8 @@ namespace CppProject
 		auto traceSave = [&](const char* phase, int saved) {
 			if (trace)
 				std::fprintf(stderr,"PNG_SAVE_NATIVE phase=%s saved=%d history_pos=%.17g history_amount=%.17g marker=%.17g changed=%lld samples=%.17g\n",
-					phase,saved,static_cast<double>(sReal(history_pos)),static_cast<double>(sReal(history_amount)),
-					static_cast<double>(sReal(timeline_marker)),static_cast<long long>(sInt(project_changed)),static_cast<double>(sVar(project_render_samples).ToReal()));
+					phase,saved,static_cast<double>(global::_app->history_pos),static_cast<double>(global::_app->history_amount),
+					global::_app->timeline_marker.ToReal(),static_cast<long long>(global::_app->project_changed),global::_app->project_render_samples.ToReal());
 		};
 		traceSave("enter",-1);
 #endif

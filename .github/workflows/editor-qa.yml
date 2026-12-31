@@ -114,11 +114,11 @@ jobs:
             exit 1
           fi
 
-      - name: native font reload
+      - name: native font cache
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/font-reload-fallback"
+          smoke="$RUNNER_TEMP/font-cache-reload"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -128,15 +128,15 @@ jobs:
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+          MINEIMATOR_NATIVE_FONT_RELOAD_CACHE_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native font reload restores custom scaling without reopening' "$smoke/editor.log"
-          grep -F 'native font reload initial zoom ' "$smoke/editor.log"
+          grep -F 'native font cache baseline retains old glyph textures after valid reload' "$smoke/editor.log"
+          grep -F 'native font cache initial ' "$smoke/editor.log"
 
-      - name: save native font reload evidence
+      - name: save native font cache evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-font-reload-fallback
-          path: ${{ runner.temp }}/font-reload-fallback/*.log
+          name: native-font-cache-reload
+          path: ${{ runner.temp }}/font-cache-reload/*.log
           if-no-files-found: error

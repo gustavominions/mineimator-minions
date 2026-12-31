@@ -112,6 +112,22 @@ with tempfile.TemporaryDirectory(prefix="minions-emission-glow-") as tmp:
         "POS_X":-48,"POS_Z":24,"RGB_MUL":"#B0C0D0"})
     effect=call("add_camera_effect",camera_save_id=camera,effect="emission_glow",
                 values={"CAM_FX_EMISSION_GLOW_INTENSITY":0.8})["effect_save_id"]
+    def assign_effect(intensity):
+        for frame in (0,1,2):
+            call("set_timeline_values",save_id=effect,frame=frame,values={"CAM_FX_EMISSION_GLOW_INTENSITY":intensity})
+        call("set_playback",marker=0,playing=False)
+    def verify_effect(intensity):
+        observed={}
+        for frame in (0,1,2):
+            call("set_playback",marker=frame,playing=False)
+            row=call("get_timeline",save_id=effect)
+            value=row["values"].get("CAM_FX_EMISSION_GLOW_INTENSITY",1)
+            assert value==intensity,(frame,intensity,row)
+            observed[frame]=value
+        call("set_playback",marker=0,playing=False)
+        return observed
+    assign_effect(0.8)
+    verify_effect(0.8)
     call("set_playback",marker=0,tempo=30,playing=False)
     call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#FFFFFF",
          sky_color="#101010",sky_time=0,twilight=False,ground_show=False,sky_clouds_show=False,
@@ -144,8 +160,9 @@ with tempfile.TemporaryDirectory(prefix="minions-emission-glow-") as tmp:
         timeline=call("get_timeline",save_id=emitter)
         assert bool(timeline["values"].get("VISIBLE",True))==visible,(frame,timeline)
     call("set_playback",marker=0,playing=False)
-    assert call("get_timeline",save_id=effect)["values"]["CAM_FX_EMISSION_GLOW_INTENSITY"]==0.8
-    call("set_timeline_values",save_id=effect,frame=0,values={"CAM_FX_EMISSION_GLOW_INTENSITY":0})
+    enabled_values=verify_effect(0.8)
+    assign_effect(0)
+    disabled_values=verify_effect(0)
     disabled=enabled.with_name("emission_glow_disabled.miproject")
     check=call("project_action",action="save")
     assert check["saved"]
@@ -154,28 +171,38 @@ with tempfile.TemporaryDirectory(prefix="minions-emission-glow-") as tmp:
     write_scene(enabled,source_on)
     original_hashes={p:digest(p.read_bytes()) for p in (enabled,disabled)}
 
+    def open_checked(path,intensity):
+        open_scene(path)
+        assert verify_effect(intensity)==(enabled_values if intensity else disabled_values)
+
     report={}
     for renderer in ("standard","realistic"):
-        open_scene(enabled)
+        open_checked(enabled,0.8)
         continuous=export(root/(renderer+"-continuous"),camera,renderer,0,3)
         isolated={}
+        isolated_off={}
         for frame in (0,1,2):
-            open_scene(enabled)
+            open_checked(enabled,0.8)
             isolated[frame]=export(root/(renderer+"-isolated-"+str(frame)),camera,renderer,frame,frame+1)[0]
-        open_scene(disabled)
+            open_checked(disabled,0)
+            isolated_off[frame]=export(root/(renderer+"-isolated-off-"+str(frame)),camera,renderer,frame,frame+1)[0]
+        open_checked(disabled,0)
         no_effect=export(root/(renderer+"-effect-off"),camera,renderer,0,3)
-        report[renderer]={"continuous":[digest(x) for x in continuous],
+        report[renderer]={"intensity_enabled":enabled_values,"intensity_disabled":disabled_values,
+                          "continuous":[digest(x) for x in continuous],
                           "isolated":{k:digest(v) for k,v in isolated.items()},
                           "no_effect":[digest(x) for x in no_effect],
+                          "isolated_off":{k:digest(v) for k,v in isolated_off.items()},
                           "continuous_vs_isolated":[changed(continuous[i],isolated[i]) for i in range(3)],
-                          "isolated_vs_effect_off":[changed(isolated[i],no_effect[i]) for i in range(3)],
+                          "off_continuous_vs_isolated":[changed(no_effect[i],isolated_off[i]) for i in range(3)],
+                          "isolated_vs_effect_off":[changed(isolated[i],isolated_off[i]) for i in range(3)],
                           "continuous_vs_effect_off":[changed(continuous[i],no_effect[i]) for i in range(3)],
                           "effect_off_hidden_repeat":no_effect[1]==no_effect[2]}
     assert {p:digest(p.read_bytes()) for p in original_hashes}==original_hashes
     print("EMISSION_GLOW_STALE_ORACLE",json.dumps(report,sort_keys=True),flush=True)
     opts.report.write_text(json.dumps(report,sort_keys=True),encoding="utf-8")
     for renderer,result in report.items():
-        assert result["effect_off_hidden_repeat"],(renderer,result)
+        assert result["effect_off_hidden_repeat"] and result["off_continuous_vs_isolated"]==[0,0,0],(renderer,result)
         assert result["isolated_vs_effect_off"][0]>64 and result["isolated_vs_effect_off"][1:]==[0,0],(renderer,result)
         assert result["continuous_vs_isolated"][0]==0,(renderer,result)
         if opts.baseline:

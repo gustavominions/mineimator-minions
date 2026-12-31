@@ -47,14 +47,21 @@ int main(int argc, char** argv)
 	checkAsset(*walk, QString::fromLocal8Bit(argv[1]), "Walk.miframes", 15);
 	checkAsset(*run, QString::fromLocal8Bit(argv[1]), "Run.miframes", 16);
 	assert(walk->defaultStridePerCycle == 16 && run->defaultStridePerCycle == 32);
-	assert(walk->lengthFrames == 15 && run->lengthFrames == 16);
-	const auto* w0 = keyAt(*walk, 0, "left_leg");
-	const auto* w15 = keyAt(*walk, 15, "left_leg");
-	const auto* r0 = keyAt(*run, 0, "left_leg");
-	const auto* r16 = keyAt(*run, 16, "left_leg");
-	assert(w0 && w15 && r0 && r16);
-	assert(w0->values["POS_Y"].toDouble() == 3 && w15->values["POS_Y"].toDouble() == 0);
-	assert(r0->values["ROT_X"].toDouble() == 75 && r16->values["ROT_X"].toDouble() == 90);
-	assert(w0->values != w15->values && r0->values != r16->values);
-	std::puts("native reference walk and run terminal poses differ from first frame; repeat seam reproduced");
+	for (const auto* preset : {walk, run, FindMotionPreset("idle")})
+	{
+		assert(preset);
+		for (const auto& key : preset->keys)
+		{
+			assert(key.frame >= 0 && key.frame <= preset->lengthFrames);
+			if (key.frame != 0) continue;
+			const auto* last = keyAt(*preset, preset->lengthFrames, QString::fromLatin1(key.part));
+			assert(last && last->values == key.values);
+		}
+	}
+	assert(walk->lengthFrames == 20 && run->lengthFrames == 20);
+	assert(FindMotionPreset("idle")->lengthFrames == 48);
+	assert(FindMotionPreset("turn")->lengthFrames == 20);
+	assert(FindMotionPreset("reach")->lengthFrames == 24);
+	assert(FindMotionPreset("jump")->lengthFrames == 24);
+	std::puts("native walk and run reference keys preserved and exact first pose closes each cycle");
 }

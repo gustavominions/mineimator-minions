@@ -3,7 +3,7 @@ name: windows release graphics stage
 on:
   workflow_dispatch:
   push:
-    branches: [new-project-integration]
+    branches: [mcp-flush-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
       - 'CppProject/Generated/Scripts18.cpp'

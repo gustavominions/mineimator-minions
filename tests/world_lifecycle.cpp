@@ -3758,7 +3758,7 @@ namespace CppProject
 						for (IntType slot : {6, 7})
 						{
 							Section* cave = region->loadedSections[base + slot];
-							if (!cave || cave->preview.hasBlocks != true || !cave->preview.states.Size() ||
+							if (!cave || cave->preview.hasBlocks != false || !cave->preview.states.Size() ||
 								cave->preview.blockStyleIndices.Size() != (slot == 7 ? SECTION_SIZE3 : 0))
 								{ fail("cave air preview geometry flag or palette mismatch"); return; }
 							const auto first = cave->GetPreviewState({0, 0, 0}, Region::FIRST);
@@ -3772,7 +3772,7 @@ namespace CppProject
 								if (mesh.faceDirections[64 / SECTION_SIZE - CHUNK_SECTION_MIN])
 									{ fail("nonrendering cave air produced mesh faces"); return; }
 						}
-						std::fprintf(stderr, "native cave air baseline schedules empty section mesh\n");
+						std::fprintf(stderr, "native cave air skips empty section mesh and retains exact light\n");
 
 						select();
 						World::preview->exportFilename = output;

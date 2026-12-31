@@ -35,7 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
@@ -172,7 +171,7 @@ jobs:
           MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" MINEIMATOR_CAVE_AIR_BENCH=1 timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
           grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
-          grep -F 'native cave air baseline schedules empty section mesh' "$smoke/world-lifecycle.log"
+          grep -F 'native cave air skips empty section mesh and retains exact light' "$smoke/world-lifecycle.log"
           grep -F 'native all-air preview benchmark exact geometry and light passed' "$smoke/world-lifecycle.log"
           grep -F 'native cave air preview benchmark ' "$smoke/world-lifecycle.log"
 
@@ -364,6 +363,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"

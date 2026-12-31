@@ -2240,6 +2240,197 @@ namespace CppProject
 		return true;
 	}
 
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+
+	static void CheckNativeLightStrengthStops(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native light stop fixture directory failed");
+		const QString file=directory.filePath("light-stops.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("light-stops");
+		global::_app->project_file=StringType(file);
+		auto create=[&](IntType type) {
+			auto* light=ObjTypeOpt(obj_timeline,new_tl(type));
+			check(light && light->animated, "Native light fixture missing");
+			return light;
+		};
+		auto* point=create(e_tl_type_POINT_LIGHT);
+		auto* spot=create(e_tl_type_SPOT_LIGHT);
+		auto* area=create(e_tl_type_AREA_LIGHT);
+		area->hide=true;
+		const QString pointSave=point->save_id.ToStr().QStr(), spotSave=spot->save_id.ToStr().QStr(), areaSave=area->save_id.ToStr().QStr();
+		check(!pointSave.isEmpty() && !spotSave.isEmpty() && !areaSave.isEmpty() &&
+			pointSave!=spotSave && pointSave!=areaSave && spotSave!=areaSave, "Native light IDs invalid");
+		auto keyAt=[&](obj_timeline* light, RealType frame, RealType strength) {
+			auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(light->id),frame));
+			check(key && key->position.ToReal()==frame, "Native light key missing");
+			key->value[e_value_LIGHT_STRENGTH]=strength;
+			key->value[e_value_LIGHT_VOLUME_STRENGTH]=RealType(.25);
+			key->value[e_value_LIGHT_SPECULAR_STRENGTH]=RealType(.375);
+			key->value[e_value_LIGHT_COLOR]=make_color_rgb(224,192,160);
+			key->value[e_value_LIGHT_RANGE]=IntType(200);
+			key->value[e_value_TRANSITION]=StringType("linear");
+			return key;
+		};
+		auto* first=keyAt(point,0,.75);
+		auto* later=keyAt(point,10,1.25);
+		auto* neighbor=keyAt(spot,0,.625);
+		auto* zero=keyAt(area,0,0);
+		auto* limit=keyAt(area,10,60000000);
+		tl_update_list(scope);
+		for (auto* light : {point,spot,area})
+			tl_update_values(ScopeAny(light->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		auto select=[&](obj_keyframe* key) {
+			tl_deselect_all();
+			global::_app->timeline_marker=key->position;
+			tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+		};
+		auto authored=[&](IntType overrideKey=null_, RealType strength=0) {
+			QVector<VarType> result;
+			for (const QString& save : {pointSave,spotSave,areaSave})
+			{
+				const auto* light=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+				check(light, "Native light lost");
+				const auto* keys=FindList(light->keyframe_list);
+				check(keys, "Native light key list lost");
+				result << VarType(light->save_id) << VarType(light->type) << VarType(light->shadows)
+					<< VarType(light->realistic_falloff) << VarType(light->hide) << VarType(light->lock)
+					<< VarType(IntType(keys->vec.size()));
+				for (const auto& item : keys->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key, "Native light key lost");
+					result.append(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+						result.append(tl_value_get_save_id(v,key->id==overrideKey && v==e_value_LIGHT_STRENGTH ?
+							VarType(strength) : key->value.Value(v)));
+				}
+			}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* light=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(light->selected) << VarType(light->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		auto state=[&] {
+			auto result=selection();
+			result << VarType(global::_app->history_amount) << VarType(global::_app->history_pos)
+				<< VarType(global::_app->project_changed) << VarType(global::_app->timeline_record_keyframes);
+			return result;
+		};
+		auto reject=[&](obj_timeline* light, RealType factor) {
+			const auto before=state(), values=authored();
+			check(!ApplyLightStrengthStop(light,factor) && state()==before && authored()==values,
+				"Rejected native light stop mutated editor or authored values");
+		};
+		tl_deselect_all();
+		reject(point,2.0);
+		select(first);
+		reject(point,3.0);
+		tl_keyframe_select(later->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		tl_keyframe_select(neighbor->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		global::_app->timeline_marker=IntType(10);
+		reject(point,2.0);
+		select(first);
+		point->lock=true;
+		reject(point,2.0);
+		point->lock=false;
+		select(zero);
+		reject(area,.5);
+		reject(area,2.0);
+		select(limit);
+		reject(area,2.0);
+		select(first);
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop initial save failed");
+		auto savedKeys=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly), "Native light stop save unavailable");
+			QJsonParseError error;
+			const auto project=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && project.isObject(), "Native light stop save invalid");
+			QJsonObject result;
+			for (const auto& entry : project.object()["timelines"].toArray())
+			{
+				const auto row=entry.toObject();
+				const QString id=row["id"].toString();
+				if (id==pointSave || id==spotSave || id==areaSave)
+				{
+					check(row["default_values"].isObject() && row["keyframes"].isObject(), "Native light serialized keys missing");
+					result[id]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]},
+						{"shadows",row["shadows"]},{"realistic_falloff",row["realistic_falloff"]},{"hide",row["hide"]},{"lock",row["lock"]}};
+				}
+			}
+			check(result.size()==3, "Native light stop saved lights missing");
+			return result;
+		};
+		const auto baselineSaved=savedKeys();
+		const auto baseline=authored(), doubled=authored(first->id,1.5);
+		const auto originalSelection=selection();
+		const auto history=global::_app->history_amount;
+		global::_app->timeline_record_keyframes=true;
+		check(ApplyLightStrengthStop(point,2.0) && global::_app->timeline_record_keyframes &&
+			authored()==doubled && selection()==originalSelection && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed, "Native light double or recording isolation failed");
+		global::_app->timeline_record_keyframes=false;
+		check(ApplyLightStrengthStop(point,.5) && authored()==baseline && selection()==originalSelection &&
+			global::_app->history_amount==history+2 && global::_app->history_pos==0, "Native light half failed");
+		action_toolbar_undo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light half undo failed");
+		action_toolbar_undo(scope);
+		check(authored()==baseline && global::_app->history_pos==2, "Native light double undo failed");
+		action_toolbar_redo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light double redo failed");
+		action_toolbar_redo(scope);
+		check(authored()==baseline && global::_app->history_pos==0, "Native light half redo failed");
+		select(neighbor);
+		const auto halfSpot=authored(neighbor->id,.3125);
+		check(ApplyLightStrengthStop(spot,.5) && authored()==halfSpot, "Native spot light stop failed");
+		select(limit);
+		const auto halfArea=authored(limit->id,30000000);
+		check(ApplyLightStrengthStop(area,.5) && authored()==halfArea, "Native area light bounded half failed");
+		action_toolbar_undo(scope);
+		check(authored()==halfSpot, "Native area light undo altered neighboring keys");
+		select(first);
+		const auto finalAuthored=authored(first->id,1.5);
+		check(ApplyLightStrengthStop(point,2.0) && authored()==finalAuthored, "Native light final double failed");
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop save failed");
+		auto expected=baselineSaved;
+		for (const auto& edit : {qMakePair(pointSave,1.5),qMakePair(spotSave,.3125)})
+		{
+			auto row=expected[edit.first].toObject();
+			auto frames=row["keyframes"].toObject();
+			auto key=frames["0"].toObject();
+			check(key["LIGHT_STRENGTH"].isDouble(), "Native light strength omitted from fixture");
+			key["LIGHT_STRENGTH"]=edit.second;
+			frames["0"]=key;
+			row["keyframes"]=frames;
+			expected[edit.first]=row;
+		}
+		check(savedKeys()==expected, "Native light stop serialized unrelated values changed");
+		check(project_load(scope,StringType(file),true) && !global::_app->project_changed, "Native light stop reopen failed");
+		check(project_save(scope) && !global::_app->project_changed && savedKeys()==expected,
+			"Native light stop canonical reopen changed authored values");
+		std::fprintf(stderr,"native light intensity stops preserve selected key bounds, separate history and canonical persistence passed\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -2269,6 +2460,8 @@ namespace CppProject
 		{
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);
+			project_reset(scope);
+			CheckNativeLightStrengthStops(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
 			project_reset(scope);
@@ -4462,8 +4655,179 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeBlockSheetColormapReloadTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read block sheet fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "block sheet reload startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create block sheet fixture");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(directory.filePath("colormaps.miproject"));
+			global::_app->project_name = StringType("colormaps");
+			const int cols = global::minecraft_block_sheet_size[e_block_sheet_STATIC16].Value(X_).ToInt();
+			const int rows = global::minecraft_block_sheet_size[e_block_sheet_STATIC16].Value(Y_).ToInt();
+			check(cols > 0 && cols <= 256 && rows > 0 && rows <= 256, "unexpected native block sheet dimensions");
+			QImage sheet(cols * 16, rows * 16, QImage::Format_RGBA8888);
+			check(!sheet.isNull(), "cannot create valid block sheet");
+			for (int y = 0; y < sheet.height(); ++y)
+				for (int x = 0; x < sheet.width(); ++x)
+					sheet.setPixelColor(x, y, QColor(40 + (x / 16) % 180, 80 + (y / 16) % 150, 120, 255));
+			const QString activePath = directory.filePath("active.png");
+			const QString freshPath = directory.filePath("fresh.png");
+			check(sheet.save(activePath, "PNG") && QFile::copy(activePath, freshPath), "cannot save block sheet controls");
+			const QByteArray source = read(activePath);
+			check(!source.isEmpty() && source == read(freshPath), "block sheet controls differ");
+			auto ids = [](obj_resource* resource) {
+				return std::array<IntType, 3>{resource->colormap_grass_texture, resource->colormap_foliage_texture,
+					resource->colormap_dry_foliage_texture};
+			};
+			auto registered = [](IntType id) {
+				return ds_map_exists(global::texture_res_map, id);
+			};
+			auto exportImage = [&](IntType id, const QString& name) {
+				check(sprite_exists(id), "native block sheet texture missing");
+				const QString path = directory.filePath(name + ".png");
+				check(!QFileInfo::exists(path), "duplicate block sheet output");
+				texture_export(id, StringType(path));
+				QImage image(path);
+				check(!image.isNull(), "cannot read native block sheet output");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			auto images = [&](const std::array<IntType, 3>& textures, const QString& label) {
+				return std::array<QImage, 3>{
+					exportImage(textures[0], label + "-grass"), exportImage(textures[1], label + "-foliage"),
+					exportImage(textures[2], label + "-dry")};
+			};
+			const auto defaultIds = ids(mc);
+			const auto defaultImages = images(defaultIds, "default-before");
+			for (IntType id : defaultIds)
+				check(sprite_exists(id), "default pack colormap missing");
+			auto make = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_BLOCK_SHEET);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_BLOCK_SHEET, "cannot create native block sheet");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready, "native valid block sheet did not load");
+				return id;
+			};
+			const IntType activeId = make(activePath), freshId = make(freshPath);
+			auto* active = ObjTypeOpt(obj_resource, activeId);
+			auto* fresh = ObjTypeOpt(obj_resource, freshId);
+			const VarType saveId = active->save_id;
+			const auto freshIds = ids(fresh);
+			const auto freshImages = images(freshIds, "fresh");
+			const auto freshPreview = exportImage(fresh->block_preview_texture, "fresh-preview");
+			check(freshImages == defaultImages && freshPreview.size() == QSize(32, 32),
+				"native fresh block sheet expected default colormaps and real preview");
+			auto owned = [&](const std::array<IntType, 3>& textures) {
+				for (IntType id : textures)
+				{
+					check(sprite_exists(id) && registered(id), "native block sheet owned colormap not registered");
+					for (IntType other : defaultIds)
+						check(id != other, "native block sheet aliases default colormap");
+					for (IntType other : freshIds)
+						check(id != other, "native block sheet aliases fresh control colormap");
+				}
+				check(textures[0] != textures[1] && textures[0] != textures[2] && textures[1] != textures[2],
+					"native block sheet colormaps alias");
+			};
+			std::array<std::array<IntType, 3>, 3> retired;
+			const auto initialIds = ids(active);
+			owned(initialIds);
+			check(images(initialIds, "initial") == freshImages &&
+				exportImage(active->block_preview_texture, "initial-preview") == freshPreview,
+				"native initial block sheet output differs from fresh control");
+			const IntType registeredBefore = ds_map_size(global::texture_res_map);
+			for (int round = 0; round < 3; ++round)
+			{
+				retired[round] = ids(active);
+				global::res_edit = activeId;
+				action_res_reload(scope);
+				check(ObjTypeOpt(obj_resource, activeId) == active && active->save_id == saveId && active->ready,
+					"native reload changed block sheet resource identity");
+				const auto current = ids(active);
+				owned(current);
+				for (IntType id : current)
+					for (int old = 0; old <= round; ++old)
+						for (IntType previous : retired[old])
+							check(id != previous, "native block sheet retained old owner ID");
+				for (int old = 0; old <= round; ++old)
+					for (IntType previous : retired[old])
+						check(!sprite_exists(previous) && !registered(previous),
+							"native reload kept a retired colormap owner");
+				check(ds_map_size(global::texture_res_map) == registeredBefore,
+					"native block sheet reload grew texture registry");
+				std::fprintf(stderr, "native block sheet reload round=%d map=%lld\n", round + 1,
+					static_cast<long long>(ds_map_size(global::texture_res_map)));
+				const QString label = "reload-" + QString::number(round);
+				check(images(current, label) == freshImages &&
+					exportImage(active->block_preview_texture, label + "-preview") == freshPreview,
+					"native block sheet reload changed colormap or rendered preview");
+			}
+			int alive = 0, mapped = 0;
+			for (const auto& textures : retired)
+				for (IntType id : textures)
+				{
+					alive += sprite_exists(id) ? 1 : 0;
+					mapped += registered(id) ? 1 : 0;
+				}
+			check(alive == 0 && mapped == 0, "native reload retained retired colormap owners");
+			check(ids(mc) == defaultIds && images(defaultIds, "default-after") == defaultImages &&
+				ids(fresh) == freshIds && images(freshIds, "fresh-after") == freshImages &&
+				exportImage(fresh->block_preview_texture, "fresh-preview-after") == freshPreview,
+				"native reload changed unrelated or default pack textures");
+			check(read(activePath) == source && read(freshPath) == source, "native reload changed source sheet bytes");
+			std::fprintf(stderr, "native block sheet reload retired live=%d registered=%d map before=%lld after=%lld\n",
+				alive, mapped, static_cast<long long>(registeredBefore),
+				static_cast<long long>(ds_map_size(global::texture_res_map)));
+			std::fprintf(stderr, "native block sheet reload releases retired colormaps with exact native preview\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native block sheet reload fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeBlockSheetColormapReloadTest())
+			return;
 		if (RunNativeFontReloadCacheTest())
 			return;
 		if (RunNativeFontReloadFallbackTest())

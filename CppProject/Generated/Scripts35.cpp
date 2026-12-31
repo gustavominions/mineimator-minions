@@ -250,7 +250,6 @@ namespace CppProject
 	void block_tile_entity_decorated_pot(Scope<obj_builder_thread> self, IntType map)
 	{
 		VarType sherdsarr = DsMap(map).Value(/*"sherds"*/ STR(1509));
-		ArrType sherds = ArrType::From({});
 		if (ds_list_valid(sherdsarr))
 		{
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(sherdsarr)); i++)
@@ -262,40 +261,19 @@ namespace CppProject
 					DsList(sherdsarr)[i] = /*"none"*/ STR(1356);
 				
 			}
-			for (IntType i = IntType(0); i < IntType(4); i++)
-				sherds.Append(DsList(sherdsarr).Value(i));
-		}
-		else if (ds_map_valid(sherdsarr))
-		{
-			const StringType sides[] = { StringType("front"), StringType("left"), StringType("right"), StringType("back") };
-			for (const auto& side : sides)
-			{
-				VarType stack = DsMap(sherdsarr).Value(side);
-				VarType value = /*"none"*/ STR(1356);
-				if (ds_map_valid(stack))
-				{
-					VarType sherd = DsMap(stack).Value(/*"id"*/ STR(137));
-					if (is_string(sherd))
-					{
-						VarType pattern = DsMap(global::minecraft_sherd_map).Value(sherd);
-						if (!is_undefined(pattern))
-							value = pattern;
-					}
-				}
-				sherds.Append(value);
-			}
 		}
 		else
 		{
+			sherdsarr = ds_list_create();
 			for (IntType i = IntType(0); i < IntType(4); i++)
-				sherds.Append(/*"none"*/ STR(1356));
+				DsList(sherdsarr)[i] = /*"none"*/ STR(1356);
 		}
 		
 		ArrType state = ArrType::From({});
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_front"*/ STR(1510), sherds.Value(IntType(0)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_left"*/ STR(1511), sherds.Value(IntType(1)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_right"*/ STR(1512), sherds.Value(IntType(2)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_back"*/ STR(1513), sherds.Value(IntType(3)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_front"*/ STR(1510), DsList(sherdsarr).Value(IntType(0)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_left"*/ STR(1511), DsList(sherdsarr).Value(IntType(1)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_right"*/ STR(1512), DsList(sherdsarr).Value(IntType(2)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_back"*/ STR(1513), DsList(sherdsarr).Value(IntType(3)) }));
 		array_add(VarType::CreateRef(state), block_get_state_id_state_vars(self->block_current, self->block_state_id_current));
 		DsMap(static_cast<obj_builder*>(Obj(global::mc_builder))->block_decorated_pot_sherds_map)[self->build_pos_index] = state;
 	}

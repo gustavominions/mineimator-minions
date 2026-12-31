@@ -1,10 +1,10 @@
-name: native decorated pot named item stacks
+name: native sign component baseline
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native decorated pot regression
+        description: focused native sign component regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: decorated-pot-product-${{ github.ref }}
+  group: sign-component-baseline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native decorated pot face regression
+      - name: native sign component regression
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -193,20 +193,20 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port" --pot-output "$smoke/pots" 2>&1 | tee "$smoke/pots.log"
-          grep -Fq 'native decorated pot named sherds preserve ordered face state and rendered legacy equivalence' "$smoke/pots.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port" --sign-output "$smoke/signs" 2>&1 | tee "$smoke/signs.log"
+          grep -Fq 'native versioned sign literal and structured component text preserves both rendered sides' "$smoke/signs.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native decorated pot product evidence
+      - name: native sign component evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-decorated-pot-product-gl
+          name: native-sign-component-baseline-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/pots.log
-            ${{ runner.temp }}/editor-smoke/pots
+            ${{ runner.temp }}/editor-smoke/signs.log
+            ${{ runner.temp }}/editor-smoke/signs
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

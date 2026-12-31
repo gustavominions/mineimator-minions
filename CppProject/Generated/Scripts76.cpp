@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "../World/TextureAnimationTiming.hpp"
+#include "../World/TextureAnimationGeometry.hpp"
 
 namespace CppProject
 {
@@ -307,7 +309,7 @@ namespace CppProject
 						break;
 					}
 					else
-						sVar(texture) = new_minecraft_map(fn);
+						sVar(texture) = map;
 					
 				}
 				else
@@ -318,7 +320,8 @@ namespace CppProject
 			
 			case e_res_type_FONT:
 			{
-				if (font_exists(sInt(font)))
+				const bool replacingFont = font_exists(sInt(font));
+				if (replacingFont)
 					font_delete(sInt(font));
 				if (font_exists(sInt(font_preview)))
 					font_delete(sInt(font_preview));
@@ -333,6 +336,23 @@ namespace CppProject
 					sInt(font_preview) = new_minecraft_font(self);
 					sInt(font_no_aa) = new_minecraft_font(self);
 					sBool(font_minecraft) = true;
+				}
+				else
+					sBool(font_minecraft) = false;
+				if (replacingFont)
+				{
+					withAll (obj_timeline, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_particle_type, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_preview, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_bench_settings, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
 				}
 				break;
 			}
@@ -1243,6 +1263,8 @@ namespace CppProject
 			StringType fname;
 			IntType map;
 			VarType framesize, samplesize;
+			RealType frameWidth = 0, frameHeight = 0;
+			std::optional<TextureAnimationGeometry> geometry;
 			RealType images, aniframes, anilength, aniloops;
 			framefade = false;
 			frametime = IntType(1);
@@ -1260,6 +1282,13 @@ namespace CppProject
 					VarType animation = DsMap(map).Value(/*"animation"*/ STR(3661));
 					if (ds_map_valid(animation))
 					{
+						const VarType width = DsMap(animation).Value(StringType("width"));
+						const VarType height = DsMap(animation).Value(StringType("height"));
+						if (is_real(width) && is_real(height))
+						{
+							frameWidth = width.ToReal();
+							frameHeight = height.ToReal();
+						}
 						if (!is_undefined(DsMap(animation).Value(/*"interpolate"*/ STR(3662))))
 							framefade = DsMap(animation).Value(/*"interpolate"*/ STR(3662));
 						if (is_real(DsMap(animation).Value(/*"frametime"*/ STR(3663))))
@@ -1273,6 +1302,9 @@ namespace CppProject
 			{
 				framesize = texture_width(tex);
 				images = max({ IntType(1), floor(texture_height(tex) / framesize) });
+				geometry = TextureAnimationGeometry::Create(texture_width(tex), texture_height(tex), frameWidth, frameHeight);
+				if (geometry)
+					images = RealType(geometry->Count());
 			}
 			else
 			{
@@ -1281,7 +1313,8 @@ namespace CppProject
 			}
 			
 			samplesize = framesize;
-			if (aniname == /*"block/water_flow"*/ STR(2663) || aniname == /*"block/lava_flow"*/ STR(2664))
+			const bool flow = aniname == /*"block/water_flow"*/ STR(2663) || aniname == /*"block/lava_flow"*/ STR(2664);
+			if (flow)
 				samplesize *= 0.5;
 			if (framelist != null_)
 				aniframes = ds_list_size((IntType)(framelist));
@@ -1289,10 +1322,34 @@ namespace CppProject
 				aniframes = images;
 			
 			anilength = aniframes * frametime;
+			TextureAnimationTiming timing;
+			if (framelist != null_)
+			{
+				const RealType limit = global::minecraft_block_animated_sheet_frame_count.ToReal() * 1.5;
+				const RealType defaultTime = frametime.ToReal();
+				const IntType count = ds_list_size((IntType)framelist);
+				if (count <= limit)
+				{
+					for (IntType i = 0; i < count; ++i)
+					{
+						RealType duration = defaultTime;
+						if (ds_list_is_map((IntType)framelist, i))
+						{
+							const VarType value = DsMap(DsList(framelist).Value(i)).Value(StringType("time"));
+							if (is_real(value))
+								duration = TextureAnimationTiming::Duration(value.ToReal(), defaultTime);
+						}
+						timing.Add(duration, defaultTime);
+					}
+					if (timing.Changed())
+						anilength = timing.Total();
+				}
+			}
 			if (anilength > global::minecraft_block_animated_sheet_frame_count * 1.5)
 			{
 				aniframes = IntType(1);
 				anilength = IntType(1);
+				timing = TextureAnimationTiming();
 			}
 			aniloops = max({ IntType(1), round((RealType)global::minecraft_block_animated_sheet_frame_count / anilength) });
 			for (RealType f = IntType(0); f < framecount; f++)
@@ -1305,7 +1362,7 @@ namespace CppProject
 				if (tex != null_)
 				{
 					VarType image, nextimage;
-					image = aniprogress * aniframes;
+					image = timing.Changed() ? VarType(timing.Position(aniprogress.ToReal())) : VarType(aniprogress * aniframes);
 					nextimage = floor(image) + IntType(1);
 					if (framelist != null_)
 					{
@@ -1331,18 +1388,33 @@ namespace CppProject
 					nextimage = mod(nextimage, images);
 					if (opaque > 0)
 						draw_box(dx, dy, blocksize, blocksize, false, c_black, IntType(1));
-					RealType scale = (RealType)blocksize / samplesize;
-					draw_texture_part(tex, dx, dy, IntType(0), floor(image) * framesize, samplesize, samplesize, scale, scale);
+					VarType sourceX = IntType(0), sourceY = floor(image) * framesize;
+					VarType nextX = IntType(0), nextY = nextimage * framesize;
+					VarType sampleWidth = samplesize, sampleHeight = samplesize;
+					if (geometry)
+					{
+						const auto source = geometry->Origin(IntType(floor(image)));
+						const auto next = geometry->Origin(IntType(floor(nextimage)));
+						sourceX = IntType(source.first);
+						sourceY = IntType(source.second);
+						nextX = IntType(next.first);
+						nextY = IntType(next.second);
+						sampleWidth = RealType(geometry->width) * (flow ? 0.5 : 1.0);
+						sampleHeight = RealType(geometry->height) * (flow ? 0.5 : 1.0);
+					}
+					RealType scaleX = (RealType)blocksize / sampleWidth;
+					RealType scaleY = geometry ? RealType((RealType)blocksize / sampleHeight) : scaleX;
+					draw_texture_part(tex, dx, dy, sourceX, sourceY, sampleWidth, sampleHeight, scaleX, scaleY);
 					if (opaque > 0)
 					{
 						gpu_set_blendmode_ext_sepalpha(bm_src_color, bm_one, bm_one, bm_one);
-						draw_texture_part(tex, dx, dy, IntType(0), floor(image) * framesize, samplesize, samplesize, scale, scale, c_black, IntType(1));
+						draw_texture_part(tex, dx, dy, sourceX, sourceY, sampleWidth, sampleHeight, scaleX, scaleY, c_black, IntType(1));
 						gpu_set_blendmode_ext(bm_one, bm_inv_src_alpha);
 					}
 					if (framefade > 0)
 					{
 						gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
-						draw_texture_part(tex, dx, dy, IntType(0), nextimage * framesize, samplesize, samplesize, scale, scale, c_white, frac(image));
+						draw_texture_part(tex, dx, dy, nextX, nextY, sampleWidth, sampleHeight, scaleX, scaleY, c_white, frac(image));
 						gpu_set_blendmode_ext(bm_one, bm_inv_src_alpha);
 					}
 				}

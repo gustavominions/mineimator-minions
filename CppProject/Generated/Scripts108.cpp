@@ -83,7 +83,21 @@ namespace CppProject
 									{
 										RealType width = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
 										RealType depth_c = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) * 0.5;
-										view_shape_draw(ArrType::From({ point3D(-width, -0.05, -depth_c), point3D(-width, -0.05, depth_c), point3D(width, -0.05, -depth_c), point3D(width, -0.05, depth_c), point3D(-width, 0.05, -depth_c), point3D(-width, 0.05, depth_c), point3D(width, 0.05, -depth_c), point3D(width, 0.05, depth_c) }), static_cast<obj_timeline*>(Obj(tl))->matrix);
+										if (static_cast<obj_timeline*>(Obj(tl))->area_disk > 0)
+										{
+											MatrixType mat = matrix_copy(static_cast<obj_timeline*>(Obj(tl))->matrix);
+											matrix_remove_scale(VarType::CreateRef(mat));
+											VecType last = point3D_mul_matrix(point3D(width, IntType(0), IntType(0)), mat);
+											for (IntType i = 1; i <= 32; ++i)
+											{
+												RealType a = 2.0 * pi_ * i / 32.0;
+												VecType next = point3D_mul_matrix(point3D(width * cos(a), IntType(0), width * sin(a)), mat);
+												view_shape_line(last, next);
+												last = next;
+											}
+										}
+										else
+											view_shape_draw(ArrType::From({ point3D(-width, -0.05, -depth_c), point3D(-width, -0.05, depth_c), point3D(width, -0.05, -depth_c), point3D(width, -0.05, depth_c), point3D(-width, 0.05, -depth_c), point3D(-width, 0.05, depth_c), point3D(width, 0.05, -depth_c), point3D(width, 0.05, depth_c) }), static_cast<obj_timeline*>(Obj(tl))->matrix);
 									}
 									else
 										if (static_cast<obj_timeline*>(Obj(tl))->type == e_tl_type_CAMERA && tl != cam)
@@ -540,7 +554,7 @@ namespace CppProject
 			usesamples = (sVar(exportmovie_renderer) == e_renderer_REALISTIC);
 			totalframes = RealType(lastExport.total);
 			if (usesamples)
-				totalsamples = totalframes * sVar(project_render_samples);
+				totalsamples = totalframes * lastExport.EffectiveSamples(sVar(project_render_samples));
 			else
 				totalsamples = totalframes;
 			
@@ -608,7 +622,7 @@ namespace CppProject
 		VarType samplecount = /*""*/ STR(0);
 		sVar(content_text) = /*""*/ STR(0);
 		if (usesamples)
-			samplecount = text_get({ /*"export_movie/samples"*/ STR(5788), string(max({ global::render_samples, IntType(1) })), string(sVar(project_render_samples)) });
+			samplecount = text_get({ /*"export_movie/samples"*/ STR(5788), string(max({ global::render_samples, IntType(1) })), string(lastExport.EffectiveSamples(sVar(project_render_samples))) });
 		if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			sVar(content_text) = text_get({ /*"export_movie/frame"*/ STR(5789), string(sReal(exportmovie_frame)), string(totalframes) }) + (usesamples ? StringType((/*" ("*/ STR(1654) + samplecount + /*")"*/ STR(1655))) : StringType(/*""*/ STR(0)));
 		else

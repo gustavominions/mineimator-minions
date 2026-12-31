@@ -43,6 +43,11 @@ int main()
 	QTemporaryDir root;
 	check(root.isValid(), "temporary directory");
 	QString base = root.filePath("scene");
+	check(ProjectBackupBase(base + ".miproject") == base, "normal project backup name");
+	check(ProjectBackupBase(root.filePath("scene.variant.miproject")) == root.filePath("scene.variant"), "variant backup name");
+	check(ProjectBackupBase(root.filePath("another.MIPROJECT")) == root.filePath("another"), "case insensitive project suffix");
+	check(ProjectBackupBase("").isEmpty() && ProjectBackupBase(root.filePath("scene.backup")).isEmpty(), "no invalid backup base");
+	check(LatestProjectBackup("").isEmpty(), "empty backup base");
 
 	auto save = [](const QString& file) { return writeFile(file, "new"); };
 	auto old = [&](const QString& suffix, const char* contents) {
@@ -132,5 +137,21 @@ int main()
 	check(LatestProjectBackup(latest) == latest + ".backup1", "numbered backup fallback");
 
 
+	QString sparseRecovery = root.filePath("sparse-recovery");
+	check(writeFile(sparseRecovery + ".backup3", "third"), "create sparse recovery backup");
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup3", "recover surviving third backup");
+	check(writeFile(sparseRecovery + ".backup2", "second"), "create surviving second backup");
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup2", "earliest surviving numbered backup");
+	check(writeFile(sparseRecovery + ".backup", "single"), "create sparse single fallback");
+	modified(sparseRecovery + ".backup", 1700000100000);
+	modified(sparseRecovery + ".backup2", 1700000000000);
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup", "newer single over sparse numbered");
+	modified(sparseRecovery + ".backup2", 1700000100000);
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup2", "equal timestamp prefers numbered");
+	check(QFile::remove(sparseRecovery + ".backup") && QFile::remove(sparseRecovery + ".backup2") &&
+		QFile::remove(sparseRecovery + ".backup3"), "remove sparse recovery backups");
+	check(writeFile(sparseRecovery + ".backup20", "last"), "create final numbered slot");
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup20", "recover final valid slot");
+	std::cout << "native backup recovery selects surviving numbered slots\n";
 	std::cout << "project backup rotation checks passed\n";
 }

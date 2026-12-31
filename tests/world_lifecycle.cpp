@@ -3685,11 +3685,14 @@ namespace CppProject
 			check(!first.isNull() && first.width() == 64 && first.height() == 66, "native PNG first output missing");
 			check(read(project) == projectBytes && !global::_app->project_changed &&
 				global::_app->timeline_marker == IntType(1), "native PNG export altered original project or marker");
-			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == 3,
-				"legacy PNG baseline did not finish");
-			check(read(prefix + "_2.png") != occupiedBytes && QFileInfo::exists(prefix + "_3.png"),
-				"legacy PNG baseline did not overwrite existing numbered file");
-			std::fprintf(stderr, "native legacy PNG baseline overwrites occupied numbered frame\n");
+			check(lastExport.phase == ExportPhase::Failed && lastExport.frames == 1 &&
+				lastExport.error.find("unavailable or occupied") != std::string::npos,
+				"legacy PNG did not fail on occupied numbered file");
+			check(read(prefix + "_2.png") == occupiedBytes && !QFileInfo::exists(prefix + "_3.png"),
+				"legacy PNG modified occupied file or continued after collision");
+			check(QDir(directory.path()).entryList(QStringList{"*.png"}, QDir::Files, QDir::Name) ==
+				QStringList{"legacy_1.png", "legacy_2.png"}, "legacy PNG unexpected output set");
+			std::fprintf(stderr, "native legacy PNG sequence rejects occupied numbered frame without overwrite\n");
 			const QByteArray hash = QCryptographicHash::hash(read(prefix + "_1.png"), QCryptographicHash::Sha256).toHex();
 			std::fprintf(stderr, "native legacy PNG first frame SHA256 %s\n", hash.constData());
 			std::fflush(stderr);

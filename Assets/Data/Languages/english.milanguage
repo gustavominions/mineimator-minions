@@ -5548,6 +5548,14 @@
 		"sky_color": "Sky",
 		"sky_clouds_color": "Clouds",
 		"sunlight_color": "Sunlight",
+		"sunlight_temperature": "Sunlight base color from temperature",
+		"sunlight_temperature/": {
+			"2700": "2700 K",
+			"3200": "3200 K",
+			"5600": "5600 K",
+			"6500": "6500 K",
+			"8000": "8000 K"
+		},
 		"ambient_color": "Ambient",
 		"night_sky_color": "Sky",
 		"night_sky_clouds_color": "Clouds",

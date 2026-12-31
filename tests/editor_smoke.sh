@@ -170,6 +170,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"
@@ -253,6 +254,7 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_mode_visible.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
 fi

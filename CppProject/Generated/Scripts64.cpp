@@ -1079,19 +1079,20 @@ namespace CppProject
 				json_save_var(/*"planar_mirror_roughness"*/ STR(3422), sVar(planar_mirror_roughness));
 				json_save_var_color(/*"planar_mirror_tint"*/ STR(3423), sVar(planar_mirror_tint));
 			}
-			if (sVar(smoke_sim_enabled) > 0)
-			{
-				json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));
-				json_save_var_bool(/*"smoke_sim_emit"*/ STR(3425), sVar(smoke_sim_emit));
-				json_save_var_bool(/*"smoke_sim_live_preview"*/ STR(3426), sVar(smoke_sim_live_preview));
-				json_save_var(/*"smoke_sim_density"*/ STR(3427), sVar(smoke_sim_density));
-				json_save_var(/*"smoke_sim_buoyancy"*/ STR(3428), sVar(smoke_sim_buoyancy));
-				json_save_var(/*"smoke_sim_dissipation"*/ STR(3429), sVar(smoke_sim_dissipation));
-				json_save_var(/*"smoke_sim_emission_strength"*/ STR(3430), sVar(smoke_sim_emission_strength));
-				json_save_var(/*"smoke_sim_resolution"*/ STR(3431), sVar(smoke_sim_resolution));
-				json_save_var_bool(/*"smoke_sim_baked"*/ STR(3432), sVar(smoke_sim_baked));
-				json_save_var_bool(/*"smoke_sim_affect_simulations"*/ STR(3433), sVar(smoke_sim_affect_simulations));
-			}
+		}
+		if (sVar(smoke_sim_enabled) > 0 && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
+			sVar(type) == e_tl_type_SPHERE || sVar(type) == e_tl_type_CYLINDER || sVar(type) == e_tl_type_CONE))
+		{
+			json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));
+			json_save_var_bool(/*"smoke_sim_emit"*/ STR(3425), sVar(smoke_sim_emit));
+			json_save_var_bool(/*"smoke_sim_live_preview"*/ STR(3426), sVar(smoke_sim_live_preview));
+			json_save_var(/*"smoke_sim_density"*/ STR(3427), sVar(smoke_sim_density));
+			json_save_var(/*"smoke_sim_buoyancy"*/ STR(3428), sVar(smoke_sim_buoyancy));
+			json_save_var(/*"smoke_sim_dissipation"*/ STR(3429), sVar(smoke_sim_dissipation));
+			json_save_var(/*"smoke_sim_emission_strength"*/ STR(3430), sVar(smoke_sim_emission_strength));
+			json_save_var(/*"smoke_sim_resolution"*/ STR(3431), sVar(smoke_sim_resolution));
+			json_save_var_bool(/*"smoke_sim_baked"*/ STR(3432), sVar(smoke_sim_baked));
+			json_save_var_bool(/*"smoke_sim_affect_simulations"*/ STR(3433), sVar(smoke_sim_affect_simulations));
 		}
 		json_save_var(/*"render_depth"*/ STR(3434), sVar(render_depth));
 		json_save_var_bool(/*"render_depth_custom"*/ STR(3435), sVar(render_depth_custom));

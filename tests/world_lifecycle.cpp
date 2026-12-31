@@ -6200,8 +6200,271 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeSmokeBakePathTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read owned smoke bake file: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native smoke bake startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			const QString ownedEnv = qEnvironmentVariable("MINEIMATOR_SMOKE_BAKE_OWNED_ROOT");
+			QTemporaryDir localRoot;
+			check(localRoot.isValid(), "cannot create native smoke bake root");
+			const QFileInfo owner(ownedEnv.isEmpty() ? localRoot.path() : ownedEnv);
+			check(owner.isDir() && !owner.isSymLink() && !owner.canonicalFilePath().isEmpty() &&
+				(ownedEnv.isEmpty() || owner.canonicalFilePath() == QDir::cleanPath(ownedEnv)),
+				"smoke bake owned root not canonical");
+			const QString root = owner.canonicalFilePath();
+			const QString build = QDir::cleanPath(file_directory_get().QStr());
+			if (!ownedEnv.isEmpty())
+			{
+				const QFileInfo buildInfo(build);
+				check(build == QDir(root).filePath("build-editor") && buildInfo.isDir() &&
+					!buildInfo.isSymLink() && buildInfo.canonicalFilePath() == build,
+					"native fallback does not match owned debug build");
+			}
+			QTemporaryDir directory(root + "/project-XXXXXX");
+			check(directory.isValid() && QFileInfo(directory.path()).canonicalFilePath() == directory.path() &&
+				directory.path().startsWith(root + "/"), "cannot create fresh owned smoke project");
+			const QString project = directory.path();
+			const QString file = directory.filePath("baked-volume.miproject");
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			global::_app->project_folder = StringType(project);
+			global::_app->project_file = StringType(file);
+			global::_app->project_name = StringType("baked volume");
+			const auto before = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			check(bench, "native smoke bake bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			const VarType oldShape = bench->shape_type;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(scope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			bench->shape_type = oldShape;
+			obj_timeline* cube = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CUBE)
+						cube = tl;
+			check(cube && cube->project_folder.QStr().isEmpty(), "native shape unexpectedly has project folder");
+			const QString sid = cube->save_id.ToStr().QStr();
+			check(!sid.isEmpty() && sid != "." && sid != ".." && !sid.contains('/') && !sid.contains('\\'),
+				"unexpected native smoke bake save id");
+			tl_deselect_all();
+			tl_select(ScopeAny(cube->id));
+			app_update_tl_edit(scope);
+			action_tl_frame_smoke_enabled(scope, true);
+			action_tl_frame_smoke_emit(scope, true);
+			action_tl_frame_smoke_live_preview(scope, true);
+			action_tl_frame_smoke_density(scope, RealType(175), false);
+			action_tl_frame_smoke_buoyancy(scope, RealType(75), false);
+			action_tl_frame_smoke_dissipation(scope, RealType(85), false);
+			check(cube->smoke_sim_enabled > 0 && !(cube->smoke_sim_baked > 0), "native smoke bake authoring failed");
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			check(project_save(scope), "cannot save ordinary smoke project before bake");
+			const QString suffix = "/.mine-imator-volume-cache/" + sid;
+			const QString expectedDir = project + suffix;
+			const QString fallbackDir = build + suffix;
+			check(!QFileInfo(project + "/.mine-imator-volume-cache").exists() &&
+				!QFileInfo(project + "/.mine-imator-volume-cache").isSymLink(), "project cache destination not fresh");
+			if (!ownedEnv.isEmpty())
+				check(!QFileInfo(build + "/.mine-imator-volume-cache").exists() &&
+					!QFileInfo(build + "/.mine-imator-volume-cache").isSymLink(), "owned fallback not fresh");
+			const StringType savedFolder = global::_app->project_folder;
+			global::_app->project_folder = StringType("");
+			const QString unsavedDir = QDir::cleanPath(volume_simulation_bake_cache_directory(
+				Scope<obj_timeline>(cube->id),cube->id).QStr());
+			global::_app->project_folder = savedFolder;
+			check(unsavedDir == fallbackDir, "native unsaved smoke fallback changed");
+			const QString chosenDir = QDir::cleanPath(volume_simulation_bake_cache_directory(
+				Scope<obj_timeline>(cube->id), cube->id).QStr());
+			check(chosenDir == expectedDir && chosenDir != fallbackDir && chosenDir.startsWith(root + "/"),
+				"native cache destination differs from verified owned project");
+			std::array<QString, 3> paths;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				paths[frame] = QDir::cleanPath(volume_simulation_bake_cache_path(
+					Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+				check(paths[frame] == chosenDir + "/frame_" + QString::number(frame) + ".vxsmoke" &&
+					!QFileInfo(paths[frame]).exists() && !QFileInfo(paths[frame]).isSymLink(), "unsafe smoke bake frame path");
+			}
+			global::_app->timeline_length = IntType(2);
+			action_tl_frame_smoke_bake();
+			check(cube->smoke_sim_baked > 0 && QFileInfo(expectedDir).isDir(),
+				"native bake did not create project cache");
+			if (!ownedEnv.isEmpty())
+				check(!QFileInfo(fallbackDir).exists(), "native bake wrote to owned fallback");
+			check(QFileInfo(chosenDir).canonicalFilePath() == chosenDir &&
+				QDir(chosenDir).entryList(QDir::Files | QDir::NoDotAndDotDot).size() == 3,
+				"native owned cache does not contain exactly three frames");
+			std::array<QByteArray, 3> cache;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				check(QFileInfo(paths[frame]).canonicalFilePath() == paths[frame], "native cache escaped owned root");
+				cache[frame] = read(paths[frame]);
+				QByteArray index(4, '\0');
+				index[0] = char(frame);
+				check(cache[frame].size() == 20 + 32 * 32 * 32 && cache[frame].left(4) == "VXSM" &&
+					cache[frame].mid(16,4) == index, "native smoke bake frame bytes invalid");
+			}
+			auto atlas = [&](obj_timeline* tl, const QString& label) {
+				global::_app->timeline_marker = IntType(1);
+				check(volume_simulation_live_update(Scope<obj_timeline>(tl->id),tl->id) > 0 &&
+					smoke_simulation_info(tl->id).Value(4) > 0 && sprite_exists(tl->smoke_sim_surface),
+					"native baked density atlas missing");
+				const QString imagePath = directory.filePath(label + ".png");
+				texture_export(tl->smoke_sim_surface, StringType(imagePath));
+				QImage image(imagePath);
+				check(!image.isNull(), "cannot read native baked atlas");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			const QImage baked = atlas(cube,"baked");
+			check(project_save(scope), "cannot save native baked smoke project");
+			const QByteArray original = read(file);
+			const QJsonDocument document = QJsonDocument::fromJson(original);
+			check(document.isObject(), "baked native project is not JSON");
+			QJsonObject saved;
+			for (const auto& value : document.object()["timelines"].toArray())
+				if (value.toObject()["id"].toString() == sid)
+					saved = value.toObject();
+			check(saved["smoke_sim_baked"].toBool() && saved["smoke_sim_enabled"].toBool(),
+				"native baked project did not persist flags");
+			check(project_load(scope,StringType(file),true), "native baked smoke reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && cube->type == e_tl_type_CUBE && cube->smoke_sim_baked > 0 &&
+				cube->project_folder.QStr().isEmpty() &&
+				QDir::cleanPath(volume_simulation_bake_cache_directory(Scope<obj_timeline>(cube->id),cube->id).QStr()) == expectedDir,
+				"native bake did not keep project cache path after reopen");
+			check(atlas(cube,"reopened") == baked, "native project baked atlas changed");
+			for (int frame = 0; frame < 3; ++frame)
+				check(read(paths[frame]) == cache[frame], "native bake cache changed on reopening");
+			check(QFileInfo(expectedDir).isDir() && read(file) == original, "native bake reopen changed project/source path");
+			QString legacyPath;
+			if (!ownedEnv.isEmpty())
+			{
+				const QString legacyBase = build + "/.mine-imator-volume-cache";
+				check(build.startsWith(root + "/") && !QFileInfo(legacyBase).exists() &&
+					!QFileInfo(legacyBase).isSymLink() && QDir().mkpath(fallbackDir) &&
+					QFileInfo(fallbackDir).canonicalFilePath() == fallbackDir,
+					"cannot create verified owned legacy cache control");
+				legacyPath = fallbackDir + "/frame_1.vxsmoke";
+				QFile legacy(legacyPath);
+				check(legacy.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+					legacy.write(cache[1]) == cache[1].size(), "cannot write owned legacy cache fixture");
+				legacy.close();
+				check(QFileInfo(legacyPath).canonicalFilePath() == legacyPath && read(legacyPath) == cache[1],
+					"owned legacy cache fixture differs");
+			}
+			QTemporaryDir second(root + "/project-copy-XXXXXX");
+			check(second.isValid() && QFileInfo(second.path()).canonicalFilePath() == second.path() &&
+				second.path().startsWith(root + "/") && second.path() != project, "cannot create independent owned project");
+			const QString secondFile = second.filePath("copied-volume.miproject");
+			QJsonObject secondDoc = document.object();
+			QJsonArray secondRows = secondDoc["timelines"].toArray();
+			bool edited = false;
+			for (int i = 0; i < secondRows.size(); ++i)
+			{
+				QJsonObject row = secondRows[i].toObject();
+				if (row["id"].toString() == sid)
+				{
+					row["smoke_sim_live_preview"] = false;
+					secondRows[i] = row;
+					edited = true;
+				}
+			}
+			check(edited, "native copied project shape missing");
+			secondDoc["timelines"] = secondRows;
+			const QByteArray secondBytes = QJsonDocument(secondDoc).toJson(QJsonDocument::Compact);
+			QFile secondOutput(secondFile);
+			check(secondOutput.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+				secondOutput.write(secondBytes) == secondBytes.size(), "cannot write owned copied project");
+			secondOutput.close();
+			check(project_load(scope,StringType(secondFile),true), "native copied baked project reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			const QString secondDir = second.path() + suffix;
+			check(cube && cube->smoke_sim_baked > 0 && !(cube->smoke_sim_live_preview > 0) &&
+				QDir::cleanPath(volume_simulation_bake_cache_directory(Scope<obj_timeline>(cube->id),cube->id).QStr()) == secondDir &&
+				secondDir != expectedDir && secondDir != fallbackDir &&
+				!QFileInfo(second.path() + "/.mine-imator-volume-cache").exists() &&
+				!QFileInfo(second.path() + "/.mine-imator-volume-cache").isSymLink(),
+				"native copied project did not get its own fresh cache path");
+			global::_app->timeline_marker = IntType(1);
+			check(volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id) == 0 &&
+				!sprite_exists(cube->smoke_sim_surface) && read(secondFile) == secondBytes,
+				"native copied project read another project's cache or mutated source");
+			std::array<QString,3> secondPaths;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				secondPaths[frame] = QDir::cleanPath(volume_simulation_bake_cache_path(
+					Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+				check(secondPaths[frame] == secondDir + "/frame_" + QString::number(frame) + ".vxsmoke" &&
+					!QFileInfo(secondPaths[frame]).exists() && !QFileInfo(secondPaths[frame]).isSymLink(),
+					"unsafe copied project bake path");
+			}
+			tl_deselect_all();
+			tl_select(ScopeAny(cube->id));
+			global::_app->timeline_length = IntType(2);
+			action_tl_frame_smoke_bake();
+			check(cube->smoke_sim_baked > 0 && QFileInfo(secondDir).canonicalFilePath() == secondDir &&
+				atlas(cube,"copied-baked") == baked, "native copied project could not rebake its own exact density");
+			for (int frame = 0; frame < 3; ++frame)
+				check(QFileInfo(secondPaths[frame]).canonicalFilePath() == secondPaths[frame] &&
+					read(secondPaths[frame]) == cache[frame] && read(paths[frame]) == cache[frame],
+					"native copied project rebake changed source cache or produced different frame");
+			check(read(file) == original && read(secondFile) == secondBytes &&
+				(legacyPath.isEmpty() || read(legacyPath) == cache[1]), "native rebake changed project or legacy cache files");
+			std::fprintf(stderr,"native smoke bake isolated same-id projects and retained legacy fixture=%d\n",
+				int(!legacyPath.isEmpty()));
+			std::fprintf(stderr,"native smoke bake verified project-owned frames=3 bytes=%lld atlas=%dx%d\n",
+				static_cast<long long>(cache[1].size()),baked.width(),baked.height());
+			std::fprintf(stderr,"native smoke bake stores project-owned cache and rebakes copied project independently\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr,"native smoke bake path fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSmokeBakePathTest())
+			return;
 		if (RunNativeSmokeShapePersistenceTest())
 			return;
 		if (RunNativeBlockSheetColormapReloadTest())

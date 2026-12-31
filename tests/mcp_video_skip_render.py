@@ -87,6 +87,26 @@ with tempfile.TemporaryDirectory(prefix="native-video-skip-") as tmp:
         assert len(set(images))==12,"video plane was static or not visible"
         idle()
         return images
+    def movie(out):
+        idle()
+        start=call("export_video",output_path=str(out),camera_save_id=cam,renderer="quick",
+                   start_frame=0,end_frame=12,fps=24,width=320,height=180,
+                   include_audio=False,watermark=False,bitrate=1000000)
+        assert start["total_frames"]==12,start
+        state=wait(lambda:(s if (s:=call("get_export_status",job_id=start["job_id"]))["state"]
+                                 not in ("starting","running") else None))
+        assert state["state"]=="succeeded" and state["frames_done"]==12,state
+        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-select_streams","v:0",
+            "-show_entries","stream=codec_name,width,height,r_frame_rate,nb_read_frames","-of","json",str(out)]))
+        stream=info["streams"][0]
+        assert (stream["codec_name"],stream["width"],stream["height"],stream["r_frame_rate"],int(stream["nb_read_frames"]))==("h264",320,180,"24/1",12),stream
+        raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(out),"-map","0:v:0",
+            "-pix_fmt","rgba","-f","rawvideo","-"])
+        assert len(raw)==12*320*180*4,len(raw)
+        assert len({digest(raw[i*320*180*4:(i+1)*320*180*4]) for i in range(12)})==12
+        idle()
+        return digest(raw)
+    encoded=movie(root/"before.mp4")
     refs=sequence(root/"before")
     selected={j:preview(j) for j in [0,1,5,11,30,47]}
     assert len(set(selected.values()))==len(selected),list(map(digest,selected.values()))
@@ -98,6 +118,8 @@ with tempfile.TemporaryDirectory(prefix="native-video-skip-") as tmp:
     idle()
     ready(resource)
     assert sequence(root/"after")==refs
+    assert movie(root/"after.mp4")==encoded
+    print("native media kit H264 movie import and export exact decoded frames",encoded,flush=True)
     for j in [0,47,11]:
         assert preview(j)==selected[j],("reopen mismatch",j)
     assert project.read_bytes()==source

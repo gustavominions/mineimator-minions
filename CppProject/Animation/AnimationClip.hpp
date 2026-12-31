@@ -113,8 +113,15 @@ namespace CppProject
 			return AnimationClipSample::Invalid;
 		if (instance.cycles == 1)
 		{
-			if (frame < 0 || frame > keys.back().frame)
+			const auto end = AnimationClipEnd(instance, projectTempo);
+			if (!end)
+				return AnimationClipSample::Invalid;
+			if (marker < instance.start || marker > *end)
 				return AnimationClipSample::Inactive;
+			if (marker == instance.start)
+				frame = 0.0;
+			else
+				frame = marker == *end ? keys.back().frame : std::clamp(frame, 0.0, keys.back().frame);
 		}
 		else
 		{

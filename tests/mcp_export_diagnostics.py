@@ -168,9 +168,9 @@ with tempfile.TemporaryDirectory(prefix="minions-export-diagnostics-") as temp:
     exact_start = call("export_image_sequence",camera_save_id=cam,output_directory=str(frame_range),
                        start_frame=0,end_frame=7,fps=25,width=64,height=66,renderer="quick",
                        remove_background=True,watermark=False)
-    assert exact_start["total_frames"]==8,exact_start
+    assert exact_start["total_frames"]==7,exact_start
     exact_final=wait_job(exact_start["job_id"],exact_plan,"succeeded")
-    assert_quick_complete(exact_final,8)
-    assert sorted(p.name for p in frame_range.glob("frame_*.png"))==[f"frame_{i}.png" for i in range(1,9)]
-    print("native exact export baseline includes extra excluded-end PNG",flush=True)
+    assert_quick_complete(exact_final,7)
+    assert sorted(p.name for p in frame_range.glob("frame_*.png"))==[f"frame_{i}.png" for i in range(1,8)]
+    print("native exact export excludes terminal PNG as requested",flush=True)
 print("native export diagnostics immutable plan, exact PNG/video frame and iteration counts, cancellation and job identity passed")

@@ -13,10 +13,16 @@ int main()
 	assert(ExportJob::FrameCount(0, 120, 60, 24) == 48);
 	assert(ExportJob::FrameCount(10, 11, 60, 30) == 1);
 	assert(ExportJob::FrameCount(0, 1, 0, 30) == 0);
-	assert(ExportJob::FrameCount(0, 7, 25, 25) == 8);
-	assert(ExportJob::FrameCount(0, 31, 30, 30) == 32);
-	assert(ExportJob::FrameCount(0, 44, 20, 25) == 56);
-	std::puts("native export count baseline adds a frame to exact intervals");
+	assert(ExportJob::FrameCount(0, 7, 25, 25) == 7);
+	assert(ExportJob::FrameCount(0, 31, 30, 30) == 31);
+	assert(ExportJob::FrameCount(5, 49, 20, 25) == 55);
+	assert(ExportJob::FrameCount(0, 50, 24, 60) == 125);
+	assert(ExportJob::FrameCount(0, 7, 25, 50) == 14);
+	assert(ExportJob::FrameCount(0, std::nextafter(7.0, 8.0), 25, 25) == 8);
+	assert(ExportJob::FrameCount(0, std::nextafter(7.0, 6.0), 25, 25) == 7);
+	assert(ExportJob::FrameCount(0, 7.1, 25, 25) == 8);
+	assert(ExportJob::FrameCount(0, 2, 1e308, 1e308) == 2);
+	std::puts("native export count retains exact intervals and fractional ceilings");
 
 	job.Begin("video", "scene.mp4", 3);
 	assert(job.Active() && job.id == 1 && job.total == 3);

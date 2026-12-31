@@ -271,7 +271,7 @@ jobs:
           anyio.run(ping)
           PY
           python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port" | tee "$smoke/export-frame-boundary.log"
-          grep -F 'native exact export baseline includes extra excluded-end PNG' "$smoke/export-frame-boundary.log"
+          grep -F 'native exact export excludes terminal PNG as requested' "$smoke/export-frame-boundary.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

@@ -780,7 +780,7 @@ namespace CppProject
 			}
 			if (self->type == e_tl_type_POINT_LIGHT && !(self->shadows > 0))
 			{
-				if (tl_get_light_visible(self, lightplanes))
+				if (self->mode_visible.Value(global::renderer_current) && tl_get_light_visible(self, lightplanes))
 					ds_list_add({ global::render_shadowless_point_list, self->id });
 				continue;
 			}

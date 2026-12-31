@@ -7,9 +7,52 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
+	bool HasDiskAreaLights()
+	{
+		withAll (obj_timeline, noone)
+			if (self->type == e_tl_type_AREA_LIGHT && self->area_disk > 0)
+				return true;
+		return false;
+	}
+
+	bool area_disk_apply(obj_timeline* tl, BoolType enable)
+	{
+		if (!tl || tl->type != e_tl_type_AREA_LIGHT || tl->lock > 0 || BoolType(tl->area_disk) == enable)
+			return false;
+		VarType hobj = history_save_var_start(ScopeAny(global::_app->id), ID_action_tl_area_disk, false);
+		history_save_var(ScopeAny(hobj.ToInt()), tl->id, tl->area_disk, enable);
+		tl->area_disk = enable;
+		global::_app->project_changed = true;
+		render_world_changed();
+		view_changed();
+		return true;
+	}
+
+	void action_tl_area_disk(ScopeAny self, VarType enable)
+	{
+		if (global::history_undo || global::history_redo)
+		{
+			auto* entry = ObjTypeOpt(obj_history, global::history_data.ToInt());
+			if (!entry)
+				return;
+			for (IntType i = 0; i < entry->save_var_amount; ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(entry->save_var_save_id.Value(i)).ToInt());
+				if (tl && tl->type == e_tl_type_AREA_LIGHT)
+					tl->area_disk = global::history_undo ? entry->save_var_old_value.Value(i) : entry->save_var_new_value.Value(i);
+			}
+			render_world_changed();
+			view_changed();
+			return;
+		}
+		if (global::tl_edit_amount == IntType(1))
+			area_disk_apply(ObjTypeOpt(obj_timeline, global::tl_edit.ToInt()), BoolType(enable));
+	}
+
 	void action_tl_planar_mirror(ScopeAny self, VarType enable)
 	{
 		if (global::history_undo)
@@ -48,30 +91,78 @@ namespace CppProject
 		
 	}
 	
+	static void EditPlanarMirrorField(ScopeAny self, IntType script, VarType obj_timeline::*field,
+		VarType value, VarType add, bool percentage)
+	{
+		if (global::history_undo || global::history_redo)
+		{
+			auto* entry = ObjTypeOpt(obj_history, global::history_data.ToInt());
+			if (!entry)
+				return;
+			for (IntType i = 0; i < entry->save_var_amount; ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(entry->save_var_save_id.Value(i)).ToInt());
+				if (tl && tl->type == e_tl_type_SURFACE)
+					tl->*field = global::history_undo ? entry->save_var_old_value.Value(i) : entry->save_var_new_value.Value(i);
+			}
+		}
+		else
+		{
+			QVector<IntType> ids;
+			QVector<VarType> values;
+			bool changed = false;
+			withAll (obj_timeline, self->id)
+			{
+				if (!(self->selected > 0) || self->type != e_tl_type_SURFACE)
+					continue;
+				const VarType current = self.object->*field;
+				const VarType next = percentage ? VarType(clamp(current * add + value / 100.0, IntType(0), IntType(1))) : value;
+				ids.append(self->id);
+				values.append(next);
+				changed = changed || next != current;
+			}
+			if (!changed)
+				return;
+			bool combine = false;
+			if (sInt(project_changed) > 0 && sReal(history_pos) == 0 && sReal(history_amount) > 0)
+			{
+				auto* last = ObjTypeOpt(obj_history, sArr(history).Value(0).ToInt());
+				if (last && last->script == script && last->save_var_amount == ids.size())
+				{
+					combine = true;
+					for (int i = 0; i < ids.size(); ++i)
+						if (last->save_var_save_id.Value(i) != save_id_get(ids[i]))
+						{
+							combine = false;
+							break;
+						}
+				}
+			}
+			const IntType hobj = history_save_var_start(self, script, combine).ToInt();
+			for (int i = 0; i < ids.size(); ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, ids[i]);
+				history_save_var(ScopeAny(hobj), ids[i], tl->*field, values[i]);
+				tl->*field = values[i];
+			}
+		}
+		render_world_changed();
+		view_changed();
+	}
+	
 	void action_tl_planar_mirror_mix(ScopeAny self, RealType value, VarType add)
 	{
-		RealType v = value / 100.0;
-		withAll (obj_timeline, self->id)
-			if (self->selected > 0 && self->type == e_tl_type_SURFACE)
-				self->planar_mirror_mix = clamp(self->planar_mirror_mix * add + v, IntType(0), IntType(1));
-		
+		EditPlanarMirrorField(self, ID_action_tl_planar_mirror_mix, &obj_timeline::planar_mirror_mix, value, add, true);
 	}
 	
 	void action_tl_planar_mirror_roughness(ScopeAny self, RealType value, VarType add)
 	{
-		RealType v = value / 100.0;
-		withAll (obj_timeline, self->id)
-			if (self->selected > 0 && self->type == e_tl_type_SURFACE)
-				self->planar_mirror_roughness = clamp(self->planar_mirror_roughness * add + v, IntType(0), IntType(1));
-		
+		EditPlanarMirrorField(self, ID_action_tl_planar_mirror_roughness, &obj_timeline::planar_mirror_roughness, value, add, true);
 	}
 	
 	void action_tl_planar_mirror_tint(ScopeAny self, VarType color)
 	{
-		withAll (obj_timeline, self->id)
-			if (self->selected > 0 && self->type == e_tl_type_SURFACE)
-				self->planar_mirror_tint = color;
-		
+		EditPlanarMirrorField(self, ID_action_tl_planar_mirror_tint, &obj_timeline::planar_mirror_tint, color, false, false);
 	}
 	
 	void action_tl_play(ScopeAny self, BoolType stop)
@@ -190,21 +281,9 @@ namespace CppProject
 					withOne (obj_keyframe, DsList(self->keyframe_list).Value(k), self->id)
 					{
 						self->sound_play_index = null_;
-						if (self->value.Value(e_value_SOUND_OBJ) == null_ || !idBool(self->value.Value(e_value_SOUND_OBJ), ready))
-							continue;
-						if (self->position + tl_keyframe_length(self->id) < global::_app->timeline_marker)
-							continue;
 						if (self->position > global::_app->timeline_marker)
 							break;
-						self->sound_play_index = audio_play_sound(idInt(self->value.Value(e_value_SOUND_OBJ), sound_index), IntType(0), (self->value.Value(e_value_SOUND_END) > IntType(0) ? BoolType(true) : BoolType(false)));
-						audio_pause_sound(self->sound_play_index);
-						audio_sound_pitch(self->sound_play_index, self->value.Value(e_value_SOUND_PITCH));
-						audio_sound_set_track_position(self->sound_play_index, (mod((self->value.Value(e_value_SOUND_START) + (global::_app->timeline_marker - self->position) / global::_app->project_tempo), ((idReal(self->value.Value(e_value_SOUND_OBJ), sound_samples) / self->value.Value(e_value_SOUND_PITCH)) / sample_rate_)) * self->value.Value(e_value_SOUND_PITCH)));
-						audio_sound_gain(self->sound_play_index, self->value.Value(e_value_SOUND_VOLUME), 0.0);
-						withOne (obj_timeline, self.otherId, self->id)
-							tl_audio_spatial_update(self, static_cast<obj_keyframe*>(Obj(self.otherId))->sound_play_index, static_cast<obj_keyframe*>(Obj(self.otherId))->value.Value(e_value_SOUND_VOLUME));
-						
-						audio_resume_sound(self->sound_play_index);
+						self->sound_play_index = StartAudioClipPlayback(self->id, global::_app->timeline_marker.ToReal());
 					}
 					
 				}
@@ -350,7 +429,12 @@ namespace CppProject
 				contexttl = save_id_find(idVar(sArr(history).Value(IntType(0)), tl_context_save_id));
 			}
 			else
+			{
 				contexttl = save_id_find(idVar(global::history_data, tl_context_save_id));
+				if (!inlineremove)
+					withOne (Object, global::history_data, self->id)
+						history_restore_tl_select(self);
+			}
 			
 			if (!inlineremove && (contexttl == null_ || idVar(contexttl, selected) > 0))
 			{

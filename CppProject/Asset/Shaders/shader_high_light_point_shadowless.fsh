@@ -6,6 +6,7 @@ uniform vec4 uLightData[128]; // static
 uniform vec3 uCameraPosition; // static
 uniform float uLightSpecular;
 uniform float uGamma;
+uniform vec4 uBlendColor;
 
 varying vec3 vPosition;
 varying vec3 vNormal;
@@ -18,6 +19,7 @@ varying vec4 vCustom;
 #pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_util.TBN_LIB)
 #pragma shady: inline(common_material.NORMAL_MAP_LIB)
+#pragma shady: inline(common_material.ALPHA_DISCARD_LIB)
 #pragma shady: inline(common_material.FRESNEL_LIB)
 #pragma shady: inline(common_material.SPECULAR_LIB)
 
@@ -25,6 +27,11 @@ void main()
 {
 	vec2 tex = vTexCoord;
 	vec4 baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex); // Get base
+	if (uAlphaHash > 0)
+	{
+		baseColor.a *= uBlendColor.a;
+		handleAlphaDiscard(vPosition, baseColor);
+	}
 	
 	vec3 lightResult = vec3(0.0);
 	vec3 specResult = vec3(0.0);

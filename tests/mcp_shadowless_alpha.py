@@ -186,6 +186,10 @@ with tempfile.TemporaryDirectory(prefix="minions-shadowless-alpha-") as tmp:
         for label in ("front-opaque","back-only","both-blend"):
             assert hashes[label]==reference["hashes"][label], (label,hashes[label],reference["hashes"][label])
         assert hashes["both-hashed"]["depth"]==reference["hashes"]["both-hashed"]["depth"]
+        assert report["points"]==reference["points"],(report["points"],reference["points"])
+        for side in ("front","back"):
+            for pass_name in ("shadows","combined"):
+                assert report["mismatch"][side][pass_name]["informative"]==reference["mismatch"][side][pass_name]["informative"],(side,pass_name,report["mismatch"][side][pass_name],reference["mismatch"][side][pass_name])
     if args.expect_baseline:
         assert all(v["different"]==0 for v in report["mismatch"]["front"].values()),report
         assert all(v["different"]>0 for v in report["mismatch"]["back"].values()),report

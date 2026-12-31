@@ -114,10 +114,18 @@ jobs:
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
           $manifest = "$env:RUNNER_TEMP\native-d3d-shaders.json"
+          $sourceBlob = git rev-parse HEAD:CppProject/Asset/Shaders/shader_high_light_point_shadowless.fsh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($sourceBlob -ne "af299604329ae2f3f234417ffe8dc3e1079888d0") { throw "candidate source differs from verified GL shader fragment" }
           python tests/native_d3d_cache_stage.py --disposable-editor $app --source-root "$env:GITHUB_WORKSPACE" --manifest $manifest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $compiled = (Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json).compiled
+          $target = $compiled.PSObject.Properties["shader_high_light_point_shadowless.fsh.d3d"].Value
+          if ($target -notmatch '^[0-9a-f]{64}$') { throw "missing current D3D shadowless alpha bytecode hash" }
+          if ($target -eq "b4b97a515f581971dd36f97bf41978864cfcdd8341296a35e467f8e8080ed515") { throw "candidate shader produced baseline D3D bytecode" }
+          Write-Output "native d3d shadowless alpha candidate DXBC changed b4b97a515f581971dd36f97bf41978864cfcdd8341296a35e467f8e8080ed515 -> $target"
 
-      - name: warm native d3d shadowless alpha baseline
+      - name: warm native d3d shadowless alpha candidate
         timeout-minutes: 12
         shell: pwsh
         env:
@@ -144,7 +152,7 @@ jobs:
           if ($encodingProbe -ne ([string][char]0x03a9)) { throw "native diagnostics UTF-8 pipe failed" }
           $log = "$env:RUNNER_TEMP\native-windows-smoke.log"
           $alphaOutput = "$env:RUNNER_TEMP\native-d3d-shadowless-alpha"
-          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --shadowless-alpha-output $alphaOutput --shadowless-alpha-baseline | Tee-Object -FilePath $log
+          & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --shadowless-alpha-output $alphaOutput --shadowless-alpha-reference "$env:GITHUB_WORKSPACE\tests\shadowless_alpha_d3d_reference.json" | Tee-Object -FilePath $log
           $alphaExit = $LASTEXITCODE
           $nativeLog = "$env:RUNNER_TEMP\editor-install\logs\latest.log"
           Select-String -Path $nativeLog -Pattern 'Session started|Resources loaded|Loaded assets successfully|Graphics device:' | ForEach-Object { Write-Output $_.Line }
@@ -156,7 +164,7 @@ jobs:
           if ($compileLines.Count -ne 0) { throw "warm native run unexpectedly recompiled shaders (manifest verification exit $manifestExit)" }
           if ($manifestExit -ne 0) { exit $manifestExit }
           if ($alphaExit -ne 0) { exit $alphaExit }
-          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "SHADOWLESS_ALPHA_ORACLE", "native shadowless alpha baseline defect reproduced", "native d3d shadowless alpha baseline and sdk verified")) {
+          foreach ($marker in @("native editor SDK scene and live protocol verified", "Graphics device:", "SHADOWLESS_ALPHA_ORACLE", "native shadowless point light hashed alpha agrees with exact depth-selected foreground and background controls", "native d3d shadowless alpha candidate and sdk verified")) {
             if (!(Select-String -Path $log -Pattern $marker -SimpleMatch -Quiet)) { throw "missing native evidence: $marker" }
           }
 

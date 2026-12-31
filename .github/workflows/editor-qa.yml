@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa smoke resume controlled reset
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - '.github/workflows/editor-qa.yml'
       - 'tests/mcp_smoke_resume.py'
       - 'CppProject/Generated/Scripts108.cpp'
+      - 'CppProject/Generated/Scripts44.cpp'
 
 permissions:
   contents: read
@@ -136,7 +137,7 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_NATIVE_SMOKE_RESUME_TRACE=1
+            export MINEIMATOR_NATIVE_SMOKE_RESUME_TRACE=1 MINEIMATOR_NATIVE_SMOKE_RESUME_RESET=1
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!

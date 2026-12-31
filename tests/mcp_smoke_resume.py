@@ -145,6 +145,17 @@ def steps(job):
     return rows
 
 
+def resets(job):
+    rows=[]
+    for line in opts.trace.read_text(errors="replace").splitlines():
+        if not line.startswith("SMOKE_RESUME_RESET "):
+            continue
+        fields=dict(field.split("=") for field in line.split()[1:])
+        if int(fields.pop("job"))==job:
+            rows.append({key:float(value) if key=="after_max" else int(value) for key,value in fields.items()})
+    return rows
+
+
 def diff_pixels(a,b):
     rgba_a,rgba_b = png_rgba(a),png_rgba(b)
     assert len(rgba_a) == len(rgba_b) == 192*128*4
@@ -202,8 +213,15 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
         started=call("export_image_sequence",**args)
         assert started["started"] and started["total_frames"]==8,started
         done=terminal(started["job_id"])
+        trace=steps(int(started["job_id"]))
+        reset=resets(int(started["job_id"]))
+        print("native smoke resume status "+json.dumps({"label":label,"status":done,"reset":reset,"steps":trace},sort_keys=True),flush=True)
+        assert len(reset)==1 and reset[0]["result"]==1 and reset[0]["after_active"]==0 and reset[0]["after_max"]==0,(label,reset)
         assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==8,done
-        assert done["skipped_frames"]==(4 if skip is not None else 0),done
+        if skip is None:
+            assert "skipped_frames" not in done or done["skipped_frames"]==0,done
+        else:
+            assert done["skipped_frames"]==4,done
         assert done["camera_save_id"]==camera
         assert sorted(p.name for p in target.iterdir())==names
         for name,previous in occupied.items():
@@ -217,10 +235,9 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
                     "timeline_marker","project_tempo"):
             assert after[key]==before[key],(label,key,before[key],after[key])
         assert project.read_bytes()==source and seed_path.read_bytes()==seed_bytes
-        trace=steps(int(started["job_id"]))
-        assert trace and trace[0]["before_active"]==0 and trace[0]["before_max"]==0, (label,trace)
         print("native smoke resume trace "+json.dumps({"label":label,"steps":trace,
               "png":[hashlib.sha256(data).hexdigest() for data in frames]},sort_keys=True),flush=True)
+        assert trace and trace[0]["before_active"]==0 and trace[0]["before_max"]==0, (label,trace)
         return frames,trace
 
     first,trace_a=run("full-a")

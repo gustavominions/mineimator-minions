@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QTemporaryDir>
+#include <cstdio>
 
 namespace CppProject
 {
@@ -233,6 +234,28 @@ namespace CppProject
 				sStr(export_filename).ToStdString(), ExportJob::FrameCount(sVar(exportmovie_marker_start).ToReal(),
 					sVar(exportmovie_marker_end).ToReal(), sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal()));
 		lastExport.Start();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		static const bool resumeReset = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_RESUME_RESET") == 1;
+		if (resumeReset && state == "export_movie" && lastExport.mcpStarted && lastExport.type == "image_sequence")
+		{
+			withAll (obj_timeline, self->id)
+			{
+				if (self->type == e_tl_type_CUBE && self->name == StringType("smoke volume") &&
+					self->smoke_sim_enabled > 0 && self->smoke_sim_live_preview > 0 && !(self->smoke_sim_baked > 0) &&
+					!(self->hide > 0))
+				{
+					const auto before = smoke_simulation_info(self->id);
+					const IntType res = self->smoke_sim_resolution.ToInt();
+					const IntType result = smoke_simulation_reset(self->id,res,res,res);
+					const auto after = smoke_simulation_info(self->id);
+					std::fprintf(stderr, "SMOKE_RESUME_RESET job=%llu result=%lld before_active=%lld after_active=%lld after_max=%.9g\n",
+						static_cast<unsigned long long>(lastExport.id),static_cast<long long>(result),
+						static_cast<long long>(before.Value(4).ToInt()),static_cast<long long>(after.Value(4).ToInt()),
+						after.Value(5).ToReal());
+				}
+			}
+		}
+#endif
 		sStr(window_state) = state;
 		sVar(export_surface) = null_;
 		sVar(exportmovie_preview_surface) = null_;

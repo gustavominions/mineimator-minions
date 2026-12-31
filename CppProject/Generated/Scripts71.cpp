@@ -12,6 +12,10 @@
 #include "ExportJob.hpp"
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 #include "Asset/Sprite.hpp"
+#include "Asset/Surface.hpp"
+#include "Asset/Shader.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <array>
 #include <cstdio>
 #endif
 
@@ -144,11 +148,65 @@ namespace CppProject
 		
 		if (!has_smoke)
 			return finalsurf;
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		static const bool compositeProbe = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_COMPOSITE_TRACE") == 1;
+		const bool traceComposite = compositeProbe && lastExport.Active() &&
+			(lastExport.frames == 0 || lastExport.frames + 1 == lastExport.total);
+		auto snapshot = [&](const char* phase, const VarType& value) {
+			if (!traceComposite)
+				return;
+			const IntType id = value.ToInt();
+			auto* surface = FindSurface(id);
+			if (!surface || !IS_OPENGL)
+			{
+				std::fprintf(stderr,"SMOKE_COMP_READ job=%llu output=%llu phase=%s safe=0 id=%lld\n",
+					static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+					phase,static_cast<long long>(id));
+				return;
+			}
+			const std::array<GLenum,7> keys{GL_READ_FRAMEBUFFER_BINDING,GL_DRAW_FRAMEBUFFER_BINDING,
+				GL_PACK_ALIGNMENT,GL_PIXEL_PACK_BUFFER_BINDING,GL_PACK_SKIP_PIXELS,GL_PACK_SKIP_ROWS,GL_PACK_ROW_LENGTH};
+			std::array<GLint,7> before{}, after{};
+			for (size_t i=0; i<keys.size(); ++i)
+				GFX->glGetIntegerv(keys[i],&before[i]);
+			if (before[3] || before[4] || before[5] || before[6])
+			{
+				std::fprintf(stderr,"SMOKE_COMP_READ job=%llu output=%llu phase=%s safe=0 id=%lld packbuf=%d skipx=%d skipy=%d rowlen=%d\n",
+					static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+					phase,static_cast<long long>(id),before[3],before[4],before[5],before[6]);
+				return;
+			}
+			const QImage img = surface->ToImage();
+			for (size_t i=0; i<keys.size(); ++i)
+				GFX->glGetIntegerv(keys[i],&after[i]);
+			int opaque=0, alpha=0, nonblack=0;
+			for (int y=0; y<img.height(); ++y)
+			{
+				const uchar* row=img.constScanLine(y);
+				for (int x=0; x<img.width(); ++x)
+				{
+					const uchar* pixel=row+x*4;
+					opaque += pixel[3]==255 ? 1 : 0;
+					alpha += pixel[3]>0 ? 1 : 0;
+					nonblack += (pixel[0] || pixel[1] || pixel[2]) ? 1 : 0;
+				}
+			}
+			const QColor center=img.isNull() ? QColor() : img.pixelColor(img.width()/2,img.height()/2);
+			std::fprintf(stderr,
+				"SMOKE_COMP_READ job=%llu output=%llu phase=%s safe=1 state_equal=%d id=%lld format=%lld width=%d height=%d opaque=%d alpha=%d rgb=%d center_r=%d center_g=%d center_b=%d center_a=%d\n",
+				static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+				phase,int(before==after),static_cast<long long>(id),static_cast<long long>(surface->frameBuffer->format),
+				img.width(),img.height(),opaque,alpha,nonblack,center.red(),center.green(),center.blue(),center.alpha());
+		};
+#endif
 		RealType volw = max({ IntType(32), floor(global::render_width * 0.5) });
 		RealType volh = max({ IntType(32), floor(global::render_height * 0.5) });
 		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, true);
 		surface_set_target((IntType)(global::render_surface_smoke_vol));
 	{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		snapshot("input",finalsurf);
+#endif
 		draw_clear_alpha(c_black, 0.0);
 		render_world_start(global::depth_far);
 		gpu_set_ztestenable(true);
@@ -212,11 +270,26 @@ namespace CppProject
 		render_world_done();
 	}
 		surface_reset_target();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		snapshot("volume",global::render_surface_smoke_vol);
+		snapshot("input_after_volume",finalsurf);
+#endif
 		VarType resultsurf = render_high_get_apply_surface();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (traceComposite)
+			std::fprintf(stderr,"SMOKE_COMP_IDENT job=%llu output=%llu source=%lld dest=%lld alias=%d fxindex=%lld\n",
+				static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+				static_cast<long long>(finalsurf.ToInt()),static_cast<long long>(resultsurf.ToInt()),
+				int(finalsurf==resultsurf),static_cast<long long>(global::render_fx_index));
+		snapshot("destination_before",resultsurf);
+#endif
 		gpu_set_texrepeat(false);
 		surface_set_target((IntType)(resultsurf));
 	{
 		draw_clear_alpha(c_black, 0.0);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		snapshot("input_after_clear",finalsurf);
+#endif
 		global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_final_volume_composite);
 		withOne (Object, global::render_shader_obj, noone)
 		{
@@ -241,12 +314,42 @@ namespace CppProject
 			render_set_uniform(e_uniform_NORMAL_BUFFER_SCALE, IntType(1));
 		}
 		
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (traceComposite)
+		{
+			GLint viewport[4]{};
+			GFX->glGetIntegerv(GL_VIEWPORT,viewport);
+			std::fprintf(stderr,"SMOKE_COMP_STATE job=%llu output=%llu target=%lld mask=%lld depth=%d zwrite=%d blend=%d srcblend=%lld dstblend=%lld alpha=%.9g viewport_w=%d viewport_h=%d loaded=%d base=%d\n",
+				static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+				static_cast<long long>(GFX->surface ? GFX->surface->id : -1),static_cast<long long>(GFX->colorWriteMask),
+				int(GFX->depthTest),int(GFX->depthMask),int(GFX->blend),static_cast<long long>(GFX->blendSrcFactor),
+				static_cast<long long>(GFX->blendDstFactor),draw_get_alpha(),viewport[2],viewport[3],
+				int(GFX->shader->IsLoaded()),int(GFX->shader->useBaseTexture));
+		}
+#endif
 		draw_surface_exists(finalsurf, IntType(0), IntType(0));
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if (traceComposite)
+		{
+			auto* shader = GFX->shader;
+			const IntType stage = shader->useBaseTexture ? shader->GetSamplerIndex(StringType("_uBaseTexture")) : -1;
+			const IntType resolved = stage >= 0 && stage < 32 && stage < shader->numSamplers ?
+				shader->samplerState[stage].currentTexId : -1;
+			std::fprintf(stderr,"SMOKE_COMP_SAMPLER job=%llu output=%llu source_texture=%lld stage=%lld resolved=%lld\n",
+				static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+				static_cast<long long>(surface_get_texture(finalsurf.ToInt())),static_cast<long long>(stage),
+				static_cast<long long>(resolved));
+		}
+#endif
 		withOne (Object, global::render_shader_obj, noone)
 			shader_clear();
 		
 	}
 		surface_reset_target();
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+		snapshot("destination_after",resultsurf);
+		snapshot("source_after",finalsurf);
+#endif
 		gpu_set_texrepeat(true);
 		return resultsurf;
 	}

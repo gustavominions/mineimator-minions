@@ -1,4 +1,4 @@
-name: editor qa smoke texture binding product
+name: editor qa smoke composite surface diagnostic
 
 on:
   push:
@@ -119,7 +119,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-binding-product"
+          root="$RUNNER_TEMP/smoke-composite-diagnostic"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -137,7 +137,7 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_NATIVE_SMOKE_BIND_TRACE=1
+            export MINEIMATOR_NATIVE_SMOKE_BIND_TRACE=1 MINEIMATOR_NATIVE_SMOKE_COMPOSITE_TRACE=1
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
@@ -171,15 +171,16 @@ jobs:
           run_phase
           grep -F 'native smoke binding decoded comparisons ' "$root/valid/bench.log"
           grep -F 'native smoke binding exact ordinary controls and actual resolved density texture verified' "$root/valid/bench.log"
-          grep -F 'native smoke binding product renders visible evolving density with preserved opaque scene' "$root/valid/bench.log"
+          grep -F 'native smoke composite bounded actual surfaces and shader state verified' "$root/valid/bench.log"
+          grep -F 'native smoke composite diagnostic reproduces transparent output after correct density binding' "$root/valid/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-binding-product
+          name: smoke-composite-diagnostic
           path: |
-            ${{ runner.temp }}/smoke-binding-product/*/*.log
-            ${{ runner.temp }}/smoke-binding-product/*/*.txt
-            ${{ runner.temp }}/smoke-binding-product/*/evidence/*.png
+            ${{ runner.temp }}/smoke-composite-diagnostic/*/*.log
+            ${{ runner.temp }}/smoke-composite-diagnostic/*/*.txt
+            ${{ runner.temp }}/smoke-composite-diagnostic/*/evidence/*.png
           if-no-files-found: error

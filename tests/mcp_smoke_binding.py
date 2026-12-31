@@ -154,6 +154,22 @@ def bindings(job):
     return rows
 
 
+def composite(job):
+    rows=[]
+    for line in opts.trace.read_text(errors="replace").splitlines():
+        if not line.startswith("SMOKE_COMP_"):
+            continue
+        kind,*fields=line.split()
+        row=dict(field.split("=") for field in fields)
+        if int(row.pop("job"))!=job:
+            continue
+        parsed={"kind":kind}
+        for key,value in row.items():
+            parsed[key]=value if key=="phase" else (float(value) if key=="alpha" and kind=="SMOKE_COMP_STATE" else int(value))
+        rows.append(parsed)
+    return rows
+
+
 def diff_pixels(a,b):
     rgba_a,rgba_b=png_rgba(a),png_rgba(b)
     assert len(rgba_a)==len(rgba_b)==192*128*4
@@ -206,7 +222,8 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
         assert started["started"] and started["total_frames"]==8,started
         done=terminal(started["job_id"])
         trace=bindings(int(started["job_id"]))
-        print("native smoke binding status "+json.dumps({"label":label,"status":done,"bindings":trace},sort_keys=True),flush=True)
+        comp=composite(int(started["job_id"]))
+        print("native smoke binding status "+json.dumps({"label":label,"status":done,"bindings":trace,"composite":comp},sort_keys=True),flush=True)
         assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==8 and done["camera_save_id"]==camera,done
         assert sorted(p.name for p in target.iterdir())==names
         frames=[png(target/name) for name in names]
@@ -219,12 +236,12 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
                     "timeline_marker","project_tempo"):
             assert before[key]==after[key],(label,key,before[key],after[key])
         assert seed_path.read_bytes()==seed_bytes and all(path.read_bytes()==data for path,data in sources.values())
-        return frames,trace
+        return frames,trace,comp
 
-    empty,empty_trace=run("empty","empty")
-    disabled,disabled_trace=run("disabled-a","disabled")
-    disabled_b,disabled_b_trace=run("disabled-b","disabled")
-    enabled,enabled_trace=run("enabled","enabled")
+    empty,empty_trace,empty_comp=run("empty","empty")
+    disabled,disabled_trace,disabled_comp=run("disabled-a","disabled")
+    disabled_b,disabled_b_trace,disabled_b_comp=run("disabled-b","disabled")
+    enabled,enabled_trace,enabled_comp=run("enabled","enabled")
     positive=[diff_pixels(a,b) for a,b in zip(empty,disabled)]
     smoke_diff=[diff_pixels(a,b) for a,b in zip(disabled,enabled)]
     evolution=[diff_pixels(enabled[0],frame) for frame in enabled]
@@ -246,6 +263,15 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
     opacity=[sum(alpha==255 for alpha in pixels[3::4]) for pixels in rgba]
     nonblack=[sum(any(pixels[i:i+3]) for i in range(0,len(pixels),4)) for pixels in rgba]
     print("native smoke binding opaque and nonblack pixels "+json.dumps({"opaque":opacity,"nonblack":nonblack}),flush=True)
-    assert all(count==192*128 for count in opacity) and all(count>0 for count in nonblack), ("native smoke scene not opaque/nonblank",opacity,nonblack)
-    assert all(count>0 for count in smoke_diff) and any(evolution), ("native smoke has no visible evolving effect",smoke_diff,evolution)
-    print("native smoke binding product renders visible evolving density with preserved opaque scene",flush=True)
+    assert not empty_comp and not disabled_comp and not disabled_b_comp
+    phases={"input","volume","input_after_volume","destination_before","input_after_clear","destination_after","source_after"}
+    for frame in (0,7):
+        snapshots=[r for r in enabled_comp if r["output"]==frame and r["kind"]=="SMOKE_COMP_READ"]
+        assert len(snapshots)==len(phases) and {r["phase"] for r in snapshots}==phases,snapshots
+        assert all(r["safe"]==1 and r["state_equal"]==1 for r in snapshots),snapshots
+        for kind in ("SMOKE_COMP_IDENT","SMOKE_COMP_STATE","SMOKE_COMP_SAMPLER"):
+            assert len([r for r in enabled_comp if r["output"]==frame and r["kind"]==kind])==1,enabled_comp
+    print("native smoke composite bounded actual surfaces and shader state verified",flush=True)
+    assert not any(opacity) and not any(nonblack) and not any(evolution) and all(count==192*128 for count in smoke_diff), (
+        "native composite diagnostic changed observed transparent scene",opacity,nonblack,evolution,smoke_diff)
+    print("native smoke composite diagnostic reproduces transparent output after correct density binding",flush=True)

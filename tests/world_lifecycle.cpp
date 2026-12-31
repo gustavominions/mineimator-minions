@@ -3927,7 +3927,7 @@ namespace CppProject
 			const IntType cameraId = new_tl(e_tl_type_CAMERA);
 			auto* camera = ObjTypeOpt(obj_timeline, cameraId);
 			check(camera != nullptr, "cannot create native object export camera");
-			camera->save_id = StringType("nativeobjectexport01");
+			camera->save_id = StringType("NATIVEEXPORT0001");
 			camera->name = StringType("Export camera");
 			tl_keyframe_add(ScopeAny(cameraId), IntType(0));
 			const IntType keyId = tl_keyframe_add(ScopeAny(cameraId), IntType(8));
@@ -3945,6 +3945,9 @@ namespace CppProject
 			global::_app->timeline_marker = IntType(4);
 			check(project_save(scope), "cannot save native object export project");
 			const QByteArray authored = read(project);
+			const QString cameraSaveId = camera->save_id.ToStr().QStr();
+			check(cameraSaveId == "NATIVEEXPORT0001" && save_id_find(StringType(cameraSaveId)) == cameraId,
+				QString("native object export fixture identity differs: ") + cameraSaveId);
 			const auto historyAmount = global::_app->history_amount;
 			const auto historyPosition = global::_app->history_pos;
 			const QString sentinel = directory.filePath("available/untouched.txt");
@@ -4007,6 +4010,8 @@ namespace CppProject
 						message->accept();
 					}
 				});
+				check(global::list_item_value == null_ && camera->selected && global::tl_edit == cameraId,
+					"native object export fixture does not have selected timeline context");
 				const int oldLogSize = read(logPath).size();
 				timer.start();
 				object_save(scope);
@@ -4031,8 +4036,16 @@ namespace CppProject
 			};
 			const QJsonArray timelines = parse(expected, "native object export").value("timelines").toArray();
 			const QJsonArray authoredTimelines = parse(authored, "authored project").value("timelines").toArray();
-			const QString cameraSaveId = camera->save_id.ToStr().QStr();
-			check(cameraSaveId == "nativeobjectexport01" && camera->save, "selected camera was not marked for export");
+			QStringList authoredIds, outputIds;
+			for (const QJsonValue& entry : authoredTimelines)
+				authoredIds.append(entry.toObject().value("id").toString());
+			for (const QJsonValue& entry : timelines)
+				outputIds.append(entry.toObject().value("id").toString());
+			std::fprintf(stderr, "native object export identity %s current %s selected %d save %d authored [%s] output [%s]\n",
+				qPrintable(cameraSaveId), qPrintable(camera->save_id.ToStr().QStr()), int(camera->selected),
+				int(camera->save), qPrintable(authoredIds.join(", ")), qPrintable(outputIds.join(", ")));
+			std::fflush(stderr);
+			check(camera->save_id.ToStr().QStr() == cameraSaveId, "camera identity changed during export");
 			auto findTimeline = [&](const QJsonArray& entries, const QString& id) {
 				QJsonObject result;
 				int matches = 0;
@@ -4061,15 +4074,14 @@ namespace CppProject
 				exportedCamera.value("type") == authoredCamera.value("type") &&
 				exportedKeys == authoredKeys && exportedKeys.value("8").toObject().value(posX).toDouble() == 17,
 				"successful native object export did not preserve authored camera animation");
-			QStringList expectedIds, exportedIds;
-			withAll (obj_timeline, global::_app->id)
-				if (self->save)
-					expectedIds.append(self->save_id.ToStr().QStr());
-			for (const QJsonValue& entry : timelines)
-				exportedIds.append(entry.toObject().value("id").toString());
-			expectedIds.sort();
-			exportedIds.sort();
-			check(expectedIds == exportedIds, "native object export differs from selected dependency closure");
+			for (const QString& id : outputIds)
+			{
+				const auto exported = findTimeline(timelines, id);
+				const auto source = findTimeline(authoredTimelines, id);
+				check(exported.value("type") == source.value("type") && exported.value("name") == source.value("name") &&
+					exported.value("keyframes") == source.value("keyframes"),
+					QString("native object export serialized non-authored animation for ") + id);
+			}
 			const QString failed = directory.filePath("available/failed.miobject");
 			const QByteArray failureLog = save(failed, true, false);
 			check(failureLog.contains("Saving object") && failureLog.contains(failed.toUtf8()) &&

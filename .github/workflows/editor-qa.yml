@@ -778,11 +778,19 @@ jobs:
           mkdir -p "$out"
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           failed=0
-          for suite in autonomous_short volumetric_audit production_matrix signal_chamber; do
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look; do
             if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
               python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
-              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" 2>&1 | tee "$out/$suite.log"; then
-              echo "$suite: passed"
+              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \
+              --cinematic-look-output "$out/cinematic-look" 2>&1 | tee "$out/$suite.log"; then
+              if [ "$suite" = cinematic_look ] && ! (grep -Fq 'native cinematic look review passed non-clipping silhouette contrast and exact exported references' "$out/$suite.log" &&
+                  test -s "$out/cinematic-look/contact-sheet.png" && test -s "$out/cinematic-look/look-comparison.png" &&
+                  test -s "$out/cinematic-look/look-review.json" && test -s "$out/cinematic-look/manifest.json"); then
+                echo "$suite: missing visual evidence"
+                failed=1
+              else
+                echo "$suite: passed"
+              fi
             else
               echo "$suite: failed"
               failed=1

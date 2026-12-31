@@ -85,7 +85,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -270,6 +270,8 @@ jobs:
 
           anyio.run(ping)
           PY
+          "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_png_compression_bench.py" --disposable-editor "$port" | tee "$smoke/png-compression-bench.log"
+          grep -F 'native 1080p PNG compression benchmark preserved exact pixels and default PNG bytes' "$smoke/png-compression-bench.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

@@ -11,6 +11,9 @@
 #include "Render/TexturePage.hpp"
 #include "Render/VertexBufferRenderer.hpp"
 #include "Type/ArrType.hpp"
+#include <type_traits>
+#include <QFile>
+#include <QDebug>
 #include "World/World.hpp"
 
 #undef __glext_h_
@@ -21,6 +24,31 @@
 
 namespace CppProject
 {
+	static bool paletteStageActive = false;
+	static bool paletteStageBorrow = false;
+	static qint64 paletteStageCalls = 0;
+	static qint64 paletteStageValues = 0;
+	static qint64 paletteStageBorrowed = 0;
+	static qint64 paletteStageCopied = 0;
+
+	void PaletteStageStart(bool image)
+	{
+		static const QString flag = qEnvironmentVariable("MINEIMATOR_PALETTE_BORROW_FLAG");
+		paletteStageActive = image && !flag.isEmpty();
+		if (!paletteStageActive)
+			return;
+		paletteStageBorrow = QFile::exists(flag);
+		paletteStageCalls = paletteStageValues = paletteStageBorrowed = paletteStageCopied = 0;
+	}
+
+	void PaletteStageEnd()
+	{
+		if (!paletteStageActive)
+			return;
+		qInfo().noquote() << "PALETTE_ABBA" << int(paletteStageBorrow) << paletteStageCalls <<
+			paletteStageValues << paletteStageBorrowed << paletteStageCopied;
+		paletteStageActive = false;
+	}
 	QVector<Shader*> Shader::allShaders;
 	bool Shader::saveConverted = false;
 	TexturePage* Shader::currentPage = nullptr;
@@ -669,46 +697,65 @@ namespace CppProject
 		const UniformState& uni = uniforms[index];
 		IntType tupleSize = uni.bufferSize / sizeof(float);
 
-		// Find number of floats
-		ArrType arr = arrOrMatrix.ToArr();
-		IntType floatsNum = arr.Size();
-		if (arrOrMatrix.IsVec()) // Vector
-			floatsNum = std::min(tupleSize, arr.Size());
-		else if (uni.arrayMaxSize > 0)
-			floatsNum = uni.arrayMaxSize * tupleSize;
-
-		// Create float array from VarTypes to submit
-		floatData.resize(floatsNum);
-		floatData.fill(0.0f);
-
-		float* floats = floatData.data();
-		IntType i = 0, arrIndex = 0;
-		while (i < floatsNum && arrIndex < arr.Size())
-		{
-			floats[i++] = arr.Value(arrIndex++).Real();
-
-			if (IS_D3D11)
+		const bool palette = arrOrMatrix.IsArrayRef() && uni.isArray && uni.type == VEC4 &&
+			uni.name == QLatin1String("uBlockColors");
+		auto submit = [&](const ArrType& arr, auto borrowed) {
+			if (paletteStageActive && palette)
 			{
-				// Pad so each element is 4 floats
-				switch (uni.type)
+				++paletteStageCalls;
+				paletteStageValues += arr.Size();
+				if constexpr (decltype(borrowed)::value)
+					paletteStageBorrowed += arr.Size();
+				else
+					paletteStageCopied += arr.Size();
+			}
+			// Find number of floats
+			IntType floatsNum = arr.Size();
+			if (arrOrMatrix.IsVec()) // Vector
+				floatsNum = std::min(tupleSize, arr.Size());
+			else if (uni.arrayMaxSize > 0)
+				floatsNum = uni.arrayMaxSize * tupleSize;
+
+			// Create float array from VarTypes to submit
+			floatData.resize(floatsNum);
+			floatData.fill(0.0f);
+
+			float* floats = floatData.data();
+			IntType i = 0, arrIndex = 0;
+			while (i < floatsNum && arrIndex < arr.Size())
+			{
+				if constexpr (decltype(borrowed)::value)
+					floats[i++] = arr.ValueRef(arrIndex++).ToReal();
+				else
+					floats[i++] = arr.Value(arrIndex++).Real();
+
+				if (IS_D3D11)
 				{
-					case INT:
-					case FLOAT:	i += 3; break; // 1 float/ints written, skip 3
-					case VEC2:	if (i % 4 == 2) i += 2; break; // 2 floats written, skip 2
-					case VEC3:	if (i % 4 == 3) i++; break; // 3 floats written, skip 1
+					// Pad so each element is 4 floats
+					switch (uni.type)
+					{
+						case INT:
+						case FLOAT:	i += 3; break; // 1 float/ints written, skip 3
+						case VEC2:	if (i % 4 == 2) i += 2; break; // 2 floats written, skip 2
+						case VEC3:	if (i % 4 == 3) i++; break; // 3 floats written, skip 1
+					}
 				}
 			}
-		}
 
-		if (IS_OPENGL && uni.isStatic)
-		{
-			if (uni.type == MAT4)
-				GFX->glUniformMatrix4fv(uni.glLocation, floatsNum / tupleSize, GL_FALSE, floats);
+			if (IS_OPENGL && uni.isStatic)
+			{
+				if (uni.type == MAT4)
+					GFX->glUniformMatrix4fv(uni.glLocation, floatsNum / tupleSize, GL_FALSE, floats);
+				else
+					program->setUniformValueArray(uni.glLocation, floats, floatsNum / tupleSize, tupleSize);
+			}
 			else
-				program->setUniformValueArray(uni.glLocation, floats, floatsNum / tupleSize, tupleSize);
-		}
+				WriteUniformValue(uni, floats, uni.totalBufferSize);
+		};
+		if (palette && paletteStageActive && paletteStageBorrow)
+			submit(static_cast<const VarType&>(arrOrMatrix).Arr(), std::true_type{});
 		else
-			WriteUniformValue(uni, floats, uni.totalBufferSize);
+			submit(arrOrMatrix.ToArr(), std::false_type{});
 	}
 
 	void Shader::SubmitVec2(IntType index, float x, float y)

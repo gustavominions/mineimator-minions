@@ -13,6 +13,7 @@
 
 namespace CppProject
 {
+	void PaletteStageStart(bool image);
 	void render_shadow_cache_free()
 	{
 		ArrType keys;
@@ -211,6 +212,7 @@ namespace CppProject
 	
 	void render_start(ScopeAny self, VarType target, VarType camera, VarType owner, VarType wid, VarType hei)
 	{
+		PaletteStageStart(owner == /*"image"*/ STR(145));
 		gpu_profile_frame(true);
 		global::render_start_time = get_timer();
 		global::render_start_surface_time = global::benchmark_surface_total_time;

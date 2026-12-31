@@ -39,6 +39,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_animation_layer_panel.py'
 
 permissions:
   contents: read

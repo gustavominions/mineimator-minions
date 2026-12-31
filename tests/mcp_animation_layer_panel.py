@@ -544,50 +544,82 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback",marker=11,playing=False)
     wait_editor_idle()
     assert call("project_action",action="save")["saved"]
-    offset=opts.trace.stat().st_size
-    main,x,y=trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",offset)
-    click_toolbar(main,x,y)
-    dialog,_,_,_=trace(r"ANIM_LAYER_UI update wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
-    assert visible(dialog)
-    precise_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    def open_fraction_panel():
+        call("select_timelines",save_ids=[target])
+        wait_editor_idle()
+        offset=opts.trace.stat().st_size
+        window,x,y=trace(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",offset)
+        assert window==main
+        click_toolbar(window,x,y)
+        panel,_,_,_=trace(r"ANIM_LAYER_UI update wid=(\d+) x=(-?\d+) y=(-?\d+) enabled=(1)",offset)
+        assert visible(panel)
+        return panel
+
+    def close_fraction_panel(panel):
+        focus(panel)
+        if sys.platform=="win32":
+            key(0x1B,True)
+            key(0x1B,False)
+        else:
+            command("key","--clearmodifiers","Escape")
+        wait_for(lambda: not visible(panel),"fractional layer panel closed")
+        focus(main)
+        wait_editor_idle()
+
+    def fraction_pixels():
+        focus(main)
+        images={}
+        for marker in (6,9.75,13.5):
+            wait_editor_idle()
+            images[marker]=render_fade(marker)
+        return images
+
+    assert not visible(dialog)
+    precise_pixels=fraction_pixels()
+    dialog=open_fraction_panel()
     clean=call("get_app_state")
     assert not clean["project_changed"]
     offset=opts.trace.stat().st_size
     click_control(dialog,"update")
     trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
     assert tracks(target)==[precise] and call("get_app_state")==clean,tracks(target)
-    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==precise_pixels
+    close_fraction_panel(dialog)
+    assert tracks(target)==[precise] and call("get_app_state")==clean,tracks(target)
+    assert fraction_pixels()==precise_pixels
+    dialog=open_fraction_panel()
     set_text(dialog,"weight","0.6")
     offset=opts.trace.stat().st_size
     click_control(dialog,"update")
     trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
     weighted=dict(precise,weight=0.6)
     assert tracks(target)==[weighted],tracks(target)
-    weighted_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    close_fraction_panel(dialog)
+    weighted_pixels=fraction_pixels()
     assert weighted_pixels!=precise_pixels
     assert call("history_action",action="undo")["ok"] and tracks(target)==[precise]
-    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==precise_pixels
+    assert fraction_pixels()==precise_pixels
     assert call("history_action",action="undo")["ok"] and tracks(target)==[faded],tracks(target)
     assert call("history_action",action="redo")["ok"] and tracks(target)==[precise]
     assert call("history_action",action="redo")["ok"] and tracks(target)==[weighted]
-    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==weighted_pixels
-    wait_editor_idle()
+    assert fraction_pixels()==weighted_pixels
+    dialog=open_fraction_panel()
     set_text(dialog,"fadeIn","20")
     offset=opts.trace.stat().st_size
     click_control(dialog,"update")
     trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1 enabled=1)",offset)
     changed=dict(weighted,fade_in=0.2)
     assert tracks(target)==[changed],tracks(target)
-    changed_pixels={marker:render_fade(marker) for marker in (6,9.75,13.5)}
+    close_fraction_panel(dialog)
+    changed_pixels=fraction_pixels()
     assert changed_pixels!=weighted_pixels
     assert call("history_action",action="undo")["ok"] and tracks(target)==[weighted]
-    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==weighted_pixels
+    assert fraction_pixels()==weighted_pixels
     assert call("history_action",action="redo")["ok"] and tracks(target)==[changed]
     saved=call("project_action",action="save")
     assert saved["saved"] and call("project_action",action="open",path=saved["path"])["loaded"]
     wait_editor_idle()
     assert tracks(target)==[changed]
-    assert {marker:render_fade(marker) for marker in (6,9.75,13.5)}==changed_pixels
+    assert fraction_pixels()==changed_pixels
     print("native animation layer untouched fractional fades exact no-op history weight edits and reopen passed",flush=True)
     call("project_action", action="new", name="layer-panel-finished", folder=tmp)
 print("native animation layer panel physical controls, history, persistence and reset passed")

@@ -191,6 +191,7 @@ namespace CppProject
 		if (global::obj_edit == null_)
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
 		global::history_redo = false;
+		sInt(project_changed) = true;
 		sBool(history_resource_update) = true;
 		global::render_samples = -IntType(1);
 		render_world_changed();
@@ -257,6 +258,7 @@ namespace CppProject
 			global::obj_edit = save_id_find(idVar(global::history_data, save_obj_edit));
 		global::history_undo = false;
 		sReal(history_pos)++;
+		sInt(project_changed) = true;
 		sBool(history_resource_update) = true;
 		global::render_samples = -IntType(1);
 		render_world_changed();

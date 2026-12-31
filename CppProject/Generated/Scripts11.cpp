@@ -9,6 +9,10 @@
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
 namespace CppProject
 {
 	void action_project_render_opaque_leaves(ScopeAny self, VarType value)
@@ -567,43 +571,76 @@ namespace CppProject
 		tl_update_length();
 	}
 	
-	RealType action_project_video_height(ScopeAny self, RealType value, VarType add)
+	static std::pair<RealType, RealType> ProjectVideoResize(RealType width, RealType height, RealType requested,
+		RealType limit, bool keepAspect, bool editWidth)
 	{
-		if (global::history_undo)
+		const RealType ratio = width > 0.0 && height > 0.0 && std::isfinite(width) && std::isfinite(height) ? width / height : 1.0;
+		requested = std::clamp(requested, 1.0, limit);
+		if (editWidth)
 		{
-			sVar(project_video_width) = idVar(global::history_data, old_width);
-			sVar(project_video_height) = idVar(global::history_data, old_height);
-			return IntType(0);
+			width = requested;
+			if (keepAspect)
+			{
+				height = std::max(1.0, round(width / ratio));
+				if (height > limit)
+				{
+					height = limit;
+					width = std::clamp(round(height * ratio), 1.0, limit);
+				}
+			}
 		}
 		else
-			if (global::history_redo)
-				value = idVar(global::history_data, new_height);
-			else
+		{
+			height = requested;
+			if (keepAspect)
 			{
-				history_pop(self);
-				VarType hobj;
-				if (sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == ID_action_project_video_height)
-					hobj = sArr(history).ValueRef(IntType(0));
-				else
+				width = std::max(1.0, round(height * ratio));
+				if (width > limit)
 				{
-					history_push(self);
-					hobj = new_history(ID_action_project_video_height);
-					idVar(hobj, old_width) = sVar(project_video_width);
-					idVar(hobj, old_height) = sVar(project_video_height);
+					width = limit;
+					height = std::clamp(round(width / ratio), 1.0, limit);
 				}
-				
-				idVar(hobj, new_height) = sVar(project_video_height) * add + value;
-				sArr(history)[IntType(0)] = hobj;
 			}
-		
-		
-		RealType ratio = (RealType)sVar(project_video_width) / sVar(project_video_height);
-		sVar(project_video_height) = sVar(project_video_height) * add + value;
-		if (sVar(project_video_keep_aspect_ratio) > 0)
-			sVar(project_video_width) = max({ IntType(1), round(sVar(project_video_height) * ratio) });
+		}
+		return { width, height };
+	}
+
+	RealType action_project_video_height(ScopeAny self, RealType value, VarType add)
+	{
+		if (global::history_undo || global::history_redo)
+		{
+			sVar(project_video_width) = global::history_undo ? idVar(global::history_data, old_width) : idVar(global::history_data, new_width);
+			sVar(project_video_height) = global::history_undo ? idVar(global::history_data, old_height) : idVar(global::history_data, new_height);
+			return 0.0;
+		}
+		const RealType width = sVar(project_video_width).ToReal();
+		const RealType height = sVar(project_video_height).ToReal();
+		const RealType requested = height * add.ToReal() + value;
+		const RealType limit = surface_get_max_size();
+		if (!std::isfinite(requested) || limit < 1.0)
+			return 0.0;
+		const auto size = ProjectVideoResize(width, height, requested, limit, sVar(project_video_keep_aspect_ratio) > 0, false);
+		if (size.first == width && size.second == height)
+			return 0.0;
+		history_pop(self);
+		VarType hobj;
+		if (sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == ID_action_project_video_height)
+			hobj = sArr(history).ValueRef(IntType(0));
+		else
+		{
+			history_push(self);
+			hobj = new_history(ID_action_project_video_height);
+			idVar(hobj, old_width) = sVar(project_video_width);
+			idVar(hobj, old_height) = sVar(project_video_height);
+		}
+		idVar(hobj, new_width) = size.first;
+		idVar(hobj, new_height) = size.second;
+		sArr(history)[IntType(0)] = hobj;
+		sVar(project_video_width) = size.first;
+		sVar(project_video_height) = size.second;
 		return 0.0;
 	}
-	
+
 	void action_project_video_keep_aspect_ratio(ScopeAny self)
 	{
 		sVar(project_video_keep_aspect_ratio) = !(sVar(project_video_keep_aspect_ratio) > 0);
@@ -642,41 +679,40 @@ namespace CppProject
 	
 	RealType action_project_video_width(ScopeAny self, RealType value, VarType add)
 	{
-		if (global::history_undo)
+		if (global::history_undo || global::history_redo)
 		{
-			sVar(project_video_width) = idVar(global::history_data, old_width);
-			sVar(project_video_height) = idVar(global::history_data, old_height);
-			return IntType(0);
+			sVar(project_video_width) = global::history_undo ? idVar(global::history_data, old_width) : idVar(global::history_data, new_width);
+			sVar(project_video_height) = global::history_undo ? idVar(global::history_data, old_height) : idVar(global::history_data, new_height);
+			return 0.0;
 		}
+		const RealType width = sVar(project_video_width).ToReal();
+		const RealType height = sVar(project_video_height).ToReal();
+		const RealType requested = width * add.ToReal() + value;
+		const RealType limit = surface_get_max_size();
+		if (!std::isfinite(requested) || limit < 1.0)
+			return 0.0;
+		const auto size = ProjectVideoResize(width, height, requested, limit, sVar(project_video_keep_aspect_ratio) > 0, true);
+		if (size.first == width && size.second == height)
+			return 0.0;
+		history_pop(self);
+		VarType hobj;
+		if (sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == ID_action_project_video_width)
+			hobj = sArr(history).ValueRef(IntType(0));
 		else
-			if (global::history_redo)
-				value = idVar(global::history_data, new_width);
-			else
-			{
-				history_pop(self);
-				VarType hobj;
-				if (sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == ID_action_project_video_width)
-					hobj = sArr(history).ValueRef(IntType(0));
-				else
-				{
-					history_push(self);
-					hobj = new_history(ID_action_project_video_width);
-					idVar(hobj, old_width) = sVar(project_video_width);
-					idVar(hobj, old_height) = sVar(project_video_height);
-				}
-				
-				idVar(hobj, new_width) = sVar(project_video_width) * add + value;
-				sArr(history)[IntType(0)] = hobj;
-			}
-		
-		
-		RealType ratio = (RealType)sVar(project_video_width) / sVar(project_video_height);
-		sVar(project_video_width) = sVar(project_video_width) * add + value;
-		if (sVar(project_video_keep_aspect_ratio) > 0)
-			sVar(project_video_height) = max({ IntType(1), round((RealType)sVar(project_video_width) / ratio) });
+		{
+			history_push(self);
+			hobj = new_history(ID_action_project_video_width);
+			idVar(hobj, old_width) = sVar(project_video_width);
+			idVar(hobj, old_height) = sVar(project_video_height);
+		}
+		idVar(hobj, new_width) = size.first;
+		idVar(hobj, new_height) = size.second;
+		sArr(history)[IntType(0)] = hobj;
+		sVar(project_video_width) = size.first;
+		sVar(project_video_height) = size.second;
 		return 0.0;
 	}
-	
+
 	void action_recent_pin(VarType item)
 	{
 		idVar(item, pinned) = !(idVar(item, pinned) > 0);
@@ -873,6 +909,12 @@ namespace CppProject
 			{
 				fn = idVar(global::history_data, filename);
 				type = idVar(global::history_data, type);
+				if (type == e_res_type_TEXTURE && idVar(global::history_data, fn) != /*""*/ STR(0))
+				{
+					const StringType local = global::_app->project_folder + /*"/"*/ STR(17) + idVar(global::history_data, fn);
+					if (file_exists_lib(local))
+						fn = local;
+				}
 				if (type == e_res_type_ITEM_SHEET)
 					itemsheetsize = idVar(global::history_data, item_sheet_size);
 			}
@@ -904,6 +946,9 @@ namespace CppProject
 				{
 					self->filename = fn;
 					self->type = type;
+					self->fn = /*""*/ STR(0);
+					if (type == e_res_type_TEXTURE && !static_cast<obj_resource*>(Obj(res))->copied)
+						self->fn = static_cast<obj_resource*>(Obj(res))->filename;
 					self->item_sheet_size = static_cast<obj_resource*>(Obj(res))->item_sheet_size;
 					history_save_loaded(ScopeAny(self));
 				}

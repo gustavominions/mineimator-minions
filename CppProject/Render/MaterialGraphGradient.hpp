@@ -10,6 +10,7 @@ namespace CppProject::MaterialGraph
 		NodeId node = 0;
 		GradientAxis axis = GradientAxis::U;
 		std::uint32_t steps = MaxGradientSteps;
+		GradientPattern pattern = GradientPattern::Ramp;
 	};
 
 	enum class GradientError { None, InvalidSettings, MissingNode, InvalidNode, UnsupportedUse, BranchError };
@@ -26,15 +27,22 @@ namespace CppProject::MaterialGraph
 		explicit operator bool() const { return error == GradientError::None; }
 	};
 
-	inline bool ValidGradient(GradientAxis axis, std::uint32_t steps)
+	inline bool ValidGradient(GradientAxis axis, std::uint32_t steps, GradientPattern pattern = GradientPattern::Ramp)
 	{
-		return (axis == GradientAxis::U || axis == GradientAxis::V) && steps >= 2 && steps <= MaxGradientSteps;
+		if (axis != GradientAxis::U && axis != GradientAxis::V)
+			return false;
+		if (pattern == GradientPattern::Stripes)
+			return steps >= 1 && steps <= MaxStripeCells;
+		return pattern == GradientPattern::Ramp && steps >= 2 && steps <= MaxGradientSteps;
 	}
 
-	inline int GradientMode(GradientAxis axis, std::uint32_t steps)
+	inline int GradientMode(GradientAxis axis, std::uint32_t steps, GradientPattern pattern = GradientPattern::Ramp)
 	{
-		return ValidGradient(axis, steps) ?
-			-int(steps + (axis == GradientAxis::V ? MaxGradientSteps : 0)) : 0;
+		if (!ValidGradient(axis, steps, pattern))
+			return 0;
+		if (pattern == GradientPattern::Stripes)
+			return -int(2 * MaxGradientSteps + steps + (axis == GradientAxis::V ? MaxStripeCells : 0));
+		return -int(steps + (axis == GradientAxis::V ? MaxGradientSteps : 0));
 	}
 
 	inline GradientCompiled CompileGradient(GradientGraph input)
@@ -45,7 +53,7 @@ namespace CppProject::MaterialGraph
 			result.errorNode = id;
 			return result;
 		};
-		if (!ValidGradient(input.axis, input.steps))
+		if (!ValidGradient(input.axis, input.steps, input.pattern))
 			return fail(GradientError::InvalidSettings);
 		if (!input.node)
 			return fail(GradientError::MissingNode);
@@ -125,9 +133,18 @@ namespace CppProject::MaterialGraph
 
 	inline std::array<std::uint8_t, 3> GradientSample(const GradientCompiled& compiled, float u, float v)
 	{
-		if (!compiled || !ValidGradient(compiled.source.axis, compiled.source.steps))
+		if (!compiled || !ValidGradient(compiled.source.axis, compiled.source.steps, compiled.source.pattern))
 			return {};
 		const auto steps = compiled.source.steps;
+		if (compiled.source.pattern == GradientPattern::Stripes)
+		{
+			const float value = compiled.source.axis == GradientAxis::U ? u : v;
+			if (!std::isfinite(value))
+				return compiled.tint[0];
+			const float local = value - std::floor(value);
+			const auto bin = std::min(steps * 2 - 1, static_cast<std::uint32_t>(std::floor(local * float(steps * 2))));
+			return compiled.tint[bin & 1];
+		}
 		const auto bin = GradientBin(u, v, compiled.source.axis, steps);
 		const auto denominator = steps - 1;
 		std::array<std::uint8_t, 3> color{};

@@ -138,6 +138,7 @@ jobs:
             -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
+          ctest --test-dir build-editor -V -R '^motion_library$'
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
           if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
             exit 1

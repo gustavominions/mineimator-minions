@@ -1,10 +1,10 @@
-name: native look-at zero shear fix
+name: native look-at and bend ik combined
 
 on:
   workflow_dispatch:
     inputs:
       qa_scope:
-        description: focused native look-at regression
+        description: focused native look-at and bend ik regression
         type: choice
         default: project-io
         options:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: look-at-shear-${{ github.ref }}
+  group: constraints-combined-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
 
-      - name: native look-at nonuniform basis
+      - name: native combined constraint regressions
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -193,20 +193,27 @@ jobs:
             tail -120 "$smoke/editor.log"
             exit 1
           fi
-          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port" --shear-output "$smoke/look-at-shear" 2>&1 | tee "$smoke/look-at-shear.log"
-          grep -Fq 'native zero look-at preserves nonuniform inherited basis, history and persisted state' "$smoke/look-at-shear.log"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port" --shear-output "$smoke/look-at" 2>&1 | tee "$smoke/look-at.log"
+          grep -Fq 'live Look-at controller target, animated tracking, cycle rejection, native history and persistence passed' "$smoke/look-at.log"
+          grep -Fq 'native zero look-at preserves nonuniform inherited basis, history and persisted state' "$smoke/look-at.log"
+          kill -0 "$(cat "$smoke/editor.pid")"
+          timeout 240 python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik" 2>&1 | tee "$smoke/bend-ik.log"
+          grep -Fq 'native IK guide controllers: actual solved joint response, target/pole refs, rejection, reuse, reusable rig import and save/reopen passed' "$smoke/bend-ik.log"
+          grep -Fq 'native Bend-IK target orientation moves attached markers and render, with persisted influence' "$smoke/bend-ik.log"
           kill -0 "$wrapper"
           kill -0 "$(cat "$smoke/editor.pid")"
 
-      - name: native look-at evidence
+      - name: native look-at and bend ik combined evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-look-at-shear-gl
+          name: native-constraints-combined-gl
           path: |
             ${{ runner.temp }}/editor-smoke/editor.log
-            ${{ runner.temp }}/editor-smoke/look-at-shear.log
-            ${{ runner.temp }}/editor-smoke/look-at-shear
+            ${{ runner.temp }}/editor-smoke/look-at.log
+            ${{ runner.temp }}/editor-smoke/look-at
+            ${{ runner.temp }}/editor-smoke/bend-ik.log
+            ${{ runner.temp }}/editor-smoke/bend-ik
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb.log
             ${{ runner.temp }}/editor-smoke/xvfb-glx.log

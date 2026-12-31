@@ -23,7 +23,14 @@ jobs:
       - run: cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build-tests --config Debug --parallel
       - run: ctest --test-dir build-tests -C Debug --output-on-failure
-      - run: ctest --test-dir build-tests -C Debug --output-on-failure -V -R "^animation_clip$"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends qtbase5-dev libavformat-dev libavcodec-dev libswscale-dev libavutil-dev ffmpeg
+          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=120 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 120 -pix_fmt yuv420p -an video-1080p120.mp4
+          ffmpeg -v error -f lavfi -i testsrc2=size=3840x2160:rate=60 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 60 -pix_fmt yuv420p -an video-4k60.mp4
+          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=24 -t 2 -c:v libx264 -preset ultrafast -threads 2 -g 24 -pix_fmt yuv420p -an video-1080p24.mp4
+          g++ -O3 -fPIC -std=c++17 -I CppProject tests/video-bench-stage/video_bench.cpp tests/video-bench-stage/legacy_video.cpp CppProject/Asset/Video.cpp $(pkg-config --cflags --libs Qt5Gui libavformat libavcodec libswscale libavutil) -o video-bench
+          ./video-bench video-1080p120.mp4 video-4k60.mp4 video-1080p24.mp4
       - if: runner.os != 'Windows'
         run: sh -n Setup.sh
       - if: runner.os == 'Windows'

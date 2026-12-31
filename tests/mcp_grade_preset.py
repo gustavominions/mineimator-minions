@@ -211,6 +211,29 @@ with tempfile.TemporaryDirectory(prefix="minions-grade-preset-") as tmp:
     assert read()==a and render(camera)==image_preset and grade_file.read_bytes()==grade_bytes
     preserved()
 
+    bom_file = root / "bom.migrade"
+    bom_bytes = b"\xef\xbb\xbf" + grade_bytes
+    bom_file.write_bytes(bom_bytes)
+    apply(b,True,b)
+    assert call("import_grade_preset",path=str(bom_file))=={"changed":True,"preset":a}
+    assert render(camera)==image_preset
+    preserved()
+    assert call("history_action",action="undo")["ok"] and read()==b
+    assert call("history_action",action="redo")["ok"] and read()==a
+    saved=call("project_action",action="save")
+    assert saved["saved"] and call("project_action",action="open",path=saved["path"])["loaded"]
+    assert read()==a and render(camera)==image_preset and bom_file.read_bytes()==bom_bytes
+    preserved()
+    clean_bom=call("get_app_state")
+    for name,data in (("double-bom.migrade",b"\xef\xbb\xbf"+bom_bytes),
+                      ("invalid-bom.migrade",b"\xef\xbb\xbf\xff"),
+                      ("oversize-bom.migrade",b"\xef\xbb\xbf"+b" "*4094)):
+        bad=root/name
+        bad.write_bytes(data)
+        call_raw("import_grade_preset",{"path":str(bad)},error=True)
+        assert call("get_app_state")==clean_bom and read()==a
+    print("native grade BOM import strict bytes exact render and persistence passed",flush=True)
+
     call("project_action", action="new", name="grade target", folder=str(root / "target"))
     assert read() == default
     call("set_color_grading", tonemapper="aces", exposure=0.7, gamma=2.4)

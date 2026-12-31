@@ -1,4 +1,5 @@
 #include "Render/GradePresetFile.hpp"
+#include "Render/GradePresetUtf8.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -15,7 +16,6 @@ namespace CppProject::GradePresetFile
 {
 	namespace
 	{
-		constexpr int MaxBytes = 4096;
 		QPointer<QFileDialog> dialog;
 		quint64 generation = 0;
 
@@ -46,9 +46,8 @@ namespace CppProject::GradePresetFile
 			error = "Could not open grade file.";
 			return false;
 		}
-		const QByteArray bytes = file.read(MaxBytes + 1);
-		if (file.error() != QFileDevice::NoError || bytes.isEmpty() || bytes.size() > MaxBytes ||
-			QString::fromUtf8(bytes).toUtf8() != bytes)
+		QByteArray bytes = file.read(MaxBytes + 1);
+		if (file.error() != QFileDevice::NoError || !NormalizeGradePresetUtf8(bytes))
 		{
 			error = "Grade file must be UTF-8 and at most 4096 bytes.";
 			return false;

@@ -8,8 +8,9 @@ import tempfile
 import time
 import urllib.request
 
-parser=argparse.ArgumentParser()
+parser=argparse.ArgumentParser(description="native video plane regression for an explicit h264-capable media kit")
 parser.add_argument("--disposable-editor",required=True,type=int)
+parser.add_argument("--source-media-kit",action="store_true",required=True)
 opts=parser.parse_args()
 url=f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid=0

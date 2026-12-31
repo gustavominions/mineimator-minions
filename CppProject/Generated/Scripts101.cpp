@@ -12,7 +12,6 @@
 
 namespace CppProject
 {
-	extern bool animateFastClampStage;
 	void tl_update_value_types_show(ScopeAny self)
 	{
 		sArr(value_type_show)[e_value_type_TRANSFORM] = static_cast<obj_category*>(Obj(static_cast<obj_tab*>(Obj(global::_app->frame_editor))->transform))->show;
@@ -281,7 +280,7 @@ namespace CppProject
 				val = sArr(value_default).ValueRef(vid);
 		
 		
-		if (!animateFastClampStage || ((vid >= e_value_POS_X && vid <= e_value_POS_Z) ||
+		if (((vid >= e_value_POS_X && vid <= e_value_POS_Z) ||
 			(vid >= e_value_ROT_X && vid <= e_value_ROT_Z) ||
 			(vid >= e_value_BEND_ANGLE_X && vid <= e_value_BEND_ANGLE_Z) ||
 			(vid >= e_value_SCA_X && vid <= e_value_SCA_Z)))

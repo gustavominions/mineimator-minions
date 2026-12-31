@@ -26,8 +26,6 @@ if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
   mkdir -p "$HOME/Mine-imator"
   printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
 fi
-export MINEIMATOR_ANIMATE_FAST_FLAG="$smoke/animate-fast.flag"
-rm -f "$MINEIMATOR_ANIMATE_FAST_FLAG"
 port=47321
 display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -111,9 +109,7 @@ async def ping():
 
 anyio.run(ping)
 PY
-python3 "$GITHUB_WORKSPACE/tests/native_animate_abba.py" --disposable-editor "$port" --flag "$MINEIMATOR_ANIMATE_FAST_FLAG" | tee "$smoke/animate-abba.log"
-grep -F 'native animate exact pose and PNG ABBA passed' "$smoke/animate-abba.log"
-grep -F 'ANIMATE_CLAMP_MODE 0' "$smoke/editor.log"
-grep -F 'ANIMATE_CLAMP_MODE 1' "$smoke/editor.log"
+python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/animate_clean_reference.json" | tee "$smoke/animate-clean.log"
+grep -F 'native animation constraints exact sampled poses, render restore and PNG passed' "$smoke/animate-clean.log"
 cleanup
 trap - EXIT

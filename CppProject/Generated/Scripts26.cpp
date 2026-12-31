@@ -8,12 +8,9 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
-#include <QFile>
-#include <QDebug>
 
 namespace CppProject
 {
-	bool animateFastClampStage = false;
 	void app_startup_interface_timeline()
 	{
 		global::_app->timeline_playing = false;
@@ -816,16 +813,6 @@ namespace CppProject
 	
 	VarType app_update_animate(ScopeAny self, BoolType temppose, VarType restoreenv, BoolType forcevalues)
 	{
-		static const QString stageFlag = qEnvironmentVariable("MINEIMATOR_ANIMATE_FAST_FLAG");
-		static bool stageFirst = true;
-		if (!stageFlag.isEmpty())
-		{
-			const bool fast = QFile::exists(stageFlag);
-			if (stageFirst || fast != animateFastClampStage)
-				qInfo().noquote() << "ANIMATE_CLAMP_MODE" << int(fast);
-			stageFirst = false;
-			animateFastClampStage = fast;
-		}
 		if (sInt(timeline_move_obj) != null_)
 			return IntType(0);
 		BoolType mainupdate, maingizmos, secondupdate, secondgizmos;

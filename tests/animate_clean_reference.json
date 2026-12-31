@@ -1,0 +1,28 @@
+{
+  "small constrained hierarchy": {
+    "timelines": 14,
+    "frames": {
+      "1": "931588917fbb0a84dd249c4cc85e36ba7cc1613d5fb67c86340db99984b5cd9e",
+      "2": "f68d5f1de74b32cee6faadd0a407ac16109b718e323dd6c115d72b8512ef3759",
+      "3": "f702b9f181dc9e8ed02d5953659882ba209bcd14e19086863a88459f0cbe335e",
+      "5": "65732849dd52c9b47ab9e34a89fd8f6bfe7c395dfe627ac013d601a4192c3361",
+      "6": "dc5c93410cd872a5d300c1a3e576ee7da38c6fa21ca70c718017c53eee5cb360",
+      "7": "ca6bd825363811343352b4bcdecf4c1c4d7a026454e9a628586909da766b56fe",
+      "9": "eecf2cc0b0a45653b6e05814d3c66a4cdbf8ac3a27129f3d02cdceb3b920e824",
+      "10": "2f9ada0155bfb504a0cf011f1f40b1e66a043fcd7edb4c2fcc0fe8e7b95d1ac4"
+    }
+  },
+  "256 visible animated cube hierarchies with limits and look-at": {
+    "timelines": 1034,
+    "frames": {
+      "1": "4c859b797ffabdbc6f38d0ec57dd3986b2a92a32a261a1c1a703091284df70b1",
+      "2": "e9e438560926e89eb507909f91d3eae30fbb48c74804b76033061f265d98d889",
+      "3": "346cbe73e61679604e9f74732ed9bbc49ef8732e3540761bc51177b692223a50",
+      "5": "84a5167db6ac516c4fa83d1cf7c336786072349c68df2b0ac673c73c980e2cd0",
+      "6": "120f943c01a0120aa141899f8074e9fba3539da22cba28b095eaae50f72ca458",
+      "7": "6d8c17aea8a8d506667a4bd35a75a1b02a9fda286d1a6dcdc3c65134b4d41055",
+      "9": "0d7ce7704fc2d33969758590424e5c9b93a17ae9056b0d0507346ea60c7f2939",
+      "10": "3b5e01a40c1d09fc79a9352aca3aa5e517eb25871a75d5cec879a348fb43f5bd"
+    }
+  }
+}

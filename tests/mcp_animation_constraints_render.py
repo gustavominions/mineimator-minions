@@ -3,6 +3,7 @@ import base64
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import statistics
 import tempfile
@@ -11,8 +12,9 @@ import urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
-parser.add_argument("--flag", required=True, type=Path)
+parser.add_argument("--reference", type=Path)
 opts = parser.parse_args()
+expected = json.loads(opts.reference.read_text(encoding="utf-8")) if opts.reference else None
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
@@ -53,17 +55,10 @@ def render(camera, frame):
     assert timing["animate"] > 0 and timing["total"] >= timing["animate"]
     return hashlib.sha256(png).hexdigest(), timing
 
-def mode(candidate):
-    if candidate:
-        opts.flag.write_text("candidate\n", encoding="ascii")
-    else:
-        opts.flag.unlink(missing_ok=True)
-
-def abba(name, camera, ids, cube):
+def validate(name, camera, ids, cube, limb):
     reports = []
     reference = {}
-    for candidate in (False, True, True, False):
-        mode(candidate)
+    for run in range(2):
         marker(0)
         render(camera, 0)
         times = []
@@ -75,20 +70,23 @@ def abba(name, camera, ids, cube):
             digest = hashlib.sha256(json.dumps(pose, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             key = (digest, image)
             if frame in reference:
-                assert reference[frame] == key, (name, candidate, frame, key, reference[frame])
+                assert reference[frame] == key, (name, run, frame, key, reference[frame])
             else:
                 reference[frame] = key
+            if expected:
+                assert expected[name]["timelines"] == len(ids)
+                assert expected[name]["frames"][str(frame)] == image, (name, frame, image, expected[name]["frames"][str(frame)])
             sampled = next(t for t in pose if t["save_id"] == cube)
-            if frame >= 7:
-                assert sampled["values"].get("POS_X", 0) <= 5.0, sampled
+            assert math.isclose(sampled["values"].get("POS_X", 0),min(5,-2+1.2*frame),abs_tol=1e-7), sampled
+            bent = next(t for t in pose if t["save_id"] == limb)
+            assert math.isclose(bent["values"]["BEND_ANGLE_X"],5+3*frame,abs_tol=1e-7), bent
             times.append({"frame": frame, **timing, "pose_sha256": digest, "png_sha256": image})
-        reports.append({"candidate": candidate, "samples": times,
+        reports.append({"run": run, "samples": times,
                         "animate_median_ms": statistics.median(t["animate"] for t in times),
                         "total_median_ms": statistics.median(t["total"] for t in times)})
     assert len({v[0] for v in reference.values()}) > 1 and len({v[1] for v in reference.values()}) > 1
     print(json.dumps({"workload": name, "timelines": len(ids), "frames": len(reference),
                       "reports": reports}, sort_keys=True), flush=True)
-    mode(False)
 
 def replace_ids(value, mapping):
     if isinstance(value, str):
@@ -147,36 +145,37 @@ with tempfile.TemporaryDirectory(prefix="native-animate-abba-") as tmp:
     assert call("get_timeline", save_id=cube)["animated"]
     assert records[limb]["keyframes"]["10"]["BEND_ANGLE_X"] == 35
     ids = [t["id"] for t in doc["timelines"]]
-    abba("small constrained hierarchy", camera, ids, cube)
+    validate("small constrained hierarchy", camera, ids, cube, limb)
 
-    # Seed has actual native keyframes and modifiers; clone its complete authored subtree.
-    dense = copy.deepcopy(doc)
-    ids = [t["id"] for t in dense["timelines"]]
-    root_parent = records[group]["parent"]
-    first_index = max(t["parent_tree_index"] for t in records.values() if t["parent"] == root_parent) + 1
-    for i in range(255):
-        mapping = {sid: f"{kind}{i:015X}" for sid,kind in ((group,"G"),(cube,"C"),(look,"L"),(limit,"M"))}
-        assert all(sid not in ids for sid in mapping.values())
-        for sid in (group,cube,look,limit):
-            record = replace_ids(copy.deepcopy(records[sid]), mapping)
-            record["name"] = f"{record['name']} {i}"
-            if sid == group:
-                record["parent_tree_index"] = first_index + i
-                for values in record["keyframes"].values():
-                    values["POS_X"] = values.get("POS_X", 0) + ((i % 16)-7.5)*18
-                    values["POS_Y"] = values.get("POS_Y", 0) + (i//16+1)*18
-            dense["timelines"].append(record)
-            ids.append(record["id"])
-    large = scene / "dense.miproject"
-    large.write_text(json.dumps(dense, ensure_ascii=False), encoding="utf-8")
-    assert call("project_action", action="open", path=str(large))["loaded"]
-    deadline = time.monotonic()+30
-    while not call("get_app_state")["assets_ready"]:
-        assert time.monotonic() < deadline
-        time.sleep(.05)
-    assert call("get_app_state")["timeline_count"] == len(ids)
-    call("camera_look_at", save_id=camera, pos=[0,-420,260], target=[0,135,10])
-    marker(0)
-    abba("256 visible animated cube hierarchies with limits and look-at", camera, ids, cube)
-    assert seed.read_bytes() == original
-print("native animate exact pose and PNG ABBA passed", flush=True)
+    if expected:
+        # Seed has actual native keyframes and modifiers; clone its complete authored subtree.
+        dense = copy.deepcopy(doc)
+        ids = [t["id"] for t in dense["timelines"]]
+        root_parent = records[group]["parent"]
+        first_index = max(t["parent_tree_index"] for t in records.values() if t["parent"] == root_parent) + 1
+        for i in range(255):
+            mapping = {sid: f"{kind}{i:015X}" for sid,kind in ((group,"G"),(cube,"C"),(look,"L"),(limit,"M"))}
+            assert all(sid not in ids for sid in mapping.values())
+            for sid in (group,cube,look,limit):
+                record = replace_ids(copy.deepcopy(records[sid]), mapping)
+                record["name"] = f"{record['name']} {i}"
+                if sid == group:
+                    record["parent_tree_index"] = first_index + i
+                    for values in record["keyframes"].values():
+                        values["POS_X"] = values.get("POS_X", 0) + ((i % 16)-7.5)*18
+                        values["POS_Y"] = values.get("POS_Y", 0) + (i//16+1)*18
+                dense["timelines"].append(record)
+                ids.append(record["id"])
+        large = scene / "dense.miproject"
+        large.write_text(json.dumps(dense, ensure_ascii=False), encoding="utf-8")
+        assert call("project_action", action="open", path=str(large))["loaded"]
+        deadline = time.monotonic()+30
+        while not call("get_app_state")["assets_ready"]:
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+        assert call("get_app_state")["timeline_count"] == len(ids)
+        call("camera_look_at", save_id=camera, pos=[0,-420,260], target=[0,135,10])
+        marker(0)
+        validate("256 visible animated cube hierarchies with limits and look-at", camera, ids, cube, limb)
+        assert seed.read_bytes() == original
+print("native animation constraints exact sampled poses, render restore and PNG passed", flush=True)

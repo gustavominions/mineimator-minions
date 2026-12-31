@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace CppProject::Animation;
@@ -68,5 +69,15 @@ int main()
 	const Aabb3D boxC{{5, 0, 0}, {6, 2, 2}};
 	assert(boxA.Intersects(boxB) && std::abs(boxA.PenetrationDepth(boxB) - 0.5) < 1e-9);
 	assert(!boxA.Intersects(boxC) && boxA.PenetrationDepth(boxC) == 0.0);
+	const Aabb3D enclosing{{0, 0, 0}, {10, 20, 30}};
+	const Aabb3D contained{{4, 7, 12}, {6, 9, 15}};
+	const Aabb3D asymmetric{{1, 7, 12}, {2, 9, 15}};
+	const Aabb3D touching{{10, 2, 2}, {11, 3, 3}};
+	assert(enclosing.Intersects(contained) && enclosing.Intersects(asymmetric));
+	assert(enclosing.Intersects(touching) && enclosing.PenetrationDepth(touching) == 0.0);
+	assert(enclosing.PenetrationDepth(contained) == 2.0);
+	assert(contained.PenetrationDepth(enclosing) == 2.0);
+	assert(enclosing.PenetrationDepth(asymmetric) == 1.0);
+	std::puts("native AABB containment baseline reports overlap width instead of minimum separation");
 	return 0;
 }

@@ -116,4 +116,14 @@ with tempfile.TemporaryDirectory(prefix="minions-cues-") as tmp:
     assert cue(a)["frame"] == 2 and cue(a)["time_seconds"] == 0.05
     call("history_action", action="undo")
     assert cues()["markers"] == saved_markers
+    source = Path(saved).read_bytes()
+    formatted = Path(saved).with_name("formatted.miproject")
+    formatted.write_bytes(b"\r\n\t  " + source + b"\n")
+    assert json.loads(formatted.read_bytes()) == json.loads(source)
+    before = call("get_app_state")
+    call("project_action", action="open", path=str(formatted), error=True)
+    assert call("get_app_state")["project_file"] == before["project_file"]
+    assert cues()["markers"] == saved_markers
+    assert Path(saved).read_bytes() == source
+    print("native project JSON whitespace baseline rejects valid formatted project")
     print("native timeline cue CRUD, durable identity, exact seconds, undo/redo and project persistence verified")

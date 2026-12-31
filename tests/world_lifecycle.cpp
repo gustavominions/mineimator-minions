@@ -3596,6 +3596,8 @@ namespace CppProject
 		static QTemporaryDir directory;
 		static QString project, prefix;
 		static QByteArray projectBytes, occupiedBytes;
+		static QTimer dismiss;
+		static bool expectedDialogSeen = false;
 		if (!enabled)
 			return false;
 		if (phase < 0)
@@ -3674,6 +3676,34 @@ namespace CppProject
 				const auto range = ReadNativeMovieRange(popup->framespersecond.ToReal());
 				check(range.selected && range.start == 0 && range.end == 3 && range.frames == 3,
 					"legacy PNG fixture range differs");
+				const QString expectedText = text_get({StringType("error/export_movie")}).ToStr().QStr();
+				const QString expectedTitle = text_get({StringType("error/export_movie_caption")}).ToStr().QStr();
+				QObject::connect(&dismiss, &QTimer::timeout, [expectedText, expectedTitle]() {
+					auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+					if (!box)
+						return;
+					const bool expected = phase == 2 && lastExport.phase == ExportPhase::Failed &&
+						lastExport.frames == 1 && lastExport.error.find("unavailable or occupied") != std::string::npos &&
+						box->text() == expectedText && box->windowTitle() == expectedTitle;
+					dismiss.stop();
+					if (!expected)
+					{
+						std::fprintf(stderr, "unexpected native legacy PNG dialog: %s / %s; state=%s frames=%llu\n",
+							qPrintable(box->windowTitle()), qPrintable(box->text()), lastExport.State(),
+							static_cast<unsigned long long>(lastExport.frames));
+						std::fflush(stderr);
+						phase = -1;
+						qApp->exit(1);
+						return;
+					}
+					expectedDialogSeen = true;
+					std::fprintf(stderr, "native legacy PNG expected collision error dialog observed and acknowledged\n");
+					std::fflush(stderr);
+					box->accept();
+				});
+				dismiss.start(20);
+				std::fprintf(stderr, "native legacy PNG collision fixture starting actual export\n");
+				std::fflush(stderr);
 				StartNativeMovieExport(scope, StringType(prefix + ".png"));
 				check(lastExport.Active() && !lastExport.mcpStarted && lastExport.type == "image_sequence" &&
 					lastExport.total == 3, "legacy PNG path did not start");
@@ -3685,9 +3715,10 @@ namespace CppProject
 			check(!first.isNull() && first.width() == 64 && first.height() == 66, "native PNG first output missing");
 			check(read(project) == projectBytes && !global::_app->project_changed &&
 				global::_app->timeline_marker == IntType(1), "native PNG export altered original project or marker");
-			check(lastExport.phase == ExportPhase::Failed && lastExport.frames == 1 &&
+			dismiss.stop();
+			check(expectedDialogSeen && lastExport.phase == ExportPhase::Failed && lastExport.frames == 1 &&
 				lastExport.error.find("unavailable or occupied") != std::string::npos,
-				"legacy PNG did not fail on occupied numbered file");
+				"legacy PNG did not show expected failure on occupied numbered file");
 			check(read(prefix + "_2.png") == occupiedBytes && !QFileInfo::exists(prefix + "_3.png"),
 				"legacy PNG modified occupied file or continued after collision");
 			check(QDir(directory.path()).entryList(QStringList{"*.png"}, QDir::Files, QDir::Name) ==

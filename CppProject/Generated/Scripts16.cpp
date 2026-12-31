@@ -526,6 +526,64 @@ namespace CppProject
 		return true;
 	}
 
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light)
+	{
+		auto* key = SelectedLightTemperatureKey(light);
+		if (!key || (light->type != e_tl_type_SPOT_LIGHT && light->type != e_tl_type_AREA_LIGHT) ||
+			load_active() || global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::history_undo || global::history_redo)
+			return false;
+		auto* resource = ObjTypeOpt(obj_resource, key->value.Value(e_value_TEXTURE_OBJ).ToInt());
+		if (!resource || resource->type != e_res_type_TEXTURE || !resource->ready ||
+			resource->texture <= 0 || !sprite_exists(resource->texture.ToInt()))
+			return false;
+
+		const RealType texWidth = texture_width(resource->texture);
+		const RealType texHeight = texture_height(resource->texture);
+		RealType beamWidth = 1.0, beamHeight = 1.0;
+		if (light->type == e_tl_type_AREA_LIGHT)
+		{
+			beamWidth = key->value.Value(e_value_LIGHT_AREA_SIZE_X).ToReal();
+			beamHeight = light->area_disk > 0 ? beamWidth : key->value.Value(e_value_LIGHT_AREA_SIZE_Z).ToReal();
+		}
+		if (!std::isfinite(beamWidth) || !std::isfinite(beamHeight) || !std::isfinite(texWidth) ||
+			!std::isfinite(texHeight) || beamWidth <= 0 || beamHeight <= 0 || texWidth <= 0 || texHeight <= 0)
+			return false;
+		const RealType ratio = (beamWidth / beamHeight) * (texHeight / texWidth);
+		if (!std::isfinite(ratio) || ratio <= 0)
+			return false;
+		auto round5 = [](RealType value) { return std::round(value * 100000.0) / 100000.0; };
+		const RealType repeatX = round5(std::min(1.0, ratio));
+		const RealType repeatY = round5(std::min(1.0, 1.0 / ratio));
+		if (repeatX <= 0 || repeatY <= 0)
+			return false;
+		const IntType channels[] = { e_value_LIGHT_SPOT_GOBO_H_OFFSET, e_value_LIGHT_SPOT_GOBO_V_OFFSET,
+			e_value_LIGHT_SPOT_GOBO_H_REPEAT, e_value_LIGHT_SPOT_GOBO_V_REPEAT };
+		const RealType next[] = { round5((1.0 - repeatX) / 2.0), round5((1.0 - repeatY) / 2.0), repeatX, repeatY };
+		BoolType changed[4] = {};
+		BoolType any = false;
+		for (int n = 0; n < 4; ++n)
+		{
+			if (tl_value_clamp(channels[n], next[n]) != next[n])
+				return false;
+			changed[n] = key->value.Value(channels[n]) != next[n];
+			any = any || changed[n];
+		}
+		if (!any)
+			return false;
+
+		ScopeAny app(global::_app->id);
+		tl_value_set_start(app, ID_action_tl_frame_light_spot_gobo_repeat, false);
+		for (int n = 0; n < 4; ++n)
+			if (changed[n])
+				tl_value_set(app, channels[n], next[n], false);
+		QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
+			record(global::_app->timeline_record_keyframes, false);
+		tl_value_set_done();
+		return true;
+	}
+
 	void action_tl_frame_light_color(ScopeAny self, VarType color)
 	{
 		tl_value_set_start(self, ID_action_tl_frame_light_color, true);

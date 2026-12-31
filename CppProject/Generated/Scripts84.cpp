@@ -16,6 +16,7 @@ namespace CppProject
 {
 	void RequestLightTemperatureEditor(obj_timeline* light);
 	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1424,6 +1425,16 @@ namespace CppProject
 				tab_control_textfield_group(self, true);
 				draw_textfield_group(self, /*"frame_editor/light/gobo/repeat"*/ STR(4631), sVar(dx), sVar(dy), sVar(dw), null_, null_, null_, snap_min, true, IntType(1), IntType(3));
 				tab_next(self);
+				if (global::tl_edit_amount == IntType(1))
+					if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+						light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+					{
+						tab_control_button_label(self);
+						if (draw_button_label(self, StringType("frame_editor/light/gobo/center_crop"),
+							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+							ApplyLightGoboCenterCrop(light);
+						tab_next(self);
+					}
 			}
 		}
 		sInt(context_menu_group_temp) = null_;

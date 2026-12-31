@@ -71,11 +71,13 @@ with tempfile.TemporaryDirectory(prefix="minions-retarget-") as tmp:
     call("set_playback", marker=0, playing=False)
     for part, value in (("Arm A", 11), ("Arm-A", 22), ("Head", 33)):
         call("set_timeline_values", save_id=sp[part], frame=0, values={"ROT_X": value})
+    for part, value in (("arm_a", 7), ("head", 9)):
+        call("set_timeline_values", save_id=tp[part], frame=0, values={"ROT_X": value})
     call("set_playback", marker=0, playing=False)
     def angle(sid):
         return call("get_timeline", save_id=sid)["values"]["ROT_X"]
     assert [angle(sp[p]) for p in ("Arm A", "Arm-A", "Head")] == [11, 22, 33]
-    assert [angle(tp[p]) for p in ("arm_a", "head")] == [0, 0]
+    assert [angle(tp[p]) for p in ("arm_a", "head")] == [7, 9]
     report = call("retarget_pose", source_save_id=source, target_save_id=target)
     call("set_playback", marker=0, playing=False)
     assert [angle(sp[p]) for p in ("Arm A", "Arm-A", "Head")] == [11, 22, 33]

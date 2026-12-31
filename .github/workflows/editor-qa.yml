@@ -130,7 +130,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_FONT_RELOAD_CACHE_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native font cache baseline retains old glyph textures after valid reload' "$smoke/editor.log"
+          grep -F 'native font cache refreshes only affected glyph textures after valid reload' "$smoke/editor.log"
           grep -F 'native font cache initial ' "$smoke/editor.log"
 
       - name: save native font cache evidence

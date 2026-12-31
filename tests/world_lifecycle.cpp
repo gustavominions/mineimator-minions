@@ -4142,8 +4142,8 @@ namespace CppProject
 			const bool previewGenerated = generate(preview, activeId);
 			const std::array<QImage, 2> restored{atlas(textId, "restored", 0), atlas(textId, "restored", 1)};
 			const std::array<QImage, 2> previewRestored{atlas(preview, "preview-restored", 0), atlas(preview, "preview-restored", 1)};
-			check(!generated && !previewGenerated && restored == initial && previewRestored == initial && restored != fresh,
-				"font cache baseline did not keep stale native glyph textures");
+			check(generated && previewGenerated && restored == fresh && previewRestored == fresh && restored != initial,
+				"font reload did not regenerate exact fresh native glyph textures");
 			check(!generate(otherId, unrelatedId) && !generate(freshId, controlId) &&
 				textureId(otherId, 0) == otherTextures[0] && textureId(otherId, 1) == otherTextures[1] &&
 				atlas(otherId, "other-after", 0) == other[0] && atlas(otherId, "other-after", 1) == other[1],
@@ -4154,7 +4154,7 @@ namespace CppProject
 			std::fprintf(stderr, "native font cache initial %dx%d fresh %dx%d restored %dx%d timeline regenerated %d preview regenerated %d\n",
 				initial[0].width(), initial[0].height(), fresh[0].width(), fresh[0].height(),
 				restored[0].width(), restored[0].height(), int(generated), int(previewGenerated));
-			std::fprintf(stderr, "native font cache baseline retains old glyph textures after valid reload\n");
+			std::fprintf(stderr, "native font cache refreshes only affected glyph textures after valid reload\n");
 			std::fflush(stderr);
 			qApp->exit(0);
 		}

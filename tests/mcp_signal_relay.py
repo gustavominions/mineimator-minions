@@ -385,7 +385,11 @@ source=project.read_bytes()
 call("project_action",action="open",path=str(project))
 call("select_timelines",save_ids=[body])
 for f in (15,25,50):
+    pose(f)
+    camera=cameras[min(f//20,2)]
+    assert call("get_app_state")["active_camera_save_id"]==camera,(f,camera)
     reopened=preview(None,f,"realistic",f"reopened-{f}")
+    assert preview(camera,f,"realistic",f"reopened-explicit-{f}")==reopened,f
     assert reopened==references[f],(f,digest(reopened),digest(references[f]),sum(reopened[i]!=references[f][i] for i in range(len(reopened))))
 sequence=[]
 for index,(camera,start,end) in enumerate(zip(cameras,(0,20,40),(20,40,60))):

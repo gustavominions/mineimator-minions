@@ -164,11 +164,7 @@ namespace CppProject
 		if (poses)
 		{
 			PoseCatalog validated;
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			if (!DecodePoseLibraryTrial(PoseLibraryJson::Encode(*poses), validated, "save"))
-#else
 			if (!PoseLibraryJson::Decode(PoseLibraryJson::Encode(*poses), validated))
-#endif
 				return false;
 		}
 		project_save_start(fn, true, AnimationLayerJson::HasFadedLayers(animationLayers) ? IntType(AnimationLayerFadeProjectFormat) :

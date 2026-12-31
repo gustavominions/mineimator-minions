@@ -5,10 +5,8 @@ on:
     branches: [save-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_pose_recipe_bench.py'
+      - 'tests/mcp_pose_recipe.py'
       - 'CppProject/Animation/PoseLibraryDocument.hpp'
-      - 'CppProject/Animation/PoseLibraryRuntime.hpp'
-      - 'CppProject/Generated/Scripts64.cpp'
 
 permissions:
   contents: read
@@ -116,11 +114,11 @@ jobs:
             exit 1
           fi
 
-      - name: native pose recipe ABBA
+      - name: native clean adaptive pose recipe
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/pose-recipe-abba"
+          root="$RUNNER_TEMP/pose-recipe-clean"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -138,8 +136,6 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
-            export MINEIMATOR_POSE_RECIPE_CONTROL="$smoke/mode"
-            printf A > "$MINEIMATOR_POSE_RECIPE_CONTROL"
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
@@ -167,23 +163,26 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe_bench.py" --disposable-editor "$port" \
-              --trace "$smoke/editor.log" --control "$MINEIMATOR_POSE_RECIPE_CONTROL" | tee "$smoke/bench.log"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" \
+              --reference-png 665f64969df8192b30735c3efa414305d250dbbc3941a910b6bc0b6c6893348f | tee "$smoke/bench.log"
           )
           run_phase
-          grep -F 'native pose recipe ABBA exact and cycle controls passed' "$root/valid/bench.log"
-          for workload in tiny shallow balanced deep; do
+          grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$root/valid/bench.log"
+          for workload in tiny shallow boundary32 boundary33 balanced deep; do
             grep -F "native pose recipe exact saved catalog, source and PNG: $workload" "$root/valid/bench.log"
           done
-          grep -F 'native pose recipe rejected cycle in both modes without project mutation' "$root/valid/bench.log"
-          grep -F 'native pose recipe rejected unknown-parent in both modes without project mutation' "$root/valid/bench.log"
+          for size in 32 33 256; do
+            for kind in cycle unknown-parent; do
+              grep -F "native pose recipe rejected $kind at $size parts without project mutation" "$root/valid/bench.log"
+            done
+          done
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pose-recipe-abba
+          name: pose-recipe-clean
           path: |
-            ${{ runner.temp }}/pose-recipe-abba/*/*.log
-            ${{ runner.temp }}/pose-recipe-abba/*/*.txt
+            ${{ runner.temp }}/pose-recipe-clean/*/*.log
+            ${{ runner.temp }}/pose-recipe-clean/*/*.txt
           if-no-files-found: error

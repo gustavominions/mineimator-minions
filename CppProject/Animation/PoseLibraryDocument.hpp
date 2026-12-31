@@ -21,9 +21,6 @@ namespace CppProject
 
 	namespace PoseLibraryJson
 	{
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-		inline thread_local bool linearRecipeTrial = false;
-#endif
 		inline bool Name(const QString& name, int limit)
 		{
 			if (name.isEmpty() || name.size() > limit || name.trimmed() != name)
@@ -57,8 +54,7 @@ namespace CppProject
 					if (!value.isDouble() || !std::isfinite(value.toDouble()))
 						return false;
 			}
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			if (linearRecipeTrial)
+			if (parts.size() > 32)
 			{
 				QHash<QString, int> indices;
 				indices.reserve(parts.size());
@@ -95,7 +91,6 @@ namespace CppProject
 				}
 				return true;
 			}
-#endif
 			for (auto it = parts.constBegin(); it != parts.constEnd(); ++it)
 			{
 				QString part = it.key();

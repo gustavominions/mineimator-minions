@@ -320,9 +320,59 @@ namespace CppProject
 			action_toolbar_undo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov,
 				"Lens native undo failed");
+			auto* focal = dialog->findChild<QLineEdit*>("cameraLensFocal");
+			check(focal && original.verticalFov != 37.84929 && focal->text() == "35",
+				"Native stale lens fixture invalid");
+			auto reopenLens = [&](double expectedFov) {
+				const auto amount = global::_app->history_amount;
+				const auto position = global::_app->history_pos;
+				const auto dirty = global::_app->project_changed;
+				const auto marker = global::_app->timeline_marker;
+				const auto cameraSelected = camera->selected, otherSelected = other->selected;
+				const auto cameraKeys = camera->keyframe_select_amount, otherKeys = other->keyframe_select_amount;
+				const auto editing = global::tl_edit;
+				check(CameraLens::OpenEditor(camera, 0) == dialog.data(), "Reopening replaced the pinned lens panel");
+				check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == expectedFov &&
+					CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov &&
+					global::_app->history_amount == amount && global::_app->history_pos == position &&
+					global::_app->project_changed == dirty && global::_app->timeline_marker == marker &&
+					camera->selected == cameraSelected && other->selected == otherSelected &&
+					camera->keyframe_select_amount == cameraKeys && other->keyframe_select_amount == otherKeys &&
+					global::tl_edit == editing, "Reopening lens mutated authored state");
+			};
+			reopenLens(original.verticalFov);
+			check(focal->text().toDouble() == original.focal && preset->currentData().toInt() == 0 &&
+				preview->text().contains(QString::number(original.verticalFov, 'f', 5)),
+				"Lens reopen did not refresh the committed focal after undo");
+			const auto noOpAmount = global::_app->history_amount;
+			const auto noOpPosition = global::_app->history_pos;
+			const auto noOpDirty = global::_app->project_changed;
+			apply->click();
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov &&
+				global::_app->history_amount == noOpAmount && global::_app->history_pos == noOpPosition &&
+				global::_app->project_changed == noOpDirty, "Applying refreshed lens was not a no-op");
+			const QString committedText = focal->text();
+			focal->setText("83.125");
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			reopenLens(37.84929);
+			check(focal->text() == "83.125" && sensor->text() == "24", "Reopening discarded a focal draft");
+			focal->setText(committedText);
+			sensor->setText("36");
+			reopenLens(37.84929);
+			check(focal->text() == committedText && sensor->text() == "36", "Reopening discarded a sensor draft");
+			sensor->setText("24");
+			preset->setCurrentIndex(preset->findData(85));
+			reopenLens(37.84929);
+			check(focal->text() == "85" && sensor->text() == "24" && preset->currentData().toInt() == 85,
+				"Reopening discarded a preset draft");
+			preset->setCurrentIndex(0);
+			focal->setText(committedText);
+			reopenLens(37.84929);
+			check(focal->text().toDouble() == reading.focal,
+				"Restoring committed input did not resume lens refresh");
+			std::fprintf(stderr, "native lens reopen refreshed committed focal and preserved all drafts\n");
 			action_tl_keyframe_create(scope, camera->id, IntType(10));
 			CameraLens::Reading beforeBatch0, beforeBatch10;
 			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&

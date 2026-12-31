@@ -320,9 +320,49 @@ namespace CppProject
 			action_toolbar_undo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov,
 				"Lens native undo failed");
+			auto* focal = dialog->findChild<QLineEdit*>("cameraLensFocal");
+			check(focal && original.verticalFov != 37.84929 && focal->text() == "35",
+				"Native stale lens fixture invalid");
+			auto reopenLens = [&](double expectedFov) {
+				const auto amount = global::_app->history_amount;
+				const auto position = global::_app->history_pos;
+				const auto dirty = global::_app->project_changed;
+				const auto marker = global::_app->timeline_marker;
+				const auto cameraSelected = camera->selected, otherSelected = other->selected;
+				const auto cameraKeys = camera->keyframe_select_amount, otherKeys = other->keyframe_select_amount;
+				const auto editing = global::tl_edit;
+				check(CameraLens::OpenEditor(camera, 0) == dialog.data(), "Reopening replaced the pinned lens panel");
+				check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == expectedFov &&
+					CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov &&
+					global::_app->history_amount == amount && global::_app->history_pos == position &&
+					global::_app->project_changed == dirty && global::_app->timeline_marker == marker &&
+					camera->selected == cameraSelected && other->selected == otherSelected &&
+					camera->keyframe_select_amount == cameraKeys && other->keyframe_select_amount == otherKeys &&
+					global::tl_edit == editing, "Reopening lens mutated authored state");
+			};
+			reopenLens(original.verticalFov);
+			check(focal->text() == "35" && preview->text().contains("37.84929"),
+				"Baseline unexpectedly refreshed the stale lens after undo");
+			std::fprintf(stderr, "native lens reopen stale committed focal baseline reproduced\n");
+			const QString committedText = focal->text();
+			focal->setText("83.125");
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			reopenLens(37.84929);
+			check(focal->text() == "83.125" && sensor->text() == "24", "Reopening discarded a focal draft");
+			focal->setText(committedText);
+			sensor->setText("36");
+			reopenLens(37.84929);
+			check(focal->text() == committedText && sensor->text() == "36", "Reopening discarded a sensor draft");
+			sensor->setText("24");
+			preset->setCurrentIndex(preset->findData(85));
+			reopenLens(37.84929);
+			check(focal->text() == "85" && sensor->text() == "24" && preset->currentData().toInt() == 85,
+				"Reopening discarded a preset draft");
+			preset->setCurrentIndex(0);
+			focal->setText(committedText);
+			reopenLens(37.84929);
 			action_tl_keyframe_create(scope, camera->id, IntType(10));
 			CameraLens::Reading beforeBatch0, beforeBatch10;
 			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&
@@ -597,6 +637,41 @@ namespace CppProject
 				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
 				"Native shot jump to start changed authored state");
 			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
+			QJsonObject unlockedSheet, unlockedCut;
+			check(CameraLens::ReadCutSheet(0,8,unlockedSheet,error) && CameraLens::ReadCut(0,unlockedCut,error),
+				"Native unlocked cut control missing");
+			check(!lastCamera->lock && lastCamera != firstCamera, "Native lock fixture not distinct");
+			action_tl_lock(scope,lastCamera->id);
+			check(lastCamera->lock && firstCamera->selected && !lastCamera->selected, "Native camera lock did not apply");
+			const auto lockedHistory=global::_app->history_amount;
+			const auto lockedChanged=global::_app->project_changed;
+			const auto lockedMarker=global::_app->timeline_marker;
+			QJsonObject lockedSheet, lockedCut;
+			check(CameraLens::ReadCutSheet(0,8,lockedSheet,error) && lockedSheet==unlockedSheet &&
+				CameraLens::ReadCut(0,lockedCut,error) && lockedCut==unlockedCut, "Native locked inspection changed cut data");
+			shotRefresh->click();
+			const auto lockedFrames=lockedSheet["frames"].toArray();
+			check(rows->rowCount()==lockedFrames.size() && shotNext->isEnabled(), "Native locked cut sheet did not refresh");
+			for (int i=0; i<lockedFrames.size(); ++i)
+			{
+				const auto row=lockedFrames[i].toObject();
+				check(rows->item(i,0)->text().toDouble()==row["frame"].toDouble() &&
+					rows->item(i,1)->text()==row["status"].toString(), "Native locked cut sheet row changed");
+			}
+			check(global::_app->history_amount==lockedHistory && global::_app->project_changed==lockedChanged &&
+				global::_app->timeline_marker==lockedMarker, "Native locked inspection mutated scene");
+			shotNext->click();
+			rows->selectRow(0);
+			const double lockedDestination=rows->item(0,0)->text().toDouble();
+			check(go->isEnabled() && lockedDestination!=lockedMarker, "Locked cut sheet jump fixture missing");
+			go->click();
+			check(global::_app->timeline_marker==lockedDestination && global::_app->history_amount==lockedHistory &&
+				global::_app->project_changed==lockedChanged && lastCamera->lock && firstCamera->selected && !lastCamera->selected,
+				"Native locked cut sheet jump changed authored state");
+			cutApply->click();
+			check(global::_app->history_amount==lockedHistory && global::_app->timeline_marker==lockedDestination &&
+				lastCamera->lock && cutStatus->text().contains("unlocked"), "Locked cut authoring was not rejected");
+			std::fprintf(stderr,"native locked camera cut sheet refresh and marker jump preserve lock and history\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -14,6 +14,8 @@
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
+#include <QFileDialog>
+#include "Diagnostics.hpp"
 #include <QMessageBox>
 #include <QTimer>
 #include <QComboBox>
@@ -3881,8 +3883,179 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeObjectSaveFailureTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_OBJECT_SAVE_FAILURE_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native object export fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native object export fixture startup timeout");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create native object export fixture");
+			check(QDir(directory.path()).mkdir("project") && QDir(directory.path()).mkdir("available"),
+				"cannot create native object export fixture folders");
+			const QString project = directory.filePath("project/scene.miproject");
+			global::_app->project_folder = StringType(directory.filePath("project"));
+			global::_app->project_file = StringType(project);
+			global::_app->project_name = StringType("object export failure");
+			const IntType cameraId = new_tl(e_tl_type_CAMERA);
+			auto* camera = ObjTypeOpt(obj_timeline, cameraId);
+			check(camera != nullptr, "cannot create native object export camera");
+			camera->save_id = StringType("nativeobjectexport01");
+			camera->name = StringType("Export camera");
+			tl_keyframe_add(ScopeAny(cameraId), IntType(0));
+			const IntType keyId = tl_keyframe_add(ScopeAny(cameraId), IntType(8));
+			auto* key = ObjTypeOpt(obj_keyframe, keyId);
+			check(key != nullptr, "cannot create native object export key");
+			key->value[e_value_POS_X] = IntType(17);
+			tl_update_list(scope);
+			tl_update_values(ScopeAny(cameraId));
+			tl_update_matrix(scope);
+			project_update_counts();
+			tl_deselect_all();
+			tl_select(ScopeAny(cameraId));
+			app_update_tl_edit(scope);
+			global::list_item_value = null_;
+			global::_app->timeline_marker = IntType(4);
+			check(project_save(scope), "cannot save native object export project");
+			const QByteArray authored = read(project);
+			const auto historyAmount = global::_app->history_amount;
+			const auto historyPosition = global::_app->history_pos;
+			const QString sentinel = directory.filePath("available/untouched.txt");
+			{
+				QFile file(sentinel);
+				check(file.open(QIODevice::WriteOnly) && file.write("untouched") == 9,
+					"cannot create native object export sentinel");
+			}
+			Diagnostics::SetVerboseLogging(true);
+			const QString logPath = Diagnostics::LogFilePath();
+			const QString expectedText = text_get({StringType("error/save_project")}).ToStr().QStr();
+			const QString expectedCaption = text_get({StringType("error/save_project_caption")}).ToStr().QStr();
+			auto verifyProject = [&]() {
+				check(global::_app->project_file == StringType(project) && read(project) == authored &&
+					!global::_app->project_changed && global::_app->timeline_marker == IntType(4) &&
+					global::_app->history_amount == historyAmount && global::_app->history_pos == historyPosition &&
+					ObjTypeOpt(obj_timeline, cameraId) == camera && camera->selected && global::tl_edit == cameraId &&
+					ObjTypeOpt(obj_keyframe, keyId) == key && key->position == IntType(8) &&
+					key->value.Value(e_value_POS_X) == IntType(17), "native object export changed authored project or history");
+			};
+			auto save = [&](const QString& target, bool removeDestination, bool expectError) {
+				bool chose = false, moved = false, errorSeen = false;
+				QString unexpected;
+				QTimer timer;
+				timer.setInterval(25);
+				QObject::connect(&timer, &QTimer::timeout, [&]() {
+					auto* widget = QApplication::activeModalWidget();
+					if (auto* dialog = qobject_cast<QFileDialog*>(widget))
+					{
+						if (chose || !unexpected.isEmpty())
+						{
+							unexpected = "object export chooser did not close";
+							dialog->reject();
+							return;
+						}
+						chose = true;
+						dialog->setDirectory(QFileInfo(target).absolutePath());
+						dialog->selectFile(QFileInfo(target).fileName());
+						if (!QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection) ||
+							dialog->result() != QDialog::Accepted || dialog->selectedFiles().value(0) != target)
+						{
+							unexpected = "object export did not accept the selected target";
+							dialog->reject();
+							return;
+						}
+						if (removeDestination)
+						{
+							moved = QDir(directory.path()).rename("available", "moved");
+							if (!moved)
+								unexpected = "cannot move disposable object export destination";
+						}
+					}
+					else if (auto* message = qobject_cast<QMessageBox*>(widget))
+					{
+						if (expectError && chose && moved && !errorSeen && message->text() == expectedText &&
+							message->windowTitle() == expectedCaption)
+							errorSeen = true;
+						else
+							unexpected = QString("unexpected object export dialog: ") + message->text();
+						message->accept();
+					}
+				});
+				const int oldLogSize = read(logPath).size();
+				timer.start();
+				object_save(scope);
+				timer.stop();
+				check(unexpected.isEmpty(), unexpected);
+				check(chose && (!removeDestination || moved) && errorSeen == expectError,
+					"native object export chooser or failure dialog differs");
+				verifyProject();
+				return read(logPath).mid(oldLogSize);
+			};
+			const QString first = directory.filePath("first.miobject");
+			const QByteArray firstLog = save(first, false, false);
+			const QByteArray expected = read(first);
+			const auto json = QJsonDocument::fromJson(expected);
+			const auto timelines = json.object().value("timelines").toArray();
+			check(firstLog.contains("Object saved") && json.isObject() && timelines.size() == 1 &&
+				timelines.at(0).toObject().value("id").toString() == "nativeobjectexport01",
+				"successful native object export lost selected camera");
+			const QString failed = directory.filePath("available/failed.miobject");
+			const QByteArray failureLog = save(failed, true, false);
+			check(failureLog.contains("Saving object") && failureLog.contains(failed.toUtf8()) &&
+				failureLog.contains("Object saved"), "native object export baseline did not claim false success");
+			check(!QFileInfo::exists(failed) && !QFileInfo::exists(directory.filePath("moved/failed.miobject")) &&
+				read(directory.filePath("moved/untouched.txt")) == "untouched" && read(first) == expected,
+				"native object export failure modified existing destination data");
+			const QString retry = directory.filePath("retry.miobject");
+			const QByteArray retryLog = save(retry, false, false);
+			check(retryLog.contains("Object saved") && read(retry) == expected,
+				"native object export success changed after unavailable destination");
+			std::fprintf(stderr, "native object export successful SHA256 %s\n",
+				QCryptographicHash::hash(expected, QCryptographicHash::Sha256).toHex().constData());
+			std::fprintf(stderr, "native object export baseline reports false success\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native object export fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeObjectSaveFailureTest())
+			return;
 		if (RunNativeLegacyPngToastTest())
 			return;
 		if (RunNativeLegacyPngCollisionTest())

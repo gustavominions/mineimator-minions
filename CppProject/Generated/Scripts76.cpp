@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "../World/TextureAnimationTiming.hpp"
+#include "../World/TextureAnimationGeometry.hpp"
 
 namespace CppProject
 {
@@ -1244,6 +1245,8 @@ namespace CppProject
 			StringType fname;
 			IntType map;
 			VarType framesize, samplesize;
+			RealType frameWidth = 0, frameHeight = 0;
+			std::optional<TextureAnimationGeometry> geometry;
 			RealType images, aniframes, anilength, aniloops;
 			framefade = false;
 			frametime = IntType(1);
@@ -1261,6 +1264,13 @@ namespace CppProject
 					VarType animation = DsMap(map).Value(/*"animation"*/ STR(3661));
 					if (ds_map_valid(animation))
 					{
+						const VarType width = DsMap(animation).Value(StringType("width"));
+						const VarType height = DsMap(animation).Value(StringType("height"));
+						if (is_real(width) && is_real(height))
+						{
+							frameWidth = width.ToReal();
+							frameHeight = height.ToReal();
+						}
 						if (!is_undefined(DsMap(animation).Value(/*"interpolate"*/ STR(3662))))
 							framefade = DsMap(animation).Value(/*"interpolate"*/ STR(3662));
 						if (is_real(DsMap(animation).Value(/*"frametime"*/ STR(3663))))
@@ -1274,6 +1284,9 @@ namespace CppProject
 			{
 				framesize = texture_width(tex);
 				images = max({ IntType(1), floor(texture_height(tex) / framesize) });
+				geometry = TextureAnimationGeometry::Create(texture_width(tex), texture_height(tex), frameWidth, frameHeight);
+				if (geometry)
+					images = RealType(geometry->Count());
 			}
 			else
 			{
@@ -1282,7 +1295,8 @@ namespace CppProject
 			}
 			
 			samplesize = framesize;
-			if (aniname == /*"block/water_flow"*/ STR(2663) || aniname == /*"block/lava_flow"*/ STR(2664))
+			const bool flow = aniname == /*"block/water_flow"*/ STR(2663) || aniname == /*"block/lava_flow"*/ STR(2664);
+			if (flow)
 				samplesize *= 0.5;
 			if (framelist != null_)
 				aniframes = ds_list_size((IntType)(framelist));
@@ -1356,18 +1370,33 @@ namespace CppProject
 					nextimage = mod(nextimage, images);
 					if (opaque > 0)
 						draw_box(dx, dy, blocksize, blocksize, false, c_black, IntType(1));
-					RealType scale = (RealType)blocksize / samplesize;
-					draw_texture_part(tex, dx, dy, IntType(0), floor(image) * framesize, samplesize, samplesize, scale, scale);
+					VarType sourceX = IntType(0), sourceY = floor(image) * framesize;
+					VarType nextX = IntType(0), nextY = nextimage * framesize;
+					VarType sampleWidth = samplesize, sampleHeight = samplesize;
+					if (geometry)
+					{
+						const auto source = geometry->Origin(IntType(floor(image)));
+						const auto next = geometry->Origin(IntType(floor(nextimage)));
+						sourceX = IntType(source.first);
+						sourceY = IntType(source.second);
+						nextX = IntType(next.first);
+						nextY = IntType(next.second);
+						sampleWidth = RealType(geometry->width) * (flow ? 0.5 : 1.0);
+						sampleHeight = RealType(geometry->height) * (flow ? 0.5 : 1.0);
+					}
+					RealType scaleX = (RealType)blocksize / sampleWidth;
+					RealType scaleY = geometry ? RealType((RealType)blocksize / sampleHeight) : scaleX;
+					draw_texture_part(tex, dx, dy, sourceX, sourceY, sampleWidth, sampleHeight, scaleX, scaleY);
 					if (opaque > 0)
 					{
 						gpu_set_blendmode_ext_sepalpha(bm_src_color, bm_one, bm_one, bm_one);
-						draw_texture_part(tex, dx, dy, IntType(0), floor(image) * framesize, samplesize, samplesize, scale, scale, c_black, IntType(1));
+						draw_texture_part(tex, dx, dy, sourceX, sourceY, sampleWidth, sampleHeight, scaleX, scaleY, c_black, IntType(1));
 						gpu_set_blendmode_ext(bm_one, bm_inv_src_alpha);
 					}
 					if (framefade > 0)
 					{
 						gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_inv_src_alpha);
-						draw_texture_part(tex, dx, dy, IntType(0), nextimage * framesize, samplesize, samplesize, scale, scale, c_white, frac(image));
+						draw_texture_part(tex, dx, dy, nextX, nextY, sampleWidth, sampleHeight, scaleX, scaleY, c_white, frac(image));
 						gpu_set_blendmode_ext(bm_one, bm_inv_src_alpha);
 					}
 				}

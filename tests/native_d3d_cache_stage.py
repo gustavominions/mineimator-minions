@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.request
 
 parser = argparse.ArgumentParser(description="generate current-source D3D shader caches using the native editor")
 parser.add_argument("--disposable-editor", required=True, type=Path)
@@ -33,6 +34,7 @@ def source_manifest():
     extra = {
         "CppProject/AppHandler.cpp", "CppProject/Asset/Asset.hpp",
         "CppProject/Generated/Assets.cpp", "CppProject/Render/Vertex.hpp", "CppProject/CMakeLists.txt",
+        "CppProject/World/Preview.cpp", "CppProject/World/World.cpp", "CppProject/Render/PrimitiveRenderer.cpp",
     }
     files = [p for p in paths if
         (p.startswith("CppProject/Asset/Shaders/") and not p.startswith("CppProject/Asset/Shaders/Compiled/")) or
@@ -47,7 +49,10 @@ def source_integrity():
 
 def expected_stages():
     assets = (repo / "CppProject/Generated/Assets.cpp").read_text(encoding="utf-8")
-    names = {"primitive", *re.findall(r"AddShader\((\w+)\);", assets)}
+    world_preview = (repo / "CppProject/World/Preview.cpp").read_text(encoding="utf-8")
+    world_names = set(re.findall(r'new Shader\("([^"]+)"', world_preview))
+    assert world_names == {"world_checker", "world_preview", "world_box", "world_box_resize", "world_player"}, world_names
+    names = {"primitive", *world_names, *re.findall(r"AddShader\((\w+)\);", assets)}
     expected = set()
     for name in names:
         vs = (shaders / (name + ".vsh")).read_text(encoding="utf-8")
@@ -78,7 +83,17 @@ def manifest():
 
 if opts.verify:
     reference = json.loads(opts.manifest.read_text())
-    assert manifest() == reference, "warm runtime or source changed the verified cache"
+    current = {"revision": git("rev-parse","HEAD").decode().strip(), "editor": digest(app),
+               "inputs": source_manifest(), "compiled": {f.name: digest(f) for f in cache.glob("*.d3d")}}
+    changes = {key: [reference[key], current[key]] for key in ("revision", "editor") if reference[key] != current[key]}
+    for key in ("inputs", "compiled"):
+        old, now = reference[key], current[key]
+        changes[key] = {"added": {n: now[n] for n in sorted(now.keys()-old.keys())},
+                        "removed": {n: old[n] for n in sorted(old.keys()-now.keys())},
+                        "changed": {n: [old[n],now[n]] for n in sorted(now.keys() & old.keys()) if old[n] != now[n]}}
+    print("native d3d warm manifest diff " + json.dumps(changes,sort_keys=True),flush=True)
+    assert current == reference, "warm runtime or source changed the verified cache"
+    assert manifest() == reference, "warm shader validity or source provenance changed"
     print("native d3d current-source cache unchanged by warm runtime", flush=True)
 else:
     assert os.name == "nt"
@@ -104,6 +119,7 @@ else:
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1",0))
             port = sock.getsockname()[1]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         env = os.environ.copy()
         env.pop("MINEIMATOR_MCP_TOKEN", None)
         env["ALSOFT_DRIVERS"] = "null"
@@ -133,11 +149,22 @@ else:
                         last_progress = time.monotonic()
                     failed = [line for line in lines if "shader failed" in line or "No cache found for shader:" in line or "Could not open shader cache for" in line]
                     assert not failed, failed
-                    if any("Resources loaded" in line for line in lines):
-                        assert any("Graphics API: D3D11" in line for line in lines), lines
-                        print(next(line for line in lines if "Graphics device:" in line), flush=True)
-                        print(f"native d3d shader compilation completed in {time.monotonic()-started:.3f}s ({previous} compiler stages)", flush=True)
-                        break
+                    if any("Resources loaded" in line for line in lines) and any("MCP server listening" in line for line in lines):
+                        try:
+                            with opener.open(f"http://127.0.0.1:{port}/health", timeout=2) as response:
+                                health = json.load(response)
+                        except (OSError, ValueError):
+                            health = None
+                        if health is not None:
+                            assert health["ok"] is True and health["app"] == "Mine-imator"
+                            assert health["port"] == port and health["protocol"] == "2025-03-26", health
+                            if health["assets_ready"] is True and health["window_state"] == "":
+                                assert any("Graphics API: D3D11" in line for line in lines), lines
+                                assert any("Loaded assets successfully" in line for line in lines), lines
+                                assert expected_stages() <= {f.name for f in cache.glob("*.d3d")}
+                                print(next(line for line in lines if "Graphics device:" in line), flush=True)
+                                print(f"native d3d shader compilation and complete scene readiness in {time.monotonic()-started:.3f}s ({previous} compiler stages)", flush=True)
+                                break
                     if time.monotonic()-last_progress >= 120:
                         raise TimeoutError("native shader compiler made no stage progress for 120 seconds")
                     time.sleep(1)

@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
 #include <QDebug>
+#include <cmath>
 
 namespace CppProject
 {
@@ -149,6 +150,18 @@ namespace CppProject
 		}
 		scenemin = point3D_copy(global::render_world_bounds_current.Value(IntType(0)));
 		scenemax = point3D_copy(global::render_world_bounds_current.Value(IntType(1)));
+		const VecType viewForward = (VecType(global::cam_to) - VecType(global::cam_from)).GetNormalized();
+		const RealType direction[3] = { viewForward.x, viewForward.y, viewForward.z };
+		bool validViewDepth = std::abs(viewForward.GetLength() - 1) < 0.0001;
+		RealType maxViewDepth = 0;
+		for (IntType axis = X_; axis <= Z_ && validViewDepth; ++axis)
+		{
+			const RealType low = scenemin.RealValue(axis), high = scenemax.RealValue(axis);
+			const RealType origin = global::cam_from.RealValue(axis);
+			validViewDepth = std::isfinite(low) && std::isfinite(high) && low <= high &&
+				std::isfinite(origin) && std::isfinite(direction[axis]);
+			maxViewDepth += direction[axis] * ((direction[axis] >= 0 ? high : low) - origin);
+		}
 		for (IntType axis = X_; axis <= Y_; axis++)
 		{
 			scenemin[axis] = floor(scenemin.RealValue(axis) / mindis) * mindis;
@@ -159,6 +172,13 @@ namespace CppProject
 		if (global::_app->env_fog_show > 0 && global::_app->env_fog_height > scenemax.RealValue(Z_))
 			far_ = min({ global::_app->env_fog_distance, far_ });
 		distance = min({ far_, max({ mindis, ceil(vec3_length(extent) * 1.1 / mindis) * mindis }) });
+		const RealType viewDistance = maxViewDepth - global::cam_near;
+		if (validViewDepth && std::isfinite(viewDistance) && viewDistance > 0 && viewDistance >= distance.ToReal() && std::isfinite(far_.ToReal()))
+		{
+			const RealType required = ceil(viewDistance * 1.1 / mindis) * mindis;
+			if (std::isfinite(required) && required > distance.ToReal() && far_ > distance)
+				distance = min({ far_, required });
+		}
 		if (global::render_cascades_count == IntType(1))
 			distance = min({ distance, maxdis1 });
 		else

@@ -196,8 +196,8 @@ jobs:
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" \
             "$GITHUB_WORKSPACE/tests/mcp_sun_depth.py" --disposable-editor "$port" \
-            --baseline --report "$smoke/sun-depth.json" 2>&1 | tee "$smoke/sun-depth.log"
-          grep -F 'native sun cascades omit deep receivers beyond legacy range' "$smoke/sun-depth.log"
+            --reference "$GITHUB_WORKSPACE/tests/sun_depth_reference.json" --report "$smoke/sun-depth.json" 2>&1 | tee "$smoke/sun-depth.log"
+          grep -F 'native deep receivers retain sun shadows and raised controls stay exact' "$smoke/sun-depth.log"
           test -s "$smoke/sun-depth.json"
           grep -F 'SUN_DEPTH_RANGE' "$smoke/editor.log" || grep -F 'SUN_DEPTH_RANGE' "$GITHUB_WORKSPACE/build-editor/logs/latest.log"
 

@@ -465,6 +465,23 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
 				"Native focus redo failed");
+			global::_app->bench_tab = e_bench_tab_LIGHT_SOURCE;
+			idVar(global::_app->bench_settings, light_type) = e_tl_type_POINT_LIGHT;
+			action_bench_create(scope, e_bench_button_CREATE, false);
+			obj_timeline* laterTarget = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* candidate = ObjTypeOpt(obj_timeline, id); candidate && candidate->type == e_tl_type_POINT_LIGHT)
+					laterTarget = candidate;
+			check(laterTarget && dialog && dialog->isVisible(), "New focus target fixture missing");
+			const QString laterId = laterTarget->save_id.ToStr().QStr();
+			const QString subjectId = subject->save_id.ToStr().QStr();
+			check(target->findData(laterId) < 0 && target->currentData().toString() == subjectId,
+				"Focus target list did not retain its old snapshot");
+			check(!dialog->findChild<QPushButton*>("cameraFocusRefresh"), "Old focus panel unexpectedly supports refresh");
+			std::fprintf(stderr, "native focus target baseline retains stale snapshot after object creation\n");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
 			auto* bokeh = dialog->findChild<QComboBox*>("cameraBokehShape");
 			auto* bokehApply = dialog->findChild<QPushButton*>("cameraBokehApply");
 			auto* bokehStatus = dialog->findChild<QLabel*>("cameraBokehStatus");

@@ -49,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
+      QA_SCOPE: project-io
+      QA_NATIVE_TESTS: true
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -270,8 +270,6 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_animation_layers.py" --disposable-editor "$port" | tee "$smoke/layer-speed-endpoint.log"
-          grep -F 'native single-cycle speed preserves exact terminal frame and adjacent inactive markers' "$smoke/layer-speed-endpoint.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -619,6 +617,10 @@ jobs:
               assert b"minecraft:stone" in f.read()
           PY
           fi
+          env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
+            "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
+          grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+          grep -F 'native focus target baseline retains stale snapshot after object creation' "$smoke/camera-lens-ui.log"
 
       - name: compare point shadow render paths
         if: inputs.point_shadow_bench

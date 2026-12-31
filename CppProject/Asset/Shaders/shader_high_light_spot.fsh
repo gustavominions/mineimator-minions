@@ -40,6 +40,7 @@ varying vec4 vCustom;
 varying vec4 vColor;
 
 #pragma shady: inline(common_material.MATERIAL_LIB)
+#pragma shady: inline(common_material.MATERIAL_GRAPH_TINT_LIB)
 #pragma shady: inline(common_util.TBN_LIB)
 #pragma shady: inline(common_material.NORMAL_MAP_LIB)
 #pragma shady: inline(common_material.ALPHA_DISCARD_LIB)
@@ -113,7 +114,7 @@ void main()
 	vec3 spec = vec3(0.0);
 	
 	vec2 tex = vTexCoord;
-	vec4 baseColor = texture2D(uTexture, tex) * vColor;
+	vec4 baseColor = texture2D(uTexture, tex) * graphTint(vTexCoord, vColor);
 	vec3 lightCol = uLightColor.rgb * uLightStrength;
 	vec3 goboMask = vec3(1.0);
 	bool areaLight = uLightSpotSharpness < 0.0;
@@ -189,6 +190,8 @@ void main()
 					if (fragCoord.x > 0.0 && fragCoord.y > 0.0 && fragCoord.x < 1.0 && fragCoord.y < 1.0)
 					{
 						float edgeDistance = min(min(fragCoord.x, 1.0 - fragCoord.x), min(fragCoord.y, 1.0 - fragCoord.y));
+						if (uLightSpotSharpness < -1.5)
+							edgeDistance = 0.5 - distance(fragCoord, vec2(0.5, 0.5));
 						difMask = smoothstep(0.0, 0.025, edgeDistance);
 					}
 					else

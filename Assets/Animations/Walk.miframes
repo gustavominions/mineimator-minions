@@ -1,0 +1,73 @@
+{
+	"format": 34,
+	"created_in": "2.0.2",
+	"is_model": true,
+	"tempo": 24,
+	"length": 15,
+	"keyframes": [
+		{
+			"position": 15,
+			"part_name": "left_leg",
+			"values": {
+				"ROT_X": 15
+			}
+		},
+		{
+			"position": 15,
+			"part_name": "right_leg",
+			"values": {
+				"ROT_X": -15
+			}
+		},
+		{
+			"position": 10,
+			"part_name": "right_leg",
+			"values": {
+				"POS_Y": 3,
+				"POS_Z": 2,
+				"ROT_X": 15
+			}
+		},
+		{
+			"position": 10,
+			"part_name": "left_leg",
+			"values": {
+			}
+		},
+		{
+			"position": 5,
+			"part_name": "left_leg",
+			"values": {
+				"ROT_X": -15
+			}
+		},
+		{
+			"position": 5,
+			"part_name": "right_leg",
+			"values": {
+				"ROT_X": 15
+			}
+		},
+		{
+			"position": 0,
+			"part_name": "left_leg",
+			"values": {
+				"POS_Y": 3,
+				"POS_Z": 2,
+				"ROT_X": 15
+			}
+		},
+		{
+			"position": 0,
+			"part_name": "right_leg",
+			"values": {
+			}
+		}
+	],
+	"templates": [
+	],
+	"timelines": [
+	],
+	"resources": [
+	]
+}

@@ -484,6 +484,12 @@ namespace CppProject
 		DefineObjectMember(ID_obj_tab, M_tbx_texture_filtering_level, tbx_texture_filtering_level, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_exposure, tbx_exposure, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_gamma, tbx_gamma, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_warmth, tbx_grade_warmth, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_lift, tbx_grade_lift, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_gamma, tbx_grade_gamma, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_gain, tbx_grade_gain, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_contrast, tbx_grade_contrast, INTEGER_t);
+		DefineObjectMember(ID_obj_tab, M_tbx_grade_pivot, tbx_grade_pivot, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_speed, tbx_glint_speed, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_glint_strength, tbx_glint_strength, INTEGER_t);
 		DefineObjectMember(ID_obj_tab, M_tbx_block_emissive, tbx_block_emissive, INTEGER_t);
@@ -921,6 +927,7 @@ namespace CppProject
 		DefineObjectMember(ID_obj_timeline, M_video_spatial, video_spatial, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_video_texture, video_texture, INTEGER_t);
 		DefineObjectMember(ID_obj_timeline, M_video_sound_play_index, video_sound_play_index, INTEGER_t);
+		DefineObjectMember(ID_obj_timeline, M_area_disk, area_disk, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror, planar_mirror, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror_mix, planar_mirror_mix, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror_roughness, planar_mirror_roughness, VARIANT_t);

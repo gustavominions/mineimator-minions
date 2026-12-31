@@ -34,6 +34,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_production_manifest_ids.py'
 
 permissions:
   contents: read

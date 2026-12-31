@@ -11,13 +11,13 @@ opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
-def call(name, *, error=False, **args):
+def call(tool, *, error=False, **args):
     global rid
     rid += 1
-    req = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode(), headers={"Content-Type": "application/json", "Accept": "application/json"})
+    req = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": tool, "arguments": args}}).encode(), headers={"Content-Type": "application/json", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         result = json.load(resp)["result"]
-    assert bool(result.get("isError")) == error, (name, result)
+    assert bool(result.get("isError")) == error, (tool, result)
     return result["content"][0]["text"] if error else json.loads(result["content"][0]["text"])
 
 with tempfile.TemporaryDirectory(prefix="minions-manifest-id-") as tmp:

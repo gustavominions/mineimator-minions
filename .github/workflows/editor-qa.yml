@@ -192,7 +192,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$smoke/pose.log"
-          grep -F 'native pose import baseline rejects single UTF-8 BOM' "$smoke/pose.log"
+          grep -F 'native pose import accepts single UTF-8 BOM with strict history and unchanged source' "$smoke/pose.log"
           grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$smoke/pose.log"
 
       - name: save native pose evidence

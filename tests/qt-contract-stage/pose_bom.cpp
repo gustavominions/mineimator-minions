@@ -43,10 +43,10 @@ int main(int argc, char** argv)
 		assert(readBytes(path) == data);
 	};
 	verify("plain-copy.mipose", bytes, true);
-	verify("bom.mipose", bom + bytes, false);
+	verify("bom.mipose", bom + bytes, true);
 	QByteArray full = bom + bytes;
 	full.append(QByteArray(PoseFile::MaxBytes - full.size(), ' '));
-	verify("bom-max.mipose", full, false);
+	verify("bom-max.mipose", full, true);
 	verify("bom-over.mipose", full + ' ', false);
 	verify("double.mipose", bom + bom + bytes, false);
 	verify("bom-only.mipose", bom, false);
@@ -57,6 +57,6 @@ int main(int argc, char** argv)
 	verify("bad-utf8.mipose", bom + bad, false);
 	verify("bad-json.mipose", bom + QByteArray("{"), false);
 	assert(readBytes(original) == bytes && readBytes(repeat) == bytes);
-	std::printf("pose BOM baseline rejects optional UTF-8 prefix; canonical SHA256 %s\n",
+	std::printf("pose BOM accepts bounded optional UTF-8 prefix; canonical SHA256 %s\n",
 		QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().constData());
 }

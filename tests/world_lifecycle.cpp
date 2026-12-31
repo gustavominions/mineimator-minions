@@ -222,7 +222,7 @@ namespace CppProject
 			{
 				Section* section = chunk.sections[s];
 				if (!section)
-					throw QString("missing isolated air preview section");
+					section = chunk.sections[s] = new Section(&chunk, s + CHUNK_SECTION_MIN, WorldBox());
 				section->preview.states.Alloc(SECTION_SIZE3, false);
 				if (s & 1)
 					section->preview.blockStyleIndices.Alloc(SECTION_SIZE3);

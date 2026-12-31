@@ -2,6 +2,8 @@
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
+#include "Animation/AnimationLayerMixer.hpp"
+#include <QListWidget>
 #include <QLabel>
 #include <QPointer>
 #include "Asset/Object.hpp"
@@ -2234,6 +2236,296 @@ namespace CppProject
 		catch (const std::exception& error)
 		{
 			std::fprintf(stderr,"native clip range failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static void CheckNativeLayerMoveToPlayheadUi(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(),"Native layer placement fixture directory failed");
+		const QString file=directory.filePath("layer-placement.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("layer-placement");
+		global::_app->project_file=StringType(file);
+		auto createCube=[&]() -> obj_timeline* {
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"Native layer placement bench missing");
+			const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new;
+			bench->shape_type=e_shape_type_CUBE;
+			global::_app->bench_tab=e_bench_tab_SHAPE;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_CUBE)
+						return tl;
+			throw QString("Native layer placement cube missing");
+		};
+		auto* source=createCube();
+		auto* target=createCube();
+		check(source && target && source!=target,"Native independent layer placement cubes missing");
+		if (source->parent!=global::_app->id) tl_set_parent(ScopeAny(source->id),global::_app->id);
+		if (target->parent!=global::_app->id) tl_set_parent(ScopeAny(target->id),global::_app->id);
+		check(source->parent==global::_app->id && target->parent==global::_app->id,"Native layer placement root cubes missing");
+		const QString sourceSave=source->save_id.ToStr().QStr(),targetSave=target->save_id.ToStr().QStr();
+		const std::array<IntType,9> channels{e_value_POS_X,e_value_POS_Y,e_value_POS_Z,
+			e_value_ROT_X,e_value_ROT_Y,e_value_ROT_Z,e_value_SCA_X,e_value_SCA_Y,e_value_SCA_Z};
+		auto keyAt=[&](obj_timeline* tl,double frame,double x) {
+			obj_keyframe* key=nullptr;
+			if (const auto* keys=FindList(tl->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* candidate=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+						candidate && candidate->position.ToReal()==frame)
+						key=candidate;
+			if (!key)
+				key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(tl->id),RealType(frame)));
+			check(key && key->position.ToReal()==frame,"Native layer placement key missing");
+			const std::array<double,9> pose{x,0,0,0,0,0,1,1,1};
+			for (int i=0;i<int(channels.size());++i) key->value[channels[i]]=RealType(pose[i]);
+			key->value[e_value_TRANSITION]=StringType("linear");
+			key->value[e_value_CHANNEL_CURVES]=StringType("");
+			tl->animated=true;
+		};
+		keyAt(source,0,10);
+		keyAt(source,8,26);
+		keyAt(target,0,100);
+		tl_update_list(scope);
+		tl_update_values(ScopeAny(source->id));
+		tl_update_values(ScopeAny(target->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		global::_app->timeline_marker=RealType(4.5);
+		app_update_animate(scope,false,null_,true);
+		const double baseX=target->world_pos.Value(X_).ToReal();
+		const double sourceX=source->world_pos.Value(X_).ToReal();
+		check(baseX==100,"Native layer placement base pose invalid");
+		auto action=[](const QString& name,const QJsonObject& args) {
+			const auto result=ExecuteAnimationLayerAction(name,args);
+			if (!result.ok()) throw result.error;
+			return result.value;
+		};
+		const QString clipId=action("create_animation_layer_clip",{{"save_id",sourceSave},
+			{"name","move clip"},{"start_frame",0},{"end_frame",8}})["clip_id"].toString();
+		const auto movedId=action("set_animation_layer",{{"save_id",targetSave},{"clip_id",clipId},
+			{"start_frame",0},{"speed",1},{"weight",0.5},{"mask",int(LayerPosition)},{"cycles",2},
+			{"fade_in",1.0/3.0},{"fade_out",0.2},{"fade_curve","linear"}})["layer_id"].toString();
+		const auto controlId=action("set_animation_layer",{{"save_id",targetSave},{"clip_id",clipId},
+			{"start_frame",2.25},{"speed",0.75},{"weight",0.25},{"mask",int(LayerRotation)}})["layer_id"].toString();
+		const auto unrelatedId=action("set_animation_layer",{{"save_id",sourceSave},{"clip_id",clipId},
+			{"start_frame",7.125},{"enabled",false}})["layer_id"].toString();
+		check(!clipId.isEmpty() && !movedId.isEmpty() && !controlId.isEmpty() && !unrelatedId.isEmpty(),
+			"Native layer placement catalog or tracks missing");
+		const double activeX=target->world_pos.Value(X_).ToReal();
+		check(activeX<baseX && source->world_pos.Value(X_).ToReal()==sourceX,"Native layer placement animated pose missing");
+		tl_deselect_all();
+		tl_select(ScopeAny(target->id));
+		app_update_tl_edit(scope);
+		QueueAnimationLayerDialog();
+		qApp->processEvents();
+		QPointer<QDialog> dialog;
+		for (auto* widget : QApplication::topLevelWidgets())
+			if (widget->objectName()=="animationLayersDialog") dialog=qobject_cast<QDialog*>(widget);
+		check(dialog && dialog->isVisible(),"Native layer placement panel missing");
+		auto* layerList=dialog->findChild<QListWidget*>("layers");
+		auto* start=dialog->findChild<QLineEdit*>("start");
+		check(layerList && layerList->count()==2 && start,"Native layer placement controls missing");
+		int row=-1;
+		for (int i=0;i<layerList->count();++i)
+			if (layerList->item(i)->data(Qt::UserRole).toString()==movedId) row=i;
+		check(row==0,"Native layer placement authored order differs");
+		layerList->setCurrentRow(row);
+		auto* move=dialog->findChild<QPushButton*>("layerMoveToPlayhead");
+		auto* status=dialog->findChild<QLabel*>("animationLayerStatus");
+		auto* weight=dialog->findChild<QLineEdit*>("weight");
+		auto* speed=dialog->findChild<QLineEdit*>("speed");
+		auto* fadeIn=dialog->findChild<QLineEdit*>("fadeIn");
+		auto* fadeOut=dialog->findChild<QLineEdit*>("fadeOut");
+		auto* cycles=dialog->findChild<QSpinBox*>("cycles");
+		auto* mute=dialog->findChild<QCheckBox*>("mute");
+		auto* curve=dialog->findChild<QComboBox*>("fadeCurve");
+		check(move && move->isVisible() && move->isEnabled() && status && weight && speed && fadeIn &&
+			fadeOut && cycles && mute && curve,"Native layer placement action or fields missing");
+		auto document=[&] { return action("list_animation_layers",{{"include_keys",true}}); };
+		auto selection=[] {
+			QVector<VarType> v{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+					v << VarType(id) << VarType(tl->selected) << VarType(tl->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id)) v << VarType(id) << VarType(key->selected);
+			return v;
+		};
+		auto keys=[&] {
+			QVector<VarType> v;
+			for (const auto* tl : {source,target})
+			{
+				const auto* list=FindList(tl->keyframe_list);
+				check(list,"Native layer placement key list missing");
+				v << tl->save_id << VarType(IntType(list->vec.size()));
+				for (const auto& item : list->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key,"Native layer placement base key missing");
+					v << key->position;
+					for (IntType n=0;n<e_value_amount;++n)
+						v << tl_value_get_save_id(n,key->value.Value(n));
+				}
+			}
+			return v;
+		};
+		tl_deselect_all();
+		tl_select(ScopeAny(source->id));
+		app_update_tl_edit(scope);
+		check(action("set_animation_layer",{{"save_id",targetSave},{"layer_id",controlId},{"clip_id",clipId},
+			{"start_frame",2.25},{"weight",0.3}})["changed"].toBool(),"Native stale layer fixture update failed");
+		const auto staleDocument=document();
+		const auto staleHistory=global::_app->history_amount;
+		const auto staleSelection=selection(), baseKeys=keys();
+		move->click();
+		check(document()==staleDocument && global::_app->history_amount==staleHistory && selection()==staleSelection &&
+			keys()==baseKeys && target->world_pos.Value(X_).ToReal()==activeX &&
+			status->text().contains("Layer changed"),"Native stale layer placement mutated project");
+		check(project_save(scope) && !global::_app->project_changed,"Native layer placement initial clean save failed");
+		auto savedBase=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly),"Native layer placement saved project missing");
+			const auto project=QJsonDocument::fromJson(saved.readAll()).object();
+			QJsonObject base;
+			for (const auto& entry : project["timelines"].toArray())
+			{
+				const auto tl=entry.toObject();
+				const QString id=tl["id"].toString();
+				if (id==sourceSave || id==targetSave)
+					base[id]=QJsonObject{{"defaults",tl["default_values"]},{"keyframes",tl["keyframes"]}};
+			}
+			check(base.size()==2,"Native layer placement serialized base cubes missing");
+			return base;
+		};
+		const auto initialBase=savedBase(), initial=document();
+		const auto beforeSelection=selection();
+		const auto history=global::_app->history_amount;
+		check(global::_app->history_pos==0 && !global::_app->project_changed && layerList->currentItem() &&
+			layerList->currentItem()->data(Qt::UserRole).toString()==movedId && source->selected && !target->selected,
+			"Native layer placement pin or initial state missing");
+		QJsonObject expected=initial;
+		auto tracks=initial["tracks"].toArray();
+		int changedRows=0;
+		for (int t=0;t<tracks.size();++t)
+		{
+			auto track=tracks[t].toObject();
+			if (track["target"].toString()!=targetSave) continue;
+			auto layers=track["layers"].toArray();
+			check(layers.size()==2,"Native layer placement target stack differs");
+			for (int i=0;i<layers.size();++i)
+			{
+				auto layer=layers[i].toObject();
+				if (layer["id"].toString()!=movedId) continue;
+				check(i==0 && layer["start"].toDouble()==0 && layer["fade_in"].toDouble()==1.0/3.0,
+					"Native layer placement exact source values missing");
+				layer["start"]=4.5;
+				layers[i]=layer;
+				++changedRows;
+			}
+			track["layers"]=layers;
+			tracks[t]=track;
+		}
+		expected["tracks"]=tracks;
+		check(changedRows==1,"Native layer placement expected document invalid");
+		start->setText("123");
+		weight->setText("0.9");
+		speed->setText("2.5");
+		fadeIn->setText("99");
+		fadeOut->setText("1");
+		cycles->setValue(4);
+		mute->setChecked(true);
+		curve->setCurrentIndex(curve->findData(QString("smoothstep")));
+		auto draftsPreserved=[&] {
+			return start->text()=="4.5" && weight->text()=="0.9" && speed->text()=="2.5" &&
+				fadeIn->text()=="99" && fadeOut->text()=="1" && cycles->value()==4 && mute->isChecked() &&
+				curve->currentData().toString()=="smoothstep";
+		};
+		move->click();
+		check(document()==expected && keys()==baseKeys && selection()==beforeSelection &&
+			global::_app->history_amount==history+1 && global::_app->history_pos==0 && global::_app->project_changed &&
+			target->world_pos.Value(X_).ToReal()==baseX && source->world_pos.Value(X_).ToReal()==sourceX &&
+			draftsPreserved() && layerList->currentItem()->data(Qt::UserRole).toString()==movedId,
+			"Native exact playhead placement or draft isolation failed");
+		check(project_save(scope) && !global::_app->project_changed && savedBase()==initialBase,
+			"Native layer placement altered saved authored base keys");
+		const auto noOpHistory=global::_app->history_amount;
+		const auto noOpSelection=selection();
+		move->click();
+		check(document()==expected && keys()==baseKeys && selection()==noOpSelection && !global::_app->project_changed &&
+			global::_app->history_amount==noOpHistory && global::_app->history_pos==0 && draftsPreserved() &&
+			status->text().contains("already starts"),"Native repeat placement was not an exact clean no-op");
+		action_toolbar_undo(scope);
+		check(document()==initial && keys()==baseKeys && target->world_pos.Value(X_).ToReal()==activeX &&
+			global::_app->history_pos==1 && global::_app->project_changed,"Native layer placement undo failed");
+		action_toolbar_redo(scope);
+		check(document()==expected && keys()==baseKeys && target->world_pos.Value(X_).ToReal()==baseX &&
+			global::_app->history_pos==0 && global::_app->project_changed,"Native layer placement redo failed");
+		check(project_save(scope) && !global::_app->project_changed && savedBase()==initialBase,
+			"Native layer placement redo altered serialized base keys");
+		check(project_load(scope,StringType(file),true) && document()==expected && !global::_app->project_changed,
+			"Native layer placement reopened catalog or track differs");
+		auto* reopened=ObjTypeOpt(obj_timeline,save_id_find(StringType(targetSave)).ToInt());
+		check(reopened,"Native layer placement target lost on load");
+		global::_app->timeline_marker=RealType(4.5);
+		app_update_animate(scope,false,null_,true);
+		check(reopened->world_pos.Value(X_).ToReal()==baseX && project_save(scope) && savedBase()==initialBase &&
+			document()==expected && !global::_app->project_changed,"Native layer placement reopened pose or persisted base differs");
+		qApp->processEvents();
+		check(!dialog || !dialog->isVisible(),"Native layer placement panel survived project load");
+		std::fprintf(stderr,"native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeLayerMoveToPlayheadUiTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native layer playhead startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeLayerMoveToPlayheadUi(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native layer playhead failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native layer playhead failed: %s\n",error.what());
 			std::fflush(stderr);
 			qApp->exit(1);
 		}
@@ -4486,7 +4778,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativeLayerMoveToPlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

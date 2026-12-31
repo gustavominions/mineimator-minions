@@ -241,7 +241,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native selected clip authored key parity
+      - name: smoke test with xvfb
         timeout-minutes: 25
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -273,9 +273,9 @@ jobs:
           xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
-          env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_ANIMATION_CLIP_RANGE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/clip-range-ui-xvfb.log" -s "$display_args" \
-            "$app" --gfx gl --no-mcp > "$smoke/clip-range-ui.log" 2>&1
-          grep -F 'native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed' "$smoke/clip-range-ui.log"
+          env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
+            "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
+          grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"
           exit 0
           xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
             sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
@@ -424,6 +424,8 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" | tee "$smoke/pose-recipe.log"
+            grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$smoke/pose-recipe.log"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
@@ -434,6 +436,7 @@ jobs:
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             mapfile -t display_env < "$smoke/display.env"
@@ -649,6 +652,9 @@ jobs:
             grep -F 'native subtree hide and lock preserve overlapping selection undo redo and exact persisted targets' "$smoke/keyframe-paste.log"
             grep -F 'native planar mirror mix roughness tint record grouped history and exact persisted controls' "$smoke/keyframe-paste.log"
             grep -F 'native rejected asset import preserves clean project redo and load format before valid retry' "$smoke/keyframe-paste.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_ANIMATION_CLIP_RANGE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/clip-range-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/clip-range-ui.log" 2>&1
+            grep -F 'native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed' "$smoke/clip-range-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST=1 timeout 180 xvfb-run -a -e "$smoke/font-reload-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/font-reload.log" 2>&1
             grep -F 'native font reload initial zoom ' "$smoke/font-reload.log"

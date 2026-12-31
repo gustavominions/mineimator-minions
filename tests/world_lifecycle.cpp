@@ -2431,6 +2431,248 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
+
+	static void CheckNativeGoboCenterCrop(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid() && QDir(directory.path()).mkpath("source") &&
+			QDir(directory.path()).mkpath("project"), "Native gobo crop fixture directory failed");
+		const QString folder=directory.filePath("project"), file=directory.filePath("project/gobo-crop.miproject");
+		const QString source=directory.filePath("source/circle.png"), local=directory.filePath("project/circle.png");
+		global::_app->project_folder=StringType(folder);
+		global::_app->project_name=StringType("gobo-crop");
+		global::_app->project_file=StringType(file);
+		QImage image(64,32,QImage::Format_RGBA8888);
+		for (int y=0; y<32; ++y)
+			for (int x=0; x<64; ++x)
+			{
+				const double dx=x+.5-32, dy=y+.5-16;
+				image.setPixelColor(x,y,dx*dx+dy*dy<=49 ? QColor(Qt::white) : QColor(Qt::black));
+			}
+		check(image.save(source), "Native gobo fixture source image failed");
+		auto read=[&](const QString& path) {
+			QFile input(path);
+			check(input.open(QIODevice::ReadOnly), "Native gobo file unavailable");
+			return input.readAll();
+		};
+		const auto bytes=read(source);
+		const auto existing=Object::GetAll(ID_obj_resource);
+		action_res_image_load(scope,StringType(source),e_res_type_TEXTURE);
+		obj_resource* resource=nullptr;
+		for (IntType id : Object::GetAll(ID_obj_resource))
+			if (!existing.contains(id))
+			{
+				check(!resource, "Native gobo imported extra resource");
+				resource=ObjTypeOpt(obj_resource,id);
+			}
+		check(resource && resource->ready && resource->texture>0 && texture_width(resource->texture)==64 &&
+			texture_height(resource->texture)==32 && read(local)==bytes, "Native gobo resource or dimensions invalid");
+		const QString resourceSave=resource->save_id.ToStr().QStr();
+		auto create=[&](IntType type) {
+			auto* light=ObjTypeOpt(obj_timeline,new_tl(type));
+			check(light && light->animated, "Native gobo light fixture missing");
+			return light;
+		};
+		auto* point=create(e_tl_type_POINT_LIGHT);
+		auto* spot=create(e_tl_type_SPOT_LIGHT);
+		auto* rect=create(e_tl_type_AREA_LIGHT);
+		auto* disk=create(e_tl_type_AREA_LIGHT);
+		disk->area_disk=true;
+		const QString pointSave=point->save_id.ToStr().QStr(), spotSave=spot->save_id.ToStr().QStr(),
+			rectSave=rect->save_id.ToStr().QStr(), diskSave=disk->save_id.ToStr().QStr();
+		const std::array<IntType,4> channels{e_value_LIGHT_SPOT_GOBO_H_OFFSET,e_value_LIGHT_SPOT_GOBO_V_OFFSET,
+			e_value_LIGHT_SPOT_GOBO_H_REPEAT,e_value_LIGHT_SPOT_GOBO_V_REPEAT};
+		using Crop=std::array<RealType,4>;
+		const Crop original{.125,.125,.75,.75}, neutral{0,0,1,1};
+		const Crop square{.25,0,.5,1}, wide{0,.25,1,.5}, fractional{.32143,0,.35714,1};
+		auto keyAt=[&](obj_timeline* light, RealType frame, RealType width, RealType height, bool textured, const Crop& crop) {
+			auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(light->id),frame));
+			check(key && key->position.ToReal()==frame, "Native gobo key missing");
+			key->value[e_value_TEXTURE_OBJ]=textured ? VarType(resource->id) : VarType(null_);
+			key->value[e_value_LIGHT_STRENGTH]=RealType(.75);
+			key->value[e_value_LIGHT_COLOR]=make_color_rgb(224,192,160);
+			key->value[e_value_LIGHT_RANGE]=IntType(200);
+			key->value[e_value_ROT_X]=IntType(35);
+			key->value[e_value_ROT_Z]=IntType(20);
+			if (light->type==e_tl_type_AREA_LIGHT)
+			{
+				key->value[e_value_LIGHT_AREA_SIZE_X]=width;
+				key->value[e_value_LIGHT_AREA_SIZE_Z]=height;
+			}
+			for (int n=0; n<4; ++n)
+				key->value[channels[n]]=crop[n];
+			key->value[e_value_TRANSITION]=StringType("linear");
+			return key;
+		};
+		auto* invalid=keyAt(point,0,0,0,false,neutral);
+		auto* spotKey=keyAt(spot,0,80,80,true,original);
+		auto* missing=keyAt(spot,10,80,80,false,original);
+		auto* squareKey=keyAt(rect,0,80,80,true,original);
+		auto* wideKey=keyAt(rect,10,80,20,true,original);
+		auto* fractionKey=keyAt(rect,15,50,70,true,original);
+		auto* matched=keyAt(rect,20,80,40,true,neutral);
+		auto* degenerate=keyAt(rect,30,0,80,true,original);
+		auto* diskKey=keyAt(disk,0,80,20,true,original);
+		tl_update_list(scope);
+		for (auto* light : {point,spot,rect,disk}) tl_update_values(ScopeAny(light->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		auto select=[&](obj_keyframe* key) {
+			tl_deselect_all();
+			global::_app->timeline_marker=key->position;
+			tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+		};
+		auto authored=[&](IntType overrideKey=null_, const Crop& crop=Crop{}) {
+			QVector<VarType> result;
+			for (const QString& save : {pointSave,spotSave,rectSave,diskSave})
+			{
+				const auto* light=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+				check(light, "Native gobo light lost");
+				const auto* keys=FindList(light->keyframe_list);
+				check(keys, "Native gobo light key list lost");
+				result << VarType(light->save_id) << VarType(light->type) << VarType(light->area_disk)
+					<< VarType(light->shadows) << VarType(light->realistic_falloff)
+					<< VarType(light->hide) << VarType(light->lock) << VarType(IntType(keys->vec.size()));
+				for (const auto& item : keys->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key, "Native gobo key lost");
+					result.append(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+					{
+						VarType value=key->value.Value(v);
+						if (key->id==overrideKey)
+							for (int n=0; n<4; ++n)
+								if (v==channels[n]) value=crop[n];
+						result.append(tl_value_get_save_id(v,value));
+					}
+				}
+			}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* light=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(light->selected) << VarType(light->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		auto state=[&] {
+			auto result=selection();
+			result << VarType(global::_app->history_amount) << VarType(global::_app->history_pos)
+				<< VarType(global::_app->project_changed) << VarType(global::_app->timeline_record_keyframes);
+			return result;
+		};
+		auto reject=[&](obj_timeline* light) {
+			const auto before=state(), values=authored();
+			check(!ApplyLightGoboCenterCrop(light) && state()==before && authored()==values,
+				"Rejected native gobo crop mutated editor or keys");
+		};
+		tl_deselect_all();
+		reject(spot);
+		select(invalid);
+		invalid->value[e_value_TEXTURE_OBJ]=resource->id;
+		reject(point);
+		invalid->value[e_value_TEXTURE_OBJ]=null_;
+		select(missing);
+		reject(spot);
+		missing->value[e_value_TEXTURE_OBJ]=global::mc_res;
+		reject(spot);
+		missing->value[e_value_TEXTURE_OBJ]=null_;
+		select(spotKey);
+		resource->ready=false;
+		reject(spot);
+		resource->ready=true;
+		select(squareKey);
+		tl_keyframe_select(wideKey->id);
+		app_update_tl_edit(scope);
+		reject(rect);
+		select(squareKey);
+		tl_keyframe_select(spotKey->id);
+		app_update_tl_edit(scope);
+		reject(rect);
+		select(squareKey);
+		global::_app->timeline_marker=IntType(10);
+		reject(rect);
+		select(matched);
+		reject(rect);
+		select(degenerate);
+		reject(rect);
+		select(squareKey);
+		check(project_save(scope) && !global::_app->project_changed, "Native gobo initial save failed");
+		auto savedKeys=[&] {
+			QJsonParseError error;
+			const auto project=QJsonDocument::fromJson(read(file),&error);
+			check(error.error==QJsonParseError::NoError && project.isObject(), "Native gobo save invalid");
+			QJsonObject result;
+			for (const auto& entry : project.object()["timelines"].toArray())
+			{
+				const auto row=entry.toObject();
+				const QString id=row["id"].toString();
+				if (id==pointSave || id==spotSave || id==rectSave || id==diskSave)
+				{
+					check(row["default_values"].isObject() && row["keyframes"].isObject(), "Native gobo serialized keys missing");
+					result[id]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]},
+						{"area_disk",row["area_disk"]},{"shadows",row["shadows"]},{"realistic_falloff",row["realistic_falloff"]},
+						{"hide",row["hide"]},{"lock",row["lock"]}};
+				}
+			}
+			check(result.size()==4, "Native gobo saved lights missing");
+			result["resources"]=project.object()["resources"];
+			return result;
+		};
+		auto expected=savedKeys();
+		struct Edit { obj_timeline* light; obj_keyframe* key; QString id; Crop crop; };
+		const Edit edits[]{{rect,squareKey,rectSave,square},{rect,wideKey,rectSave,wide},
+			{rect,fractionKey,rectSave,fractional},{disk,diskKey,diskSave,square},{spot,spotKey,spotSave,square}};
+		const char* fields[]{"LIGHT_SPOT_GOBO_H_OFFSET","LIGHT_SPOT_GOBO_V_OFFSET",
+			"LIGHT_SPOT_GOBO_H_REPEAT","LIGHT_SPOT_GOBO_V_REPEAT"};
+		for (const auto& edit : edits)
+		{
+			select(edit.key);
+			const auto before=authored(), after=authored(edit.key->id,edit.crop), beforeSelection=selection();
+			const auto history=global::_app->history_amount;
+			global::_app->timeline_record_keyframes=true;
+			check(ApplyLightGoboCenterCrop(edit.light) && global::_app->timeline_record_keyframes &&
+				authored()==after && selection()==beforeSelection && global::_app->history_amount==history+1 &&
+				global::_app->history_pos==0 && global::_app->project_changed, "Native gobo crop values or recording isolation failed");
+			global::_app->timeline_record_keyframes=false;
+			reject(edit.light);
+			action_toolbar_undo(scope);
+			check(authored()==before && global::_app->history_pos==1, "Native gobo grouped undo failed");
+			action_toolbar_redo(scope);
+			check(authored()==after && global::_app->history_pos==0, "Native gobo grouped redo failed");
+			auto row=expected[edit.id].toObject();
+			auto frames=row["keyframes"].toObject();
+			const QString frame=QString::number(qlonglong(edit.key->position.ToInt()));
+			auto key=frames[frame].toObject();
+			for (int n=0; n<4; ++n)
+			{
+				check(key[fields[n]].isDouble() && !row["defaults"].toObject().contains(fields[n]),
+					"Native gobo fixture unexpected saved defaults");
+				if (edit.crop[n]==neutral[n]) key.remove(fields[n]);
+				else key[fields[n]]=edit.crop[n];
+			}
+			frames[frame]=key;
+			row["keyframes"]=frames;
+			expected[edit.id]=row;
+		}
+		check(project_save(scope) && !global::_app->project_changed && savedKeys()==expected && read(local)==bytes,
+			"Native gobo crop serialized unrelated values or resource bytes changed");
+		check(project_load(scope,StringType(file),true) && !global::_app->project_changed, "Native gobo reopen failed");
+		check(save_id_find(StringType(resourceSave))!=null_ && project_save(scope) &&
+			!global::_app->project_changed && savedKeys()==expected && read(local)==bytes,
+			"Native gobo canonical reopen changed crop or resource");
+		std::fprintf(stderr,"native gobo center crop preserves authored channels, texture aspect, grouped history and canonical persistence passed\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -2462,6 +2704,8 @@ namespace CppProject
 			popup_close(scope);
 			project_reset(scope);
 			CheckNativeLightStrengthStops(scope);
+			project_reset(scope);
+			CheckNativeGoboCenterCrop(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
 			project_reset(scope);

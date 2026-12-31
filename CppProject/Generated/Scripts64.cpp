@@ -7,9 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include <cstdio>
-#endif
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
@@ -192,41 +189,6 @@ namespace CppProject
 		{
 			sInt(project_changed) = false;
 			sBool(recent_add_wait) = true;
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			if (qEnvironmentVariableIntValue("MINEIMATOR_GOBO_CROP_UI_QA") == 1 &&
-				global::_app->project_name.ToStr().QStr() == QStringLiteral("gobo crop fixture"))
-			{
-				auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
-				if (light && type_is_light(light->type) && light->animated)
-					for (IntType k = 0; k < ds_list_size(light->keyframe_list); ++k)
-					{
-						auto* key = ObjTypeOpt(obj_keyframe, DsList(light->keyframe_list).Value(k).ToInt());
-						if (!key || key->position != global::_app->timeline_marker)
-							continue;
-						tl_deselect_all();
-						tl_keyframe_select(key->id);
-						app_update_tl_edit(self);
-						if (auto* tab = ObjTypeOpt(obj_tab, global::_app->frame_editor))
-						{
-							tab_show(self, tab->id, true);
-							if (auto* scroll = ObjTypeOpt(obj_scrollbar, tab->scroll))
-							{
-								scroll->value = IntType(0);
-								scroll->value_goal = IntType(0);
-							}
-							for (IntType i = 0; i < tab->category_amount; ++i)
-							{
-								const VarType category = tab->category.Value(i);
-								if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
-									entry->show = category == tab->light;
-							}
-							std::fprintf(stderr, "GOBO_UI_SETUP frame=%.0f\n", key->position.ToReal());
-							std::fflush(stderr);
-						}
-						break;
-					}
-			}
-#endif
 		}
 		return true;
 	}

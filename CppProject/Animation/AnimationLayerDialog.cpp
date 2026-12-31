@@ -1,6 +1,8 @@
 #include "AnimationLayerDialog.hpp"
 #include "AnimationLayerRuntime.hpp"
 #include "AnimationLayerService.hpp"
+#include "Mcp/KeyframeBatch.hpp"
+#include "Asset/DataStructure.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -104,10 +106,16 @@ namespace CppProject
 				clipName->setMaxLength(256);
 				captureStart = new QLineEdit("0");
 				captureEnd = new QLineEdit("0");
+				TargetName(captureStart, "captureStart");
+				TargetName(captureEnd, "captureEnd");
 				captureForm->addRow("Name", clipName);
 				captureForm->addRow("First frame", captureStart);
 				captureForm->addRow("Last frame", captureEnd);
 				library->addLayout(captureForm);
+				selectedRange = new QPushButton("Use selected key range");
+				TargetName(selectedRange, "captureSelectedRange");
+				selectedRange->setToolTip("Use the first and last selected keys on this cube. Capture includes every base key between them.");
+				library->addWidget(selectedRange);
 				capture = new QPushButton("Capture linear base keyframes");
 				renameClip = new QPushButton("Rename selected clip");
 				removeClip = new QPushButton("Delete unused clip");
@@ -199,6 +207,7 @@ namespace CppProject
 				columns->addWidget(tracksBox, 1);
 				root->addLayout(columns, 1);
 				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
+				TargetName(status, "animationLayerStatus");
 				status->setWordWrap(true);
 				root->addWidget(status);
 
@@ -207,6 +216,7 @@ namespace CppProject
 				connect(saveClip, &QPushButton::clicked, this, [this] { ChooseClipFile(true); });
 				connect(loadClip, &QPushButton::clicked, this, [this] { ChooseClipFile(false); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
+				connect(selectedRange, &QPushButton::clicked, this, [this] { UseSelectedRange(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
 				connect(renameClip, &QPushButton::clicked, this, [this]
 				{
@@ -358,6 +368,7 @@ namespace CppProject
 				const bool clipSelected = !SelectedId(clips).isEmpty();
 				const bool layerSelected = !SelectedId(layers).isEmpty();
 				capture->setEnabled(idle && cube);
+				selectedRange->setEnabled(idle && cube);
 				renameClip->setEnabled(idle && clipSelected);
 				removeClip->setEnabled(idle && clipSelected);
 				saveClip->setEnabled(idle && clipSelected);
@@ -510,6 +521,47 @@ namespace CppProject
 				status->setText("Saved to project history.");
 			}
 
+			void UseSelectedRange()
+			{
+				const auto* tl = FindAnimationLayerTarget(targetId);
+				if (!AnimationLayerEditorIdle() || !tl || tl->type != e_tl_type_CUBE)
+				{
+					status->setText("Choose a cube and finish the current editor operation.");
+					return;
+				}
+				bool found = false;
+				double first = 0, last = 0;
+				if (const auto* keys = FindList(tl->keyframe_list))
+					for (const auto& entry : keys->vec)
+					{
+						const auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+						if (!key || key->timeline != tl->id || !key->selected)
+							continue;
+						const double frame = key->position.ToReal();
+						if (!ValidKeyframeFrame(frame))
+						{
+							status->setText("Selected keys must have nonnegative integer frames.");
+							return;
+						}
+						if (!found)
+							first = last = frame;
+						else
+						{
+							if (frame < first) first = frame;
+							if (frame > last) last = frame;
+						}
+						found = true;
+					}
+				if (!found)
+				{
+					status->setText("Select keyframes on this cube.");
+					return;
+				}
+				captureStart->setText(Number(first));
+				captureEnd->setText(Number(last));
+				status->setText("Range set. Capture includes all base keys in the span.");
+			}
+
 			void Capture()
 			{
 				bool firstOk = false, lastOk = false;
@@ -532,27 +584,12 @@ namespace CppProject
 				const double startValue = start->text().toDouble(&startOk);
 				const double speedValue = speed->text().toDouble(&speedOk);
 				const double weightValue = weight->text().toDouble(&weightOk);
-				const double fadeInPercent = fadeIn->text().toDouble(&fadeInOk);
-				const double fadeOutPercent = fadeOut->text().toDouble(&fadeOutOk);
-				double fadeInValue = fadeInPercent / 100.0;
-				double fadeOutValue = fadeOutPercent / 100.0;
+				const double fadeInValue = fadeIn->text().toDouble(&fadeInOk) / 100.0;
+				const double fadeOutValue = fadeOut->text().toDouble(&fadeOutOk) / 100.0;
 				if (!startOk || !speedOk || !weightOk || !fadeInOk || !fadeOutOk)
 				{
 					status->setText("Start, speed, weight and fades must be numbers.");
 					return;
-				}
-				if (existing && track)
-				{
-					const QString id = SelectedId(layers);
-					for (const auto& layer : *track)
-						if (layer.id == id)
-						{
-							if (fadeInPercent == layer.sample.fadeIn * 100.0)
-								fadeInValue = layer.sample.fadeIn;
-							if (fadeOutPercent == layer.sample.fadeOut * 100.0)
-								fadeOutValue = layer.sample.fadeOut;
-							break;
-						}
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
@@ -645,6 +682,7 @@ namespace CppProject
 			QComboBox* mask;
 			QCheckBox* mute;
 			QPushButton* capture;
+			QPushButton* selectedRange;
 			QPushButton* renameClip;
 			QPushButton* removeClip;
 			QPushButton* saveClip;

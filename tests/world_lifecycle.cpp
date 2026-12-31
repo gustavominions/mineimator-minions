@@ -1,10 +1,15 @@
 #include "World/World.hpp"
 #include "Animation/ChannelCurves.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/AnimationLayerService.hpp"
+#include <QLabel>
+#include <QPointer>
 #include "Asset/Object.hpp"
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include <cmath>
+#include <array>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -1945,6 +1950,247 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeAnimationClipRangeUi(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native clip range fixture directory failed");
+		const QString file=directory.filePath("clip-range.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("clip-range");
+		global::_app->project_file=StringType(file);
+		auto createCube=[&]() -> obj_timeline* {
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench, "Native clip range bench missing");
+			const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new;
+			bench->shape_type=e_shape_type_CUBE;
+			global::_app->bench_tab=e_bench_tab_SHAPE;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_CUBE)
+						return tl;
+			throw QString("Native clip range cube missing");
+		};
+		auto* source=createCube();
+		auto* other=createCube();
+		check(source && other && source!=other, "Native clip range distinct cubes missing");
+		const QString sourceSave=source->save_id.ToStr().QStr(), otherSave=other->save_id.ToStr().QStr();
+		const std::array<IntType,9> channels{e_value_POS_X,e_value_POS_Y,e_value_POS_Z,
+			e_value_ROT_X,e_value_ROT_Y,e_value_ROT_Z,e_value_SCA_X,e_value_SCA_Y,e_value_SCA_Z};
+		auto poseFor=[](double frame) {
+			return QJsonArray{2*frame,frame+1,-frame,0,frame,0,1,1,1};
+		};
+		auto keyAt=[&](obj_timeline* tl, double frame) -> obj_keyframe* {
+			obj_keyframe* key=nullptr;
+			if (const auto* keys=FindList(tl->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* candidate=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+						candidate && candidate->position.ToReal()==frame)
+						key=candidate;
+			if (!key)
+				key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(tl->id),RealType(frame)));
+			check(key && key->position.ToReal()==frame, "Native clip range key missing");
+			const auto pose=poseFor(frame);
+			for (int i=0; i<int(channels.size()); ++i)
+				key->value[channels[i]]=RealType(pose[i].toDouble());
+			key->value[e_value_TRANSITION]=StringType("linear");
+			key->value[e_value_CHANNEL_CURVES]=StringType("");
+			tl->animated=true;
+			return key;
+		};
+		for (double frame : {0.0,7.0,15.0}) keyAt(source,frame);
+		auto* startKey=keyAt(source,4);
+		auto* endKey=keyAt(source,10);
+		auto* fractionalKey=keyAt(source,30.5);
+		auto* otherKey=keyAt(other,100);
+		check(!sourceSave.isEmpty() && !otherSave.isEmpty() && startKey && endKey && fractionalKey && otherKey,
+			"Native clip range authored fixture incomplete");
+		tl_update_list(scope);
+		tl_update_values(ScopeAny(source->id));
+		tl_update_values(ScopeAny(other->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		tl_deselect_all();
+		tl_select(ScopeAny(source->id));
+		app_update_tl_edit(scope);
+		QueueAnimationLayerDialog();
+		qApp->processEvents();
+		QPointer<QDialog> dialog;
+		for (auto* widget : QApplication::topLevelWidgets())
+			if (widget->objectName()=="animationLayersDialog")
+				dialog=qobject_cast<QDialog*>(widget);
+		check(dialog && dialog->isVisible(), "Native animation clip dialog absent");
+		auto* capture=dialog->findChild<QPushButton*>("capture");
+		check(capture && capture->isEnabled(), "Native clip Capture control missing");
+		auto* range=dialog->findChild<QPushButton*>("captureSelectedRange");
+		auto* first=dialog->findChild<QLineEdit*>("captureStart");
+		auto* last=dialog->findChild<QLineEdit*>("captureEnd");
+		auto* name=dialog->findChild<QLineEdit*>("clipName");
+		auto* status=dialog->findChild<QLabel*>("animationLayerStatus");
+		check(range && range->isVisible() && range->isEnabled() && first && last && name && status,
+			"Native selected clip capture range controls missing");
+		auto document=[]() {
+			const auto result=ExecuteAnimationLayerAction("list_animation_layers",{{"include_keys",true}});
+			if (!result.ok()) throw result.error;
+			return result.value;
+		};
+		const auto empty=document();
+		check(empty["clips"].toArray().isEmpty() && empty["tracks"].toArray().isEmpty(), "Native clip fixture library not empty");
+		auto keys=[&] {
+			QVector<VarType> result;
+			for (const QString& save : {sourceSave,otherSave})
+			{
+				const auto* tl=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+				check(tl, "Native clip fixture cube lost");
+				const auto* list=FindList(tl->keyframe_list);
+				check(list, "Native clip fixture key list lost");
+				result.append(tl->save_id);
+				result.append(IntType(list->vec.size()));
+				for (const auto& item : list->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key, "Native clip fixture key lost");
+					result.append(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+						result.append(tl_value_get_save_id(v,key->value.Value(v)));
+				}
+			}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(tl->selected) << VarType(tl->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		auto state=[&] {
+			auto result=selection();
+			result << VarType(global::_app->history_amount) << VarType(global::_app->history_pos) << VarType(global::_app->project_changed);
+			return result;
+		};
+		first->setText("1");
+		last->setText("2");
+		auto reject=[&](const QString& error) {
+			const auto before=state(), authored=keys();
+			range->click();
+			check(first->text()=="1" && last->text()=="2" && status->text().contains(error) &&
+				state()==before && keys()==authored && document()==empty, "Rejected clip range mutated editor or fields");
+		};
+		reject("Select keyframes on this cube");
+		tl_deselect_all();
+		tl_keyframe_select(otherKey->id);
+		app_update_tl_edit(scope);
+		reject("Select keyframes on this cube");
+		tl_keyframe_select(fractionalKey->id);
+		app_update_tl_edit(scope);
+		reject("nonnegative integer");
+		tl_deselect_all();
+		fractionalKey->position=IntType(30);
+		tl_update_length();
+		check(project_save(scope) && !global::_app->project_changed, "Native clip range initial clean save failed");
+		tl_keyframe_select(endKey->id);
+		tl_keyframe_select(otherKey->id);
+		tl_keyframe_select(startKey->id);
+		app_update_tl_edit(scope);
+		const auto authored=keys(), beforeSelection=selection(), before=state();
+		const auto history=global::_app->history_amount;
+		check(global::_app->history_pos==0 && !global::_app->project_changed && startKey->selected &&
+			endKey->selected && otherKey->selected && source->keyframe_select_amount==2 && other->keyframe_select_amount==1,
+			"Native clip source and unrelated selected keys missing");
+		range->click();
+		check(first->text()=="4" && last->text()=="10" && status->text().contains("all base keys") &&
+			keys()==authored && state()==before && document()==empty, "Selected range was not an exact read-only span");
+		name->setText("selected motion");
+		capture->click();
+		const auto captured=document();
+		const QJsonArray clips=captured["clips"].toArray();
+		check(clips.size()==1 && captured["tracks"].toArray().isEmpty(), "Native range capture did not create one clip");
+		const auto clip=clips.first().toObject();
+		const QString clipId=clip["id"].toString();
+		const QJsonArray expectedKeys{
+			QJsonObject{{"frame",0},{"pose",poseFor(4)}},
+			QJsonObject{{"frame",3},{"pose",poseFor(7)}},
+			QJsonObject{{"frame",6},{"pose",poseFor(10)}}
+		};
+		const QJsonObject expectedClip{{"id",clipId},{"name","selected motion"},
+			{"tempo",global::_app->project_tempo.ToReal()},{"keys",expectedKeys}};
+		check(!clipId.isEmpty() && clip==expectedClip && keys()==authored && selection()==beforeSelection &&
+			global::_app->history_amount==history+1 && global::_app->history_pos==0 && global::_app->project_changed,
+			"Native selected range capture lost normalized endpoints or intervening base key");
+		action_toolbar_undo(scope);
+		check(document()==empty && keys()==authored && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==1, "Native selected clip capture undo failed");
+		action_toolbar_redo(scope);
+		check(document()==captured && keys()==authored && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==0, "Native selected clip capture redo failed");
+		check(project_save(scope) && !global::_app->project_changed, "Native selected clip capture save failed");
+		QFile saved(file);
+		check(saved.open(QIODevice::ReadOnly), "Native selected clip saved file missing");
+		const auto persisted=QJsonDocument::fromJson(saved.readAll()).object();
+		saved.close();
+		check(persisted["animation_layers"].toObject()==captured, "Native selected clip serialized values differ");
+		check(project_load(scope,StringType(file),true) && document()==captured && keys()==authored &&
+			!global::_app->project_changed, "Native selected clip reopened values differ");
+		qApp->processEvents();
+		check(!dialog || !dialog->isVisible(), "Native clip panel survived project reset");
+		std::fprintf(stderr,"native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeAnimationClipRangeUiTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_ANIMATION_CLIP_RANGE_UI_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native clip range startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeAnimationClipRangeUi(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native clip range failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native clip range failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -3881,8 +4127,298 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeFontReloadFallbackTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native font reload fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native font reload startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create native font reload fixture");
+			const QString project = directory.filePath("text.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(project);
+			global::_app->project_name = StringType("font reload");
+			const StringType bundledFont = fonts_directory + StringType("noto_regular.ttf");
+			const QString source = bundledFont.QStr();
+			const QByteArray fontBytes = read(source);
+			const QString active = directory.filePath("restored.ttf");
+			const QString control = directory.filePath("control.ttf");
+			const QString absent = directory.filePath("temporarily-unavailable.ttf");
+			check(QFile::copy(source, active) && QFile::copy(source, control) && read(active) == fontBytes &&
+				read(control) == fontBytes, "cannot create native font copies");
+			auto makeFont = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_FONT);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_FONT, "cannot create native font resource");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready && !resource->font_minecraft, "valid custom font did not load");
+				return id;
+			};
+			const IntType activeId = makeFont(active), controlId = makeFont(control);
+			auto* activeFont = ObjTypeOpt(obj_resource, activeId);
+			const VarType activeSaveId = activeFont->save_id;
+			const VarType controlSaveId = ObjTypeOpt(obj_resource, controlId)->save_id;
+			const IntType textId = new_tl(e_tl_type_TEXT);
+			auto* text = ObjTypeOpt(obj_timeline, textId);
+			check(text != nullptr && !text->has_temp, "cannot create standalone native text");
+			text->text_font = activeId;
+			const VarType textSaveId = text->save_id;
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			const StringType sample("Native font reload: typography");
+			const IntType preview = global::_app->res_preview;
+			check(ObjTypeOpt(obj_preview, preview) != nullptr, "missing native resource preview");
+			auto metrics = [&](IntType id) {
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->ready && res_eval_font(id) == id, "font resource is not ready");
+				std::array<double, 6> values{};
+				const IntType oldFont = draw_get_font();
+				const std::array<IntType, 3> fonts{resource->font, resource->font_no_aa, resource->font_preview};
+				for (size_t i = 0; i < fonts.size(); ++i)
+				{
+					check(font_exists(fonts[i]), "missing native font atlas");
+					draw_set_font(fonts[i]);
+					values[i * 2] = string_width(sample);
+					values[i * 2 + 1] = string_height(sample);
+				}
+				draw_set_font(oldFont);
+				return values;
+			};
+			auto zoom = [&](IntType id) {
+				idVar(preview, view_width) = IntType(640);
+				idVar(preview, view_height) = IntType(480);
+				idReal(preview, xyangle) = IntType(45);
+				idReal(preview, zangle) = IntType(20);
+				idReal(preview, fov) = IntType(45);
+				preview_zoom_text(preview, sample, id);
+				return double(idReal(preview, zoom));
+			};
+			const auto initial = metrics(activeId);
+			const double initialZoom = zoom(activeId);
+			check(initial == metrics(controlId) && initialZoom == zoom(controlId) && initial[0] > 0 &&
+				initial[1] > 0 && std::isfinite(initialZoom), "native font controls differ");
+			auto reload = [&]() {
+				global::res_edit = activeId;
+				action_res_reload(scope);
+				check(ObjTypeOpt(obj_resource, activeId) == activeFont && activeFont->save_id == activeSaveId &&
+					ObjTypeOpt(obj_timeline, textId) == text && text->text_font == activeId,
+					"font reload changed resource identity or text binding");
+			};
+			check(QFile::rename(active, absent) && !QFileInfo::exists(active), "cannot move temporary font aside");
+			reload();
+			check(activeFont->font_minecraft && metrics(activeId) != initial,
+				"missing font did not enter native Minecraft fallback");
+			const double fallbackZoom = zoom(activeId);
+			check(QFile::rename(absent, active) && read(active) == fontBytes, "cannot restore temporary font");
+			reload();
+			const auto restored = metrics(activeId);
+			const double restoredZoom = zoom(activeId);
+			check(restored == initial && restored == metrics(controlId), "restored custom glyph metrics differ from fresh control");
+			check(!activeFont->font_minecraft && restoredZoom == initialZoom && restoredZoom == zoom(controlId),
+				"font reload retained stale Minecraft scaling");
+			std::fprintf(stderr, "native font reload initial zoom %.9f fallback zoom %.9f restored zoom %.9f metrics %.3f %.3f %.3f %.3f %.3f %.3f\n",
+				initialZoom, fallbackZoom, restoredZoom, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5]);
+			std::fflush(stderr);
+			check(project_save(scope), "cannot save native font reload project");
+			const QByteArray saved = read(project);
+			check(project_load(scope, StringType(project), true), "cannot reopen native font reload project");
+			const IntType reopenedId = save_id_find(activeSaveId), reopenedControl = save_id_find(controlSaveId);
+			auto* reopenedFont = ObjTypeOpt(obj_resource, reopenedId);
+			auto* reopenedText = ObjTypeOpt(obj_timeline, save_id_find(textSaveId).ToInt());
+			check(reopenedFont && !reopenedFont->font_minecraft && reopenedText && reopenedText->text_font == reopenedId &&
+				metrics(reopenedId) == initial && metrics(reopenedControl) == initial && zoom(reopenedId) == initialZoom,
+				"font reload native save/reopen did not restore valid font dimensions or binding");
+			check(read(source) == fontBytes && read(active) == fontBytes && read(control) == fontBytes &&
+				read(project) == saved && !QFileInfo::exists(absent), "native font reload changed file bytes");
+			std::fprintf(stderr, "native font reload restores custom scaling without reopening\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native font reload fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static bool RunNativeFontReloadCacheTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FONT_RELOAD_CACHE_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native font cache fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native font cache startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create native font cache fixture");
+			const QString project = directory.filePath("text.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(project);
+			global::_app->project_name = StringType("font cache");
+			const StringType notoFile = fonts_directory + StringType("noto_regular.ttf");
+			const StringType rubikFile = fonts_directory + StringType("rubik_medium.ttf");
+			const QString noto = notoFile.QStr(), rubik = rubikFile.QStr();
+			const QByteArray notoBytes = read(noto), rubikBytes = read(rubik);
+			check(!notoBytes.isEmpty() && !rubikBytes.isEmpty() && notoBytes != rubikBytes, "font cache controls identical");
+			const QString active = directory.filePath("active.ttf"), control = directory.filePath("control.ttf");
+			const QString unrelated = directory.filePath("unrelated.ttf");
+			check(QFile::copy(noto, active) && QFile::copy(rubik, control) && QFile::copy(noto, unrelated),
+				"cannot create native font cache copies");
+			auto makeFont = [&](const QString& path) {
+				const IntType id = new_res(scope, StringType(path), e_res_type_FONT);
+				auto* resource = ObjTypeOpt(obj_resource, id);
+				check(resource && resource->type == e_res_type_FONT, "cannot create native font cache resource");
+				resource->loaded = true;
+				res_load(ScopeAny(id));
+				check(resource->ready && !resource->font_minecraft && font_exists(resource->font), "valid cache font did not load");
+				return id;
+			};
+			const IntType activeId = makeFont(active), controlId = makeFont(control), unrelatedId = makeFont(unrelated);
+			auto* activeFont = ObjTypeOpt(obj_resource, activeId);
+			const VarType activeSaveId = activeFont->save_id;
+			const StringType sample("Typography: Minecraft 123");
+			auto makeText = [&](IntType font) {
+				const IntType id = new_tl(e_tl_type_TEXT);
+				auto* text = ObjTypeOpt(obj_timeline, id);
+				check(text && !text->has_temp, "cannot create native cached text");
+				text->text_font = font;
+				text->value[e_value_TEXT] = sample;
+				return id;
+			};
+			const IntType textId = makeText(activeId), freshId = makeText(controlId), otherId = makeText(unrelatedId);
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			const IntType preview = global::_app->res_preview;
+			check(ObjTypeOpt(obj_preview, preview) != nullptr, "missing native cache preview");
+			auto generate = [&](IntType owner, IntType font) {
+				return render_generate_text(ScopeAny(owner), sample, font, false, StringType("center"),
+					StringType("center"), true, IntType(1)) > 0;
+			};
+			auto textureId = [&](IntType owner, int slot) {
+				const IntType id = idArr(owner, text_texture).Value(slot).ToInt();
+				check(id != null_, "native text cache texture missing");
+				return id;
+			};
+			auto atlas = [&](IntType owner, const QString& label, int slot) {
+				const QString path = directory.filePath(label + QString::number(slot) + ".png");
+				check(!QFileInfo::exists(path), "duplicate font cache fixture image");
+				texture_export(textureId(owner, slot), StringType(path));
+				const QImage image(path);
+				check(!image.isNull() && image.width() > 0 && image.height() > 0, "native text atlas image missing");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			check(generate(textId, activeId) && generate(freshId, controlId) && generate(otherId, unrelatedId) &&
+				generate(preview, activeId), "initial native text generation did not populate cache");
+			const std::array<QImage, 2> initial{atlas(textId, "initial", 0), atlas(textId, "initial", 1)};
+			const std::array<QImage, 2> fresh{atlas(freshId, "fresh", 0), atlas(freshId, "fresh", 1)};
+			const std::array<QImage, 2> other{atlas(otherId, "other", 0), atlas(otherId, "other", 1)};
+			const std::array<QImage, 2> previewBefore{atlas(preview, "preview-before", 0), atlas(preview, "preview-before", 1)};
+			check(initial != fresh && other == initial && previewBefore == initial, "native font glyph controls differ unexpectedly");
+			const std::array<IntType, 2> otherTextures{textureId(otherId, 0), textureId(otherId, 1)};
+			check(!generate(textId, activeId) && !generate(freshId, controlId) && !generate(otherId, unrelatedId) &&
+				!generate(preview, activeId), "unchanged font cache did not hit");
+			check(QFile::remove(active) && QFile::copy(rubik, active) && read(active) == rubikBytes,
+				"cannot replace disposable font with valid alternate");
+			global::res_edit = activeId;
+			action_res_reload(scope);
+			check(ObjTypeOpt(obj_resource, activeId) == activeFont && activeFont->save_id == activeSaveId &&
+				activeFont->ready && !activeFont->font_minecraft && font_exists(activeFont->font) &&
+				ObjTypeOpt(obj_timeline, textId)->text_font == activeId, "native valid font reload changed identity or binding");
+			const bool generated = generate(textId, activeId);
+			const bool previewGenerated = generate(preview, activeId);
+			const std::array<QImage, 2> restored{atlas(textId, "restored", 0), atlas(textId, "restored", 1)};
+			const std::array<QImage, 2> previewRestored{atlas(preview, "preview-restored", 0), atlas(preview, "preview-restored", 1)};
+			check(generated && previewGenerated && restored == fresh && previewRestored == fresh && restored != initial,
+				"font reload did not regenerate exact fresh native glyph textures");
+			check(!generate(otherId, unrelatedId) && !generate(freshId, controlId) &&
+				textureId(otherId, 0) == otherTextures[0] && textureId(otherId, 1) == otherTextures[1] &&
+				atlas(otherId, "other-after", 0) == other[0] && atlas(otherId, "other-after", 1) == other[1],
+				"native font reload invalidated an unrelated cache");
+			check(!generate(textId, activeId) && !generate(preview, activeId), "second unchanged font generation missed cache");
+			check(read(noto) == notoBytes && read(rubik) == rubikBytes && read(active) == rubikBytes &&
+				read(control) == rubikBytes && read(unrelated) == notoBytes, "font reload changed source or control files");
+			std::fprintf(stderr, "native font cache initial %dx%d fresh %dx%d restored %dx%d timeline regenerated %d preview regenerated %d\n",
+				initial[0].width(), initial[0].height(), fresh[0].width(), fresh[0].height(),
+				restored[0].width(), restored[0].height(), int(generated), int(previewGenerated));
+			std::fprintf(stderr, "native font cache refreshes only affected glyph textures after valid reload\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native font cache fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeFontReloadCacheTest())
+			return;
+		if (RunNativeFontReloadFallbackTest())
+			return;
 		if (RunNativeLegacyPngToastTest())
 			return;
 		if (RunNativeLegacyPngCollisionTest())
@@ -3901,7 +4437,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

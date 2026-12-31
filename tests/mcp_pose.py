@@ -228,6 +228,33 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
         path.write_bytes(data)
         call("pose_library",action="import_file",path=str(path),error=True)
         assert call("pose_library",action="get",pose_id=pose_id)==entry and call("get_app_state")==stable
+    bom_file=Path(directory)/"bom.mipose"
+    bom_bytes=b"\xef\xbb\xbf"+pose_bytes
+    bom_file.write_bytes(bom_bytes)
+    invalid_bom_name=json.dumps(dict(json.loads(pose_bytes),name="invalid-utf8")).encode().replace(b"invalid-utf8",b"\xff",1)
+    for filename,data in {
+        "bom-only.mipose":b"\xef\xbb\xbf",
+        "double-bom.mipose":b"\xef\xbb\xbf"+bom_bytes,
+        "bom-invalid-utf8.mipose":b"\xef\xbb\xbf"+invalid_bom_name,
+        "bom-oversize.mipose":b"\xef\xbb\xbf"+b" "*1048574,
+    }.items():
+        path=Path(directory)/filename
+        path.write_bytes(data)
+        call("pose_library",action="import_file",path=str(path),name="invalid-import",error=True)
+        assert call("pose_library",action="get",pose_id=pose_id)==entry and call("get_app_state")==stable
+    before_bom=call("pose_library",action="list")
+    bom_imported=call("pose_library",action="import_file",path=str(bom_file),name="bom-copy")
+    assert bom_imported["id"]!=pose_id and bom_imported["name"]=="bom-copy" and bom_imported["pose"]==actual
+    assert capture(target)==actual and call("pose_library",action="get",pose_id=pose_id)==entry
+    call("history_action",action="undo")
+    assert call("pose_library",action="list")==before_bom
+    call("history_action",action="redo")
+    assert call("pose_library",action="get",pose_id=bom_imported["id"])==bom_imported
+    call("history_action",action="undo")
+    assert call("pose_library",action="list")==before_bom
+    assert pose_file.read_bytes()==repeat_file.read_bytes()==pose_bytes and bom_file.read_bytes()==bom_bytes
+    print("native pose import accepts single UTF-8 BOM with strict history and unchanged source")
+
     imported=call("pose_library",action="import_file",path=str(pose_file),name="imported-copy")
     assert imported["id"]!=pose_id and imported["name"]=="imported-copy" and imported["pose"]==actual
     assert capture(target)==actual
@@ -254,7 +281,7 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     call("set_playback",marker=0,playing=False)
     initial=capture(fresh)
     before_root=call("get_timeline",save_id=fresh)["values"]
-    transfer=call("pose_library",action="import_file",path=str(pose_file))
+    transfer=call("pose_library",action="import_file",path=str(bom_file))
     assert transfer["id"]!=pose_id and transfer["name"]==entry["name"] and transfer["pose"]==actual
     assert capture(fresh)==initial
     call("pose_library",action="apply",pose_id=transfer["id"],save_id=fresh,frame=10)
@@ -265,6 +292,7 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     saved=call("project_action",action="save")
     assert call("project_action",action="open",path=saved["path"])["loaded"]
     assert call("pose_library",action="get",pose_id=transfer["id"])==transfer and pose_file.read_bytes()==pose_bytes
+    assert bom_file.read_bytes()==bom_bytes
     call("set_playback",marker=10,playing=False)
     assert capture(fresh)==actual
     print("native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed")

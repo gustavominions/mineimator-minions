@@ -320,7 +320,8 @@ namespace CppProject
 			
 			case e_res_type_FONT:
 			{
-				if (font_exists(sInt(font)))
+				const bool replacingFont = font_exists(sInt(font));
+				if (replacingFont)
 					font_delete(sInt(font));
 				if (font_exists(sInt(font_preview)))
 					font_delete(sInt(font_preview));
@@ -335,6 +336,23 @@ namespace CppProject
 					sInt(font_preview) = new_minecraft_font(self);
 					sInt(font_no_aa) = new_minecraft_font(self);
 					sBool(font_minecraft) = true;
+				}
+				else
+					sBool(font_minecraft) = false;
+				if (replacingFont)
+				{
+					withAll (obj_timeline, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_particle_type, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_preview, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_bench_settings, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
 				}
 				break;
 			}

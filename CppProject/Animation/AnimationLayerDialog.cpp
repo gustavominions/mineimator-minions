@@ -7,6 +7,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -75,7 +79,7 @@ namespace CppProject
 				setAttribute(Qt::WA_DeleteOnClose);
 				setObjectName("animationLayersDialog");
 				setModal(false);
-				resize(720, 440);
+				resize(760, 510);
 
 				auto* root = new QVBoxLayout(this);
 				auto* targetRow = new QHBoxLayout;
@@ -113,6 +117,14 @@ namespace CppProject
 				library->addWidget(capture);
 				library->addWidget(renameClip);
 				library->addWidget(removeClip);
+				auto* files = new QHBoxLayout;
+				saveClip = new QPushButton("Save clip...");
+				loadClip = new QPushButton("Load clip...");
+				TargetName(saveClip, "saveClip");
+				TargetName(loadClip, "loadClip");
+				files->addWidget(saveClip);
+				files->addWidget(loadClip);
+				library->addLayout(files);
 				columns->addWidget(libraryBox, 1);
 
 				auto* tracksBox = new QGroupBox("Live layers (top to bottom)");
@@ -124,6 +136,15 @@ namespace CppProject
 				start = new QLineEdit("0");
 				speed = new QLineEdit("1");
 				weight = new QLineEdit("1");
+				fadeIn = new QLineEdit("0");
+				fadeOut = new QLineEdit("0");
+				fadeCurve = new QComboBox;
+				fadeCurve->addItem("Smoothstep", "smoothstep");
+				fadeCurve->addItem("Linear", "linear");
+				fadeCurve->addItem("Ease in/out cubic", "ease_in_out_cubic");
+				TargetName(fadeIn, "fadeIn");
+				TargetName(fadeOut, "fadeOut");
+				TargetName(fadeCurve, "fadeCurve");
 				cycles = new QSpinBox;
 				cycles->setRange(1, 256);
 				cycles->setValue(1);
@@ -146,6 +167,9 @@ namespace CppProject
 				form->addRow("Speed", speed);
 				form->addRow("Weight", weight);
 				form->addRow("Cycles", cycles);
+				form->addRow("Fade in (% of layer)", fadeIn);
+				form->addRow("Fade out (% of layer)", fadeOut);
+				form->addRow("Fade curve", fadeCurve);
 				form->addRow("Channels", mask);
 				form->addRow(QString(), mute);
 				tracks->addLayout(form);
@@ -160,6 +184,18 @@ namespace CppProject
 				actions->addWidget(update);
 				actions->addWidget(remove);
 				tracks->addLayout(actions);
+				auto* stackActions = new QHBoxLayout;
+				up = new QPushButton("Move up");
+				down = new QPushButton("Move down");
+				solo = new QPushButton("Solo selected");
+				unmuteAll = new QPushButton("Unmute all");
+				TargetName(up, "layerUp");
+				TargetName(down, "layerDown");
+				TargetName(solo, "layerSolo");
+				TargetName(unmuteAll, "layerUnmuteAll");
+				for (auto* button : {up, down, solo, unmuteAll})
+					stackActions->addWidget(button);
+				tracks->addLayout(stackActions);
 				columns->addWidget(tracksBox, 1);
 				root->addLayout(columns, 1);
 				status = new QLabel("Linear TRS override layers. Changes use editor undo history.");
@@ -168,6 +204,8 @@ namespace CppProject
 
 				connect(useSelection, &QPushButton::clicked, this, [this] { SetTarget(SelectedCube()); });
 				connect(clips, &QListWidget::currentRowChanged, this, [this] { UpdateEnabled(); });
+				connect(saveClip, &QPushButton::clicked, this, [this] { ChooseClipFile(true); });
+				connect(loadClip, &QPushButton::clicked, this, [this] { ChooseClipFile(false); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
 				connect(renameClip, &QPushButton::clicked, this, [this]
@@ -180,6 +218,10 @@ namespace CppProject
 				});
 				connect(add, &QPushButton::clicked, this, [this] { EditLayer(false); });
 				connect(update, &QPushButton::clicked, this, [this] { EditLayer(true); });
+				connect(up, &QPushButton::clicked, this, [this] { MoveLayer(-1); });
+				connect(down, &QPushButton::clicked, this, [this] { MoveLayer(1); });
+				connect(solo, &QPushButton::clicked, this, [this] { ActiveSet(false); });
+				connect(unmuteAll, &QPushButton::clicked, this, [this] { ActiveSet(true); });
 				connect(remove, &QPushButton::clicked, this, [this]
 				{
 					if (!CurrentTrack())
@@ -210,6 +252,9 @@ namespace CppProject
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
 				weight->setText("1");
+				fadeIn->setText("0");
+				fadeOut->setText("0");
+				fadeCurve->setCurrentIndex(0);
 				cycles->setValue(1);
 				mask->setCurrentIndex(0);
 				mute->setChecked(false);
@@ -273,6 +318,9 @@ namespace CppProject
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
 					weight->setText(Number(layer.sample.weight));
+					fadeIn->setText(Number(layer.sample.fadeIn * 100));
+					fadeOut->setText(Number(layer.sample.fadeOut * 100));
+					fadeCurve->setCurrentIndex(fadeCurve->findData(AnimationLayerJson::FadeCurveName(layer.sample.fadeCurve)));
 					cycles->setValue(int(layer.sample.cycles));
 					int index = mask->findData(int(layer.sample.mask));
 					if (index < 0)
@@ -312,9 +360,20 @@ namespace CppProject
 				capture->setEnabled(idle && cube);
 				renameClip->setEnabled(idle && clipSelected);
 				removeClip->setEnabled(idle && clipSelected);
+				saveClip->setEnabled(idle && clipSelected);
+				loadClip->setEnabled(idle);
 				add->setEnabled(editable && clipSelected);
 				update->setEnabled(editable && clipSelected && layerSelected);
 				remove->setEnabled(idle && cube && !tl->lock && layerSelected);
+				const int row = layers->currentRow();
+				up->setEnabled(editable && row > 0);
+				down->setEnabled(editable && row >= 0 && row + 1 < layers->count());
+				solo->setEnabled(editable && layerSelected && layers->count() > 1);
+				bool muted = false;
+				if (track)
+					for (const auto& layer : *track)
+						muted |= !layer.sample.enabled;
+				unmuteAll->setEnabled(editable && muted);
 			}
 
 			bool CurrentTrack()
@@ -324,6 +383,100 @@ namespace CppProject
 				Refresh(true);
 				status->setText("Layer changed in the editor. Review the values and retry.");
 				return false;
+			}
+
+			void MoveLayer(int direction)
+			{
+				if (!CurrentTrack() || !track)
+					return;
+				const int row = layers->currentRow(), destination = row + direction;
+				if (row < 0 || row >= track->size() || destination < 0 || destination >= track->size())
+					return;
+				const auto& layer = (*track)[row];
+				Run("set_animation_layer", {{"save_id", targetId}, {"layer_id", layer.id},
+					{"clip_id", layer.clipId}, {"start_frame", layer.sample.start}, {"order", destination}});
+			}
+
+			void ActiveSet(bool all)
+			{
+				if (!CurrentTrack() || !track)
+					return;
+				QJsonArray ids;
+				if (all)
+					for (const auto& layer : *track)
+						ids.append(layer.id);
+				else if (!SelectedId(layers).isEmpty())
+					ids.append(SelectedId(layers));
+				else
+					return;
+				Run("set_animation_layer_active_set", {{"save_id", targetId}, {"layer_ids", ids}});
+			}
+
+			void ChooseClipFile(bool save)
+			{
+				const QString id = SelectedId(clips);
+				if (!AnimationLayerEditorIdle() || (save && id.isEmpty()))
+					return;
+				if (clipFileDialog)
+				{
+					clipFileDialog->raise();
+					return;
+				}
+				const auto snapshot = global::_app->animation_clip_catalog;
+				auto* picker = new QFileDialog(this);
+				clipFileDialog = picker;
+				picker->setObjectName("animationClipFileDialog");
+				picker->setAttribute(Qt::WA_DeleteOnClose);
+				picker->setOption(QFileDialog::DontUseNativeDialog);
+				picker->setOption(QFileDialog::DontConfirmOverwrite);
+				picker->setWindowModality(Qt::WindowModal);
+				picker->setWindowTitle(save ? "Save animation clip" : "Load animation clip");
+				picker->setNameFilter("Animation layer clip (*.miclip)");
+				picker->setDefaultSuffix("miclip");
+				picker->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+				picker->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+				const QString directory = global::_app->project_folder.QStr();
+				if (!directory.isEmpty() && QDir(directory).exists())
+					picker->setDirectory(directory);
+				if (save)
+					picker->selectFile("clip.miclip");
+				const QPointer<QFileDialog> active(picker);
+				connect(picker, &QFileDialog::accepted, this, [this, active, snapshot, id, save] {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (active && qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA"))
+					{
+						std::fprintf(stderr, "ANIM_LAYER_FILE_ACCEPTED wid=%llu save=%d\n",
+							static_cast<unsigned long long>(active->winId()), save ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+					if (!isVisible() || !active || active.data() != clipFileDialog.data() || !AnimationLayerEditorIdle() ||
+						global::_app->animation_clip_catalog != snapshot)
+					{
+						status->setText("Clip library changed or editor is busy. Reopen the file dialog.");
+						return;
+					}
+					const auto files = active->selectedFiles();
+					if (files.size() != 1)
+						return;
+					QJsonObject args{{"path", files.front()}};
+					if (save)
+						args["clip_id"] = id;
+					const auto result = ExecuteAnimationLayerAction(save ? "export_animation_layer_clip" : "import_animation_layer_clip", args);
+					if (!result.ok())
+					{
+						status->setText(result.error);
+						return;
+					}
+					if (!save)
+					{
+						Refresh();
+						SelectId(clips, result.value["clip_id"].toString());
+						UpdateEnabled();
+					}
+					status->setText(save ? "Clip file saved." : "Clip imported. Choose Add layer to use it.");
+				});
+				picker->open();
 			}
 
 			void Run(const QString& action, const QJsonObject& args)
@@ -375,18 +528,21 @@ namespace CppProject
 			{
 				if (existing && !CurrentTrack())
 					return;
-				bool startOk = false, speedOk = false, weightOk = false;
+				bool startOk = false, speedOk = false, weightOk = false, fadeInOk = false, fadeOutOk = false;
 				const double startValue = start->text().toDouble(&startOk);
 				const double speedValue = speed->text().toDouble(&speedOk);
 				const double weightValue = weight->text().toDouble(&weightOk);
-				if (!startOk || !speedOk || !weightOk)
+				const double fadeInValue = fadeIn->text().toDouble(&fadeInOk) / 100.0;
+				const double fadeOutValue = fadeOut->text().toDouble(&fadeOutOk) / 100.0;
+				if (!startOk || !speedOk || !weightOk || !fadeInOk || !fadeOutOk)
 				{
-					status->setText("Start, speed and weight must be numbers.");
+					status->setText("Start, speed, weight and fades must be numbers.");
 					return;
 				}
 				QJsonObject args{{"save_id", targetId}, {"clip_id", SelectedId(clips)},
 					{"start_frame", startValue}, {"speed", speedValue}, {"weight", weightValue},
-					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()}};
+					{"mask", mask->currentData().toInt()}, {"enabled", !mute->isChecked()}, {"cycles", cycles->value()},
+					{"fade_in", fadeInValue}, {"fade_out", fadeOutValue}, {"fade_curve", fadeCurve->currentData().toString()}};
 				if (existing)
 					args["layer_id"] = SelectedId(layers);
 				Run("set_animation_layer", args);
@@ -397,7 +553,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 10>{add, update, remove, mute, start, weight, speed, cycles, clipName, renameClip})
+					for (QWidget* widget : std::array<QWidget*, 19>{add, update, remove, mute, start, weight, speed, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -417,6 +573,31 @@ namespace CppProject
 							widget->objectName().toUtf8().constData(), static_cast<unsigned long long>(winId()),
 							center.x(), center.y(), widget->isEnabled() ? 1 : 0);
 						std::fflush(stderr);
+					}
+					if (clipFileDialog && clipFileDialog->isVisible())
+					{
+						auto* edit = clipFileDialog->findChild<QLineEdit*>("fileNameEdit");
+						auto* box = clipFileDialog->findChild<QDialogButtonBox*>("buttonBox");
+						auto* accept = box ? box->button(clipFileDialog->acceptMode() == QFileDialog::AcceptSave ?
+							QDialogButtonBox::Save : QDialogButtonBox::Open) : nullptr;
+						const auto selected = clipFileDialog->selectedFiles();
+						if (selected.size() == 1 && accept)
+						{
+							const QFileInfo info(selected.front());
+							std::fprintf(stderr, "ANIM_LAYER_FILE_SELECTION wid=%llu path=%s enabled=%d exists=%d\n",
+								static_cast<unsigned long long>(clipFileDialog->winId()),
+								info.absoluteFilePath().toUtf8().toHex().constData(), accept->isEnabled() ? 1 : 0,
+								info.isFile() ? 1 : 0);
+						}
+						for (QWidget* control : std::array<QWidget*,2>{edit, accept})
+							if (control && control->isVisible())
+							{
+								const QPoint center = control->mapToGlobal(control->rect().center());
+								std::fprintf(stderr, "ANIM_LAYER_UI %s wid=%llu x=%d y=%d enabled=%d\n",
+									control == edit ? "fileName" : "fileAccept",
+									static_cast<unsigned long long>(clipFileDialog->winId()), center.x(), center.y(),
+									control->isEnabled() ? 1 : 0);
+							}
 					}
 					if (const auto* item = clips->currentItem())
 						std::fprintf(stderr, "ANIM_LAYER_CLIP_LABEL id=%s text=%s\n",
@@ -442,15 +623,25 @@ namespace CppProject
 			QLineEdit* start;
 			QLineEdit* speed;
 			QLineEdit* weight;
+			QLineEdit* fadeIn;
+			QLineEdit* fadeOut;
+			QComboBox* fadeCurve;
 			QSpinBox* cycles;
 			QComboBox* mask;
 			QCheckBox* mute;
 			QPushButton* capture;
 			QPushButton* renameClip;
 			QPushButton* removeClip;
+			QPushButton* saveClip;
+			QPushButton* loadClip;
+			QPointer<QFileDialog> clipFileDialog;
 			QPushButton* add;
 			QPushButton* update;
 			QPushButton* remove;
+			QPushButton* up;
+			QPushButton* down;
+			QPushButton* solo;
+			QPushButton* unmuteAll;
 		};
 
 		QPointer<LayerDialog> layerDialog;

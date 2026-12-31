@@ -284,6 +284,16 @@ copy_built_file() {
 }
 
 build_ffmpeg() {
+    if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
+        case "$MINEIMATOR_MEDIA_ROOT" in
+            /*) ;;
+            *) echo "Media package root must be absolute." >&2; exit 1 ;;
+        esac
+        if [ -e "$MINEIMATOR_MEDIA_ROOT" ] || [ -L "$MINEIMATOR_MEDIA_ROOT" ]; then
+            echo "Media package root must not already exist." >&2
+            exit 1
+        fi
+    fi
     for required_command in make nasm yasm pkg-config; do
         require_command "$required_command"
     done
@@ -383,12 +393,26 @@ build_ffmpeg() {
         make -j1 install
     )
 
-    copy_built_file "$x264_install_directory/lib/libx264.a" "$external_lib_directory"
-    
-    for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
-        copy_built_file "$ffmpeg_install_directory/lib/$library" "$external_lib_directory"
-    
-    done
+    if [ -n "${MINEIMATOR_MEDIA_ROOT:-}" ]; then
+        mkdir -p "$(dirname "$MINEIMATOR_MEDIA_ROOT")"
+        mkdir "$MINEIMATOR_MEDIA_ROOT"
+        (
+            trap 'rm -rf -- "$MINEIMATOR_MEDIA_ROOT"' 0
+            trap 'exit 1' HUP INT TERM
+            mkdir "$MINEIMATOR_MEDIA_ROOT/include"
+            cp -R "$ffmpeg_install_directory/include/." "$MINEIMATOR_MEDIA_ROOT/include/"
+            copy_built_file "$x264_install_directory/lib/libx264.a" "$MINEIMATOR_MEDIA_ROOT/lib"
+            for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
+                copy_built_file "$ffmpeg_install_directory/lib/$library" "$MINEIMATOR_MEDIA_ROOT/lib"
+            done
+            trap - 0 HUP INT TERM
+        )
+    else
+        copy_built_file "$x264_install_directory/lib/libx264.a" "$external_lib_directory"
+        for library in libavcodec.a libavformat.a libavutil.a libswresample.a libswscale.a; do
+            copy_built_file "$ffmpeg_install_directory/lib/$library" "$external_lib_directory"
+        done
+    fi
 }
 
 build_libzip() {

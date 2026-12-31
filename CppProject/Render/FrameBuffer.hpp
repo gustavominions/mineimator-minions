@@ -26,6 +26,7 @@ namespace CppProject
 
 		// Copies the color or depth/stencil data to the given destination.
 		void CopyData(BoolType color, uchar* dst);
+		bool ReadRgba8Pixel(QPoint point, uchar* dst);
 
 		// Copies the color data to the given destination with 8 bits for RGBA.
 		void CopyColorData(uchar* dst);

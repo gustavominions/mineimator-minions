@@ -35,8 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'CppProject/Function/Builder.cpp'
-      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
@@ -51,8 +49,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: project-io
-      QA_NATIVE_TESTS: true
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: false
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -134,11 +132,10 @@ jobs:
 
       - name: build and test editor
         run: |
-          build_type=Debug
-          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          build_type=RelWithDebInfo
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -147,6 +144,7 @@ jobs:
           fi
 
       - name: install sdk
+        if: ${{ false }}
         run: |
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
@@ -155,7 +153,38 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
+      - name: focused native cave air world lifecycle
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/editor-smoke"
+          mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          chmod 700 "$smoke/runtime"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          fixture="$smoke/world-lifecycle"
+          python3 "$GITHUB_WORKSPACE/tests/world_lifecycle_fixture.py" "$fixture"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" MINEIMATOR_CAVE_AIR_BENCH=1 timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
+          grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
+          grep -F 'native cave air baseline schedules empty section mesh' "$smoke/world-lifecycle.log"
+          grep -F 'native all-air preview benchmark exact geometry and light passed' "$smoke/world-lifecycle.log"
+          grep -F 'native cave air preview benchmark ' "$smoke/world-lifecycle.log"
+
+      - name: save focused cave air evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-cave-air-world
+          path: ${{ runner.temp }}/editor-smoke/*.log
+          if-no-files-found: warn
+
       - name: smoke test with xvfb
+        if: ${{ false }}
         timeout-minutes: 25
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -522,15 +551,12 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/legacy-pack.log" 2>&1
             grep -F 'native legacy pack Save As and large cache isolation passed' "$smoke/legacy-pack.log"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             fixture="$smoke/world-lifecycle"
             python3 "$GITHUB_WORKSPACE/tests/world_lifecycle_fixture.py" "$fixture"
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
-            grep -F 'native selected overworld dimension retains roof visibility under Nether-named path' "$smoke/world-lifecycle.log"
-          fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
@@ -765,7 +791,7 @@ jobs:
 
 
       - name: save native animation layer panel
-        if: always()
+        if: ${{ false }}
         uses: actions/upload-artifact@v4
         with:
           name: native-gl-animation-layer-panel

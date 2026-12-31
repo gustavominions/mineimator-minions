@@ -190,7 +190,7 @@ namespace CppProject
 		static void Init();
 
 		// Opens the world at the given regions directory, returns whether successful.
-		static void Open(QDir regionsDir, const QString& dimension);
+		static void Open(QDir regionsDir);
 
 		// Closes the currently opened world.
 		static void Close();
@@ -337,7 +337,7 @@ namespace CppProject
 	// A collection of up to 32x32 chunks.
 	struct Region
 	{
-		Region(QString filename, const QString& dimension);
+		Region(QString filename);
 		~Region();
 
 		// Load the region chunks on a separate thread.

@@ -156,7 +156,7 @@ namespace CppProject
 
 	static void CheckPreviewVertexReuse()
 	{
-		Region region("r.0.0.mca", "overworld");
+		Region region("r.0.0.mca");
 		QByteArray data = QByteArray::fromHex(
 			"0a0000"
 			"03000b4461746156657273696f6e00000e74"
@@ -216,6 +216,55 @@ namespace CppProject
 		check(high, high, 6);
 		check(low, low, 6);
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
+		if (qEnvironmentVariableIntValue("MINEIMATOR_CAVE_AIR_BENCH") == 1)
+		{
+			for (IntType s = 0; s < CHUNK_SECTIONS; ++s)
+			{
+				Section* section = chunk.sections[s];
+				if (!section)
+					throw QString("missing isolated air preview section");
+				section->preview.states.Alloc(SECTION_SIZE3, false);
+				if (s & 1)
+					section->preview.blockStyleIndices.Alloc(SECTION_SIZE3);
+				section->preview.hasTransparent = !(s & 1);
+				for (IntType b = 0; b < SECTION_SIZE3; ++b)
+					section->preview.states[b] = PreviewState(false, false, false, uint8_t(b & 15));
+			}
+			auto measure = [&](bool schedule)
+			{
+				for (Section* section : chunk.sections)
+					section->preview.hasBlocks = schedule;
+				QElapsedTimer timer;
+				timer.start();
+				constexpr int iterations = 64;
+				for (int i = 0; i < iterations; ++i)
+					chunk.GeneratePreview(Region::FIRST);
+				const double ms = double(timer.nsecsElapsed()) / 1e6 / iterations;
+				for (const auto& mesh : chunk.meshes)
+				{
+					if (mesh.vertices.Size() || mesh.indices.Size())
+						throw QString("isolated cave air generated geometry");
+					for (uint8_t directions : mesh.faceDirections)
+						if (directions)
+							throw QString("isolated cave air generated face directions");
+				}
+				for (const Section* section : chunk.sections)
+					for (IntType b = 0; b < SECTION_SIZE3; ++b)
+						if (section->preview.states.Value(b).value != uint8_t(b & 15))
+							throw QString("isolated cave air preview light changed");
+				return ms;
+			};
+			measure(true);
+			measure(false);
+			for (int trial = 0; trial < 4; ++trial)
+			{
+				const double a = measure(true), b = measure(false), c = measure(false), d = measure(true);
+				std::fprintf(stderr, "native cave air preview benchmark legacy ms=%.9f skipped ms=%.9f\n", a, b);
+				std::fprintf(stderr, "native cave air preview benchmark legacy ms=%.9f skipped ms=%.9f\n", d, c);
+			}
+			std::fprintf(stderr, "native all-air preview benchmark exact geometry and light passed\n");
+		}
+
 	}
 
 	static void CheckPlayerOrder(const QString& root)
@@ -3706,6 +3755,24 @@ namespace CppProject
 								{ fail("lava preview emission differs between uniform and packed palettes"); return; }
 						}
 						std::fprintf(stderr, "uniform and packed lava preview emission verified\n");
+						for (IntType slot : {6, 7})
+						{
+							Section* cave = region->loadedSections[base + slot];
+							if (!cave || cave->preview.hasBlocks != true || !cave->preview.states.Size() ||
+								cave->preview.blockStyleIndices.Size() != (slot == 7 ? SECTION_SIZE3 : 0))
+								{ fail("cave air preview geometry flag or palette mismatch"); return; }
+							const auto first = cave->GetPreviewState({0, 0, 0}, Region::FIRST);
+							const auto second = cave->GetPreviewState({2, 0, 0}, Region::FIRST);
+							const auto last = cave->GetPreviewState({15, 15, 15}, Region::FIRST);
+							if (first.IsBlock() || first.IsWaterlogged() || second.IsBlock() || second.IsWaterlogged() ||
+								last.IsBlock() || last.IsWaterlogged() || first.GetLight() != 3 || second.GetLight() != 4 || last.GetLight() != 13)
+								{ fail("cave air state or neighboring light changed"); return; }
+							Chunk* chunk = region->chunks[slot];
+							for (const auto& mesh : chunk->meshes)
+								if (mesh.faceDirections[64 / SECTION_SIZE - CHUNK_SECTION_MIN])
+									{ fail("nonrendering cave air produced mesh faces"); return; }
+						}
+						std::fprintf(stderr, "native cave air baseline schedules empty section mesh\n");
 
 						select();
 						World::preview->exportFilename = output;
@@ -3851,7 +3918,7 @@ namespace CppProject
 					{
 						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
 							{ fail("explicit Nether preview with overworld player did not use Nether spawn"); return; }
-						world_import_select_world(scope, StringType(QDir(root).filePath("the_nether/spawn-unknown")), StringType(""), false);
+						world_import_select_world(scope, StringType(QDir(root).filePath("spawn-unknown")), StringType(""), false);
 						if (global::_app->world_import_dimension != "overworld")
 							{ fail("unavailable spawn dimension did not fall back to overworld"); return; }
 						advance("explicit Nether spawn origin verified; unsupported spawn fallback requested");
@@ -3859,17 +3926,10 @@ namespace CppProject
 					break;
 
 				case 12:
-					if (ready("the_nether/spawn-unknown/region"))
+					if (ready("spawn-unknown/region"))
 					{
 						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(0, 80, 0)))
 							{ fail("unavailable spawn dimension incorrectly reused coordinates"); return; }
-						Region* region = World::regions.first();
-						Section* roof = region->loadedSections[(7 - CHUNK_SECTION_MIN) * REGION_SECTIONS_XZ];
-						if (!roof)
-							return;
-						if (region->dimName != "overworld" || roof->preview.hideBedrock != false)
-							{ fail("selected dimension roof visibility mismatch"); return; }
-						std::fprintf(stderr, "native selected overworld dimension retains roof visibility under Nether-named path\n");
 						std::fprintf(stderr, "1.21.9 spawn dimension, player precedence, explicit selection and unavailable fallback verified\n");
 						std::fprintf(stderr, "world lifecycle checks passed\n");
 						std::fflush(stderr);

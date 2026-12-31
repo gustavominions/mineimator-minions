@@ -40,14 +40,14 @@ def make_region(folder, block, varying=False, data_version=2975, y_pos=-4, biome
         blocklight.append((1 + x // 4) | ((1 + (x + 1) // 4) << 4))
     locations = bytearray(4096)
     body = bytearray()
-    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 if varying else [block]
+    materials = [block, "minecraft:air"] + ["minecraft:lava"] * 4 + ["minecraft:cave_air"] * 2 if varying else [block]
     for x, material in enumerate(materials):
-        lava = x >= 2
+        lava = 2 <= x <= 5
         unlit = 2 <= x <= 3
         palette = [text("Name", material) + (compound("Properties", text("level", "0")) if lava else b"") + b"\0"]
         packed = b""
-        if x in (3, 5):
-            palette.append(text("Name", "minecraft:stone") + b"\0")
+        if x in (3, 5, 7):
+            palette.append(text("Name", "minecraft:void_air" if x == 7 else "minecraft:stone") + b"\0")
             words = [0] * 255 + [1 << 60]
             packed = tag(12, "data", pack(">i", len(words)) + b"".join(pack(">q", word) for word in words))
         light = b""
@@ -133,4 +133,4 @@ def respawn_world(folder, dimension, embedded=False):
 
 respawn_world(p / "spawn-nether", "minecraft:the_nether")
 respawn_world(p / "spawn-player", "minecraft:the_nether", True)
-respawn_world(p / "the_nether" / "spawn-unknown", "fixture:missing")
+respawn_world(p / "spawn-unknown", "fixture:missing")

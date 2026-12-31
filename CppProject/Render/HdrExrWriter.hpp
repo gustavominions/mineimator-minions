@@ -41,10 +41,11 @@ namespace CppProject::Render
 	}
 
 	// Writes a standard OpenEXR 2.0 scanline uncompressed FLOAT32 RGBA file from linear RGBA32F pixels (preserving HDR > 1.0)
-	inline std::vector<std::uint8_t> EncodeLinearFloatRgbaExr(const float* rgbaFloat, int width, int height)
+	template <typename ReadPixel>
+	inline std::vector<std::uint8_t> EncodeExrPixels(int width, int height, ReadPixel readPixel)
 	{
 		std::vector<std::uint8_t> out;
-		if (!rgbaFloat || width <= 0 || height <= 0)
+		if (width <= 0 || width > 0x7FFFFFFF / 16 || height <= 0)
 			return out;
 
 		auto pushU32 = [&](std::uint32_t v) {
@@ -53,12 +54,6 @@ namespace CppProject::Render
 		auto pushI32 = [&](std::int32_t v) { pushU32(static_cast<std::uint32_t>(v)); };
 		auto pushU64 = [&](std::uint64_t v) {
 			for (int i = 0; i < 8; ++i) out.push_back(std::uint8_t((v >> (i * 8)) & 0xFF));
-		};
-		auto pushF32 = [&](float f) {
-			if (!std::isfinite(f)) f = 0.0f;
-			std::uint32_t u = 0;
-			std::memcpy(&u, &f, 4);
-			pushU32(u);
 		};
 		auto pushStr = [&](const char* s) {
 			while (*s) out.push_back(static_cast<std::uint8_t>(*s++));
@@ -110,31 +105,45 @@ namespace CppProject::Render
 		const std::uint64_t scanlineDataBytes = static_cast<std::uint64_t>(width) * 4u * 4u;
 		const std::uint64_t scanlineRecordBytes = 8u + scanlineDataBytes;
 		const std::uint64_t firstScanlineOffset = static_cast<std::uint64_t>(tableOffset) + static_cast<std::uint64_t>(height) * 8u;
+		const std::uint64_t totalBytes = firstScanlineOffset + static_cast<std::uint64_t>(height) * scanlineRecordBytes;
+		if (totalBytes > out.max_size()) return {};
+		out.reserve(static_cast<std::size_t>(totalBytes));
 		for (int y = 0; y < height; ++y)
 			pushU64(firstScanlineOffset + static_cast<std::uint64_t>(y) * scanlineRecordBytes);
 
+		out.resize(static_cast<std::size_t>(totalBytes));
+		auto* dst = out.data() + static_cast<std::size_t>(firstScanlineOffset);
+		auto writeU32 = [&](std::uint32_t v) {
+			for (int i = 0; i < 4; ++i) *dst++ = std::uint8_t((v >> (i * 8)) & 0xFF);
+		};
 		for (int y = 0; y < height; ++y)
 		{
-			pushI32(y);
-			pushI32(static_cast<std::int32_t>(scanlineDataBytes));
-			const float* row = rgbaFloat + static_cast<std::size_t>(y) * width * 4;
-			for (int x = 0; x < width; ++x) pushF32(row[x * 4 + 3]);
-			for (int x = 0; x < width; ++x) pushF32(row[x * 4 + 2]);
-			for (int x = 0; x < width; ++x) pushF32(row[x * 4 + 1]);
-			for (int x = 0; x < width; ++x) pushF32(row[x * 4 + 0]);
+			writeU32(static_cast<std::uint32_t>(y));
+			writeU32(static_cast<std::uint32_t>(scanlineDataBytes));
+			const std::size_t row = static_cast<std::size_t>(y) * width * 4;
+			for (int c = 3; c >= 0; --c)
+				for (int x = 0; x < width; ++x)
+				{
+					float f = readPixel(row + static_cast<std::size_t>(x) * 4 + c, c);
+					if (!std::isfinite(f)) f = 0.0f;
+					std::uint32_t u = 0;
+					std::memcpy(&u, &f, 4);
+					writeU32(u);
+				}
 		}
 		return out;
 	}
 
+	inline std::vector<std::uint8_t> EncodeLinearFloatRgbaExr(const float* rgbaFloat, int width, int height)
+	{
+		if (!rgbaFloat) return {};
+		return EncodeExrPixels(width, height, [&](std::size_t i, int) { return rgbaFloat[i]; });
+	}
+
 	inline std::vector<std::uint8_t> EncodeLinearHalfRgbaExr(const std::uint16_t* rgbaHalf, int width, int height)
 	{
-		if (!rgbaHalf || width <= 0 || height <= 0)
-			return {};
-		const std::size_t count = static_cast<std::size_t>(width) * height * 4u;
-		std::vector<float> tmp(count);
-		for (std::size_t i = 0; i < count; ++i)
-			tmp[i] = DecodeHalfToFloat(rgbaHalf[i]);
-		return EncodeLinearFloatRgbaExr(tmp.data(), width, height);
+		if (!rgbaHalf) return {};
+		return EncodeExrPixels(width, height, [&](std::size_t i, int) { return DecodeHalfToFloat(rgbaHalf[i]); });
 	}
 
 	// Writes a standard OpenEXR 2.0 scanline uncompressed FLOAT32 RGBA file (linear RGB + straight Alpha)
@@ -142,15 +151,11 @@ namespace CppProject::Render
 	{
 		if (!rgba || width <= 0 || height <= 0)
 			return {};
-		const std::size_t count = static_cast<std::size_t>(width) * height;
-		std::vector<float> linear(count * 4u);
-		for (std::size_t i = 0; i < count; ++i)
-		{
-			linear[i * 4 + 0] = SrgbByteToLinear(rgba[i * 4 + 0]);
-			linear[i * 4 + 1] = SrgbByteToLinear(rgba[i * 4 + 1]);
-			linear[i * 4 + 2] = SrgbByteToLinear(rgba[i * 4 + 2]);
-			linear[i * 4 + 3] = float(rgba[i * 4 + 3]) / 255.0f;
-		}
-		return EncodeLinearFloatRgbaExr(linear.data(), width, height);
+		float linear[256];
+		for (unsigned i = 0; i < 256; ++i)
+			linear[i] = SrgbByteToLinear(static_cast<std::uint8_t>(i));
+		return EncodeExrPixels(width, height, [&](std::size_t i, int c) {
+			return c == 3 ? float(rgba[i]) / 255.0f : linear[rgba[i]];
+		});
 	}
 }

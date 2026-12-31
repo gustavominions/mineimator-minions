@@ -1,5 +1,6 @@
 #include "Render/HdrExrWriter.hpp"
 #include "Render/ShaderIrCompiler.hpp"
+#include "Render/MaterialGraphGradient.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -35,5 +36,43 @@ int main()
 	assert(hlsl.find("float3(0.800000, 0.400000, 0.200000)") != std::string::npos);
 	assert(glsl.find("outRoughness = 0.350000") != std::string::npos);
 	assert(hlsl.find("outRoughness = 0.350000") != std::string::npos);
+	Compiled spatial = compiled;
+	CheckerTintBinding checker;
+	checker.cells = 3;
+	checker.tint = {{{0, 0, 0}, {255, 255, 255}}};
+	checker.spatial = true;
+	spatial.checker = checker;
+	assert(!CheckerHigh(0.1f, 0.1f, 3));
+	assert(!CheckerHigh(1.1f, 0.1f, 3));
+	assert(CheckerHigh(-0.5f, 0.1f, 3));
+	assert(CompileGraphToShader(spatial, ShaderTarget::Glsl330).find("floor(fract(vUv) * 3.000000)") != std::string::npos);
+	assert(CompileGraphToShader(spatial, ShaderTarget::HlslSm5).find("floor(frac(vUv) * 3.000000)") != std::string::npos);
+	spatial.checker.reset();
+
+	GradientTintBinding gradient;
+	gradient.axis = GradientAxis::U;
+	gradient.steps = 3;
+	gradient.tint = {{{0, 1, 2}, {255, 254, 3}}};
+	gradient.spatial = true;
+	spatial.gradient = gradient;
+	GradientCompiled reference;
+	reference.source.axis = gradient.axis;
+	reference.source.steps = gradient.steps;
+	reference.tint = gradient.tint;
+	const std::array<std::uint8_t, 3> middle = {128, 128, 3};
+	assert(GradientSample(reference, 0.5f, 0.0f) == middle);
+	assert(GradientSample(reference, 1.5f, 0.0f) == middle);
+	assert(GradientSample(reference, -0.5f, 0.0f) == middle);
+	for (const auto target : {ShaderTarget::Glsl330, ShaderTarget::HlslSm5})
+	{
+		const auto code = CompileGraphToShader(spatial, target);
+		assert(code.find(target == ShaderTarget::Glsl330 ? "float local = fract(vUv.x)" : "float local = frac(vUv.x)") != std::string::npos);
+		assert(code.find("min(2.000000, floor(local * 3.000000))") != std::string::npos);
+		assert(code.find("floor((numerator + 1.000000) / 2.000000) / 255.0") != std::string::npos);
+	}
+	spatial.gradient->pattern = GradientPattern::Stripes;
+	spatial.gradient->steps = 3;
+	const auto stripes = CompileGraphToShader(spatial, ShaderTarget::Glsl330);
+	assert(stripes.find("min(5.000000, floor(local * 6.000000))") != std::string::npos);
 	return 0;
 }

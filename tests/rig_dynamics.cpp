@@ -25,6 +25,20 @@ int main()
 	// Spring lags behind step at frame 4 and converges toward 10 by frame 23
 	assert(sim1[4][0] < 5.0 && sim1.back()[0] > 7.0);
 
+	SpringConfig coarse;
+	coarse.dt = 0.5;
+	coarse.substeps = 1;
+	coarse.gravity = 0.0;
+	std::vector<std::array<double, 3>> stepTarget(24, {10.0, 0.0, 0.0});
+	stepTarget.front()[0] = 0.0;
+	const auto coarseSim = SimulateSpringFollower(stepTarget, coarse);
+	assert(coarseSim.size() == stepTarget.size());
+	assert(std::abs(coarseSim[1][0] - 100.0 / 14.0) < 1e-12);
+	for (const auto& p : coarseSim)
+		assert(std::isfinite(p[0]) && p[0] >= 0.0 && p[0] <= 12.0 && p[1] == 0.0 && p[2] == 0.0);
+	assert(std::abs(coarseSim.back()[0] - 10.0) < 1e-8);
+	assert(coarseSim == SimulateSpringFollower(stepTarget, coarse));
+
 	// Constraint DAG valid vs cycle detection
 	const auto okDag = ValidateConstraintDag({{"hand", {"arm"}}, {"arm", {"body"}}, {"body", {}}});
 	assert(okDag.valid && okDag.order.size() == 3);

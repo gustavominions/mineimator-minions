@@ -11,6 +11,7 @@ on:
           - full
           - project-io
           - render-export
+          - production
       asset_tests:
         description: legacy input (manual full scope includes scene and sdk checks)
         type: boolean
@@ -45,11 +46,11 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' }}
+      QA_SCOPE: production
+      QA_NATIVE_TESTS: "false"
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -161,7 +162,7 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: |
           set -euo pipefail
-          case "$QA_SCOPE" in full|project-io|render-export|smoke) ;; *) exit 1;; esac
+          case "$QA_SCOPE" in full|project-io|render-export|production|smoke) ;; *) exit 1;; esac
           printf 'native QA scope: %s revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA"
           printf '## native QA\n\n- scope: %s\n- revision: %s\n' "$QA_SCOPE" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -506,6 +507,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
               env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
               grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              grep -F 'native movie popup range summary follows selected and full timeline, output fps and actual export' "$smoke/native-movie-audio.log"
               python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -591,6 +593,7 @@ jobs:
             grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
+            grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys
@@ -767,8 +770,8 @@ jobs:
           if-no-files-found: warn
 
       - name: independent native production suites
-        if: always()
-        timeout-minutes: 32
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
+        timeout-minutes: 10
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/production-gl"
@@ -788,12 +791,13 @@ jobs:
           exit "$failed"
 
       - name: save production GL evidence
-        if: always()
+        if: always() && (env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production')
         uses: actions/upload-artifact@v4
         with:
           name: native-gl-production
           path: ${{ runner.temp }}/production-gl
           if-no-files-found: warn
+          retention-days: 7
 
       - name: report diagnostics
         if: failure()

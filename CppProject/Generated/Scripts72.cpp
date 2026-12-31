@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace CppProject
@@ -242,6 +243,8 @@ namespace CppProject
 		RealType fogLightMax = IntType(31);
 		IntType fogLightAmount = IntType(0);
 		ArrType fogLightData = array_create({ fogLightMax * IntType(20), IntType(0) });
+		const RealType gamma = global::render_gamma.ToReal();
+		const bool finitePositiveGamma = std::isfinite(gamma) && gamma >= std::numeric_limits<float>::min() && gamma <= std::numeric_limits<float>::max();
 		for (IntType i = IntType(0); i < ds_list_size(global::_app->project_timeline_list); i++)
 		{
 			VarType light = DsList(global::_app->project_timeline_list).Value(i);
@@ -252,6 +255,10 @@ namespace CppProject
 			VarType range = idVar(light, value).Value(e_value_LIGHT_RANGE);
 			RealType strength = idVar(light, value).Value(e_value_LIGHT_STRENGTH) * idVar(light, value).Value(e_value_LIGHT_VOLUME_STRENGTH);
 			if (range <= IntType(0) || strength <= IntType(0))
+				continue;
+			const IntType color = idVar(light, value).Value(e_value_LIGHT_COLOR).ToInt();
+			const IntType red = color_get_red(color), green = color_get_green(color), blue = color_get_blue(color);
+			if (finitePositiveGamma && std::isfinite(strength) && strength <= std::numeric_limits<float>::max() && red == 0 && green == 0 && blue == 0)
 				continue;
 			RealType lightKind = IntType(0);
 			VecType direction = vec3(IntType(0));
@@ -293,9 +300,9 @@ namespace CppProject
 			fogLightData[offset + IntType(5)] = direction.Real(Y_);
 			fogLightData[offset + IntType(6)] = direction.Real(Z_);
 			fogLightData[offset + IntType(7)] = (lightKind == IntType(1) ? RealType(spotRadius) : RealType(areaHalfX));
-			fogLightData[offset + IntType(8)] = (RealType)color_get_red((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
-			fogLightData[offset + IntType(9)] = (RealType)color_get_green((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
-			fogLightData[offset + IntType(10)] = (RealType)color_get_blue((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
+			fogLightData[offset + IntType(8)] = (RealType)red / 255.0;
+			fogLightData[offset + IntType(9)] = (RealType)green / 255.0;
+			fogLightData[offset + IntType(10)] = (RealType)blue / 255.0;
 			fogLightData[offset + IntType(11)] = strength;
 			fogLightData[offset + IntType(12)] = idVar(light, value).Value(e_value_LIGHT_FADE_SIZE);
 			fogLightData[offset + IntType(13)] = idVar(light, value).Value(e_value_LIGHT_SPOT_SHARPNESS);

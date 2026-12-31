@@ -1,5 +1,6 @@
 #include "PoseLibraryDialog.hpp"
 #include "PoseLibraryService.hpp"
+#include "Mcp/KeyframeBatch.hpp"
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 
@@ -58,7 +59,13 @@ namespace CppProject
 				frame = new QLineEdit(QString::number(std::round(global::_app->timeline_marker.ToReal()), 'f', 0));
 				frame->setObjectName("frame");
 				form->addRow("Name", name);
-				form->addRow("Frame", frame);
+				auto* frameRow = new QHBoxLayout;
+				frameRow->addWidget(frame, 1);
+				usePlayhead = new QPushButton("Use playhead");
+				usePlayhead->setObjectName("poseUsePlayhead");
+				frameRow->addWidget(usePlayhead);
+				form->addRow("Apply frame", frameRow);
+				frame->setToolTip("Destination keyframe for Apply pose. Capture reads the current preview pose.");
 				grouped = new QCheckBox("One undo (existing keys)");
 				grouped->setObjectName("grouped");
 				grouped->setToolTip("All model parts must have an existing animated rotation key at the destination frame.");
@@ -79,6 +86,7 @@ namespace CppProject
 				mirrorRow->addStretch(1);
 				layout->addLayout(mirrorRow);
 				status = new QLabel;
+				status->setObjectName("poseLibraryStatus");
 				status->setWordWrap(true);
 				layout->addWidget(status);
 
@@ -93,6 +101,21 @@ namespace CppProject
 					frame->setText(QString::number(std::round(global::_app->timeline_marker.ToReal()), 'f', 0));
 					status->clear();
 					Refresh(true);
+				});
+				connect(usePlayhead, &QPushButton::clicked, this, [this] {
+					if (!PoseLibraryEditorIdle())
+					{
+						status->setText("Finish the current editor operation first.");
+						return;
+					}
+					const double marker = global::_app->timeline_marker.ToReal();
+					if (!ValidKeyframeFrame(marker))
+					{
+						status->setText("Playhead must be at a nonnegative integer frame.");
+						return;
+					}
+					frame->setText(QString::number(marker, 'f', 0));
+					status->setText("Apply frame set to playhead.");
 				});
 				connect(poses, &QListWidget::currentItemChanged, this, [this] {
 					const auto* item = poses->currentItem();
@@ -168,6 +191,7 @@ namespace CppProject
 				const bool idle = PoseLibraryEditorIdle();
 				const bool selected = !SelectedId().isEmpty();
 				useSelection->setEnabled(idle);
+				usePlayhead->setEnabled(idle);
 				capture->setEnabled(idle && !target.isEmpty());
 				clone->setEnabled(idle && selected);
 				mirror->setEnabled(idle && selected && !target.isEmpty());
@@ -299,7 +323,7 @@ namespace CppProject
 				const QPoint checkCenter = grouped->mapToGlobal(QPoint(8, grouped->height() / 2));
 				std::fprintf(stderr, "POSE_LIBRARY_UI grouped wid=%llu x=%d y=%d enabled=%d\n",
 					static_cast<unsigned long long>(winId()), checkCenter.x(), checkCenter.y(), grouped->isEnabled() ? 1 : 0);
-				for (QWidget* control : std::array<QWidget*, 11>{useSelection, name, frame, capture, clone, rename, remove, apply, mirror, exportFile, importFile})
+				for (QWidget* control : std::array<QWidget*, 12>{useSelection, usePlayhead, name, frame, capture, clone, rename, remove, apply, mirror, exportFile, importFile})
 				{
 					const QPoint center = control->mapToGlobal(control->rect().center());
 					std::fprintf(stderr, "POSE_LIBRARY_UI %s wid=%llu x=%d y=%d enabled=%d\n",
@@ -355,6 +379,7 @@ namespace CppProject
 			QLineEdit* frame;
 			QCheckBox* grouped;
 			QPushButton* useSelection;
+			QPushButton* usePlayhead;
 			QPushButton* capture;
 			QPushButton* clone;
 			QPushButton* mirror;

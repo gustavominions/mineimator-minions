@@ -78,14 +78,15 @@ def face_data(name,lines,modern,complex_text):
                      number("has_glowing_text",0,1))
 
 
-def schematic(modern):
+def schematic(modern,version=None,include_version=True):
     entities=[]
     for x,faces,complex_text in ((0,literal,False),(8,styled,True)):
         data=[face_data(name,lines,modern,complex_text) for name,lines in faces.items()]
         entities.append(compound(text("Id","minecraft:sign"),tag(11,"Pos",be("iiii",3,x,0,0)),
                                  container("Data",*data,number("is_waxed",0,1))))
     indices=bytes(1 if x in (0,8) else 0 for x in range(9))
-    return root(container("Schematic",number("Version",3),number("DataVersion",5009 if modern else 3700),
+    data_version=number("DataVersion",version if version is not None else 5009 if modern else 3700)
+    return root(container("Schematic",number("Version",3),*((data_version,) if include_version else ()),
                 number("Width",9,2),number("Height",1,2),number("Length",1,2),
                 tag(11,"Offset",be("iiii",3,0,0,0)),
                 container("Blocks",container("Palette",number("minecraft:air",0),
@@ -135,10 +136,11 @@ def sign_states(document,spacing=128):
     return signs
 
 
-def exercise(directory,modern):
-    label="modern" if modern else "legacy"
+def exercise(directory,modern,label=None,version=None,include_version=True):
+    if label is None:
+        label="modern" if modern else "legacy"
     source=directory/(label+".schem")
-    source.write_bytes(gzip.compress(schematic(modern),mtime=0))
+    source.write_bytes(gzip.compress(schematic(modern,version,include_version),mtime=0))
     source_bytes=source.read_bytes()
     call("project_action",action="new",name=label,folder=str(directory/label))
     assert call("get_app_state")["assets_ready"]
@@ -229,6 +231,11 @@ def exercise_mixed(directory):
     assert doc["DataVersion"]==4325,doc["DataVersion"]
     entities=doc["Blocks"]["BlockEntities"]
     assert len(entities)==2,entities
+    assert {row['Pos'][0]:row['MineimatorDataVersion'] for row in entities}=={15:3700,16:4325},entities
+    for row in entities:
+        old=row['MineimatorDataVersion']==3700
+        for side,lines in literal.items():
+            assert row['Data'][side+'_text']['messages']==([json.dumps(v,separators=(',',':')) for v in lines] if old else lines),row
     assert all(p.read_bytes()==data for p,data in before.items())
     imported=call("import_asset_to_scene",path=str(source))
     assert imported["ok"] and imported["created_count"]>=1,imported
@@ -241,6 +248,7 @@ def exercise_mixed(directory):
     assert call("project_action",action="open",path=str(path))["loaded"]
     wait_ready(source.name)
     assert [{"position":p[0],"faces":p[2]} for p in sign_states(json.loads(path.read_bytes()),spacing=16)]==rows
+    assert all(p.read_bytes()==data for p,data in before.items())
     return rows
 
 
@@ -250,9 +258,13 @@ with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     legacy,legacy_images=exercise(directory,False)
     modern,modern_images=exercise(directory,True)
     mixed=exercise_mixed(directory)
-    review={"legacy":legacy,"modern":modern,"mixed":mixed,
+    boundary,boundary_images=exercise(directory,True,"snapshot-25w02a",4298)
+    unknown,unknown_images=exercise(directory,False,"unknown",include_version=False)
+    review={"legacy":legacy,"modern":modern,"mixed":mixed,"boundary":boundary,"unknown":unknown,
             "legacy_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in legacy_images.items()},
-            "modern_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in modern_images.items()}}
+            "modern_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in modern_images.items()},
+            "boundary_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in boundary_images.items()},
+            "unknown_png":{f"{i}-{s}":hashlib.sha256(v).hexdigest() for (i,s),v in unknown_images.items()}}
     print("native sign component review",json.dumps(review),flush=True)
     if opts.sign_output:
         (opts.sign_output/"review.json").write_text(json.dumps(review,indent=2),encoding="utf-8")
@@ -262,4 +274,6 @@ with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     assert all(row['faces']==expected[0] for row in mixed),review
     assert modern==legacy,review
     assert modern_images==legacy_images,review
+    assert boundary==legacy and boundary_images==legacy_images,review
+    assert unknown==legacy and unknown_images==legacy_images,review
 print("native versioned sign literal and structured component text preserves both rendered sides",flush=True)

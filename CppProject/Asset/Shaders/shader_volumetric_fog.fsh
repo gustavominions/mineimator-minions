@@ -430,6 +430,13 @@ void main()
 								else
 								{
 									vec3 areaAxisX = normalize(lightAreaAxis.xyz);
+									if (lightKind > 2.5)
+									{
+										areaAxisX -= areaDirection * dot(areaDirection, areaAxisX);
+										float axisLength = length(areaAxisX);
+										if (axisLength > 0.000001)
+											areaAxisX /= axisLength;
+									}
 									vec3 areaAxisZ = cross(areaAxisX, areaDirection);
 									float areaAxisZLength = length(areaAxisZ);
 									if (areaAxisZLength <= 0.000001)
@@ -439,6 +446,15 @@ void main()
 										areaAxisZ /= areaAxisZLength;
 										float areaPositionX = clamp(dot(sourceToSample, areaAxisX), -lightDirectionParams.w, lightDirectionParams.w);
 										float areaPositionZ = clamp(dot(sourceToSample, areaAxisZ), -lightAreaAxis.w, lightAreaAxis.w);
+										if (lightKind > 2.5)
+										{
+											vec2 projected = vec2(dot(sourceToSample, areaAxisX), dot(sourceToSample, areaAxisZ));
+											float radius = length(projected);
+											if (radius > lightDirectionParams.w)
+												projected *= lightDirectionParams.w / radius;
+											areaPositionX = projected.x;
+											areaPositionZ = projected.y;
+										}
 										sourceToSample -= areaAxisX * areaPositionX + areaAxisZ * areaPositionZ;
 										float areaDistance = length(sourceToSample);
 										lightMask = areaDistance > 0.0001 ? max(dot(areaDirection, sourceToSample / areaDistance), 0.0) : 0.0;

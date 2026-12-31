@@ -662,6 +662,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
             grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_FIT_END_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-fit-end-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/layer-fit-end-ui.log" 2>&1 || { tail -120 "$smoke/layer-fit-end-ui.log"; exit 1; }
+            grep -F 'native layer fit end preserves exact timing, repeated fades, drafts, history and persistence' "$smoke/layer-fit-end-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_FONT_RELOAD_FALLBACK_TEST=1 timeout 180 xvfb-run -a -e "$smoke/font-reload-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/font-reload.log" 2>&1
             grep -F 'native font reload initial zoom ' "$smoke/font-reload.log"

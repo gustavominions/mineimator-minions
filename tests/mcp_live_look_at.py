@@ -161,6 +161,10 @@ with tempfile.TemporaryDirectory(prefix="minions-live-look-at-shear-") as tmp:
     assert modifier and result["blend"] == 1
     active = snapshot("active")
     assert max(abs(a-b) for x,y in zip(before[0],active[0]) for a,b in zip(x,y)) > 1, (before[0],active[0])
+    radius=24*math.sqrt(2.5)
+    near(active[0][0],[0,0,0])
+    near(active[0][1],[0,-radius,0])
+    near(active[0][2],[radius,0,0])
 
     result = call("configure_look_at", save_id=owner, blend=0, frame=0)
     assert result["modifier_save_id"] == modifier and result["blend"] == 0
@@ -193,6 +197,7 @@ with tempfile.TemporaryDirectory(prefix="minions-live-look-at-shear-") as tmp:
     same_pose(zero,before)
     same_pose(redone,before)
     same_pose(reopened,before)
-    assert zero[1] == before[1] and redone[1] == before[1], "zero look-at altered native render pixels"
+    assert zero[1] == before[1] and redone[1] == before[1] and reopened[1] == before[1], "zero look-at altered native render pixels"
+    assert undone[1] == active[1], "undo altered native active look-at render"
     print("native zero look-at preserves nonuniform inherited basis, history and persisted state",flush=True)
 

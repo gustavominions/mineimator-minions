@@ -270,12 +270,24 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
         snapshots=[r for r in enabled_comp if r["output"]==frame and r["kind"]=="SMOKE_COMP_READ"]
         assert len(snapshots)==len(phases) and {r["phase"] for r in snapshots}==phases,snapshots
         assert all(r["safe"]==1 and r["state_equal"]==1 for r in snapshots),snapshots
-        for kind in ("SMOKE_COMP_IDENT","SMOKE_COMP_STATE","SMOKE_COMP_SAMPLER"):
+        phase={r["phase"]:r for r in snapshots}
+        for kind in ("SMOKE_COMP_IDENT","SMOKE_COMP_STATE","SMOKE_COMP_SAMPLER","SMOKE_COMP_FOOTPRINT"):
             assert len([r for r in enabled_comp if r["output"]==frame and r["kind"]==kind])==1,enabled_comp
-    print("native smoke composite bounded actual surfaces and shader state verified",flush=True)
-    assert not any(opacity) and not any(nonblack) and not any(evolution) and all(count==192*128 for count in smoke_diff), (
-        "native composite diagnostic changed observed transparent scene",opacity,nonblack,evolution,smoke_diff)
-    print("native smoke composite diagnostic reproduces transparent output after correct density binding",flush=True)
+        ident=next(r for r in enabled_comp if r["output"]==frame and r["kind"]=="SMOKE_COMP_IDENT")
+        sampler=next(r for r in enabled_comp if r["output"]==frame and r["kind"]=="SMOKE_COMP_SAMPLER")
+        footprint=next(r for r in enabled_comp if r["output"]==frame and r["kind"]=="SMOKE_COMP_FOOTPRINT")
+        volume=phase["volume"]
+        assert volume["format"]==4 and volume["width"]==96 and volume["height"]==64
+        assert 0<volume["alpha"]<96*64 and 0<volume["rgb"]<96*64,(volume,footprint)
+        assert 0<footprint["left"]<=footprint["right"]<95 and 0<footprint["top"]<=footprint["bottom"]<63,footprint
+        assert ident["alias"]==0 and ident["source"]!=ident["dest"]
+        assert phase["input"]["id"]==ident["source"] and phase["destination_after"]["id"]==ident["dest"]
+        assert phase["input"]["format"]==phase["destination_after"]["format"]==4
+        for name in ("input_after_volume","input_after_clear","source_after"):
+            assert phase[name]==dict(phase["input"],phase=name),(name,phase)
+        assert phase["destination_after"]["opaque"]==phase["destination_after"]["rgb"]==192*128
+        assert sampler["source_texture"]==sampler["resolved"]>0,sampler
+    print("native smoke volume preserves transparent outside and composites to distinct HDR surface",flush=True)
     for label,rows in (("empty",empty_tone),("disabled-a",disabled_tone),("disabled-b",disabled_b_tone),("enabled",enabled_tone)):
         assert len(rows)==8, (label,rows)
         for frame in (0,7):
@@ -294,15 +306,32 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
             if label=="enabled":
                 comp_dest=[r for r in enabled_comp if r["kind"]=="SMOKE_COMP_READ" and r["phase"]=="destination_after" and r["output"]==frame]
                 assert len(comp_dest)==1 and comp_dest[0]["id"]==before["id"] and comp_dest[0]["opaque"]==before["opaque"]
-                assert ident["alias"]==1 and ident["source"]==ident["dest"] and before["format"]==0
-                assert ident["index_before"]==0 and ident["index_after"]==1
-                assert ident["dest"] in (ident["material"],ident["post0"])
-                assert not cleared["opaque"] and not cleared["alpha"] and not cleared["rgb"],cleared
-                assert not dest["opaque"] and not dest["alpha"] and not dest["rgb"],dest
-            else:
-                assert ident["alias"]==0 and ident["source"]!=ident["dest"]
-                assert before["format"]==4 and dest["format"]==0
-                assert before["opaque"]==cleared["opaque"]==dest["opaque"]==192*128
-                assert before==dict(cleared,phase="input_before_clear"),(label,before,cleared)
-                assert dest["rgb"]==192*128,(label,dest)
-    print("native smoke tonemap aliases its own opaque input and clears it while neutral controls remain distinct",flush=True)
+                assert before["id"] in (ident["hdr0"],ident["hdr1"]),ident
+            assert ident["alias"]==0 and ident["source"]!=ident["dest"]
+            assert before["format"]==4 and dest["format"]==0
+            assert before["opaque"]==cleared["opaque"]==dest["opaque"]==192*128
+            assert before==dict(cleared,phase="input_before_clear"),(label,before,cleared)
+            assert dest["rgb"]==192*128,(label,dest)
+    print("native smoke tonemap preserves distinct HDR source and opaque output",flush=True)
+    outside_counts=[]
+    footprints=[]
+    for empty_frame,disabled_frame,enabled_pixels in zip(empty,disabled,rgba):
+        empty_pixels=png_rgba(empty_frame)
+        disabled_pixels=png_rgba(disabled_frame)
+        visible=[(i%192,i//192) for i in range(192*128)
+                 if empty_pixels[i*4:i*4+4]!=disabled_pixels[i*4:i*4+4]]
+        assert visible, "ordinary volume geometry missing"
+        # The renderer's largest volume gather radius is six half-resolution texels;
+        # allow another two for interpolation and pixel centers, plus two pixels slack.
+        left=max(0,min(x for x,y in visible)-18)
+        right=min(191,max(x for x,y in visible)+18)
+        top=max(0,min(y for x,y in visible)-18)
+        bottom=min(127,max(y for x,y in visible)+18)
+        outside=[i for i in range(192*128) if not(left<=i%192<=right and top<=i//192<=bottom)]
+        assert len(outside)>192*128//4,("insufficient outside control",left,right,top,bottom)
+        footprints.append([left,right,top,bottom])
+        outside_counts.append(sum(enabled_pixels[i*4:i*4+4]!=disabled_pixels[i*4:i*4+4] for i in outside))
+    print("native smoke product footprint comparisons "+json.dumps({"bounds":footprints,"outside_changed":outside_counts,"inside_changed":smoke_diff,"evolution":evolution}),flush=True)
+    assert all(count==192*128 for count in opacity) and all(count>0 for count in nonblack),(opacity,nonblack)
+    assert not any(outside_counts) and all(count>0 for count in smoke_diff) and any(evolution),(outside_counts,smoke_diff,evolution)
+    print("native smoke product renders locally evolving density with exact outside scene",flush=True)

@@ -181,6 +181,7 @@ namespace CppProject
 			for (size_t i=0; i<keys.size(); ++i)
 				GFX->glGetIntegerv(keys[i],&after[i]);
 			int opaque=0, alpha=0, nonblack=0;
+			int left=img.width(), right=-1, top=img.height(), bottom=-1;
 			for (int y=0; y<img.height(); ++y)
 			{
 				const uchar* row=img.constScanLine(y);
@@ -190,8 +191,17 @@ namespace CppProject
 					opaque += pixel[3]==255 ? 1 : 0;
 					alpha += pixel[3]>0 ? 1 : 0;
 					nonblack += (pixel[0] || pixel[1] || pixel[2]) ? 1 : 0;
+					if (pixel[0] || pixel[1] || pixel[2] || pixel[3])
+					{
+						left=std::min(left,x); right=std::max(right,x);
+						top=std::min(top,y); bottom=std::max(bottom,y);
+					}
 				}
 			}
+			if (QString::fromLatin1(phase) == QStringLiteral("volume"))
+				std::fprintf(stderr,"SMOKE_COMP_FOOTPRINT job=%llu output=%llu left=%d right=%d top=%d bottom=%d\n",
+					static_cast<unsigned long long>(lastExport.id),static_cast<unsigned long long>(lastExport.frames),
+					left,right,top,bottom);
 			const QColor center=img.isNull() ? QColor() : img.pixelColor(img.width()/2,img.height()/2);
 			std::fprintf(stderr,
 				"SMOKE_COMP_READ job=%llu output=%llu phase=%s safe=1 state_equal=%d id=%lld format=%lld width=%d height=%d opaque=%d alpha=%d rgb=%d center_r=%d center_g=%d center_b=%d center_a=%d\n",
@@ -202,7 +212,7 @@ namespace CppProject
 #endif
 		RealType volw = max({ IntType(32), floor(global::render_width * 0.5) });
 		RealType volh = max({ IntType(32), floor(global::render_height * 0.5) });
-		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, true);
+		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, surface_rgba16float);
 		surface_set_target((IntType)(global::render_surface_smoke_vol));
 	{
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
@@ -275,7 +285,8 @@ namespace CppProject
 		snapshot("volume",global::render_surface_smoke_vol);
 		snapshot("input_after_volume",finalsurf);
 #endif
-		VarType resultsurf = render_high_get_apply_surface();
+		global::render_fx_index = (finalsurf == global::render_surface_hdr.ValueRef(IntType(0)));
+		VarType resultsurf = render_high_get_apply_surface(true);
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 		if (traceComposite)
 			std::fprintf(stderr,"SMOKE_COMP_IDENT job=%llu output=%llu source=%lld dest=%lld alias=%d fxindex=%lld\n",

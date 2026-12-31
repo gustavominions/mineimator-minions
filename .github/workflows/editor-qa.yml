@@ -1,4 +1,4 @@
-name: editor qa smoke tonemap surface diagnostic
+name: editor qa smoke hdr composite product
 
 on:
   push:
@@ -120,7 +120,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/smoke-tonemap-diagnostic"
+          root="$RUNNER_TEMP/smoke-hdr-composite-product"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -172,17 +172,17 @@ jobs:
           run_phase
           grep -F 'native smoke binding decoded comparisons ' "$root/valid/bench.log"
           grep -F 'native smoke binding exact ordinary controls and actual resolved density texture verified' "$root/valid/bench.log"
-          grep -F 'native smoke composite bounded actual surfaces and shader state verified' "$root/valid/bench.log"
-          grep -F 'native smoke composite diagnostic reproduces transparent output after correct density binding' "$root/valid/bench.log"
-          grep -F 'native smoke tonemap aliases its own opaque input and clears it while neutral controls remain distinct' "$root/valid/bench.log"
+          grep -F 'native smoke volume preserves transparent outside and composites to distinct HDR surface' "$root/valid/bench.log"
+          grep -F 'native smoke tonemap preserves distinct HDR source and opaque output' "$root/valid/bench.log"
+          grep -F 'native smoke product renders locally evolving density with exact outside scene' "$root/valid/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-tonemap-diagnostic
+          name: smoke-hdr-composite-product
           path: |
-            ${{ runner.temp }}/smoke-tonemap-diagnostic/*/*.log
-            ${{ runner.temp }}/smoke-tonemap-diagnostic/*/*.txt
-            ${{ runner.temp }}/smoke-tonemap-diagnostic/*/evidence/*.png
+            ${{ runner.temp }}/smoke-hdr-composite-product/*/*.log
+            ${{ runner.temp }}/smoke-hdr-composite-product/*/*.txt
+            ${{ runner.temp }}/smoke-hdr-composite-product/*/evidence/*.png
           if-no-files-found: error

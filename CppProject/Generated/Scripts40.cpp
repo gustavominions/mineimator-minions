@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/CompositionGuide.hpp"
 
 namespace CppProject
 {
@@ -232,6 +233,22 @@ namespace CppProject
 						ox = px;
 						oy = py;
 					}
+				}
+				break;
+			}
+			case e_composition_guide_CENTER:
+			case e_composition_guide_SAFE_AREA:
+			case e_composition_guide_CINEMA:
+			{
+				using CompositionGuide::Mode;
+				const IntType guide = global::_app->project_composition_guide;
+				const Mode mode = guide == e_composition_guide_CENTER ? Mode::Center :
+					guide == e_composition_guide_SAFE_AREA ? Mode::SafeArea : Mode::Cinema;
+				const auto lines = CompositionGuide::Build(mode, xx.ToReal(), yy.ToReal(), wid.ToReal(), hei.ToReal());
+				for (std::size_t i = 0; i < lines.count; ++i)
+				{
+					const auto& line = lines.values[i];
+					draw_line_ext(line.x1, line.y1, line.x2, line.y2, c_white, alpha);
 				}
 				break;
 			}

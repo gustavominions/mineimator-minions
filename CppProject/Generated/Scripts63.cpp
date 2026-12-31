@@ -7,9 +7,18 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
+#include "Animation/PoseLibraryDialog.hpp"
+#include "Render/MaterialGraphScene.hpp"
+#include "Render/MaterialGraphEditor.hpp"
+#include "Render/GradePresetFile.hpp"
+#include "Render/MaterialMapInspector.hpp"
+#include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
+	void CloseLightTemperatureEditor();
 	RealType project_load_template_update_model(Scope<obj_template> self)
 	{
 		if (is_undefined(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name)) || idVar(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name), version) <= self->model_version)
@@ -68,6 +77,11 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType disk = DsMap(map).Value(StringType("area_disk"));
+			self->area_disk = self->type == e_tl_type_AREA_LIGHT &&
+			(global::load_format == IntType(AreaDiskProjectFormat) || global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat)) &&
+			disk.IsBool() && BoolType(disk);
 			if (self->type == e_tl_type_MODIFIER)
 				self->modifier_type = clamp(value_get_real(DsMap(map).Value(/*"modifier_type"*/ STR(3409)), e_modifier_PATH), IntType(0), e_modifier_amount - IntType(1));
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
@@ -101,6 +115,7 @@ namespace CppProject
 			self->smoke_sim_resolution = value_get_real(DsMap(map).Value(/*"smoke_sim_resolution"*/ STR(3431)), self->smoke_sim_resolution);
 			self->smoke_sim_baked = value_get_real(DsMap(map).Value(/*"smoke_sim_baked"*/ STR(3432)), self->smoke_sim_baked);
 			self->smoke_sim_affect_simulations = value_get_real(DsMap(map).Value(/*"smoke_sim_affect_simulations"*/ STR(3433)), self->smoke_sim_affect_simulations);
+			MaterialGraph::Load(static_cast<obj_timeline*>(Obj(self->id)), DsMap(map).Value("material_graph"));
 			if (global::load_format >= e_project_FORMAT_210)
 			{
 				self->render_depth = value_get_real(DsMap(map).Value(/*"render_depth"*/ STR(3434)), self->render_depth);
@@ -371,8 +386,15 @@ namespace CppProject
 						self->timeline = self.otherId;
 						self->selected = false;
 						self->sound_play_index = null_;
-						for (IntType v = IntType(0); v < e_value_amount; v++)
-							self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						const ArrType& defaults = static_cast<obj_timeline*>(Obj(self.otherId))->value_default;
+						if (defaults.Size() == e_value_amount)
+							self->value = defaults;
+						else
+						{
+							self->value.Arr().vec.Alloc(e_value_amount);
+							for (IntType v = IntType(0); v < e_value_amount; v++)
+								self->value[v] = static_cast<obj_timeline*>(Obj(self.otherId))->value_default.Value(v);
+						}
 						project_load_values(DsMap(kfmap).Value(key), VarType::CreateRef(self->value));
 						project_load_values_update(self, DsMap(kfmap).Value(key));
 						if (global::load_format < e_project_FORMAT_210 && static_cast<obj_timeline*>(Obj(self.otherId))->type == e_tl_type_CAMERA)
@@ -664,15 +686,29 @@ namespace CppProject
 		project_update_counts();
 	}
 	
+	static IntType project_load_value_name_index(const VarType& name)
+	{
+		if (is_string(name))
+		{
+			IntType candidate = name.Str().GetId() - STR(455).GetId();
+			if (candidate >= 0 && candidate < ds_list_size(global::value_name_list) &&
+				DsList(global::value_name_list).Value(candidate) == name)
+				return candidate;
+		}
+		return ds_list_find_index(global::value_name_list, name);
+	}
+
 	void project_load_values(VarType map, VarType arr)
 	{
 		VarType key = ds_map_find_first((IntType)(map));
 		while (!is_undefined(key))
 		{
-			IntType index = ds_list_find_index(global::value_name_list, project_load_values_update_name(key));
+			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
-				if (tl_value_is_bool(index))
+				if (index == e_value_MODIFIER_AUDIO_SOURCE && !DsMap(map).Value(key).IsString())
+					arr.Arr()[index] = null_;
+				else if (tl_value_is_bool(index))
 					arr.Arr()[index] = value_get_real(DsMap(map).Value(key), arr.Value(index));
 				else
 					if (tl_value_is_color(index))
@@ -875,11 +911,20 @@ namespace CppProject
 	
 	void project_reset(ScopeAny self)
 	{
+		CloseAnimationLayerDialog();
+		ClosePoseLibraryDialog();
+		GradePresetFile::CloseDialog();
+		MaterialGraph::CloseEditor();
+		CloseMaterialMapInspector();
+		CameraLens::CloseEditor();
+		CloseLightTemperatureEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);
 		project_reset_backup(self);
 		history_clear(self);
+		global::_app->animation_clip_catalog.reset();
+		global::_app->pose_library.reset();
 		global::temp_edit = null_;
 		global::obj_edit = null_;
 		global::res_edit = null_;
@@ -906,6 +951,15 @@ namespace CppProject
 		sVar(project_video_template) = find_videotemplate(sVar(project_video_width), sVar(project_video_height));
 		sVar(project_video_keep_aspect_ratio) = true;
 		sVar(project_tempo) = IntType(24);
+		sReal(project_grade_warmth) = 0.0;
+		sReal(project_grade_lift) = 0.0;
+		sReal(project_grade_gamma) = 1.0;
+		sReal(project_grade_gain) = 1.0;
+		sInt(project_grade_lift_color) = c_white;
+		sInt(project_grade_gamma_color) = c_white;
+		sInt(project_grade_gain_color) = c_white;
+		sReal(project_grade_contrast) = 1.0;
+		sReal(project_grade_pivot) = 0.5;
 		sVar(project_grid_columns) = IntType(3);
 		sVar(project_grid_rows) = IntType(3);
 		sVar(project_composition_guide) = e_composition_guide_RULE_OF_THIRDS;
@@ -932,15 +986,18 @@ namespace CppProject
 			}
 		}
 		log({ /*"Destroying instances"*/ STR(3511) });
-		withAll (obj_template, self->id)
-			instance_destroy(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			if (!self->delete_ready)
-				tl_remove_clean(ScopeAny(self));
-		
-		withAll (obj_timeline, self->id)
-			instance_destroy(ScopeAny(self));
+		{
+			ProjectResetKeyframeScope discardKeyframes;
+			withAll (obj_template, self->id)
+				instance_destroy(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				if (!self->delete_ready)
+					tl_remove_clean(ScopeAny(self));
+			
+			withAll (obj_timeline, self->id)
+				instance_destroy(ScopeAny(self));
+		}
 		
 		VarType key = ds_map_find_first(global::render_item_vbuffer_map);
 		while (!is_undefined(key))

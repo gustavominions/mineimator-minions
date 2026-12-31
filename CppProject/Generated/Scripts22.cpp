@@ -897,8 +897,22 @@ namespace CppProject
 				break;
 		}
 		
+		return StartNativeMovieExport(self, fn);
+	}
+
+	NativeMovieRange ReadNativeMovieRange(double fps)
+	{
+		const bool selected = global::_app->timeline_region_start != null_;
+		const double start = selected ? global::_app->timeline_region_start.ToReal() : 0.0;
+		const double end = selected ? global::_app->timeline_region_end.ToReal() : global::_app->timeline_length.ToReal();
+		return {selected, start, end, fps, ExportJob::FrameCount(start, end, global::_app->project_tempo.ToReal(), fps)};
+	}
+
+	RealType StartNativeMovieExport(ScopeAny self, StringType fn)
+	{
 		if (fn == /*""*/ STR(0))
 			return IntType(0);
+		const bool includeHidden = static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->include_hidden > 0;
 		sStr(export_filename) = fn;
 		sVar(exportmovie_marker_previous) = sVar(timeline_marker);
 		sVar(exportmovie_format) = static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->format;
@@ -917,9 +931,9 @@ namespace CppProject
 			sVar(exportmovie_marker_end) = sVar(timeline_length);
 		}
 		
+		const auto range = ReadNativeMovieRange(sVar(exportmovie_framespersecond).ToReal());
 		lastExport.Begin(sVar(exportmovie_format) == /*"png"*/ STR(112) ? "image_sequence" : "video",
-			fn.ToStdString(), ExportJob::FrameCount(sVar(exportmovie_marker_start).ToReal(),
-				sVar(exportmovie_marker_end).ToReal(), sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal()));
+			fn.ToStdString(), range.frames);
 		if (!lastExport.total)
 		{
 			lastExport.Fail("invalid frame range");
@@ -978,7 +992,7 @@ namespace CppProject
 				
 				withAll (obj_timeline, self->id)
 				{
-					if (self->hide > 0 && !(global::render_hidden > 0))
+					if (self->hide > 0 && !includeHidden)
 						continue;
 					self->modifier_shake_step = IntType(0);
 					global::_app->exportmovie_current_timeline = self->id;
@@ -1029,7 +1043,7 @@ namespace CppProject
 			global::render_background = !(static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->remove_background > 0);
 		}
 		
-		global::render_hidden = static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->include_hidden;
+		global::render_hidden = includeHidden;
 		global::render_watermark = static_cast<obj_popup*>(Obj(sInt(popup_exportmovie)))->watermark;
 		sVar(exportmovie_start) = get_timer();
 		sVar(exportmovie_frame_last_time) = sVar(exportmovie_start);

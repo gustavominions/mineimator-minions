@@ -1,0 +1,624 @@
+#include "Render/CameraLensService.hpp"
+#include "Asset/Surface.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QApplication>
+#include <QTableWidget>
+#include <QPixmap>
+#include <QTabWidget>
+#include <vector>
+#include <cmath>
+#include <QComboBox>
+#include <QJsonArray>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QDoubleSpinBox>
+#include <QPointer>
+#include <QPushButton>
+#include <cstdio>
+#include <exception>
+
+namespace CppProject
+{
+	QDialog* OpenLightTemperatureEditor(obj_timeline* light);
+	bool QueueViewportScopesSnapshot(IntType viewId);
+	bool RunNativeCameraLensUiTest()
+	{
+		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_CAMERA_LENS_TEST") != 1)
+			return false;
+		static bool started = false;
+		if (started || !global::_app || load_active() || global::_app->window_state != "")
+			return true;
+		auto* viewport = ObjTypeOpt(obj_view, global::_app->view_main);
+		auto* sourceSurface = viewport ? FindSurface(viewport->surface.ToInt()) : nullptr;
+		if (!sourceSurface || sourceSurface->size.isEmpty())
+			return true;
+		started = true;
+		auto check = [](bool condition, const QString& reason) {
+			if (!condition)
+				throw reason;
+		};
+
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			const auto marker = global::_app->timeline_marker;
+			const auto history = global::_app->history_amount;
+			const auto changed = global::_app->project_changed;
+			GFX->SubmitBatch();
+			const QImage source = sourceSurface->ToImage();
+			check(!source.isNull() && source.format() == QImage::Format_RGBA8888, "Native viewport source unavailable");
+			check(QueueViewportScopesSnapshot(viewport->id), "Native viewport scopes capture failed");
+			check(sourceSurface->ToImage() == source && global::_app->timeline_marker == marker &&
+				global::_app->history_amount == history && global::_app->project_changed == changed,
+				"Viewport snapshot changed source or authored state");
+			qApp->processEvents();
+			QPointer<QDialog> scopeDialog;
+			for (auto* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "viewportScopesDialog")
+					scopeDialog = qobject_cast<QDialog*>(widget);
+			check(scopeDialog && scopeDialog->isVisible(), "Viewport scopes dialog did not open");
+			auto* values = scopeDialog->findChild<QTableWidget*>("viewportScopesValues");
+			auto* close = scopeDialog->findChild<QPushButton*>("viewportScopesClose");
+			auto* plot = scopeDialog->findChild<QLabel*>("viewportScopesWaveform");
+			const int cols = std::min(source.width(), 32);
+			check(values && values->rowCount() == cols && close && plot && plot->isVisible(), "Viewport scopes controls missing");
+			std::vector<double> lo(cols,1), hi(cols,0), sum(cols,0);
+			std::vector<qint64> visible(cols,0);
+			std::vector<qint64> density(129 * 129,0);
+			std::array<std::array<qint64,256>,4> histogram{};
+			std::vector<std::array<int,3>> rgbMin(cols,{255,255,255}), rgbMax(cols,{0,0,0});
+			std::vector<std::array<qint64,3>> rgbSum(cols);
+			for (int y = 0; y < source.height(); ++y)
+				for (int x = 0; x < source.width(); ++x)
+				{
+					const uchar* pixel = source.constScanLine(y) + x * 4;
+					if (!pixel[3]) continue;
+					const int c = x * cols / source.width();
+					const double luma = (2126 * pixel[0] + 7152 * pixel[1] + 722 * pixel[2]) / 2550000.0;
+					lo[c] = std::min(lo[c],luma);
+					hi[c] = std::max(hi[c],luma);
+					sum[c] += luma;
+					++visible[c];
+					for (int ch=0; ch<3; ++ch) ++histogram[ch][pixel[ch]];
+					++histogram[3][(2126*pixel[0]+7152*pixel[1]+722*pixel[2]+5000)/10000];
+					for (int ch=0; ch<3; ++ch)
+					{
+						rgbMin[c][ch]=std::min(rgbMin[c][ch],int(pixel[ch]));
+						rgbMax[c][ch]=std::max(rgbMax[c][ch],int(pixel[ch]));
+						rgbSum[c][ch]+=pixel[ch];
+					}
+					const double cb = (-1146*pixel[0] - 3854*pixel[1] + 5000*pixel[2]) / 2550000.0;
+					const double cr = (5000*pixel[0] - 4542*pixel[1] - 458*pixel[2]) / 2550000.0;
+					const int dx = int(std::floor((cb + 0.5)*128 + 0.5));
+					const int dy = int(std::floor((0.5 - cr)*128 + 0.5));
+					++density[dy*129+dx];
+				}
+			check(std::any_of(visible.begin(), visible.end(), [](qint64 n) { return n > 0; }), "Viewport source has no visible pixels");
+			for (int c = 0; c < cols; ++c)
+				check(values->item(c,0)->text().toLongLong() == visible[c] &&
+					std::abs(values->item(c,1)->text().toDouble() - (visible[c] ? lo[c] : 0)) < 1e-7 &&
+					std::abs(values->item(c,2)->text().toDouble() - (visible[c] ? sum[c] / visible[c] : 0)) < 1e-7 &&
+					std::abs(values->item(c,3)->text().toDouble() - hi[c]) < 1e-7, "Native viewport waveform differs from source pixels");
+			auto* vectorPlot = scopeDialog->findChild<QLabel*>("viewportScopesVectorscope");
+			check(vectorPlot && vectorPlot->isVisible(), "Native vectorscope plot missing");
+			const QImage vectorImage = vectorPlot->pixmap(Qt::ReturnByValue).toImage();
+			check(vectorImage.size() == QSize(258,258), "Native vectorscope plot dimensions differ");
+			const double peak = std::log1p(double(*std::max_element(density.begin(), density.end())));
+			for (int y = 0; y < 129; ++y)
+				for (int x = 0; x < 129; ++x)
+				{
+					const auto count = density[y*129+x];
+					const int level = count ? 48 + int(std::round(207*std::log1p(double(count))/peak)) : (x==64 || y==64 ? 40 : 24);
+					check(vectorImage.pixelColor(x*2,y*2) == QColor(level,level,level), "Native vectorscope plot differs from source pixel density");
+				}
+			std::fprintf(stderr, "native viewport vectorscope exact chroma density and alpha coverage passed\n");
+			auto* tabs = scopeDialog->findChild<QTabWidget*>("viewportScopesTabs");
+			check(tabs && tabs->count()==3 && tabs->tabText(1)=="RGB parade" && tabs->tabText(2)=="Histogram", "Native RGB parade tab missing");
+			tabs->setCurrentIndex(1);
+			qApp->processEvents();
+			auto* rgbPlot = scopeDialog->findChild<QLabel*>("viewportScopesRgbParade");
+			auto* rgbValues = scopeDialog->findChild<QTableWidget*>("viewportScopesRgbValues");
+			check(rgbPlot && rgbPlot->isVisible() && rgbValues && rgbValues->rowCount()==cols && rgbValues->columnCount()==9,
+				"Native RGB parade controls missing");
+			const QImage rgbImage = rgbPlot->pixmap(Qt::ReturnByValue).toImage();
+			check(rgbImage.size()==QSize(864,220), "RGB parade plot dimensions differ");
+			for (int col=0; col<cols; ++col)
+				for (int ch=0; ch<3; ++ch)
+				{
+					const double minimum=visible[col] ? rgbMin[col][ch]/255.0 : 0;
+					const double maximum=rgbMax[col][ch]/255.0;
+					const double average=visible[col] ? double(rgbSum[col][ch])/(255.0*visible[col]) : 0;
+					const double expected[]{minimum,average,maximum};
+					for (int n=0; n<3; ++n)
+						check(std::abs(rgbValues->item(col,ch*3+n)->text().toDouble()-expected[n])<1e-7,
+							"Native RGB parade table differs from actual source pixels");
+					if (visible[col])
+					{
+						const int x=ch*288+(2*col+1)*288/(2*cols);
+						const double position=216*(1-average);
+						const int y=int(std::round(position));
+						const bool tie=std::abs(position-std::floor(position)-0.5)<1e-10;
+						check(rgbImage.pixelColor(x,y)==QColor(245,245,245) ||
+							(tie && y>0 && rgbImage.pixelColor(x,y-1)==QColor(245,245,245)), "Native RGB parade mean marker differs from source");
+					}
+				}
+			std::fprintf(stderr, "native viewport RGB parade exact channel ranges and means passed\n");
+			tabs->setCurrentIndex(2);
+			qApp->processEvents();
+			auto* tonePlot=scopeDialog->findChild<QLabel*>("viewportScopesHistogram");
+			auto* toneValues=scopeDialog->findChild<QTableWidget*>("viewportScopesHistogramValues");
+			check(tonePlot && tonePlot->isVisible() && toneValues && toneValues->rowCount()==256 && toneValues->columnCount()==5,
+				"Native viewport histogram tab missing");
+			const QImage toneImage=tonePlot->pixmap(Qt::ReturnByValue).toImage();
+			check(toneImage.size()==QSize(768,256), "Native histogram plot dimensions differ");
+			const QColor colors[]{QColor(236,82,82),QColor(86,208,105),QColor(91,150,242),QColor(220,220,220)};
+			for (int bin=0; bin<256; ++bin)
+			{
+				check(toneValues->item(bin,0)->text().toInt()==bin, "Native histogram code label differs");
+				for (int ch=0; ch<4; ++ch)
+				{
+					check(toneValues->item(bin,ch+1)->text().toLongLong()==histogram[ch][bin], "Native histogram exact pixel bin differs");
+					const int x=(ch%2)*384+bin, y=(ch/2)*128+126;
+					check(toneImage.pixelColor(x,y)==(histogram[ch][bin] ? colors[ch] : QColor(24,24,24)),
+						"Native histogram occupancy plot differs from source pixels");
+				}
+			}
+			std::fprintf(stderr,"native viewport histogram exact RGB luma bins and alpha coverage passed\n");
+			close->click();
+			qApp->processEvents();
+			check(!scopeDialog || !scopeDialog->isVisible(), "Viewport scopes dialog did not close");
+			check(global::_app->timeline_marker == marker && global::_app->history_amount == history &&
+				global::_app->project_changed == changed, "Viewport scopes dialog changed project state");
+			std::fprintf(stderr, "native viewport scope snapshot exact source waveform and read-only dialog passed\n");
+			popup_close(scope);
+			project_reset(scope);
+			global::_app->bench_tab = e_bench_tab_LIGHT_SOURCE;
+			idVar(global::_app->bench_settings, light_type) = e_tl_type_POINT_LIGHT;
+			action_bench_create(scope, e_bench_button_CREATE, false);
+			obj_timeline* light = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* candidate = ObjTypeOpt(obj_timeline, id); candidate && candidate->type == e_tl_type_POINT_LIGHT)
+					light = candidate;
+			check(light, "Native light creation failed");
+			action_tl_keyframe_create(scope, light->id, IntType(0));
+			action_tl_keyframe_create(scope, light->id, IntType(10));
+			obj_keyframe* lightKey = nullptr;
+			obj_keyframe* lightLater = nullptr;
+			if (auto* keys = FindList(light->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+						if (key->position == IntType(0)) lightKey = key;
+						else if (key->position == IntType(10)) lightLater = key;
+			check(lightKey && lightLater, "Native light keys missing");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			app_update_animate(scope, false, null_, true);
+			const VarType oldColor = lightKey->value.Value(e_value_LIGHT_COLOR);
+			const VarType laterColor = lightLater->value.Value(e_value_LIGHT_COLOR);
+			const RealType lightHistory = global::_app->history_amount;
+			QPointer<QDialog> lightDialog = OpenLightTemperatureEditor(light);
+			check(lightDialog && lightDialog->isVisible(), "Native custom temperature dialog missing");
+			auto* kelvin = lightDialog->findChild<QDoubleSpinBox*>("lightTemperatureKelvin");
+			auto* swatch = lightDialog->findChild<QLabel*>("lightTemperatureSwatch");
+			auto* applyColor = lightDialog->findChild<QPushButton*>("lightTemperatureApply");
+			check(kelvin && swatch && applyColor && kelvin->minimum()==1000 && kelvin->maximum()==20000,
+				"Native custom temperature controls absent");
+			kelvin->setValue(4123.5);
+			check(swatch->text()=="#FFB769" && lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor &&
+				global::_app->history_amount==lightHistory, "Temperature preview changed authored color");
+			tl_deselect_all();
+			tl_keyframe_select(lightLater->id);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory, "Temperature applied to a stale selected key");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			const IntType expectedTint = make_color_rgb(255,183,105);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory+1, "Custom temperature did not update only selected key");
+			applyColor->click();
+			check(global::_app->history_amount==lightHistory+1, "Repeated color introduced unnecessary history");
+			action_toolbar_undo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor, "Custom temperature undo failed");
+			action_toolbar_redo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor,
+				"Custom temperature redo changed another key");
+			project_reset(scope);
+			qApp->processEvents();
+			check(!lightDialog || !lightDialog->isVisible(), "Project reset retained custom light temperature dialog");
+			std::fprintf(stderr, "native custom light temperature swatch and selected key isolation, history and reset passed\n");
+			auto createCamera = [&]() -> obj_timeline* {
+				QSet<IntType> previous;
+				if (auto* list = FindList(global::_app->project_timeline_list))
+					for (const auto& item : list->vec)
+						previous.insert(item.value.ToInt());
+				global::_app->bench_tab = e_bench_tab_CAMERA;
+				action_bench_create(scope, e_bench_button_CREATE, false);
+				obj_timeline* camera = nullptr;
+				int count = 0;
+				if (auto* list = FindList(global::_app->project_timeline_list))
+					for (const auto& item : list->vec)
+						if (!previous.contains(item.value.ToInt()))
+							if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+								if (tl->type == e_tl_type_CAMERA)
+								{
+									camera = tl;
+									++count;
+								}
+				check(camera && count == 1, "Native camera creation failed");
+				return camera;
+			};
+			auto* camera = createCamera();
+			auto* other = createCamera();
+			action_tl_keyframe_create(scope, camera->id, IntType(0));
+			action_tl_keyframe_create(scope, other->id, IntType(0));
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			const VarType portrait = find_videotemplate(IntType(720), IntType(1280));
+			const VarType square = find_videotemplate(IntType(1080), IntType(1080));
+			const VarType scopePreset = find_videotemplate(IntType(2390), IntType(1000));
+			check(portrait > 0 && square > 0 && scopePreset > 0, "Native cinematic video templates missing");
+			const VarType projectWidth = global::_app->project_video_width, projectHeight = global::_app->project_video_height;
+			const VarType originalTemplate = find_videotemplate(projectWidth, projectHeight);
+			check(originalTemplate > 0, "Original native video template missing");
+			action_project_video_template(scope, portrait);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template failed");
+			action_toolbar_undo(scope);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight,
+				"Native portrait project template undo failed");
+			action_toolbar_redo(scope);
+			check(global::_app->project_video_width == IntType(720) && global::_app->project_video_height == IntType(1280),
+				"Native portrait project template redo failed");
+			action_project_video_template(scope, originalTemplate);
+			check(global::_app->project_video_width == projectWidth && global::_app->project_video_height == projectHeight &&
+				global::_app->history_pos == 0, "Native video template fixture did not restore clean history cursor");
+			std::fprintf(stderr, "native shared cinematic video template menu catalog and project action passed\n");
+			CameraLens::Reading original, unrelated;
+			QString error;
+			check(CameraLens::Read(camera, 24, 0.0, original, error) &&
+				CameraLens::Read(other, 24, 0.0, unrelated, error), "Camera keyframe missing");
+			QPointer<QDialog> dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Lens dialog did not open");
+			qApp->processEvents();
+			auto* preset = dialog->findChild<QComboBox*>("cameraLensPreset");
+			auto* sensor = dialog->findChild<QLineEdit*>("cameraLensSensor");
+			auto* apply = dialog->findChild<QPushButton*>("cameraLensApply");
+			auto* preview = dialog->findChild<QLabel*>("cameraLensPreview");
+			check(preset && sensor && apply && preview, "Lens controls missing");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			const RealType historyBefore = global::_app->history_amount;
+			const RealType markerBefore = global::_app->timeline_marker.ToReal();
+			preset->setCurrentIndex(preset->findData(35));
+			qApp->processEvents();
+			check(preview->text().contains("37.84929") && apply->isEnabled(), "Lens preview or Apply unavailable");
+			sensor->setText("0");
+			check(!apply->isEnabled() && global::_app->history_amount == historyBefore, "Invalid sensor changed history");
+			sensor->setText("24");
+			check(apply->isEnabled(), "Valid sensor did not enable Apply");
+			apply->click();
+			qApp->processEvents();
+			CameraLens::Reading reading, otherNow;
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929 &&
+				global::_app->history_amount == historyBefore + 1, "Lens native Apply failed");
+			check(CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov &&
+				other->selected && !camera->selected && global::_app->timeline_marker.ToReal() == markerBefore,
+				"Lens Apply changed unrelated camera or selection");
+			apply->click();
+			check(global::_app->history_amount == historyBefore + 1, "Lens no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov,
+				"Lens native undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
+				"Lens native redo failed");
+			action_tl_keyframe_create(scope, camera->id, IntType(10));
+			CameraLens::Reading beforeBatch0, beforeBatch10;
+			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, beforeBatch10, error), "Batch lens fixture keys missing");
+			tl_deselect_all();
+			for (auto* selectedCamera : {camera, other})
+				if (auto* keys = FindList(selectedCamera->keyframe_list))
+					for (const auto& item : keys->vec)
+						if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+							tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+			auto* batchApply = dialog->findChild<QPushButton*>("cameraLensApplyKeys");
+			check(batchApply && camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1,
+				"Selected camera lens keys missing");
+			preset->setCurrentIndex(preset->findData(50));
+			const auto batchFov = CameraLens::VerticalFov(50, 24);
+			const RealType batchHistory = global::_app->history_amount;
+			const double batchMarker = global::_app->timeline_marker.ToReal();
+			batchApply->click();
+			CameraLens::Reading batch0, batch10;
+			check(batchFov && CameraLens::Read(camera, 24, 0.0, batch0, error) &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch0.verticalFov == *batchFov &&
+				batch10.verticalFov == *batchFov && global::_app->history_amount == batchHistory + 1 &&
+				camera->keyframe_select_amount == 2 && other->keyframe_select_amount == 1 &&
+				global::_app->timeline_marker.ToReal() == batchMarker &&
+				CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov,
+				"Native batch lens Apply failed");
+			batchApply->click();
+			check(global::_app->history_amount == batchHistory + 1, "Batch lens no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == beforeBatch0.verticalFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == beforeBatch10.verticalFov,
+				"Native batch lens undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::Read(camera, 24, 0.0, batch0, error) && batch0.verticalFov == *batchFov &&
+				CameraLens::Read(camera, 24, 10.0, batch10, error) && batch10.verticalFov == *batchFov,
+				"Native batch lens redo failed");
+			action_toolbar_undo(scope);
+			std::fprintf(stderr, "native camera selected lens keys panel and grouped history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native light-management creation failed");
+			obj_timeline* exposureEffect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+							exposureEffect = child;
+			check(exposureEffect, "Native exposure effect missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(0));
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			QJsonObject beforeExposure;
+			check(CameraLens::ReadExposure(camera, 0, beforeExposure, error), "Native exposure key missing");
+			const double previousExposure = beforeExposure["multiplier"].toDouble();
+			const RealType exposureHistory = global::_app->history_amount;
+			const RealType exposureMarker = global::_app->timeline_marker.ToReal();
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Exposure dialog did not open");
+			auto* exposure = dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* exposureApply = dialog->findChild<QPushButton*>("cameraExposureApply");
+			auto* exposureStatus = dialog->findChild<QLabel*>("cameraExposureStatus");
+			check(exposure && exposureApply && exposureStatus, "Exposure controls missing");
+			exposure->setText("9");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory, "Invalid exposure changed history");
+			exposure->setText("1");
+			exposureApply->click();
+			QJsonObject resultExposure;
+			check(exposureStatus->text().contains("saved") && CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0 && resultExposure["stops"].toDouble() == 1.0 &&
+				global::_app->history_amount == exposureHistory + 1 && other->selected && !camera->selected &&
+				global::_app->timeline_marker.ToReal() == exposureMarker, "Native exposure panel failed");
+			exposureApply->click();
+			check(global::_app->history_amount == exposureHistory + 1, "Native exposure no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == previousExposure, "Native exposure undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
+				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
+			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			auto* subject = createCamera();
+			const VecType origin = point3D_copy(camera->world_pos);
+			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
+			const VecType direction = vec3_normalize(vec3_sub(ahead, origin));
+			const VecType position = vec3_add(origin, vec3_mul(direction, IntType(100)));
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position);
+			tl_value_set_vec3(ScopeAny(subject->id), e_value_POS_X, position, true);
+			tl_update_values(ScopeAny(subject->id));
+			subject->update_matrix = true;
+			tl_update_matrix(ScopeAny(subject->id));
+			tl_deselect_all();
+			tl_select(ScopeAny(camera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_DOF), "Native DOF creation failed");
+			obj_timeline* effect = nullptr;
+			if (auto* children = FindList(camera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+						if (child->type == e_tl_type_CAMERA_EFFECT && child->camera_effect_type == e_cam_fx_DOF)
+							effect = child;
+			check(effect, "Native DOF child missing");
+			action_tl_keyframe_create(scope, effect->id, IntType(0));
+			tl_camera_effects_reset();
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			CameraLens::FocusReading focus;
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.depth == 100,
+				"Native optical target depth invalid: " + error);
+			const double previous = focus.previousDepth;
+			check(previous != focus.depth, "Native DOF fixture already focused");
+			const RealType focusHistory = global::_app->history_amount;
+			dialog = CameraLens::OpenEditor(camera, 0);
+			check(dialog && dialog->isVisible(), "Focus dialog did not open");
+			auto* target = dialog->findChild<QComboBox*>("cameraFocusTarget");
+			auto* focusApply = dialog->findChild<QPushButton*>("cameraFocusApply");
+			auto* focusStatus = dialog->findChild<QLabel*>("cameraFocusStatus");
+			check(target && focusApply && focusStatus && !focusApply->isEnabled(), "Native focus controls missing");
+			target->setCurrentIndex(target->findData(subject->save_id.ToStr().QStr()));
+			check(focusApply->isEnabled(), "Native focus target not selectable");
+			focusApply->click();
+			qApp->processEvents();
+			check(focusStatus->text().contains("saved") &&
+				CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100 &&
+				global::_app->history_amount == focusHistory + 1 &&
+				other->selected && !camera->selected, "Native focus apply failed: " + focusStatus->text());
+			focusApply->click();
+			check(global::_app->history_amount == focusHistory + 1, "Focus no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == previous,
+				"Native focus undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadFocus(camera, subject, focus, error) && focus.previousDepth == 100,
+				"Native focus redo failed");
+			auto* bokeh = dialog->findChild<QComboBox*>("cameraBokehShape");
+			auto* bokehApply = dialog->findChild<QPushButton*>("cameraBokehApply");
+			auto* bokehStatus = dialog->findChild<QLabel*>("cameraBokehStatus");
+			check(bokeh && bokehApply && bokehStatus, "Native bokeh controls missing");
+			QJsonObject originalDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, originalDof, error), "Native DOF key unavailable");
+			const RealType bokehHistory = global::_app->history_amount;
+			bokeh->setCurrentIndex(bokeh->findData(6));
+			bokehApply->click();
+			QJsonObject shapedDof;
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) &&
+				shapedDof["blades"].toInt() == 6 && bokehStatus->text().contains("saved") &&
+				global::_app->history_amount == bokehHistory + 1 && other->selected && !camera->selected,
+				"Native bokeh preset apply failed");
+			for (auto it = originalDof.constBegin(); it != originalDof.constEnd(); ++it)
+				if (it.key() != "blades")
+					check(shapedDof[it.key()] == it.value(), "Bokeh preset changed unrelated native setting");
+			bokehApply->click();
+			check(global::_app->history_amount == bokehHistory + 1, "Native bokeh no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof == originalDof, "Native bokeh undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof["blades"].toInt() == 6, "Native bokeh redo failed");
+			std::fprintf(stderr, "native camera bokeh shape preset panel and grouped history passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
+			QJsonObject cut;
+			check(!CameraLens::ReadCut(0, cut, error), "Cut accepted camera without aligned keyframe");
+			action_tl_keyframe_create(scope, subject->id, IntType(0));
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 3,
+				"Native aligned cameras missing: " + error);
+			const QJsonArray order = cut["cameras"].toArray();
+			const QString firstId = order.first().toObject()["camera_save_id"].toString();
+			const QString lastId = order.last().toObject()["camera_save_id"].toString();
+			const VarType firstObject = save_id_find(StringType(firstId));
+			const VarType lastObject = save_id_find(StringType(lastId));
+			auto* firstCamera = ObjTypeOpt(obj_timeline, firstObject.ToInt());
+			auto* lastCamera = ObjTypeOpt(obj_timeline, lastObject.ToInt());
+			check(firstCamera && lastCamera && firstCamera != lastCamera, "Native camera order invalid");
+			tl_deselect_all();
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			const RealType cutHistory = global::_app->history_amount;
+			dialog = CameraLens::OpenEditor(lastCamera, 0);
+			check(dialog && dialog->isVisible(), "Cut dialog did not open");
+			auto* cutApply = dialog->findChild<QPushButton*>("cameraCutApply");
+			auto* cutStatus = dialog->findChild<QLabel*>("cameraCutStatus");
+			check(cutApply && cutStatus, "Cut controls missing");
+			cutApply->click();
+			qApp->processEvents();
+			check(CameraLens::ReadCut(0, cut, error) && cut["authored_camera_save_id"].toString() == lastId &&
+				cut["visible_camera_save_ids"].toArray().size() == 1 &&
+				cut["selection_override"].toBool() && cutStatus->text().contains("2 changed") &&
+				global::_app->history_amount == cutHistory + 1 && firstCamera->selected && !lastCamera->selected,
+				"Native cut failed: " + cutStatus->text());
+			cutApply->click();
+			check(global::_app->history_amount == cutHistory + 1, "Cut no-op added history");
+			action_toolbar_undo(scope);
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 3,
+				"Native cut undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadCut(0, cut, error) && cut["visible_camera_save_ids"].toArray().size() == 1 &&
+				cut["authored_camera_save_id"].toString() == lastId, "Native cut redo failed");
+			for (IntType frame=20; frame<30; ++frame)
+				action_tl_keyframe_create(scope, lastCamera->id, frame);
+			tl_deselect_all();
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			const auto shotMarker=global::_app->timeline_marker;
+			const auto shotHistory=global::_app->history_amount;
+			const auto shotChanged=global::_app->project_changed;
+			auto* openShots=dialog->findChild<QPushButton*>("cameraShotListOpen");
+			check(openShots, "Native cut sheet button missing");
+			openShots->click();
+			qApp->processEvents();
+			QPointer<QDialog> shotDialog=dialog->findChild<QDialog*>("cameraShotListDialog");
+			check(shotDialog && shotDialog->isVisible(), "Native cut sheet dialog did not open");
+			auto* rows=shotDialog->findChild<QTableWidget*>("cameraShotListRows");
+			auto* shotPrevious=shotDialog->findChild<QPushButton*>("cameraShotListPrevious");
+			auto* shotNext=shotDialog->findChild<QPushButton*>("cameraShotListNext");
+			auto* shotRefresh=shotDialog->findChild<QPushButton*>("cameraShotListRefresh");
+			check(rows && shotPrevious && shotNext && shotRefresh, "Native cut sheet controls missing");
+			auto checkPage=[&](int offset) {
+				QJsonObject expected;
+				check(CameraLens::ReadCutSheet(offset,8,expected,error), "Native cut sheet oracle failed: "+error);
+				const auto frames=expected["frames"].toArray();
+				check(rows->rowCount()==frames.size() && shotPrevious->isEnabled()==(offset>0) &&
+					shotNext->isEnabled()==!expected["next_offset"].isNull(), "Native cut sheet page controls differ");
+				for (int r=0; r<frames.size(); ++r)
+				{
+					const auto row=frames[r].toObject();
+					check(rows->item(r,0)->text().toDouble()==row["frame"].toDouble() &&
+						rows->item(r,1)->text()==row["status"].toString(), "Native cut sheet authored frame/status differs");
+				}
+				check(global::_app->timeline_marker==shotMarker && global::_app->history_amount==shotHistory &&
+					global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
+					"Native cut sheet mutated editor state");
+			};
+			checkPage(0);
+			check(rows->item(0,1)->text()=="exclusive" && rows->item(0,2)->text()==lastCamera->display_name.ToStr().QStr() &&
+				rows->item(0,3)->text().contains("selection override"), "Native cut sheet camera/override labels differ");
+			check(shotNext->isEnabled(), "Native cut sheet fixture lacks second page");
+			shotNext->click();
+			checkPage(8);
+			check(rows->item(0,1)->text()=="unaligned" && !rows->item(0,4)->text().isEmpty(), "Native cut sheet missing keys not visible");
+			shotPrevious->click();
+			checkPage(0);
+			shotRefresh->click();
+			checkPage(0);
+			std::fprintf(stderr,"native camera cut sheet panel paginated authored frames, missing keys and read-only state passed\n");
+			auto* go=shotDialog->findChild<QPushButton*>("cameraShotListGo");
+			auto* shotStatus=shotDialog->findChild<QLabel*>("cameraShotListStatus");
+			check(go && shotStatus && !go->isEnabled(), "Native cut sheet jump controls missing");
+			shotNext->click();
+			QJsonObject beforeJump;
+			check(CameraLens::ReadCutSheet(8,8,beforeJump,error), "Native shot jump oracle failed");
+			rows->selectRow(0);
+			const double destination=rows->item(0,0)->text().toDouble();
+			check(destination!=shotMarker && go->isEnabled(), "Native shot jump fixture has no distinct destination");
+			go->click();
+			QJsonObject afterJump;
+			check(global::_app->timeline_marker==destination && !global::_app->timeline_playing &&
+				global::_app->history_amount==shotHistory && global::_app->project_changed==shotChanged &&
+				firstCamera->selected && !lastCamera->selected && CameraLens::ReadCutSheet(8,8,afterJump,error) &&
+				beforeJump==afterJump && shotStatus->text().contains("Timeline marker at frame"), "Native shot jump changed authored state");
+			shotPrevious->click();
+			rows->selectRow(0);
+			go->click();
+			check(global::_app->timeline_marker==0 && global::_app->history_amount==shotHistory &&
+				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
+				"Native shot jump to start changed authored state");
+			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
+			project_reset(scope);
+			qApp->processEvents();
+			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+			check((!dialog || !dialog->isVisible()) && (!shotDialog || !shotDialog->isVisible()), "Project reset did not close camera dialogs");
+			std::fprintf(stderr, "native camera lens UI checks passed\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			CameraLens::CloseEditor();
+			std::fprintf(stderr, "native camera lens UI failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			CameraLens::CloseEditor();
+			std::fprintf(stderr, "native camera lens UI failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+}

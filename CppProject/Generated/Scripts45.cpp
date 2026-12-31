@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -337,7 +338,7 @@ namespace CppProject
 		
 		withOne (obj_resource, res, noone)
 			res_add_lists(ScopeAny(self));
-		
+		RestoreAudioReactiveReferences(res, save);
 		return res;
 	}
 	
@@ -599,6 +600,7 @@ namespace CppProject
 			
 		}
 		
+		RestoreAudioReactiveReferences(tl, save.ToInt());
 		return tl;
 	}
 	
@@ -1107,7 +1109,7 @@ namespace CppProject
 			if (global::_app->env_ground_tex_normal == res)
 				static_cast<obj_history_save*>(Obj(save))->usage_env_ground_tex_normal = true;
 		}
-		
+		CaptureAudioReactiveReferences(res.ToInt(), save);
 		return save;
 	}
 	

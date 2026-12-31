@@ -1,4 +1,5 @@
 #include "Shader.hpp"
+#include "LegacyVertexInputs.hpp"
 
 #include "Generated/Scripts.hpp"
 #include "AppHandler.hpp"
@@ -279,6 +280,14 @@ namespace CppProject
 			}
 			else
 				vertexFormat = PRIMITIVE;
+		}
+
+		if (vertexFormat == VERTEX_BUFFER && NormalizeLegacyVertexInputs(vsCode))
+		{
+			QString vertexData;
+			if (!LoadShadyMacro("common_position", "VERTEX_DATA_LIB", ".vsh", vertexData, {}))
+				return;
+			vsCode.prepend(vertexData + "\n");
 		}
 
 		// Parse GLES code to the selected runtime backend.

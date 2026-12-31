@@ -146,16 +146,6 @@ def exercise(directory,mode,reference=None):
             if opts.structure_output:
                 opts.structure_output.mkdir(parents=True,exist_ok=True)
                 (opts.structure_output/f"{mode}-{index}-{direction}.png").write_bytes(png)
-    if reference is None:
-        for row in items:
-            call("set_timeline_flags",save_id=row["save_id"],hide=True)
-        empty=call("render_camera_frame",image=True,camera_save_id=camera,renderer="standard",
-                   frame=0,width=192,height=128,samples=1)
-        print("native structure visibility",mode,hashlib.sha256(empty).hexdigest(),
-              hashlib.sha256(images[(1,"pos-y")]).hexdigest(),flush=True)
-        if opts.structure_output:
-            (opts.structure_output/f"{mode}-hidden.png").write_bytes(empty)
-        assert empty!=images[(1,"pos-y")],("native reference pot must visibly render",mode)
     for row in items:
         call("set_timeline_flags",save_id=row["save_id"],hide=False)
     assert source.read_bytes()==source_bytes
@@ -163,6 +153,28 @@ def exercise(directory,mode,reference=None):
     assert call("project_action",action="open",path=str(saved))["loaded"]
     wait_ready(source.name)
     assert semantic(rows(json.loads(saved.read_bytes())))==state,(mode,state)
+    if reference is None:
+        empty_name=mode+"-empty"
+        call("project_action",action="new",name=empty_name,folder=str(directory/empty_name))
+        assert call("get_app_state")["assets_ready"]
+        call("set_playback",marker=0,playing=False)
+        call("set_environment",sunlight_strength=0,ambient_color="#FFFFFF",sky_color="#101010",
+             ground_show=False,sky_clouds_show=False,fog_show=False)
+        camera=call("create_object",type="camera",name="structure camera")["save_id"]
+        pos=positions[1]
+        center=[pos[0],pos[1],pos[2]+5]
+        eye=[center[0],center[1]+40,center[2]]
+        call("camera_look_at",save_id=camera,pos=eye,target=center)
+        blank_path=Path(call("project_action",action="save")["path"])
+        blank_doc=json.loads(blank_path.read_bytes())
+        assert all(row["type"]=="camera" for row in blank_doc["timelines"]),blank_doc["timelines"]
+        empty=call("render_camera_frame",image=True,camera_save_id=camera,renderer="standard",
+                   frame=0,width=192,height=128,samples=1)
+        print("native structure visibility",mode,hashlib.sha256(empty).hexdigest(),
+              hashlib.sha256(images[(1,"pos-y")]).hexdigest(),flush=True)
+        if opts.structure_output:
+            (opts.structure_output/f"{mode}-empty.png").write_bytes(empty)
+        assert empty!=images[(1,"pos-y")],("native reference pot must visibly render",mode)
     return state,images
 
 

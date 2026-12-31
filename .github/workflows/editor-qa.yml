@@ -196,8 +196,8 @@ jobs:
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" \
             "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" \
-            --baseline --report "$smoke/fog-depth-order.json" 2>&1 | tee "$smoke/fog-depth-order.log"
-          grep -F 'native baseline reproduces depth-separated fog composition in timeline order' "$smoke/fog-depth-order.log"
+            --reference "$GITHUB_WORKSPACE/tests/fog_depth_order_reference.json" --report "$smoke/fog-depth-order.json" 2>&1 | tee "$smoke/fog-depth-order.log"
+          grep -F 'native disjoint fog composes back to front from both camera directions, exact overlapping and one-layer controls passed' "$smoke/fog-depth-order.log"
           test -s "$smoke/fog-depth-order.json"
 
       - name: save fog depth order evidence

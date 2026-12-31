@@ -1,0 +1,431 @@
+{
+  "center": {
+    "blue_only": {
+      "back": {
+        "quick": [
+          9.5,
+          9.5,
+          66.5
+        ],
+        "realistic": [
+          19.5,
+          19.5,
+          97
+        ],
+        "standard": [
+          19.5,
+          19.5,
+          97
+        ]
+      },
+      "front": {
+        "quick": [
+          9.5,
+          9.5,
+          66.5
+        ],
+        "realistic": [
+          19.5,
+          19.5,
+          97
+        ],
+        "standard": [
+          19.5,
+          19.5,
+          97
+        ]
+      }
+    },
+    "dark": {
+      "back": {
+        "quick": [
+          16,
+          16,
+          16
+        ],
+        "realistic": [
+          16,
+          16,
+          16
+        ],
+        "standard": [
+          16,
+          16,
+          16
+        ]
+      },
+      "front": {
+        "quick": [
+          16,
+          16,
+          16
+        ],
+        "realistic": [
+          16,
+          16,
+          16
+        ],
+        "standard": [
+          16,
+          16,
+          16
+        ]
+      }
+    },
+    "disjoint_blue_first": {
+      "back": {
+        "quick": [
+          65.8281,
+          8.5,
+          14.2031
+        ],
+        "realistic": [
+          97,
+          19.5,
+          40.125
+        ],
+        "standard": [
+          97,
+          19.5,
+          40.0938
+        ]
+      },
+      "front": {
+        "quick": [
+          65.8281,
+          8.5,
+          14.2031
+        ],
+        "realistic": [
+          97,
+          19.5,
+          40.125
+        ],
+        "standard": [
+          97,
+          19.5,
+          40.0938
+        ]
+      }
+    },
+    "disjoint_red_first": {
+      "back": {
+        "quick": [
+          14.1875,
+          8.5,
+          65.7812
+        ],
+        "realistic": [
+          40.125,
+          19.5,
+          97
+        ],
+        "standard": [
+          40.125,
+          19.5,
+          97
+        ]
+      },
+      "front": {
+        "quick": [
+          14.1875,
+          8.5,
+          65.7812
+        ],
+        "realistic": [
+          40.125,
+          19.5,
+          97
+        ],
+        "standard": [
+          40.125,
+          19.5,
+          97
+        ]
+      }
+    },
+    "overlap_blue_first": {
+      "back": {
+        "quick": [
+          65.8281,
+          8.5,
+          14.2031
+        ],
+        "realistic": [
+          97,
+          19.5,
+          40.125
+        ],
+        "standard": [
+          97,
+          19.5,
+          40.0938
+        ]
+      },
+      "front": {
+        "quick": [
+          65.8281,
+          8.5,
+          14.2031
+        ],
+        "realistic": [
+          97,
+          19.5,
+          40.125
+        ],
+        "standard": [
+          97,
+          19.5,
+          40.0938
+        ]
+      }
+    },
+    "overlap_red_first": {
+      "back": {
+        "quick": [
+          14.1875,
+          8.5,
+          65.7812
+        ],
+        "realistic": [
+          40.125,
+          19.5,
+          97
+        ],
+        "standard": [
+          40.125,
+          19.5,
+          97
+        ]
+      },
+      "front": {
+        "quick": [
+          14.1875,
+          8.5,
+          65.7812
+        ],
+        "realistic": [
+          40.125,
+          19.5,
+          97
+        ],
+        "standard": [
+          40.125,
+          19.5,
+          97
+        ]
+      }
+    },
+    "red_only": {
+      "back": {
+        "quick": [
+          66.5,
+          9.5,
+          9.5
+        ],
+        "realistic": [
+          97,
+          19.5,
+          19.5
+        ],
+        "standard": [
+          97,
+          19.5,
+          19.5
+        ]
+      },
+      "front": {
+        "quick": [
+          66.5,
+          9.5,
+          9.5
+        ],
+        "realistic": [
+          97,
+          19.5,
+          19.5
+        ],
+        "standard": [
+          97,
+          19.5,
+          19.5
+        ]
+      }
+    }
+  },
+  "controls": {
+    "blue_only": {
+      "back": {
+        "quick": 2810,
+        "realistic": 2811,
+        "standard": 2881
+      },
+      "front": {
+        "quick": 904,
+        "realistic": 925,
+        "standard": 937
+      }
+    },
+    "red_only": {
+      "back": {
+        "quick": 933,
+        "realistic": 894,
+        "standard": 937
+      },
+      "front": {
+        "quick": 2863,
+        "realistic": 2811,
+        "standard": 2882
+      }
+    }
+  },
+  "correct": {
+    "back": {
+      "quick": "1602ebfa816bc3ab8ec98c16a91f45293bf22ea06778f49755e2915b3b04233f",
+      "realistic": "6c312f6b4b589dd80cdca311826abf0729a047e158763a4bb31754b802604585",
+      "standard": "d33e4ef22dd803a63ffe79969a25890c14fd9b57c77ce5598cb217d5f8ec7d3b"
+    },
+    "front": {
+      "quick": "3f9705c6dc5ca5d87242e06f0c510f84775294e3d33d655747208d9950361435",
+      "realistic": "0f77d4b2fa30232494dd0ed81e3c301440680a118b33d1372784d554cf2340b0",
+      "standard": "f14559cd766225dea643aafc0ac94a99ba3dd073cfac5d90268892919283498f"
+    }
+  },
+  "distances": {
+    "back": {
+      "quick": 937,
+      "realistic": 894,
+      "standard": 954
+    },
+    "front": {
+      "quick": 942,
+      "realistic": 925,
+      "standard": 951
+    }
+  },
+  "neutral": {
+    "blue_only": {
+      "back": {
+        "quick": "f75d03d2dd279798e64c71dd0bce3196459d476a47fa22dd28f8e4d30ac892ef",
+        "realistic": "a68d02158673789b353d09c24ee7f2d359b41c4fc3a96cbe95a004c2f2c32180",
+        "standard": "68eb41f035a9b29fa48eb4d2634b65119b60b8428fc0c72b936b76fd117488fc"
+      },
+      "front": {
+        "quick": "cda33fdf25516eb94865920fe69556e48ae72e48e35e1e224279cfc9d03d1dff",
+        "realistic": "27e5ce305517e8f38e4f9fe2c08f14e33a198294d0a852228984e97ee96688fa",
+        "standard": "9ef0c8a844849e5147feb19eb26c01b8623aa49aba0bd0dbf64f73e030018b3a"
+      }
+    },
+    "dark": {
+      "back": {
+        "quick": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab",
+        "realistic": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab",
+        "standard": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab"
+      },
+      "front": {
+        "quick": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab",
+        "realistic": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab",
+        "standard": "271d11f5930b1eb14250b0f93a55be38381042a63f803ed097da62c866fee8ab"
+      }
+    },
+    "overlap_blue_first": {
+      "back": {
+        "quick": "d5def942d21c529d9b0006f17980a59e40f61f50dc706e5ecd8a74c83621f266",
+        "realistic": "84d52a327bcba1333db6fdf069c27386928244ab9cbcf8b5faeb0787448f7247",
+        "standard": "68dec058d58bea205aa48245ceec67d73ba2cd24dcfa5dcca2db054c32a1b00a"
+      },
+      "front": {
+        "quick": "7c1e78cfccaea7edee6f0a837cb69c366453800199a3596ffe2a8b69fb02f170",
+        "realistic": "cba7d888c1c0734e3b9b1d7c9300e3d61865237b88d75a9c13b57d5006b0bc7d",
+        "standard": "34aa88ccf410b40ea13f403a1f0a73189df7c328387f0890d13b8144f25259bd"
+      }
+    },
+    "overlap_red_first": {
+      "back": {
+        "quick": "6513648f363994c77aadcb646db60ff8217336a368bf7d5e12c5e94b8116cd19",
+        "realistic": "3628ca9b29d549a16d959360f1c0760f246015af16216ad1bfe71cf6ad1f195c",
+        "standard": "1cb1fbefb5aa6a51413fad5127c45fcaaa078baaabc2b50d6f1d36b351b31a59"
+      },
+      "front": {
+        "quick": "b43e811927b0d3aca3d9efe38034f10446735216f27510095a51acfffc65d9d5",
+        "realistic": "d982fc5bcd9f5c3c942b2db357543e12812204c89f2b1b758accf421692c36c5",
+        "standard": "2ed6624e7f7c7278fadcd93d5227ccbe6087c848bba09685e37f064629215f28"
+      }
+    },
+    "red_only": {
+      "back": {
+        "quick": "d3322013207f9b55581b0e4a94a290a8b44a20c560c6a12fc2832ac7f24b2f0a",
+        "realistic": "f15cd30b5dad0380e701b3d0f92fb105a5ecf029bc9b1371a5bd66cacca87a1a",
+        "standard": "7c41843303f03a7bba709633bc864eec2f3bffbe261fb3f7de0e4f617d2c9f9b"
+      },
+      "front": {
+        "quick": "a1022422aa7d27e2ca0f135328672c57fed64de466d925e61ad1b62a983a73aa",
+        "realistic": "866eae430a3fd5d694ab968667f73bb7ca9363e465bd687a356cce69935acae6",
+        "standard": "08a952875824851f1c5612c5d1fee3c42601f5878939392069376092e6b1fe10"
+      }
+    }
+  },
+  "orders": {
+    "blue_only": [
+      "red",
+      "blue"
+    ],
+    "dark": [
+      "red",
+      "blue"
+    ],
+    "disjoint_blue_first": [
+      "blue",
+      "red"
+    ],
+    "disjoint_red_first": [
+      "red",
+      "blue"
+    ],
+    "overlap_blue_first": [
+      "blue",
+      "red"
+    ],
+    "overlap_red_first": [
+      "red",
+      "blue"
+    ],
+    "red_only": [
+      "red",
+      "blue"
+    ]
+  },
+  "overlap_distances": {
+    "back": {
+      "quick": 1460,
+      "realistic": 1409,
+      "standard": 1483
+    },
+    "front": {
+      "quick": 1464,
+      "realistic": 1406,
+      "standard": 1479
+    }
+  },
+  "repeat_exact": {
+    "blue_only": true,
+    "dark": true,
+    "disjoint_blue_first": true,
+    "disjoint_red_first": true,
+    "overlap_blue_first": true,
+    "overlap_red_first": true,
+    "red_only": true
+  },
+  "wrong": {
+    "back": {
+      "quick": "1a11c4c94369ea5580c7233d30327224bd68b186ce6239957532f602f4f07973",
+      "realistic": "cf6c453d5857a1f05817c554bd747c4a2f167558bc2f26b55cd680bd12048f81",
+      "standard": "bca6351af0d762f24b867ae89401c892d084376244b88bebc9a49d6bc09d6b28"
+    },
+    "front": {
+      "quick": "482bc148979cdfe7f9e55df78fec66a16177e36436e7e680bac05b8bd7d5cb3a",
+      "realistic": "f9c95754c78e53eaf83fc9d87635957e189d488e3baaa980c10df8b9da260efc",
+      "standard": "fc8e68f1fdd6c8e2c56d54f9219f71ced5c9fa449203c56d92646d2dcb464822"
+    }
+  }
+}

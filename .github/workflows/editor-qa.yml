@@ -35,6 +35,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_retarget_ambiguity.py'
 
 permissions:
   contents: read

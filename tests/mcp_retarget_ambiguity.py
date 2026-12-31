@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="minions-retarget-") as tmp:
     directory = Path(tmp)
     call("project_action", action="new", name="retarget", folder=str(directory / "project"))
 
-    def model(label, names):
+    def model(label, names, display_names=None):
         model_dir = directory / label
         model_dir.mkdir()
         model_file = model_dir / f"{label}.mimodel"
@@ -62,11 +62,12 @@ with tempfile.TemporaryDirectory(prefix="minions-retarget-") as tmp:
         rows = imported["created_timelines"]
         roots = [t["save_id"] for t in rows if "parent_save_id" not in t]
         parts = {t["name"]: t["save_id"] for t in rows if "parent_save_id" in t}
-        assert len(roots) == 1 and set(parts) == set(names), rows
-        return roots[0], parts
+        labels = names if display_names is None else display_names
+        assert len(roots) == 1 and set(parts) == set(labels), rows
+        return roots[0], {name: parts[label] for name, label in zip(names, labels)}
 
     source, sp = model("source", ["Arm A", "Arm-A", "Head"])
-    target, tp = model("target", ["arm_a", "head"])
+    target, tp = model("target", ["arm_a", "head"], ["Arm a", "Head"])
     call("set_playback", marker=0, playing=False)
     for part, value in (("Arm A", 11), ("Arm-A", 22), ("Head", 33)):
         call("set_timeline_values", save_id=sp[part], frame=0, values={"ROT_X": value})

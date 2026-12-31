@@ -2041,7 +2041,7 @@ namespace CppProject
 		};
 		const auto empty=document();
 		check(empty["clips"].toArray().isEmpty() && empty["tracks"].toArray().isEmpty(), "Native clip fixture library not empty");
-		auto keys=[&] {
+		auto keys=[&](bool persistentComparison=false) {
 			QVector<VarType> result;
 			for (const QString& save : {sourceSave,otherSave})
 			{
@@ -2057,7 +2057,18 @@ namespace CppProject
 					check(key, "Native clip fixture key lost");
 					result.append(key->position);
 					for (IntType v=0; v<e_value_amount; ++v)
+					{
+						if (persistentComparison && v==e_value_SEED)
+						{
+							check(tl->type==e_tl_type_CUBE && !(key->value.Value(e_value_CUSTOM_SEED)>0) &&
+								!(tl->value_default.Value(e_value_CUSTOM_SEED)>0) &&
+								key->value.Value(e_value_SEED)==tl->value_default.Value(e_value_SEED) &&
+								tl->value_default.Value(e_value_SEED)==global::_app->value_default.Value(e_value_SEED),
+								"Native clip fixture seed is not an implicit cube default");
+							continue;
+						}
 						result.append(tl_value_get_save_id(v,key->value.Value(v)));
+					}
 				}
 			}
 			return result;
@@ -2112,7 +2123,18 @@ namespace CppProject
 				const auto row=entry.toObject();
 				const QString id=row["id"].toString();
 				if (id==sourceSave || id==otherSave)
-					result[id]=row["keyframes"];
+				{
+					check(row["default_values"].isObject() && row["keyframes"].isObject(), "Native clip serialized base values missing");
+					const auto defaults=row["default_values"].toObject(), frames=row["keyframes"].toObject();
+					check(!defaults.contains("SEED") && !defaults.contains("CUSTOM_SEED"), "Native clip fixture seed was serialized");
+					for (auto it=frames.constBegin(); it!=frames.constEnd(); ++it)
+					{
+						const auto key=it.value().toObject();
+						check(it.value().isObject() && !key.contains("SEED") && !key.contains("CUSTOM_SEED"),
+							"Native clip fixture key seed was serialized");
+					}
+					result[id]=QJsonObject{{"defaults",defaults},{"keyframes",frames}};
+				}
 			}
 			check(result.size()==2, "Native clip range serialized cube keys missing");
 			return result;
@@ -2122,7 +2144,7 @@ namespace CppProject
 		tl_keyframe_select(otherKey->id);
 		tl_keyframe_select(startKey->id);
 		app_update_tl_edit(scope);
-		const auto authored=keys(), beforeSelection=selection(), before=state();
+		const auto authored=keys(), persistentAuthored=keys(true), beforeSelection=selection(), before=state();
 		const auto history=global::_app->history_amount;
 		check(global::_app->history_pos==0 && !global::_app->project_changed && startKey->selected &&
 			endKey->selected && otherKey->selected && source->keyframe_select_amount==2 && other->keyframe_select_amount==1,
@@ -2160,58 +2182,13 @@ namespace CppProject
 		saved.close();
 		check(persisted["animation_layers"].toObject()==captured, "Native selected clip serialized values differ");
 		check(savedBaseKeys(persisted)==initiallySerialized, "Native selected clip altered serialized base keys");
-		std::fprintf(stderr,"clip range persistence format=%d saved authored cube keys exact\n",persisted["format"].toInt());
 		check(project_load(scope,StringType(file),true), "Native selected clip project load rejected");
-		const auto reopenedDocument=document();
-		if (reopenedDocument!=captured)
-			std::fprintf(stderr,"clip range catalog mismatch: expected %s, actual %s\n",
-				QJsonDocument(captured).toJson(QJsonDocument::Compact).constData(),
-				QJsonDocument(reopenedDocument).toJson(QJsonDocument::Compact).constData());
-		check(reopenedDocument==captured, "Native selected clip reopened catalog differs");
-		check(!global::_app->project_changed, "Native selected clip reopened project unexpectedly dirty");
-		const auto reopenedKeys=keys();
-		if (reopenedKeys!=authored)
-		{
-			std::fprintf(stderr,"clip range raw key count expected=%d actual=%d\n",authored.size(),reopenedKeys.size());
-			int offset=0, mismatches=0;
-			for (const QString& save : {sourceSave,otherSave})
-			{
-				if (offset+2>authored.size() || offset+2>reopenedKeys.size()) break;
-				const int count=authored[offset+1].ToInt();
-				if (authored[offset]!=reopenedKeys[offset] || count!=reopenedKeys[offset+1].ToInt())
-				{
-					std::fprintf(stderr,"clip range raw cube mismatch %s expected=%d actual=%lld\n",
-						qPrintable(save),count,static_cast<long long>(reopenedKeys[offset+1].ToInt()));
-					break;
-				}
-				offset+=2;
-				for (int k=0; k<count && offset+1+e_value_amount<=authored.size() &&
-					offset+1+e_value_amount<=reopenedKeys.size(); ++k)
-				{
-					const double frame=authored[offset].ToReal();
-					if (authored[offset]!=reopenedKeys[offset])
-						std::fprintf(stderr,"clip range raw frame mismatch %s expected=%.17g actual=%.17g\n",
-							qPrintable(save),frame,reopenedKeys[offset].ToReal());
-					++offset;
-					for (IntType v=0; v<e_value_amount; ++v,++offset)
-						if (authored[offset]!=reopenedKeys[offset])
-						{
-							if (mismatches<16)
-								std::fprintf(stderr,"clip range raw value mismatch cube=%s frame=%.17g field=%s expected=%s type=%d actual=%s type=%d\n",
-									qPrintable(save),frame,qPrintable(DsList(global::value_name_list).Value(v).ToStr().QStr()),
-									qPrintable(authored[offset].ToStr().QStr()),int(authored[offset].GetType()),
-									qPrintable(reopenedKeys[offset].ToStr().QStr()),int(reopenedKeys[offset].GetType()));
-							++mismatches;
-						}
-				}
-			}
-			std::fprintf(stderr,"clip range raw value mismatches=%d\n",mismatches);
-		}
+		check(document()==captured && !global::_app->project_changed, "Native selected clip reopened catalog or dirty state differs");
+		check(keys(true)==persistentAuthored, "Native selected clip reopened persistent base values differ");
 		check(project_save(scope) && !global::_app->project_changed, "Native selected clip reopened resave failed");
 		const auto reserialized=readSavedProject();
 		check(reserialized["animation_layers"].toObject()==captured && savedBaseKeys(reserialized)==initiallySerialized,
 			"Native selected clip canonical resave changed authored values");
-		check(reopenedKeys==authored, "Native selected clip reopened raw base key values differ");
 		qApp->processEvents();
 		check(!dialog || !dialog->isVisible(), "Native clip panel survived project reset");
 		std::fprintf(stderr,"native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed\n");

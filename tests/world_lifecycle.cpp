@@ -45,6 +45,7 @@
 #include <QFile>
 #include <cstdio>
 #include <exception>
+#include <algorithm>
 
 namespace CppProject
 {
@@ -477,6 +478,243 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	extern bool nativeKeyframeIndexCandidate;
+	extern IntType nativeKeyframeIndexLinear, nativeKeyframeIndexIndexed, nativeKeyframeIndexBuilds;
+
+	static void CheckNativeKeyframeStartIndex(ScopeAny scope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native keyframe index fixture directory failed");
+		auto makeTrack = [&](IntType count, IntType offset) {
+			const IntType timeline = new_tl(e_tl_type_CAMERA);
+			auto* object = ObjTypeOpt(obj_timeline, timeline);
+			if (!object || ds_list_size(object->keyframe_list))
+				throw QString("native keyframe index track creation failed");
+			object->animated = true;
+			QVector<IntType> keys;
+			keys.reserve(count);
+			for (IntType i = 0; i < count; ++i)
+			{
+				const IntType id = tl_keyframe_add(ScopeAny(timeline), i * 4);
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key || key->position != i * 4)
+					throw QString("native keyframe index insertion failed");
+				key->value[e_value_POS_X] = offset + i * 3;
+				key->value[e_value_ROT_Z] = (i % 90);
+				keys.append(id);
+			}
+			return qMakePair(timeline, keys);
+		};
+		auto setup = [&](const QString& filename, const QVector<IntType>& timelines) {
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_name = StringType(filename);
+			global::_app->project_file = StringType(directory.filePath(filename + ".miproject"));
+			global::_app->timeline_marker = 0;
+			tl_update_list(scope);
+			for (IntType timeline : timelines)
+				tl_update_values(ScopeAny(timeline));
+			tl_update_matrix(scope);
+			tl_update_length();
+			app_update_tl_edit(scope);
+			project_update_counts();
+		};
+		auto read = [&]() {
+			QFile file(global::_app->project_file.ToStr().QStr());
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native keyframe index save read failed");
+			return file.readAll();
+		};
+		auto save = [&]() {
+			if (!project_save(scope) || global::_app->project_changed)
+				throw QString("native keyframe index save failed");
+			return read();
+		};
+		auto select = [&](const QVector<IntType>& keys) {
+			tl_deselect_all();
+			for (IntType key : keys)
+				tl_keyframe_select(key);
+			app_update_tl_edit(scope);
+		};
+		auto firstIndices = [&](const QVector<IntType>& keys) {
+			QVector<IntType> result;
+			result.reserve(keys.size());
+			for (IntType id : keys)
+			{
+				auto* key = ObjTypeOpt(obj_keyframe, id);
+				if (!key)
+					throw QString("native keyframe index oracle missing key");
+				const IntType index = ds_list_find_index(idInt(key->timeline, keyframe_list), id);
+				if (index < 0)
+					throw QString("native keyframe index oracle missing list entry");
+				result.append(index);
+			}
+			return result;
+		};
+		auto checkStart = [&](const QVector<IntType>& keys, const QVector<IntType>& indices) {
+			for (int i = 0; i < keys.size(); ++i)
+			{
+				auto* key = ObjTypeOpt(obj_keyframe, keys[i]);
+				if (!key || !key->selected || key->move_pos != key->position || key->move_index != indices[i])
+					throw QString("native keyframe start first index or position mismatch");
+			}
+		};
+		auto start = [&](bool scale, const QVector<IntType>& keys) {
+			global::_app->timeline_mouse_pos = 4;
+			if (scale)
+				action_tl_keyframes_scale_start(scope);
+			else
+				action_tl_keyframes_move_start(scope, keys.first());
+		};
+		auto bench = [&](const char* label, const QVector<IntType>& keys, IntType expectedBuilds) {
+			select(keys);
+			const auto indices = firstIndices(keys);
+			const QByteArray original = save();
+			const RealType historyAmount = global::_app->history_amount, historyPos = global::_app->history_pos;
+			for (bool scale : {false, true})
+			{
+				for (bool candidate : {false, true, true, false})
+				{
+					nativeKeyframeIndexCandidate = candidate;
+					QVector<qint64> measured;
+					for (int repetition = 0; repetition < 9; ++repetition)
+					{
+						QElapsedTimer timer;
+						timer.start();
+						start(scale, keys);
+						const qint64 ns = timer.nsecsElapsed();
+						if (nativeKeyframeIndexLinear + nativeKeyframeIndexIndexed != keys.size() ||
+							nativeKeyframeIndexBuilds != (candidate ? expectedBuilds : 0) ||
+							nativeKeyframeIndexIndexed != (candidate && expectedBuilds ? keys.size() - 7 * expectedBuilds : 0))
+							throw QString("native keyframe index path counts mismatch");
+						checkStart(keys, indices);
+						action_tl_keyframes_move_done(scope);
+						if (global::_app->window_busy != "" || global::_app->project_changed ||
+							global::_app->history_amount != historyAmount || global::_app->history_pos != historyPos)
+							throw QString("native stationary start changed history or dirty state");
+						if (repetition >= 2)
+						{
+							measured.append(ns);
+							std::fprintf(stderr, "KEYFRAME_START_SAMPLE %s %s %d %lld\n", label,
+								scale ? "scale" : "move", int(candidate), static_cast<long long>(ns));
+						}
+					}
+					if (save() != original)
+						throw QString("native stationary keyframe start altered project bytes");
+					std::sort(measured.begin(), measured.end());
+					std::fprintf(stderr, "KEYFRAME_START_ABBA %s %s %d %lld %lld %lld %lld %lld\n",
+						label, scale ? "scale" : "move", int(candidate), static_cast<long long>(keys.size()),
+						static_cast<long long>(nativeKeyframeIndexLinear), static_cast<long long>(nativeKeyframeIndexIndexed),
+						static_cast<long long>(nativeKeyframeIndexBuilds), static_cast<long long>(measured[measured.size() / 2]));
+					std::fflush(stderr);
+				}
+			}
+		};
+		const auto tiny = makeTrack(4, 20);
+		setup("tiny-keyframe-index", {tiny.first});
+		bench("tiny", tiny.second, 0);
+		project_reset(scope);
+		const auto dense = makeTrack(4096, 20);
+		const auto medium = makeTrack(256, 100);
+		const auto other = makeTrack(4, 200);
+		setup("dense-keyframe-index", {dense.first, medium.first, other.first});
+		bench("sparse", {dense.second[1], dense.second.last()}, 0);
+		bench("dense", dense.second, 1);
+		QVector<IntType> mixed;
+		for (int i = 0; i < 16; ++i)
+		{
+			mixed.append(dense.second[i * 8]);
+			mixed.append(medium.second[i * 8]);
+		}
+		bench("mixed", mixed, 2);
+
+		// Exercise actual move and scale mutations on a large enough list to take the indexed path.
+		auto snapshot = [&]() {
+			QVector<VarType> values;
+			for (IntType timeline : {dense.first, medium.first, other.first})
+			{
+				auto* object = ObjTypeOpt(obj_timeline, timeline);
+				const List* list = object ? FindList(object->keyframe_list) : nullptr;
+				if (!list)
+					throw QString("native keyframe index snapshot missing timeline");
+				for (const auto& entry : list->vec)
+				{
+					auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+					if (!key)
+						throw QString("native keyframe index snapshot missing key");
+					values.append(key->id);
+					values.append(key->position);
+					values.append(key->value.Value(e_value_POS_X));
+					values.append(key->value.Value(e_value_ROT_Z));
+				}
+			}
+			return values;
+		};
+		QVector<IntType> selected;
+		for (int i = 1; i <= 16; ++i)
+			selected.append(medium.second[i]);
+		const auto indices = firstIndices(selected);
+		const auto originalState = snapshot();
+		const QByteArray originalBytes = save();
+		QByteArray finalReference;
+		for (bool scale : {false, true})
+		{
+			QVector<VarType> reference;
+			QByteArray referenceBytes;
+			for (bool candidate : {false, true})
+			{
+				nativeKeyframeIndexCandidate = candidate;
+				select(selected);
+				start(scale, selected);
+				checkStart(selected, indices);
+				if (candidate && (nativeKeyframeIndexBuilds != 1 || nativeKeyframeIndexIndexed < 1))
+					throw QString("native keyframe move/scale mutation did not use index");
+				global::_app->timeline_mouse_pos = scale ? IntType(19) : IntType(8);
+				if (scale) action_tl_keyframes_scale(scope);
+				else action_tl_keyframes_move(scope);
+				action_tl_keyframes_move_done(scope);
+				const auto changed = snapshot();
+				if (!scale && (ObjTypeOpt(obj_keyframe, medium.second[17])->position != 68 ||
+					ObjTypeOpt(obj_keyframe, medium.second[16])->position != 69))
+					throw QString("native keyframe index collision did not preserve stationary key");
+				if (changed == originalState)
+					throw QString("native keyframe index mutation did not change scene");
+				const QByteArray persisted = save();
+				if (!candidate)
+				{
+					reference = changed;
+					referenceBytes = persisted;
+				}
+				else if (changed != reference || persisted != referenceBytes)
+					throw QString("native indexed mutation differs from original bytes or order");
+				select({other.second[1]});
+				action_toolbar_undo(scope);
+				if (snapshot() != originalState || !ObjTypeOpt(obj_keyframe, other.second[1])->selected)
+					throw QString("native indexed undo changed unrelated selection or keys");
+				action_toolbar_redo(scope);
+				if (snapshot() != reference || !ObjTypeOpt(obj_keyframe, other.second[1])->selected)
+					throw QString("native indexed redo changed unrelated selection or keys");
+				if (scale && candidate) finalReference = referenceBytes;
+				action_toolbar_undo(scope);
+				if (snapshot() != originalState || save() != originalBytes)
+					throw QString("native indexed final undo changed original project");
+			}
+		}
+		action_toolbar_redo(scope);
+		if (finalReference.isEmpty() || save() != finalReference)
+			throw QString("native indexed final redo changed persisted candidate");
+		const StringType filename = global::_app->project_file.ToStr();
+		const QJsonArray originalTimelines = QJsonDocument::fromJson(finalReference).object().value("timelines").toArray();
+		if (originalTimelines.size() != 3 || !project_load(scope, filename, true) || global::_app->project_changed)
+			throw QString("native keyframe index reopen failed");
+		const QJsonArray reopened = QJsonDocument::fromJson(save()).object().value("timelines").toArray();
+		if (reopened != originalTimelines)
+			throw QString("native indexed keyframe project reopen changed canonical timelines");
+		nativeKeyframeIndexCandidate = false;
+		std::fprintf(stderr, "native keyframe start index exact move scale collision history and reopen passed\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframeMoveTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST") == 1;
@@ -507,7 +745,13 @@ namespace CppProject
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);
 			project_reset(scope);
+			nativeKeyframeIndexCandidate = false;
 			CheckNativeKeyframeMove(scope);
+			project_reset(scope);
+			nativeKeyframeIndexCandidate = true;
+			CheckNativeKeyframeMove(scope);
+			project_reset(scope);
+			CheckNativeKeyframeStartIndex(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}

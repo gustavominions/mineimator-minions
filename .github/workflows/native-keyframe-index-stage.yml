@@ -1,21 +1,19 @@
-name: native save values clean proof
+name: native keyframe index benchmark
 
 on:
   push:
     branches:
       - native-save-values-stage
     paths:
-      - '.github/workflows/native-save-values-clean-stage.yml'
-      - 'tests/native_save_values_clean.sh'
-      - 'tests/native_save_values_clean.py'
-      - 'CppProject/Generated/Scripts64.cpp'
-      - 'tests/mcp_timeline_value_save.py'
+      - '.github/workflows/native-keyframe-index-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts19.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-save-values-clean-stage-${{ github.ref }}
+  group: native-keyframe-index-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -211,14 +209,28 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native timeline save clean proof
-        timeout-minutes: 20
-        env:
-          ASSET_TESTS: true
-          RENDER_BENCH: false
-          RENDER_TESTS: true
-          NATIVE_ATLAS_OPTIN: false
-        run: bash "$GITHUB_WORKSPACE/tests/native_save_values_clean.sh"
+      - name: native keyframe start exact abba
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/editor-smoke"
+          mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          chmod 700 "$smoke/runtime"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data" XDG_RUNTIME_DIR="$smoke/runtime"
+          export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0
+          unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$smoke/keyframe-index-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-index-xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/keyframe-index.log" 2>&1
+          grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-index.log"
+          grep -F 'native timeline scale action and history passed' "$smoke/keyframe-index.log"
+          grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-index.log"
+          grep -F 'native keyframe start index exact move scale collision history and reopen passed' "$smoke/keyframe-index.log"
+          grep -F 'KEYFRAME_START_ABBA ' "$smoke/keyframe-index.log"
+          test "$(grep -c 'KEYFRAME_START_ABBA ' "$smoke/keyframe-index.log")" = 32
 
       - name: report benchmark diagnostics
         if: failure()
@@ -231,10 +243,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-save-values-clean-stage
+          name: native-keyframe-index-stage
           path: |
-            ${{ runner.temp }}/editor-smoke/save-values-clean.log
-            ${{ runner.temp }}/editor-smoke/timeline-value-save.log
-            ${{ runner.temp }}/editor-smoke/editor.log
+            ${{ runner.temp }}/editor-smoke/keyframe-index.log
+            ${{ runner.temp }}/editor-smoke/keyframe-index-xvfb.log
           if-no-files-found: warn
           retention-days: 7

@@ -448,19 +448,6 @@ namespace CppProject
 		QHash<IntType, Entry> lists;
 	};
 
-	static bool saveValuesPlain(const ArrType& values)
-	{
-		if (values.Size() < e_value_amount)
-			return false;
-		for (IntType v = 0; v < e_value_amount; ++v)
-		{
-			const VarType& val = values.ValueRef(v);
-			if (val.IsContainer() || val.IsRealRef() || val.IsVariantRef())
-				return false;
-		}
-		return true;
-	}
-
 	static void project_save_timeline_indexed(ScopeAny self, ProjectSaveTreeOrder* order);
 
 	void project_save_objects(ScopeAny self)
@@ -1257,19 +1244,9 @@ namespace CppProject
 				json_save_array_value(save_id_get(DsList(sInt(part_list)).Value(p)));
 			json_save_array_done();
 		}
-		const bool plainDefaults = saveValuesPlain(sArr(value_default));
-		if (plainDefaults && saveValuesPlain(global::_app->value_default))
-			project_save_keyframe_values(/*"default_values"*/ STR(3455), VarType::CreateRef(sArr(value_default)), global::_app->value_default);
-		else
-			project_save_values(/*"default_values"*/ STR(3455), sArr(value_default), global::_app->value_default);
+		project_save_values(/*"default_values"*/ STR(3455), sArr(value_default), global::_app->value_default);
 		if (!(sVar(animated) > 0))
-		{
-			const VarType& values = sVar(value);
-			if (plainDefaults && values.IsArray() && !values.IsArrayRef() && !values.IsVariantRef() && saveValuesPlain(values.Arr()))
-				project_save_keyframe_values(/*"current_values"*/ STR(3456), values, sArr(value_default));
-			else
-				project_save_values(/*"current_values"*/ STR(3456), sVar(value), sArr(value_default));
-		}
+			project_save_values(/*"current_values"*/ STR(3456), sVar(value), sArr(value_default));
 		json_save_object_start(/*"keyframes"*/ STR(88));
 		for (IntType k = IntType(0); k < ds_list_size(sInt(keyframe_list)); k++)
 		{

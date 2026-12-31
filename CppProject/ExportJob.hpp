@@ -53,7 +53,9 @@ namespace CppProject
 				!std::isfinite(start) || !std::isfinite(end))
 				return 0;
 
-			double count = std::ceil((end - start) / tempo * fps);
+			const double span = end - start;
+			const double scaled = span * fps;
+			double count = std::ceil(std::isfinite(scaled) ? scaled / tempo : span / tempo * fps);
 			if (!std::isfinite(count) || count >= 0x1p53)
 				return 0;
 			return count > 1 ? uint64_t(count) : 1;

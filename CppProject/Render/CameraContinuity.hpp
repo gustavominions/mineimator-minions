@@ -134,7 +134,15 @@ namespace CppProject::Render
 		const double midX = 0.5 * (charA.x + charB.x), midY = 0.5 * (charA.y + charB.y);
 		out.sideShotA = ax * (camShotA.y - charA.y) - ay * (camShotA.x - charA.x);
 		out.sideShotB = ax * (camShotB.y - charA.y) - ay * (camShotB.x - charA.x);
-		out.crossed180Axis = (out.sideShotA * out.sideShotB) < -1e-6;
+		const double axisLength = std::hypot(ax, ay);
+		if (axisLength > 0.0)
+		{
+			const double sideA = out.sideShotA / axisLength;
+			const double sideB = out.sideShotB / axisLength;
+			constexpr double epsilon = 1e-6;
+			out.crossed180Axis = (sideA < -epsilon && sideB > epsilon) ||
+				(sideB < -epsilon && sideA > epsilon);
+		}
 		const Vec3d vA = Normalize({camShotA.x - midX, camShotA.y - midY, 0.0});
 		const Vec3d vB = Normalize({camShotB.x - midX, camShotB.y - midY, 0.0});
 		const double cosAng = std::clamp(Dot(vA, vB), -1.0, 1.0);

@@ -29,8 +29,8 @@ namespace CppProject::Animation
 	{
 		static const std::vector<MotionPreset> presets{
 			{
-				"walk", "Walk Cycle (Reference)", "24fps 15-frame walk cycle from Walk.miframes with leg stride and arm counter-swing.",
-				15.0, 24.0, 16.0,
+				"walk", "Walk Cycle (Reference)", "24fps 20-frame walk cycle from Walk.miframes with a closed return phase.",
+				20.0, 24.0, 16.0,
 				{
 					// Exact reference keyframes from Walk.miframes
 					{0,  "left_leg",  QJsonObject{{"POS_Y", 3}, {"POS_Z", 2}, {"ROT_X", 15}}},
@@ -48,12 +48,16 @@ namespace CppProject::Animation
 					{15, "left_leg",  QJsonObject{{"POS_Y", 0}, {"POS_Z", 0}, {"ROT_X", 15}}},
 					{15, "right_leg", QJsonObject{{"POS_Y", 0}, {"POS_Z", 0}, {"ROT_X", -15}}},
 					{15, "left_arm",  QJsonObject{{"ROT_X", -12}}},
-					{15, "right_arm", QJsonObject{{"ROT_X", 12}}}
+					{15, "right_arm", QJsonObject{{"ROT_X", 12}}},
+					{20, "left_leg",  QJsonObject{{"POS_Y", 3}, {"POS_Z", 2}, {"ROT_X", 15}}},
+					{20, "right_leg", QJsonObject{{"POS_Y", 0}, {"POS_Z", 0}, {"ROT_X", 0}}},
+					{20, "left_arm",  QJsonObject{{"ROT_X", -12}}},
+					{20, "right_arm", QJsonObject{{"ROT_X", 12}}}
 				}
 			},
 			{
-				"run", "Run Cycle (Reference)", "24fps 16-frame dynamic run cycle from Run.miframes with forward lean and arm drive.",
-				16.0, 24.0, 32.0,
+				"run", "Run Cycle (Reference)", "24fps 20-frame run cycle from Run.miframes with a closed return phase.",
+				20.0, 24.0, 32.0,
 				{
 					// Exact reference keyframes from Run.miframes
 					{0,  "left_leg",  QJsonObject{{"POS_Y", 4}, {"POS_Z", 0}, {"ROT_X", 75}}},
@@ -74,7 +78,12 @@ namespace CppProject::Animation
 					{16, "left_leg",  QJsonObject{{"POS_Y", -1}, {"POS_Z", -1}, {"ROT_X", 90}}},
 					{16, "right_leg", QJsonObject{{"POS_Y", 2}, {"POS_Z", 1}, {"ROT_X", -45}}},
 					{16, "left_arm",  QJsonObject{{"ROT_X", -55}}},
-					{16, "right_arm", QJsonObject{{"ROT_X", 45}}}
+					{16, "right_arm", QJsonObject{{"ROT_X", 45}}},
+					{20, "left_leg",  QJsonObject{{"POS_Y", 4}, {"POS_Z", 0}, {"ROT_X", 75}}},
+					{20, "right_leg", QJsonObject{{"POS_Y", 0}, {"POS_Z", 0}, {"ROT_X", 30}}},
+					{20, "body",      QJsonObject{{"ROT_X", 12}}},
+					{20, "left_arm",  QJsonObject{{"ROT_X", -55}}},
+					{20, "right_arm", QJsonObject{{"ROT_X", 45}}}
 				}
 			},
 			{

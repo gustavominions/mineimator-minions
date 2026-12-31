@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace CppProject::Render;
@@ -40,5 +41,15 @@ int main()
 	assert(!okCut.crossed180Axis);
 	const auto badCut = Check180DegreeRule(charA, charB, cam1, camCrossed);
 	assert(badCut.crossed180Axis && badCut.cameraAngleChangeDeg > 90.0);
+	const Vec3d miniatureA{-0.01, 0, 0}, miniatureB{0.01, 0, 0};
+	const Vec3d miniatureCamA{-0.005, -0.02, 0.015}, miniatureCamB{0.005, 0.02, 0.015};
+	const auto miniatureCut = Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, miniatureCamB);
+	assert(miniatureCut.sideShotA < 0 && miniatureCut.sideShotB > 0);
+	assert(std::abs(miniatureCut.cameraAngleChangeDeg - 180.0) < 1e-5);
+	assert(!Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, {0.005, -0.02, 0.015}).crossed180Axis);
+	assert(!Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, {0.005, 0, 0.015}).crossed180Axis);
+	assert(!Check180DegreeRule(miniatureA, miniatureA, miniatureCamA, miniatureCamB).crossed180Axis);
+	assert(!miniatureCut.crossed180Axis);
+	std::puts("native shot continuity baseline misses opposite-side miniature cameras");
 	return 0;
 }

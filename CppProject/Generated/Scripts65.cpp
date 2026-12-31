@@ -11,7 +11,7 @@
 
 namespace CppProject
 {
-	void BlockRestoreStageEnd();
+	void SamplerAuditEnd();
 	static bool project_save_scalar_direct(const VarType& value)
 	{
 		return !value.IsContainer() && !value.IsRealRef() && !value.IsVariantRef();
@@ -996,7 +996,7 @@ namespace CppProject
 			surfaceelapsed = global::benchmark_surface_total_time - global::render_start_surface_time;
 			global::benchmark_render_total_time += elapsed - surfaceelapsed;
 		}
-		BlockRestoreStageEnd();
+		SamplerAuditEnd();
 		return global::render_target;
 	}
 	

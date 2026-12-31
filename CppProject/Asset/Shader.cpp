@@ -22,6 +22,8 @@
 
 namespace CppProject
 {
+	void SamplerAuditBefore(IntType id, GLenum min, GLenum mag, IntType bias, IntType maxLod);
+	void SamplerAuditAfter();
 	QVector<Shader*> Shader::allShaders;
 	bool Shader::saveConverted = false;
 	TexturePage* Shader::currentPage = nullptr;
@@ -1064,12 +1066,14 @@ namespace CppProject
 
 					if (!textureConfigured)
 					{
+						SamplerAuditBefore(state.currentTexId, minFilter, magFilter, GFX->lodBias, GFX->maxMip);
 						GFX->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 						GFX->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 						GFX->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
 						GFX->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
 						GFX->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, GFX->lodBias);
 						GFX->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, GFX->maxMip);
+						SamplerAuditAfter();
 						glConfiguredTextures[glConfiguredTextureCount++] = state.currentTexId;
 					}
 					GL_CHECK_ERROR();

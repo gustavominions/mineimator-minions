@@ -2,9 +2,185 @@
 
 #include "AppHandler.hpp"
 #include "GraphicsApiHandler.hpp"
+#include <QFile>
+#include <QDebug>
+#include <chrono>
 
 namespace CppProject
 {
+	struct SamplerAuditReadback
+	{
+		GLint wrapS = 0, wrapT = 0, minFilter = 0, magFilter = 0;
+		GLfloat bias = 0, maxLod = 0;
+		bool operator==(const SamplerAuditReadback& b) const
+		{
+			return wrapS == b.wrapS && wrapT == b.wrapT && minFilter == b.minFilter &&
+				magFilter == b.magFilter && bias == b.bias && maxLod == b.maxLod;
+		}
+	};
+
+	struct SamplerAuditOwned
+	{
+		QOpenGLContext* context = nullptr;
+		bool known = false, verified = false;
+		GLenum min = 0, mag = 0;
+		IntType bias = 0, maxLod = 0;
+		SamplerAuditReadback readback;
+	};
+
+	static QHash<GLuint, SamplerAuditOwned> samplerAuditTextures;
+	static QSet<GLuint> samplerAuditRetired;
+	static bool samplerAuditActive = false, samplerAuditQuery = false;
+	static qint64 samplerAuditTotal = 0, samplerAuditOwned = 0, samplerAuditRepeat = 0;
+	static qint64 samplerAuditChanged = 0, samplerAuditFirst = 0, samplerAuditUnknown = 0;
+	static qint64 samplerAuditContextMismatch = 0, samplerAuditChecked = 0, samplerAuditMismatch = 0;
+	static qint64 samplerAuditCpuNs = 0, samplerAuditOwnedCpuNs = 0, samplerAuditRepeatCpuNs = 0;
+	static bool samplerAuditCurrentRepeated = false;
+	static qint64 samplerAuditCreated = 0, samplerAuditDeleted = 0, samplerAuditReused = 0;
+	static qint64 samplerAuditDuplicate = 0, samplerAuditUpdates = 0, samplerAuditMips = 0;
+	static SamplerAuditOwned* samplerAuditCurrent = nullptr;
+	static std::chrono::steady_clock::time_point samplerAuditStart;
+
+	static const QString& SamplerAuditFlag()
+	{
+		static const QString flag = qEnvironmentVariable("MINEIMATOR_SAMPLER_AUDIT_FLAG");
+		return flag;
+	}
+
+	static void SamplerAuditCreate(GLuint id)
+	{
+		if (SamplerAuditFlag().isEmpty() || !id)
+			return;
+		if (samplerAuditTextures.contains(id))
+			++samplerAuditDuplicate;
+		if (samplerAuditRetired.remove(id))
+			++samplerAuditReused;
+		SamplerAuditOwned entry;
+		entry.context = QOpenGLContext::currentContext();
+		samplerAuditTextures.insert(id, entry);
+		++samplerAuditCreated;
+	}
+
+	static void SamplerAuditDestroy(GLuint id)
+	{
+		if (SamplerAuditFlag().isEmpty() || !id)
+			return;
+		if (samplerAuditTextures.remove(id))
+		{
+			samplerAuditRetired.insert(id);
+			++samplerAuditDeleted;
+		}
+	}
+
+	static SamplerAuditReadback SamplerAuditRead()
+	{
+		SamplerAuditReadback state;
+		GFX->glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &state.wrapS);
+		GFX->glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &state.wrapT);
+		GFX->glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &state.minFilter);
+		GFX->glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &state.magFilter);
+		GFX->glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, &state.bias);
+		GFX->glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, &state.maxLod);
+		return state;
+	}
+
+	void SamplerAuditBegin(bool image)
+	{
+		const QString& flag = SamplerAuditFlag();
+		samplerAuditActive = IS_OPENGL && image && !flag.isEmpty();
+		if (!samplerAuditActive)
+			return;
+		samplerAuditQuery = QFile::exists(flag);
+		samplerAuditTotal = samplerAuditOwned = samplerAuditRepeat = samplerAuditChanged = samplerAuditFirst = samplerAuditUnknown = 0;
+		samplerAuditContextMismatch = samplerAuditChecked = samplerAuditMismatch = samplerAuditCpuNs = samplerAuditOwnedCpuNs = samplerAuditRepeatCpuNs = 0;
+	}
+
+	void SamplerAuditBefore(IntType id, GLenum min, GLenum mag, IntType bias, IntType maxLod)
+	{
+		samplerAuditCurrent = nullptr;
+		samplerAuditCurrentRepeated = false;
+		if (SamplerAuditFlag().isEmpty())
+			return;
+		if (samplerAuditActive)
+			++samplerAuditTotal;
+		auto it = samplerAuditTextures.find(GLuint(id));
+		if (it == samplerAuditTextures.end())
+		{
+			if (samplerAuditActive)
+				++samplerAuditUnknown;
+		}
+		else if (it->context != QOpenGLContext::currentContext() || it->context != GFX->glContext)
+		{
+			it->known = it->verified = false;
+			if (samplerAuditActive)
+				++samplerAuditContextMismatch;
+		}
+		else
+		{
+			samplerAuditCurrent = &it.value();
+			bool repeated = it->known && it->min == min && it->mag == mag && it->bias == bias && it->maxLod == maxLod;
+			samplerAuditCurrentRepeated = repeated;
+			if (samplerAuditActive)
+			{
+				++samplerAuditOwned;
+				if (!it->known)
+					++samplerAuditFirst;
+				else if (repeated)
+					++samplerAuditRepeat;
+				else
+					++samplerAuditChanged;
+				if (samplerAuditQuery && repeated && it->verified)
+				{
+					++samplerAuditChecked;
+					if (!(SamplerAuditRead() == it->readback))
+						++samplerAuditMismatch;
+				}
+			}
+			if (!repeated)
+				it->verified = false;
+			it->known = true;
+			it->min = min;
+			it->mag = mag;
+			it->bias = bias;
+			it->maxLod = maxLod;
+		}
+		if (samplerAuditActive)
+			samplerAuditStart = std::chrono::steady_clock::now();
+	}
+
+	void SamplerAuditAfter()
+	{
+		if (!samplerAuditActive)
+			return;
+		const qint64 ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now() - samplerAuditStart).count();
+		samplerAuditCpuNs += ns;
+		if (samplerAuditCurrent)
+		{
+			samplerAuditOwnedCpuNs += ns;
+			if (samplerAuditCurrentRepeated)
+				samplerAuditRepeatCpuNs += ns;
+			if (samplerAuditQuery && !samplerAuditCurrent->verified)
+			{
+				samplerAuditCurrent->readback = SamplerAuditRead();
+				samplerAuditCurrent->verified = true;
+			}
+		}
+	}
+
+	void SamplerAuditEnd()
+	{
+		if (!samplerAuditActive)
+			return;
+		qInfo().noquote() << "SAMPLER_PARAM_AUDIT" << int(samplerAuditQuery) <<
+			samplerAuditTotal << samplerAuditOwned << samplerAuditRepeat << samplerAuditChanged <<
+			samplerAuditFirst << samplerAuditUnknown << samplerAuditContextMismatch <<
+			samplerAuditChecked << samplerAuditMismatch << samplerAuditCpuNs << samplerAuditOwnedCpuNs << samplerAuditRepeatCpuNs <<
+			samplerAuditCreated << samplerAuditDeleted << samplerAuditReused << samplerAuditDuplicate <<
+			samplerAuditUpdates << samplerAuditMips;
+		samplerAuditActive = false;
+	}
+
 	QHash<IntType, BoolType> Texture::hasMipMaps;
 
 #if OS_WINDOWS
@@ -78,6 +254,7 @@ namespace CppProject
 				memcpy(data + rowSize * y, img.scanLine(img.height() - 1 - y), rowSize);
 
 			GFX->glGenTextures(1, &glTexId);
+			SamplerAuditCreate(glTexId);
 			GFX->ResetTextureBindings();
 			GFX->glBindTexture(GL_TEXTURE_2D, glTexId);
 			GFX->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width(), img.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
@@ -110,7 +287,10 @@ namespace CppProject
 		if (IS_OPENGL)
 		{
 			if (glTexId)
+			{
+				SamplerAuditDestroy(glTexId);
 				GFX->glDeleteTextures(1, &glTexId);
+			}
 			
 			GL_CHECK_ERROR();
 
@@ -178,6 +358,8 @@ namespace CppProject
 			GFX->glBindTexture(GL_TEXTURE_2D, glTexId);
 			GFX->glTexSubImage2D(GL_TEXTURE_2D, 0, rect.x(), image.height() - rect.y() - rect.height(),
 				rect.width(), rect.height(), GL_RGBA, GL_UNSIGNED_BYTE, pixels.constBits());
+			if (samplerAuditTextures.contains(glTexId))
+				++samplerAuditUpdates;
 			GFX->glBindTexture(GL_TEXTURE_2D, 0);
 			GFX->glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
 			hasMipMaps.remove(glTexId);
@@ -212,6 +394,8 @@ namespace CppProject
 				GFX->ResetTextureBindings();
 				GFX->glBindTexture(GL_TEXTURE_2D, glTexId);
 				GFX->glGenerateMipmap(GL_TEXTURE_2D);
+				if (samplerAuditTextures.contains(glTexId))
+					++samplerAuditMips;
 				GFX->glBindTexture(GL_TEXTURE_2D, 0);
 
 				GL_CHECK_ERROR();

@@ -240,14 +240,14 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: optimized combined palette and material restore abba
+      - name: optimized native owned sampler count audit
         timeout-minutes: 20
         env:
           ASSET_TESTS: true
           RENDER_BENCH: false
           RENDER_TESTS: true
           NATIVE_ATLAS_OPTIN: false
-        run: bash "$GITHUB_WORKSPACE/tests/native_block_restore_abba.sh"
+        run: bash "$GITHUB_WORKSPACE/tests/native_sampler_audit.sh"
 
       - name: native restart and isolated editor checks
         if: ${{ false }}
@@ -369,6 +369,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
+            grep -F 'native gobo center crop preserves authored channels, texture aspect, grouped history and canonical persistence passed' "$smoke/keyframe-paste.log"
             grep -F 'native keyframe paste history and collision checks passed' "$smoke/keyframe-paste.log"
             grep -F 'native cut undo redo preserves exact keys, curves, unrelated selection targets and clipboard' "$smoke/keyframe-paste.log"
             grep -F 'native timeline remove redo preserves exact group and context subtree targets, unrelated camera and keyframes' "$smoke/keyframe-paste.log"

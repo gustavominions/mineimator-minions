@@ -7,43 +7,11 @@
 */
 
 #include "Scripts.hpp"
-#include <QFile>
-#include <QDebug>
 #include <cmath>
 #include <vector>
 
 namespace CppProject
 {
-	static bool blockRestoreStageActive = false;
-	static bool blockRestoreStageCandidate = false;
-	static qint64 blockRestoreStageCalls = 0;
-	static qint64 blockRestoreStagePotential = 0;
-	static qint64 blockRestoreStageSkipped = 0;
-	static qint64 blockRestoreStageWater = 0;
-	static qint64 blockRestoreStageReflective = 0;
-	static qint64 blockRestoreStageEmpty = 0;
-	static qint64 blockRestoreStageKeepWaterFlag = 0;
-
-	void BlockRestoreStageStart(bool image)
-	{
-		static const QString flag = qEnvironmentVariable("MINEIMATOR_BLOCK_RESTORE_FLAG");
-		blockRestoreStageActive = image && !flag.isEmpty();
-		if (!blockRestoreStageActive)
-			return;
-		blockRestoreStageCandidate = QFile::exists(flag);
-		blockRestoreStageCalls = blockRestoreStagePotential = blockRestoreStageSkipped = 0;
-		blockRestoreStageWater = blockRestoreStageReflective = blockRestoreStageEmpty = blockRestoreStageKeepWaterFlag = 0;
-	}
-
-	void BlockRestoreStageEnd()
-	{
-		if (!blockRestoreStageActive)
-			return;
-		qInfo().noquote() << "BLOCK_RESTORE_ABBA" << int(blockRestoreStageCandidate) << blockRestoreStageCalls <<
-			blockRestoreStagePotential << blockRestoreStageSkipped << blockRestoreStageWater <<
-			blockRestoreStageReflective << blockRestoreStageEmpty << blockRestoreStageKeepWaterFlag;
-		blockRestoreStageActive = false;
-	}
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -802,8 +770,6 @@ namespace CppProject
 		}
 		VarType texlast, matlast, normlast, formatlast, colorlast, waterlast;
 		VarType roughlast, metallast, emissivelast, normstrlast, framelast, vbufprev;
-		unsigned submittedDefaults = 0;
-		bool processedWater = false;
 		IntType filterprev, mesheditcount;
 		RealType meshend;
 		texlast = null_;
@@ -956,7 +922,6 @@ namespace CppProject
 							{
 								if (water)
 								{
-									processedWater = true;
 									col = color_multiply(col, idVar(resdif, color_list).Value(e_biome_color_WATER));
 									if (waterreflections)
 									{
@@ -991,37 +956,31 @@ namespace CppProject
 								{
 									render_set_uniform_color(e_uniform_BLEND_COLOR, col, global::shader_blend_alpha);
 									colorlast = col;
-									submittedDefaults |= 1u;
 								}
 								if (waterlast != waterreflections)
 								{
 									render_set_uniform_int(e_uniform_IS_WATER, waterreflections);
 									waterlast = waterreflections;
-									submittedDefaults |= 2u;
 								}
 								if (roughlast != roughness)
 								{
 									render_set_uniform(e_uniform_ROUGHNESS, roughness);
 									roughlast = roughness;
-									submittedDefaults |= 4u;
 								}
 								if (metallast != metallic)
 								{
 									render_set_uniform(e_uniform_METALLIC, metallic);
 									metallast = metallic;
-									submittedDefaults |= 8u;
 								}
 								if (emissivelast != emissive)
 								{
 									render_set_uniform(e_uniform_EMISSIVE, emissive);
 									emissivelast = emissive;
-									submittedDefaults |= 16u;
 								}
 								if (normstrlast != normalstrength)
 								{
 									render_set_uniform(e_uniform_NORMAL_STRENGTH, normalstrength);
 									normstrlast = normalstrength;
-									submittedDefaults |= 32u;
 								}
 							}
 							if (texlast != tex)
@@ -1044,49 +1003,12 @@ namespace CppProject
 		}
 		if (!global::render_fast_pass)
 		{
-			auto directScalar = [](const VarType& value) {
-				return !value.IsVariantRef() && !value.IsRealRef() &&
-					(value.IsReal() || value.IsInt() || value.IsBool());
-			};
-			const unsigned eligibleDefaults = !processedWater &&
-				directScalar(global::shader_blend_color) && directScalar(global::shader_blend_alpha) &&
-				directScalar(global::shader_uniform_roughness) && directScalar(global::shader_uniform_metallic) &&
-				directScalar(global::shader_uniform_emissive) && directScalar(global::shader_uniform_normal_strength) ?
-				submittedDefaults : 0u;
-			if (blockRestoreStageActive)
-			{
-				++blockRestoreStageCalls;
-				if (processedWater)
-				{
-					++blockRestoreStageWater;
-					if (global::_app->project_render_water_reflections > 0)
-						++blockRestoreStageReflective;
-				}
-				if (vbufprev == null_)
-					++blockRestoreStageEmpty;
-				if (eligibleDefaults && !(eligibleDefaults & 2u))
-					++blockRestoreStageKeepWaterFlag;
-				for (unsigned bit = 1u; bit <= 32u; bit <<= 1u)
-					if (eligibleDefaults & bit)
-						++blockRestoreStagePotential;
-			}
-			const unsigned alreadySet = blockRestoreStageActive && blockRestoreStageCandidate ? eligibleDefaults : 0u;
-			if (blockRestoreStageActive)
-				for (unsigned bit = 1u; bit <= 32u; bit <<= 1u)
-					if (alreadySet & bit)
-						++blockRestoreStageSkipped;
-			if (!(alreadySet & 1u))
-				render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
-			if (!(alreadySet & 2u))
-				render_set_uniform_int(e_uniform_IS_WATER, IntType(0));
-			if (!(alreadySet & 4u))
-				render_set_uniform(e_uniform_ROUGHNESS, global::shader_uniform_roughness);
-			if (!(alreadySet & 8u))
-				render_set_uniform(e_uniform_METALLIC, global::shader_uniform_metallic);
-			if (!(alreadySet & 16u))
-				render_set_uniform(e_uniform_EMISSIVE, global::shader_uniform_emissive);
-			if (!(alreadySet & 32u))
-				render_set_uniform(e_uniform_NORMAL_STRENGTH, global::shader_uniform_normal_strength);
+			render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
+			render_set_uniform_int(e_uniform_IS_WATER, IntType(0));
+			render_set_uniform(e_uniform_ROUGHNESS, global::shader_uniform_roughness);
+			render_set_uniform(e_uniform_METALLIC, global::shader_uniform_metallic);
+			render_set_uniform(e_uniform_EMISSIVE, global::shader_uniform_emissive);
+			render_set_uniform(e_uniform_NORMAL_STRENGTH, global::shader_uniform_normal_strength);
 		}
 		if (filterprev != null_)
 			gpu_set_tex_mip_bias(filterprev);

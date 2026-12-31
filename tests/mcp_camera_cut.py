@@ -190,5 +190,21 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-cut-") as tmp:
     assert call("get_camera_cut_sheet")["frames"]==rows
     assert cut(10)["visible_camera_save_ids"]==[b]
     print("native cut eligibility ignores transient modifier dirty flags and rejects authored frame skip, including hidden modifiers",flush=True)
+    cut_before_lock=cut(10)
+    sheet_before_lock=call("get_camera_cut_sheet")
+    call("set_timeline_flags",save_id=b,lock=True)
+    saved=call("project_action",action="save")
+    assert saved["saved"]
+    locked=call("get_timeline",save_id=b)
+    assert locked["lock"]
+    state=call("get_app_state")
+    call("get_camera_cut",frame=10,error=True)
+    call("get_camera_cut_sheet",error=True)
+    for sid in (a,b):
+        call("set_camera_cut",camera_save_id=sid,frame=10,error=True)
+    assert call("get_app_state")==state and call("get_timeline",save_id=b)==locked
+    call("set_timeline_flags",save_id=b,lock=False)
+    assert cut(10)==cut_before_lock and call("get_camera_cut_sheet")==sheet_before_lock
+    print("native locked camera baseline blocks authored inspection until unlock",flush=True)
 print("native aligned camera cut, preview selection policy, one history action, exact renders and reopen passed",flush=True)
 print("native camera cut sheet sorted pages, missing and ambiguous keys, exact single-cut agreement and read-only state passed",flush=True)

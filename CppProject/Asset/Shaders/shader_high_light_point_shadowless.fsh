@@ -6,6 +6,7 @@ uniform vec4 uLightData[128]; // static
 uniform vec3 uCameraPosition; // static
 uniform float uLightSpecular;
 uniform float uGamma;
+uniform vec4 uBlendColor;
 
 varying vec3 vPosition;
 varying vec3 vNormal;
@@ -26,7 +27,11 @@ void main()
 {
 	vec2 tex = vTexCoord;
 	vec4 baseColor = graphTint(vTexCoord, vColor) * texture2D(uTexture, tex); // Get base
-	handleAlphaDiscard(vPosition, baseColor);
+	if (uAlphaHash > 0)
+	{
+		baseColor.a *= uBlendColor.a;
+		handleAlphaDiscard(vPosition, baseColor);
+	}
 	
 	vec3 lightResult = vec3(0.0);
 	vec3 specResult = vec3(0.0);
@@ -90,4 +95,7 @@ void main()
 	
 	gl_FragData[0] = vec4(lightResult, baseColor.a);
 	gl_FragData[1] = vec4(specResult, baseColor.a);
+	
+	if (baseColor.a == 0.0)
+		discard;
 }

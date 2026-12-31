@@ -138,7 +138,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
           xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
-            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --saveShaders --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
           wrapper=$!
           cleanup() {
             if kill -0 "$wrapper" 2>/dev/null; then
@@ -203,6 +203,23 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_shadowless_alpha.py" \
             --disposable-editor "$port" --output "$smoke/shadowless-alpha" "${reference[@]}" 2>&1 | tee "$smoke/shadowless-alpha.log"
 
+      - name: inspect converted shadowless shader
+        if: always()
+        run: |
+          set -euo pipefail
+          converted="$GITHUB_WORKSPACE/build-editor/ShaderConverted"
+          out="$RUNNER_TEMP/editor-smoke/shadowless-alpha-shaders"
+          mkdir -p "$out"
+          for stage in vsh fsh; do
+            shader="$converted/shader_high_light_point_shadowless.$stage.glsl"
+            test -s "$shader"
+            cp "$shader" "$out/"
+          done
+          sha256sum "$out/"*.glsl | tee "$out/sha256.txt"
+          grep -nE 'uBlendColor|uAlphaHash|handleAlphaDiscard|baseColor.a|vColor =' "$out/"*.glsl | tee "$out/alpha-bindings.txt"
+          grep -F 'baseColor.a *= _obj[_vObjIndex].uBlendColor.a;' "$out/shader_high_light_point_shadowless.fsh.glsl"
+          grep -F 'if (_obj[_vObjIndex].uAlphaHash > 0)' "$out/shader_high_light_point_shadowless.fsh.glsl"
+
       - name: save shadowless alpha evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -210,6 +227,7 @@ jobs:
           name: native-shadowless-alpha
           path: |
             ${{ runner.temp }}/editor-smoke/shadowless-alpha
+            ${{ runner.temp }}/editor-smoke/shadowless-alpha-shaders
             ${{ runner.temp }}/editor-smoke/shadowless-alpha.log
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/health.json

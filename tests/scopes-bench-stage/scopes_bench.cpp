@@ -29,22 +29,26 @@ int main()
 {
     std::mt19937 random(1234);
     for(const auto dims : std::array<std::array<int,2>,3>{{{640,360},{1920,1080},{3840,2160}}})
-    for(const std::string pattern : {"blocks","gradient","random"})
+    for(const std::string pattern : {"blocks","gradient","random","horizontal-seam","vertical-seam","isolated-bands"})
     {
         const int w=dims[0], h=dims[1]; std::vector<std::uint8_t> rgba(std::size_t(w)*h*4);
         for(int y=0;y<h;++y)
         for(int x=0;x<w;++x)
         {
             auto *p=rgba.data()+(std::size_t(y)*w+x)*4;
-            if(pattern=="random"){
+            if(pattern=="random" || (pattern=="horizontal-seam" && y>=h/2) || (pattern=="vertical-seam" && x>=w/2) || (pattern=="isolated-bands" && y%17 != 0)){
                 const auto v=random(); p[0]=v; p[1]=v>>8; p[2]=v>>16;
-            } else if(pattern=="blocks"){
+            } else if(pattern!="gradient"){
                 const unsigned i=(x/32+(y/32)*37)%31; p[0]=i*37; p[1]=i*43; p[2]=i*11;
             } else {
                 p[0]=x*255/(w-1); p[1]=y*255/(h-1); p[2]=(x+y)*255/(w+h-2);
             }
             p[3]=((x+y)%17)?255:0;
         }
+        const bool cached=CppProject::Render::HasRepeatedScopePixels(rgba.data(),w,h);
+        std::printf("native scopes adaptive %s %dx%d path=%s\n",pattern.c_str(),w,h,cached?"cached":"original");
+        if(pattern=="random") assert(!cached);
+        if(pattern=="blocks") assert(cached);
         auto ref=LegacyRender::AnalyzeRgbaScopes(rgba.data(),w,h,32,129,true,true);
         auto candidate=AnalyzeRgbaScopes(rgba.data(),w,h,32,129,true,true);
         exact(ref,candidate);

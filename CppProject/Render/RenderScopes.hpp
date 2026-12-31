@@ -46,7 +46,8 @@ namespace CppProject::Render
 		std::vector<std::array<std::int64_t,256>> histogram;
 	};
 
-	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false, bool toneHistogram = false)
+	template<bool CacheRgb>
+	inline RenderScopes AnalyzeRgbaScopesImpl(const std::uint8_t* rgba, int width, int height, int waveformColumns, int densitySide, bool rgbParade, bool toneHistogram)
 	{
 		RenderScopes scopes;
 		if (!rgba || width <= 0 || height <= 0)
@@ -67,9 +68,9 @@ namespace CppProject::Render
 
 		double sumCb = 0.0, sumCr = 0.0, sumChroma = 0.0, maxChroma = 0.0;
 		std::uint32_t previousRgb = 0xffffffffu;
-		double luma = 0.0, cb = 0.0, cr = 0.0, chroma = 0.0;
-		int sector = 0;
-		bool skin = false;
+		double prevLuma = 0.0, prevCb = 0.0, prevCr = 0.0, prevChroma = 0.0;
+		int prevSector = 0;
+		bool prevSkin = false;
 		std::int64_t skinAligned = 0;
 		std::int64_t totalVisible = 0;
 		constexpr double Pi = 3.14159265358979323846;
@@ -85,21 +86,33 @@ namespace CppProject::Render
 				const double r = row[0] / 255.0;
 				const double g = row[1] / 255.0;
 				const double b = row[2] / 255.0;
-				const std::uint32_t rgb = std::uint32_t(row[0]) | (std::uint32_t(row[1]) << 8) | (std::uint32_t(row[2]) << 16);
-				if (rgb != previousRgb)
+				double luma, cb, cr, chroma;
+				if constexpr (CacheRgb)
 				{
-					previousRgb = rgb;
+					const std::uint32_t rgb = std::uint32_t(row[0]) | (std::uint32_t(row[1]) << 8) | (std::uint32_t(row[2]) << 16);
+					if (rgb != previousRgb)
+					{
+						previousRgb = rgb;
+						prevLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+						prevCb = -0.1146 * r - 0.3854 * g + 0.5000 * b;
+						prevCr =  0.5000 * r - 0.4542 * g - 0.0458 * b;
+						prevChroma = std::hypot(prevCb, prevCr);
+						if (prevChroma > 0.02)
+						{
+							double angle = std::atan2(prevCr, prevCb) * (180.0 / Pi);
+							if (angle < 0.0) angle += 360.0;
+							prevSector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
+							prevSkin = angle >= 108.0 && angle <= 138.0;
+						}
+					}
+					luma = prevLuma; cb = prevCb; cr = prevCr; chroma = prevChroma;
+				}
+				else
+				{
 					luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
 					cb = -0.1146 * r - 0.3854 * g + 0.5000 * b;
 					cr =  0.5000 * r - 0.4542 * g - 0.0458 * b;
 					chroma = std::hypot(cb, cr);
-					if (chroma > 0.02)
-					{
-						double angle = std::atan2(cr, cb) * (180.0 / Pi);
-						if (angle < 0.0) angle += 360.0;
-						sector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
-						skin = angle >= 108.0 && angle <= 138.0;
-					}
 				}
 
 				const int col = std::min(cols - 1, (x * cols) / width);
@@ -145,9 +158,22 @@ namespace CppProject::Render
 				maxChroma = std::max(maxChroma, chroma);
 				if (chroma > 0.02)
 				{
-					++scopes.vectorscope.hueSectors[static_cast<std::size_t>(sector)];
-					if (skin)
-						++skinAligned;
+					if constexpr (CacheRgb)
+					{
+						++scopes.vectorscope.hueSectors[static_cast<std::size_t>(prevSector)];
+						if (prevSkin) ++skinAligned;
+					}
+					else
+					{
+						double angle = std::atan2(cr, cb) * (180.0 / Pi);
+						if (angle < 0.0)
+							angle += 360.0;
+						const int sector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
+						++scopes.vectorscope.hueSectors[static_cast<std::size_t>(sector)];
+						// Standard Rec.709 skin-tone I-line sits near ~123 degrees (+/- 15 deg)
+						if (angle >= 108.0 && angle <= 138.0)
+							++skinAligned;
+					}
 				}
 			}
 		}
@@ -177,5 +203,35 @@ namespace CppProject::Render
 			scopes.vectorscope.skinToneAlignedRatio = skinAligned * inv;
 		}
 		return scopes;
+	}
+
+	inline bool HasRepeatedScopePixels(const std::uint8_t* rgba, int width, int height)
+	{
+		if (!rgba || width < 2 || height <= 0 || std::int64_t(width) * height < 16384)
+			return false;
+		const int rows = std::min(height, 16), pairs = std::min(width - 1, 32);
+		int compared = 0, repeated = 0;
+		for (int j = 0; j < rows; ++j)
+		{
+			const int y = int((std::int64_t(2*j+1) * height) / (2*rows));
+			const auto* row = rgba + static_cast<std::size_t>(y) * width * 4;
+			for (int i = 0; i < pairs; ++i)
+			{
+				const int x = int(((std::int64_t(i) * 16 + (j * 11 + 5) % 16) * (width - 1)) / (pairs * 16));
+				const auto* a = row + static_cast<std::size_t>(x) * 4;
+				const auto* b = a + 4;
+				if (!a[3] || !b[3]) continue;
+				++compared;
+				if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) ++repeated;
+			}
+		}
+		return compared >= 32 && repeated * 2 >= compared;
+	}
+
+	inline RenderScopes AnalyzeRgbaScopes(const std::uint8_t* rgba, int width, int height, int waveformColumns = 32, int densitySide = 0, bool rgbParade = false, bool toneHistogram = false)
+	{
+		if (HasRepeatedScopePixels(rgba, width, height))
+			return AnalyzeRgbaScopesImpl<true>(rgba, width, height, waveformColumns, densitySide, rgbParade, toneHistogram);
+		return AnalyzeRgbaScopesImpl<false>(rgba, width, height, waveformColumns, densitySide, rgbParade, toneHistogram);
 	}
 }

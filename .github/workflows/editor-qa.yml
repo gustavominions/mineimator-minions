@@ -85,9 +85,9 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
 
-      - name: verify pinned media for deferred conversion
+      - name: verify and build pinned media libraries
         run: |
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
@@ -105,8 +105,9 @@ jobs:
           gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
           awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
           sha256sum "$ffmpeg" "$x264"
-          sh Setup.sh FFmpeg
-          external=CppProject/External/Linux
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
           cat > "$RUNNER_TEMP/media-probe.c" <<'C'
           #include <stdio.h>
           #include <libavcodec/avcodec.h>
@@ -120,11 +121,12 @@ jobs:
               return 0;
           }
           C
-          cc -O2 -I "$DEV_DIR/FFmpeg/ffmpeg-5.1.10/install/include" "$RUNNER_TEMP/media-probe.c" \
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
             -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
             -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
           "$RUNNER_TEMP/media-probe"
-          git status --short "$external"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -173,9 +175,35 @@ jobs:
         run: |
           build_type=Debug
           if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          set -euo pipefail
+          media_root="$RUNNER_TEMP/media-kit"
+          incomplete="$RUNNER_TEMP/media-incomplete"
+          mkdir -p "$incomplete/lib"
+          cp -a "$media_root/include" "$incomplete/include"
+          for library in libavformat.a libavutil.a libswscale.a libswresample.a libx264.a; do
+            ln -s "$media_root/lib/$library" "$incomplete/lib/$library"
+          done
+          if cmake -S CppProject -B build-incomplete-media -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_MEDIA_ROOT="$incomplete" > "$RUNNER_TEMP/incomplete-media.log" 2>&1; then
+            cat "$RUNNER_TEMP/incomplete-media.log"
+            echo "incomplete media kit was accepted" >&2
+            exit 1
+          fi
+          grep -F "$incomplete/lib/libavcodec.a" "$RUNNER_TEMP/incomplete-media.log"
+          echo "native media root rejects incomplete archive set"
           cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+            -DMINEIMATOR_MEDIA_ROOT="$media_root" -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+          for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+            grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+            if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+              echo "legacy archive mixed into source media link: $library" >&2
+              exit 1
+            fi
+          done
+          echo "native media root uses matching headers and all six source archives"
           cmake --build build-editor --parallel "$JOBS"
           ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
@@ -308,7 +336,7 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" | tee "$smoke/video-skip.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" --source-media-kit | tee "$smoke/video-skip.log"
           grep -F 'native video plane skip and seek exact PNGs' "$smoke/video-skip.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"

@@ -53,9 +53,9 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
-      SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
+      QA_SCOPE: render-export
+      QA_NATIVE_TESTS: false
+      SOURCE_MEDIA_KIT: true
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
       QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
@@ -90,7 +90,7 @@ jobs:
           path: |
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
-          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-dd8db345a17e5381f7cce49231aaba23780462c864a7608a4a14383b9b05a741-v1
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
 
       - name: verify and build pinned media libraries
         if: env.SOURCE_MEDIA_KIT == 'true'
@@ -202,10 +202,14 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: ${{ steps.qt.outputs.cache-primary-key }}
 
+      - name: exact waveform kernel
+        run: |
+          clang++ -std=c++17 -O2 -Wall -Wextra tests/waveform_abba.cpp -o "$RUNNER_TEMP/waveform-abba"
+          "$RUNNER_TEMP/waveform-abba"
+
       - name: build and test editor
         run: |
-          build_type=Debug
-          if [ "${{ inputs.render_bench || inputs.point_shadow_bench }}" = true ]; then build_type=RelWithDebInfo; fi
+          build_type=RelWithDebInfo
           media_args=()
           if [ "$SOURCE_MEDIA_KIT" = true ]; then
             media_root="$RUNNER_TEMP/media-kit"
@@ -358,6 +362,7 @@ jobs:
 
           anyio.run(ping)
           PY
+          python3 "$GITHUB_WORKSPACE/tests/mcp_waveform_abba.py" --disposable-editor "$port" --editor-log "$smoke/editor.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

@@ -4,6 +4,9 @@
 #include "Generated/Scripts.hpp"
 
 #include <limits>
+#include <QCryptographicHash>
+#include <QFileInfo>
+#include <cstdio>
 #include <QRunnable>
 #include <QThreadPool>
 
@@ -196,6 +199,10 @@ namespace CppProject
 		uint8_t* convertedData = nullptr;
 		AVPacket* inPacket = nullptr;
 
+		const auto started = std::chrono::steady_clock::now();
+		const bool trace = filename.contains("wave-abba-");
+		const bool fast = filename.contains("wave-abba-b-");
+		qint64 waveformNanos = 0;
 		BoolType success = false;
 		try
 		{
@@ -311,25 +318,58 @@ namespace CppProject
 				if (bufferSize < 0)
 					throw "av_samples_get_buffer_size failed";
 
-				const int16_t* data = (const int16_t*)convertedData;
-				for (IntType sample = 0; sample < outSamples; sample++)
+				const auto peakStart = std::chrono::steady_clock::now();
+				if (fast)
 				{
-					int16_t channel1 = data[sample * STREAM_AUDIO_CHANNELS];
-					int16_t channel2 = data[sample * STREAM_AUDIO_CHANNELS + 1];
-					
-					peakMax = std::max(peakMax, std::max(channel1, channel2));
-					peakMin = std::min(peakMin, std::min(channel1, channel2));
-					
-					if (++peakSamples == peakSize)
+					const int16_t* data = (const int16_t*)convertedData;
+					for (IntType remaining = outSamples; remaining > 0;)
 					{
-						decoded.waveformMax.append((RealType)peakMax / sample_max);
-						decoded.waveformMin.append((RealType)peakMin / sample_max);
-						
-						peakSamples = 0;
-						peakMax = 0;
-						peakMin = 0;
+						const IntType span = std::min(remaining, peakSize - peakSamples);
+						int16_t low = peakMin, high = peakMax;
+						for (IntType channel = 0; channel < span * STREAM_AUDIO_CHANNELS; ++channel)
+						{
+							low = std::min(low, data[channel]);
+							high = std::max(high, data[channel]);
+						}
+						peakMin = low;
+						peakMax = high;
+						data += span * STREAM_AUDIO_CHANNELS;
+						remaining -= span;
+						peakSamples += span;
+						if (peakSamples == peakSize)
+						{
+							decoded.waveformMax.append((RealType)peakMax / sample_max);
+							decoded.waveformMin.append((RealType)peakMin / sample_max);
+	
+							peakSamples = 0;
+							peakMax = 0;
+							peakMin = 0;
+						}
 					}
 				}
+				else
+				{
+					const int16_t* data = (const int16_t*)convertedData;
+					for (IntType sample = 0; sample < outSamples; sample++)
+					{
+						int16_t channel1 = data[sample * STREAM_AUDIO_CHANNELS];
+						int16_t channel2 = data[sample * STREAM_AUDIO_CHANNELS + 1];
+						
+						peakMax = std::max(peakMax, std::max(channel1, channel2));
+						peakMin = std::min(peakMin, std::min(channel1, channel2));
+						
+						if (++peakSamples == peakSize)
+						{
+							decoded.waveformMax.append((RealType)peakMax / sample_max);
+							decoded.waveformMin.append((RealType)peakMin / sample_max);
+							
+							peakSamples = 0;
+							peakMax = 0;
+							peakMin = 0;
+						}
+					}
+				}
+				waveformNanos += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - peakStart).count();
 
 				decoded.pcm.append((const char*)convertedData, (int)bufferSize);
 				decoded.samples += outSamples;
@@ -476,6 +516,15 @@ namespace CppProject
 			av_packet_free(&inPacket);
 
 		decoded.success = success;
+		if (trace)
+		{
+			const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
+			const QByteArray hash = QCryptographicHash::hash(decoded.pcm, QCryptographicHash::Sha256).toHex();
+			std::fprintf(stderr, "WAVEFORM_ABBA %s %d %lld %lld %lld %s\n",
+				qPrintable(QFileInfo(filename).completeBaseName()), int(success), (long long)decoded.samples,
+				(long long)waveformNanos, (long long)elapsed, hash.constData());
+			std::fflush(stderr);
+		}
 	}
 
 	QVector<Sound*> Sound::loadingSounds;

@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 	enable_testing()
 endif()
 
-foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette preview_light preview_face_scan export_job region_mesh project_resource_copy render_pass_profile region_pause_state material_graph material_graph_checker material_graph_math material_graph_gradient camera_lens_math animation_layer_mixer animation_clip audio_clip_timing)
+foreach(TEST mcp_options_test mcp_http region_file region_sparse packed_palette preview_light preview_face_scan export_job region_mesh project_resource_copy render_pass_profile color_readback region_pause_state material_graph material_graph_checker material_graph_math material_graph_gradient camera_lens_math camera_focus_math composition_guide animation_layer_mixer animation_clip audio_clip_timing lut3d render_scopes animation_transition_retarget selective_color_denoise motion_quality camera_continuity rig_dynamics physical_lighting hdr_exr_shader_ir world_chunk_lod)
 	add_executable(${TEST} ${TEST}.cpp)
 	target_compile_features(${TEST} PRIVATE cxx_std_17)
 	target_include_directories(${TEST} PRIVATE "../CppProject")

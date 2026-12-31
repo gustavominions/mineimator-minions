@@ -351,7 +351,7 @@ namespace CppProject
 		sVar(transition_texture_map) = new_transition_texture_map(IntType(36), IntType(36), IntType(6), true);
 		sVar(transition_texture_small_map) = new_transition_texture_map(IntType(24), IntType(24), IntType(3), false);
 		global::videotemplate_list = ds_list_create();
-		ds_list_add({ global::videotemplate_list, new_videotemplate(/*"avatar"*/ STR(1002), IntType(512), IntType(512)), new_videotemplate(/*"vga"*/ STR(1003), IntType(640), IntType(480)), new_videotemplate(/*"hd_720p"*/ STR(1004), IntType(1280), IntType(720)), new_videotemplate(/*"fhd_1080p"*/ STR(1005), IntType(1920), IntType(1080)), new_videotemplate(/*"qhd_1440p"*/ STR(1006), IntType(2560), IntType(1440)), new_videotemplate(/*"uhd_4k"*/ STR(1007), IntType(3840), IntType(2160)), new_videotemplate(/*"hd_720p_cinematic"*/ STR(1008), IntType(1680), IntType(720)), new_videotemplate(/*"fhd_1080p_cinematic"*/ STR(1009), IntType(2560), IntType(1080)), new_videotemplate(/*"qhd_1440p_cinematic"*/ STR(1010), IntType(3440), IntType(1440)), new_videotemplate(/*"uhd_4k_cinematic"*/ STR(1011), IntType(5120), IntType(2160)) });
+		ds_list_add({ global::videotemplate_list, new_videotemplate(/*"avatar"*/ STR(1002), IntType(512), IntType(512)), new_videotemplate(/*"vga"*/ STR(1003), IntType(640), IntType(480)), new_videotemplate(/*"hd_720p"*/ STR(1004), IntType(1280), IntType(720)), new_videotemplate(/*"fhd_1080p"*/ STR(1005), IntType(1920), IntType(1080)), new_videotemplate(/*"qhd_1440p"*/ STR(1006), IntType(2560), IntType(1440)), new_videotemplate(/*"uhd_4k"*/ STR(1007), IntType(3840), IntType(2160)), new_videotemplate(/*"hd_720p_cinematic"*/ STR(1008), IntType(1680), IntType(720)), new_videotemplate(/*"fhd_1080p_cinematic"*/ STR(1009), IntType(2560), IntType(1080)), new_videotemplate(/*"qhd_1440p_cinematic"*/ STR(1010), IntType(3440), IntType(1440)), new_videotemplate(/*"uhd_4k_cinematic"*/ STR(1011), IntType(5120), IntType(2160)), new_videotemplate(StringType("portrait_720p"), IntType(720), IntType(1280)), new_videotemplate(StringType("portrait_1080p"), IntType(1080), IntType(1920)), new_videotemplate(StringType("square_1080p"), IntType(1080), IntType(1080)), new_videotemplate(StringType("scope_239"), IntType(2390), IntType(1000)) });
 		global::language_english_map = ds_map_create();
 		global::language_map = ds_map_create();
 		language_load(language_file, global::language_english_map);
@@ -419,7 +419,7 @@ namespace CppProject
 		global::transform_space_name_list = ds_list_create();
 		ds_list_add({ global::transform_space_name_list, /*"gimbal"*/ STR(1050), /*"local"*/ STR(1051), /*"global"*/ STR(1052) });
 		global::composition_guide_list = ds_list_create();
-		ds_list_add({ global::composition_guide_list, /*"ruleofthirds"*/ STR(1053), /*"radial"*/ STR(1054), /*"triangle"*/ STR(1055), /*"circular"*/ STR(1056) });
+		ds_list_add({ global::composition_guide_list, /*"ruleofthirds"*/ STR(1053), /*"radial"*/ STR(1054), /*"triangle"*/ STR(1055), /*"circular"*/ STR(1056), StringType("center"), StringType("safe_area"), StringType("cinema") });
 		global::render_pass_list = ds_list_create();
 		ds_list_add({ global::render_pass_list, /*"combined"*/ STR(1057), /*"depth"*/ STR(1058), /*"normal"*/ STR(1045), /*"material"*/ STR(1059), /*"diffuse"*/ STR(1060), /*"specular"*/ STR(1061), /*"ao"*/ STR(1062), /*"shadows"*/ STR(1063), /*"indirect"*/ STR(1064), /*"indirect_shadows"*/ STR(1065), /*"reflections"*/ STR(1066), /*"fog"*/ STR(1067), /*"mask"*/ STR(1068), /*"glow"*/ STR(1069), /*"subsurface"*/ STR(1070), /*"subsurface_range"*/ STR(1071), /*"emissive"*/ STR(1072), /*"roughness"*/ STR(1073), /*"metallic"*/ STR(1074), /*"fresnel"*/ STR(1075), /*"ssao_mask"*/ STR(1076), /*"bloom_threshold"*/ STR(1077), /*"bloom_blur"*/ STR(1078), /*"all"*/ STR(28) });
 	}
@@ -904,13 +904,17 @@ namespace CppProject
 			{
 				if ((self->hide > 0 && !(global::render_hidden > 0)) || !self->mode_visible.Value(global::renderer_current))
 					continue;
-				lightarr.Append(self->id);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(3)] = self->value.Value(e_value_LIGHT_RANGE);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(4)] = ((RealType)color_get_red((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(5)] = ((RealType)color_get_green((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(6)] = ((RealType)color_get_blue((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
-				global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(7)] = IntType(1);
-				global::_app->env_light_amount++;
+				if (!(self->type == e_tl_type_AREA_LIGHT && self->area_disk > 0 &&
+					max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0)))
+				{
+					lightarr.Append(self->id);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(3)] = self->value.Value(e_value_LIGHT_RANGE);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(4)] = ((RealType)color_get_red((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(5)] = ((RealType)color_get_green((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(6)] = ((RealType)color_get_blue((IntType)(self->value.Value(e_value_LIGHT_COLOR))) / 255.0) * self->value.Value(e_value_LIGHT_STRENGTH);
+					global::_app->env_light_data[global::_app->env_light_amount * IntType(8) + IntType(7)] = IntType(1);
+					global::_app->env_light_amount++;
+				}
 			}
 			if (self->value.Value(e_value_MODIFIER_SHAKE) > 0)
 			{

@@ -963,7 +963,12 @@ namespace CppProject
 		}
 		else
 			if (self->type == e_tl_type_AREA_LIGHT)
-				areasize = sqrt(sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) })) + sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }))) * 0.5;
+			{
+				if (self->area_disk > 0)
+					areasize = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
+				else
+					areasize = sqrt(sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) })) + sqr(max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }))) * 0.5;
+			}
 		
 		for (IntType p = IntType(0); p < IntType(6); p++)
 		{

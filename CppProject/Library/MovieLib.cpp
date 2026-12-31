@@ -441,6 +441,9 @@ namespace CppProject
 					AudioClipWindow clip;
 					BoolType plane, spatial, loop = false;
 					RealType firstSecond = 0, start = 0, duration = 0;
+					AudioFadeEnvelope fade;
+					RealType clipStartSeconds = 0.0, clipDurationSeconds = 0.0;
+					BoolType hasFade = false;
 					float gain[2];
 				};
 				QVector<FrameSound> frameSounds;
@@ -491,13 +494,40 @@ namespace CppProject
 
 					entry.spatial = timeline && (entry.plane ? timeline->video_spatial : timeline->audio_spatial);
 					VecType spatial = entry.spatial ? SpatialAudioGains(timeline) : VecType(1, 0);
+					const RealType pan = (!entry.spatial && timeline) ? std::clamp(timeline->audio_pan, -1.0, 1.0) : 0.0;
+					const bool hasPan = std::abs(pan) > 1e-6;
+					const StereoPanGains panGains = hasPan ? AudioStereoPanGain(pan) : StereoPanGains{ 1.0, 1.0 };
 					for (IntType c = 0; c < 2; c++)
 					{
 						RealType channelVolume = volume;
 						if (entry.spatial)
 							channelVolume *= std::sqrt(std::max(0.0, (c == 0 ? 1 - spatial.y : 1 + spatial.y) * 0.5));
+						else if (hasPan)
+							channelVolume *= (c == 0 ? panGains.left : panGains.right) * 1.4142135623730951;
 
 						entry.gain[c] = (float)(channelVolume * spatial.x);
+					}
+
+					if (timeline && (timeline->audio_fade_in > 0.0 || timeline->audio_fade_out > 0.0))
+					{
+						entry.fade.fadeInSeconds = std::max(0.0, timeline->audio_fade_in);
+						entry.fade.fadeOutSeconds = std::max(0.0, timeline->audio_fade_out);
+						entry.fade.curve = timeline->audio_fade_curve == 0 ? AudioFadeCurve::Linear :
+							(timeline->audio_fade_curve == 2 ? AudioFadeCurve::SCurve : AudioFadeCurve::EqualPower);
+						if (!entry.plane)
+						{
+							const double period = double(entry.samples) / std::max(1e-6, sound.timing.pitch);
+							const double durSamples = period + double(sound.timing.end) - double(sound.timing.start);
+							entry.clipStartSeconds = double(sound.timing.first) / double(STREAM_AUDIO_SAMPLE_RATE);
+							entry.clipDurationSeconds = std::max(0.0, durSamples / double(STREAM_AUDIO_SAMPLE_RATE));
+							entry.hasFade = entry.clipDurationSeconds > 0.0;
+						}
+						else if (entry.duration > 0.0)
+						{
+							entry.clipStartSeconds = entry.firstSecond;
+							entry.clipDurationSeconds = entry.duration;
+							entry.hasFade = true;
+						}
 					}
 
 					frameSounds.append(entry);
@@ -539,8 +569,16 @@ namespace CppProject
 							srcRight = (float)sound.data[srcSample + 1] / sample_max;
 						}
 
-						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
-						dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+						float envGain = 1.f;
+						if (sound.hasFade)
+						{
+							const double sampleSec = double(frameStart + s) / double(STREAM_AUDIO_SAMPLE_RATE);
+							const double localSec = sampleSec - sound.clipStartSeconds;
+							envGain = (float)sound.fade.GainAt(localSec, sound.clipDurationSeconds);
+						}
+
+						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0] * envGain, -1.f, 1.f);
+						dstRight = std::clamp(dstRight + srcRight * sound.gain[1] * envGain, -1.f, 1.f);
 					}
 
 					left[s] = dstLeft;

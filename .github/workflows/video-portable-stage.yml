@@ -31,7 +31,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
-          brew list --versions libomp || brew install libomp
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
       - name: identify compiler

@@ -271,7 +271,7 @@ body=part("operator coat",actor,(0,0,27),(1.02,.63,1.15),"#A14D32")
 part("operator chest strap",actor,(0,-5.4,29),(.85,.08,.17),"#D5AD72")
 part("operator collar",actor,(0,0,36),(.56,.43,.23),"#223849")
 head_ctrl=child("folder","helmet attitude",actor,{"POS_Z":42})
-head=part("operator helmet",head_ctrl,(0,0,2),(.86,.82,.82),"#9EB6B7")
+head=part("operator helmet",head_ctrl,(0,0,2),(.86,.82,.82),"#829B9D")
 part("operator visor",head_ctrl,(0,-6.2,3),(.74,.09,.28),"#20364C")
 for x in (-3.2,3.2):
     part("operator eye",head_ctrl,(x,-7,3),(.15,.07,.12),"#B4E2DD")

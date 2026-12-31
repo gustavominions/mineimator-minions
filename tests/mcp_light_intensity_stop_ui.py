@@ -20,7 +20,7 @@ parser.add_argument("--editor-pid", required=True, type=int)
 parser.add_argument("--trace", required=True, type=Path)
 parser.add_argument("--screenshot", required=True, type=Path)
 opts = parser.parse_args()
-assert os.environ.get("MINEIMATOR_SUNLIGHT_UI_QA") == "1"
+assert os.environ.get("MINEIMATOR_LIGHT_STOP_UI_QA") == "1"
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
@@ -177,14 +177,14 @@ elif sys.platform == "linux":
         assert image.size == (w, h) and len(set(image.getdata())) > 16
         image.save(path)
 else:
-    parser.error("physical sunlight fixture requires Windows or Linux X11")
+    parser.error("physical light stop fixture requires Windows or Linux X11")
 
 def panel(offset):
     try:
-        return tuple(map(int, trace(r"SUNLIGHT_UI_PANEL wid=(\d+) x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", offset)))
+        return tuple(map(int, trace(r"STOP_UI_PANEL wid=(\d+) x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", offset)))
     except AssertionError:
         try:
-            capture(current_window(), opts.screenshot.with_name("sunlight-panel-failure.png"))
+            capture(current_window(), opts.screenshot.with_name("light-stop-panel-failure.png"))
         except (AssertionError, OSError, subprocess.SubprocessError) as exc:
             print(f"owned panel failure capture unavailable: {exc}", file=sys.stderr)
         raise
@@ -197,7 +197,7 @@ def control(name):
         window, px, py, pw, ph = panel(offset)
         assert pw > 50 and ph > 80
         wid, x, y, visible = map(int, trace(
-            r"SUNLIGHT_UI_CONTROL " + re.escape(name) + r" wid=(\d+) x=(-?\d+) y=(-?\d+) visible=(\d+)", offset))
+            r"STOP_UI_CONTROL " + re.escape(name) + r" wid=(\d+) x=(-?\d+) y=(-?\d+) visible=(\d+)", offset))
         assert wid == window
         owned(window)
         if visible:
@@ -212,14 +212,14 @@ def control(name):
             click(window, px + pw - 6, py + ph - 10 if down else py + 10)
         else:
             scroll(window, px + pw // 2, py + ph // 2, down)
-    capture(window, opts.screenshot.with_name("sunlight-scroll-failure.png"))
-    raise AssertionError(f"could not scroll to native {name} sunlight button")
+    capture(window, opts.screenshot.with_name("light-stop-scroll-failure.png"))
+    raise AssertionError(f"could not scroll to native {name} light stop button")
 
 def press(name, changed):
     window, x, y = control(name)
     offset = opts.trace.stat().st_size
     click(window, x, y)
-    trace(r"(SUNLIGHT_UI_ACTION " + re.escape(name) + r" changed=" + str(changed) + r")", offset)
+    trace(r"(STOP_UI_ACTION " + re.escape(name) + r" changed=" + str(changed) + r")", offset)
     return window
 
 def ready():
@@ -237,123 +237,118 @@ def render(camera, frame=0):
     assert call("get_app_state")==state
     return hashes
 
-def environment():
-    return call("get_environment")
-
-def bgr(color):
-    assert color.startswith("#") and len(color)==7
-    r,g,b=(int(color[i:i+2],16) for i in (1,3,5))
-    return r | (g<<8) | (b<<16)
-
-def check_env(before,color):
-    expected=dict(before,sunlight_color=color)
-    assert wait_for(lambda: environment()==expected,("sunlight color",expected))
-    assert environment()==expected
+def timeline(sid):
+    return call("get_timeline",save_id=sid)
 
 def keyframes(sid):
     return {int(k["frame"]):{"values":k["values"],"curve":k["curve"],"channel_curves":k.get("channel_curves")}
-            for k in call("get_timeline",save_id=sid)["keyframes"]}
+            for k in timeline(sid)["keyframes"]}
 
-ready()
-with tempfile.TemporaryDirectory(prefix="minions-sunlight-temperature-") as tmp:
-    call("project_action",action="new",name="sunlight temperature fixture",folder=tmp)
-    camera=call("create_object",type="camera",name="camera")["save_id"]
-    call("camera_look_at",save_id=camera,pos=[110,-200,100],target=[0,0,14])
-    angles=call("get_timeline",save_id=camera)["values"]
-    call("set_timeline_values",save_id=camera,values={axis:round(angles.get(axis,0)) for axis in ("ROT_X","ROT_Z")})
-    cube=call("create_object",type="cube",name="swatch",values={"POS_Z":8,"RGB_MUL":"#808080"})["save_id"]
-    call("create_object",type="cube",name="floor",values={"POS_Z":-6,"SCA_X":8,"SCA_Y":8,"SCA_Z":.5,"RGB_MUL":"#909090"})
-    calibrator=call("create_object",type="point_light",name="hidden conversion reference")["save_id"]
-    call("set_timeline_flags",save_id=calibrator,hide=True)
-    colors={}
-    for kelvin in (2700,3200,5600,6500,8000):
-        result=call("set_light_temperature",save_id=calibrator,kelvin=kelvin)
-        assert result["kelvin"]==kelvin and result["save_id"]==calibrator
-        colors[kelvin]=result["color"]
-    assert colors[6500]=="#FFFFFF" and len(set(colors.values()))==5
-    warm,cool,white,day=colors[3200],colors[8000],colors[6500],colors[5600]
-    assert call("get_timeline",save_id=calibrator)["hide"]
-    call("set_environment",sky_time=45,sky_rotation=0,twilight=False,sky_clouds_show=False,
-         ground_show=False,fog_show=False,sunlight_strength=1,sunlight_color=white,ambient_color="#101010",brightness=1)
-    call("set_playback",marker=0,playing=False)
-    call("select_timelines",save_ids=[cube])
-    setup_offset=opts.trace.stat().st_size
+def expect_strength(sid, old, frame, strength):
+    expected=json.loads(json.dumps(old))
+    expected[str(frame)]["values"]["LIGHT_STRENGTH"]=strength
+    expected={int(k):v for k,v in expected.items()}
+    actual=keyframes(sid)
+    assert actual==expected,(expected,actual)
+    return actual
+
+def select_key(sid,frame):
+    call("set_playback",marker=frame,playing=False)
+    call("select_timelines",save_ids=[sid])
+    offset=opts.trace.stat().st_size
     saved=call("project_action",action="save")
     assert saved["saved"]
-    trace(r"(SUNLIGHT_UI_SETUP sky=1)",setup_offset)
-    path=Path(saved["path"])
-    base_env=environment()
-    assert base_env["sunlight_color"]==white
-    base=render(camera)
+    trace(r"(STOP_UI_SETUP frame="+str(frame)+r")",offset)
+    return Path(saved["path"])
 
-    window=press("3200",1)
-    check_env(base_env,warm)
-    warm_image=render(camera)
-    assert all(warm_image[r]!=base[r] for r in ("standard","realistic")),(warm_image,base)
+def set_strength(sid,frame,strength):
+    result=call("set_light_output_keys",targets=[{"save_id":sid,"frame":frame,"strength":strength}])
+    assert result["targets"][0]["strength"]==strength,result
+
+def undo(action):
+    assert call("history_action",action=action)["ok"]
+
+ready()
+with tempfile.TemporaryDirectory(prefix="minions-light-stop-") as tmp:
+    call("project_action",action="new",name="light stop fixture",folder=tmp)
+    camera=call("create_object",type="camera",name="camera")["save_id"]
+    call("camera_look_at",save_id=camera,pos=[110,-200,100],target=[0,0,14])
+    angles=timeline(camera)["values"]
+    call("set_timeline_values",save_id=camera,values={axis:round(angles.get(axis,0)) for axis in ("ROT_X","ROT_Z")})
+    call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#101010",
+         ground_show=False,sky_clouds_show=False,fog_show=False,sky_time=45,twilight=False)
+    call("create_object",type="cube",name="swatch",values={"POS_Z":8,"RGB_MUL":"#909090"})
+    call("create_object",type="cube",name="floor",values={"POS_Z":-6,"SCA_X":8,"SCA_Y":8,"SCA_Z":.5,"RGB_MUL":"#909090"})
+    point=call("create_object",type="point_light",name="point",values={"POS_Y":-64,"POS_Z":64,"LIGHT_RANGE":200,"LIGHT_STRENGTH":.75,
+               "LIGHT_COLOR":"#FFDFBD","LIGHT_VOLUME_STRENGTH":.25,"LIGHT_SPECULAR_STRENGTH":.4})["save_id"]
+    neighbor=call("create_object",type="point_light",name="neighbor",values={"POS_X":50,"POS_Y":-60,"POS_Z":48,"LIGHT_RANGE":160,
+               "LIGHT_STRENGTH":.2,"LIGHT_COLOR":"#A0C0FF"})["save_id"]
+    boundary=call("create_object",type="point_light",name="boundary",values={"LIGHT_STRENGTH":0})["save_id"]
+    call("set_timeline_flags",save_id=boundary,hide=True)
+    call("set_light_shadows",targets=[{"save_id":point,"shadows":False}])
+    call("add_keyframe",save_id=point,frame=0,values={"LIGHT_STRENGTH":.75})
+    call("add_keyframe",save_id=point,frame=10,values={"LIGHT_STRENGTH":1.25})
+    call("add_keyframe",save_id=boundary,frame=0,values={"LIGHT_STRENGTH":0})
+    path=select_key(point,0)
+    original=keyframes(point)
+    other=timeline(neighbor)
+    boundary_keys=keyframes(boundary)
+    assert original[0]["values"]["LIGHT_STRENGTH"]==.75 and original[10]["values"]["LIGHT_STRENGTH"]==1.25
+    base=render(camera,0)
+    untouched=render(camera,10)
+    window=press("up",1)
+    double=expect_strength(point,original,0,1.5)
+    assert timeline(neighbor)==other and keyframes(boundary)==boundary_keys
+    assert timeline(point)["casts_shadows"]==False
+    doubled=render(camera,0)
+    assert all(base[r]!=doubled[r] for r in ("standard","realistic")),(base,doubled)
+    assert render(camera,10)==untouched
     capture(window,opts.screenshot)
-    assert call("project_action",action="save")["saved"]
-    press("3200",0)
-    check_env(base_env,warm)
-    assert not call("get_app_state")["project_changed"] and render(camera)==warm_image
-    assert call("history_action",action="undo")["ok"]
-    check_env(base_env,white)
-    assert render(camera)==base
-    assert call("history_action",action="redo")["ok"]
-    check_env(base_env,warm)
-    assert render(camera)==warm_image
-    assert call("project_action",action="save")["saved"]
+
+    press("down",1)
+    assert keyframes(point)==original and render(camera,0)==base
+    undo("undo")
+    assert keyframes(point)==double and render(camera,0)==doubled
+    undo("undo")
+    assert keyframes(point)==original and render(camera,0)==base
+    undo("redo")
+    assert keyframes(point)==double
+    undo("redo")
+    assert keyframes(point)==original
+    set_strength(point,0,1.5)
+    assert keyframes(point)==double and render(camera,0)==doubled
+    set_strength(point,0,.75)
+    press("down",1)
+    half=expect_strength(point,original,0,.375)
+    halved=render(camera,0)
+    assert all(base[r]!=halved[r] for r in ("standard","realistic"))
+    undo("undo")
+    assert keyframes(point)==original
+    set_strength(point,0,.375)
+    assert keyframes(point)==half and render(camera,0)==halved
+    assert timeline(neighbor)==other and keyframes(boundary)==boundary_keys
+
+    select_key(boundary,0)
+    clean=ready()
+    press("up",0)
+    press("down",0)
+    assert ready()==clean and not clean["project_changed"] and keyframes(boundary)==boundary_keys
+    set_strength(boundary,0,60000000)
+    select_key(boundary,0)
+    bounded=keyframes(boundary)
+    clean=ready()
+    press("up",0)
+    assert ready()==clean and not clean["project_changed"] and keyframes(boundary)==bounded
+    undo("undo")
+    assert keyframes(boundary)==boundary_keys
+    assert keyframes(point)==half and timeline(neighbor)==other
+    assert render(camera,0)==halved and render(camera,10)==untouched
+
+    path=select_key(point,0)
     assert call("project_action",action="open",path=str(path))["loaded"]
     ready()
-    check_env(base_env,warm)
-    assert render(camera)==warm_image
-    call("set_environment",sunlight_color=white)
-    check_env(base_env,white)
-    assert render(camera)==base
-    call("set_environment",sunlight_color=warm)
-    check_env(base_env,warm)
-    assert render(camera)==warm_image
-    print("SUNLIGHT_BASE_KELVIN",warm,colors,base,warm_image,flush=True)
-    call("set_environment",sunlight_color=white)
-
-    env=call("create_object",type="environment",name="animated sunlight")["save_id"]
-    call("set_timeline_values",save_id=env,frame=0,values={"ENV_SUNLIGHT_COLOR":warm})
-    call("add_keyframe",save_id=env,frame=10,values={"ENV_SUNLIGHT_COLOR":day})
-    call("set_playback",marker=0,playing=False)
-    call("select_timelines",save_ids=[env])
-    assert call("project_action",action="save")["saved"]
-    before_keys=keyframes(env)
-    assert set(before_keys)=={0,10},before_keys
-    assert before_keys[0]["values"]["ENV_SUNLIGHT_COLOR"]==bgr(warm),before_keys
-    assert before_keys[10]["values"]["ENV_SUNLIGHT_COLOR"]==bgr(day),before_keys
-    timeline_env=environment()
-    assert timeline_env["sunlight_color"]==warm
-    first_img=render(camera,0)
-    second_img=render(camera,10)
-    window=press("8000",1)
-    check_env(timeline_env,cool)
-    expected_keys=json.loads(json.dumps(before_keys))
-    expected_keys={int(k):v for k,v in expected_keys.items()}
-    expected_keys[0]["values"]["ENV_SUNLIGHT_COLOR"]=bgr(cool)
-    assert keyframes(env)==expected_keys,(keyframes(env),expected_keys)
-    cool_image=render(camera,0)
-    assert all(cool_image[r]!=first_img[r] for r in ("standard","realistic"))
-    assert render(camera,10)==second_img
-    capture(window,opts.screenshot.with_name("sunlight-temperature-timeline.png"))
-    assert call("project_action",action="save")["saved"]
-    press("8000",0)
-    assert not call("get_app_state")["project_changed"]
-    assert keyframes(env)==expected_keys
-    assert call("history_action",action="undo")["ok"]
-    assert keyframes(env)==before_keys and render(camera,0)==first_img and render(camera,10)==second_img
-    assert call("history_action",action="redo")["ok"]
-    assert keyframes(env)==expected_keys and render(camera,0)==cool_image and render(camera,10)==second_img
-    assert call("history_action",action="undo")["ok"]
-    call("set_timeline_values",save_id=env,frame=0,values={"ENV_SUNLIGHT_COLOR":cool})
-    assert keyframes(env)==expected_keys and render(camera,0)==cool_image and render(camera,10)==second_img
-    assert call("project_action",action="save")["saved"]
-    assert call("project_action",action="open",path=str(path))["loaded"]
-    ready()
-    assert keyframes(env)==expected_keys and render(camera,0)==cool_image and render(camera,10)==second_img
-    print("SUNLIGHT_TIMELINE_KELVIN",cool,first_img,cool_image,second_img,flush=True)
-
-print("native physical sunlight temperature presets match existing Kelvin RGB and direct typed edits, base and environment keys, exact undo redo and reopen")
+    assert keyframes(point)==half and keyframes(boundary)==boundary_keys
+    assert keyframes(neighbor)=={int(k["frame"]):{"values":k["values"],"curve":k["curve"],"channel_curves":k.get("channel_curves")} for k in other["keyframes"]}
+    assert render(camera,0)==halved and render(camera,10)==untouched
+    print("LIGHT_STOP_PNG",json.dumps({"base":base,"double":doubled,"half":halved,"frame10":untouched},sort_keys=True),flush=True)
+    print("native physical light intensity stops halve and double one authored key, exact direct MCP RGB-independent render, bounds and zero no-op, isolated native undo redo and reopen",flush=True)

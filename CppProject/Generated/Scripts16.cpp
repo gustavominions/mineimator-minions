@@ -503,6 +503,29 @@ namespace CppProject
 		});
 	}
 
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor)
+	{
+		auto* key = SelectedLightTemperatureKey(light);
+		if (!key || (factor != 0.5 && factor != 2.0) || load_active() ||
+			global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::history_undo || global::history_redo)
+			return false;
+		const RealType strength = key->value.Value(e_value_LIGHT_STRENGTH).ToReal();
+		const RealType next = strength * factor;
+		if (!std::isfinite(strength) || !std::isfinite(next) || strength <= 0.0 || next <= 0.0 ||
+			next == strength || tl_value_clamp(e_value_LIGHT_STRENGTH, next) != next)
+			return false;
+
+		ScopeAny app(global::_app->id);
+		tl_value_set_start(app, ID_action_tl_frame_light_strength, false);
+		tl_value_set(app, e_value_LIGHT_STRENGTH, next, false);
+		QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
+			record(global::_app->timeline_record_keyframes, false);
+		tl_value_set_done();
+		return true;
+	}
+
 	void action_tl_frame_light_color(ScopeAny self, VarType color)
 	{
 		tl_value_set_start(self, ID_action_tl_frame_light_color, true);

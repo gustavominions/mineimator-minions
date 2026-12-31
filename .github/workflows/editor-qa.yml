@@ -5,9 +5,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_sunlight_temperature_ui.py'
-      - 'CppProject/Generated/Scripts64.cpp'
-      - 'CppProject/Generated/Scripts87.cpp'
 
 permissions:
   contents: read
@@ -119,11 +116,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
-      - name: native sunlight temperature panel oracle
+      - name: native light intensity stop panel oracle
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          printf 'native sunlight temperature revision: %s\n' "$GITHUB_SHA"
+          printf 'native light intensity stop revision: %s\n' "$GITHUB_SHA"
           smoke="$RUNNER_TEMP/editor-smoke"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
@@ -131,7 +128,7 @@ jobs:
           export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
           export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 MINEIMATOR_SUNLIGHT_UI_QA=1
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 MINEIMATOR_LIGHT_STOP_UI_QA=1
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
@@ -201,21 +198,20 @@ jobs:
           test "${#display_env[@]}" = 2
           test -s "$smoke/editor.pid"
           DISPLAY="${display_env[0]}" XAUTHORITY="${display_env[1]}" "$RUNNER_TEMP/editor-venv/bin/python" \
-            "$GITHUB_WORKSPACE/tests/mcp_sunlight_temperature_ui.py" --disposable-editor "$port" \
+            "$GITHUB_WORKSPACE/tests/mcp_light_intensity_stop_ui.py" --disposable-editor "$port" \
             --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" \
-            --screenshot "$smoke/sunlight-temperature-base.png" 2>&1 | tee "$smoke/sunlight-temperature.log"
-          grep -F 'native physical sunlight temperature presets match existing Kelvin RGB and direct typed edits, base and environment keys, exact undo redo and reopen' "$smoke/sunlight-temperature.log"
-          test -s "$smoke/sunlight-temperature-base.png"
-          test -s "$smoke/sunlight-temperature-timeline.png"
+            --screenshot "$smoke/light-stop-base.png" 2>&1 | tee "$smoke/light-stop.log"
+          grep -F 'native physical light intensity stops halve and double one authored key, exact direct MCP RGB-independent render, bounds and zero no-op, isolated native undo redo and reopen' "$smoke/light-stop.log"
+          test -s "$smoke/light-stop-base.png"
 
-      - name: save sunlight temperature evidence
+      - name: save light intensity stop evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-sunlight-temperature
+          name: native-light-stop
           path: |
-            ${{ runner.temp }}/editor-smoke/sunlight-temperature.log
-            ${{ runner.temp }}/editor-smoke/sunlight*.png
+            ${{ runner.temp }}/editor-smoke/light-stop.log
+            ${{ runner.temp }}/editor-smoke/light-stop*.png
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/health.json
             ${{ runner.temp }}/editor-smoke/xvfb*.log

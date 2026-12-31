@@ -7,12 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-#include "AppHandler.hpp"
-#include "AppWindow.hpp"
-#include <QElapsedTimer>
-#include <cstdio>
-#endif
 
 namespace CppProject
 {
@@ -490,20 +484,6 @@ namespace CppProject
 			tab_control(self, IntType(18));
 			draw_label(self, text_get({ StringType("environment/sunlight_temperature") }), sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
 			tab_next(self);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			static QElapsedTimer sunlightQaTimer;
-			const bool sunlightQa = qEnvironmentVariableIntValue("MINEIMATOR_SUNLIGHT_UI_QA") == 1 && App && AppWin &&
-				global::_app->project_name.ToStr().QStr() == QStringLiteral("sunlight temperature fixture") &&
-				(!sunlightQaTimer.isValid() || sunlightQaTimer.elapsed() >= 200);
-			if (sunlightQa)
-			{
-				sunlightQaTimer.start();
-				std::fprintf(stderr, "SUNLIGHT_UI_PANEL wid=%llu x=%.0f y=%.0f w=%.0f h=%.0f\n",
-					static_cast<unsigned long long>(AppWin->winId()), sVar(content_x).ToReal() * App->scale,
-					sVar(content_y).ToReal() * App->scale, sVar(content_width).ToReal() * App->scale, sVar(content_height).ToReal() * App->scale);
-				std::fflush(stderr);
-			}
-#endif
 			static constexpr IntType temperatures[] = { 2700, 3200, 5600, 6500, 8000 };
 			static const char* const temperatureLabels[] = { "2700", "3200", "5600", "6500", "8000" };
 			for (IntType row = 0; row < 5; row += 2)
@@ -513,19 +493,6 @@ namespace CppProject
 				for (IntType column = 0; column < 2 && row + column < 5; ++column)
 				{
 					const IntType index = row + column;
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-					if (sunlightQa)
-					{
-						const RealType x = sVar(dx).ToReal() + column * (width + 8.0) + width / 2.0;
-						const RealType y = sVar(dy).ToReal() + 17.0;
-						const RealType top = sVar(content_y).ToReal(), bottom = top + sVar(content_height).ToReal();
-						const RealType left = sVar(content_x).ToReal(), right = left + sVar(content_width).ToReal();
-						const bool visible = y - 17.0 >= top && y + 17.0 < bottom && x >= left && x < right;
-						std::fprintf(stderr, "SUNLIGHT_UI_CONTROL %s wid=%llu x=%.0f y=%.0f visible=%d\n",
-							temperatureLabels[index], static_cast<unsigned long long>(AppWin->winId()), x * App->scale, y * App->scale, visible ? 1 : 0);
-						std::fflush(stderr);
-					}
-#endif
 					if (draw_button_label(self, StringType("environment/sunlight_temperature/") + StringType(temperatureLabels[index]),
 						sVar(dx) + column * (width + 8.0), sVar(dy), width, null_, e_button_NORMAL))
 					{
@@ -533,13 +500,6 @@ namespace CppProject
 						const bool changed = light_temperature_rgb(temperatures[index], color) && sVar(env_sunlight_color) != color;
 						if (changed)
 							action_env_sunlight_color(self, color);
-#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-						if (qEnvironmentVariableIntValue("MINEIMATOR_SUNLIGHT_UI_QA") == 1 && global::_app->project_name.ToStr().QStr() == QStringLiteral("sunlight temperature fixture"))
-						{
-							std::fprintf(stderr, "SUNLIGHT_UI_ACTION %s changed=%d\n", temperatureLabels[index], changed ? 1 : 0);
-							std::fflush(stderr);
-						}
-#endif
 					}
 				}
 				tab_next(self);

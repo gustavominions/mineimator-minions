@@ -193,27 +193,38 @@ namespace CppProject
 			sInt(project_changed) = false;
 			sBool(recent_add_wait) = true;
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
-			if (qEnvironmentVariableIntValue("MINEIMATOR_SUNLIGHT_UI_QA") == 1 && global::_app->project_name.ToStr().QStr() == QStringLiteral("sunlight temperature fixture"))
+			if (qEnvironmentVariableIntValue("MINEIMATOR_LIGHT_STOP_UI_QA") == 1 &&
+				global::_app->project_name.ToStr().QStr() == QStringLiteral("light stop fixture"))
 			{
-				auto* tab = ObjTypeOpt(obj_tab, global::_app->properties);
-				if (tab)
-				{
-					tab_show(self, tab->id, true);
-					if (auto* scroll = ObjTypeOpt(obj_scrollbar, tab->scroll))
+				auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				if (light && type_is_light(light->type) && light->animated)
+					for (IntType k = 0; k < ds_list_size(light->keyframe_list); ++k)
 					{
-						scroll->value = IntType(0);
-						scroll->value_goal = IntType(0);
+						auto* key = ObjTypeOpt(obj_keyframe, DsList(light->keyframe_list).Value(k).ToInt());
+						if (!key || key->position != global::_app->timeline_marker)
+							continue;
+						tl_deselect_all();
+						tl_keyframe_select(key->id);
+						app_update_tl_edit(self);
+						if (auto* tab = ObjTypeOpt(obj_tab, global::_app->frame_editor))
+						{
+							tab_show(self, tab->id, true);
+							if (auto* scroll = ObjTypeOpt(obj_scrollbar, tab->scroll))
+							{
+								scroll->value = IntType(0);
+								scroll->value_goal = IntType(0);
+							}
+							for (IntType i = 0; i < tab->category_amount; ++i)
+							{
+								const VarType category = tab->category.Value(i);
+								if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
+									entry->show = category == tab->light;
+							}
+							std::fprintf(stderr, "STOP_UI_SETUP frame=%.0f\n", key->position.ToReal());
+							std::fflush(stderr);
+						}
+						break;
 					}
-					for (IntType i = 0; i < tab->category_amount; ++i)
-					{
-						const VarType category = tab->category.Value(i);
-						if (auto* entry = ObjTypeOpt(obj_category, category.ToInt()))
-							entry->show = category == tab->environment;
-					}
-					DsMap(global::collapse_map)[/*"environment/sky"*/ STR(183)] = true;
-					std::fprintf(stderr, "SUNLIGHT_UI_SETUP sky=1\n");
-					std::fflush(stderr);
-				}
 			}
 #endif
 		}

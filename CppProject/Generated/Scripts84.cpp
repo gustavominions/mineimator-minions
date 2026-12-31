@@ -11,10 +11,17 @@
 #include "Animation/ChannelCurveEditor.hpp"
 #include <algorithm>
 #include <cmath>
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "AppHandler.hpp"
+#include "AppWindow.hpp"
+#include <QElapsedTimer>
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
 	void RequestLightTemperatureEditor(obj_timeline* light);
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1371,6 +1378,58 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/strength"*/ STR(4623), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_strength, ID_action_tl_frame_light_strength);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				static QElapsedTimer stopQaTimer;
+				const bool stopQaEnabled = qEnvironmentVariableIntValue("MINEIMATOR_LIGHT_STOP_UI_QA") == 1 && App && AppWin &&
+					global::_app->project_name.ToStr().QStr() == QStringLiteral("light stop fixture");
+				if (stopQaEnabled && (!stopQaTimer.isValid() || stopQaTimer.elapsed() >= 200))
+				{
+					stopQaTimer.start();
+					const RealType px = sVar(content_x).ToReal(), py = sVar(content_y).ToReal();
+					const RealType pw = sVar(content_width).ToReal(), ph = sVar(content_height).ToReal();
+					const RealType y = sVar(dy).ToReal() + 17.0;
+					std::fprintf(stderr, "STOP_UI_PANEL wid=%llu x=%.0f y=%.0f w=%.0f h=%.0f\n",
+						static_cast<unsigned long long>(AppWin->winId()), px * App->scale, py * App->scale, pw * App->scale, ph * App->scale);
+					for (int n = 0; n < 2; ++n)
+					{
+						const RealType x = sVar(dx).ToReal() + n * (width + 8.0) + width / 2.0;
+						const bool visible = y - 17.0 >= py && y + 17.0 < py + ph && x >= px && x < px + pw;
+						std::fprintf(stderr, "STOP_UI_CONTROL %s wid=%llu x=%.0f y=%.0f visible=%d\n",
+							n == 0 ? "down" : "up", static_cast<unsigned long long>(AppWin->winId()), x * App->scale, y * App->scale, visible ? 1 : 0);
+					}
+					std::fflush(stderr);
+				}
+#endif
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_down"), sVar(dx), sVar(dy), width, null_, e_button_NORMAL))
+				{
+					const BoolType changed = ApplyLightStrengthStop(light, 0.5);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (stopQaEnabled)
+					{
+						std::fprintf(stderr, "STOP_UI_ACTION down changed=%d\n", changed ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+				}
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_up"), sVar(dx) + width + 8.0, sVar(dy), width, null_, e_button_NORMAL))
+				{
+					const BoolType changed = ApplyLightStrengthStop(light, 2.0);
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (stopQaEnabled)
+					{
+						std::fprintf(stderr, "STOP_UI_ACTION up changed=%d\n", changed ? 1 : 0);
+						std::fflush(stderr);
+					}
+#endif
+				}
+				tab_next(self);
+			}
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/volume_strength"*/ STR(4624), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_VOLUME_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_volume_strength, ID_action_tl_frame_light_volume_strength);
 		tab_next(self);

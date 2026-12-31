@@ -1,0 +1,77 @@
+{
+  "small mixed blocks:quick:combined:320x180": {
+    "0": "ba593ec06a501a315d9158fe63dd468056e4cf488c14fcbce8266723cf33b91b",
+    "5": "16cc90a95e4ce406e3e46ec25428a06efce900b617845e95e739b15b7d022ae1",
+    "10": "e9f96fae2727755104837b75c2c94deb890bbeeeb3d8ce83739964740cd580ae"
+  },
+  "water reflections False:standard:combined:320x180": {
+    "0": "60782f0ba6d0cb3a716594e01971ce4cd076ceb66bc0efd03404edc8f3fbaf36",
+    "5": "be2f3d368577b2738704ba9b37140c06911a09b071f86438ee47fbce5c2bcf74",
+    "10": "a147394ee9d8f4e043ea1b4fad63707d168cc24d79319324f56dc2402fa7a36e"
+  },
+  "water reflections False:realistic:combined:320x180": {
+    "0": "9f029fb001faac72a79fc56e36a63fc460d4b9d2f6f1d7cec4f60aa23d8dca79",
+    "5": "09879b950bca1266bf6401003b1f3f0344bfaff8793a10137700ece4f8f4ad21",
+    "10": "788b83985e133ace0fff29a45939d0af33b134c8a099ad9d29aee649ad88e7d9"
+  },
+  "water material False:realistic:material:320x180": {
+    "0": "b3633690da9467a5b7217358e4351701189c66e0d2793ee63d37d64071f624fb",
+    "10": "14189dfbaae6cade2d46e70afc15d6c196fa30ff0bf5b4c4fc9d463d9c292ee3"
+  },
+  "water material False:realistic:roughness:320x180": {
+    "0": "09ce221c98465e5219ac1576fba0d65a9e6d0e0b32417b5324f035e8096fcd58",
+    "10": "159265dc77cd305fc41ccafe1eaa146d35579dd1bc3fa8432d39113a47e35000"
+  },
+  "water material False:realistic:metallic:320x180": {
+    "0": "f1966a38cefb6eebea017a932142e5dfc3698c66d1205da8bf064177ea59cabb",
+    "10": "951dfc3d3108ca308391697d27a77be7594e33e522f94d9065a0c299734a31e4"
+  },
+  "water material False:realistic:emissive:320x180": {
+    "0": "8e298d09f632b7ad4265b3e20cd8d27e734b74ba4c87541d753eca74c960d418",
+    "10": "1e62412a0066be202acb7f4be4c0a9b541399884afc3a4bb3a32cce3cc5b0d25"
+  },
+  "water reflections True:standard:combined:320x180": {
+    "0": "105e7432684bf201224ee5151d178b0234e8e0f8879ea7107ffacb57f4654aa3",
+    "5": "85b6d2c09875762c0760758679e4af256644f9928401ba1dd54df0ddc268f881",
+    "10": "dbdd5cef8270f612e71850f77f70e630ad4285fb9982ee06cbb695f354f773be"
+  },
+  "water reflections True:realistic:combined:320x180": {
+    "0": "45d9dad305ba0c8ce5e5915875baf5716e42ee9197ad5ef260dbaec405d01284",
+    "5": "c71e2532bee86859c38ba8ba1b978957f7cb6378c3fe43f86eb7038e695e4cd2",
+    "10": "91e409ef53c08d49a8a17678252d481ea931681ae33151a888e8c6d3a362e5ef"
+  },
+  "water material True:realistic:material:320x180": {
+    "0": "d945d22e748019868b843371335ebf8d61056d7788765511a6c35346871aabc6",
+    "10": "a9db0f5c91cb0e0216d3ec01539741db1d623dbc0537cb9d64e88caa53069ed0"
+  },
+  "water material True:realistic:roughness:320x180": {
+    "0": "d38a392e940b3375dc5b39676193dc320d7857ed7e04897b42eefb00352a1f4e",
+    "10": "389822454a680f73a2ed34fd7f00ba104932bc21ee05a50e7a6e70b3636c0170"
+  },
+  "water material True:realistic:metallic:320x180": {
+    "0": "1f0e4266054100fd812db5905c8f8f530ec59e6d56f3712711a53c4d8ec272e4",
+    "10": "e9ecb98e8da798eb2e4ee5e2c8b96e584e364389184f4fa5f73fb4f3c4f30a05"
+  },
+  "water material True:realistic:emissive:320x180": {
+    "0": "d6ac1f5812d54eb94ce49ed34167cbc8e274206050e8f91e639af93ff742c2e9",
+    "10": "7a8c075640506fe48ff9bc670db913fbe4fb17740f8f524ae8fad8e8c064981e"
+  },
+  "512 mixed visible blocks + water:standard:combined:320x180": {
+    "0": "b6a1aad661b5e69b9776ac7c498c8ccc139b55c44526c045c0c367a08b8bf2d6",
+    "5": "68ae2c221165f8a49323cd607faa6402e98a91f10f4e1a445c529c8fbb18e2f0",
+    "10": "127d7b1aeae93d126ebdd278816a31e82638bd5bc3a4f31dd48605bfb640e2b8"
+  },
+  "512 mixed visible blocks + water high resolution:standard:combined:960x540": {
+    "0": "e81d83881e7c07fa47074afc765c51a384fd33959c75b0dea9958fd9bf7afadf",
+    "10": "3c0d7ebfb0860c3cc4190aca9e22f6ae5290f9d045a8a9255d120008a8763ca1"
+  },
+  "512 mixed visible blocks + water:realistic:combined:320x180": {
+    "0": "ad38915e694d66e73e25c2e86e1b5101f6fdf57051be635e92dbd6af2545d5b7",
+    "5": "28a974b3a1a6ea5ebad99a0735df47d173873987a0aa5bd84f9d26ed26c2ccd2",
+    "10": "fb0987feb4e22ffb77585b15081f809b12de55c0d95f747b9d2629bdc12e12db"
+  },
+  "512 mixed visible blocks material output:realistic:material:320x180": {
+    "0": "808fa7f5dd01e1daa6bdf83a36a95ec11a46559e253d8c0df3613967f585fc9a",
+    "10": "e64a40152162f7ce6b93c6bd8dd18ec2a8a323010711e5ff5a1e61e1ed795797"
+  }
+}

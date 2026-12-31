@@ -111,8 +111,11 @@ async def ping():
 
 anyio.run(ping)
 PY
-python3 "$GITHUB_WORKSPACE/tests/native_block_restore_abba.py" --disposable-editor "$port" --flag "$MINEIMATOR_BLOCK_RESTORE_FLAG" --editor-log "$smoke/editor.log" | tee "$smoke/block-restore-abba.log"
-grep -F 'native block default restores exact material and PNG ABBA passed' "$smoke/block-restore-abba.log"
+grep -F 'uni.name == QLatin1String("uBlockColors");' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"
+grep -F 'submit(static_cast<const VarType&>(arrOrMatrix).Arr(), std::true_type{});' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"
+if grep -E 'PaletteStage|PALETTE_ABBA|MINEIMATOR_PALETTE_BORROW_FLAG' "$GITHUB_WORKSPACE/CppProject/Asset/Shader.cpp"; then exit 1; fi
+python3 "$GITHUB_WORKSPACE/tests/native_block_restore_abba.py" --disposable-editor "$port" --flag "$MINEIMATOR_BLOCK_RESTORE_FLAG" --editor-log "$smoke/editor.log" --reference "$GITHUB_WORKSPACE/tests/block_restore_prior_reference.json" | tee "$smoke/block-restore-abba.log"
+grep -F 'native combined palette and block restore exact prior PNG ABBA passed' "$smoke/block-restore-abba.log"
 grep -F 'BLOCK_RESTORE_ABBA 0' "$smoke/editor.log"
 grep -F 'BLOCK_RESTORE_ABBA 1' "$smoke/editor.log"
 cleanup

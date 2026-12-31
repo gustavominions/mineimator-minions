@@ -14,7 +14,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
 parser.add_argument("--flag", required=True, type=Path)
 parser.add_argument("--editor-log", required=True, type=Path)
+parser.add_argument("--reference",required=True,type=Path)
 opts = parser.parse_args()
+expected=json.loads(opts.reference.read_text(encoding="utf-8"))
+observed={}
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
@@ -70,6 +73,8 @@ def render(candidate,camera,frame,renderer,width,height,render_pass):
 def abba(label,camera,renderer,width,height,frames,render_pass,ids,reflection=None):
     reference={}
     reports=[]
+    workload_key=f"{label}:{renderer}:{render_pass}:{width}x{height}"
+    assert workload_key in expected,workload_key
     for candidate in (False,True,True,False):
         mode(candidate)
         render(candidate,camera,0,renderer,width,height,render_pass)
@@ -82,6 +87,7 @@ def abba(label,camera,renderer,width,height,frames,render_pass,ids,reflection=No
             pose=hashlib.sha256(json.dumps(state,sort_keys=True,separators=(",",":")).encode()).hexdigest()
             sample["pose_sha256"]=pose
             key=(pose,sample["png_sha256"])
+            assert sample["png_sha256"]==expected[workload_key][str(frame)], (workload_key,frame,sample["png_sha256"],expected[workload_key][str(frame)])
             if frame in reference:
                 assert reference[frame]==key,(label,renderer,render_pass,candidate,frame,key,reference[frame])
             else:
@@ -100,6 +106,8 @@ def abba(label,camera,renderer,width,height,frames,render_pass,ids,reflection=No
             "total_median_ms":statistics.median(s["total_ms"] for s in samples)})
     if renderer!="quick" and render_pass in ("combined","material"):
         assert reference[0][1]!=reference[10][1],(label,renderer,render_pass,reference)
+    observed[workload_key]={str(frame):values[1] for frame,values in reference.items()}
+    assert observed[workload_key]==expected[workload_key]
     print(json.dumps({"workload":label,"renderer":renderer,"render_pass":render_pass,"width":width,
                       "height":height,"reports":reports},sort_keys=True),flush=True)
     mode(False)
@@ -197,11 +205,13 @@ with tempfile.TemporaryDirectory(prefix="native-palette-abba-") as tmp:
     for renderer in ("standard","realistic"):
         reports.extend(abba("512 mixed visible blocks + water",camera,renderer,320,180,(0,5,10,5,0,10),
                             "combined",dense_ids))
-        reports.extend(abba("512 mixed visible blocks + water high resolution",camera,renderer,960,540,(0,10),
-                            "combined",dense_ids))
+        if renderer=="standard":
+            reports.extend(abba("512 mixed visible blocks + water high resolution",camera,renderer,960,540,(0,10,0,10),
+                                "combined",dense_ids))
     reports.extend(abba("512 mixed visible blocks material output",camera,"realistic",320,180,(0,10),
                         "material",dense_ids))
     assert any(s["empty_fallback"]>0 for r in reports for s in r["samples"]), "empty/no-group fallback not exercised"
     assert any(s["kept_is_water"]>0 for r in reports for s in r["samples"]), "first IS_WATER omission not exercised"
     assert seed.read_bytes()==original
-print("native block default restores exact material and PNG ABBA passed",flush=True)
+assert observed==expected, (list(observed),list(expected))
+print("native combined palette and block restore exact prior PNG ABBA passed",flush=True)

@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="minions-native-camera-rig-") as tmp:
     parent=create("folder","translated group",{"POS_X":80,"POS_Y":40,"POS_Z":20})
     child=create("cube","parented subject",{"POS_X":12,"POS_Y":-8,"POS_Z":16},parent)
     root=create("cube","root subject",{"POS_X":0,"POS_Y":0,"POS_Z":20})
-    control=create("camera","native look at control",{})
+    control=create("camera","native look at control",{"POS_X":0,"POS_Y":-160,"POS_Z":20,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"CAM_FOV":45})
     assert call("get_timeline",save_id=child)["world_pos"]==[92,32,36]
     assert call("get_timeline",save_id=root)["world_pos"]==[0,0,20]
     for label,target in (("root",root),("parented",child)):

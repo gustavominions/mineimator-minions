@@ -35,6 +35,7 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
+      - 'tests/mcp_camera_rig_world_aim_baseline.py'
 
 permissions:
   contents: read

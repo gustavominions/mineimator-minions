@@ -2240,6 +2240,197 @@ namespace CppProject
 		return true;
 	}
 
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+
+	static void CheckNativeLightStrengthStops(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native light stop fixture directory failed");
+		const QString file=directory.filePath("light-stops.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("light-stops");
+		global::_app->project_file=StringType(file);
+		auto create=[&](IntType type) {
+			auto* light=ObjTypeOpt(obj_timeline,new_tl(type));
+			check(light && light->animated, "Native light fixture missing");
+			return light;
+		};
+		auto* point=create(e_tl_type_POINT_LIGHT);
+		auto* spot=create(e_tl_type_SPOT_LIGHT);
+		auto* area=create(e_tl_type_AREA_LIGHT);
+		area->hide=true;
+		const QString pointSave=point->save_id.ToStr().QStr(), spotSave=spot->save_id.ToStr().QStr(), areaSave=area->save_id.ToStr().QStr();
+		check(!pointSave.isEmpty() && !spotSave.isEmpty() && !areaSave.isEmpty() &&
+			pointSave!=spotSave && pointSave!=areaSave && spotSave!=areaSave, "Native light IDs invalid");
+		auto keyAt=[&](obj_timeline* light, RealType frame, RealType strength) {
+			auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(light->id),frame));
+			check(key && key->position.ToReal()==frame, "Native light key missing");
+			key->value[e_value_LIGHT_STRENGTH]=strength;
+			key->value[e_value_LIGHT_VOLUME_STRENGTH]=RealType(.25);
+			key->value[e_value_LIGHT_SPECULAR_STRENGTH]=RealType(.375);
+			key->value[e_value_LIGHT_COLOR]=make_color_rgb(224,192,160);
+			key->value[e_value_LIGHT_RANGE]=IntType(200);
+			key->value[e_value_TRANSITION]=StringType("linear");
+			return key;
+		};
+		auto* first=keyAt(point,0,.75);
+		auto* later=keyAt(point,10,1.25);
+		auto* neighbor=keyAt(spot,0,.625);
+		auto* zero=keyAt(area,0,0);
+		auto* limit=keyAt(area,10,60000000);
+		tl_update_list(scope);
+		for (auto* light : {point,spot,area})
+			tl_update_values(ScopeAny(light->id));
+		tl_update_matrix(scope);
+		project_update_counts();
+		auto select=[&](obj_keyframe* key) {
+			tl_deselect_all();
+			global::_app->timeline_marker=key->position;
+			tl_keyframe_select(key->id);
+			app_update_tl_edit(scope);
+		};
+		auto authored=[&](IntType overrideKey=null_, RealType strength=0) {
+			QVector<VarType> result;
+			for (const QString& save : {pointSave,spotSave,areaSave})
+			{
+				const auto* light=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+				check(light, "Native light lost");
+				const auto* keys=FindList(light->keyframe_list);
+				check(keys, "Native light key list lost");
+				result << VarType(light->save_id) << VarType(light->type) << VarType(light->shadows)
+					<< VarType(light->realistic_falloff) << VarType(light->hide) << VarType(light->lock)
+					<< VarType(IntType(keys->vec.size()));
+				for (const auto& item : keys->vec)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+					check(key, "Native light key lost");
+					result.append(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+						result.append(tl_value_get_save_id(v,key->id==overrideKey && v==e_value_LIGHT_STRENGTH ?
+							VarType(strength) : key->value.Value(v)));
+				}
+			}
+			return result;
+		};
+		auto selection=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* light=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(light->selected) << VarType(light->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		auto state=[&] {
+			auto result=selection();
+			result << VarType(global::_app->history_amount) << VarType(global::_app->history_pos)
+				<< VarType(global::_app->project_changed) << VarType(global::_app->timeline_record_keyframes);
+			return result;
+		};
+		auto reject=[&](obj_timeline* light, RealType factor) {
+			const auto before=state(), values=authored();
+			check(!ApplyLightStrengthStop(light,factor) && state()==before && authored()==values,
+				"Rejected native light stop mutated editor or authored values");
+		};
+		tl_deselect_all();
+		reject(point,2.0);
+		select(first);
+		reject(point,3.0);
+		tl_keyframe_select(later->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		tl_keyframe_select(neighbor->id);
+		app_update_tl_edit(scope);
+		reject(point,2.0);
+		select(first);
+		global::_app->timeline_marker=IntType(10);
+		reject(point,2.0);
+		select(first);
+		point->lock=true;
+		reject(point,2.0);
+		point->lock=false;
+		select(zero);
+		reject(area,.5);
+		reject(area,2.0);
+		select(limit);
+		reject(area,2.0);
+		select(first);
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop initial save failed");
+		auto savedKeys=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly), "Native light stop save unavailable");
+			QJsonParseError error;
+			const auto project=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && project.isObject(), "Native light stop save invalid");
+			QJsonObject result;
+			for (const auto& entry : project.object()["timelines"].toArray())
+			{
+				const auto row=entry.toObject();
+				const QString id=row["id"].toString();
+				if (id==pointSave || id==spotSave || id==areaSave)
+				{
+					check(row["default_values"].isObject() && row["keyframes"].isObject(), "Native light serialized keys missing");
+					result[id]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]},
+						{"shadows",row["shadows"]},{"realistic_falloff",row["realistic_falloff"]},{"hide",row["hide"]},{"lock",row["lock"]}};
+				}
+			}
+			check(result.size()==3, "Native light stop saved lights missing");
+			return result;
+		};
+		const auto baselineSaved=savedKeys();
+		const auto baseline=authored(), doubled=authored(first->id,1.5);
+		const auto originalSelection=selection();
+		const auto history=global::_app->history_amount;
+		global::_app->timeline_record_keyframes=true;
+		check(ApplyLightStrengthStop(point,2.0) && global::_app->timeline_record_keyframes &&
+			authored()==doubled && selection()==originalSelection && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed, "Native light double or recording isolation failed");
+		global::_app->timeline_record_keyframes=false;
+		check(ApplyLightStrengthStop(point,.5) && authored()==baseline && selection()==originalSelection &&
+			global::_app->history_amount==history+2 && global::_app->history_pos==0, "Native light half failed");
+		action_toolbar_undo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light half undo failed");
+		action_toolbar_undo(scope);
+		check(authored()==baseline && global::_app->history_pos==2, "Native light double undo failed");
+		action_toolbar_redo(scope);
+		check(authored()==doubled && global::_app->history_pos==1, "Native light double redo failed");
+		action_toolbar_redo(scope);
+		check(authored()==baseline && global::_app->history_pos==0, "Native light half redo failed");
+		select(neighbor);
+		const auto halfSpot=authored(neighbor->id,.3125);
+		check(ApplyLightStrengthStop(spot,.5) && authored()==halfSpot, "Native spot light stop failed");
+		select(limit);
+		const auto halfArea=authored(limit->id,30000000);
+		check(ApplyLightStrengthStop(area,.5) && authored()==halfArea, "Native area light bounded half failed");
+		action_toolbar_undo(scope);
+		check(authored()==halfSpot, "Native area light undo altered neighboring keys");
+		select(first);
+		const auto finalAuthored=authored(first->id,1.5);
+		check(ApplyLightStrengthStop(point,2.0) && authored()==finalAuthored, "Native light final double failed");
+		check(project_save(scope) && !global::_app->project_changed, "Native light stop save failed");
+		auto expected=baselineSaved;
+		for (const auto& edit : {qMakePair(pointSave,1.5),qMakePair(spotSave,.3125)})
+		{
+			auto row=expected[edit.first].toObject();
+			auto frames=row["keyframes"].toObject();
+			auto key=frames["0"].toObject();
+			check(key["LIGHT_STRENGTH"].isDouble(), "Native light strength omitted from fixture");
+			key["LIGHT_STRENGTH"]=edit.second;
+			frames["0"]=key;
+			row["keyframes"]=frames;
+			expected[edit.first]=row;
+		}
+		check(savedKeys()==expected, "Native light stop serialized unrelated values changed");
+		check(project_load(scope,StringType(file),true) && !global::_app->project_changed, "Native light stop reopen failed");
+		check(project_save(scope) && !global::_app->project_changed && savedKeys()==expected,
+			"Native light stop canonical reopen changed authored values");
+		std::fprintf(stderr,"native light intensity stops preserve selected key bounds, separate history and canonical persistence passed\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -2269,6 +2460,8 @@ namespace CppProject
 		{
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);
+			project_reset(scope);
+			CheckNativeLightStrengthStops(scope);
 			project_reset(scope);
 			CheckNativeKeyframePaste(scope);
 			project_reset(scope);
@@ -4631,8 +4824,193 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeSmokeShapePersistenceTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_SHAPE_PERSIST_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read smoke persistence fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native smoke shape startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create smoke shape fixture");
+			const QString file = directory.filePath("smoke-shapes.miproject");
+			global::_app->project_folder = StringType(directory.path());
+			global::_app->project_file = StringType(file);
+			global::_app->project_name = StringType("smoke shapes");
+			auto createShape = [&](IntType shape, IntType type) -> obj_timeline* {
+				const auto before = Object::GetAll(ID_obj_timeline);
+				auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+				check(bench, "native shape bench missing");
+				const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+				const VarType oldShape = bench->shape_type;
+				bench->shape_type = shape;
+				global::_app->bench_tab = e_bench_tab_SHAPE;
+				global::_app->setting_place_new = false;
+				action_bench_create(scope, e_bench_button_CREATE);
+				global::_app->bench_tab = oldTab;
+				global::_app->setting_place_new = oldPlace;
+				bench->shape_type = oldShape;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (!before.contains(id))
+						if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == type)
+							return tl;
+				throw QString("native smoke shape creation failed");
+			};
+			auto fields = [](obj_timeline* tl) {
+				return QJsonObject{
+					{"smoke_sim_enabled",tl->smoke_sim_enabled > 0},
+					{"smoke_sim_emit",tl->smoke_sim_emit > 0},
+					{"smoke_sim_live_preview",tl->smoke_sim_live_preview > 0},
+					{"smoke_sim_density",tl->smoke_sim_density.ToReal()},
+					{"smoke_sim_buoyancy",tl->smoke_sim_buoyancy.ToReal()},
+					{"smoke_sim_dissipation",tl->smoke_sim_dissipation.ToReal()},
+					{"smoke_sim_emission_strength",tl->smoke_sim_emission_strength.ToReal()},
+					{"smoke_sim_resolution",tl->smoke_sim_resolution.ToReal()},
+					{"smoke_sim_baked",tl->smoke_sim_baked > 0},
+					{"smoke_sim_affect_simulations",tl->smoke_sim_affect_simulations > 0}};
+			};
+			const std::array<IntType, 6> shapeTypes{e_shape_type_CUBE,e_shape_type_SPHERE,e_shape_type_CYLINDER,
+				e_shape_type_CONE,e_shape_type_SURFACE,e_shape_type_CUBE};
+			const std::array<IntType, 6> types{e_tl_type_CUBE,e_tl_type_SPHERE,e_tl_type_CYLINDER,
+				e_tl_type_CONE,e_tl_type_SURFACE,e_tl_type_CUBE};
+			const std::array<QString, 6> names{"cube","sphere","cylinder","cone","legacy surface","disabled cube"};
+			std::array<QString, 6> saveIds;
+			std::array<QJsonObject, 6> authored;
+			std::array<obj_timeline*, 6> shapes{};
+			for (int i = 0; i < 6; ++i)
+			{
+				auto* tl = createShape(shapeTypes[i], types[i]);
+				shapes[i] = tl;
+				tl->name = StringType(names[i]);
+				saveIds[i] = tl->save_id.ToStr().QStr();
+				check(!saveIds[i].isEmpty(), "native smoke shape missing save id");
+				if (i < 5)
+				{
+					tl_deselect_all();
+					tl_select(ScopeAny(tl->id));
+					app_update_tl_edit(scope);
+					action_tl_frame_smoke_enabled(scope, true);
+					action_tl_frame_smoke_emit(scope, i != 2);
+					action_tl_frame_smoke_live_preview(scope, i % 2 == 0);
+					action_tl_frame_smoke_density(scope, RealType(175 + i * 25), false);
+					action_tl_frame_smoke_buoyancy(scope, RealType(75 + i * 25), false);
+					action_tl_frame_smoke_dissipation(scope, RealType(75 + i * 5), false);
+					action_tl_frame_smoke_emission_strength(RealType(150 + i * 25), false);
+				}
+				authored[i] = fields(tl);
+				if (i < 5)
+					check(authored[i]["smoke_sim_enabled"].toBool() &&
+						authored[i]["smoke_sim_density"].toDouble() == (175 + i * 25) / 100.0 &&
+						authored[i]["smoke_sim_buoyancy"].toDouble() == (75 + i * 25) / 100.0 &&
+						authored[i]["smoke_sim_dissipation"].toDouble() == (75 + i * 5) / 100.0 &&
+						authored[i]["smoke_sim_emission_strength"].toDouble() == (150 + i * 25) / 100.0 &&
+						authored[i]["smoke_sim_emit"].toBool() == (i != 2) &&
+						authored[i]["smoke_sim_live_preview"].toBool() == (i % 2 == 0),
+						"native smoke actions did not set authored controls");
+			}
+			const QJsonObject defaults = authored[5];
+			check(!defaults["smoke_sim_enabled"].toBool(), "disabled shape unexpectedly enabled");
+			tl_update_list(scope);
+			tl_update_matrix(scope);
+			project_update_counts();
+			global::_app->timeline_marker = IntType(1);
+			auto firstAtlas = [&](obj_timeline* tl, const QString& label) {
+				const IntType res = tl->smoke_sim_resolution.ToInt();
+				check(smoke_simulation_reset(tl->id, res, res, res) > 0, "cannot reset smoke simulation");
+				check(volume_simulation_live_update(Scope<obj_timeline>(tl->id), tl->id) > 0,
+					"native smoke first step did not update");
+				const auto info = smoke_simulation_info(tl->id);
+				check(info.Value(4) > 0 && sprite_exists(tl->smoke_sim_surface),
+					"native smoke first step has no active density");
+				const QString path = directory.filePath(label + ".png");
+				texture_export(tl->smoke_sim_surface, StringType(path));
+				const QImage image(path);
+				check(!image.isNull(), "cannot read native smoke density atlas");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			const QImage initialAtlas = firstAtlas(shapes[0], "first");
+			check(firstAtlas(shapes[0], "repeat") == initialAtlas, "native smoke first step is not deterministic");
+			tl_deselect_all();
+			check(project_save(scope), "native smoke shape save failed");
+			const QByteArray original = read(file);
+			const QJsonDocument document = QJsonDocument::fromJson(original);
+			check(document.isObject(), "native smoke shape project is not JSON");
+			const QJsonArray timelines = document.object()["timelines"].toArray();
+			for (int i = 0; i < 6; ++i)
+			{
+				QJsonObject row;
+				for (const auto& value : timelines)
+					if (value.toObject()["id"].toString() == saveIds[i])
+						row = value.toObject();
+				check(!row.isEmpty(), "native smoke shape missing from project");
+				QJsonObject saved;
+				for (const QString& key : authored[i].keys())
+					if (row.contains(key))
+						saved.insert(key, row[key]);
+				if (i == 4)
+					check(saved == authored[i], "legacy surface smoke controls did not serialize exactly");
+				else
+					check(saved.isEmpty(), "baseline unexpectedly serialized UI smoke shape/default fields");
+			}
+			check(project_load(scope, StringType(file), true), "native smoke shape reopen failed");
+			for (int i = 0; i < 6; ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, save_id_find(StringType(saveIds[i])).ToInt());
+				check(tl && tl->type == types[i], "native smoke shape identity or type lost");
+				check(fields(tl) == (i == 4 ? authored[i] : defaults),
+					"native smoke shape baseline did not reset controls to defaults");
+				shapes[i] = tl;
+			}
+			global::_app->timeline_marker = IntType(1);
+			check(volume_simulation_live_update(Scope<obj_timeline>(shapes[0]->id), shapes[0]->id) == 0,
+				"baseline unexpectedly retained enabled cube smoke simulation");
+			check(read(file) == original, "native smoke shape reopen altered source bytes");
+			std::fprintf(stderr, "native smoke shape atlas %dx%d exact deterministic first step\n",
+				initialAtlas.width(),initialAtlas.height());
+			std::fprintf(stderr, "native smoke shape baseline loses four authored UI smoke settings on reopen\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr, "native smoke shape fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSmokeShapePersistenceTest())
+			return;
 		if (RunNativeBlockSheetColormapReloadTest())
 			return;
 		if (RunNativeFontReloadCacheTest())

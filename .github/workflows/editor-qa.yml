@@ -6,7 +6,6 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts76.cpp'
 
 permissions:
   contents: read
@@ -114,11 +113,11 @@ jobs:
             exit 1
           fi
 
-      - name: native block sheet reload
+      - name: native smoke shape
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/block-sheet-colormap-reload"
+          smoke="$RUNNER_TEMP/smoke-shape-persistence"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -128,15 +127,15 @@ jobs:
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+          MINEIMATOR_NATIVE_SMOKE_SHAPE_PERSIST_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native block sheet reload releases retired colormaps with exact native preview' "$smoke/editor.log"
-          grep -F 'native block sheet reload retired live=0 registered=0 ' "$smoke/editor.log"
+          grep -F 'native smoke shape baseline loses four authored UI smoke settings on reopen' "$smoke/editor.log"
+          grep -F 'native smoke shape atlas ' "$smoke/editor.log"
 
-      - name: save native block sheet reload evidence
+      - name: save native smoke shape evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-block-sheet-colormap-reload
-          path: ${{ runner.temp }}/block-sheet-colormap-reload/*.log
+          name: native-smoke-shape-persistence
+          path: ${{ runner.temp }}/smoke-shape-persistence/*.log
           if-no-files-found: error

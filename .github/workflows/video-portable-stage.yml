@@ -1,0 +1,171 @@
+name: portable video contract stage
+
+on:
+  push:
+    paths:
+      - '.github/workflows/video-portable-stage.yml'
+      - 'tests/video-portable-stage/**'
+      - 'CppProject/Asset/Video.cpp'
+      - 'CppProject/Asset/Video.hpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-portable-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and run portable native video contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S tests/video-portable-stage -B build-video-contract -G "Visual Studio 17 2022" -A x64 "-DQT_ROOT=$env:DEV_DIR\Qt\5.15.19\install" "-DFFMPEG_HEADERS=$env:DEV_DIR\FFmpeg\ffmpeg-5.1.10" "-DMEDIA_LIBS=$env:GITHUB_WORKSPACE\CppProject\External\Win64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-video-contract --config Release --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "build-video-contract\Release\video_contract.exe"
+          & dumpbin.exe /dependents "$exe" | Tee-Object -FilePath video-contract-deps.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Select-String -Path video-contract-deps.txt -Pattern 'Qt5[^ ]*\.dll|avcodec[^ ]*\.dll|avformat[^ ]*\.dll|swscale[^ ]*\.dll|swresample[^ ]*\.dll|avutil[^ ]*\.dll|x264[^ ]*\.dll') { throw "unexpected dynamic media dependency" }
+          python tests/video-portable-stage/make_avi.py video-portable.avi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+            & ffmpeg -v error -i video-portable.avi -c:v libx264 -preset ultrafast -g 120 -pix_fmt yuv420p -an video-portable.mp4
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & "$exe" video-portable.avi video-portable.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install build dependencies
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          brew list --versions libomp || brew install libomp
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          echo "hash=$( { clang++ --version; xcrun --show-sdk-version; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-macos15-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract dependency sources
+        run: sh Setup.sh Sources x86_64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: sh Setup.sh Qt x86_64
+
+      - name: verify static qt
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and run portable native video contract
+        run: |
+          set -euo pipefail
+          cmake -S tests/video-portable-stage -B build-video-contract -DCMAKE_BUILD_TYPE=Release \
+            -DQT_ROOT="$DEV_DIR/Qt/5.15.19/install" -DFFMPEG_HEADERS="$DEV_DIR/FFmpeg/ffmpeg-5.1.10" \
+            -DMEDIA_LIBS="$GITHUB_WORKSPACE/CppProject/External/Mac" -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake --build build-video-contract --parallel "$JOBS"
+          otool -L build-video-contract/video_contract | tee video-contract-deps.txt
+          if grep -E 'Qt5[^ ]*\.dylib|lib(avcodec|avformat|swscale|swresample|avutil|x264)[^ ]*\.dylib' video-contract-deps.txt; then
+            echo "unexpected dynamic media dependency"
+            exit 1
+          fi
+          python3 tests/video-portable-stage/make_avi.py video-portable.avi
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -v error -i video-portable.avi -c:v libx264 -preset ultrafast -g 120 -pix_fmt yuv420p -an video-portable.mp4
+          fi
+          build-video-contract/video_contract video-portable.avi video-portable.mp4

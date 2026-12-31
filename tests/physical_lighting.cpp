@@ -74,7 +74,48 @@ int main()
 	const auto sunlight = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,1}, 0.0, 1.0);
 	const auto lower = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,-1}, 0.0, 1.0);
 	assert((lower == std::array<double,3>{0,0,0}));
-	assert((sunlight == std::array<double,3>{0,0,0}));
-	std::puts("native ibl baseline drops bright texel between sample strides");
+	assert(std::abs(sunlight[0] - expected) < 1e-12);
+	assert(std::abs(sunlight[1] - expected / 2.0) < 1e-12);
+	assert(std::abs(sunlight[2] - expected / 4.0) < 1e-12);
+	const auto brighter = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,1}, 0.0, 2.0);
+	assert(std::abs(brighter[0] - 2.0 * expected) < 1e-12);
+	nightEnv[sunY * width + sunX] = {0.0, 0.0, 0.0};
+	nightEnv[sunY * width + sunX + 1] = {hdr, hdr / 2.0, hdr / 4.0};
+	const auto movedSun = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,1}, 0.0, 1.0);
+	assert(std::abs(movedSun[0] - sunlight[0]) < 1e-12);
+	for (const auto dims : std::array<std::array<int, 2>, 5>{{{1,1}, {16,8}, {32,16}, {64,32}, {65,33}}})
+	{
+		const int w = dims[0], h = dims[1];
+		std::vector<std::array<double, 3>> pixels(w * h);
+		for (std::size_t i = 0; i < pixels.size(); ++i)
+			pixels[i] = {double(i % 17), double((i * 7) % 13), double((i * 19) % 23)};
+		const std::array<double, 3> normal{0.6, 0.0, 0.8};
+		for (double angle : {0.0, 0.3, 2.1})
+		{
+			std::array<double, 3> reference{};
+			double total = 0.0;
+			for (int y = 0; y < h; ++y)
+			{
+				const double theta = ((double(y) + 0.5) / double(h)) * Pi;
+				const double sinT = std::sin(theta), cosT = std::cos(theta);
+				for (int x = 0; x < w; ++x)
+				{
+					const double phi = ((double(x) + 0.5) / double(w)) * 2.0 * Pi + angle;
+					const double ndotl = (sinT * std::cos(phi)) * normal[0] + (sinT * std::sin(phi)) * normal[1] + cosT * normal[2];
+					if (ndotl <= 0.0) continue;
+					const double weight = ndotl * sinT;
+					for (int c = 0; c < 3; ++c)
+						reference[c] += pixels[y * w + x][c] * weight;
+					total += weight;
+				}
+			}
+			if (total > 0.0)
+				for (double& v : reference) v /= total;
+			const auto actual = SampleEquirectangularIrradiance(pixels, w, h, normal, angle, 1.0);
+			assert(actual == reference);
+		}
+	}
+	std::puts("native ibl includes off-stride high intensity texels");
+	std::puts("native ibl cached longitude matches exact full integration");
 	return 0;
 }

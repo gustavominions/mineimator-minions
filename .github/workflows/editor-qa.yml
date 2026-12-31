@@ -241,7 +241,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: smoke test with xvfb
+      - name: native layer playhead reopen diagnostic
         timeout-minutes: 25
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}

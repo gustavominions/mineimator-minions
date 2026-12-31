@@ -3,6 +3,7 @@
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
 #include "Animation/AnimationLayerMixer.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
 #include <QListWidget>
 #include <QLabel>
 #include <QPointer>
@@ -2473,14 +2474,50 @@ namespace CppProject
 			global::_app->history_pos==0 && global::_app->project_changed,"Native layer placement redo failed");
 		check(project_save(scope) && !global::_app->project_changed && savedBase()==initialBase,
 			"Native layer placement redo altered serialized base keys");
-		check(project_load(scope,StringType(file),true) && document()==expected && !global::_app->project_changed,
-			"Native layer placement reopened catalog or track differs");
+		auto storedExpected=expected;
+		auto storedTracks=storedExpected["tracks"].toArray();
+		for (int i=0;i<storedTracks.size();++i)
+		{
+			auto track=storedTracks[i].toObject();
+			track.remove("supported");
+			storedTracks[i]=track;
+		}
+		storedExpected["tracks"]=storedTracks;
+		auto readLayerProject=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly),"Native layer placement saved project unavailable");
+			QJsonParseError error;
+			const auto parsed=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && parsed.isObject(),"Native layer placement saved project invalid");
+			return parsed.object();
+		};
+		const auto persisted=readLayerProject();
+		const auto stored=persisted["animation_layers"].toObject();
+		std::fprintf(stderr,"layer placement persistence format=%d version=%d\n",
+			persisted["format"].toInt(),stored["version"].toInt());
+		if (stored!=storedExpected)
+			std::fprintf(stderr,"layer placement serialized mismatch expected=%s actual=%s\n",
+				QJsonDocument(storedExpected).toJson(QJsonDocument::Compact).constData(),
+				QJsonDocument(stored).toJson(QJsonDocument::Compact).constData());
+		check(stored==storedExpected,"Native layer placement serialized document differs");
+		AnimationLayerDocument decoded;
+		check(AnimationLayerJson::DecodeProject(persisted,decoded),"Native layer placement saved document rejected by decoder");
+		check(AnimationLayerJson::Encode(decoded)==storedExpected,"Native layer placement decoded document changed authored fields");
+		check(project_load(scope,StringType(file),true),"Native layer placement project load rejected");
+		const auto reopenedDocument=document();
+		if (reopenedDocument!=expected)
+			std::fprintf(stderr,"layer placement reopened mismatch expected=%s actual=%s\n",
+				QJsonDocument(expected).toJson(QJsonDocument::Compact).constData(),
+				QJsonDocument(reopenedDocument).toJson(QJsonDocument::Compact).constData());
+		check(reopenedDocument==expected,"Native layer placement reopened catalog or track differs");
+		check(!global::_app->project_changed,"Native layer placement reopened project unexpectedly dirty");
 		auto* reopened=ObjTypeOpt(obj_timeline,save_id_find(StringType(targetSave)).ToInt());
 		check(reopened,"Native layer placement target lost on load");
 		global::_app->timeline_marker=RealType(4.5);
 		app_update_animate(scope,false,null_,true);
 		check(reopened->world_pos.Value(X_).ToReal()==baseX && project_save(scope) && savedBase()==initialBase &&
 			document()==expected && !global::_app->project_changed,"Native layer placement reopened pose or persisted base differs");
+		check(readLayerProject()["animation_layers"].toObject()==storedExpected,"Native layer placement canonical resave changed authored document");
 		qApp->processEvents();
 		check(!dialog || !dialog->isVisible(),"Native layer placement panel survived project load");
 		std::fprintf(stderr,"native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history\n");

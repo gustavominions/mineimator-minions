@@ -61,6 +61,20 @@ namespace CppProject
 			static_cast<long long>(trial.preflightNs), static_cast<long long>(trial.denseSlots),
 			static_cast<long long>(trial.sparseEntries), static_cast<long long>(trial.avoidedSlots),
 			static_cast<long long>(trial.denseTracks), static_cast<long long>(trial.sparseTracks), sizeof(VarType));
+		if (qEnvironmentVariableIntValue("MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC") == 1)
+		{
+			int keys = 0, owned = 0, orphaned = 0;
+			withAll (obj_keyframe, noone)
+			{
+				++keys;
+				auto* timeline = ObjTypeOpt(obj_timeline, self->timeline.ToInt());
+				if (timeline && ds_list_find_index(timeline->keyframe_list, self->id) >= 0)
+					++owned;
+				else
+					++orphaned;
+			}
+			std::fprintf(stderr, "SPARSE_CONTRACT_OWNER %c total=%d owned=%d orphaned=%d\n", trial.mode, keys, owned, orphaned);
+		}
 		std::fflush(stderr);
 		sparseOrderTrial.mode = 0;
 	}

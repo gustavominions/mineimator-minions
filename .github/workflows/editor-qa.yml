@@ -5,7 +5,8 @@ on:
     branches: [batch-profile-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_sparse_order_bench.py'
+      - 'tests/mcp_sparse_order_contract.py'
+      - 'CppProject/Generated/Scripts47.cpp'
       - 'CppProject/Generated/Scripts60.cpp'
       - 'CppProject/Generated/Scripts63.cpp'
 
@@ -115,95 +116,76 @@ jobs:
             exit 1
           fi
 
-      - name: native sparse order ABBA
+      - name: native sparse order contract isolation
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/sparse-order-bench"
-          mkdir -p "$smoke"/{home,config,cache,data,runtime}
-          chmod 700 "$smoke/runtime"
-          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
-          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
-          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
-          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
-          export MINEIMATOR_SPARSE_ORDER_CONTROL="$smoke/sparse-order-mode"
-          printf A > "$MINEIMATOR_SPARSE_ORDER_CONTROL"
-          port=47321
-          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
-          xvfb-run -a -e "$smoke/xvfb-glx.log" -s "$display_args" glxinfo -B
+          root="$RUNNER_TEMP/sparse-order-contract"
+          mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
-          xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
-            sh "$smoke/editor.pid" "$smoke/display.env" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
-          wrapper=$!
-          cleanup() {
-            if kill -0 "$wrapper" 2>/dev/null; then
-              if [ -f "$smoke/editor.pid" ]; then
-                kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
-              else
-                kill "$wrapper" 2>/dev/null || true
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC=1
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          run_phase() (
+            set -euo pipefail
+            phase="$1"
+            smoke="$root/$phase"
+            mkdir -p "$smoke"/{home,config,cache,data,runtime}
+            chmod 700 "$smoke/runtime"
+            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+            export XDG_RUNTIME_DIR="$smoke/runtime"
+            export MINEIMATOR_SPARSE_ORDER_CONTROL="$smoke/mode"
+            printf A > "$MINEIMATOR_SPARSE_ORDER_CONTROL"
+            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" --verbose-logs > "$smoke/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else kill "$wrapper" 2>/dev/null || true; fi
               fi
-            fi
-            wait "$wrapper" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          ready=0
-          seen_live=0
-          started=$SECONDS
-          limit=240
-          while ((SECONDS - started < limit)); do
-            if ! kill -0 "$wrapper" 2>/dev/null; then
-              tail -120 "$smoke/editor.log"
-              exit 1
-            fi
-            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json"; then
-              if state=$(python3 - "$smoke/health.json" "$port" <<'PY'
-          import json
-          import sys
-          with open(sys.argv[1]) as f:
-              health = json.load(f)
-          live = health.get("ok") is True and health.get("app") == "Mine-imator"
-          live = live and health.get("port") == int(sys.argv[2])
-          if not live:
-              sys.exit(1)
-          ready = health.get("assets_ready") is True and health.get("window_state") == ""
-          print("ready" if ready else "live")
-          PY
-              ); then
-                if [ "$seen_live" = 0 ]; then
-                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
-                  cat "$smoke/health.json"
-                  printf '\n'
-                  seen_live=1
-                fi
-                if [ "$state" = ready ]; then
-                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
-                  cat "$smoke/health.json"
-                  printf '\n'
-                  ready=1
-                  break
-                fi
+              wait "$wrapper" 2>/dev/null || true
+              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
+              if [ -d "$PWD/crash reports" ]; then
+                find "$PWD/crash reports" -maxdepth 1 -type f -name '*.txt' -exec cp '{}' "$smoke/" \;
               fi
-            fi
-            sleep 1
-          done
-          if [ "$ready" != 1 ]; then
-            echo "editor scene readiness timed out after ${limit}s" >&2
-            tail -120 "$smoke/editor.log"
-            exit 1
-          fi
-          python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_bench.py" --disposable-editor "$port" --editor-pid "$(cat "$smoke/editor.pid")" \
-            --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" | tee "$smoke/sparse-order.log"
-          grep -F 'native sparse order ABBA baseline and trial exact output passed' "$smoke/sparse-order.log"
-          grep -F 'native sparse-order exact source, ordered keys, persisted bytes and PNG: long_sparse' "$smoke/sparse-order.log"
-          grep -F 'native sparse-order exact source, ordered keys, persisted bytes and PNG: contract' "$smoke/sparse-order.log"
+            }
+            trap cleanup EXIT
+            ready=0
+            started=$SECONDS
+            while ((SECONDS - started < 240)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1
+            python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_contract.py" --disposable-editor "$port" \
+              --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" \
+              --fixture-root "$root/shared" --phase "$phase" | tee "$smoke/contract.log"
+          )
+          run_phase fractional
+          grep -F 'native fractional-only fallback survives exact A/B save and render' "$root/fractional/contract.log"
+          run_phase duplicate-a
+          grep -F 'native duplicate alias baseline A-to-A failed during orphan keyframe teardown' "$root/duplicate-a/contract.log"
+          grep -F 'SPARSE_CONTRACT_ORPHAN_DESTROY missing_timeline=' "$root/duplicate-a/editor.log"
+          run_phase duplicate-b
+          grep -F 'native duplicate alias first-open sparse/dense outputs exact' "$root/duplicate-b/contract.log"
 
-      - name: save native sparse order evidence
+      - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sparse-order-bench
-          path: ${{ runner.temp }}/sparse-order-bench/*.log
+          name: sparse-order-contract
+          path: |
+            ${{ runner.temp }}/sparse-order-contract/*/*.log
+            ${{ runner.temp }}/sparse-order-contract/*/*.txt
           if-no-files-found: error

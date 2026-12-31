@@ -103,19 +103,26 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-depth-order-") as tmp:
         call("set_timeline_values",save_id=sid,values={axis:round(values.get(axis,0)) for axis in ("ROT_X","ROT_Z")})
         call("set_timeline_values",save_id=sid,values={"CAM_FOV":48})
         cameras[name]=sid
-    call("set_environment",sunlight_strength=0,sunlight_volume_strength=0,sunlight_color="#000000",
+    call("set_environment",sunlight_strength=1,sunlight_volume_strength=1,sunlight_color="#FFFFFF",
          ambient_color="#000000",sky_color="#101010",sky_time=0,twilight=False,ground_show=False,
-         sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
+         sky_clouds_show=False,fog_show=False,wind=False,wind_strength=0,brightness=1)
+    def check_sun():
+        env=call("get_environment")
+        assert env["sunlight_strength"]==1 and env["sunlight_volume_strength"]==1 and env["sunlight_color"]=="#FFFFFF",env
+    check_sun()
     fog={}
+    colors={}
     for name,y,color,rotation in (("red",-80,"#FF2020",17),("blue",80,"#2020FF",-17)):
         sid=call("create_object",type="cube",name=name,values={"POS_Y":y,"POS_Z":24,
              "ROT_Z":rotation,"SCA_X":5,"SCA_Y":2,"SCA_Z":5,
              "FOG_VOLUME_ENABLED":True,"FOG_VOLUME_DENSITY":.035,"FOG_VOLUME_SCATTERING":1,
-             "FOG_VOLUME_ABSORPTION":1,"FOG_VOLUME_COLOR":"#FFFFFF",
-             "FOG_VOLUME_EXTINCTION_COLOR":"#FFFFFF","FOG_NOISE_STRENGTH":0,
-             "FOG_EMISSIVE_COLOR":color,"FOG_EMISSIVE_STRENGTH":1.5,
-             "FOG_EMISSIVE_THRESHOLD":0,"FOG_EMISSIVE_SOFTNESS":0})["save_id"]
+             "FOG_VOLUME_ABSORPTION":1,"FOG_VOLUME_COLOR":color,
+             "FOG_VOLUME_EXTINCTION_COLOR":"#FFFFFF","WIND_INFLUENCE":0})["save_id"]
         fog[name]=sid
+        r,g,b=(int(color[n:n+2],16) for n in (1,3,5))
+        colors[name]=r | (g<<8) | (b<<16)
+        values=authored(sid)["values"]
+        assert values["FOG_VOLUME_COLOR"]==colors[name] and values["FOG_VOLUME_DENSITY"]==.035,values
     call("set_playback",marker=0,playing=False)
     call("select_timelines",save_ids=[])
     saved=call("project_action",action="save")
@@ -173,6 +180,8 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-depth-order-") as tmp:
         assert actual==[fog[k] for k in expected_order],(name,actual,expected_order)
         orders[name]=expected_order
         author[name]={k:authored(sid) for k,sid in {**fog,**cameras}.items()}
+        check_sun()
+        assert all(author[name][k]["values"]["FOG_VOLUME_COLOR"]==colors[k] for k in fog),author[name]
         images[name]={view:render(sid) for view,sid in cameras.items()}
         repeats[name]={view:render(sid) for view,sid in cameras.items()}
         print("FOG_ORDER_CASE",name,expected_order,{view:hashes(png) for view,png in images[name].items()},flush=True)

@@ -116,7 +116,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/editor-venv"
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
-      - name: native fog depth order panel oracle
+      - name: native fog colored depth order oracle
         timeout-minutes: 25
         run: |
           set -euo pipefail

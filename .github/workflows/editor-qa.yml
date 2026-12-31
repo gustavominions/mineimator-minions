@@ -591,6 +591,7 @@ jobs:
             grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
+            grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

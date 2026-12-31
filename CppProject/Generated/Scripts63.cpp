@@ -18,6 +18,7 @@
 
 namespace CppProject
 {
+	void CloseLightTemperatureEditor();
 	RealType project_load_template_update_model(Scope<obj_template> self)
 	{
 		if (is_undefined(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name)) || idVar(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name), version) <= self->model_version)
@@ -916,6 +917,7 @@ namespace CppProject
 		MaterialGraph::CloseEditor();
 		CloseMaterialMapInspector();
 		CameraLens::CloseEditor();
+		CloseLightTemperatureEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

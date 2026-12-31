@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDoubleSpinBox>
 #include <QPointer>
 #include <QPushButton>
 #include <cstdio>
@@ -20,6 +21,7 @@
 
 namespace CppProject
 {
+	QDialog* OpenLightTemperatureEditor(obj_timeline* light);
 	bool QueueViewportScopesSnapshot(IntType viewId);
 	bool RunNativeCameraLensUiTest()
 	{
@@ -172,6 +174,67 @@ namespace CppProject
 			std::fprintf(stderr, "native viewport scope snapshot exact source waveform and read-only dialog passed\n");
 			popup_close(scope);
 			project_reset(scope);
+			global::_app->bench_tab = e_bench_tab_LIGHT_SOURCE;
+			idVar(global::_app->bench_settings, light_type) = e_tl_type_POINT_LIGHT;
+			action_bench_create(scope, e_bench_button_CREATE, false);
+			obj_timeline* light = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* candidate = ObjTypeOpt(obj_timeline, id); candidate && candidate->type == e_tl_type_POINT_LIGHT)
+					light = candidate;
+			check(light, "Native light creation failed");
+			action_tl_keyframe_create(scope, light->id, IntType(0));
+			action_tl_keyframe_create(scope, light->id, IntType(10));
+			obj_keyframe* lightKey = nullptr;
+			obj_keyframe* lightLater = nullptr;
+			if (auto* keys = FindList(light->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt()))
+						if (key->position == IntType(0)) lightKey = key;
+						else if (key->position == IntType(10)) lightLater = key;
+			check(lightKey && lightLater, "Native light keys missing");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			app_update_animate(scope, false, null_, true);
+			const VarType oldColor = lightKey->value.Value(e_value_LIGHT_COLOR);
+			const VarType laterColor = lightLater->value.Value(e_value_LIGHT_COLOR);
+			const RealType lightHistory = global::_app->history_amount;
+			QPointer<QDialog> lightDialog = OpenLightTemperatureEditor(light);
+			check(lightDialog && lightDialog->isVisible(), "Native custom temperature dialog missing");
+			auto* kelvin = lightDialog->findChild<QDoubleSpinBox*>("lightTemperatureKelvin");
+			auto* swatch = lightDialog->findChild<QLabel*>("lightTemperatureSwatch");
+			auto* applyColor = lightDialog->findChild<QPushButton*>("lightTemperatureApply");
+			check(kelvin && swatch && applyColor && kelvin->minimum()==1000 && kelvin->maximum()==20000,
+				"Native custom temperature controls absent");
+			kelvin->setValue(4123.5);
+			check(swatch->text()=="#FFB769" && lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor &&
+				global::_app->history_amount==lightHistory, "Temperature preview changed authored color");
+			tl_deselect_all();
+			tl_keyframe_select(lightLater->id);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory, "Temperature applied to a stale selected key");
+			tl_deselect_all();
+			tl_keyframe_select(lightKey->id);
+			global::_app->timeline_marker = IntType(0);
+			app_update_tl_edit(scope);
+			applyColor->click();
+			const IntType expectedTint = make_color_rgb(255,183,105);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor &&
+				global::_app->history_amount==lightHistory+1, "Custom temperature did not update only selected key");
+			applyColor->click();
+			check(global::_app->history_amount==lightHistory+1, "Repeated color introduced unnecessary history");
+			action_toolbar_undo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==oldColor, "Custom temperature undo failed");
+			action_toolbar_redo(scope);
+			check(lightKey->value.Value(e_value_LIGHT_COLOR)==expectedTint && lightLater->value.Value(e_value_LIGHT_COLOR)==laterColor,
+				"Custom temperature redo changed another key");
+			project_reset(scope);
+			qApp->processEvents();
+			check(!lightDialog || !lightDialog->isVisible(), "Project reset retained custom light temperature dialog");
+			std::fprintf(stderr, "native custom light temperature swatch and selected key isolation, history and reset passed\n");
 			auto createCamera = [&]() -> obj_timeline* {
 				QSet<IntType> previous;
 				if (auto* list = FindList(global::_app->project_timeline_list))

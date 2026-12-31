@@ -45,7 +45,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       JOBS: "4"
       QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
@@ -402,7 +402,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
-            python3 "$GITHUB_WORKSPACE/tests/mcp_signal_chamber.py" --disposable-editor "$port" --output-directory "$smoke/signal-chamber"
             python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port"
@@ -767,12 +766,33 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
           if-no-files-found: warn
 
-      - name: save signal chamber
+      - name: independent native production suites
+        if: always()
+        timeout-minutes: 32
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/production-gl"
+          mkdir -p "$out"
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
+          failed=0
+          for suite in autonomous_short volumetric_audit production_matrix signal_chamber; do
+            if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+              python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
+              --production-check "$suite" --signal-chamber-output "$out/signal-chamber" 2>&1 | tee "$out/$suite.log"; then
+              echo "$suite: passed"
+            else
+              echo "$suite: failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: save production GL evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-gl-signal-chamber
-          path: ${{ runner.temp }}/editor-smoke/signal-chamber
+          name: native-gl-production
+          path: ${{ runner.temp }}/production-gl
           if-no-files-found: warn
 
       - name: report diagnostics

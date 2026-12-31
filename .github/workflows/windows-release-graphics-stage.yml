@@ -94,7 +94,7 @@ jobs:
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native smoke, signal chamber and material map
+      - name: native smoke and material map
         timeout-minutes: 25
         shell: pwsh
         run: |
@@ -103,8 +103,7 @@ jobs:
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          $chamber = "$env:RUNNER_TEMP\signal-chamber-d3d"
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --signal-chamber-output $chamber
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d
           if ($LASTEXITCODE -ne 0) { throw "native smoke failed" }
           $stdout = "$env:RUNNER_TEMP\material-map-stdout.log"
           $stderr = "$env:RUNNER_TEMP\material-map-stderr.log"
@@ -121,10 +120,26 @@ jobs:
             Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
           }
 
-      - name: save native D3D signal chamber
+      - name: independent native production suites
+        if: always()
+        timeout-minutes: 40
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          $out = "$env:RUNNER_TEMP\production-d3d"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $failed = 0
+          foreach ($suite in @("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber")) {
+            python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --production-check $suite --signal-chamber-output "$out\signal-chamber" 2>&1 | Tee-Object -FilePath "$out\$suite.log"
+            if ($LASTEXITCODE -ne 0) { Write-Host "$suite failed"; $failed = 1 } else { Write-Host "$suite passed" }
+          }
+          exit $failed
+
+      - name: save native D3D production evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-d3d-signal-chamber
-          path: ${{ runner.temp }}/signal-chamber-d3d
+          name: native-d3d-production
+          path: ${{ runner.temp }}/production-d3d
           if-no-files-found: warn

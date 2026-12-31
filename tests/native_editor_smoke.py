@@ -61,6 +61,7 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber"))
     parser.add_argument("--signal-chamber-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
@@ -103,7 +104,13 @@ def main():
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
                 create_project(opener, url, root / "scene")
                 checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.extended_correctness:
+                if opts.production_check is not None:
+                    extra = ()
+                    if opts.production_check == "signal_chamber":
+                        assert opts.signal_chamber_output is not None
+                        extra = ("--output-directory", str(opts.signal_chamber_output.resolve()))
+                    checks = [(f"mcp_{opts.production_check}.py", extra)]
+                elif opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
@@ -119,14 +126,7 @@ def main():
                     print(f"native editor check: {filename}", flush=True)
                     subprocess.run(
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
-                        env=env, check=True, timeout=240,
-                    )
-                if opts.signal_chamber_output is not None:
-                    print("native editor check: mcp_signal_chamber.py", flush=True)
-                    subprocess.run(
-                        [sys.executable, str(tests / "mcp_signal_chamber.py"), "--disposable-editor", str(port),
-                         "--output-directory", str(opts.signal_chamber_output.resolve())],
-                        env=env, check=True, timeout=600,
+                        env=env, check=True, timeout=600 if opts.production_check else 240,
                     )
                 assert proc.poll() is None, proc.returncode
             finally:

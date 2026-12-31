@@ -2677,12 +2677,14 @@ namespace CppProject
 				global::_app->project_changed || !findCamera("original A"))
 				throw QString("cannot prepare sparse backup recovery");
 			action_toolbar_open_last_backup(scope);
-			if (!findCamera("original A") || findCamera("A backup one"))
-				throw QString("baseline unexpectedly recovered surviving backup");
+			if (!findCamera("A backup one") || findCamera("original A") ||
+				QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath() != QFileInfo(a).canonicalFilePath())
+				throw QString("open last backup failed to recover surviving second slot");
 			if (read(a) != originalA || read(abase + ".backup2") != a1 || read(moved) != a2 ||
-				QFileInfo::exists(abase + ".backup1"))
-				throw QString("sparse recovery baseline altered authored files");
-			std::fprintf(stderr, "native open last backup baseline ignores surviving second slot\n");
+				QFileInfo::exists(abase + ".backup1") || read(b) != originalB ||
+				read(bbase + ".backup1") != b2 || read(bbase + ".backup2") != b1)
+				throw QString("sparse recovery altered authored files");
+			std::fprintf(stderr, "native open last backup recovers surviving second slot\n");
 			std::fflush(stderr);
 			global::_app->setting_backup_amount = previousAmount;
 			project_reset(scope);
@@ -3718,6 +3720,24 @@ namespace CppProject
 								{ fail("lava preview emission differs between uniform and packed palettes"); return; }
 						}
 						std::fprintf(stderr, "uniform and packed lava preview emission verified\n");
+						for (IntType slot : {6, 7})
+						{
+							Section* cave = region->loadedSections[base + slot];
+							if (!cave || cave->preview.hasBlocks != false || !cave->preview.states.Size() ||
+								cave->preview.blockStyleIndices.Size() != (slot == 7 ? SECTION_SIZE3 : 0))
+								{ fail("cave air preview geometry flag or palette mismatch"); return; }
+							const auto first = cave->GetPreviewState({0, 0, 0}, Region::FIRST);
+							const auto second = cave->GetPreviewState({2, 0, 0}, Region::FIRST);
+							const auto last = cave->GetPreviewState({15, 15, 15}, Region::FIRST);
+							if (first.IsBlock() || first.IsWaterlogged() || second.IsBlock() || second.IsWaterlogged() ||
+								last.IsBlock() || last.IsWaterlogged() || first.GetLight() != 3 || second.GetLight() != 4 || last.GetLight() != 13)
+								{ fail("cave air state or neighboring light changed"); return; }
+							Chunk* chunk = region->chunks[slot];
+							for (const auto& mesh : chunk->meshes)
+								if (mesh.faceDirections[64 / SECTION_SIZE - CHUNK_SECTION_MIN])
+									{ fail("nonrendering cave air produced mesh faces"); return; }
+						}
+						std::fprintf(stderr, "native cave air skips empty section mesh and retains exact light\n");
 
 						select();
 						World::preview->exportFilename = output;

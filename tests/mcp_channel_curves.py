@@ -1,5 +1,8 @@
 import argparse
+import base64
 import json
+import math
+import struct
 from pathlib import Path
 import tempfile
 import urllib.request
@@ -12,7 +15,7 @@ url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
 
-def call(name, /, *, error=False, **args):
+def call(name, /, *, error=False, raw=False, **args):
     global rid
     rid += 1
     data = json.dumps({
@@ -25,7 +28,7 @@ def call(name, /, *, error=False, **args):
     assert "error" not in result, result
     result = result["result"]
     assert result.get("isError", False) == error, (name, args, result)
-    if not error:
+    if not error and not raw:
         return json.loads(result["content"][0]["text"])
     return result
 
@@ -166,4 +169,48 @@ with tempfile.TemporaryDirectory(prefix="minions-channel-curves-") as tmp:
     plain_again, final = save_format(38)
     assert "animation_layers" not in final and "CHANNEL_CURVES" not in plain_again.read_text()
     assert authored(target) == baseline and authored(other) == baseline_other
+    call("project_action", action="new", name="channel-linear-exact", folder=tmp)
+    target = call("create_object", type="cube", name="linear subject",
+                  values={"POS_Z":8,"RGB_MUL":"#f04020"})["save_id"]
+    camera = call("create_object", type="camera", name="linear preview",
+                  values={"POS_X":10,"POS_Y":-48,"POS_Z":8,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"CAM_FOV":45})["save_id"]
+    call("set_environment", ground_show=False, sky_clouds_show=False)
+    for frame, x in ((0,10),(10000,1010)):
+        call("add_keyframe", save_id=target, frame=frame, values={"POS_X":x})
+    assert set_curve(target, "POS_X", ease_in=[.1,.1], ease_out=[.9,.9])["changed"]
+    original_linear = authored(target)
+    def rendered():
+        result = call("render_camera_frame", raw=True, camera_save_id=camera, renderer="standard",
+                      frame=1, width=320, height=180)
+        image = base64.b64decode(result["content"][1]["data"], validate=True)
+        assert image.startswith(bytes.fromhex("89504e470d0a1a0a")) and struct.unpack(">II", image[16:24]) == (320,180)
+        return image
+    def curve_x(frame):
+        return pose(target,frame)["POS_X"]
+    samples = (1,11,17,1234,9999)
+    actual = [curve_x(frame) for frame in samples]
+    expected = [10+frame/10 for frame in samples]
+    curved_png = rendered()
+    def de_casteljau(t):
+        a,b,c = .1*t,.1+.8*t,.9+.1*t
+        ab,bc = a+(b-a)*t,b+(c-b)*t
+        return ab+(bc-ab)*t
+    def old_progress(t):
+        lo,hi,p = 0.,1.,.5
+        for _ in range(10):
+            x = de_casteljau(p)
+            if abs(t-x)<.001:
+                break
+            if t>x: lo = p
+            else: hi = p
+            p = (lo+hi)*.5
+        return de_casteljau(p)
+    old = [10+1000*old_progress(frame/10000) for frame in samples]
+    assert all(math.isclose(a,b,abs_tol=1e-4) for a,b in zip(actual,old)), (actual,old)
+    assert abs(actual[0]-expected[0])>.4, (actual,expected)
+    assert set_curve(target, "POS_X", clear=True)["changed"]
+    assert all(math.isclose(curve_x(frame),value,abs_tol=1e-4) for frame,value in zip(samples,expected))
+    assert rendered() != curved_png, "legacy linear override unexpectedly renders identically"
+    print("native independent linear handle baseline approximates exact frame and changes rendered position",flush=True)
+    call("project_action",action="new",name="channel-linear-finished",folder=tmp)
 print("independent channel curves, native interpolation/history, version 38/39/40 persistence and malformed input verified")

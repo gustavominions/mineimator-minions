@@ -139,7 +139,19 @@ int main()
 
 	QString sparseRecovery = root.filePath("sparse-recovery");
 	check(writeFile(sparseRecovery + ".backup3", "third"), "create sparse recovery backup");
-	check(LatestProjectBackup(sparseRecovery).isEmpty(), "baseline misses surviving third backup");
-	std::cout << "native backup recovery baseline ignores surviving numbered slots\n";
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup3", "recover surviving third backup");
+	check(writeFile(sparseRecovery + ".backup2", "second"), "create surviving second backup");
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup2", "earliest surviving numbered backup");
+	check(writeFile(sparseRecovery + ".backup", "single"), "create sparse single fallback");
+	modified(sparseRecovery + ".backup", 1700000100000);
+	modified(sparseRecovery + ".backup2", 1700000000000);
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup", "newer single over sparse numbered");
+	modified(sparseRecovery + ".backup2", 1700000100000);
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup2", "equal timestamp prefers numbered");
+	check(QFile::remove(sparseRecovery + ".backup") && QFile::remove(sparseRecovery + ".backup2") &&
+		QFile::remove(sparseRecovery + ".backup3"), "remove sparse recovery backups");
+	check(writeFile(sparseRecovery + ".backup20", "last"), "create final numbered slot");
+	check(LatestProjectBackup(sparseRecovery) == sparseRecovery + ".backup20", "recover final valid slot");
+	std::cout << "native backup recovery selects surviving numbered slots\n";
 	std::cout << "project backup rotation checks passed\n";
 }

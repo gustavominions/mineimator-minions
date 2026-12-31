@@ -78,20 +78,31 @@ namespace CppProject::Animation
 
 	inline RetargetResult MatchRigBones(const std::vector<std::string>& sourceBones, const std::vector<std::string>& targetBones)
 	{
-		std::map<std::string, std::string> byNorm;
+		struct Source
+		{
+			std::string name;
+			std::size_t count = 0;
+		};
+		std::map<std::string, Source> byNorm;
 		for (const auto& s : sourceBones)
 		{
 			const std::string key = NormalizeBoneKey(s);
-			if (!key.empty() && byNorm.find(key) == byNorm.end())
-				byNorm[key] = s;
+			if (key.empty())
+				continue;
+			auto& entry = byNorm[key];
+			if (++entry.count == 1)
+				entry.name = s;
 		}
+		std::map<std::string, std::size_t> targetCounts;
+		for (const auto& t : targetBones)
+			++targetCounts[NormalizeBoneKey(t)];
 		RetargetResult result;
 		for (const auto& t : targetBones)
 		{
 			const std::string key = NormalizeBoneKey(t);
-			auto it = byNorm.find(key);
-			if (it != byNorm.end())
-				result.matched[t] = it->second;
+			const auto it = byNorm.find(key);
+			if (it != byNorm.end() && it->second.count == 1 && targetCounts.at(key) == 1)
+				result.matched[t] = it->second.name;
 			else
 				result.unmatchedTargets.push_back(t);
 		}

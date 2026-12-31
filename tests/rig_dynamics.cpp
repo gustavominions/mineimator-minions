@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 
 using namespace CppProject::Animation;
 
@@ -24,6 +25,18 @@ int main()
 	assert(sim1 == sim2 && sim1.size() == target.size());
 	// Spring lags behind step at frame 4 and converges toward 10 by frame 23
 	assert(sim1[4][0] < 5.0 && sim1.back()[0] > 7.0);
+
+	SpringConfig coarse;
+	coarse.dt = 0.5;
+	coarse.substeps = 1;
+	coarse.gravity = 0.0;
+	std::vector<std::array<double, 3>> stepTarget(24, {10.0, 0.0, 0.0});
+	stepTarget.front()[0] = 0.0;
+	const auto coarseSim = SimulateSpringFollower(stepTarget, coarse);
+	assert(coarseSim.size() == stepTarget.size());
+	assert(coarseSim[1][0] == 100.0 && coarseSim[2][0] == -1000.0 && coarseSim[3][0] == 11300.0);
+	assert(std::abs(coarseSim.back()[0]) > 1e12);
+	std::puts("native spring baseline diverges at valid 12-frame spacing");
 
 	// Constraint DAG valid vs cycle detection
 	const auto okDag = ValidateConstraintDag({{"hand", {"arm"}}, {"arm", {"body"}}, {"body", {}}});

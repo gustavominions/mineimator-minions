@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace CppProject::Render;
@@ -59,5 +60,21 @@ int main()
 	std::vector<std::array<double, 3>> whiteEnv(32 * 16, {1.0, 1.0, 1.0});
 	const auto irr = SampleEquirectangularIrradiance(whiteEnv, 32, 16, {0, 0, 1}, 0.0, 1.0);
 	assert(std::abs(irr[0] - 1.0) < 1e-6 && std::abs(irr[1] - 1.0) < 1e-6 && std::abs(irr[2] - 1.0) < 1e-6);
+	constexpr int width = 64, height = 32;
+	std::vector<std::array<double, 3>> nightEnv(width * height, {0.0, 0.0, 0.0});
+	const double hdr = 4096.0;
+	const int sunY = 9, sunX = 1;
+	nightEnv[sunY * width + sunX] = {hdr, hdr / 2.0, hdr / 4.0};
+	double hemisphericWeight = 0.0;
+	for (int y = 0; y < height / 2; ++y)
+		hemisphericWeight += width * 0.5 * std::sin((y + 0.5) * 2.0 * Pi / height);
+	const double sunWeight = 0.5 * std::sin((sunY + 0.5) * 2.0 * Pi / height);
+	const double expected = hdr * sunWeight / hemisphericWeight;
+	assert(expected > 1.0);
+	const auto sunlight = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,1}, 0.0, 1.0);
+	const auto lower = SampleEquirectangularIrradiance(nightEnv, width, height, {0,0,-1}, 0.0, 1.0);
+	assert((lower == std::array<double,3>{0,0,0}));
+	assert((sunlight == std::array<double,3>{0,0,0}));
+	std::puts("native ibl baseline drops bright texel between sample strides");
 	return 0;
 }

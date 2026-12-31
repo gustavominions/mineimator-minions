@@ -120,8 +120,11 @@ jobs:
       - name: warm native windows d3d editor scene and previews
         timeout-minutes: 12
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
         run: |
           $ErrorActionPreference = "Stop"
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "unexpected runner architecture" }
           Write-Output "native runner architecture: $env:PROCESSOR_ARCHITECTURE"
           try {
@@ -136,6 +139,9 @@ jobs:
           $python = Join-Path $venv "Scripts\python.exe"
           & $python -m pip install mcp==1.29.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $encodingProbe = & $python -c "import sys; assert sys.stdout.encoding.lower().replace('-', '') == 'utf8'; print(chr(0x03a9))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($encodingProbe -ne ([string][char]0x03a9)) { throw "native diagnostics UTF-8 pipe failed" }
           $log = "$env:RUNNER_TEMP\native-windows-smoke.log"
           & $python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --sdk | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

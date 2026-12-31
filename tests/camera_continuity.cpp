@@ -49,7 +49,10 @@ int main()
 	assert(!Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, {0.005, -0.02, 0.015}).crossed180Axis);
 	assert(!Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, {0.005, 0, 0.015}).crossed180Axis);
 	assert(!Check180DegreeRule(miniatureA, miniatureA, miniatureCamA, miniatureCamB).crossed180Axis);
-	assert(!miniatureCut.crossed180Axis);
-	std::puts("native shot continuity baseline misses opposite-side miniature cameras");
+	assert(miniatureCut.crossed180Axis);
+	assert(Check180DegreeRule(miniatureB, miniatureA, miniatureCamA, miniatureCamB).crossed180Axis);
+	assert(Check180DegreeRule(miniatureA, miniatureB, miniatureCamB, miniatureCamA).crossed180Axis);
+	assert(!Check180DegreeRule(miniatureA, miniatureB, miniatureCamA, {0.005, 0.0000005, 0.015}).crossed180Axis);
+	std::puts("native shot continuity detects opposite-side miniature cameras");
 	return 0;
 }

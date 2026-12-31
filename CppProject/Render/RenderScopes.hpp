@@ -66,6 +66,10 @@ namespace CppProject::Render
 			c.minLuma = 1.0;
 
 		double sumCb = 0.0, sumCr = 0.0, sumChroma = 0.0, maxChroma = 0.0;
+		std::uint32_t previousRgb = 0xffffffffu;
+		double luma = 0.0, cb = 0.0, cr = 0.0, chroma = 0.0;
+		int sector = 0;
+		bool skin = false;
 		std::int64_t skinAligned = 0;
 		std::int64_t totalVisible = 0;
 		constexpr double Pi = 3.14159265358979323846;
@@ -81,11 +85,22 @@ namespace CppProject::Render
 				const double r = row[0] / 255.0;
 				const double g = row[1] / 255.0;
 				const double b = row[2] / 255.0;
-				// Rec.709 luma and chroma (Cb, Cr in [-0.5, 0.5])
-				const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-				const double cb = -0.1146 * r - 0.3854 * g + 0.5000 * b;
-				const double cr =  0.5000 * r - 0.4542 * g - 0.0458 * b;
-				const double chroma = std::hypot(cb, cr);
+				const std::uint32_t rgb = std::uint32_t(row[0]) | (std::uint32_t(row[1]) << 8) | (std::uint32_t(row[2]) << 16);
+				if (rgb != previousRgb)
+				{
+					previousRgb = rgb;
+					luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+					cb = -0.1146 * r - 0.3854 * g + 0.5000 * b;
+					cr =  0.5000 * r - 0.4542 * g - 0.0458 * b;
+					chroma = std::hypot(cb, cr);
+					if (chroma > 0.02)
+					{
+						double angle = std::atan2(cr, cb) * (180.0 / Pi);
+						if (angle < 0.0) angle += 360.0;
+						sector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
+						skin = angle >= 108.0 && angle <= 138.0;
+					}
+				}
 
 				const int col = std::min(cols - 1, (x * cols) / width);
 				auto& wc = scopes.waveform[static_cast<std::size_t>(col)];
@@ -130,13 +145,8 @@ namespace CppProject::Render
 				maxChroma = std::max(maxChroma, chroma);
 				if (chroma > 0.02)
 				{
-					double angle = std::atan2(cr, cb) * (180.0 / Pi);
-					if (angle < 0.0)
-						angle += 360.0;
-					const int sector = std::clamp(static_cast<int>(angle / 30.0), 0, 11);
 					++scopes.vectorscope.hueSectors[static_cast<std::size_t>(sector)];
-					// Standard Rec.709 skin-tone I-line sits near ~123 degrees (+/- 15 deg)
-					if (angle >= 108.0 && angle <= 138.0)
+					if (skin)
 						++skinAligned;
 				}
 			}

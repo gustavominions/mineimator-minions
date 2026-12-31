@@ -89,6 +89,14 @@ namespace CppProject
 		return save_sequence_frame_at(surf, straightAlpha, target, failure);
 	}
 
+	static StringType native_sequence_frame_path(VarType filename, RealType frame, RealType totalframes)
+	{
+		const IntType totallen = string_length(string(totalframes));
+		StringType numstr = string(frame);
+		numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
+		return filename_new_ext(filename, /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15);
+	}
+
 	VarType eval_solve(VarType a, VarType b, VarType op)
 	{
 		if (is_undefined(a) && !is_undefined(b) && op == /*"-"*/ STR(1815))
@@ -189,7 +197,7 @@ namespace CppProject
 		if (lastExport.mcpStarted && lastExport.type == "image_sequence")
 			fn = StringType(QString::fromStdString(lastExport.path));
 		else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
-			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);
+			fn = native_sequence_frame_path(sStr(export_filename), RealType(1), RealType(lastExport.total));
 		else
 			fn = sStr(export_filename);
 		
@@ -375,14 +383,8 @@ namespace CppProject
 				}
 				else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
 				{
-					RealType totalframes;
-					IntType totallen;
-					StringType numstr;
-					totalframes = RealType(lastExport.total);
-					totallen = string_length(string(totalframes));
-					numstr = string(sReal(exportmovie_frame) + IntType(1));
-					numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
-					const StringType targetPath = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15);
+					const StringType targetPath = native_sequence_frame_path(sStr(export_filename),
+						sReal(exportmovie_frame) + IntType(1), RealType(lastExport.total));
 					const QString target = targetPath.QStr();
 					QString failure;
 					if (!save_sequence_frame_at(sVar(export_surface), !global::render_background, target, failure))

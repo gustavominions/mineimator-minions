@@ -3740,8 +3740,151 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeLegacyPngToastTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_LEGACY_PNG_TOAST_TEST") == 1;
+		static QElapsedTimer deadline;
+		static int phase = 0, frames = 3;
+		static QTemporaryDir directory;
+		static QString project, prefix;
+		static QByteArray projectBytes;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& message) {
+			if (!condition)
+				throw message;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read native PNG fixture: ") + path;
+			return file.readAll();
+		};
+		try
+		{
+			check(deadline.elapsed() < 120000, "native legacy PNG toast timed out");
+			if (!global::_app || load_active() || global::mc_res == null_)
+				return true;
+			auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready || lastExport.Active())
+				return true;
+			ScopeAny scope(global::_app->id);
+			auto prepare = [&]() {
+				prefix = directory.filePath(frames == 3 ? "legacy-short" : "legacy-padded");
+				global::_app->timeline_region_start = IntType(0);
+				global::_app->timeline_region_end = IntType(frames);
+				global::_app->timeline_marker = IntType(1);
+				check(project_save(scope), "cannot save native PNG toast project");
+				projectBytes = read(project);
+				action_toolbar_export_movie(scope);
+				phase = 1;
+			};
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				check(directory.isValid(), "cannot create native PNG toast directory");
+				project_reset(scope);
+				const QString folder = directory.filePath("project");
+				check(QDir().mkpath(folder), "cannot create native PNG toast project");
+				project = QDir(folder).filePath("scene.miproject");
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(project);
+				global::_app->project_name = StringType("legacy PNG toast");
+				global::_app->project_video_width = IntType(64);
+				global::_app->project_video_height = IntType(66);
+				global::_app->project_tempo = IntType(30);
+				const IntType camera = new_tl(e_tl_type_CAMERA);
+				check(ObjTypeOpt(obj_timeline, camera) != nullptr, "cannot create native PNG camera");
+				tl_keyframe_add(ScopeAny(camera), IntType(10));
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				prepare();
+				return true;
+			}
+			if (phase == 1)
+			{
+				auto* popup = ObjTypeOpt(obj_popup, global::_app->popup_exportmovie);
+				if (!popup || global::_app->popup_current != popup->id)
+					return true;
+				action_toolbar_exportmovie_format(scope, StringType("png"));
+				action_toolbar_exportmovie_frame_rate(scope, IntType(30));
+				action_toolbar_export_renderer(scope, e_renderer_STANDARD);
+				const auto range = ReadNativeMovieRange(popup->framespersecond.ToReal());
+				check(range.selected && range.start == 0 && range.end == frames && range.frames == uint64_t(frames),
+					"legacy PNG toast range differs");
+				StartNativeMovieExport(scope, StringType(prefix + ".png"));
+				check(lastExport.Active() && !lastExport.mcpStarted && lastExport.type == "image_sequence" &&
+					lastExport.total == uint64_t(frames), "legacy PNG toast path did not start");
+				phase = 2;
+				return true;
+			}
+			check(lastExport.phase == ExportPhase::Succeeded && lastExport.frames == uint64_t(frames) &&
+				global::_app->window_state != "export_movie", "native PNG toast export did not complete");
+			const int digits = QString::number(frames).size();
+			QStringList names;
+			const QString stem = QFileInfo(prefix).fileName();
+			for (int i = 1; i <= frames; ++i)
+			{
+				const QString name = stem + "_" + QString("%1.png").arg(i, digits, 10, QLatin1Char('0'));
+				names.append(name);
+				const QImage image(directory.filePath(name));
+				check(!image.isNull() && image.width() == 64 && image.height() == 66, "native PNG toast output missing");
+			}
+			check(QDir(directory.path()).entryList(QStringList{stem + "_*.png"}, QDir::Files, QDir::Name) ==
+				names, "native PNG toast output names differ");
+			auto* toast = ObjTypeOpt(obj_toast, global::_app->toast_last.ToInt());
+			check(toast && toast->variant == e_toast_POSITIVE &&
+				toast->text == text_get({StringType("alert/export_movie")}) &&
+				ds_list_size(toast->actions) == 3, "native PNG toast missing successful action");
+			check(DsList(toast->actions).Value(IntType(1)).ToInt() == ID_open_url,
+				"native PNG toast action not open result");
+			const QString target = DsList(toast->actions).Value(IntType(2)).ToStr().QStr();
+			const QString expected = directory.filePath(names.front());
+			check(read(project) == projectBytes && !global::_app->project_changed &&
+				global::_app->timeline_marker == IntType(1), "native PNG toast export changed authored project");
+			if (frames == 3)
+				check(target == expected && QFileInfo(target).isFile(), "short PNG toast control does not open first frame");
+			else
+				check(target == expected && QFileInfo(target).isFile(), "padded PNG toast did not target first frame");
+			std::fprintf(stderr, "native legacy PNG toast %d-frame first SHA256 %s\n", frames,
+				QCryptographicHash::hash(read(expected), QCryptographicHash::Sha256).toHex().constData());
+			std::fflush(stderr);
+			if (frames == 3)
+			{
+				frames = 10;
+				prepare();
+				return true;
+			}
+			std::fprintf(stderr, "native legacy PNG toast opens actual padded first frame\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native legacy PNG toast failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeLegacyPngToastTest())
+			return;
 		if (RunNativeLegacyPngCollisionTest())
 			return;
 		if (RunNativeMovieHiddenAudioTest())

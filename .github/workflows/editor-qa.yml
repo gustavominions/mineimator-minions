@@ -520,13 +520,15 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/legacy-pack.log" 2>&1
             grep -F 'native legacy pack Save As and large cache isolation passed' "$smoke/legacy-pack.log"
           fi
-          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = project-io ]; then
             fixture="$smoke/world-lifecycle"
             python3 "$GITHUB_WORKSPACE/tests/world_lifecycle_fixture.py" "$fixture"
             MINEIMATOR_WORLD_LIFECYCLE_FIXTURE="$fixture" timeout 180 xvfb-run -a -e "$smoke/world-lifecycle-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/world-lifecycle.log" 2>&1
             grep -F 'world lifecycle checks passed' "$smoke/world-lifecycle.log"
             grep -F 'native dimension path baseline hides overworld roof' "$smoke/world-lifecycle.log"
+          fi
+          if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-move-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-move.log" 2>&1
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"

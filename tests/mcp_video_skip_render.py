@@ -101,6 +101,8 @@ with tempfile.TemporaryDirectory(prefix="native-video-skip-") as tmp:
     for j in [0,47,11]:
         assert preview(j)==selected[j],("reopen mismatch",j)
     assert project.read_bytes()==source
-    print("native video plane skip and seek exact PNGs "+json.dumps({"sequence":[digest(p) for p in refs],
-          "seek":{str(j):digest(p) for j,p in selected.items()}},sort_keys=True),flush=True)
+    hashes={"sequence":[digest(p) for p in refs],"seek":{str(j):digest(p) for j,p in selected.items()}}
+    expected={"seek":{"0":"cba766a10d6e7395c2bc3fc7524bbcc9c4d76256e000d32280735bc8ba11c775","1":"6f7a5666baaf230244f162ce6128405f80f58fbee4d944d9198803974fc76194","5":"e63584a495215e19df4a1a80e71fe9a92fcc897ac2b36ddbdffc9753d8fc4340","11":"d20cf347aefa9f7cde8d8bfb15db033bc8ea7c0fa06b41cd26bd45da24ac04b5","30":"c36dc5e70e90c745e01389fbfb937b90baa432a521c0baa23a84b9af5e72abd4","47":"619336c7cfe0ded8e976b66a7db05227de4658b819feda58b2bd156d66a12e34"},"sequence":["cba766a10d6e7395c2bc3fc7524bbcc9c4d76256e000d32280735bc8ba11c775","6f7a5666baaf230244f162ce6128405f80f58fbee4d944d9198803974fc76194","939e2a635ded3879d5706d6fbd128654af7c06cd908d2b5e04eae6ce26d05b81","17c13c017b1b26d6fac7175faee5e63dc162cfc7b27f5fb1c722e721d89c70a9","6437301454a031533361703c93cefde4438f021e443bfb8dc4a78ad86cd07f18","e63584a495215e19df4a1a80e71fe9a92fcc897ac2b36ddbdffc9753d8fc4340","cd9785811768c1569a088562b8f4208b48d8b05c416e2d48378656b6e6666f09","f51abeef59fbeb7bd08eeb500e2bb3612ac3d74c8e3acbeeaf88b66fca2571c6","ecab33e432da8b27e3712f9c765304cec938cb9e30f65702356798669dc81925","d48668bbaf82864220851e8ad1e15a4961a11b82efcef7e8c3b1df920f182123","165aedc344b44e47938fe490a5f2c634f049b242ea98e688342c095de35ca716","d20cf347aefa9f7cde8d8bfb15db033bc8ea7c0fa06b41cd26bd45da24ac04b5"]}
+    assert hashes==expected,("baseline PNG digest mismatch",hashes,expected)
+    print("native video plane skip and seek exact PNGs "+json.dumps(hashes,sort_keys=True),flush=True)
     call("project_action",action="new",name="video-skip-finished",folder=tmp)

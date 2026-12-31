@@ -1,4 +1,4 @@
-name: native look-at zero shear
+name: native look-at zero shear fix
 
 on:
   workflow_dispatch:

@@ -45,7 +45,11 @@ namespace CppProject
 				return -1;
 			double source = (progress + double(offset)) * pitch;
 			if (source >= double(samples))
+			{
+				if (samples > 0 && samples <= (int64_t(1) << 53) && source < 0x1p63)
+					return static_cast<int64_t>(source) % samples;
 				source = std::fmod(source, double(samples));
+			}
 			if (!(source >= 0 && source < double(samples)))
 				return -1;
 			return static_cast<int64_t>(source);
@@ -74,5 +78,81 @@ namespace CppProject
 		window.progress = double(begin - timing.first) + double(timing.start);
 		window.pitch = timing.pitch;
 		return window;
+	}
+
+	enum class AudioFadeCurve { Linear, EqualPower, SCurve };
+
+	struct AudioFadeEnvelope
+	{
+		double fadeInSeconds = 0.0;
+		double fadeOutSeconds = 0.0;
+		AudioFadeCurve curve = AudioFadeCurve::EqualPower;
+
+		static double Shape(double t, AudioFadeCurve c)
+		{
+			t = std::clamp(t, 0.0, 1.0);
+			switch (c)
+			{
+			case AudioFadeCurve::Linear: return t;
+			case AudioFadeCurve::EqualPower: return std::sin(t * 1.5707963267948966);
+			case AudioFadeCurve::SCurve: return t * t * (3.0 - 2.0 * t);
+			}
+			return t;
+		}
+
+		double GainAt(double localSeconds, double totalDurationSeconds) const
+		{
+			if (!(totalDurationSeconds > 0.0) || localSeconds < 0.0 || localSeconds > totalDurationSeconds)
+				return 0.0;
+			double g = 1.0;
+			if (fadeInSeconds > 0.0 && localSeconds < fadeInSeconds)
+				g *= Shape(localSeconds / fadeInSeconds, curve);
+			if (fadeOutSeconds > 0.0 && (totalDurationSeconds - localSeconds) < fadeOutSeconds)
+				g *= Shape((totalDurationSeconds - localSeconds) / fadeOutSeconds, curve);
+			return std::clamp(g, 0.0, 1.0);
+		}
+	};
+
+	struct StereoPanGains
+	{
+		double left = 0.7071067811865476;
+		double right = 0.7071067811865476;
+	};
+
+	inline StereoPanGains AudioStereoPanGain(double pan)
+	{
+		// Constant-power pan law: pan in [-1 (full left), +1 (full right)]
+		const double clamped = std::clamp(pan, -1.0, 1.0);
+		const double angle = (clamped + 1.0) * 0.7853981633974483; // [0, pi/2]
+		return { std::cos(angle), std::sin(angle) };
+	}
+
+	struct AudioAutomationPoint
+	{
+		double timeSeconds = 0.0;
+		double value = 1.0;
+	};
+
+	template<class Container>
+	inline double EvaluateAudioAutomation(const Container& points, double timeSeconds, double fallback = 1.0)
+	{
+		if (points.empty())
+			return fallback;
+		if (timeSeconds <= points.front().timeSeconds)
+			return points.front().value;
+		if (timeSeconds >= points.back().timeSeconds)
+			return points.back().value;
+		for (std::size_t i = 1; i < points.size(); ++i)
+		{
+			if (timeSeconds <= points[i].timeSeconds)
+			{
+				const double span = points[i].timeSeconds - points[i - 1].timeSeconds;
+				if (!(span > 0.0))
+					return points[i].value;
+				const double t = (timeSeconds - points[i - 1].timeSeconds) / span;
+				return points[i - 1].value + (points[i].value - points[i - 1].value) * t;
+			}
+		}
+		return points.back().value;
 	}
 }

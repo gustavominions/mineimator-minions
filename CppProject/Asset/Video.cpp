@@ -47,8 +47,9 @@ namespace CppProject
 		}
 
 		frame = av_frame_alloc();
+		selected = av_frame_alloc();
 		packet = av_packet_alloc();
-		if (!frame || !packet)
+		if (!frame || !selected || !packet)
 		{
 			error = "Could not allocate video decoder buffers";
 			return;
@@ -61,11 +62,12 @@ namespace CppProject
 		sws_freeContext(scaler);
 		av_packet_free(&packet);
 		av_frame_free(&frame);
+		av_frame_free(&selected);
 		avcodec_free_context(&codec);
 		avformat_close_input(&format);
 	}
 
-	bool Video::ReadFrame(QImage& output, double& seconds)
+	bool Video::ReadFrame(double& seconds)
 	{
 		while (true)
 		{
@@ -79,26 +81,14 @@ namespace CppProject
 					av_frame_unref(frame);
 					return false;
 				}
-				int64_t start = input->start_time == AV_NOPTS_VALUE ? 0 : input->start_time;
-				seconds = (frame->best_effort_timestamp - start) * av_q2d(input->time_base);
-				output = QImage(frame->width, frame->height, QImage::Format_RGBA8888);
-				scaler = sws_getCachedContext(scaler, frame->width, frame->height, (AVPixelFormat)frame->format,
-					frame->width, frame->height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
-				if (output.isNull() || !scaler)
+				if (frame->width <= 0 || frame->height <= 0 || !sws_isSupportedInput(static_cast<AVPixelFormat>(frame->format)))
 				{
-					error = "Could not allocate video texture";
+					error = "Could not convert video frame";
 					av_frame_unref(frame);
 					return false;
 				}
-				uint8_t* data[] = { output.bits(), nullptr, nullptr, nullptr };
-				int stride[] = { output.bytesPerLine(), 0, 0, 0 };
-				int rows = sws_scale(scaler, frame->data, frame->linesize, 0, frame->height, data, stride);
-				av_frame_unref(frame);
-				if (rows != output.height())
-				{
-					error = "Could not convert video frame";
-					return false;
-				}
+				int64_t start = input->start_time == AV_NOPTS_VALUE ? 0 : input->start_time;
+				seconds = (frame->best_effort_timestamp - start) * av_q2d(input->time_base);
 				return true;
 			}
 			if (result == AVERROR_EOF)
@@ -147,6 +137,27 @@ namespace CppProject
 		}
 	}
 
+	bool Video::ConvertFrame(AVFrame* selected, QImage& output)
+	{
+		output = QImage(selected->width, selected->height, QImage::Format_RGBA8888);
+		scaler = sws_getCachedContext(scaler, selected->width, selected->height, (AVPixelFormat)selected->format,
+			selected->width, selected->height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+		if (output.isNull() || !scaler)
+		{
+			error = "Could not allocate video texture";
+			return false;
+		}
+		uint8_t* data[] = { output.bits(), nullptr, nullptr, nullptr };
+		int stride[] = { output.bytesPerLine(), 0, 0, 0 };
+		int rows = sws_scale(scaler, selected->data, selected->linesize, 0, selected->height, data, stride);
+		if (rows != output.height())
+		{
+			error = "Could not convert video frame";
+			return false;
+		}
+		return true;
+	}
+
 	bool Video::FrameAt(double seconds)
 	{
 		if (!valid || !std::isfinite(seconds))
@@ -169,27 +180,42 @@ namespace CppProject
 			draining = false;
 			currentTime = -1;
 			nextTime = -1;
-			nextImage = QImage();
+			av_frame_unref(frame);
+			nextPending = false;
 		}
 
 		bool changed = false;
 		while (true)
 		{
-			if (nextImage.isNull())
+			if (!nextPending)
 			{
-				if (!ReadFrame(nextImage, nextTime))
+				if (!ReadFrame(nextTime))
 				{
 					if (!error.isEmpty())
 						valid = false;
-					return changed;
+					break;
 				}
+				nextPending = true;
 			}
-			if (!image.isNull() && currentTime >= 0 && nextTime > seconds)
-				return changed;
-			image = std::move(nextImage);
-			nextImage = QImage();
+			if ((changed || !image.isNull()) && currentTime >= 0 && nextTime > seconds)
+				break;
+			av_frame_unref(selected);
+			av_frame_move_ref(selected, frame);
+			nextPending = false;
 			currentTime = nextTime;
 			changed = true;
 		}
+		if (!changed)
+			return false;
+		QImage output;
+		const bool converted = ConvertFrame(selected, output);
+		av_frame_unref(selected);
+		if (!converted)
+		{
+			valid = false;
+			return false;
+		}
+		image = std::move(output);
+		return true;
 	}
 }

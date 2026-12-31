@@ -420,6 +420,18 @@ vec4 graphTint(vec2 uv, vec4 color)
 	if (uGraphCheckerCells < 0)
 	{
 		int rampMode = -uGraphCheckerCells;
+		if (rampMode > 512)
+		{
+			int stripeMode = rampMode - 512;
+			bool stripeVertical = stripeMode > 64;
+			int cells = stripeVertical ? stripeMode - 64 : stripeMode;
+			float axis = stripeVertical ? localUV.y : localUV.x;
+			float bands = float(cells * 2);
+			float bin = min(bands - 1.0, floor(axis * bands));
+			float parity = bin - 2.0 * floor(bin * 0.5);
+			color.rgb *= (parity >= 1.0 ? uGraphTintHigh : uGraphTintLow) / 255.0;
+			return color;
+		}
 		bool vertical = rampMode > 256;
 		int steps = vertical ? rampMode - 256 : rampMode;
 		float denominator = float(steps - 1);

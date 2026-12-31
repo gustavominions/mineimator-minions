@@ -8,13 +8,17 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/GradePresetFile.hpp"
+#include "Render/MaterialMapInspector.hpp"
 #include "Render/CameraLensService.hpp"
 
 namespace CppProject
 {
+	void CloseLightTemperatureEditor();
 	RealType project_load_template_update_model(Scope<obj_template> self)
 	{
 		if (is_undefined(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name)) || idVar(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name), version) <= self->model_version)
@@ -73,6 +77,11 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType disk = DsMap(map).Value(StringType("area_disk"));
+			self->area_disk = self->type == e_tl_type_AREA_LIGHT &&
+			(global::load_format == IntType(AreaDiskProjectFormat) || global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat)) &&
+			disk.IsBool() && BoolType(disk);
 			if (self->type == e_tl_type_MODIFIER)
 				self->modifier_type = clamp(value_get_real(DsMap(map).Value(/*"modifier_type"*/ STR(3409)), e_modifier_PATH), IntType(0), e_modifier_amount - IntType(1));
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
@@ -904,8 +913,11 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		ClosePoseLibraryDialog();
+		GradePresetFile::CloseDialog();
 		MaterialGraph::CloseEditor();
+		CloseMaterialMapInspector();
 		CameraLens::CloseEditor();
+		CloseLightTemperatureEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/mcp_sparse_order_contract.py'
+      - 'tests/mcp_sparse_order_bench.py'
       - 'CppProject/Generated/Scripts47.cpp'
       - 'CppProject/Generated/Scripts60.cpp'
       - 'CppProject/Generated/Scripts63.cpp'
@@ -116,11 +117,11 @@ jobs:
             exit 1
           fi
 
-      - name: native sparse order contract isolation
+      - name: native adaptive sparse order ABBA
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/sparse-order-contract"
+          root="$RUNNER_TEMP/adaptive-sparse-order"
           mkdir -p "$root/shared"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -128,11 +129,17 @@ jobs:
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
-          export MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC=1
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           run_phase() (
             set -euo pipefail
             phase="$1"
+            flags=()
+            if [ "$phase" = adaptive-alias ]; then
+              export MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC=1
+              flags=(--verbose-logs)
+            else
+              unset MINEIMATOR_SPARSE_CONTRACT_DIAGNOSTIC
+            fi
             smoke="$root/$phase"
             mkdir -p "$smoke"/{home,config,cache,data,runtime}
             chmod 700 "$smoke/runtime"
@@ -142,7 +149,7 @@ jobs:
             export MINEIMATOR_SPARSE_ORDER_CONTROL="$smoke/mode"
             printf A > "$MINEIMATOR_SPARSE_ORDER_CONTROL"
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
-              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" --verbose-logs > "$smoke/editor.log" 2>&1 &
+              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" "${flags[@]}" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
             cleanup() {
               if kill -0 "$wrapper" 2>/dev/null; then
@@ -168,24 +175,29 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_contract.py" --disposable-editor "$port" \
-              --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" \
-              --fixture-root "$root/shared" --phase "$phase" | tee "$smoke/contract.log"
+            if [ "$phase" = abba ]; then
+              python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_bench.py" --disposable-editor "$port" \
+                --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" | tee "$smoke/bench.log"
+            else
+              python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order_contract.py" --disposable-editor "$port" \
+                --editor-pid "$(cat "$smoke/editor.pid")" --trace "$smoke/editor.log" --control "$MINEIMATOR_SPARSE_ORDER_CONTROL" \
+                --fixture-root "$root/shared" --phase "$phase" | tee "$smoke/contract.log"
+            fi
           )
-          run_phase fractional
-          grep -F 'native fractional-only fallback survives exact A/B save and render' "$root/fractional/contract.log"
-          run_phase duplicate-a
-          grep -F 'native duplicate alias baseline A-to-A failed during orphan keyframe teardown' "$root/duplicate-a/contract.log"
-          grep -F 'SPARSE_CONTRACT_ORPHAN_DESTROY missing_timeline=' "$root/duplicate-a/editor.log"
-          run_phase duplicate-b
-          grep -F 'native duplicate alias first-open sparse/dense outputs exact' "$root/duplicate-b/contract.log"
+          run_phase abba
+          grep -F 'native adaptive sparse order ABBA exact output and branch controls passed' "$root/abba/bench.log"
+          for workload in tiny dense medium wide_dense sparse_boundary long_sparse fractional_long; do
+            grep -F "native sparse-order exact source, ordered keys, persisted bytes and PNG: $workload" "$root/abba/bench.log"
+          done
+          run_phase adaptive-alias
+          grep -F 'native adaptive alias first-open falls back to dense with existing duplicate classification' "$root/adaptive-alias/contract.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sparse-order-contract
+          name: adaptive-sparse-order
           path: |
-            ${{ runner.temp }}/sparse-order-contract/*/*.log
-            ${{ runner.temp }}/sparse-order-contract/*/*.txt
+            ${{ runner.temp }}/adaptive-sparse-order/*/*.log
+            ${{ runner.temp }}/adaptive-sparse-order/*/*.txt
           if-no-files-found: error

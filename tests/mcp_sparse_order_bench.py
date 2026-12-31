@@ -89,8 +89,10 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
         ("tiny", 1, [0,3,6], 3),
         ("dense", 32, list(range(64)), 31),
         ("medium", 48, [0,24,48,72,96,128,160,192,224,256,384,512], 192),
+        ("wide_dense", 16, [i*32 for i in range(129)], 2048),
+        ("sparse_boundary", 64, [0,1024,2048,4095], 2048),
         ("long_sparse", 96, [0,4000,12000,25000], 12000),
-        ("contract", 3, [0,1,10], 4),
+        ("fractional_long", 3, [0,1,12000,25000], 12000),
     ]
     for label,count,frames,sample in cases:
         doc = copy.deepcopy(seed)
@@ -110,9 +112,7 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
                 values.update({"POS_X":(i%12-6)*14+j*2, "POS_Y":(i//12-4)*14+j,
                                "POS_Z":0, "ROT_Z":j%36, "TRANSITION":"linear"})
                 keys[str(frame)] = values
-            if label == "contract" and i == 0:
-                keys["01"] = dict(keys["1"], POS_X=123)
-            if label == "contract" and i == 1:
+            if label == "fractional_long":
                 keys["1.5"] = keys.pop("1")
             row["keyframes"] = keys
             doc["timelines"].append(row)
@@ -142,10 +142,14 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
             row = open_mode(mode)
             if mode == "A":
                 assert row["sparse_tracks"] == 0 and row["sparse_entries"] == 0
-            if label == "long_sparse":
-                assert row["dense_slots"] >= count*(frames[-1]+1) if mode == "A" else row["sparse_entries"] >= count*len(frames)
-            if label == "contract" and mode == "B":
-                assert row["dense_tracks"] >= 1 and row["sparse_tracks"] >= 1
+            if mode == "B":
+                if label in ("sparse_boundary", "long_sparse"):
+                    assert row["sparse_tracks"] == count and row["sparse_entries"] == count*len(frames), row
+                    assert row["avoided_slots"] == count*(frames[-1]+1), row
+                else:
+                    assert row["sparse_tracks"] == 0 and row["sparse_entries"] == 0, row
+            if mode == "A":
+                assert row["dense_slots"] >= count*(frames[-1]+1), row
             dest = folder / f"{label}-canonical-{r}.miproject"
             assert call("project_action", action="save", path=str(dest))["saved"]
             persisted = dest.read_bytes()
@@ -155,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
             for i,sid in enumerate(authored_ids):
                 positions = [float(key) for key in saved_rows[sid]["keyframes"]]
                 expected = [float(frame) for frame in frames]
-                if label == "contract" and i == 1:
+                if label == "fractional_long":
                     expected[1] = 1.5
                 assert positions == expected, (label,sid,positions,expected)
             png = call("render_camera_frame", image=True, camera_save_id=camera, renderer="standard",
@@ -177,4 +181,4 @@ with tempfile.TemporaryDirectory(prefix="sparse-order-") as directory:
                 summary[key] = statistics.median(r[key] for r in selected)
             print("sparse-order-summary " + json.dumps(summary, sort_keys=True), flush=True)
         print("native sparse-order exact source, ordered keys, persisted bytes and PNG: " + label, flush=True)
-print("native sparse order ABBA baseline and trial exact output passed", flush=True)
+print("native adaptive sparse order ABBA exact output and branch controls passed", flush=True)

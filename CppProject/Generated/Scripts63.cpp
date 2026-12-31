@@ -446,25 +446,46 @@ namespace CppProject
 					QElapsedTimer preflight;
 					preflight.start();
 					const auto* frameMap = FindSubAssetOpt(StringHashMap, Map, kfmap.ToInt());
-					sparseOrder = frameMap && !frameMap->hash.isEmpty();
-					if (sparseOrder)
+					bool wide = false;
+					if (frameMap)
+						for (auto it = frameMap->hash.constBegin(); it != frameMap->hash.constEnd(); ++it)
+							if (it.key().GetLength() >= 4)
+							{
+								wide = true;
+								break;
+							}
+					if (wide)
 					{
+						sparseOrder = true;
 						for (auto it = frameMap->hash.constBegin(); it != frameMap->hash.constEnd(); ++it)
 						{
-							const VarType parsed = string_get_real(it.key());
-							if (!parsed.IsAnyReal())
+							const QString text = it.key().QStr();
+							if (text.isEmpty() || text.size() > 7 ||
+								(text.size() > 1 && text.at(0) == QLatin1Char('0')))
 							{
 								sparseOrder = false;
 								break;
 							}
-							const double frame = parsed.ToReal();
-							if (!std::isfinite(frame) || frame < 0 || frame > 1000000 || std::floor(frame) != frame)
+							IntType frame = 0;
+							for (QChar c : text)
+							{
+								const int digit = int(c.unicode()) - int('0');
+								if (digit < 0 || digit > 9)
+								{
+									sparseOrder = false;
+									break;
+								}
+								frame = frame * 10 + digit;
+							}
+							if (!sparseOrder || frame > 1000000)
 							{
 								sparseOrder = false;
 								break;
 							}
-							maxFrame = std::max(maxFrame, IntType(frame));
+							maxFrame = std::max(maxFrame, frame);
 						}
+						sparseOrder = sparseOrder && maxFrame + 1 >= 4096 &&
+							maxFrame + 1 >= IntType(frameMap->hash.size()) * 128;
 						if (sparseOrder)
 							sparseFrames.reserve(size_t(frameMap->hash.size()));
 					}

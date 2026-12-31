@@ -16,7 +16,7 @@ parser.add_argument("--editor-pid", required=True, type=int)
 parser.add_argument("--trace", required=True, type=Path)
 parser.add_argument("--control", required=True, type=Path)
 parser.add_argument("--fixture-root", required=True, type=Path)
-parser.add_argument("--phase", required=True, choices=("fractional","duplicate-a","duplicate-b"))
+parser.add_argument("--phase", required=True, choices=("fractional","duplicate-a","duplicate-b","adaptive-alias"))
 args = parser.parse_args()
 root = args.fixture_root.resolve()
 root.mkdir(parents=True, exist_ok=True)
@@ -92,6 +92,33 @@ def process_exited():
 
 
 ready()
+if args.phase=="adaptive-alias":
+    call("project_action",action="new",name="adaptive-alias-seed",folder=str(root))
+    call("set_playback",tempo=30,marker=0,playing=False)
+    cube=call("create_object",type="cube",name="contract cube")["save_id"]
+    camera=call("create_object",type="camera",name="contract camera")["save_id"]
+    call("camera_look_at",save_id=camera,pos=[-100,-70,50],target=[0,0,0])
+    call("set_environment",ground_show=False,sky_clouds_show=False)
+    for frame,x in ((0,0),(1,10),(10,20)):
+        call("set_timeline_values",save_id=cube,frame=frame,values={"POS_X":x,"TRANSITION":"linear"})
+    seed=json.loads(Path(call("project_action",action="save")["path"]).read_bytes())
+    seed["project"]["name"]="adaptive alias"
+    item=next(row for row in seed["timelines"] if row["id"]==cube)
+    keys=item["keyframes"]
+    assert set(keys)=={"0","1","10"},keys
+    keys["25000"]=keys.pop("10")
+    keys["01"]=dict(keys["1"],POS_X=33)
+    path=root/"adaptive-alias.miproject"
+    original=json.dumps(seed,separators=(",",":")).encode()
+    path.write_bytes(original)
+    native=open_contract(path,"B",1)
+    assert native["sparse_tracks"]==0 and native["sparse_entries"]==0 and native["dense_slots"]>=25001,native
+    saved,png,keys=snapshot(path,"adaptive-alias-first",{"cube":cube,"camera":camera},[0,1,25000])
+    assert keys["1"]["POS_X"] in (10,33),keys
+    assert path.read_bytes()==original
+    print("native adaptive alias first-open falls back to dense with existing duplicate classification",
+          {"winner":keys["1"]["POS_X"],"saved_sha256":hashlib.sha256(saved).hexdigest(),"png":png},flush=True)
+    raise SystemExit(0)
 if args.phase=="fractional":
     call("project_action",action="new",name="contract-seed",folder=str(root))
     call("set_playback",tempo=30,marker=0,playing=False)

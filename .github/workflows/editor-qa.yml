@@ -654,6 +654,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_ANIMATION_CLIP_RANGE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/clip-range-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/clip-range-ui.log" 2>&1
             grep -F 'native selected clip range captures inclusive normalized keys, read-only fill, history and persistence passed' "$smoke/clip-range-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-playhead-ui-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/pose-playhead-ui.log" 2>&1 || { tail -120 "$smoke/pose-playhead-ui.log"; exit 1; }
+            grep -F 'native pose playhead fills only valid integer destination and preserves pinned rig, grouped history and persistence passed' "$smoke/pose-playhead-ui.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
             grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"

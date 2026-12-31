@@ -2,6 +2,9 @@
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
+#include "Animation/PoseLibraryDialog.hpp"
+#include "Animation/PoseLibraryService.hpp"
+#include <QListWidget>
 #include "Animation/AnimationLayerMixer.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
 #include <QListWidget>
@@ -2237,6 +2240,263 @@ namespace CppProject
 		catch (const std::exception& error)
 		{
 			std::fprintf(stderr,"native clip range failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
+	static void CheckNativePosePlayheadUi(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(), "Native pose playhead fixture directory failed");
+		const QString file=directory.filePath("pose-playhead.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("pose-playhead");
+		global::_app->project_file=StringType(file);
+		auto createRig=[&]() -> obj_timeline* {
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench, "Native pose playhead bench missing");
+			const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new, oldModel=bench->model_name;
+			bench->model_name=StringType("human");
+			global::_app->bench_tab=e_bench_tab_CHARACTER;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model_name=oldModel;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_CHARACTER)
+						return tl;
+			throw QString("Native pose playhead rig missing");
+		};
+		auto* rig=createRig();
+		auto* other=createRig();
+		const QString rigId=rig->save_id.ToStr().QStr(), otherId=other->save_id.ToStr().QStr();
+		check(rig!=other && !rigId.isEmpty() && !otherId.isEmpty(), "Native pose playhead rigs missing");
+		auto animate=[&](double marker) {
+			global::_app->timeline_marker=RealType(marker);
+			app_update_animate(scope,false,null_,true);
+		};
+		auto success=[&](const PoseActionResult& result) {
+			check(result.error.isEmpty(), result.error);
+			return result.value;
+		};
+		animate(0);
+		const auto neutral=success(CaptureNativePose(rig))["pose"].toObject();
+		check(success(CaptureNativePose(other))["pose"].toObject()==neutral, "Native pose playhead rigs differ");
+		auto recipe=neutral;
+		auto parts=recipe["parts"].toObject();
+		check(parts.contains("left_arm") && parts.contains("right_arm"), "Native pose playhead human parts missing");
+		for (const QString& name : {QString("left_arm"),QString("right_arm")})
+		{
+			auto part=parts[name].toObject();
+			part["rotation"]=QJsonArray{12,23,34};
+			parts[name]=part;
+		}
+		recipe["parts"]=parts;
+		success(ApplyNativePose(rig,recipe,0));
+		success(ApplyNativePose(rig,neutral,12));
+		success(ApplyNativePose(other,neutral,0));
+		success(ApplyNativePose(other,neutral,12));
+		animate(0);
+		check(success(CaptureNativePose(rig))["pose"].toObject()==recipe, "Native pose playhead source pose missing");
+		const auto entry=success(ExecutePoseLibraryAction({{"action","capture"},{"save_id",rigId},{"name","playhead pose"}}));
+		const QString poseId=entry["id"].toString();
+		check(!poseId.isEmpty() && entry["pose"].toObject()==recipe, "Native pose playhead catalog missing");
+		auto catalog=[&] { return success(ExecutePoseLibraryAction({{"action","get"},{"pose_id",poseId}})); };
+		tl_deselect_all();
+		tl_select(ScopeAny(rig->id));
+		app_update_tl_edit(scope);
+		QueuePoseLibraryDialog();
+		qApp->processEvents();
+		QPointer<QDialog> dialog;
+		for (auto* widget : QApplication::topLevelWidgets())
+			if (widget->objectName()=="poseLibraryDialog")
+				dialog=qobject_cast<QDialog*>(widget);
+		check(dialog && dialog->isVisible(), "Native pose playhead dialog absent");
+		auto* usePlayhead=dialog->findChild<QPushButton*>("poseUsePlayhead");
+		auto* apply=dialog->findChild<QPushButton*>("apply");
+		auto* frame=dialog->findChild<QLineEdit*>("frame");
+		auto* name=dialog->findChild<QLineEdit*>("name");
+		auto* grouped=dialog->findChild<QCheckBox*>("grouped");
+		auto* poses=dialog->findChild<QListWidget*>("poses");
+		auto* status=dialog->findChild<QLabel*>("poseLibraryStatus");
+		check(usePlayhead && usePlayhead->isVisible() && usePlayhead->isEnabled() && apply && frame &&
+			name && grouped && poses && status && frame->text()=="0" && poses->currentItem() &&
+			poses->currentItem()->data(Qt::UserRole).toString()==poseId, "Native pose playhead controls missing or initial state wrong");
+		auto findRig=[&](const QString& save) {
+			auto* tl=ObjTypeOpt(obj_timeline,save_id_find(StringType(save)).ToInt());
+			check(tl && tl->type==e_tl_type_CHARACTER, "Native pose playhead rig lost");
+			return tl;
+		};
+		auto rotations=[&] {
+			QJsonObject result;
+			for (const QString& id : {rigId,otherId})
+			{
+				QJsonObject model;
+				const auto* root=findRig(id);
+				for (IntType n : Object::GetAll(ID_obj_timeline))
+					if (const auto* tl=ObjTypeOpt(obj_timeline,n); tl && tl->type==e_tl_type_MODEL_PART && tl->part_of==root->id)
+					{
+						QJsonObject keys;
+						const auto* list=FindList(tl->keyframe_list);
+						check(list, "Native pose playhead key list lost");
+						for (const auto& item : list->vec)
+						{
+							const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt());
+							check(key, "Native pose playhead key missing");
+							keys[QString::number(key->position.ToReal(),'g',17)]=QJsonArray{
+								key->value.Value(e_value_ROT_X).ToReal(),key->value.Value(e_value_ROT_Y).ToReal(),key->value.Value(e_value_ROT_Z).ToReal()};
+						}
+						check(keys.size()==2 && keys.contains("0") && keys.contains("12"), "Native pose playhead keyframe inventory wrong");
+						model[tl->model_part_name.ToStr().QStr()]=keys;
+					}
+				check(model.size()==parts.size(), "Native pose playhead rig inventory wrong");
+				result[id]=model;
+			}
+			return result;
+		};
+		auto rawKeys=[] {
+			QVector<VarType> result;
+			for (IntType n : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,n))
+				{
+					result << VarType(n) << VarType(key->position);
+					for (IntType v=0; v<e_value_amount; ++v)
+						result << tl_value_get_save_id(v,key->value.Value(v));
+				}
+			return result;
+		};
+		auto state=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::tl_edit,global::tl_edit_amount,
+				global::_app->history_amount,global::_app->history_pos,global::_app->project_changed};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+					result << VarType(id) << VarType(tl->selected) << VarType(tl->keyframe_select_amount);
+			for (IntType id : Object::GetAll(ID_obj_keyframe))
+				if (const auto* key=ObjTypeOpt(obj_keyframe,id))
+					result << VarType(id) << VarType(key->selected);
+			return result;
+		};
+		const auto beforeRot=rotations();
+		auto expected=beforeRot;
+		auto model=expected[rigId].toObject();
+		for (auto it=parts.constBegin(); it!=parts.constEnd(); ++it)
+		{
+			auto keys=model[it.key()].toObject();
+			keys["12"]=it.value().toObject()["rotation"];
+			model[it.key()]=keys;
+		}
+		expected[rigId]=model;
+		check(expected!=beforeRot, "Native pose playhead fixture lacks authored difference");
+		check(project_save(scope) && !global::_app->project_changed, "Native pose playhead initial save failed");
+		tl_deselect_all();
+		tl_select(ScopeAny(other->id));
+		app_update_tl_edit(scope);
+		frame->setText("3");
+		name->setText("untouched draft");
+		grouped->setChecked(true);
+		auto readOnly=[&](double marker, const QString& wanted, const QString& message) {
+			animate(marker);
+			const auto before=state(), raw=rawKeys();
+			usePlayhead->click();
+			check(frame->text()==wanted && status->text().contains(message) && name->text()=="untouched draft" &&
+				grouped->isChecked() && poses->currentItem()->data(Qt::UserRole).toString()==poseId &&
+				state()==before && rawKeys()==raw && rotations()==beforeRot && catalog()==entry,
+				"Native pose playhead fill changed editor state, draft, selection, catalog or keys");
+		};
+		readOnly(5.5,"3","nonnegative integer");
+		readOnly(12,"12","set to playhead");
+		readOnly(12,"12","set to playhead");
+		const auto history=global::_app->history_amount;
+		check(!global::_app->project_changed && global::_app->history_pos==0 && apply->isEnabled(), "Native pose playhead clean apply setup failed");
+		apply->click();
+		check(status->text().contains("One undo") && rotations()==expected && catalog()==entry &&
+			global::_app->history_amount==history+1 && global::_app->history_pos==0 && global::_app->project_changed,
+			"Native pose playhead grouped apply changed wrong rig, frame or history");
+		action_toolbar_undo(scope);
+		check(rotations()==beforeRot && catalog()==entry && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==1, "Native pose playhead undo failed");
+		action_toolbar_redo(scope);
+		check(rotations()==expected && catalog()==entry && global::_app->history_amount==history+1 &&
+			global::_app->history_pos==0, "Native pose playhead redo failed");
+		animate(12);
+		check(success(CaptureNativePose(rig))["pose"].toObject()==recipe &&
+			success(CaptureNativePose(other))["pose"].toObject()==neutral, "Native pose playhead applied preview differs");
+		check(project_save(scope) && !global::_app->project_changed, "Native pose playhead save failed");
+		auto authored=[&] {
+			QFile saved(file);
+			check(saved.open(QIODevice::ReadOnly), "Native pose playhead saved file missing");
+			QJsonParseError error;
+			const auto document=QJsonDocument::fromJson(saved.readAll(),&error);
+			check(error.error==QJsonParseError::NoError && document.isObject(), "Native pose playhead invalid persisted project");
+			QJsonObject result;
+			for (const auto& value : document.object()["timelines"].toArray())
+			{
+				const auto row=value.toObject();
+				check(!row["id"].toString().isEmpty(), "Native pose playhead persisted timeline ID missing");
+				result[row["id"].toString()]=QJsonObject{{"defaults",row["default_values"]},{"keyframes",row["keyframes"]}};
+			}
+			check(result.size()>=2+2*parts.size(), "Native pose playhead serialized keys incomplete");
+			return result;
+		};
+		const auto persisted=authored();
+		check(project_load(scope,StringType(file),true), "Native pose playhead reopen failed");
+		animate(12);
+		check(rotations()==expected && catalog()==entry && success(CaptureNativePose(findRig(rigId)))["pose"].toObject()==recipe &&
+			success(CaptureNativePose(findRig(otherId)))["pose"].toObject()==neutral && !global::_app->project_changed,
+			"Native pose playhead reopened keys, preview or pose differ");
+		check(project_save(scope) && !global::_app->project_changed && authored()==persisted,
+			"Native pose playhead canonical resave differs");
+		qApp->processEvents();
+		check(!dialog || !dialog->isVisible(), "Native pose playhead dialog survived reset");
+		std::fprintf(stderr,"native pose playhead fills only valid integer destination and preserves pinned rig, grouped history and persistence passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativePosePlayheadUiTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_POSE_PLAYHEAD_UI_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native pose playhead startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativePosePlayheadUi(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native pose playhead failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native pose playhead failed: %s\n",error.what());
 			std::fflush(stderr);
 			qApp->exit(1);
 		}
@@ -5186,7 +5446,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativeLayerMoveToPlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

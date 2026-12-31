@@ -561,6 +561,7 @@ namespace CppProject
 	IntType surface_get_texture(IntType);
 	IntType surface_get_width(IntType);
 	VarType surface_getpixel(IntType, IntType, IntType);
+	VarType surface_getpixel_once(IntType, IntType, IntType);
 	IntType surface_getpixel_ext(IntType, IntType, IntType);
 	void surface_reset_target();
 	void surface_resize(IntType, IntType, IntType);

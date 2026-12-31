@@ -927,6 +927,7 @@ namespace CppProject
 		DefineObjectMember(ID_obj_timeline, M_video_spatial, video_spatial, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_video_texture, video_texture, INTEGER_t);
 		DefineObjectMember(ID_obj_timeline, M_video_sound_play_index, video_sound_play_index, INTEGER_t);
+		DefineObjectMember(ID_obj_timeline, M_area_disk, area_disk, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror, planar_mirror, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror_mix, planar_mirror_mix, VARIANT_t);
 		DefineObjectMember(ID_obj_timeline, M_planar_mirror_roughness, planar_mirror_roughness, VARIANT_t);

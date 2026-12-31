@@ -8,6 +8,9 @@
 
 #include "Scripts.hpp"
 #include "Render/RenderPassProfile.hpp"
+#include "Asset/Surface.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include "AppHandler.hpp"
 
 namespace CppProject
 {
@@ -677,8 +680,75 @@ namespace CppProject
 		surface_reset_target();
 	}
 	
+	struct ProjectedClearReuse
+	{
+		Surface* white = nullptr;
+		FrameBuffer* whiteBuffer = nullptr;
+		IntType whiteId = null_, whiteTexture = 0;
+		QSize whiteSize;
+
+		void Reset()
+		{
+			white = nullptr;
+			whiteBuffer = nullptr;
+			whiteId = null_;
+			whiteTexture = 0;
+			whiteSize = QSize();
+		}
+
+		void BeforeRequire(IntType id, IntType side)
+		{
+			if (!white)
+				return;
+			auto* surface = FindSurface(id);
+			if (id != whiteId || surface != white || !surface ||
+				surface->frameBuffer != whiteBuffer || !surface->frameBuffer ||
+				surface->size != whiteSize || surface->frameBuffer->size != whiteSize ||
+				whiteSize != QSize(side, side) || surface->frameBuffer->GetColorTexId() != whiteTexture)
+				Reset();
+		}
+
+		void Clear(IntType id, IntType side, IntType bound, bool casting, bool cached)
+		{
+			if (!IS_OPENGL)
+			{
+				draw_clear(c_white);
+				return;
+			}
+			auto* surface = FindSurface(id);
+			auto* buffer = surface ? surface->frameBuffer : nullptr;
+			const bool targetValid = side > 0 && bound == 1 && surface && buffer && GFX->surface == surface &&
+				buffer->format == surface_r32float && !buffer->depthOnly && buffer->depthBuffer &&
+				surface->size == QSize(side, side) && buffer->size == surface->size &&
+				buffer->GetColorTexId() != 0;
+			const bool safe = targetValid && !casting && !cached && !GFX->clipEnabled &&
+				GFX->colorWriteMask == 15 && GFX->targetWriteDisableMask == 0;
+			const bool reusable = safe && white == surface && whiteBuffer == buffer &&
+				whiteId == id && whiteSize == surface->size && whiteTexture == buffer->GetColorTexId();
+			if (reusable)
+			{
+				GFX->glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+				GL_CHECK_ERROR();
+				GFX->ClearDepth();
+			}
+			else
+				draw_clear(c_white);
+			if (safe)
+			{
+				white = surface;
+				whiteBuffer = buffer;
+				whiteId = id;
+				whiteSize = surface->size;
+				whiteTexture = buffer->GetColorTexId();
+			}
+			else
+				Reset();
+		}
+	};
+
 	void render_high_shadows(ScopeAny self)
 	{
+		ProjectedClearReuse projectedClear;
 		VarType resultsurftemp, specresultsurftemp;
 		ArrType sampleoffset, lightlist, lightplanes;
 		BoolType sunout, sundirect;
@@ -710,11 +780,11 @@ namespace CppProject
 			}
 			if (self->type == e_tl_type_POINT_LIGHT && !(self->shadows > 0))
 			{
-				if (tl_get_light_visible(self, lightplanes))
+				if (self->mode_visible.Value(global::renderer_current) && tl_get_light_visible(self, lightplanes))
 					ds_list_add({ global::render_shadowless_point_list, self->id });
 				continue;
 			}
-			if (self->type == e_tl_type_AREA_LIGHT && (max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0) || max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) <= IntType(0)))
+			if (self->type == e_tl_type_AREA_LIGHT && (max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) }) <= IntType(0) || (!(self->area_disk > 0) && max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) <= IntType(0))))
 				continue;
 			lightlist.Append(self->id);
 		}
@@ -782,6 +852,7 @@ namespace CppProject
 					continue;
 				if (self->type == e_tl_type_POINT_LIGHT)
 				{
+					projectedClear.Reset();
 					if (!(self->shadows > 0))
 					{
 						ds_list_add({ global::render_shadowless_point_list, self->id });
@@ -890,6 +961,7 @@ namespace CppProject
 						global::render_alpha_hash = global::render_alpha_hash_shadows;
 						global::render_alpha_hash_force = true;
 						StringType spotkey = /*"spot:"*/ STR(3566) + self->save_id;
+						projectedClear.BeforeRequire(global::render_surface_spot_buffer.ToInt(), global::_app->project_render_shadows_spot_buffer_size.ToInt());
 						if (global::render_shadow_cache_enabled)
 							global::render_surface_spot_buffer = render_shadow_cache_surface(spotkey, global::_app->project_render_shadows_spot_buffer_size, global::_app->project_render_shadows_spot_buffer_size);
 						else
@@ -897,10 +969,11 @@ namespace CppProject
 						
 						if (!global::render_shadow_cache_enabled || !ds_map_exists(global::render_shadow_cache_ready, spotkey))
 						{
-							surface_set_target((IntType)(global::render_surface_spot_buffer));
+							const IntType bound = surface_set_target((IntType)(global::render_surface_spot_buffer));
 						{
 							gpu_set_blendmode_ext(bm_one, bm_zero);
-							draw_clear(c_white);
+							projectedClear.Clear(global::render_surface_spot_buffer.ToInt(), global::_app->project_render_shadows_spot_buffer_size.ToInt(),
+								bound, self->shadows > 0, global::render_shadow_cache_enabled);
 							render_world_start_light(self->world_pos, lookat, sampleoffset, self->id);
 							if (self->shadows > 0)
 								render_world(ScopeAny(self), e_render_mode_HIGH_LIGHT_SPOT_DEPTH);
@@ -939,14 +1012,19 @@ namespace CppProject
 						{
 							VarType areasizex = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_X) });
 							VarType areasizez = max({ IntType(0), self->value.Value(e_value_LIGHT_AREA_SIZE_Z) });
+							if (self->area_disk > 0)
+								areasizez = areasizex;
 							if (areasizex <= IntType(0) || areasizez <= IntType(0))
 								continue;
 							StringType areakey = /*"area:"*/ STR(3567) + self->save_id + /*":"*/ STR(1187) + string(areasizex) + /*":"*/ STR(1187) + string(areasizez);
+							if (self->area_disk > 0)
+								areakey += StringType(":disk");
 							sampleoffset = point3D(IntType(0));
 							VecType lookat = point3D_mul_matrix(vec3(0.0001, IntType(1), IntType(0)), self->matrix);
 							global::aa_matrix = MAT_IDENTITY;
 							global::render_alpha_hash = global::render_alpha_hash_shadows;
 							global::render_alpha_hash_force = true;
+							projectedClear.BeforeRequire(global::render_surface_spot_buffer.ToInt(), global::_app->project_render_shadows_spot_buffer_size.ToInt());
 							if (global::render_shadow_cache_enabled)
 								global::render_surface_spot_buffer = render_shadow_cache_surface(areakey, global::_app->project_render_shadows_spot_buffer_size, global::_app->project_render_shadows_spot_buffer_size);
 							else
@@ -954,10 +1032,11 @@ namespace CppProject
 							
 							if (!global::render_shadow_cache_enabled || !ds_map_exists(global::render_shadow_cache_ready, areakey))
 							{
-								surface_set_target((IntType)(global::render_surface_spot_buffer));
+								const IntType bound = surface_set_target((IntType)(global::render_surface_spot_buffer));
 							{
 								gpu_set_blendmode_ext(bm_one, bm_zero);
-								draw_clear(c_white);
+								projectedClear.Clear(global::render_surface_spot_buffer.ToInt(), global::_app->project_render_shadows_spot_buffer_size.ToInt(),
+									bound, self->shadows > 0, global::render_shadow_cache_enabled);
 								render_world_start_light(self->world_pos, lookat, sampleoffset, self->id);
 								if (self->shadows > 0)
 									render_world(ScopeAny(self), e_render_mode_HIGH_LIGHT_SPOT_DEPTH);

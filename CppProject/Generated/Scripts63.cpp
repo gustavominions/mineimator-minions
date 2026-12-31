@@ -8,13 +8,65 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
+#include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Render/MaterialGraphEditor.hpp"
+#include "Render/GradePresetFile.hpp"
+#include "Render/MaterialMapInspector.hpp"
 #include "Render/CameraLensService.hpp"
+#include <QElapsedTimer>
+#include <QFile>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
 
 namespace CppProject
 {
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	struct SparseOrderTrial
+	{
+		char mode = 0;
+		qint64 denseSlots = 0, sparseEntries = 0, avoidedSlots = 0, sparseTracks = 0, denseTracks = 0;
+		qint64 preflightNs = 0, keyframeNs = 0;
+		QElapsedTimer total;
+	};
+	static SparseOrderTrial sparseOrderTrial;
+
+	void BeginSparseOrderTrial()
+	{
+		sparseOrderTrial = {};
+		const QString path = qEnvironmentVariable("MINEIMATOR_SPARSE_ORDER_CONTROL");
+		if (path.isEmpty())
+			return;
+		QFile file(path);
+		if (!file.open(QIODevice::ReadOnly))
+			return;
+		const QByteArray mode = file.read(3).trimmed();
+		if (mode == "A" || mode == "B")
+		{
+			sparseOrderTrial.mode = mode.at(0);
+			sparseOrderTrial.total.start();
+		}
+	}
+
+	void EndSparseOrderTrial()
+	{
+		if (!sparseOrderTrial.mode)
+			return;
+		const auto& trial = sparseOrderTrial;
+		std::fprintf(stderr, "SPARSE_ORDER %c native_ns=%lld keyframe_ns=%lld preflight_ns=%lld dense_slots=%lld sparse_entries=%lld avoided_slots=%lld dense_tracks=%lld sparse_tracks=%lld variant_bytes=%zu\n",
+			trial.mode, static_cast<long long>(trial.total.nsecsElapsed()), static_cast<long long>(trial.keyframeNs),
+			static_cast<long long>(trial.preflightNs), static_cast<long long>(trial.denseSlots),
+			static_cast<long long>(trial.sparseEntries), static_cast<long long>(trial.avoidedSlots),
+			static_cast<long long>(trial.denseTracks), static_cast<long long>(trial.sparseTracks), sizeof(VarType));
+		std::fflush(stderr);
+		sparseOrderTrial.mode = 0;
+	}
+#endif
+
+	void CloseLightTemperatureEditor();
 	RealType project_load_template_update_model(Scope<obj_template> self)
 	{
 		if (is_undefined(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name)) || idVar(DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_name_map).Value(self->model_name), version) <= self->model_version)
@@ -73,6 +125,11 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType disk = DsMap(map).Value(StringType("area_disk"));
+			self->area_disk = self->type == e_tl_type_AREA_LIGHT &&
+			(global::load_format == IntType(AreaDiskProjectFormat) || global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat)) &&
+			disk.IsBool() && BoolType(disk);
 			if (self->type == e_tl_type_MODIFIER)
 				self->modifier_type = clamp(value_get_real(DsMap(map).Value(/*"modifier_type"*/ STR(3409)), e_modifier_PATH), IntType(0), e_modifier_amount - IntType(1));
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
@@ -363,6 +420,43 @@ namespace CppProject
 			texttemplatesettings = value_get_real(DsMap(map).Value(/*"text_template_settings"*/ STR(3458)), false);
 			if (ds_map_valid(kfmap))
 			{
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				QElapsedTimer keyframeClock;
+				if (sparseOrderTrial.mode)
+					keyframeClock.start();
+				bool sparseOrder = false;
+				IntType maxFrame = 0;
+				std::vector<std::pair<IntType, IntType>> sparseFrames;
+				if (sparseOrderTrial.mode == 'B')
+				{
+					QElapsedTimer preflight;
+					preflight.start();
+					const auto* frameMap = FindSubAssetOpt(StringHashMap, Map, kfmap.ToInt());
+					sparseOrder = frameMap && !frameMap->hash.isEmpty();
+					if (sparseOrder)
+					{
+						for (auto it = frameMap->hash.constBegin(); it != frameMap->hash.constEnd(); ++it)
+						{
+							const VarType parsed = string_get_real(it.key());
+							if (!parsed.IsAnyReal())
+							{
+								sparseOrder = false;
+								break;
+							}
+							const double frame = parsed.ToReal();
+							if (!std::isfinite(frame) || frame < 0 || frame > 1000000 || std::floor(frame) != frame)
+							{
+								sparseOrder = false;
+								break;
+							}
+							maxFrame = std::max(maxFrame, IntType(frame));
+						}
+						if (sparseOrder)
+							sparseFrames.reserve(size_t(frameMap->hash.size()));
+					}
+					sparseOrderTrial.preflightNs += preflight.nsecsElapsed();
+				}
+#endif
 				VarType key = ds_map_find_first((IntType)(kfmap));
 				self->keyframe_array = IntType(0);
 				while (!is_undefined(key))
@@ -403,15 +497,47 @@ namespace CppProject
 							self->value[e_value_TEXT_CUSTOM_ALIGNMENT] = true;
 							self->value[e_value_TEXT_CUSTOM_OUTLINE] = true;
 						}
-						static_cast<obj_timeline*>(Obj(self.otherId))->keyframe_array[self->position] = self->id;
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+						if (sparseOrder)
+							sparseFrames.emplace_back(IntType(self->position), self->id);
+						else
+#endif
+							static_cast<obj_timeline*>(Obj(self.otherId))->keyframe_array[self->position] = self->id;
 					}
 					
 					key = ds_map_find_next((IntType)(kfmap), key);
 				}
 				
-				for (IntType i = IntType(0); i < array_length(VarType::CreateRef(self->keyframe_array)); i++)
-					if (self->keyframe_array.Value(i) > IntType(0))
-						ds_list_add({ self->keyframe_list, self->keyframe_array.Value(i) });
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (sparseOrder)
+				{
+					std::stable_sort(sparseFrames.begin(), sparseFrames.end(),
+						[](const auto& a, const auto& b) { return a.first < b.first; });
+					for (size_t i = 0; i < sparseFrames.size(); ++i)
+						if (i + 1 == sparseFrames.size() || sparseFrames[i].first != sparseFrames[i + 1].first)
+							ds_list_add({ self->keyframe_list, sparseFrames[i].second });
+					++sparseOrderTrial.sparseTracks;
+					sparseOrderTrial.sparseEntries += sparseFrames.size();
+					sparseOrderTrial.avoidedSlots += maxFrame + 1;
+				}
+				else
+#endif
+				{
+					for (IntType i = IntType(0); i < array_length(VarType::CreateRef(self->keyframe_array)); i++)
+						if (self->keyframe_array.Value(i) > IntType(0))
+							ds_list_add({ self->keyframe_list, self->keyframe_array.Value(i) });
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (sparseOrderTrial.mode)
+					{
+						++sparseOrderTrial.denseTracks;
+						sparseOrderTrial.denseSlots += array_length(VarType::CreateRef(self->keyframe_array));
+					}
+#endif
+				}
+#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+				if (sparseOrderTrial.mode)
+					sparseOrderTrial.keyframeNs += keyframeClock.nsecsElapsed();
+#endif
 			}
 			if (self->type == e_tl_type_ENVIRONMENT && global::load_format < e_project_FORMAT_210)
 			{
@@ -697,7 +823,9 @@ namespace CppProject
 			IntType index = project_load_value_name_index(project_load_values_update_name(key));
 			if (index >= IntType(0))
 			{
-				if (tl_value_is_bool(index))
+				if (index == e_value_MODIFIER_AUDIO_SOURCE && !DsMap(map).Value(key).IsString())
+					arr.Arr()[index] = null_;
+				else if (tl_value_is_bool(index))
 					arr.Arr()[index] = value_get_real(DsMap(map).Value(key), arr.Value(index));
 				else
 					if (tl_value_is_color(index))
@@ -902,8 +1030,11 @@ namespace CppProject
 	{
 		CloseAnimationLayerDialog();
 		ClosePoseLibraryDialog();
+		GradePresetFile::CloseDialog();
 		MaterialGraph::CloseEditor();
+		CloseMaterialMapInspector();
 		CameraLens::CloseEditor();
+		CloseLightTemperatureEditor();
 		log({ /*"Resetting project"*/ STR(3510) });
 		if (sBool(place_build) || sBool(place_selection))
 			app_place_stop(self);

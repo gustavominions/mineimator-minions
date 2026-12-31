@@ -815,21 +815,41 @@ namespace CppProject
 		}
 	}
 	
-	static bool project_validate_channel_curves(IntType map, bool allowCurves, bool requireCurves)
+	static bool project_validate_channel_curves(IntType map, bool allowCurves, bool requireCurves, bool allowDisk, bool requireDisk)
 	{
-		const StringType field(ChannelCurves::StorageName);
-		bool found = false;
+		const StringType field(ChannelCurves::StorageName), diskField("area_disk");
+		if (ds_map_exists(map, diskField))
+			return false;
+		bool found = false, foundDisk = false;
 		const VarType timelines = DsMap(map).Value(STR(3112));
-		if (ds_list_valid(timelines))
-			for (IntType i = 0; i < ds_list_size((IntType)timelines); ++i)
+		const auto* timelineList = ds_list_valid(timelines) ? FindList(timelines.ToInt()) : nullptr;
+		if (allowDisk)
+		{
+			const auto* root = FindSubAssetOpt(StringHashMap, Map, map);
+			if (!root || root->hash.value(STR(3112)).dsType != ds_type_list || !timelineList)
+				return false;
+		}
+		if (timelineList)
+			for (IntType i = 0; i < timelineList->vec.size(); ++i)
 			{
-				const VarType timeline = DsList(timelines).Value(i);
+				if (allowDisk && timelineList->vec[i].dsType != ds_type_map)
+					return false;
+				const VarType timeline = timelineList->vec[i].value;
 				if (!ds_map_valid(timeline))
 					continue;
+				if (ds_map_exists(timeline, diskField))
+				{
+					const VarType disk = DsMap(timeline).Value(diskField);
+					const VarType type = DsMap(timeline).Value(STR(32));
+					if (!allowDisk || !disk.IsBool() || !BoolType(disk) || !type.IsString() ||
+						type != DsList(global::tl_type_name_list).Value(e_tl_type_AREA_LIGHT))
+						return false;
+					foundDisk = true;
+				}
 				for (const auto name : { STR(3455), STR(3456) })
 				{
 					const VarType values = DsMap(timeline).Value(name);
-					if (ds_map_valid(values) && ds_map_exists(values, field))
+					if (ds_map_valid(values) && (ds_map_exists(values, field) || ds_map_exists(values, diskField)))
 						return false;
 				}
 				const VarType frames = DsMap(timeline).Value(STR(88));
@@ -839,6 +859,8 @@ namespace CppProject
 				while (!is_undefined(key))
 				{
 					const VarType values = DsMap(frames).Value(key);
+					if (ds_map_valid(values) && ds_map_exists(values, diskField))
+						return false;
 					if (ds_map_valid(values) && ds_map_exists(values, field))
 					{
 						if (!allowCurves)
@@ -861,10 +883,10 @@ namespace CppProject
 				if (!ds_map_valid(frame))
 					continue;
 				const VarType values = DsMap(frame).Value(STR(92));
-				if (ds_map_valid(values) && ds_map_exists(values, field))
+				if (ds_map_exists(frame, diskField) || (ds_map_valid(values) && (ds_map_exists(values, field) || ds_map_exists(values, diskField))))
 					return false;
 			}
-		return !requireCurves || found;
+		return (!requireCurves || found) && (!requireDisk || foundDisk);
 	}
 
 	IntType project_load_start(VarType fn, BoolType allowlayers, BoolType quiet)
@@ -888,8 +910,11 @@ namespace CppProject
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
 		const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
 		const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
+		const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
+		const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat);
 		if (global::load_format > project_format && !(allowlayers &&
-			(global::load_format == IntType(AnimationLayerProjectFormat) || channelCurves || poseLibrary)))
+			(global::load_format == IntType(AnimationLayerProjectFormat) || channelCurves || poseLibrary || diskProject || repeatProject)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
 			if (!quiet)
@@ -907,10 +932,11 @@ namespace CppProject
 				return null_;
 			}
 		
-		if ((global::load_format != IntType(AnimationLayerProjectFormat) && !channelCurves && !poseLibrary &&
+		if ((global::load_format != IntType(AnimationLayerProjectFormat) && !channelCurves && !poseLibrary && !diskProject && !repeatProject &&
 			ds_map_exists(map, StringType("animation_layers"))) ||
-			(!poseLibrary && ds_map_exists(map, StringType("pose_library"))) ||
-			!project_validate_channel_curves(map, channelCurves || poseLibrary, channelCurves))
+			(!poseLibrary && !diskProject && !repeatProject && ds_map_exists(map, StringType("pose_library"))) ||
+			!project_validate_channel_curves(map, channelCurves || poseLibrary || diskProject || repeatProject,
+				channelCurves, diskProject || repeatProject, diskProject))
 		{
 			if (!quiet)
 				error(/*"error/file_corrupted"*/ STR(3158));

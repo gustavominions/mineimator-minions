@@ -61,7 +61,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev ffmpeg \
             libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
             libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
             libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \

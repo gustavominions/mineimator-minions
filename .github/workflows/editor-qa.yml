@@ -336,8 +336,18 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" --source-media-kit | tee "$smoke/video-skip.log"
-          grep -F 'native video plane skip and seek exact PNGs' "$smoke/video-skip.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_audio_controls.py" --disposable-editor "$port" | tee "$smoke/kit-audio-controls.log"
+          grep -F 'native audio clip interval query, pagination, metadata and read-only scene state verified' "$smoke/kit-audio-controls.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_spatial_audio.py" --disposable-editor "$port" | tee "$smoke/kit-spatial.log"
+          grep -F 'native spatial audio grouped controls, exact camera attenuation and pan' "$smoke/kit-spatial.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port" | tee "$smoke/kit-export.log"
+          grep -F 'native export diagnostics immutable plan, exact PNG/video frame and iteration counts, cancellation and job identity passed' "$smoke/kit-export.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_audio_clip_export.py" --disposable-editor "$port" | tee "$smoke/kit-aac.log"
+          grep -F 'native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified' "$smoke/kit-aac.log"
+          grep -F 'native media kit AAC import and native AAC export sustained tone verified' "$smoke/kit-aac.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_video_skip_render.py" --disposable-editor "$port" --source-media-kit | tee "$smoke/kit-video.log"
+          grep -F 'native media kit H264 movie import and export exact decoded frames' "$smoke/kit-video.log"
+          grep -F 'native video plane skip and seek exact PNGs' "$smoke/kit-video.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -400,6 +410,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_pose_mirror.py" --disposable-editor "$port"
+            python3 "$GITHUB_WORKSPACE/tests/mcp_retarget_ambiguity.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_grouped_keyframe_positions.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_rename_timelines.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_scene_query.py" --disposable-editor "$port"

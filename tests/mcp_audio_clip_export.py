@@ -87,9 +87,10 @@ def export(path, camera, start, end, tempo):
     assert path.is_file() and path.stat().st_size > 0
     streams = json.loads(subprocess.check_output([
         ffprobe, "-v", "error", "-show_entries",
-        "stream=codec_type,start_time,duration,sample_rate", "-of", "json", str(path)
+        "stream=codec_type,codec_name,start_time,duration,sample_rate", "-of", "json", str(path)
     ]))["streams"]
     video, audio = [next(s for s in streams if s["codec_type"] == kind) for kind in ("video", "audio")]
+    assert video["codec_name"]=="h264" and audio["codec_name"]=="aac",(video,audio)
     expected_duration = request["total_frames"] / request["fps"]
     assert audio["sample_rate"] == str(rate), audio
     assert abs(float(video["start_time"])) <= 1 / 30
@@ -177,3 +178,39 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-sync-") as tmp:
     partial = clip_frame + 1
     verify_signal(export(root / "partial.mp4", camera, partial, end + partial, tempo), clip_frame, partial, tempo)
     print("native audio clip trims, pitch, looping, undo/redo, reopen and video audio timebase verified")
+    aac_source=root/"aac-tone.wav"
+    with wave.open(str(aac_source),"wb") as output:
+        output.setnchannels(2)
+        output.setsampwidth(2)
+        output.setframerate(rate)
+        output.writeframes(b"".join(struct.pack("<hh",s,s) for s in tone*20))
+    aac_file=root/"aac-tone.m4a"
+    subprocess.run([ffmpeg,"-v","error","-i",str(aac_source),"-c:a","aac","-b:a","128k",
+                    "-ar",str(rate),"-ac","2",str(aac_file)],check=True,timeout=60)
+    call("project_action",action="new",name="aac-import",folder=str(root/"aac-project"))
+    call("set_playback",tempo=30,marker=0,playing=False)
+    imported=call("import_asset",path=str(aac_file),type="sound")
+    aac_id=wait_resource(imported["filename"])
+    waveform=call("get_audio_waveform",resource_save_id=aac_id,offset=10,limit=8)
+    assert waveform["resource_save_id"]==aac_id and waveform["sample_rate"]==rate,waveform
+    assert abs(waveform["samples"]-rate)<=2048 and len(waveform["peaks"])==8,waveform
+    assert all(lo < -0.3 and hi > 0.3 for lo,hi in waveform["peaks"]),waveform
+    aac_camera=call("create_object",type="camera",name="aac-camera")["save_id"]
+    aac_track=call("create_object",type="audio_track",name="aac-track")["save_id"]
+    call("add_keyframe",save_id=aac_track,frame=0,values={"sound_obj":aac_id,"sound_volume":0.5})
+    saved=call("project_action",action="save")["path"]
+    assert call("project_action",action="open",path=saved)["loaded"]
+    assert wait_resource(imported["filename"])==aac_id
+    assert call("get_audio_waveform",resource_save_id=aac_id,offset=10,limit=8)==waveform
+    aac_camera=call("get_timeline",name="aac-camera")["save_id"]
+    mixed=export(root/"aac-roundtrip.mp4",aac_camera,0,30,30)
+    central=mixed[rate//5:4*rate//5]
+    level=rms(central)
+    assert 0.15 < level < 0.24,level
+    real=sum(v*math.cos(2*math.pi*1000*i/rate) for i,v in enumerate(central))
+    imag=sum(v*math.sin(2*math.pi*1000*i/rate) for i,v in enumerate(central))
+    amplitude=2*math.hypot(real,imag)/len(central)
+    assert amplitude/(math.sqrt(2)*level)>0.9,(amplitude,level)
+    print("native media kit AAC import and native AAC export sustained tone verified",level,amplitude,flush=True)
+    call("project_action",action="new",name="media-audio-finished",folder=tmp)
+

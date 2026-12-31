@@ -7,10 +7,12 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import hashlib
 
 
 parser = argparse.ArgumentParser(description="native PNG sequence regression for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--save-evidence", required=True, type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -58,7 +60,44 @@ def png(path):
     assert struct.unpack(">II", data[16:24]) == (97, 65), path
     return data
 
+def json_diff(a,b,limit=32):
+    result=[]
+    def add(path,kind,old,new):
+        if len(result)<limit:
+            result.append({"path":path,"kind":kind,"before":repr(old)[:240],"after":repr(new)[:240]})
+    def walk(old,new,path):
+        if len(result)>=limit:
+            return
+        if type(old)!=type(new):
+            add(path,"type",old,new)
+        elif isinstance(old,dict):
+            if list(old)!=list(new):
+                add(path,"keys/order",list(old),list(new))
+            for key in old.keys()|new.keys():
+                if key not in old:
+                    add(path+"."+key,"added",None,new[key])
+                elif key not in new:
+                    add(path+"."+key,"removed",old[key],None)
+                else:
+                    walk(old[key],new[key],path+"."+key)
+        elif isinstance(old,list):
+            if len(old)!=len(new):
+                add(path,"length",len(old),len(new))
+            for index,(x,y) in enumerate(zip(old,new)):
+                walk(x,y,f"{path}[{index}]")
+        elif old!=new:
+            add(path,"value",old,new)
+    walk(a,b,"$")
+    return result
 
+
+def byte_diff(a,b):
+    first=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+    return {"length":[len(a),len(b)],"sha256":[hashlib.sha256(x).hexdigest() for x in (a,b)],
+            "first":first,"before":repr(a[max(0,first-80):first+160]),"after":repr(b[max(0,first-80):first+160])}
+
+
+opts.save_evidence.mkdir(parents=True,exist_ok=False)
 with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     root = Path(tmp)
     call("project_action", action="new", name="png-sequence", folder=str(root / "project"))
@@ -76,6 +115,9 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     source = project.read_bytes()
     wait(lambda: call("render_queue_status")["editor_idle"])
     before = call("get_app_state")
+    inspect_ids=[camera_a,camera_b,cube]
+    initial_timelines=call("get_timelines",save_ids=inspect_ids,include_keyframes=True)
+    (opts.save_evidence/"initial.miproject").write_bytes(source)
     assert not before["project_changed"] and before["project_tempo"] == 30 and before["timeline_marker"] == 7
     previous = before["active_camera_save_id"]
     assert previous in (camera_a, camera_b)
@@ -283,7 +325,33 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
         restored()
         assert call("get_app_state")["project_render_samples"] == before["project_render_samples"]
     assert realistic_reference() == (default_samples, default_image)
-    assert call("project_action", action="save")["saved"] and project.read_bytes() == source
+    pre_save=call("get_app_state")
+    pre_timelines=call("get_timelines",save_ids=inspect_ids,include_keyframes=True)
+    before_bytes=project.read_bytes()
+    print("PNG_SAVE_BEFORE "+json.dumps({"source_equal":before_bytes==source,"app":json_diff(before,pre_save),
+          "timelines":json_diff(initial_timelines,pre_timelines)},sort_keys=True),flush=True)
+    assert before_bytes==source
+    try:
+        save_result=call("project_action",action="save")
+    except Exception as exc:
+        print("PNG_SAVE_RESULT exception="+repr(exc),flush=True)
+        raise
+    saved_bytes=project.read_bytes()
+    (opts.save_evidence/"resaved.miproject").write_bytes(saved_bytes)
+    post_save=call("get_app_state")
+    post_timelines=call("get_timelines",save_ids=inspect_ids,include_keyframes=True)
+    try:
+        original_doc=json.loads(source)
+        saved_doc=json.loads(saved_bytes)
+        differences=json_diff(original_doc,saved_doc)
+        same_semantics=original_doc==saved_doc
+    except (ValueError,UnicodeError) as exc:
+        differences=[{"decode_error":str(exc)}]
+        same_semantics=False
+    print("PNG_SAVE_RESULT "+json.dumps({"result":save_result,"byte_equal":saved_bytes==source,
+          "bytes":byte_diff(source,saved_bytes),"json_equal":same_semantics,"json_diffs":differences,
+          "app_after":json_diff(pre_save,post_save),"timelines_after":json_diff(pre_timelines,post_timelines)},sort_keys=True),flush=True)
+    assert save_result["saved"] and saved_bytes==source
     print("Realistic PNG sequence sample overrides matched exact native preview bytes and did not mutate preset or project", flush=True)
 
     target = root / "quality-retry.mp4"

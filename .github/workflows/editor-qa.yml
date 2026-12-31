@@ -2,14 +2,10 @@ name: editor qa
 
 on:
   push:
-    branches: [batch-profile-integration]
+    branches: [save-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_sparse_order_contract.py'
-      - 'tests/mcp_sparse_order_bench.py'
-      - 'CppProject/Generated/Scripts47.cpp'
-      - 'CppProject/Generated/Scripts60.cpp'
-      - 'CppProject/Generated/Scripts63.cpp'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read

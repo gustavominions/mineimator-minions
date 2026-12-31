@@ -6,8 +6,9 @@ on:
     branches: [export-integration]
     paths:
       - '.github/workflows/windows-release-graphics-stage.yml'
-      - 'CppProject/Compress.cpp'
-      - 'tests/mcp_mesh_shuffle_stage.py'
+      - 'tests/physical_lighting.cpp'
+      - 'tests/mcp_physical_volume.py'
+      - 'tests/native_editor_smoke.py'
 
 permissions:
   contents: read
@@ -88,22 +89,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-editor --config Release --parallel $env:JOBS
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build-editor -C Release --output-on-failure
+          ctest --test-dir build-editor -C Release --output-on-failure -E '^physical_lighting$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $baseline = "$env:RUNNER_TEMP\physical-volume-unit-baseline.log"
+          $PSNativeCommandUseErrorActionPreference = $false
+          ctest --test-dir build-editor -C Release --output-on-failure -R '^physical_lighting$' | Tee-Object -FilePath $baseline
+          if ($LASTEXITCODE -eq 0) { throw "expected thin slab CTest failure not reproduced" }
+          $unitLog = Get-Content -Raw $baseline
+          if (!$unitLog.Contains('physical lighting independent thin slab midpoint miss reproduced') -or !$unitLog.Contains('1 tests failed out of 1')) { throw "missing exact thin slab CTest evidence" }
           cmake --install build-editor --config Release --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native focused mesh shuffle
+      - name: native physical volume baseline
         timeout-minutes: 30
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
-          $proof = "$env:RUNNER_TEMP\shuffle.log"
+          $proof = "$env:RUNNER_TEMP\physical-volume-baseline.log"
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --shuffle-fixture "$env:RUNNER_TEMP\shuffle-fixture" | Tee-Object -FilePath $proof
-          if ($LASTEXITCODE -ne 0) { throw "native mesh shuffle stage failed" }
+          python tests/native_editor_smoke.py --disposable-editor $app --gfx d3d --physical-volume-baseline | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw "native physical volume baseline failed" }
           $log = Get-Content -Raw $proof
-          if (!$log.Contains('native mesh cache exact compressed raw geometry pixels stream and fallback passed')) { throw "missing native mesh shuffle evidence" }
+          if (!$log.Contains('native thin local volume midpoint miss reproduced')) { throw "missing native physical volume evidence" }

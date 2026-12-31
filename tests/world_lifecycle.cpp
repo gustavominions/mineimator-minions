@@ -4,9 +4,6 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
-#include "Asset/Surface.hpp"
-#include <QBuffer>
-#include <QThread>
 #include <cmath>
 #include "Compress.hpp"
 #include <QCryptographicHash>
@@ -17,6 +14,8 @@
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
+#include <QMessageBox>
+#include <QTimer>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QSpinBox>
@@ -1848,6 +1847,104 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeRejectedAssetHistory(ScopeAny appScope)
+	{
+		QTemporaryDir directory;
+		if (!directory.isValid())
+			throw QString("native rejected asset fixture directory failed");
+		const QString file = directory.filePath("asset-history.miproject");
+		const QString rejected = directory.filePath("newer.miproject");
+		const QString valid = directory.filePath("valid.miproject");
+		global::_app->project_folder = StringType(directory.path());
+		global::_app->project_name = StringType("asset-history");
+		global::_app->project_file = StringType(file);
+		const IntType camera = new_tl(e_tl_type_CAMERA);
+		auto* timeline = ObjTypeOpt(obj_timeline, camera);
+		if (!timeline)
+			throw QString("native rejected asset fixture camera failed");
+		timeline->name = StringType("asset import camera");
+		tl_update_list(appScope);
+		tl_update_length();
+		tl_update_matrix(appScope);
+		const VarType cameraId = timeline->save_id;
+		const RealType originalTempo = global::_app->project_tempo.ToReal();
+		const RealType editedTempo = originalTempo == 32 ? 48 : 32;
+		action_project_tempo(appScope, editedTempo, false);
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != originalTempo || global::_app->history_pos != 1 ||
+			!project_save(appScope) || global::_app->project_changed)
+			throw QString("native rejected asset fixture clean saved redo missing");
+		auto bytes = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("native rejected asset fixture read failed");
+			return file.readAll();
+		};
+		auto write = [](const QString& path, const QByteArray& data) {
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
+				throw QString("native rejected asset fixture write failed");
+		};
+		const QByteArray initial = bytes(file);
+		const QJsonObject document = QJsonDocument::fromJson(initial).object();
+		if (!document.value("format").isDouble())
+			throw QString("native rejected asset fixture native format missing");
+		QJsonObject newer = document;
+		newer["format"] = document["format"].toInt() + 100;
+		write(rejected, QJsonDocument(newer).toJson(QJsonDocument::Compact));
+		write(valid, initial);
+		const VarType oldFormat = global::load_format;
+		const RealType amount = global::_app->history_amount;
+		const VarType redo = global::_app->history.Value(0);
+		const auto timelines = Object::GetAll(ID_obj_timeline);
+		const auto templates = Object::GetAll(ID_obj_template);
+		const auto resources = Object::GetAll(ID_obj_resource);
+		bool seen = false, expected = false;
+		QTimer dismiss;
+		QObject::connect(&dismiss, &QTimer::timeout, [&]() {
+			if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+			{
+				seen = true;
+				expected = box->text() == text_get({ StringType("error/open_project_newer") }).ToStr().QStr();
+				box->accept();
+			}
+		});
+		dismiss.start(20);
+		const bool loaded = asset_load(appScope, StringType(rejected));
+		dismiss.stop();
+		if (loaded || !seen || !expected || Object::GetAll(ID_obj_timeline) != timelines ||
+			Object::GetAll(ID_obj_template) != templates || Object::GetAll(ID_obj_resource) != resources ||
+			global::_app->project_file != StringType(file) || global::_app->project_tempo != originalTempo ||
+			save_id_find(cameraId) != camera || bytes(file) != initial)
+			throw QString("native rejected asset fixture failed to reject newer file without object mutation");
+		std::fprintf(stderr, "native newer project asset rejection dialog and unchanged live scene and file verified\n");
+		std::fflush(stderr);
+		if (global::_app->history_amount != amount || global::_app->history_pos != 1 ||
+			global::_app->history.Value(0) != redo || global::_app->project_changed)
+			throw QString("native rejected asset import discarded redo or dirtied project");
+		if (global::load_format != oldFormat)
+			throw QString("native rejected asset import changed previous load format");
+		action_toolbar_redo(appScope);
+		if (global::_app->project_tempo != editedTempo || !global::_app->project_changed)
+			throw QString("native rejected asset fixture preserved redo failed");
+		action_toolbar_undo(appScope);
+		if (global::_app->project_tempo != originalTempo || !project_save(appScope))
+			throw QString("native rejected asset fixture preserved undo failed");
+		if (!asset_load(appScope, StringType(valid)) || !global::_app->project_changed)
+			throw QString("native rejected asset fixture valid retry failed");
+		int cameras = 0;
+		for (IntType id : Object::GetAll(ID_obj_timeline))
+		{
+			auto* tl = ObjTypeOpt(obj_timeline, id);
+			if (tl && tl->type == e_tl_type_CAMERA && tl->name == "asset import camera")
+				++cameras;
+		}
+		if (cameras != 2 || save_id_find(cameraId) != camera || bytes(valid) != initial)
+			throw QString("native rejected asset fixture valid retry changed original");
+		std::fprintf(stderr, "native rejected asset import preserves clean project redo and load format before valid retry\n");
+		std::fflush(stderr);
+	}
+
 	static bool RunNativeKeyframePasteTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST") == 1;
@@ -1905,6 +2002,8 @@ namespace CppProject
 			CheckNativeSubtreeVisibilityLock(scope);
 			project_reset(scope);
 			CheckNativePlanarMirrorHistory(scope);
+			project_reset(scope);
+			CheckNativeRejectedAssetHistory(scope);
 			project_reset(scope);
 			qApp->exit(0);
 		}
@@ -3452,200 +3551,8 @@ namespace CppProject
 		return true;
 	}
 
-	extern bool NativeShuffleMeasure,NativeShuffleLegacy;
-	extern qint64 NativeShuffleReadNs,NativeShuffleWriteNs,NativeShuffleReadBytes,NativeShuffleWriteBytes,NativeShuffleReadEligible,NativeShuffleWriteEligible;
-	static bool RunNativeMeshShuffleStage()
-	{
-		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_MESH_SHUFFLE_STAGE");
-		if(root.isEmpty()) return false;
-		static int phase=0;
-		static QElapsedTimer deadline;
-		if(phase<0) return true;
-		if(!deadline.isValid()) deadline.start();
-		auto check=[](bool ok,const QString& why){if(!ok) throw why;};
-		try
-		{
-			check(deadline.elapsed()<180000,"native mesh shuffle fixture load timeout");
-			if(!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="") return true;
-			const auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
-			if(!mc || !mc->ready) return true;
-			ScopeAny scope(global::_app->id);
-			const QString project=QDir(root).filePath("project/shuffle-native.miproject");
-			if(phase==0)
-			{
-				if(global::_app->popup_current!=null_) {popup_close(scope);return true;}
-				check(project_load(scope,StringType(project),true),"native mesh shuffle scene open failed");
-				phase=1;return true;
-			}
-			if(QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath()!=QFileInfo(project).canonicalFilePath()) return true;
-			obj_resource* res=nullptr;obj_timeline* camera=nullptr;
-			for(IntType id:Object::GetAll(ID_obj_resource))
-				if(auto* r=ObjTypeOpt(obj_resource,id);r && r->filename.ToStr().QStr().endsWith("shuffle.schem")) res=r;
-			for(IntType id:Object::GetAll(ID_obj_timeline))
-				if(auto* t=ObjTypeOpt(obj_timeline,id); t && t->name==StringType("shuffle camera")) camera=t;
-			if(!res || !res->ready) return true;
-			check(camera && res->block_meshes.Size()>0,"native mesh shuffle scene incomplete");
-			auto fileBytes=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"cannot read "+path);return f.readAll();};
-			const QByteArray source=fileBytes(project);
-			const QString schematic=QDir(QFileInfo(project).absolutePath()).filePath(res->filename.ToStr().QStr());
-			const QByteArray schematicSource=fileBytes(schematic);
-			NativeShuffleMeasure=false;
-			const IntType cases[][2]={{1,1},{200,4},{8192,32},{10001,32},{8193,64},{5000,65},{262145,1}};
-			for(const auto& c:cases)
-			{
-				const IntType count=c[0],stride=c[1],size=count*stride;
-				QByteArray raw(int(size),'\0'),expected(int(size),'\0');
-				for(IntType i=0;i<size;++i) raw[int(i)]=char((i*37+(i>>7))&255);
-				for(IntType b=0;b<stride;++b)
-					for(IntType i=0;i<count;++i) expected[int(b*count+i)]=raw[int(i*stride+b)];
-				for(bool legacy:{true,false})
-				{
-					NativeShuffleLegacy=legacy;
-					QByteArray out("prefix");
-					QBuffer buffer(&out);check(buffer.open(QIODevice::ReadWrite) && buffer.seek(6),"native QBuffer open failed");
-					QDataStream writer(&buffer);WriteShuffledArray(writer,raw.constData(),count,stride);
-					check(writer.status()==QDataStream::Ok && buffer.pos()==size+6 && out==QByteArray("prefix")+expected,"native QBuffer shuffle differs");
-					check(buffer.seek(6),"native QBuffer seek failed");
-					QByteArray restored(int(size),'\0');QDataStream reader(&buffer);
-					check(ReadShuffledArray(reader,restored.data(),count,stride) && reader.status()==QDataStream::Ok && buffer.pos()==size+6 && restored==raw,"native QBuffer unshuffle differs");
-					const QString path=QDir(root).filePath("shuffle-control.bin");
-					QFile file(path);check(file.open(QIODevice::WriteOnly|QIODevice::Truncate),"native control QFile open failed");
-					QDataStream fw(&file);WriteShuffledArray(fw,raw.constData(),count,stride);
-					check(fw.status()==QDataStream::Ok && file.pos()==size,"native QFile shuffle status differs");file.close();
-					check(fileBytes(path)==expected && file.open(QIODevice::ReadOnly),"native QFile shuffle bytes differ");
-					QDataStream fr(&file);
-					check(ReadShuffledArray(fr,restored.data(),count,stride) && file.pos()==size && restored==raw,"native QFile unshuffle differs");
-					file.close();QFile::remove(path);
-					QByteArray truncated=expected.left(expected.size()-1);QDataStream tr(&truncated,QIODevice::ReadOnly);
-					restored.fill(char(0x76));const QByteArray untouched=restored;
-					check(!ReadShuffledArray(tr,restored.data(),count,stride) && tr.status()==QDataStream::ReadPastEnd && restored==untouched,"native truncated QBuffer changed output or status");
-				}
-			}
-			const IntType oc=8192,os=32,ob=oc*os;
-			QByteArray original(int(ob+1),'\0');
-			for(IntType i=0;i<ob+1;++i) original[int(i)]=char((i*13+(i>>8))&255);
-			QByteArray overlapExpected;
-			for(bool legacy:{true,false})
-			{
-				NativeShuffleLegacy=legacy;
-				QByteArray overlap=original;
-				char* target=overlap.data()+1;
-				QBuffer buffer(&overlap);check(buffer.open(QIODevice::ReadOnly),"native overlap source open failed");
-				QDataStream reader(&buffer);
-				check(ReadShuffledArray(reader,target,oc,os) && buffer.pos()==ob,"native overlapping read failed");
-				if(legacy) overlapExpected=overlap;
-				else check(overlap==overlapExpected,"native overlapping read order differs");
-			}
-			auto geometry=[&]()
-			{
-				QCryptographicHash hash(QCryptographicHash::Sha256);
-				qint64 vertices=0,indices=0,active=0;
-				for(IntType i=0;i<res->block_meshes.Size();++i)
-				{
-					const auto* m=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(i).ToInt());
-					if(!m || !m->block_vbuffer_render_order.Size()) continue;
-					for(IntType j=0;j<e_block_depth_amount*e_block_vbuffer_amount;++j)
-					{
-						if(!m->block_vbuffer_active.BoolValue(j)) continue;
-						const auto* v=FindVertexBuffer(m->block_vbuffer.IntValue(j));
-						check(v && v->valid && v->numVertices>0 && v->numIndices>0 &&
-							v->vertexData.Size()==v->numVertices && v->indexData.Size()==v->numIndices,"native mesh arrays missing");
-						const qint64 shape[]={i,j,v->numVertices,v->numIndices};
-						hash.addData(reinterpret_cast<const char*>(shape),sizeof(shape));
-						hash.addData(reinterpret_cast<const char*>(v->vertexData.Data()),int(v->vertexData.SizeInBytes()));
-						hash.addData(reinterpret_cast<const char*>(v->indexData.Data()),int(v->indexData.SizeInBytes()));
-						for(IntType k=0;k<v->numIndices/3;++k)
-						{
-							const auto pos=v->GetTriangleBlockPos(k);
-							const qint32 xyz[]={pos.x,pos.y,pos.z};
-							hash.addData(reinterpret_cast<const char*>(xyz),sizeof(xyz));
-						}
-						vertices+=v->numVertices;indices+=v->numIndices;++active;
-					}
-				}
-				check(vertices>100000 && indices>100000 && active>1,"native large mesh fixture not exercised");
-				return hash.result();
-			};
-			auto render=[&]()
-			{
-				global::_app->timeline_camera=camera->id;global::_app->timeline_marker=IntType(0);global::_app->timeline_playing=false;
-				global::renderer_current=e_renderer_STANDARD;global::render_effects=false;global::render_background=true;global::render_samples=-IntType(1);
-				app_update_animate(scope,false,null_,true);render_world_changed();
-				render_start(scope,null_,camera->id,StringType("image"),IntType(960),IntType(540));render_high(scope);
-				const IntType id=render_done().ToInt();auto* surface=FindSurface(id);
-				check(surface,"native mesh render missing");
-				const QImage rgba=surface->ToImage().convertToFormat(QImage::Format_RGBA8888);
-				check(rgba.size()==QSize(960,540),"native mesh render dimensions wrong");
-				QCryptographicHash hash(QCryptographicHash::Sha256);QSet<QRgb> colors;
-				for(int y=0;y<rgba.height();++y)
-				{
-					hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
-					if(y%11==0) for(int x=0;x<rgba.width();x+=11) colors.insert(rgba.pixel(x,y));
-				}
-				check(colors.size()>8,"native mesh render flat");
-				surface_free(id);render_surface_pool_update(scope);
-				return hash.result();
-			};
-			auto waitWrite=[&](const QString& filename){
-				const QString name="compress:"+QFileInfo(filename).absoluteFilePath();
-				for(QThread* thread:App->threads)
-					if(thread->objectName()==name) check(thread->wait(120000),"native cache compression did not finish");
-				check(QFileInfo(filename).size()>0,"native cache file not produced");
-			};
-			const QByteArray initialGeometry=geometry(),initialRender=render();
-			QByteArray expectedRaw,expectedCompressed;
-			qint64 expectedRead=0,expectedWrite=0,expectedReadEligible=0,expectedWriteEligible=0;
-			const bool order[]={true,false,false,true,false,true,true,false};
-			for(int round=0;round<8;++round)
-			{
-				NativeShuffleLegacy=order[round];NativeShuffleMeasure=false;
-				const QString cache=QDir(root).filePath(QString("native-%1.meshcache").arg(round));
-				check(!QFileInfo::exists(cache),"native cache already exists");
-				NativeShuffleWriteNs=NativeShuffleWriteBytes=NativeShuffleWriteEligible=0;
-				NativeShuffleMeasure=true;QElapsedTimer timer;timer.start();
-				res_save_block_cache(Scope<obj_resource>(res),StringType(cache));
-				const double serializeMs=timer.nsecsElapsed()/1e6;
-				waitWrite(cache);const double saveMs=timer.nsecsElapsed()/1e6;
-				NativeShuffleMeasure=false;
-				QByteArray raw;check(Zstd::Decompress(cache,raw),"native cache decompression failed");
-				const QByteArray compressed=fileBytes(cache);
-				const auto rawHash=QCryptographicHash::hash(raw,QCryptographicHash::Sha256);
-				const auto compressedHash=QCryptographicHash::hash(compressed,QCryptographicHash::Sha256);
-				check(raw.size()>4*1024*1024 && NativeShuffleWriteEligible>1024*1024,"native large cache write path not exercised");
-				NativeShuffleReadNs=NativeShuffleReadBytes=NativeShuffleReadEligible=0;
-				NativeShuffleMeasure=true;timer.restart();
-				check(res_load_block_cache(Scope<obj_resource>(res),StringType(cache),true),"native cache load failed");
-				const double loadMs=timer.nsecsElapsed()/1e6;
-				NativeShuffleMeasure=false;
-				check(NativeShuffleReadEligible>1024*1024 && NativeShuffleReadBytes==NativeShuffleWriteBytes &&
-					NativeShuffleReadEligible==NativeShuffleWriteEligible,"native cache read/write workload differs");
-				check(geometry()==initialGeometry && render()==initialRender,"native loaded mesh geometry or pixel digest differs");
-				if(round==0)
-				{
-					expectedRaw=rawHash;expectedCompressed=compressedHash;
-					expectedRead=NativeShuffleReadBytes;expectedWrite=NativeShuffleWriteBytes;
-					expectedReadEligible=NativeShuffleReadEligible;expectedWriteEligible=NativeShuffleWriteEligible;
-				}
-				else check(rawHash==expectedRaw && compressedHash==expectedCompressed && NativeShuffleReadBytes==expectedRead &&
-					NativeShuffleWriteBytes==expectedWrite && NativeShuffleReadEligible==expectedReadEligible && NativeShuffleWriteEligible==expectedWriteEligible,
-					"native cache raw/compressed exact bytes or workload differs");
-				std::fprintf(stderr,"native mesh shuffle %s write_ms=%.3f read_ms=%.3f serialize_ms=%.3f save_ms=%.3f load_ms=%.3f raw_bytes=%lld compressed_bytes=%lld shuffled=%lld eligible=%lld\n",
-					order[round]?"legacy":"direct",NativeShuffleWriteNs/1e6,NativeShuffleReadNs/1e6,serializeMs,saveMs,loadMs,
-					(long long)raw.size(),(long long)compressed.size(),(long long)NativeShuffleWriteBytes,(long long)NativeShuffleWriteEligible);
-				std::fflush(stderr);QFile::remove(cache);
-			}
-			NativeShuffleLegacy=false;NativeShuffleMeasure=false;
-			check(fileBytes(project)==source && fileBytes(schematic)==schematicSource,"native shuffle source files changed");
-			std::fprintf(stderr,"native mesh cache exact compressed raw geometry pixels stream and fallback passed\n");
-			std::fflush(stderr);phase=-1;qApp->exit(0);
-		}
-		catch(const QString& why){std::fprintf(stderr,"native mesh shuffle failure: %s\n",qPrintable(why));std::fflush(stderr);phase=-1;qApp->exit(1);}
-		return true;
-	}
-
 	void RunWorldLifecycleTest()
 	{
-		if(RunNativeMeshShuffleStage()) return;
 		if (RunNativeMovieHiddenAudioTest())
 			return;
 		if (RunNativeAudioPreviewPhaseTest())

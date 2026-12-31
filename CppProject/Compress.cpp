@@ -6,22 +6,9 @@
 #include <QSaveFile>
 #include <zlib.h>
 #include <zstd.h>
-#include <algorithm>
-#include <functional>
-#include <QElapsedTimer>
 
 namespace CppProject
 {
-	bool NativeShuffleMeasure=false,NativeShuffleLegacy=false;
-	qint64 NativeShuffleReadNs=0,NativeShuffleWriteNs=0,NativeShuffleReadBytes=0,NativeShuffleWriteBytes=0,NativeShuffleReadEligible=0,NativeShuffleWriteEligible=0;
-	static bool ShuffleTiled(const char* source, const char* target, IntType count, IntType stride)
-	{
-		if (stride > 64 || count * stride < 256 * 1024)
-			return false;
-		const std::less<const char*> less;
-		const IntType size = count * stride;
-		return !less(target, source + size) || !less(source, target + size);
-	}
 	BoolType ReadShuffledArray(QDataStream& stream, void* target, IntType count, IntType stride)
 	{
 		if (stream.status() != QDataStream::Ok)
@@ -60,27 +47,9 @@ namespace CppProject
 
 		// Restore interleaved elements from their byte planes
 		char* bytes = static_cast<char*>(target);
-		const bool eligible=ShuffleTiled(planes, bytes, count, stride);
-		QElapsedTimer nativeTimer;
-		if(NativeShuffleMeasure) nativeTimer.start();
-		if (!NativeShuffleLegacy && eligible)
-		{
-			for (IntType start = 0; start < count; start += 512)
-			{
-				const IntType end = std::min(count, start + 512);
-				for (IntType byte = 0; byte < stride; byte++)
-				{
-					const char* plane = planes + byte * count;
-					for (IntType i = start; i < end; i++)
-						bytes[i * stride + byte] = plane[i];
-				}
-			}
-		}
-		else
-			for (IntType byte = 0; byte < stride; byte++)
-				for (IntType i = 0; i < count; i++)
-					bytes[i * stride + byte] = planes[byte * count + i];
-		if(NativeShuffleMeasure){NativeShuffleReadNs+=nativeTimer.nsecsElapsed();NativeShuffleReadBytes+=size;if(eligible)NativeShuffleReadEligible+=size;}
+		for (IntType byte = 0; byte < stride; byte++)
+			for (IntType i = 0; i < count; i++)
+				bytes[i * stride + byte] = planes[byte * count + i];
 
 		return true;
 	}
@@ -124,27 +93,9 @@ namespace CppProject
 
 		// Group corresponding bytes so repeated values compress together
 		const char* bytes = static_cast<const char*>(source);
-		const bool eligible=ShuffleTiled(bytes, planes, count, stride);
-		QElapsedTimer nativeTimer;
-		if(NativeShuffleMeasure) nativeTimer.start();
-		if (!NativeShuffleLegacy && eligible)
-		{
-			for (IntType start = 0; start < count; start += 512)
-			{
-				const IntType end = std::min(count, start + 512);
-				for (IntType byte = 0; byte < stride; byte++)
-				{
-					char* plane = planes + byte * count;
-					for (IntType i = start; i < end; i++)
-						plane[i] = bytes[i * stride + byte];
-				}
-			}
-		}
-		else
-			for (IntType byte = 0; byte < stride; byte++)
-				for (IntType i = 0; i < count; i++)
-					planes[byte * count + i] = bytes[i * stride + byte];
-		if(NativeShuffleMeasure){NativeShuffleWriteNs+=nativeTimer.nsecsElapsed();NativeShuffleWriteBytes+=size;if(eligible)NativeShuffleWriteEligible+=size;}
+		for (IntType byte = 0; byte < stride; byte++)
+			for (IntType i = 0; i < count; i++)
+				planes[byte * count + i] = bytes[i * stride + byte];
 
 		if (buffer)
 		{

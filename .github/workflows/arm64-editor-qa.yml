@@ -162,7 +162,7 @@ jobs:
           python3 tests/mcp_stdio.py "$app"
           test -z "$(git status --porcelain)"
 
-      - name: native arm64 editor scene and previews
+      - name: native arm64 direct scene and sdk
         timeout-minutes: 12
         run: |
           set -euo pipefail

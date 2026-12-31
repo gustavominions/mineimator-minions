@@ -37,11 +37,14 @@ def create_project(opener, url, folder):
     assert Path(state["project_folder"]).resolve() == folder.resolve(), state
 
 
-def wait_ready(proc, opener, url, port, timeout=240):
-    deadline = time.monotonic() + timeout
+def wait_ready(proc, opener, url, port, timeout=240, phase="startup"):
+    started = time.monotonic()
+    deadline = started + timeout
+    attempts = 0
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"editor exited with code {proc.returncode}")
+        attempts += 1
         try:
             state = health(opener, url)
         except (OSError, ValueError):
@@ -50,9 +53,10 @@ def wait_ready(proc, opener, url, port, timeout=240):
         assert state["ok"] is True and state["app"] == "Mine-imator", state
         assert state["port"] == port and state["protocol"] == "2025-03-26", state
         if state["assets_ready"] is True and state["window_state"] == "":
+            print(f"native editor ready {phase} after {time.monotonic()-started:.3f}s ({attempts} health probes)", flush=True)
             return
         time.sleep(1)
-    raise TimeoutError(f"native editor did not reach assets_ready within {timeout} seconds")
+    raise TimeoutError(f"native editor did not reach assets_ready in {phase} within {timeout} seconds")
 
 
 def main():
@@ -105,12 +109,11 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
+                started = time.monotonic()
                 create_project(opener, url, root / "scene")
+                print(f"native project creation returned in {time.monotonic()-started:.3f}s", flush=True)
                 if opts.sdk:
-                    subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),
-                                    "--port", str(port), "--executable", str(app), "--disposable-editor"],
-                                   env=env, check=True, timeout=120)
-                    print("native editor SDK scene and live protocol verified", flush=True)
+                    wait_ready(proc, opener, url, port, opts.startup_timeout, phase="after project creation")
                     output.flush()
                     for path in (log, app.parent / "logs" / "latest.log"):
                         if path.is_file():
@@ -148,6 +151,17 @@ def main():
                         [sys.executable, str(tests / filename), "--disposable-editor", str(port), *extra],
                         env=env, check=True, timeout=240,
                     )
+                if opts.sdk:
+                    print("native direct scene save and preview checks verified", flush=True)
+                    wait_ready(proc, opener, url, port, opts.startup_timeout, phase="before sdk project")
+                    started = time.monotonic()
+                    create_project(opener, url, root / "sdk-scene")
+                    print(f"native sdk project creation returned in {time.monotonic()-started:.3f}s", flush=True)
+                    wait_ready(proc, opener, url, port, opts.startup_timeout, phase="after sdk project creation")
+                    subprocess.run([sys.executable, str(tests / "mcp_sdk.py"),
+                                    "--port", str(port), "--executable", str(app), "--disposable-editor"],
+                                   env=env, check=True, timeout=120)
+                    print("native editor SDK scene and live protocol verified", flush=True)
                 assert proc.poll() is None, proc.returncode
             finally:
                 if proc.poll() is None:

@@ -303,7 +303,7 @@ for i in range(2):
 keys(near_arm,[(0,{"ROT_X":-8,"TRANSITION":"linear"}),(15,{"ROT_X":8,"TRANSITION":"linear"}),
                (30,{"ROT_X":0,"TRANSITION":"linear"}),(60,{"ROT_X":0})])
 keys(far_arm,[(0,{"ROT_X":0,"TRANSITION":"linear"}),(30,{"ROT_X":0,"TRANSITION":"linear"}),
-              (45,{"ROT_X":-30,"POS_Z":40,"TRANSITION":"linear"}),(60,{"ROT_X":-30,"POS_Z":40})])
+              (45,{"ROT_X":-30,"POS_Z":40,"TRANSITION":"linear"}),(60,{"ROT_X":-42,"POS_Z":42})])
 # Check evaluated world positions directly, not just authored local keys or detector summaries.
 records={}
 for f in frames_authored:
@@ -327,6 +327,10 @@ for f in (1,3,8,12,14,16,18,23,28,29,31,37,52):
     else:
         assert all(near(world(sid),records["30"]["feet"][i]) for i,sid in enumerate(feet)),("stationary feet",f)
 assert records["45"]["lantern"][2]>records["30"]["lantern"][2]+3,records
+assert records["60"]["lantern"][2]>records["45"]["lantern"][2]+2,records
+pose(52)
+lantern52=world(lantern)
+assert records["45"]["lantern"][2]<lantern52[2]<records["60"]["lantern"][2],("interpolated lantern rise",lantern52,records)
 (root/"motion-world-review.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
 
 pose(0)
@@ -370,7 +374,7 @@ for f in (0,15,25,30,45,55):
     references[f],reviews[f]=pair(f,f"movement-{f:02}")
     assert reviews[f]["pass"],(f,reviews[f])
 assert reviews[30]["silhouette_fraction"]>reviews[25]["silhouette_fraction"]*1.2, reviews
-assert len(set(map(digest,references.values())))==6
+assert len(set(map(digest,references.values())))==6,("duplicate preview images",{f:digest(rgb) for f,rgb in references.items()})
 (root/"movement-review.json").write_text(json.dumps(reviews,indent=2),encoding="utf-8")
 
 pose(30)
@@ -398,7 +402,7 @@ for camera,start,end,label in ((wide,0,30,"wide"),(close,30,60,"close")):
     files=sorted(output.glob("frame_*.png"),key=lambda p:int(p.stem.split("_")[-1]))
     assert len(files)==6
     sequence.extend(decode(p.read_bytes()) for p in files)
-assert len(set(map(digest,sequence)))==12
+assert len(set(map(digest,sequence)))==12,("duplicate exported images",{5*i:digest(rgb) for i,rgb in enumerate(sequence)})
 assert all(sequence[f//5]==rgb for f,rgb in references.items())
 write_png(root/"contact-sheet.png",width*4,height*3,
           [b"".join(sequence[g*4+i][y*width*3:(y+1)*width*3] for i in range(4))

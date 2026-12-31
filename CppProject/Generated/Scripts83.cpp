@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Render/CameraLensService.hpp"
+#include "Render/ReadbackSplitStage.hpp"
 #include "Asset/Buffer.hpp"
 #include <limits>
 
@@ -387,6 +388,7 @@ namespace CppProject
 	{
 		if (!surface_exists(surf.ToInt()))
 			return -1;
+		ReadbackSplitStage::Prepare(int(surface_get_width(surf.ToInt())), int(surface_get_height(surf.ToInt())));
 		if (straightalpha)
 		{
 			global::render_surface[IntType(1)] = surface_require(global::render_surface.Value(IntType(1)), surface_get_width((IntType)(surf)), surface_get_height((IntType)(surf)));

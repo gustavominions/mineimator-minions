@@ -174,6 +174,7 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           if [ "$ASSET_TESTS" = true ]; then export MINEIMATOR_WORLD_ATLAS_TEST=1 QT_HASH_SEED=0 MINEIMATOR_ANIMATION_LAYERS_QA=1 MINEIMATOR_POSE_LIBRARY_QA=1 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0; fi
+          export MINEIMATOR_READBACK_SPLIT_STAGE=1
           if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
             test "$QA_SCOPE" = full && test "$RENDER_TESTS" = true && test "$RENDER_BENCH" = true
             export MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS=1
@@ -270,8 +271,25 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port" | tee "$smoke/export-frame-boundary.log"
-          grep -F 'native exact export excludes terminal PNG as requested' "$smoke/export-frame-boundary.log"
+          mkdir -p "$smoke/render-profile"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_render_bench.py" --disposable-editor "$port" \
+            --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" \
+            --objects 128 --width 1920 --height 1080 --samples 2 --repeats 8 --warmup 2 --profile \
+            > "$smoke/render-profile/results.json"
+          python3 - "$smoke/render-profile/results.json" <<'PY'
+          import json
+          import sys
+          report = json.load(open(sys.argv[1]))
+          assert report["objects"] == 128 and report["repeats"] == 8 and report["profile"], report
+          assert [r["renderer"] for r in report["results"]] == ["quick", "standard", "realistic"]
+          for row in report["results"]:
+              assert (row["width"], row["height"], row["samples"]) == (1920, 1080, 2), row
+              assert len(row["png_sha256"]) == 8 and len(set(row["png_sha256"])) == 1, row
+              print(json.dumps({k: row[k] for k in ("renderer", "width", "height", "samples", "png_sha256", "median_ms", "p95_ms", "stage_median_ms", "storage_median")} |
+                               {"pass_median_ms": row.get("pass_median_ms", {})}, sort_keys=True))
+          print("native 1080p render profile exact repeated PNGs for all three renderers")
+          PY
+          python3 "$GITHUB_WORKSPACE/tests/readback_split_report.py" "$smoke/render-profile/results.json" "$smoke/editor.log" | tee "$smoke/render-profile/readback-split.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -415,6 +433,16 @@ jobs:
 
           cleanup
           trap - EXIT
+
+      - name: upload 1080p render baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-render-profile-1080p
+          path: |
+            ${{ runner.temp }}/editor-smoke/render-profile/results.json
+            ${{ runner.temp }}/editor-smoke/editor.log
+          if-no-files-found: error
 
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'

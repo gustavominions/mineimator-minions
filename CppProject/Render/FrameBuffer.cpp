@@ -7,6 +7,7 @@
 #include "GraphicsApiHandler.hpp"
 #include "RenderPassProfile.hpp"
 #include "ColorReadback.hpp"
+#include "ReadbackSplitStage.hpp"
 
 #include <QFloat16>
 
@@ -488,6 +489,7 @@ namespace CppProject
 	#endif
 		if (IS_OPENGL)
 		{
+			const auto copyStart = ReadbackSplitStage::Stamp();
 			IntType rowSize = dstStride;
 			uchar* dataFlipped = new uchar[rowSize * size.height()];
 
@@ -497,6 +499,7 @@ namespace CppProject
 			GFX->glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlignment);
 			GFX->glPixelStorei(GL_PACK_ALIGNMENT, 1);
 			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, glFboId);
+			const auto readStart = ReadbackSplitStage::Stamp();
 			
 			if (color)
 				GFX->glReadPixels(0, 0, size.width(), size.height(), glFormat, glType, dataFlipped);
@@ -504,19 +507,26 @@ namespace CppProject
 				GFX->glReadPixels(0, 0, size.width(), size.height(), GL_DEPTH_COMPONENT, GL_FLOAT, dataFlipped);
 			else
 				GFX->glReadPixels(0, 0, size.width(), size.height(), GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, dataFlipped);
+			if (ReadbackSplitStage::active)
+				ReadbackSplitStage::glRead += ReadbackSplitStage::Ms(readStart, ReadbackSplitStage::Stamp());
 			
 			GFX->glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFboId);
 			GFX->glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlignment);
 
 			GL_CHECK_ERROR();
 
+			const auto flipStart = ReadbackSplitStage::Stamp();
 			// Copy in correct row order
 			for (IntType y = 0; y < size.height(); y++)
 				memcpy(dst + rowSize * y,
 					dataFlipped + rowSize * (size.height() - 1 - y),
 					rowSize);
 
+			if (ReadbackSplitStage::active)
+				ReadbackSplitStage::glFlip += ReadbackSplitStage::Ms(flipStart, ReadbackSplitStage::Stamp());
 			delete[] dataFlipped;
+			if (ReadbackSplitStage::active)
+				ReadbackSplitStage::glCopy += ReadbackSplitStage::Ms(copyStart, ReadbackSplitStage::Stamp());
 		}
 	}
 

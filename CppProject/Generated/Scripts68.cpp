@@ -419,7 +419,6 @@ namespace CppProject
 	
 	void render_high_indirect()
 	{
-		RenderPassProfile::SubpassClock diagnostic;
 		RealType ww, hh;
 		VarType previoussurf, indirectsurf;
 		ww = ceil(global::render_width * global::_app->project_render_indirect_resolution);
@@ -446,7 +445,6 @@ namespace CppProject
 		gpu_set_texrepeat(true);
 	}
 		surface_reset_target();
-		diagnostic.Mark("indirect_hit");
 		for (IntType bounce = IntType(0); bounce < global::_app->project_render_indirect_bounces; bounce++)
 		{
 			previoussurf = (bounce == IntType(0) ? VarType(global::render_surface_shadows) : VarType(global::render_surface_hdr.Value(IntType(1))));
@@ -467,7 +465,6 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
-			diagnostic.Mark("indirect_source");
 			global::render_surface_hdr[IntType(1)] = surface_require(global::render_surface_hdr.Value(IntType(1)), global::render_width, global::render_height, false, surface_rgba16float);
 			surface_set_target((IntType)(global::render_surface_hdr.ValueRef(IntType(1))));
 		{
@@ -488,7 +485,6 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
-			diagnostic.Mark("indirect_resolve");
 		}
 		if (global::_app->project_render_indirect_blur_radius > IntType(0))
 		{
@@ -510,7 +506,6 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
-			diagnostic.Mark("indirect_blur");
 		}
 		indirectsurf = (global::_app->project_render_indirect_blur_radius > IntType(0) ? VarType(global::render_surface_hdr.Value(IntType(0))) : VarType(global::render_surface_hdr.Value(IntType(1))));
 		surface_set_target((IntType)(global::render_surface_shadows));
@@ -522,7 +517,6 @@ namespace CppProject
 		surface_reset_target();
 		render_pass_capture(e_render_pass_INDIRECT, indirectsurf);
 		render_pass_capture(e_render_pass_INDIRECT_SHADOWS, global::render_surface_shadows);
-		diagnostic.Mark("indirect_add_capture");
 	}
 	
 	VarType render_high_lighting(VarType ssaosurf)

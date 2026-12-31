@@ -5,7 +5,6 @@
 #include "AppHandler.hpp"
 #include "AppWindow.hpp"
 #include "Render/GraphicsApiHandler.hpp"
-#include "Render/ReadbackSplitStage.hpp"
 
 #include <QFloat16>
 #include <limits>
@@ -26,15 +25,9 @@ namespace CppProject
 
 	QImage Surface::ToImage()
 	{
-		const bool split = ReadbackSplitStage::BeginImage(size.width(), size.height());
-		const auto imageStart = ReadbackSplitStage::Stamp();
 		QImage img(size.width(), size.height(), QImage::Format_RGBA8888);
-		const auto allocated = ReadbackSplitStage::Stamp();
 		if (!img.isNull())
 			frameBuffer->CopyColorData(img.bits());
-		if (split)
-			ReadbackSplitStage::Finish(size.width(), size.height(), static_cast<long long>(frameBuffer->format),
-				imageStart, allocated, ReadbackSplitStage::Stamp());
 		return img;
 	}
 

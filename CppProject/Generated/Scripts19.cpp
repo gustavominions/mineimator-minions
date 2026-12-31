@@ -43,7 +43,7 @@ namespace CppProject
 			if (!list || list->vec.size() < 128 || keyframe < -(IntType(1) << 53) || keyframe > (IntType(1) << 53))
 				return Linear(listId, keyframe);
 			Entry& entry = lists[listId];
-			if (!entry.ready && entry.compatible && ++entry.queries >= 8)
+			if (!entry.ready && entry.compatible && ++entry.queries >= 64)
 			{
 				entry.positions.reserve(list->vec.size());
 				for (IntType i = 0; i < list->vec.size(); ++i)

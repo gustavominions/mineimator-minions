@@ -585,7 +585,7 @@ namespace CppProject
 						const qint64 ns = timer.nsecsElapsed();
 						if (nativeKeyframeIndexLinear + nativeKeyframeIndexIndexed != keys.size() ||
 							nativeKeyframeIndexBuilds != (candidate ? expectedBuilds : 0) ||
-							nativeKeyframeIndexIndexed != (candidate && expectedBuilds ? keys.size() - 7 * expectedBuilds : 0))
+							nativeKeyframeIndexIndexed != (candidate && expectedBuilds ? keys.size() - 63 * expectedBuilds : 0))
 							throw QString("native keyframe index path counts mismatch");
 						checkStart(keys, indices);
 						action_tl_keyframes_move_done(scope);
@@ -626,7 +626,7 @@ namespace CppProject
 			mixed.append(dense.second[i * 8]);
 			mixed.append(medium.second[i * 8]);
 		}
-		bench("mixed", mixed, 2);
+		bench("mixed", mixed, 0);
 
 		// Exercise actual move and scale mutations on a large enough list to take the indexed path.
 		auto snapshot = [&]() {
@@ -650,59 +650,135 @@ namespace CppProject
 			}
 			return values;
 		};
-		QVector<IntType> selected;
-		for (int i = 1; i <= 16; ++i)
-			selected.append(medium.second[i]);
-		const auto indices = firstIndices(selected);
+		auto requireSnapshot = [&](const QVector<VarType>& actual, const QVector<VarType>& expected,
+			const char* phase, IntType selectedCount, bool scale, bool candidate) {
+			if (actual == expected)
+				return;
+			int i = 0;
+			while (i < actual.size() && i < expected.size() && actual[i] == expected[i]) ++i;
+			std::fprintf(stderr, "KEYFRAME_MUTATION_STATE_DIFF phase=%s selected=%lld scale=%d candidate=%d sizes=%d/%d first=%d\n",
+				phase, static_cast<long long>(selectedCount), int(scale), int(candidate), actual.size(), expected.size(), i);
+			if (i < actual.size() && i < expected.size())
+				std::fprintf(stderr, "KEYFRAME_MUTATION_STATE_VALUE actual=%s expected=%s\n",
+					qPrintable(actual[i].ToStr().QStr()), qPrintable(expected[i].ToStr().QStr()));
+			std::fflush(stderr);
+			throw QString("native keyframe mutation state differs: %1").arg(phase);
+		};
+		auto requireBytes = [&](const QByteArray& actual, const QByteArray& expected, const char* phase,
+			IntType selectedCount, bool scale, bool candidate) {
+			if (actual == expected)
+				return;
+			int offset = 0;
+			while (offset < actual.size() && offset < expected.size() && actual[offset] == expected[offset]) ++offset;
+			std::fprintf(stderr, "KEYFRAME_MUTATION_BYTES_DIFF phase=%s selected=%lld scale=%d candidate=%d sizes=%d/%d first=%d sha=%s/%s\n",
+				phase, static_cast<long long>(selectedCount), int(scale), int(candidate), actual.size(), expected.size(), offset,
+				QCryptographicHash::hash(actual, QCryptographicHash::Sha256).toHex().constData(),
+				QCryptographicHash::hash(expected, QCryptographicHash::Sha256).toHex().constData());
+			const QJsonDocument actualJson = QJsonDocument::fromJson(actual);
+			const QJsonDocument expectedJson = QJsonDocument::fromJson(expected);
+			int budget = 12;
+			auto diff = [&](auto&& recurse, const QJsonValue& lhs, const QJsonValue& rhs, const QString& path) -> void {
+				if (budget <= 0 || lhs == rhs)
+					return;
+				if (lhs.isObject() && rhs.isObject())
+				{
+					const auto left = lhs.toObject(), right = rhs.toObject();
+					QStringList keys = left.keys();
+					for (const QString& key : right.keys())
+						if (!keys.contains(key)) keys.append(key);
+					for (const QString& key : keys)
+						recurse(recurse, left.value(key), right.value(key), path + "/" + key);
+					return;
+				}
+				if (lhs.isArray() && rhs.isArray())
+				{
+					const auto left = lhs.toArray(), right = rhs.toArray();
+					for (int i = 0; i < std::max(left.size(), right.size()) && budget > 0; ++i)
+						recurse(recurse, i < left.size() ? left.at(i) : QJsonValue(QJsonValue::Undefined),
+							i < right.size() ? right.at(i) : QJsonValue(QJsonValue::Undefined), path + "/" + QString::number(i));
+					return;
+				}
+				--budget;
+				const QByteArray left = QJsonDocument(QJsonArray{lhs}).toJson(QJsonDocument::Compact).left(200);
+				const QByteArray right = QJsonDocument(QJsonArray{rhs}).toJson(QJsonDocument::Compact).left(200);
+				std::fprintf(stderr, "KEYFRAME_MUTATION_JSON_DIFF path=%s actual_type=%d expected_type=%d actual=%s expected=%s\n",
+					qPrintable(path), int(lhs.type()), int(rhs.type()), left.constData(), right.constData());
+			};
+			diff(diff, QJsonValue(actualJson.object()), QJsonValue(expectedJson.object()), QString());
+			if (budget == 12)
+				std::fprintf(stderr, "KEYFRAME_MUTATION_RAW_DIFF actual=%s expected=%s\n",
+					actual.mid(std::max(0, offset - 32), 96).constData(), expected.mid(std::max(0, offset - 32), 96).constData());
+			std::fflush(stderr);
+			throw QString("native keyframe mutation bytes differ: %1").arg(phase);
+		};
 		const auto originalState = snapshot();
 		const QByteArray originalBytes = save();
 		QByteArray finalReference;
-		for (bool scale : {false, true})
+		for (IntType selectedCount : {IntType(16), IntType(96)})
 		{
-			QVector<VarType> reference;
-			QByteArray referenceBytes;
-			for (bool candidate : {false, true})
+			QVector<IntType> selected;
+			for (IntType i = 1; i <= selectedCount; ++i)
+				selected.append(medium.second[i]);
+			const auto indices = firstIndices(selected);
+			for (bool scale : {false, true})
 			{
-				nativeKeyframeIndexCandidate = candidate;
-				select(selected);
-				start(scale, selected);
-				checkStart(selected, indices);
-				if (candidate && (nativeKeyframeIndexBuilds != 1 || nativeKeyframeIndexIndexed < 1))
-					throw QString("native keyframe move/scale mutation did not use index");
-				global::_app->timeline_mouse_pos = scale ? IntType(19) : IntType(8);
-				if (scale) action_tl_keyframes_scale(scope);
-				else action_tl_keyframes_move(scope);
-				action_tl_keyframes_move_done(scope);
-				const auto changed = snapshot();
-				if (!scale && (ObjTypeOpt(obj_keyframe, medium.second[17])->position != 68 ||
-					ObjTypeOpt(obj_keyframe, medium.second[16])->position != 69))
-					throw QString("native keyframe index collision did not preserve stationary key");
-				if (changed == originalState)
-					throw QString("native keyframe index mutation did not change scene");
-				const QByteArray persisted = save();
-				if (!candidate)
+				QVector<VarType> reference;
+				QByteArray referenceBytes;
+				for (bool candidate : {false, true})
 				{
-					reference = changed;
-					referenceBytes = persisted;
+					std::fprintf(stderr, "KEYFRAME_MUTATION_BEGIN selected=%lld scale=%d candidate=%d\n", static_cast<long long>(selectedCount), int(scale), int(candidate));
+					std::fflush(stderr);
+					nativeKeyframeIndexCandidate = candidate;
+					select(selected);
+					start(scale, selected);
+					checkStart(selected, indices);
+					const bool indexed = candidate && selectedCount >= 64;
+					if (nativeKeyframeIndexBuilds != (indexed ? 1 : 0) ||
+						nativeKeyframeIndexIndexed != (indexed ? selectedCount - 63 : 0) ||
+						nativeKeyframeIndexLinear + nativeKeyframeIndexIndexed != selectedCount)
+						throw QString("native keyframe move/scale mutation index counts mismatch");
+					global::_app->timeline_mouse_pos = scale ? selectedCount + IntType(3) : IntType(8);
+					if (scale) action_tl_keyframes_scale(scope);
+					else action_tl_keyframes_move(scope);
+					action_tl_keyframes_move_done(scope);
+					const auto changed = snapshot();
+					const IntType stationary = (selectedCount + 1) * 4;
+					if (!scale && (ObjTypeOpt(obj_keyframe, medium.second[selectedCount+1])->position != stationary ||
+						ObjTypeOpt(obj_keyframe, medium.second[selectedCount])->position != stationary + 1))
+						throw QString("native keyframe index collision did not preserve stationary key");
+					if (changed == originalState)
+						throw QString("native keyframe index mutation did not change scene");
+					const QByteArray persisted = save();
+					if (!candidate)
+					{
+						reference = changed;
+						referenceBytes = persisted;
+					}
+					else
+					{
+						requireSnapshot(changed, reference, "changed", selectedCount, scale, candidate);
+						requireBytes(persisted, referenceBytes, "changed", selectedCount, scale, candidate);
+					}
+					select({other.second[1]});
+					action_toolbar_undo(scope);
+					requireSnapshot(snapshot(), originalState, "undo", selectedCount, scale, candidate);
+					if (!ObjTypeOpt(obj_keyframe, other.second[1])->selected)
+						throw QString("native indexed undo changed unrelated selection");
+					action_toolbar_redo(scope);
+					requireSnapshot(snapshot(), reference, "redo", selectedCount, scale, candidate);
+					if (!ObjTypeOpt(obj_keyframe, other.second[1])->selected)
+						throw QString("native indexed redo changed unrelated selection");
+					if (scale && candidate && indexed) finalReference = referenceBytes;
+					action_toolbar_undo(scope);
+					requireSnapshot(snapshot(), originalState, "final undo", selectedCount, scale, candidate);
+					requireBytes(save(), originalBytes, "final undo", selectedCount, scale, candidate);
 				}
-				else if (changed != reference || persisted != referenceBytes)
-					throw QString("native indexed mutation differs from original bytes or order");
-				select({other.second[1]});
-				action_toolbar_undo(scope);
-				if (snapshot() != originalState || !ObjTypeOpt(obj_keyframe, other.second[1])->selected)
-					throw QString("native indexed undo changed unrelated selection or keys");
-				action_toolbar_redo(scope);
-				if (snapshot() != reference || !ObjTypeOpt(obj_keyframe, other.second[1])->selected)
-					throw QString("native indexed redo changed unrelated selection or keys");
-				if (scale && candidate) finalReference = referenceBytes;
-				action_toolbar_undo(scope);
-				if (snapshot() != originalState || save() != originalBytes)
-					throw QString("native indexed final undo changed original project");
 			}
 		}
 		action_toolbar_redo(scope);
-		if (finalReference.isEmpty() || save() != finalReference)
-			throw QString("native indexed final redo changed persisted candidate");
+		if (finalReference.isEmpty())
+			throw QString("native indexed final redo missing reference");
+		requireBytes(save(), finalReference, "final redo", 96, true, true);
 		const StringType filename = global::_app->project_file.ToStr();
 		const QJsonArray originalTimelines = QJsonDocument::fromJson(finalReference).object().value("timelines").toArray();
 		if (originalTimelines.size() != 3 || !project_load(scope, filename, true) || global::_app->project_changed)

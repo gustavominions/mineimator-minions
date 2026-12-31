@@ -204,7 +204,7 @@ namespace CppProject::WorldLod
 
 		// Deterministic nearest-first sort with coordinate tie-breaker
 		std::sort(visible.begin(), visible.end(), [](const ChunkDecision& a, const ChunkDecision& b) {
-			if (std::abs(a.distance - b.distance) > 1e-6)
+			if (a.distance != b.distance)
 				return a.distance < b.distance;
 			if (a.cx != b.cx) return a.cx < b.cx;
 			return a.cz < b.cz;

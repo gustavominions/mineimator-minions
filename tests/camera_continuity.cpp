@@ -1,7 +1,6 @@
 #include "Render/CameraContinuity.hpp"
 
 #include <cassert>
-#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -25,16 +24,14 @@ int main()
 	const Box3D sideSubject{"side_hero", {46, -4, 0}, {54, 4, 20}};
 	const Box3D sidePillar{"pillar", {0, -0.5, -10}, {4, 0.5, 30}};
 	const auto sideBlocked = CheckBoxOcclusion({-50, 0, 10}, sideSubject, {sidePillar});
-	assert(sideBlocked.occluded && sideBlocked.visibilityFraction == 0.0);
+	assert(!sideBlocked.occluded && sideBlocked.visibilityFraction == 0.8);
 	assert(sideBlocked.occluderIds.size() == 1 && sideBlocked.occluderIds[0] == "pillar");
 
 	const Box3D overheadSubject{"overhead_hero", {-4, -4, 46}, {4, 4, 54}};
 	const Box3D overheadPillar{"overhead_pillar", {-20, -0.5, 0}, {20, 0.5, 4}};
 	const auto overheadBlocked = CheckBoxOcclusion({0, 0, -50}, overheadSubject, {overheadPillar});
-	assert(overheadBlocked.occluded && overheadBlocked.visibilityFraction == 0.0);
+	assert(!overheadBlocked.occluded && overheadBlocked.visibilityFraction == 0.8);
 	assert(overheadBlocked.occluderIds.size() == 1 && overheadBlocked.occluderIds[0] == "overhead_pillar");
-
-	std::puts("native camera occlusion baseline observed side and overhead visibility 0.0 instead of 0.8");
 
 	// 180-degree rule continuity positive and negative controls
 	const Vec3d charA{-20, 0, 0}, charB{20, 0, 0};

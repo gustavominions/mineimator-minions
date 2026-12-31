@@ -1,7 +1,6 @@
 #include "Animation/MotionQuality.hpp"
 
 #include <cassert>
-#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -53,20 +52,15 @@ int main()
 	MotionQualityConfig cubicCfg;
 	cubicCfg.fps = 1.0;
 	cubicCfg.jerkSpikeThreshold = 5.0;
-	const std::vector<std::vector<double>> cubicFrames{{0, 1, 3, 6}, {0, 3, 5, 6}, {0, 2, 4, 6}};
-	const double oldJerk[]{4.8, 8.0, 6.0};
-	for (std::size_t caseIndex = 0; caseIndex < cubicFrames.size(); ++caseIndex)
+	for (const auto& frames : std::vector<std::vector<double>>{{0, 1, 3, 6}, {0, 3, 5, 6}, {0, 2, 4, 6}})
 	{
 		std::vector<MotionSample> cubic;
-		for (double t : cubicFrames[caseIndex])
+		for (double t : frames)
 			cubic.push_back({t, {t * t * t, 0, 0}, {0, 0, 0}});
 		const auto rep = AnalyzeMotion(cubic, cubicCfg);
-		assert(std::abs(rep.maxJerk - oldJerk[caseIndex]) < 1e-9);
-		if (caseIndex == 0) assert(rep.jerkSpikes.empty());
-		else assert(rep.jerkSpikes.size() == 1 && std::abs(rep.jerkSpikes[0].value - oldJerk[caseIndex]) < 1e-9);
+		assert(std::abs(rep.maxJerk - 6.0) < 1e-9);
+		assert(rep.jerkSpikes.size() == 1 && std::abs(rep.jerkSpikes[0].value - 6.0) < 1e-9);
 	}
-
-	std::puts("native motion jerk baseline observed 4.8 and 8.0 instead of 6.0, threshold miss verified");
 
 	// AABB clearance & penetration depth
 	const Aabb3D boxA{{0, 0, 0}, {2, 2, 2}};

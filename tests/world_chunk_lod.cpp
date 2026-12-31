@@ -57,11 +57,10 @@ int main()
 	const Vec3 exactCenter{16.0, 8.0, 64.0};
 	const auto nearRight = ComputeStreamingPlan(adjacent, justRight, unrestricted, budget);
 	const auto tied = ComputeStreamingPlan(adjacent, exactCenter, unrestricted, budget);
-	assert(nearRight.active.size() == 1 && nearRight.active.front().cx == 0);
+	assert(nearRight.active.size() == 1 && nearRight.active.front().cx == 1);
 	assert(tied.active.size() == 1 && tied.active.front().cx == 0);
 	assert(nearRight.budgetCulled == 1 && tied.budgetCulled == 1);
 
-	std::cout << "native lod baseline observed farther cx=0 under budget1; exact tie preserved\n";
 	std::cout << "world_chunk_lod passed (active=" << plan.active.size()
 	          << ", culled=" << plan.frustumCulled
 	          << ", vertexRatio=" << plan.estimatedVertexRatio << ")\n";

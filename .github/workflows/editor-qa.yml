@@ -271,7 +271,7 @@ jobs:
           anyio.run(ping)
           PY
           python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port" | tee "$smoke/project-json-whitespace.log"
-          grep -F 'native project JSON whitespace baseline rejects valid formatted project' "$smoke/project-json-whitespace.log"
+          grep -F 'native project JSON whitespace preserves valid formatted project and rejects malformed JSON' "$smoke/project-json-whitespace.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"

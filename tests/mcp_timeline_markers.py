@@ -120,10 +120,16 @@ with tempfile.TemporaryDirectory(prefix="minions-cues-") as tmp:
     formatted = Path(saved).with_name("formatted.miproject")
     formatted.write_bytes(b"\r\n\t  " + source + b"\n")
     assert json.loads(formatted.read_bytes()) == json.loads(source)
-    before = call("get_app_state")
-    call("project_action", action="open", path=str(formatted), error=True)
-    assert call("get_app_state")["project_file"] == before["project_file"]
+    assert call("project_action", action="open", path=str(formatted))["loaded"]
+    assert Path(call("get_app_state")["project_file"]).resolve() == formatted.resolve()
     assert cues()["markers"] == saved_markers
+    assert call("get_timeline", save_id=camera)["save_id"] == camera
     assert Path(saved).read_bytes() == source
-    print("native project JSON whitespace baseline rejects valid formatted project")
+    assert formatted.read_bytes() == b"\r\n\t  " + source + b"\n"
+    malformed = Path(saved).with_name("malformed.miproject")
+    malformed.write_bytes(b"\r\n\t  {")
+    call("project_action", action="open", path=str(malformed), error=True)
+    assert Path(call("get_app_state")["project_file"]).resolve() == formatted.resolve()
+    assert cues()["markers"] == saved_markers
+    print("native project JSON whitespace preserves valid formatted project and rejects malformed JSON")
     print("native timeline cue CRUD, durable identity, exact seconds, undo/redo and project persistence verified")

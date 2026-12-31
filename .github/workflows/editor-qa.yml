@@ -35,8 +35,6 @@ on:
   push:
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'CppProject/Asset/Video.cpp'
-      - 'CppProject/Function/Audio.cpp'
 
 permissions:
   contents: read
@@ -63,7 +61,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake git perl pkg-config clang-19 libomp-19-dev ffmpeg \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
             libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
             libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
             libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
@@ -88,6 +86,45 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          sh Setup.sh FFmpeg
+          external=CppProject/External/Linux
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavformat/avformat.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              if (!decoder || !encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$DEV_DIR/FFmpeg/ffmpeg-5.1.10/install/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git status --short "$external"
 
       - name: extract bundled dependency sources
         run: sh Setup.sh Sources
@@ -152,7 +189,6 @@ jobs:
           "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
 
       - name: install optional render tools
-        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: smoke test with xvfb

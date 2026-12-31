@@ -55,30 +55,41 @@ namespace CppProject::Render
 		int maxSteps = 64)
 	{
 		VolumeRayResult res;
-		if (!(maxDist > 0.0) || maxSteps <= 0)
+		if (!(maxDist > 0.0) || !std::isfinite(maxDist) || maxSteps <= 0)
 			return res;
-		const double sigmaT = std::max(0.0, vol.sigmaA) + std::max(0.0, vol.sigmaS);
+		const double sigmaS = std::max(0.0, vol.sigmaS);
+		const double sigmaT = std::max(0.0, vol.sigmaA) + sigmaS;
 		if (sigmaT <= 0.0 && vol.emission[0] == 0.0 && vol.emission[1] == 0.0 && vol.emission[2] == 0.0)
 			return res;
-		const double ds = maxDist / double(maxSteps);
-		const double cosTheta = dirUnit[0] * lightDirUnit[0] + dirUnit[1] * lightDirUnit[1] + dirUnit[2] * lightDirUnit[2];
-		const double phase = HenyeyGreenstein(cosTheta, vol.anisotropyG);
 
-		for (int i = 0; i < maxSteps; ++i)
+		double entry = 0.0, exit = maxDist;
+		for (int axis = 0; axis < 3; ++axis)
 		{
-			const double t = (double(i) + 0.5) * ds;
-			const std::array<double, 3> p{origin[0] + dirUnit[0] * t, origin[1] + dirUnit[1] * t, origin[2] + dirUnit[2] * t};
-			++res.stepsTaken;
-			if (!vol.Contains(p))
+			if (vol.min[axis] > vol.max[axis])
+				return res;
+			if (dirUnit[axis] == 0.0)
+			{
+				if (origin[axis] < vol.min[axis] || origin[axis] > vol.max[axis])
+					return res;
 				continue;
-			const double stepTrans = std::exp(-sigmaT * ds);
-			const double scatterFactor = vol.sigmaS * phase * ds;
-			for (int c = 0; c < 3; ++c)
-				res.inScattered[c] += res.transmittance * (vol.emission[c] * ds + scatterFactor * vol.scatterAlbedo[c] * lightRadiance[c]);
-			res.transmittance *= stepTrans;
-			if (res.transmittance < 1e-4)
-				break; // early exit
+			}
+			const double a = (vol.min[axis] - origin[axis]) / dirUnit[axis];
+			const double b = (vol.max[axis] - origin[axis]) / dirUnit[axis];
+			entry = std::max(entry, std::min(a, b));
+			exit = std::min(exit, std::max(a, b));
+			if (!(exit > entry))
+				return res;
 		}
+
+		const double length = exit - entry;
+		const double tau = sigmaT * length;
+		res.transmittance = std::exp(-tau);
+		const double integral = sigmaT > 0.0 ? -std::expm1(-tau) / sigmaT : length;
+		const double cosTheta = dirUnit[0] * lightDirUnit[0] + dirUnit[1] * lightDirUnit[1] + dirUnit[2] * lightDirUnit[2];
+		const double scatter = sigmaS * integral * HenyeyGreenstein(cosTheta, vol.anisotropyG);
+		for (int c = 0; c < 3; ++c)
+			res.inScattered[c] = vol.emission[c] * integral + scatter * vol.scatterAlbedo[c] * lightRadiance[c];
+		res.stepsTaken = 1;
 		return res;
 	}
 

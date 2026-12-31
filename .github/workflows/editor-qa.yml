@@ -137,13 +137,7 @@ jobs:
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
           cmake --build build-editor --parallel "$JOBS"
-          set -o pipefail
-          ctest --test-dir build-editor --output-on-failure -E "^physical_lighting$"
-          if ctest --test-dir build-editor --output-on-failure -R "^physical_lighting$" | tee "$RUNNER_TEMP/physical-volume-baseline.log"; then
-            echo "expected thin slab CTest failure not reproduced"; exit 1
-          fi
-          grep -Fx 'physical lighting independent thin slab midpoint miss reproduced' "$RUNNER_TEMP/physical-volume-baseline.log"
-          grep -F '1 tests failed out of 1' "$RUNNER_TEMP/physical-volume-baseline.log"
+          ctest --test-dir build-editor --output-on-failure
           ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
           if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
             exit 1
@@ -275,8 +269,8 @@ jobs:
 
           anyio.run(ping)
           PY
-          python3 "$GITHUB_WORKSPACE/tests/mcp_physical_volume.py" --disposable-editor "$port" --expect-legacy | tee "$smoke/physical-volume-baseline.log"
-          grep -Fx 'native thin local volume midpoint miss reproduced' "$smoke/physical-volume-baseline.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_physical_volume.py" --disposable-editor "$port" | tee "$smoke/physical-volume.log"
+          grep -Fx 'native thin local volume clipped analytic transmittance and scattering passed' "$smoke/physical-volume.log"
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"
             python3 "$GITHUB_WORKSPACE/tests/mcp_render_capabilities.py" --disposable-editor "$port"
@@ -514,6 +508,7 @@ jobs:
           if [ "$ASSET_TESTS" = true ] && [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
               env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MOVIE_HIDDEN_AUDIO_FIXTURE="$smoke/native-movie-audio" timeout 240 xvfb-run -a -e "$smoke/native-movie-audio-xvfb.log" -s "$display_args" "$app" --gfx gl --no-mcp > "$smoke/native-movie-audio.log" 2>&1
               grep -F 'native GUI movie hidden audio toggle and authored project passed' "$smoke/native-movie-audio.log"
+              grep -F 'native movie popup range summary follows selected and full timeline, output fps and actual export' "$smoke/native-movie-audio.log"
               python3 "$GITHUB_WORKSPACE/tests/mcp_native_movie_hidden_audio.py" --verify --fixture-directory "$smoke/native-movie-audio"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
@@ -599,6 +594,7 @@ jobs:
             grep -F 'native viewport histogram exact RGB luma bins and alpha coverage passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet panel paginated authored frames, missing keys and read-only state passed' "$smoke/camera-lens-ui.log"
             grep -F 'native camera cut sheet navigation moves paused marker without changing authored keys or selection' "$smoke/camera-lens-ui.log"
+            grep -F 'native custom light temperature swatch and selected key isolation, history and reset passed' "$smoke/camera-lens-ui.log"
             python3 - "$smoke/editor.log" "$smoke/world-lifecycle.log" <<'PY'
           import re
           import sys

@@ -120,7 +120,7 @@ namespace CppProject::Animation
 		{
 			for (std::size_t i = 0; i + 1 < acc.size(); ++i)
 			{
-				const double span = 0.5 * (dt[i + 1] + dt[i + 2]);
+				const double span = (dt[i] + dt[i + 1] + dt[i + 2]) / 3.0;
 				if (!(span > 0.0)) continue;
 				const std::array<double, 3> j{
 					(acc[i + 1][0] - acc[i][0]) / span,

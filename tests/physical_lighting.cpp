@@ -1,7 +1,6 @@
 #include "Render/PhysicalLighting.hpp"
 
 #include <cassert>
-#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -23,6 +22,34 @@ int main()
 	const auto rFog = IntegrateLocalVolumeRay({0, -20, 0}, {0, 1, 0}, 40.0, fogVol, {0, 1, 0}, {2, 1, 0.5}, 64);
 	assert(rFog.transmittance < 0.25 && rFog.inScattered[0] > rFog.inScattered[2] && rFog.inScattered[2] > 0.0);
 
+	LocalVolumeBox thin;
+	thin.min = {-1.0, 40.1, -1.0};
+	thin.max = {1.0, 40.2, 1.0};
+	thin.sigmaA = 0.2; thin.sigmaS = 0.8; thin.anisotropyG = 0.0;
+	thin.emission = {0.4, 0.0, 0.0};
+	const double slabT = std::exp(-0.1);
+	const double sourceIntegral = -std::expm1(-0.1);
+	const std::array<double, 3> light{2.0, 1.0, 0.5};
+	for (int n : {1, 4, 64, 256})
+	{
+		const auto r = IntegrateLocalVolumeRay({0,0,0}, {0,1,0}, 120.0, thin, {0,1,0}, light, n);
+		if (std::abs(r.transmittance - slabT) > 1e-12 ||
+			std::abs(r.inScattered[0] - (0.4 + 1.6 / (4.0 * Pi)) * sourceIntegral) > 1e-12 ||
+			std::abs(r.inScattered[1] - 0.8 / (4.0 * Pi) * sourceIntegral) > 1e-12)
+			return 1;
+	}
+	const auto reverse = IntegrateLocalVolumeRay({0,100,0}, {0,-1,0}, 100.0, thin, {0,1,0}, light, 4);
+	const auto clipped = IntegrateLocalVolumeRay({0,40.15,0}, {0,1,0}, 0.02, thin, {0,1,0}, light, 4);
+	const auto miss = IntegrateLocalVolumeRay({2,0,0}, {0,1,0}, 120.0, thin, {0,1,0}, light, 4);
+	if (std::abs(reverse.transmittance - slabT) > 1e-12 ||
+		std::abs(clipped.transmittance - std::exp(-0.02)) > 1e-12 ||
+		miss.transmittance != 1.0 || miss.inScattered[0] != 0.0 || miss.stepsTaken != 0)
+		return 1;
+	thin.sigmaA = thin.sigmaS = 0.0;
+	const auto emissive = IntegrateLocalVolumeRay({0,0,0}, {0,1,0}, 120.0, thin, {0,1,0}, light, 4);
+	if (emissive.transmittance != 1.0 || std::abs(emissive.inScattered[0] - 0.04) > 1e-12)
+		return 1;
+
 	// Area light irradiance & penumbra angle
 	const double eNear = AreaEmitterIrradiance(10.0, 2.0, 5.0, 1.0);
 	const double eFar = AreaEmitterIrradiance(10.0, 2.0, 20.0, 1.0);
@@ -32,18 +59,5 @@ int main()
 	std::vector<std::array<double, 3>> whiteEnv(32 * 16, {1.0, 1.0, 1.0});
 	const auto irr = SampleEquirectangularIrradiance(whiteEnv, 32, 16, {0, 0, 1}, 0.0, 1.0);
 	assert(std::abs(irr[0] - 1.0) < 1e-6 && std::abs(irr[1] - 1.0) < 1e-6 && std::abs(irr[2] - 1.0) < 1e-6);
-	LocalVolumeBox thin;
-	thin.min = {-1.0, 40.1, -1.0};
-	thin.max = {1.0, 40.2, 1.0};
-	thin.sigmaA = 0.2; thin.sigmaS = 0.8; thin.anisotropyG = 0.0;
-	const auto rThin = IntegrateLocalVolumeRay({0,0,0}, {0,1,0}, 120.0, thin, {0,1,0}, {2,2,2}, 4);
-	if (rThin.transmittance == 1.0 && rThin.inScattered == std::array<double, 3>{0,0,0} && rThin.stepsTaken == 4)
-	{
-		std::puts("physical lighting independent thin slab midpoint miss reproduced");
-		return 1;
-	}
-	if (std::abs(rThin.transmittance - std::exp(-0.1)) > 1e-12 ||
-		std::abs(rThin.inScattered[0] - (1.6 / (4.0 * Pi)) * -std::expm1(-0.1)) > 1e-12)
-		return 2;
 	return 0;
 }

@@ -5,7 +5,6 @@ import urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", type=int, required=True)
-parser.add_argument("--expect-legacy", action="store_true")
 opts = parser.parse_args()
 
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
@@ -44,17 +43,12 @@ def check(vol, length):
     assert all(abs(c - expected_s) < 1e-12 for c in vol["in_scattered"]), vol
 
 
-if opts.expect_legacy:
-    vol = query(4)
-    assert vol["transmittance"] == 1.0 and vol["in_scattered"] == [0, 0, 0] and vol["steps_taken"] == 4, vol
-    print("native thin local volume midpoint miss reproduced")
-else:
-    for steps in (4, 64, 256):
-        check(query(steps), 0.1)
-    check(query(4, start=(0, 0, 100), ray=(0, 0, -1)), 0.1)
-    check(query(4, start=(0, 0, 40.15), distance=0.1), 0.05)
-    miss = query(4, start=(2, 0, 0))
-    empty = query(4, sigma_a=0, sigma_s=0)
-    for vol in (miss, empty):
-        assert vol["transmittance"] == 1 and vol["in_scattered"] == [0, 0, 0], vol
-    print("native thin local volume clipped analytic transmittance and scattering passed")
+for steps in (4, 64, 256):
+    check(query(steps), 0.1)
+check(query(4, start=(0, 0, 100), ray=(0, 0, -1)), 0.1)
+check(query(4, start=(0, 0, 40.15), distance=0.1), 0.05)
+miss = query(4, start=(2, 0, 0))
+empty = query(4, sigma_a=0, sigma_s=0)
+for vol in (miss, empty):
+    assert vol["transmittance"] == 1 and vol["in_scattered"] == [0, 0, 0], vol
+print("native thin local volume clipped analytic transmittance and scattering passed")

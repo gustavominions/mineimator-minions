@@ -1,4 +1,5 @@
 #include "World/World.hpp"
+#include "World/Schematic.hpp"
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
@@ -6768,8 +6769,58 @@ namespace CppProject
 		return true;
 	}
 
+	static void RunNativeAuthoredPotExportProbe()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_POT_EXPORT_ROOT");
+		static bool done = false;
+		if (done || root.isEmpty() || !QFileInfo::exists(root + "/request"))
+			return;
+		done = true;
+		try
+		{
+			if (!global::_app)
+				throw QString("editor unavailable");
+			obj_timeline* scenery = nullptr;
+			List* timelines = FindList(global::_app->project_timeline_list);
+			if (!timelines)
+				throw QString("no project timelines");
+			for (const auto& entry : timelines->vec)
+			{
+				obj_timeline* tl = ObjTypeOpt(obj_timeline, entry.value.ToInt());
+				if (tl && tl->type == e_tl_type_SCENERY)
+				{
+					if (scenery)
+						throw QString("expected one authored scenery root");
+					scenery = tl;
+				}
+			}
+			if (!scenery)
+				throw QString("missing authored scenery");
+			const QString path = root + "/authored.schem";
+			if (QFileInfo::exists(path))
+				throw QString("authored fixture output already exists");
+			SchematicExport exportFile(scenery);
+			exportFile.Save(path);
+			if (!QFileInfo::exists(path) || QFileInfo(path).size() <= 0)
+				throw QString("authored export did not create output");
+			QFile complete(root + "/complete");
+			if (!complete.open(QIODevice::WriteOnly) || complete.write("ok\n") != 3)
+				throw QString("cannot write completion marker");
+			complete.close();
+			std::fprintf(stderr, "native authored scenery pot schematic exported\n");
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native authored scenery export fixture failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakePathTest())
 			return;
 		if (RunNativeSmokeShapePersistenceTest())

@@ -5,7 +5,7 @@ on:
     branches: [save-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/world_lifecycle.cpp'
+      - 'tests/mcp_smoke_resume.py'
       - 'CppProject/Generated/Scripts108.cpp'
 
 permissions:
@@ -105,42 +105,79 @@ jobs:
       - name: build editor with native fixture
         run: |
           build_type=Debug
-          root=$(mktemp -d "$RUNNER_TEMP/owned-smoke-bake.XXXXXX")
-          echo "MINEIMATOR_SMOKE_BAKE_OWNED_ROOT=$root" >> "$GITHUB_ENV"
-          build="$root/build-editor"
-          cmake -S CppProject -B "$build" -DCMAKE_BUILD_TYPE="$build_type" \
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
             -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
-          cmake --build "$build" --parallel "$JOBS" --target Mine-imator
-          ldd "$build/Mine-imator" | tee "$RUNNER_TEMP/editor-ldd.log"
+          cmake --build build-editor --parallel "$JOBS" --target Mine-imator
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
           if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
             exit 1
           fi
 
-      - name: native smoke bake
-        timeout-minutes: 5
+      - name: native live smoke resume baseline
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/smoke-bake-path"
-          mkdir -p "$smoke"/{home,config,cache,data,runtime}
-          chmod 700 "$smoke/runtime"
-          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
-          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
-          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          root="$RUNNER_TEMP/smoke-resume-baseline"
+          mkdir -p "$root/shared"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          cd "$MINEIMATOR_SMOKE_BAKE_OWNED_ROOT/build-editor"
-          MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native smoke bake stores project-owned cache and rebakes copied project independently' "$smoke/editor.log"
-          grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/editor.log"
-          grep -F 'native smoke bake isolated same-id projects and retained legacy fixture=1' "$smoke/editor.log"
+          run_phase() (
+            set -euo pipefail
+            phase=valid
+            smoke="$root/$phase"
+            mkdir -p "$smoke"/{home,config,cache,data,runtime}
+            chmod 700 "$smoke/runtime"
+            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+            export XDG_RUNTIME_DIR="$smoke/runtime"
+            export MINEIMATOR_NATIVE_SMOKE_RESUME_TRACE=1
+            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else kill "$wrapper" 2>/dev/null || true; fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
+              if [ -d "$PWD/crash reports" ]; then
+                find "$PWD/crash reports" -maxdepth 1 -type f -name '*.txt' -exec cp '{}' "$smoke/" \;
+              fi
+            }
+            trap cleanup EXIT
+            ready=0
+            started=$SECONDS
+            while ((SECONDS - started < 240)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1
+            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" \
+              --trace "$smoke/editor.log" | tee "$smoke/bench.log"
+          )
+          run_phase
+          grep -F 'native smoke uninterrupted references exact and initial domains empty' "$root/valid/bench.log"
+          grep -F 'native smoke resumed missing-frame pixel differences ' "$root/valid/bench.log"
+          grep -F 'native smoke resume baseline changes missing rendered pixels after skipped frames' "$root/valid/bench.log"
 
-      - name: save native smoke bake evidence
+      - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-smoke-bake-path
-          path: ${{ runner.temp }}/smoke-bake-path/*.log
+          name: smoke-resume-baseline
+          path: |
+            ${{ runner.temp }}/smoke-resume-baseline/*/*.log
+            ${{ runner.temp }}/smoke-resume-baseline/*/*.txt
           if-no-files-found: error

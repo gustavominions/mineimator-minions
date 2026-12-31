@@ -99,6 +99,32 @@ namespace CppProject
 		return end;
 	}
 
+	struct AnimationClipEndFit
+	{
+		double speed;
+		double end;
+	};
+
+	inline std::optional<AnimationClipEndFit> FitAnimationClipEnd(const AnimationClipInstance& instance,
+		double requested, double projectTempo)
+	{
+		const auto current = AnimationClipEnd(instance, projectTempo);
+		if (!current || !std::isfinite(requested) || requested <= instance.start || requested > 1000000 ||
+			instance.clip->keys.back().frame <= 0)
+			return std::nullopt;
+		if (*current == requested)
+			return AnimationClipEndFit{instance.speed, *current};
+
+		AnimationClipInstance fitted = instance;
+		const double source = instance.clip->keys.back().frame * projectTempo / instance.clip->tempo;
+		const double span = (requested - instance.start) / instance.cycles;
+		fitted.speed = source / span;
+		const auto end = AnimationClipEnd(fitted, projectTempo);
+		if (!end || !(*end > instance.start))
+			return std::nullopt;
+		return AnimationClipEndFit{fitted.speed, *end};
+	}
+
 	inline AnimationClipSample SampleAnimationClip(const AnimationClipInstance& instance, double marker, double projectTempo, LayerSample& output)
 	{
 		if (!instance.enabled || instance.weight == 0 || !instance.mask)

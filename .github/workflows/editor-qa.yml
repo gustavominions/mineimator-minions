@@ -2,11 +2,14 @@ name: editor qa
 
 on:
   push:
-    branches: [save-integration]
+    branches: [batch-profile-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
-      - 'tests/mcp_pose_recipe.py'
-      - 'CppProject/Animation/PoseLibraryDocument.hpp'
+      - 'tests/mcp_sparse_order_contract.py'
+      - 'tests/mcp_sparse_order_bench.py'
+      - 'CppProject/Generated/Scripts47.cpp'
+      - 'CppProject/Generated/Scripts60.cpp'
+      - 'CppProject/Generated/Scripts63.cpp'
 
 permissions:
   contents: read
@@ -114,75 +117,29 @@ jobs:
             exit 1
           fi
 
-      - name: native clean adaptive pose recipe
-        timeout-minutes: 10
+      - name: native block sheet reload
+        timeout-minutes: 5
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/pose-recipe-clean"
-          mkdir -p "$root/shared"
-          cd "$GITHUB_WORKSPACE/build-editor"
-          app="$PWD/Mine-imator"
-          port=47321
-          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          smoke="$RUNNER_TEMP/block-sheet-colormap-reload"
+          mkdir -p "$smoke"/{home,config,cache,data,runtime}
+          chmod 700 "$smoke/runtime"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+          export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+          export XDG_RUNTIME_DIR="$smoke/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          run_phase() (
-            set -euo pipefail
-            phase=valid
-            smoke="$root/$phase"
-            mkdir -p "$smoke"/{home,config,cache,data,runtime}
-            chmod 700 "$smoke/runtime"
-            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
-            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
-            export XDG_RUNTIME_DIR="$smoke/runtime"
-            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
-              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
-            wrapper=$!
-            cleanup() {
-              if kill -0 "$wrapper" 2>/dev/null; then
-                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
-                else kill "$wrapper" 2>/dev/null || true; fi
-              fi
-              wait "$wrapper" 2>/dev/null || true
-              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
-              if [ -d "$PWD/crash reports" ]; then
-                find "$PWD/crash reports" -maxdepth 1 -type f -name '*.txt' -exec cp '{}' "$smoke/" \;
-              fi
-            }
-            trap cleanup EXIT
-            ready=0
-            started=$SECONDS
-            while ((SECONDS - started < 240)); do
-              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
-              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
-                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
-                ready=1
-                break
-              fi
-              sleep 1
-            done
-            test "$ready" = 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" \
-              --reference-png 665f64969df8192b30735c3efa414305d250dbbc3941a910b6bc0b6c6893348f | tee "$smoke/bench.log"
-          )
-          run_phase
-          grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$root/valid/bench.log"
-          for workload in tiny shallow boundary32 boundary33 balanced deep; do
-            grep -F "native pose recipe exact saved catalog, source and PNG: $workload" "$root/valid/bench.log"
-          done
-          for size in 32 33 256; do
-            for kind in cycle unknown-parent; do
-              grep -F "native pose recipe rejected $kind at $size parts without project mutation" "$root/valid/bench.log"
-            done
-          done
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_BLOCK_SHEET_COLORMAP_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
+          grep -F 'native block sheet reload baseline retains retired colormaps' "$smoke/editor.log"
+          grep -F 'native block sheet reload retired live=9 registered=9 ' "$smoke/editor.log"
 
-      - name: save isolated native contract evidence
+      - name: save native block sheet reload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pose-recipe-clean
-          path: |
-            ${{ runner.temp }}/pose-recipe-clean/*/*.log
-            ${{ runner.temp }}/pose-recipe-clean/*/*.txt
+          name: native-block-sheet-colormap-reload
+          path: ${{ runner.temp }}/block-sheet-colormap-reload/*.log
           if-no-files-found: error

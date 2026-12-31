@@ -196,10 +196,9 @@ jobs:
           fi
           "$RUNNER_TEMP/editor-venv/bin/python" \
             "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port" \
-            --baseline --report "$smoke/emission-glow-stale.json" 2>&1 | tee "$smoke/emission-glow-stale.log"
-          grep -F 'native emission glow stale buffer reproduced' "$smoke/emission-glow-stale.log"
+            --reference "$GITHUB_WORKSPACE/tests/emission_glow_stale_reference.json" --report "$smoke/emission-glow-stale.json" 2>&1 | tee "$smoke/emission-glow-stale.log"
+          grep -F 'native emission glow uses only current visible sources, exact isolated and continuous renders' "$smoke/emission-glow-stale.log"
           test -s "$smoke/emission-glow-stale.json"
-          grep -F 'EMISSION_GLOW_FRAME' "$smoke/editor.log" || grep -F 'EMISSION_GLOW_FRAME' "$GITHUB_WORKSPACE/build-editor/logs/latest.log"
 
       - name: save emission glow stale evidence
         if: always()

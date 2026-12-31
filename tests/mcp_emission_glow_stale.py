@@ -14,8 +14,10 @@ from PIL import Image
 parser = argparse.ArgumentParser()
 parser.add_argument("--disposable-editor", required=True, type=int)
 parser.add_argument("--baseline",action="store_true")
+parser.add_argument("--reference",type=Path)
 parser.add_argument("--report",required=True,type=Path)
 opts = parser.parse_args()
+assert opts.baseline != bool(opts.reference)
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 rid = 0
@@ -201,6 +203,7 @@ with tempfile.TemporaryDirectory(prefix="minions-emission-glow-") as tmp:
     assert {p:digest(p.read_bytes()) for p in original_hashes}==original_hashes
     print("EMISSION_GLOW_STALE_ORACLE",json.dumps(report,sort_keys=True),flush=True)
     opts.report.write_text(json.dumps(report,sort_keys=True),encoding="utf-8")
+    reference=None if opts.baseline else json.loads(opts.reference.read_text(encoding="utf-8"))
     for renderer,result in report.items():
         assert result["effect_off_hidden_repeat"] and result["off_continuous_vs_isolated"]==[0,0,0],(renderer,result)
         assert result["isolated_vs_effect_off"][0]>64 and result["isolated_vs_effect_off"][1:]==[0,0],(renderer,result)
@@ -209,4 +212,11 @@ with tempfile.TemporaryDirectory(prefix="minions-emission-glow-") as tmp:
             assert max(result["continuous_vs_isolated"][1:])>64,(renderer,result)
         else:
             assert result["continuous_vs_isolated"]==[0,0,0],(renderer,result)
+            observed=json.loads(json.dumps(result))
+            expected=reference[renderer]
+            for key in ("intensity_enabled","intensity_disabled","isolated","isolated_off","no_effect",
+                        "isolated_vs_effect_off","off_continuous_vs_isolated","effect_off_hidden_repeat"):
+                assert observed[key]==expected[key],(renderer,key,observed[key],expected[key])
+            assert observed["continuous"]==[expected["isolated"][str(i)] for i in range(3)],(renderer,observed,expected)
+            assert observed["continuous_vs_effect_off"]==expected["isolated_vs_effect_off"],(renderer,observed,expected)
     print("native emission glow stale buffer reproduced" if opts.baseline else "native emission glow uses only current visible sources, exact isolated and continuous renders",flush=True)

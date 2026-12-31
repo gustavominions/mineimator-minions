@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include <QDebug>
 
 namespace CppProject
 {
@@ -691,12 +690,7 @@ namespace CppProject
 	
 	VarType render_fx_emission_glow(VarType prevsurf)
 	{
-		if (global::render_active == /*"movie"*/ STR(1849))
-			qInfo() << "EMISSION_GLOW_FRAME" << (RealType)global::_app->timeline_marker << (IntType)global::renderer_current
-				<< (IntType)global::render_surface_pool_current << (IntType)global::render_surface_glow << (BoolType)global::render_glow
-				<< surface_exists((IntType)global::render_surface_glow) << (IntType)global::render_width << (IntType)global::render_height
-				<< global::render_camera_effects.Value(e_value_CAM_FX_EMISSION_GLOW_INTENSITY).ToReal();
-		if (!surface_exists((IntType)(global::render_surface_glow)))
+		if (!global::render_glow || !surface_exists((IntType)(global::render_surface_glow)))
 			return prevsurf;
 		VarType intensity = global::render_camera_effects.Value(e_value_CAM_FX_EMISSION_GLOW_INTENSITY);
 		if (intensity <= IntType(0))

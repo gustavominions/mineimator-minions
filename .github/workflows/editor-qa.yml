@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 45
     env:
       JOBS: "4"
-      QA_SCOPE: project-io
+      QA_SCOPE: full
       QA_NATIVE_TESTS: 'true'
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
@@ -242,7 +242,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native pose modifier clamp baseline
+      - name: native core smoke with xvfb
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -252,7 +252,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" core
 
       - name: native authoring smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -262,7 +262,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" authoring
 
       - name: native render smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        if: env.QA_NATIVE_TESTS == 'true' || inputs.render_bench
         timeout-minutes: 20
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -272,7 +272,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
       - name: native restart and isolated editor checks
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -413,6 +413,9 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-playhead-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/pose-playhead-ui.log" 2>&1 || { tail -120 "$smoke/pose-playhead-ui.log"; exit 1; }
             grep -F 'native pose playhead fills only valid integer destination and preserves pinned rig, grouped history and persistence passed' "$smoke/pose-playhead-ui.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-clamp-feedback-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/pose-clamp-feedback.log" 2>&1 || { tail -120 "$smoke/pose-clamp-feedback.log"; exit 1; }
+            grep -F 'native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence' "$smoke/pose-clamp-feedback.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
             grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"

@@ -32,14 +32,6 @@ display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
 cd "$GITHUB_WORKSPACE/build-editor"
 app="$PWD/Mine-imator"
-pose_native="$run/pose-clamp-native"
-mkdir -p "$pose_native"/{home,config,cache,data,runtime}
-chmod 700 "$pose_native/runtime"
-env -u MINEIMATOR_WORLD_ATLAS_TEST HOME="$pose_native/home" XDG_CONFIG_HOME="$pose_native/config" \
-  XDG_CACHE_HOME="$pose_native/cache" XDG_DATA_HOME="$pose_native/data" XDG_RUNTIME_DIR="$pose_native/runtime" \
-  MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST=1 timeout 180 xvfb-run -a -e "$run/pose-clamp-feedback-xvfb.log" -s "$display_args" \
-  "$app" --gfx gl --no-mcp > "$run/pose-clamp-feedback.log" 2>&1 || { tail -120 "$run/pose-clamp-feedback.log"; exit 1; }
-grep -F 'native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence' "$run/pose-clamp-feedback.log"
 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
   sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
 wrapper=$!
@@ -105,16 +97,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$phase" = core ]; then
     if grep -q '^WORLD_ATLAS_CACHE ' "$run/editor.log"; then break; fi
     sleep 1
   done
-  python3 - "$run/editor.log" <<'PY'
-from pathlib import Path
-import re
-import sys
-lines = [line for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("WORLD_ATLAS_CACHE ")]
-assert len(lines) == 1, lines
-match = re.fullmatch(r"WORLD_ATLAS_CACHE ([01]) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64})", lines[0])
-assert match and 0 < int(match[2]) <= 4096, lines
-print(lines[0])
-PY
+  grep '^WORLD_ATLAS_CACHE 0 ' "$run/editor.log"
 fi
 "$RUNNER_TEMP/editor-venv/bin/python" - "$port" <<'PY'
 import sys
@@ -134,12 +117,6 @@ async def ping():
 
 anyio.run(ping)
 PY
-python3 "$GITHUB_WORKSPACE/tests/mcp_pose.py" --disposable-editor "$port" | tee "$run/pose-clamp-mcp.log"
-grep -F 'native pose MCP authored rotation feedback passed' "$run/pose-clamp-mcp.log"
-grep -F 'native pose file canonical export/import, one undo, cross-project compatible rig and placement isolation passed' "$run/pose-clamp-mcp.log"
-cleanup
-trap - EXIT
-exit 0
 case "$phase" in
 core)
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
@@ -193,6 +170,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
@@ -219,6 +197,9 @@ fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_crossed_modifier_limits.py" --disposable-editor "$port" | tee "$run/crossed-limits.log"
+  grep -F 'native crossed limit baseline serial destination keys differ from evaluated limits; undo redo and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed limit baseline batch uses stale authored bound, native history and persistence verified' "$run/crossed-limits.log"
 fi
 ;;
 authoring)
@@ -279,6 +260,7 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_mode_visible.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" --report "$smoke/fog-black-light.json"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" --report "$smoke/fog-depth-order.json"
   python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"

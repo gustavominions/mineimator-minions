@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/DataStructure.hpp"
 
 namespace CppProject
 {
@@ -250,10 +251,47 @@ namespace CppProject
 	{
 		if (sVar(model_file) == null_)
 			return IntType(0);
+		QHash<IntType, IntType> index;
+		IntType queries = 0;
+		bool checked = false, indexed = false;
 		withAll (obj_timeline, self->id)
 		{
 			if (self->temp != self.otherId)
 				continue;
+			const auto& name = self->model_part_name;
+			if (name.IsString() && !name.IsVariantRef())
+			{
+				if (!checked && ++queries >= 64)
+				{
+					checked = true;
+					const List* list = FindList(idInt(idVar(self->temp, model_file), file_part_list));
+					if (list && list->vec.size() >= 128)
+					{
+						index.reserve(list->vec.size());
+						indexed = true;
+						for (const auto& item : list->vec)
+						{
+							const auto* part = ObjTypeOpt(obj_model_part, item.value.ToInt());
+							if (!part || !part->name.IsString() || part->name.IsVariantRef())
+							{
+								indexed = false;
+								index.clear();
+								break;
+							}
+							const IntType key = part->name.Str().GetId();
+							if (!index.contains(key))
+								index.insert(key, part->id);
+						}
+					}
+				}
+				if (indexed)
+				{
+					const auto it = index.constFind(name.Str().GetId());
+					if (it != index.constEnd())
+						self->model_part = it.value();
+					continue;
+				}
+			}
 			for (IntType mp = IntType(0); mp < ds_list_size(idInt(idVar(self->temp, model_file), file_part_list)); mp++)
 			{
 				if (static_cast<obj_model_part*>(Obj(DsList(idInt(idVar(self->temp, model_file), file_part_list)).Value(mp)))->name == self->model_part_name)

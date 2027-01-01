@@ -526,26 +526,21 @@ namespace CppProject
 							{
 								VarType angle = IntType(0);
 								angle = DsMap(rotationmap).Value(/*"angle"*/ STR(1418));
-								if (is_bool(DsMap(rotationmap).Value(/*"rescale"*/ STR(1419))) && DsMap(rotationmap).Value(/*"rescale"*/ STR(1419)) > 0)
-									scale = vec3(1.0 / dcos(abs(angle)));
 								switch (StringType(DsMap(rotationmap).Value(/*"axis"*/ STR(1314))).id)
 								{
 									case 371: // x
 									{
 										rot[X_] = angle;
-										scale[X_] = IntType(1);
 										break;
 									}
 									case 1315: // z
 									{
 										rot[Y_] = angle;
-										scale[Y_] = IntType(1);
 										break;
 									}
 									case 1316: // y
 									{
 										rot[Z_] = angle;
-										scale[Z_] = IntType(1);
 										break;
 									}
 								}
@@ -561,15 +556,21 @@ namespace CppProject
 										angles[Z_] = DsMap(rotationmap).Value(/*"y"*/ STR(1316));
 									if (is_real(DsMap(rotationmap).Value(/*"z"*/ STR(1315))))
 										angles[Y_] = DsMap(rotationmap).Value(/*"z"*/ STR(1315));
-									if (is_bool(DsMap(rotationmap).Value(/*"rescale"*/ STR(1419))) && DsMap(rotationmap).Value(/*"rescale"*/ STR(1419)) > 0)
-									{
-										scale[X_] = (1.0 / dcos(abs(angles.ValueRef(Y_)))) * (1.0 / dcos(abs(angles.ValueRef(Z_))));
-										scale[Y_] = (1.0 / dcos(abs(angles.ValueRef(X_)))) * (1.0 / dcos(abs(angles.ValueRef(Z_))));
-										scale[Z_] = (1.0 / dcos(abs(angles.ValueRef(X_)))) * (1.0 / dcos(abs(angles.ValueRef(Y_))));
-									}
 									rot = angles;
 								}
 							
+							if (is_bool(DsMap(rotationmap).Value(/*"rescale"*/ STR(1419))) && DsMap(rotationmap).Value(/*"rescale"*/ STR(1419)) > 0)
+							{
+								RealType factors[3];
+								for (IntType axis = 0; axis < 3; axis++)
+								{
+									const VarType angle = rot.Value(axis);
+									factors[axis] = 1.0 / dcos(abs(angle - snap(angle, IntType(90))));
+								}
+								scale[X_] = factors[Y_] * factors[Z_];
+								scale[Y_] = factors[X_] * factors[Z_];
+								scale[Z_] = factors[X_] * factors[Y_];
+							}
 							self->matrix = matrix_create(point3D_mul(origin, -IntType(1)), vec3(IntType(0)), vec3(IntType(1)));
 							self->matrix = matrix_multiply(self->matrix, matrix_create(point3D(IntType(0)), vec3(IntType(0)), scale));
 							self->matrix = matrix_multiply(self->matrix, matrix_create(point3D(IntType(0)), ArrType::From({ rot.Value(X_), IntType(0), IntType(0) }), vec3(IntType(1))));

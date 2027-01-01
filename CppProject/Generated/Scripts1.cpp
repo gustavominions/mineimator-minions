@@ -912,7 +912,7 @@ namespace CppProject
 		idVar(global::_app->bench_settings, camera_effect_camera) = cam;
 	}
 	
-	RealType action_bench_create(ScopeAny self, IntType button)
+	RealType action_bench_create(ScopeAny self, IntType button, BoolType allowPlacement)
 	{
 		VarType tab, editobj, placetarget, placeparent, hobj;
 		IntType sceneryres, tl;
@@ -1000,7 +1000,7 @@ namespace CppProject
 			replaceground = false;
 			particletemp = null_;
 			camfxtype = e_cam_fx_FADE;
-			if (is_cpp())
+			if (is_cpp() && allowPlacement)
 				startplacing = ((sVar(setting_place_new) > 0 && !keyboard_check(vk_shift)) || (tab == e_bench_tab_BLOCK && button == e_bench_button_CREATE));
 			if (global::history_redo)
 			{

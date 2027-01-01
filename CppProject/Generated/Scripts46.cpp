@@ -7,6 +7,11 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
+#include "Asset/Buffer.hpp"
+
+#include <cstring>
+#include <limits>
 
 namespace CppProject
 {
@@ -316,6 +321,7 @@ namespace CppProject
 			
 		}
 		
+		CaptureAudioReactiveReferences(tl.ToInt(), save);
 		return save;
 	}
 	
@@ -463,7 +469,7 @@ namespace CppProject
 			idBool(hobj, save_set_var) = true;
 		}
 		else
-			if (combine && !global::history_separate && sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == script && idVar(sArr(history).Value(IntType(0)), save_temp_edit) == save_id_get(global::temp_edit) && idVar(sArr(history).Value(IntType(0)), save_renderer_edit) == global::renderer_edit && (idInt(sArr(history).Value(IntType(0)), save_render_preset_edit) == global::render_preset_edit || (idBool(sArr(history).Value(IntType(0)), save_render_preset_locked) && global::render_preset_edit == DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52)))) && idVar(sArr(history).Value(IntType(0)), save_obj_edit) == save_id_get(global::obj_edit) && idVar(sArr(history).Value(IntType(0)), save_axis_edit) == global::axis_edit && (script != ID_action_env_biome_color || idInt(sArr(history).Value(IntType(0)), save_biome_color_edit) == global::biome_color_edit))
+			if (combine && !global::history_separate && sReal(history_amount) > IntType(0) && idInt(sArr(history).Value(IntType(0)), script) == script && idVar(sArr(history).Value(IntType(0)), save_temp_edit) == save_id_get(global::temp_edit) && idVar(sArr(history).Value(IntType(0)), save_ptype_edit) == save_id_get(global::ptype_edit) && idVar(sArr(history).Value(IntType(0)), save_res_edit) == save_id_get(global::res_edit) && idVar(sArr(history).Value(IntType(0)), save_renderer_edit) == global::renderer_edit && (idInt(sArr(history).Value(IntType(0)), save_render_preset_edit) == global::render_preset_edit || (idBool(sArr(history).Value(IntType(0)), save_render_preset_locked) && global::render_preset_edit == DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52)))) && idVar(sArr(history).Value(IntType(0)), save_obj_edit) == save_id_get(global::obj_edit) && idVar(sArr(history).Value(IntType(0)), save_axis_edit) == global::axis_edit && (script != ID_action_env_biome_color || idInt(sArr(history).Value(IntType(0)), save_biome_color_edit) == global::biome_color_edit))
 			{
 				hobj = sArr(history).ValueRef(IntType(0));
 			}
@@ -984,7 +990,21 @@ namespace CppProject
 	
 	void json_save_indent()
 	{
-		for (IntType _it = 0, _it_max = global::json_indent; _it < _it_max; _it++)
+		const IntType count = global::json_indent;
+		if (count <= 0)
+			return;
+		if (Buffer* buf = FindBuffer(global::buffer_current); buf && buf->grow && buf->align == 1 &&
+			buf->pos >= 0 && buf->pos <= std::numeric_limits<IntType>::max() - count)
+		{
+			const IntType end = buf->pos + count;
+			if (buf->EnsureWritable(end))
+			{
+				std::memset(buf->data.data + buf->pos, static_cast<unsigned char>(e_json_char_TAB), size_t(count));
+				buf->pos = end;
+				return;
+			}
+		}
+		for (IntType i = 0; i < count; ++i)
 			buffer_write_byte(e_json_char_TAB);
 	}
 	

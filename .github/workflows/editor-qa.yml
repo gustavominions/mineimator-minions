@@ -316,6 +316,43 @@ jobs:
           done
           grep -F 'native ordinary scenery selection sync and async redo lifecycle passed' "$root/bench.log"
 
+      - name: native ordinary reopen ids with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/editor-smoke/ordinary-reopen"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          python3 "$GITHUB_WORKSPACE/tests/native_ordinary_reopen_fixture.py" "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          touch "$root/crash-start"
+          status=0
+          MINEIMATOR_NATIVE_ORDINARY_REOPEN_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+          cat "$root/bench.log"
+          if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          if [ "$status" != 0 ]; then
+            if [ -d "$PWD/crash reports" ]; then
+              find "$PWD/crash reports" -maxdepth 1 -type f -name 'crash-*.txt' -newer "$root/crash-start" -exec cp -- '{}' "$root/" \;
+            fi
+            exit "$status"
+          fi
+          for layout in sync async; do
+            grep -F "native ordinary reopen $layout later history replay seed" "$root/bench.log"
+            for role in scene template resource painting part; do
+              grep -E "native ordinary reopen $layout role=$role disk=[A-Z0-9]+ live=[A-Z0-9]+ exact=1" "$root/bench.log"
+            done
+            grep -F "native ordinary reopen $layout genuine selected-object collision remap and undo redo exact" "$root/bench.log"
+          done
+          grep -F 'native ordinary full reopen IDs and genuine object collision controls passed' "$root/bench.log"
+
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -786,6 +823,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/attachments/evidence/*.png
             ${{ runner.temp }}/editor-smoke/scenery-selection/*.log
             ${{ runner.temp }}/editor-smoke/scenery-selection/*.txt
+            ${{ runner.temp }}/editor-smoke/ordinary-reopen/*.log
+            ${{ runner.temp }}/editor-smoke/ordinary-reopen/*.txt
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -1009,6 +1048,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reopen/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

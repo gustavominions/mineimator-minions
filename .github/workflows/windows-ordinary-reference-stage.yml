@@ -1,0 +1,249 @@
+name: windows ordinary reference stage
+
+on:
+  push:
+    branches: [windows-startup-integration]
+    paths:
+      - '.github/workflows/windows-ordinary-reference-stage.yml'
+      - 'CppProject/Generated/Scripts60.cpp'
+      - 'tests/world_lifecycle.cpp'
+      - 'tests/native_ordinary_reopen_fixture.py'
+      - 'tests/native_ordinary_reference_fixture.py'
+      - 'tests/mcp_world_export.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ordinary-reference-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\reference-editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d ordinary reopen ids
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-ordinary-reopen"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $fixture = Join-Path $root "fixture"
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          python tests/native_ordinary_reopen_fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw "fixture generation failed" }
+          $install = "$env:RUNNER_TEMP\editor-install"
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:MINEIMATOR_WORLD_ATLAS_TEST -ErrorAction SilentlyContinue
+          Remove-Item Env:MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -ErrorAction SilentlyContinue
+          $env:MINEIMATOR_NATIVE_ORDINARY_REOPEN_ROOT=$fixture
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(420000)) { throw "native ordinary reopen fixture timed out" }
+            if ($proc.ExitCode -ne 0) { throw "native ordinary reopen fixture failed: $($proc.ExitCode)" }
+            $result=Get-Content -Raw -LiteralPath $stderr
+            foreach ($layout in @("sync","async")) {
+              if (!$result.Contains("native ordinary reopen $layout later history replay seed")) { throw "missing native seed replay: $layout" }
+              foreach ($role in @("scene","template","resource","painting","part")) {
+                $pattern = "native ordinary reopen $layout role=$role disk=[A-Z0-9]+ live=[A-Z0-9]+ exact=1"
+                if ($result -notmatch $pattern) { throw "missing native exact ID: $layout/$role" }
+              }
+              if (!$result.Contains("native ordinary reopen $layout genuine selected-object collision remap and undo redo exact")) { throw "missing native collision evidence: $layout" }
+            }
+            if (!$result.Contains('native ordinary full reopen IDs and genuine object collision controls passed')) { throw "missing native reopen result" }
+            $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+          } finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_ORDINARY_REOPEN_ROOT -ErrorAction SilentlyContinue
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            Get-Content -LiteralPath $stderr -Tail 150 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+            $crashes=Join-Path $install "crash reports"
+            if (Test-Path -LiteralPath $crashes) {
+              Get-ChildItem -LiteralPath $crashes -File -Filter 'crash-*.txt' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $root }
+            }
+          }
+
+      - name: native d3d five-type references
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-ordinary-reference"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $fixture = Join-Path $root "fixture"
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          python tests/native_ordinary_reference_fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw "fixture generation failed" }
+          $install = "$env:RUNNER_TEMP\reference-editor-install"
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:MINEIMATOR_WORLD_ATLAS_TEST -ErrorAction SilentlyContinue
+          Remove-Item Env:MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -ErrorAction SilentlyContinue
+          $env:MINEIMATOR_NATIVE_ORDINARY_REFERENCE_ROOT=$fixture
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(420000)) { throw "native ordinary reference fixture timed out" }
+            if ($proc.ExitCode -ne 0) { throw "native ordinary reference fixture failed: $($proc.ExitCode)" }
+            $result=Get-Content -Raw -LiteralPath $stderr
+            foreach ($marker in @(
+              'native five-type reference graph and project pack/environment serialized exact',
+              'native five-type reference graph and project pack/environment full reopen exact',
+              'native canonical resource template timeline particle collision remaps, marker and project references exact through undo redo')) {
+              if (!$result.Contains($marker)) { throw "missing native reference proof: $marker" }
+            }
+            $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+          } finally {
+            Remove-Item Env:MINEIMATOR_NATIVE_ORDINARY_REFERENCE_ROOT -ErrorAction SilentlyContinue
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            Get-Content -LiteralPath $stderr -Tail 150 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+            $crashes=Join-Path $install "crash reports"
+            if (Test-Path -LiteralPath $crashes) {
+              Get-ChildItem -LiteralPath $crashes -File -Filter 'crash-*.txt' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $root }
+            }
+          }
+
+      - name: save native ordinary reopen evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-ordinary-id-reference
+          path: |
+            ${{ runner.temp }}/native-ordinary-reopen/*.log
+            ${{ runner.temp }}/native-ordinary-reopen/*.txt
+            ${{ runner.temp }}/native-ordinary-reference/*.log
+            ${{ runner.temp }}/native-ordinary-reference/*.txt
+          if-no-files-found: warn

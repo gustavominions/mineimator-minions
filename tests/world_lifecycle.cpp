@@ -1861,7 +1861,7 @@ namespace CppProject
 		for(IntType id:Object::GetAll(ID_obj_timeline))
 			if(auto* tl=ObjTypeOpt(obj_timeline,id))tl->update_matrix=true;
 		tl_update_matrix(scope);
-		const VecType cameraForward=point3D_mul_matrix(point3D(IntType(0),IntType(1),IntType(0)),camera->matrix);
+		VecType cameraForward=point3D_mul_matrix(point3D(IntType(0),IntType(1),IntType(0)),camera->matrix);
 		std::fprintf(stderr,"BLOCK_RESTORE_CAMERA pos=(%.6f %.6f %.6f) look=(%.6f %.6f %.6f) far=%.6f\n",
 			camera->world_pos.Value(X_).ToReal(),camera->world_pos.Value(Y_).ToReal(),camera->world_pos.Value(Z_).ToReal(),
 			cameraForward.Real(X_),cameraForward.Real(Y_),cameraForward.Real(Z_),RealType(global::_app->project_render_distance));

@@ -1377,6 +1377,274 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativePoseDefer(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		for (int count : {8,128})
+		{
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "native model pose-defer directory missing");
+			const QString project=directory.filePath("pose-defer.miproject");
+			const QString modelPath=directory.filePath("rig.mimodel");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("pose-defer");
+			QImage texture(64,64,QImage::Format_RGBA8888);
+			texture.fill(QColor(220,65,27,255));
+			check(texture.save(directory.filePath("rig.png")), "native model pose-defer texture save failed");
+			QJsonArray parts;
+			for (int p=0; p<2; ++p)
+			{
+				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"position",QJsonArray{(p%8)*3,(p/8)%8*3,0}}};
+				if (p<3)
+					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
+						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
+				parts.append(part);
+			}
+			QFile f(modelPath);
+			const auto json=QJsonDocument(QJsonObject{{"name","pose-defer rig"},{"texture","rig.png"},
+				{"texture_size",QJsonArray{64,64}},{"parts",parts}}).toJson(QJsonDocument::Compact);
+			check(f.open(QIODevice::WriteOnly)&&f.write(json)==json.size(), "native model pose-defer model save failed");
+			f.close();
+			const IntType resId=new_res(scope,StringType(modelPath),e_res_type_MODEL);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res, "native model resource creation failed");
+			res->loaded=true;
+			res_load(ScopeAny(resId));
+			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native model bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
+			const auto before=Object::GetAll(ID_obj_timeline);
+			global::_app->bench_tab=e_bench_tab_MODEL;
+			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
+			obj_timeline* root=nullptr;
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL)
+						root=tl;
+			check(root && root->part_list!=null_,"native imported model root missing");
+			const IntType tempId=root->temp;
+			auto* temp=ObjTypeOpt(obj_template,tempId);
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
+			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
+			check(model && ds_list_size(model->file_part_list)==2,"native imported model part count invalid");
+			struct Pair { VarType parent,child,parentPart,childPart; };
+			QVector<Pair> pairs;
+			auto newRig=[&](){
+				auto* rig=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(tempId)));
+				check(rig&&rig->type==e_tl_type_MODEL&&rig->temp==tempId&&ds_list_size(rig->part_list)==2,"native repeated pose rig missing");
+				return rig;
+			};
+			auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+			auto firstPart=[&](obj_timeline* rig){
+				auto* row=ObjTypeOpt(obj_timeline,DsList(rig->part_list).Value(0).ToInt());
+				check(row&&row->model_part_name==StringType("joint-0"),"native first pose part missing");
+				return row;
+			};
+			auto key=[&](obj_timeline* row,IntType frame,IntType vid,RealType value) {
+				const IntType id=tl_keyframe_add(ScopeAny(row->id),frame);
+				auto* k=ObjTypeOpt(obj_keyframe,id);
+				check(k&&k->position==frame,"native inherited pose key missing");
+				k->value[vid]=value;
+			};
+			for(int i=0;i<count;++i)
+			{
+				auto* parent=i==0?root:newRig();
+				auto* child=newRig();
+				tl_set_parent(ScopeAny(child->id),parent->id,-IntType(1),false,null_,false);
+				check(child->parent==parent->id,"native inherited pose parent failed");
+				child->inherit_pose=true;
+				const RealType x=(i%16)*32;
+				field(parent,e_value_POS_X,x);field(parent,e_value_POS_Z,(i/16)*32);
+				field(child,e_value_POS_Y,12);
+				auto* pp=firstPart(parent);
+				auto* cp=firstPart(child);
+				key(parent,0,e_value_POS_X,x);key(parent,8,e_value_POS_X,x+4);
+				key(pp,0,e_value_POS_Z,0);key(pp,8,e_value_POS_Z,8);
+				pairs.append({parent->save_id,child->save_id,pp->save_id,cp->save_id});
+			}
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+			check(camera,"native pose benchmark camera missing");
+			const VarType cameraSave=camera->save_id;
+			field(camera,e_value_POS_X,50);field(camera,e_value_POS_Y,-180);field(camera,e_value_POS_Z,16);
+			field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+			tl_deselect_all();tl_update_list(scope);project_update_counts();tl_update_length();
+			auto lookup=[&](const VarType& id){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(id).ToInt());
+				check(row,"native pose stable id missing");
+				return row;
+			};
+			auto snapshot=[&]{
+				QMap<QString,QByteArray> state;
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,id);
+					if(!row||(row->type!=e_tl_type_MODEL&&row->type!=e_tl_type_MODEL_PART))continue;
+					check(row->matrix.IsMatrix()&&row->world_pos.IsVec(),"native pose transform uninitialized");
+					QByteArray bytes;
+					for(const auto x:row->matrix.Mat().matrix.m)
+					{
+						check(std::isfinite(x),"native pose matrix nonfinite");
+						bytes.append(reinterpret_cast<const char*>(&x),sizeof x);
+					}
+					const auto& p=row->world_pos.Vec();
+					for(const auto x:{p.x,p.y,p.z,p.w})bytes.append(reinterpret_cast<const char*>(&x),sizeof x);
+					for(IntType vid=e_value_POS_X;vid<=e_value_SCA_Z;++vid)
+					{
+						const RealType v=row->value.Value(vid).ToReal();
+						bytes.append(reinterpret_cast<const char*>(&v),sizeof v);
+					}
+					const bool dirty=row->update_matrix;
+					const IntType flags=row->update_value_flags;
+					bytes.append(reinterpret_cast<const char*>(&dirty),sizeof dirty);
+					bytes.append(reinterpret_cast<const char*>(&flags),sizeof flags);
+					state.insert(row->save_id.ToStr().QStr(),bytes);
+				}
+				check(state.size()==count*6,"native pose inventory changed");
+				check(global::_app->project_inherit_pose_array.Size()==0,"native recursive pose array not cleared");
+				return state;
+			};
+			auto update=[&](int frame){
+				global::_app->timeline_marker_previous=global::_app->timeline_marker;
+				global::_app->timeline_marker=frame;
+				app_update_animate(scope,false,null_,true);
+			};
+			auto draw=[&](QString label){
+				const IntType cameraId=lookup(cameraSave)->id;
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;
+				global::render_active=StringType("image");global::render_view_current=null_;
+				global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;
+				global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				app_update_cameras(e_renderer_STANDARD,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,cameraId,StringType("image"),320,180);
+				render_high(scope);
+				const IntType rendered=render_done();
+				const QString path=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(path)),"native pose PNG save failed");
+				surface_free(rendered);
+				QImage image(path);
+				check(image.size()==QSize(320,180),"native pose image size invalid");
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			update(0);
+			update(8);
+			const auto inherited=snapshot();
+			auto* firstChild=lookup(pairs.first().child);
+			const auto inheritedZ=lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal();
+			QVector<RealType> beforeZ;
+			for(const auto& pair:pairs)
+			{
+				const auto parentZ=lookup(pair.parentPart)->world_pos.Value(Z_).ToReal();
+				const auto childZ=lookup(pair.childPart)->world_pos.Value(Z_).ToReal();
+				check(childZ==parentZ,"native inherited part did not follow authored parent pose");
+				beforeZ.append(childZ);
+			}
+			QImage reference;
+			if(count==8)
+			{
+				draw("warm");reference=draw("inherited");
+				check(draw("inherited-repeat")==reference,"native inherited pose reference unstable");
+			}
+			firstChild->inherit_pose=false;
+			firstChild->update_matrix=true;
+			lookup(pairs.first().childPart)->update_matrix=true;
+			update(0);update(8);
+			check(lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal()==inheritedZ-8,"native inherited pose positive control failed");
+			if(count==8)
+				check(draw("without-inheritance")!=reference,"native inherited pose visual positive control failed");
+			firstChild->inherit_pose=true;
+			firstChild->update_matrix=true;lookup(pairs.first().childPart)->update_matrix=true;
+			update(0);update(8);
+			check(snapshot()==inherited,"native inheritance restore changed transforms");
+			if(count==8)check(draw("restored")==reference,"native inherited pose restore changed pixels");
+			if(count==128)
+			{
+				for(int i=0;i<pairs.size();i+=4)
+				{
+					lookup(pairs[i].child)->inherit_pose=false;
+					lookup(pairs[i].child)->update_matrix=true;
+					lookup(pairs[i].childPart)->update_matrix=true;
+				}
+				update(0);update(8);
+				for(int i=0;i<pairs.size();++i)
+					check(lookup(pairs[i].childPart)->world_pos.Value(Z_).ToReal()==beforeZ[i]-(i%4==0?8:0),
+						"native mixed deferred and ordinary pose membership changed");
+				for(int i=0;i<pairs.size();i+=4)
+				{
+					lookup(pairs[i].child)->inherit_pose=true;
+					lookup(pairs[i].child)->update_matrix=true;
+					lookup(pairs[i].childPart)->update_matrix=true;
+				}
+				update(0);update(8);
+				check(snapshot()==inherited,"native mixed pose restore changed state");
+			}
+			QMap<int,QMap<QString,QByteArray>> expected;
+			const auto historyPos=global::_app->history_pos,historyAmount=global::_app->history_amount;
+			for(int rep=0;rep<2;++rep)
+				for(int frame:{0,2,4,6,8,6,4,2})
+				{
+					update(frame);
+					if(expected.contains(frame))check(snapshot()==expected[frame],"native reverse/forward scrub differs");
+					else expected.insert(frame,snapshot());
+				}
+			update(8);
+			check(global::_app->history_pos==historyPos&&global::_app->history_amount==historyAmount,"native pose scrub changed history");
+			check(snapshot()==inherited,"native pose final state differs");
+			check(project_save(scope),"native pose project save failed");
+			auto read=[&]{QFile file(project);check(file.open(QIODevice::ReadOnly),"native pose save read failed");return file.readAll();};
+			const auto bytes=read();
+			check(project_load(scope,StringType(project),true),"native inherited pose reopen failed");
+			for(const auto& pair:pairs)
+			{
+				auto* child=lookup(pair.child);
+				check(child->inherit_pose>0&&child->parent==lookup(pair.parent)->id,"native pose inherit relationship not persisted");
+			}
+			update(0);update(8);
+			check(snapshot()==inherited,"native reopened inherited pose matrices differ");
+			check(project_save(scope)&&read()==bytes,"native reopened inherited pose save bytes changed");
+			if(count==8)
+			{
+				draw("reopen-warm");
+				check(draw("reopen")==reference&&draw("reopen-repeat")==reference,"native inherited pose reopen changed pixels");
+			}
+		}
+		std::fprintf(stderr,"native inherited pose exact scrub, render, history-free save and reopen passed\n");
+		std::fflush(stderr);
+	}
+
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -1750,7 +2018,8 @@ namespace CppProject
 		done=true;
 		try {
 			ScopeAny scope(global::_app->id);
-			popup_close(scope);project_reset(scope);CheckNativeModelRebind(scope);project_reset(scope);qApp->exit(0);
+			popup_close(scope);project_reset(scope);CheckNativeModelRebind(scope);project_reset(scope);
+			CheckNativePoseDefer(scope);project_reset(scope);qApp->exit(0);
 		} catch(const QString& error) {
 			std::fprintf(stderr,"native model rebind failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
 		} catch(const std::exception& error) {
@@ -3790,6 +4059,117 @@ namespace CppProject
 			"Native pose clamp canonical resave differs");
 		std::fprintf(stderr,"native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence\n");
 		std::fflush(stderr);
+		checkLimit(24,120);
+		success(ApplyNativePose(findRig(),neutral,24));
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored(),
+			"Native grouped cross-frame fixture needs existing neutral frame24 and unchanged earlier poses");
+		check(project_save(scope) && !global::_app->project_changed,"Native grouped cross-frame fixture save failed");
+		auto readBytes=[&] {
+			QFile fp(file);
+			check(fp.open(QIODevice::ReadOnly),"Native grouped cross-frame fixture file missing");
+			return fp.readAll();
+		};
+		auto runtime=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::_app->timeline_marker_previous};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+				{
+					result << VarType(id) << tl->keyframe_prev << tl->keyframe_current << tl->keyframe_next
+						<< VarType(tl->keyframe_progress) << tl->keyframe_progress_ease
+						<< VarType(tl->keyframe_animate) << tl->keyframe_transition
+						<< VarType(tl->keyframe_value_cache_valid) << VarType(tl->keyframe_value_cache_reuse)
+						<< tl->keyframe_value_cache_current << tl->keyframe_value_cache_next
+						<< VarType(tl->keyframe_value_cache_animate) << VarType(tl->keyframe_value_cache_start)
+						<< VarType(tl->update_value_flags) << VarType(tl->update_matrix)
+						<< VarType(tl->modifier_values_applied) << VarType(tl->keyframe_value_cache_channels.Size());
+					for (IntType i=0;i<tl->keyframe_value_cache_channels.Size();++i)
+						result << tl->keyframe_value_cache_channels.Value(i);
+					for (IntType v=0;v<e_value_amount;++v)
+						result << tl_value_get_save_id(v,tl->value.Value(v));
+				}
+			return result;
+		};
+		const QByteArray crossBytes=readBytes();
+		checkLimit(24,120);
+		const auto invalidRuntime=runtime();
+		const auto invalidRaw=raw(), invalidSelection=selection();
+		const int invalidHistory=global::_app->history_amount, invalidHistoryPos=global::_app->history_pos;
+		const auto invalid=ApplyNativePose(findRig(),requested,12,true);
+		const bool invalidState=raw()==invalidRaw && selection()==invalidSelection && runtime()==invalidRuntime &&
+			global::_app->history_amount==invalidHistory && global::_app->history_pos==invalidHistoryPos &&
+			!global::_app->project_changed && readBytes()==crossBytes &&
+			authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored();
+		const bool invalidCorrect=invalid.error.contains("outside native limits") && invalid.value.isEmpty() && invalidState;
+		std::fprintf(stderr,"native grouped cross-frame restrictive marker=24 destination=12 expected=reject actual_error=%s left_authored=%.17g state_exact=%d\n",
+			qPrintable(invalid.error),authored(12)["left_arm"].toArray()[0].toDouble(),int(invalidState));
+		std::fflush(stderr);
+		check(readBytes()==crossBytes && project_load(scope,StringType(file),true),
+			"Native grouped cross-frame restrictive case changed owned saved project");
+		checkLimit(0,30);
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored() && !global::_app->project_changed &&
+			readBytes()==crossBytes,
+			"Native grouped cross-frame clean reload differs");
+		const auto validRaw=raw(), validSelection=selection();
+		const int validHistory=global::_app->history_amount, validHistoryPos=global::_app->history_pos;
+		const auto validRuntime=runtime();
+		const auto previewBefore=success(CaptureNativePose(findRig()))["pose"].toObject();
+		const auto noop=ApplyNativePose(findRig(),neutral,24,true);
+		check(noop.error.isEmpty() && noop.value["undo_grouped"].toBool() &&
+			noop.value["changed_parts"].toInt()==0 && raw()==validRaw && selection()==validSelection &&
+			runtime()==validRuntime && global::_app->history_amount==validHistory &&
+			global::_app->history_pos==validHistoryPos && !global::_app->project_changed && readBytes()==crossBytes,
+			"Native grouped destination no-op changed evaluated or authored state");
+		const auto valid=ApplyNativePose(findRig(),requested,24,true);
+		const bool validAuthored=authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(requested) && limitsAuthored();
+		const bool validState=selection()==validSelection && global::_app->history_amount==validHistory+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed && readBytes()==crossBytes &&
+			clamp(partNamed("left_arm"))==30 &&
+			success(CaptureNativePose(findRig()))["pose"].toObject()==previewBefore;
+		const bool validCorrect=valid.error.isEmpty() && valid.value["undo_grouped"].toBool() &&
+			valid.value["changed_parts"].toInt()==2 && validAuthored && validState;
+		std::fprintf(stderr,"native grouped cross-frame permissive marker=0 destination=24 expected=apply actual_error=%s left_authored=%.17g state_exact=%d history_delta=%d\n",
+			qPrintable(valid.error),authored(24)["left_arm"].toArray()[0].toDouble(),int(validState),
+			int(global::_app->history_amount)-validHistory);
+		std::fflush(stderr);
+		if (validCorrect)
+		{
+			const auto appliedRaw=raw();
+			check(appliedRaw!=validRaw,"Native grouped cross-frame valid pose did not change keys");
+			action_toolbar_undo(scope);
+			check(raw()==validRaw && authored(24)==rotations(neutral) &&
+				global::_app->history_amount==validHistory+1 && global::_app->history_pos==1,
+				"Native grouped cross-frame one undo did not restore keys");
+			action_toolbar_redo(scope);
+			check(raw()==appliedRaw && authored(24)==rotations(requested) &&
+				global::_app->history_amount==validHistory+1 && global::_app->history_pos==0,
+				"Native grouped cross-frame one redo differs");
+			checkLimit(24,120);
+			check(success(CaptureNativePose(findRig()))["pose"].toObject()==requested &&
+				project_save(scope) && !global::_app->project_changed,
+				"Native grouped cross-frame valid preview/save differs");
+			const auto validSaved=serialized();
+			check(project_load(scope,StringType(file),true),"Native grouped cross-frame valid reopen failed");
+			checkLimit(24,120);
+			check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+				authored(24)==rotations(requested) && limitsAuthored() &&
+				success(CaptureNativePose(findRig()))["pose"].toObject()==requested &&
+				!global::_app->project_changed && project_save(scope) && serialized()==validSaved,
+				"Native grouped cross-frame persisted pose, limits or preview differ");
+		}
+		else
+		{
+			check(valid.error.isEmpty() || (raw()==validRaw && selection()==validSelection &&
+				global::_app->history_amount==validHistory && global::_app->history_pos==validHistoryPos &&
+				!global::_app->project_changed && readBytes()==crossBytes),
+				"Native grouped cross-frame unexpected rejection mutated project");
+		}
+		check(invalidCorrect && validCorrect,"Native grouped pose used current limits instead of destination limits");
+		std::fprintf(stderr,"native grouped pose evaluates exact destination limits across markers, history and persistence passed\n");
+		std::fflush(stderr);
 	}
 
 	static bool RunNativePoseClampFeedbackTest()
@@ -5421,6 +5801,356 @@ namespace CppProject
 	bool RunNativeCameraLensUiTest();
 	bool RunNativeMaterialMapInspectorTest();
 
+
+	static bool RunNativeViewportExportStateTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST") == 1;
+		static QTemporaryDir directory;
+		static QElapsedTimer deadline;
+		static int phase = 0, scenario = 0;
+		static QString project, cameraSaveId, output, secondOutput;
+		static QByteArray source;
+		static IntType cameraId = null_;
+		static QVector<IntType> viewState;
+		static RealType marker;
+		static IntType activeCamera;
+		static BoolType selected;
+		static bool sawBetween = false;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& error) {
+			std::fprintf(stderr, "native viewport export state failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 180000)
+		{
+			fail(QString("timeout phase %1 scenario %2").arg(phase).arg(scenario));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mainWindow || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native editor or fixture directory");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		auto dialog = [] {
+			for (QWidget* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "renderQueueDialog")
+					return qobject_cast<QDialog*>(widget);
+			return static_cast<QDialog*>(nullptr);
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("could not read fixture file");
+			return file.readAll();
+		};
+		auto* main = ObjTypeOpt(obj_view, global::_app->view_main);
+		auto* second = ObjTypeOpt(obj_view, global::_app->view_second);
+		if (!main || !second)
+			return true;
+		auto projection = [&] {
+			return QVector<IntType>{main->camera.ToInt(), second->camera.ToInt(),
+				main->aspect_ratio.ToInt(), second->aspect_ratio.ToInt(),
+				main->show.ToInt(), second->show.ToInt(),
+				main->fog.ToInt(), second->fog.ToInt(),
+				main->effects.ToInt(), second->effects.ToInt(),
+				main->gizmos.ToInt(), second->gizmos.ToInt()};
+		};
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create project");
+				global::_app->project_name = StringType("viewport-export");
+				global::_app->project_video_width = IntType(96);
+				global::_app->project_video_height = IntType(64);
+				global::_app->project_tempo = IntType(30);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("viewport-export.miproject"));
+				cameraId = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, cameraId);
+				if (!camera)
+					throw QString("missing fixture camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				tl_deselect_all();
+				tl_select(ScopeAny(cameraId));
+				app_update_tl_edit(scope);
+				global::_app->timeline_marker = IntType(3);
+				app_update_animate(scope, false, null_, true);
+				if (!project_save(scope))
+					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				project = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				source = read(project);
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 1;
+				return true;
+			}
+			if (scenario == 4 && phase == 2)
+			{
+				if (!lastExport.Active())
+					return true;
+				if (main->renderer != e_renderer_STANDARD)
+					throw QString("preview pressure not suspended during direct sequence");
+				second->show = true;
+				global::_app->setting_view_second_show = true;
+				view_toggle_render(scope);
+				if (second->renderer != e_renderer_REALISTIC || main->renderer != e_renderer_STANDARD)
+					throw QString("deliberate secondary viewport toggle failed");
+				viewState = projection();
+				phase = 3;
+				return true;
+			}
+			if (scenario == 4 && phase == 3)
+			{
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				phase = 4;
+				return true;
+			}
+			auto* window = dialog();
+			if (scenario == 4 && (!window || !window->isVisible()))
+			{
+				if (lastExport.Active() || global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				script_execute(scope, {ID_action_show_render_queue});
+				return true;
+			}
+			if (!window || !window->isVisible())
+				throw QString("missing native queue dialog");
+			auto* cameras = window->findChild<QComboBox*>("queueCamera");
+			auto* path = window->findChild<QLineEdit*>("queueOutput");
+			auto* width = window->findChild<QSpinBox*>("queueWidth");
+			auto* height = window->findChild<QSpinBox*>("queueHeight");
+			auto* fps = window->findChild<QSpinBox*>("queueFps");
+			auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+			auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+			auto* samples = window->findChild<QSpinBox*>("queueSamples");
+			auto* add = window->findChild<QPushButton*>("queueAdd");
+			auto* run = window->findChild<QPushButton*>("queueRun");
+			auto* cancel = window->findChild<QPushButton*>("queueCancel");
+			auto* clear = window->findChild<QPushButton*>("queueClear");
+			auto* table = window->findChild<QTableWidget*>("queueJobs");
+			auto* sequenceFolder = window->findChild<QLineEdit*>("sequenceFolder");
+			auto* sequenceExport = window->findChild<QPushButton*>("sequenceExport");
+			if (!cameras || !path || !width || !height || !fps || !end || !renderer ||
+				!samples || !add || !run || !cancel || !clear || !table || !sequenceFolder || !sequenceExport)
+				throw QString("missing queue controls");
+			if (phase == 1)
+			{
+				if (!add->isEnabled() || global::_app->popup_current != null_)
+					return true;
+				if (table->rowCount())
+					throw QString("unexpected queued jobs");
+				const int index = cameras->findData(cameraSaveId);
+				if (index < 0)
+					throw QString("camera missing from saved project");
+				cameras->setCurrentIndex(index);
+				const bool secondary = scenario == 1;
+				second->show = secondary;
+				global::_app->setting_view_second_show = secondary;
+				main->renderer = secondary ? e_renderer_QUICK : e_renderer_STANDARD;
+				second->renderer = secondary ? e_renderer_STANDARD : (scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
+				view_toggle_render(scope);
+				if ((!secondary && main->renderer != e_renderer_REALISTIC) ||
+					(secondary && second->renderer != e_renderer_REALISTIC))
+					throw QString("native render toggle did not enable realistic viewport");
+				if (secondary ? main->renderer != e_renderer_QUICK :
+					second->renderer != (scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD))
+					throw QString("native toggle changed other viewport");
+				viewState = projection();
+				marker = global::_app->timeline_marker.ToReal();
+				activeCamera = global::_app->timeline_camera.ToInt();
+				selected = ObjTypeOpt(obj_timeline,cameraId)->selected;
+				if (scenario == 3)
+				{
+					output = QDir(directory.path()).filePath("direct-still.png");
+					global::_app->export_filename = StringType(output);
+					static_cast<obj_popup*>(Obj(global::_app->popup_exportimage))->renderer = e_renderer_QUICK;
+					global::render_hidden = false;
+					global::render_background = true;
+					global::render_watermark = false;
+					export_start(scope, StringType("export_image"));
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image")
+						throw QString("native direct still did not start");
+					phase = 3;
+					return true;
+				}
+				width->setValue(scenario == 0 ? 96 : 192);
+				height->setValue(scenario == 0 ? 64 : 128);
+				fps->setValue(30);
+				end->setValue(scenario == 0 ? 12 : scenario == 4 ? 30 : 120);
+				renderer->setCurrentIndex(renderer->findData(QString(scenario == 0 ? "quick" : "realistic")));
+				if (scenario != 0)
+					samples->setValue(2);
+				if (scenario == 4)
+				{
+					output = QDir(directory.path()).filePath("direct-toggle-sequence");
+					sequenceFolder->setText(output);
+					if (!sequenceExport->isEnabled())
+						throw QString("native direct sequence control disabled");
+					sequenceExport->click();
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image_sequence")
+						throw QString("native direct sequence did not start");
+					phase = 2;
+					return true;
+				}
+				output = QDir(directory.path()).filePath(QString("case-%1.mp4").arg(scenario));
+				path->setText(output);
+				add->click();
+				if (scenario == 0)
+				{
+					secondOutput = QDir(directory.path()).filePath("second-success.mp4");
+					path->setText(secondOutput);
+					add->click();
+				}
+				if (!run->isEnabled() || table->rowCount() != (scenario == 0 ? 2 : 1))
+					throw QString("queue job did not become pending");
+				run->click();
+				phase = scenario == 0 ? 3 : 2;
+			}
+			else if (phase == 2)
+			{
+				if (!lastExport.Active())
+					return true;
+				if (table->item(0,3)->text() != "running")
+					return true;
+				if (scenario == 1)
+				{
+					if (!cancel->isEnabled())
+						return true;
+					cancel->click();
+				}
+				else
+				{
+					if (QFileInfo::exists(output))
+						throw QString("late destination already exists");
+					QFile sentinel(output);
+					if (!sentinel.open(QIODevice::WriteOnly) || sentinel.write("keep") != 4)
+						throw QString("could not create fixture destination");
+				}
+				phase = 3;
+			}
+			else if (phase == 3 || phase == 4)
+			{
+				if (scenario == 0 && QFileInfo::exists(output) && !QFileInfo::exists(secondOutput))
+				{
+					if (main->renderer != e_renderer_STANDARD || second->renderer != e_renderer_QUICK)
+						throw QString("realistic preview restored between queued jobs");
+					sawBetween = true;
+				}
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				if (scenario >= 3)
+				{
+					if (phase == 3)
+					{
+						phase = 4;
+						return true;
+					}
+					if (lastExport.phase != ExportPhase::Succeeded || table->rowCount())
+						throw QString("direct export did not succeed outside queue");
+					if (scenario == 3)
+					{
+						const QImage image(output);
+						if (image.isNull() || image.size() != QSize(96,64))
+							throw QString("invalid native direct still");
+					}
+					else
+					{
+						const QDir frames(output);
+						if (frames.entryList(QDir::Files).size() != 30)
+							throw QString("invalid native direct sequence");
+					}
+				}
+				else
+				{
+				if (!clear->isEnabled())
+					return true;
+				const QString expected = scenario == 0 ? "succeeded" : scenario == 1 ? "cancelled" : "failed";
+				if (table->item(0,3)->text() != expected ||
+					(scenario == 0 && table->item(1,3)->text() != expected))
+					return true;
+				if (scenario == 0)
+				{
+					if (!sawBetween)
+						throw QString("queue boundary not observed");
+					for (const QString& file : {output,secondOutput})
+						if (read(file).mid(4,4) != "ftyp")
+							throw QString("bad successful native video");
+				}
+				else if (scenario == 1)
+				{
+					if (QFileInfo::exists(output))
+						throw QString("cancel published destination");
+				}
+				else if (read(output) != "keep")
+					throw QString("failed destination overwritten");
+				}
+				if (projection() != viewState || global::_app->timeline_marker.ToReal() != marker ||
+					global::_app->timeline_camera.ToInt() != activeCamera ||
+					ObjTypeOpt(obj_timeline,cameraId)->selected != selected || global::_app->project_changed ||
+					read(project) != source)
+					throw QString("export changed projection, camera, selection, marker or source");
+				const IntType expectedMain = scenario == 1 ? e_renderer_QUICK : scenario == 4 ? e_renderer_STANDARD : e_renderer_REALISTIC;
+				const IntType expectedSecond = scenario == 1 || scenario == 4 ? e_renderer_REALISTIC :
+					(scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
+				std::fprintf(stderr,"native viewport export restored %d main=%lld second=%lld\n",scenario,
+					static_cast<long long>(main->renderer.ToInt()),static_cast<long long>(second->renderer.ToInt()));
+				std::fflush(stderr);
+				if (main->renderer != expectedMain || second->renderer != expectedSecond)
+					throw QString("unexpected native viewport renderer after terminal export");
+				if (scenario < 3)
+				{
+					clear->click();
+					if (table->rowCount())
+						throw QString("queue not cleared");
+				}
+				if (++scenario < 5)
+					phase = 1;
+				else
+				{
+					std::fprintf(stderr,"native restore viewport preview only after terminal export and preserve user toggle\n");
+					std::fflush(stderr);
+					phase = -1;
+					qApp->exit(0);
+				}
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
 
 	static bool RunNativeRenderQueueDialogTest()
 	{
@@ -8390,13 +9120,65 @@ namespace CppProject
 			clearBaked("reset",[]{ action_tl_frame_smoke_reset(); });
 			clearBaked("free",[]{ action_tl_frame_smoke_bake_free(); });
 			action_tl_frame_smoke_enabled(scope,false);
-			check(cube->smoke_sim_baked>0 && project_save(scope) && !global::_app->project_changed,
-				"native disabled stale baked control missing");
+			check(!(cube->smoke_sim_enabled>0) && cube->smoke_sim_baked>0 &&
+				global::_app->project_changed && project_save(scope) && !global::_app->project_changed,
+				"native disabled latent baked control missing");
 			const QByteArray disabled=read(source);
-			check(!row(disabled,cubeId).contains("smoke_sim_baked"),"native disabled flag unexpectedly serialized");
+			QJsonObject wantedDisabled=wantedBaked;
+			wantedDisabled["smoke_sim_enabled"]=false;
+			check(row(disabled,cubeId)==wantedDisabled && row(disabled,sourceCamera)==sourceCameraRow &&
+				read(target)==targetBytes, "native disabled baked authored settings differ");
+			check(project_load(scope,StringType(source),true),"native disabled latent bake reopen failed");
+			cube=select();
+			global::_app->timeline_marker=IntType(1);
+			check(!(cube->smoke_sim_enabled>0) && cube->smoke_sim_baked>0 && !(cube->smoke_sim_live_preview>0) &&
+				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+				!global::_app->project_changed && read(source)==disabled,
+				"native disabled latent baked state not restored");
+			exactCache();
+			std::fprintf(stderr,"native smoke bake dirty disabled baked settings saved and reopened\n");
 			const auto disabledCount=global::_app->history_amount,disabledPos=global::_app->history_pos;
+			action_tl_frame_smoke_reset();
+			checkState(disabled,true,disabledCount,disabledPos,false,"disabled reset");
+			check(!(cube->smoke_sim_enabled>0),"native disabled reset enabled simulation");
+			exactCache();
 			action_tl_frame_smoke_bake_free();
-			checkState(disabled,false,disabledCount,disabledPos,false,"disabled free");
+			checkState(disabled,false,disabledCount,disabledPos,true,"disabled baked free");
+			check(!(cube->smoke_sim_enabled>0) && volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
+				"native disabled baked free unexpectedly enabled simulation");
+			exactCache();
+			std::fprintf(stderr,"native smoke bake dirty disabled baked free flag=0 dirty=1 retained frames=3\n");
+			cancelOpen("disabled-free",disabled,false,disabledCount,disabledPos);
+			check(project_save(scope) && !global::_app->project_changed,"native disabled baked free save failed");
+			const QByteArray disabledCleared=read(source);
+			QJsonObject wantedCleared=wantedDisabled;
+			const QStringList smokeKeys={"smoke_sim_enabled","smoke_sim_emit","smoke_sim_live_preview","smoke_sim_density",
+				"smoke_sim_buoyancy","smoke_sim_dissipation","smoke_sim_emission_strength","smoke_sim_resolution",
+				"smoke_sim_baked","smoke_sim_affect_simulations"};
+			for (const auto& key:smokeKeys)
+				wantedCleared.remove(key);
+			check(row(disabledCleared,cubeId)==wantedCleared && row(disabledCleared,sourceCamera)==sourceCameraRow &&
+				read(target)==targetBytes,"native cleared disabled bake serialization differs");
+			check(project_load(scope,StringType(source),true),"native cleared disabled bake reopen failed");
+			cube=select();
+			global::_app->timeline_marker=IntType(1);
+			check(!(cube->smoke_sim_enabled>0) && !(cube->smoke_sim_baked>0) &&
+				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+				!global::_app->project_changed && read(source)==disabledCleared,
+				"native cleared disabled bake state not restored");
+			exactCache();
+			std::fprintf(stderr,"native smoke bake dirty disabled baked free explicit clear saved and reopened\n");
+			const auto freeCount=global::_app->history_amount,freePos=global::_app->history_pos;
+			const VarType freeLive=cube->smoke_sim_live_preview;
+			action_tl_frame_smoke_bake_free();
+			auto* cameraObject=ObjTypeOpt(obj_timeline,save_id_find(StringType(sourceCamera)).ToInt());
+			check(!(cube->smoke_sim_enabled>0) && !(cube->smoke_sim_baked>0) &&
+				cube->smoke_sim_live_preview==freeLive && !(global::_app->project_changed>0) &&
+				global::_app->history_amount==freeCount && global::_app->history_pos==freePos &&
+				global::_app->project_file==StringType(source) && global::_app->timeline_marker==1 &&
+				cube->selected>0 && cameraObject && !(cameraObject->selected>0) &&
+				read(source)==disabledCleared && read(target)==targetBytes,
+				"native repeated disabled unbaked free changed editor or persisted state");
 			exactCache();
 			std::fprintf(stderr,"native smoke bake dirty disabled free stayed clean\n");
 			std::fprintf(stderr,"native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged\n");
@@ -9192,7 +9974,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeViewportExportStateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		if (RunNativeMatrixOrderTest())
 			return;

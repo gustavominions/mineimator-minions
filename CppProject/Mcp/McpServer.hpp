@@ -35,6 +35,7 @@ namespace CppProject
 		bool IsRunning() const { return server != nullptr && server->isListening(); }
 		quint16 Port() const { return listenPort; }
 		void PumpRenderQueue();
+		bool RenderQueueBusy() const { return renderQueueRunning || renderQueueActive >= 0; }
 		void InitializeRenderQueuePersistence();
 		void ShowRenderQueue(QWidget* parent);
 

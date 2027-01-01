@@ -99,9 +99,11 @@ with tempfile.TemporaryDirectory(prefix="minions-locked-camera-focus-") as tmp:
         state = snapshot(project)
         assert state[1][effect]["lock"] and state[1][target]["world_pos"] == [20,20,8]
         assert call("configure_camera_dof",**dof) == dof_read
-        denied = call("get_camera_focus_target",error=True,**args)
-        assert "Choose an unlocked existing depth-of-field keyframe at the current marker." in denied["content"][0]["text"], denied
-        print("native locked focus read denied",label,denied["content"][0]["text"],flush=True)
+        reading = call("get_camera_focus_target",**args)
+        assert reading == prior and call("get_camera_focus_target",**args) == reading, reading
+        print("native locked focus read",label,json.dumps(reading,sort_keys=True),flush=True)
+        denied = call("get_camera_focus_target",error=True,**dict(args,target_save_id=behind))
+        assert "Target pivot must be in front of the camera and inside the render distance." in denied["content"][0]["text"], denied
         assert snapshot(project) == state
         denied = call("set_camera_focus_target",error=True,**args)
         assert "Choose an unlocked existing depth-of-field keyframe at the current marker." in denied["content"][0]["text"], denied
@@ -129,4 +131,10 @@ with tempfile.TemporaryDirectory(prefix="minions-locked-camera-focus-") as tmp:
     assert call("get_camera_focus_target",**args) == prior
     call("history_action",action="redo")
     assert render(camera,"focus-redone") == focused
-    print("native locked camera focus baseline refuses read but leaves exact previews and authored scene unchanged",flush=True)
+    prior_hashes = {"standard":"d8562dd6d8185b3ed9d3530f8c7e85bef39fb0eb278ba3a2b6f693e0674f8597",
+                    "realistic":"055f536e6e1dcafd6294f266eeb2dee80ec2d6bbc0b2531545f7d0dc9cc823dd"}
+    focused_hashes = {"standard":"e514376e18fe4372bf145c6a50d99da128cbf502573e7341ef7aedceb860d0b9",
+                      "realistic":"2080ff64647a658591ac088d8778c8d09896270a13afb524585150aaa4d25b6f"}
+    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in original.items()} == prior_hashes
+    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in focused.items()} == focused_hashes
+    print("native locked camera focus reads the same optical depth and preserves exact baseline previews",flush=True)

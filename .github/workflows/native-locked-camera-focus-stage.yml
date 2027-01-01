@@ -277,7 +277,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_locked_camera_focus.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/focus.log"
-          grep -F 'native locked camera focus baseline refuses read but leaves exact previews and authored scene unchanged' "$run/focus.log"
+          grep -F 'native locked camera focus reads the same optical depth and preserves exact baseline previews' "$run/focus.log"
 
       - name: save native occlusion evidence
         if: always()

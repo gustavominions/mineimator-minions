@@ -68,6 +68,15 @@ if sys.platform == "win32":
     user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    user32.GetClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.restype = wintypes.UINT
@@ -101,6 +110,16 @@ if sys.platform == "win32":
         return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
 
 
+    def cursor_state():
+        position = wintypes.POINT()
+        assert user32.GetCursorPos(ctypes.byref(position))
+        clip = wintypes.RECT()
+        assert user32.GetClipCursor(ctypes.byref(clip))
+        hit = user32.WindowFromPoint(position)
+        root = user32.GetAncestor(hit, 2) if hit else None
+        return (position.x, position.y), int(root or 0), (clip.left, clip.top, clip.right, clip.bottom)
+
+
     def move(window, x, y, *, client=False):
         hwnd = owned(window)
         focus(hwnd)
@@ -109,8 +128,12 @@ if sys.platform == "win32":
         if client:
             x, y = x + ox, y + oy
         assert ox <= x < ox + width and oy <= y < oy + height, (x, y, ox, oy, width, height)
+        vx, vy, vw, vh = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+        assert vx <= x < vx + vw and vy <= y < vy + vh, (x, y, vx, vy, vw, vh)
         assert user32.SetCursorPos(x, y)
         time.sleep(0.15)
+        actual, root, clip = cursor_state()
+        assert actual == (x, y) and root == hwnd, ("physical cursor did not hit owned window", (x,y), actual, root, hwnd, clip)
         assert user32.GetForegroundWindow() == hwnd
 
 
@@ -125,9 +148,41 @@ if sys.platform == "win32":
 
 
     def click_toolbar(window, x, y):
+        hwnd = owned(window)
+        user32.ShowWindow(hwnd, 3)
+        wait_for(lambda: user32.IsWindowVisible(hwnd) and user32.IsZoomed(hwnd), "owned main window maximized")
+        focus(hwnd)
+        wait_editor_idle()
         offset = opts.trace.stat().st_size
-        move(window, x, y, client=True)
-        trace(r"(ANIM_LAYER_BUTTON_HOVER)", offset)
+        def settled_toolbar():
+            with opts.trace.open("rb") as stream:
+                stream.seek(offset)
+                rows = [row for row in re.findall(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",
+                                                    stream.read().decode(errors="replace"))
+                        if int(row[0]) == hwnd]
+            return rows[-1] if len(rows) >= 2 and rows[-1] == rows[-2] else None
+        row = wait_for(settled_toolbar,"fresh maximized native toolbar position")
+        x, y = map(int, row[1:])
+        try:
+            move(hwnd, x-1, y, client=True)
+            offset = opts.trace.stat().st_size
+            move(hwnd, x, y, client=True)
+            print("native Windows toolbar cursor", json.dumps({"client":bounds(hwnd),"target":[x,y],
+                 "cursor":cursor_state(),"foreground":int(user32.GetForegroundWindow() or 0)}),flush=True)
+            trace(r"(ANIM_LAYER_BUTTON_HOVER)", offset)
+        except Exception:
+            try:
+                print("native Windows toolbar failure", json.dumps({"client":bounds(hwnd),"target":[x,y],
+                     "cursor":cursor_state(),"foreground":int(user32.GetForegroundWindow() or 0)}),flush=True)
+            except Exception as exc:
+                print("native Windows toolbar pointer diagnostics failed",repr(exc),flush=True)
+            try:
+                ox, oy, width, height = bounds(hwnd)
+                ImageGrab.grab(bbox=(ox,oy,ox+width,oy+height),all_screens=True).convert("RGB").save(
+                    opts.screenshot.with_name("animation-layer-panel-toolbar-failure.png"))
+            except Exception as exc:
+                print("native Windows toolbar diagnostic image failed",repr(exc),flush=True)
+            raise
         offset = opts.trace.stat().st_size
         user32.mouse_event(2, 0, 0, 0, 0)
         try:
@@ -423,6 +478,92 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("history_action", action="redo")
     assert tracks(target) == [repeat]
     layer = repeat
+    time.sleep(.75)
+    assert tracks(target)==[layer] and call("get_app_state")["timeline_length"]==36
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[layer],tracks(target)
+    state=call("set_playback",tempo=30,marker=0,playing=False)
+    assert state["project_tempo"]==30,state
+    print("native retimed project timeline length",call("get_app_state")["timeline_length"],flush=True)
+    assert tracks(target)==[layer]
+    time.sleep(.75)
+    capture(dialog,opts.screenshot.with_name("animation-layer-panel-tempo-end.png"))
+    assert call("project_action",action="save")["saved"]
+    pristine_state=call("get_app_state")
+    pristine_path=Path(pristine_state["project_file"])
+    pristine_bytes=pristine_path.read_bytes()
+    assert not pristine_state["project_changed"]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    observed=tracks(target)
+    unchanged=observed==[layer] and call("get_app_state")==pristine_state and pristine_path.read_bytes()==pristine_bytes
+    print("native untouched end after tempo edit",json.dumps({"before":layer,"after":observed,"expected_end":21,"unchanged":unchanged},sort_keys=True),flush=True)
+    if not unchanged:
+        assert observed==[dict(layer,speed=1)],observed
+        call("history_action",action="undo")
+        assert tracks(target)==[layer]
+    call("set_playback",tempo=60,marker=0,playing=False)
+    time.sleep(.75)
+    set_text(dialog,"layerEndFrame","16")
+    call("set_playback",tempo=30,marker=0,playing=False)
+    time.sleep(.75)
+    assert tracks(target)==[layer]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[dict(layer,speed=3)],tracks(target)
+    capture(dialog,opts.screenshot.with_name("animation-layer-panel-explicit-end.png"))
+    fitted_path=Path(call("project_action",action="save")["path"])
+    fitted_doc=json.loads(fitted_path.read_bytes())
+    persisted_track=next(row for row in fitted_doc["animation_layers"]["tracks"] if row["target"]==target)
+    assert persisted_track["layers"]==tracks(target)
+    call("history_action",action="undo")
+    assert tracks(target)==[layer]
+    call("history_action",action="redo")
+    assert tracks(target)==[dict(layer,speed=3)]
+    call("history_action",action="undo")
+    assert tracks(target)==[layer]
+    call("set_playback",tempo=60,marker=0,playing=False)
+    assert call("get_app_state")["timeline_length"]==36
+    print("native explicit end draft survives tempo change with exact history",flush=True)
+    time.sleep(.75)
+    call("set_playback",marker=10,playing=False)
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerMoveToPlayhead")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    moved=dict(layer,start=10)
+    assert tracks(target)==[moved]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[moved]
+    call("history_action",action="undo")
+    assert tracks(target)==[layer],"untouched endpoint after move added history"
+    time.sleep(.75)
+    set_text(dialog,"layerEndFrame","50")
+    call("set_playback",marker=10,playing=False)
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerMoveToPlayhead")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[moved]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    fitted=dict(moved,speed=1.5)
+    assert tracks(target)==[fitted],tracks(target)
+    capture(dialog,opts.screenshot.with_name("animation-layer-panel-moved-end.png"))
+    call("history_action",action="undo")
+    assert tracks(target)==[moved]
+    call("history_action",action="redo")
+    assert tracks(target)==[fitted]
+    call("history_action",action="undo")
+    assert tracks(target)==[moved]
+    call("history_action",action="undo")
+    assert tracks(target)==[layer]
+    print("native move to playhead refreshes untouched end and preserves explicit draft with exact history",flush=True)
     clip_file=Path(call("get_app_state")["project_folder"])/"clipasset.miclip"
     source_clip=next(item for item in call("list_animation_layers",include_keys=True)["clips"] if item["id"]==clip)
     content={k:v for k,v in source_clip.items() if k!="id"}
@@ -533,5 +674,13 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback", marker=11, playing=False)
     expected_at_11 = base + 7.5 * ((5/7.5)**2 * (3-2*(5/7.5)))
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - expected_at_11) < 1e-6
-    call("project_action", action="new", name="layer-panel-finished", folder=tmp)
+    release=Path(tempfile.mkdtemp(prefix=".layer-panel-release-",dir=opts.screenshot.resolve().parent))
+    assert not release.is_relative_to(Path(tmp).resolve())
+    call("project_action", action="new", name="layer-panel-finished", folder=str(release))
+    wait_editor_idle()
+    wait_for(lambda: Path(call("get_app_state")["project_folder"]).resolve()==release.resolve()
+             and not call("get_asset_diagnostics")["project_loading"],"native layer panel released owned temporary project")
+assert not Path(tmp).exists(),tmp
 print("native animation layer panel physical controls, history, persistence and reset passed")
+assert unchanged,"untouched fit-end field retained an obsolete endpoint after tempo changed"
+print("native untouched layer endpoint follows tempo, preserving explicit draft and history",flush=True)

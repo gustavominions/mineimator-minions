@@ -303,6 +303,8 @@ fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_camera_motion_blur.py" --disposable-editor "$port" --output-directory "$smoke/camera-motion-blur" | tee "$smoke/camera-motion-blur.log"
+  grep -F 'native visible inactive camera matches active and pinned motion blur; static and authored cuts exact' "$smoke/camera-motion-blur.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" --save-failure-root "$smoke"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" --output-directory "$smoke/smoke-visibility" | tee "$smoke/smoke-visibility.log"

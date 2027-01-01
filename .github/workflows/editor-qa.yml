@@ -516,6 +516,16 @@ jobs:
                 "$app" --gfx gl --no-mcp > "$smoke/viewport-export-state.log" 2>&1 || { tail -160 "$smoke/viewport-export-state.log"; exit 1; }
               grep -F 'native restore viewport preview only after terminal export and preserve user toggle' "$smoke/viewport-export-state.log"
             )
+            (
+              still="$smoke/camera-motion-blur"
+              mkdir -p "$still"/{home,config,cache,data,runtime}
+              chmod 700 "$still/runtime"
+              export HOME="$still/home" XDG_CONFIG_HOME="$still/config" XDG_CACHE_HOME="$still/cache"
+              export XDG_DATA_HOME="$still/data" XDG_RUNTIME_DIR="$still/runtime"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -u MINEIMATOR_MCP_TOKEN MINEIMATOR_NATIVE_MOTION_BLUR_STILL_ROOT="$still" timeout 150 xvfb-run -a -e "$smoke/motion-blur-still-xvfb.log" -s "$display_args" \
+                "$app" --gfx gl --no-mcp > "$smoke/motion-blur-still.log" 2>&1 || { tail -160 "$smoke/motion-blur-still.log"; exit 1; }
+              grep -F 'native direct still preserves authored active camera cut and exact sharp image' "$smoke/motion-blur-still.log"
+            )
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
             grep -F 'native PNG sequence controls, exact frame interval and authored state passed' "$smoke/png-sequence-ui.log"

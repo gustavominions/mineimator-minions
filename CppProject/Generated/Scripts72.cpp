@@ -7,7 +7,10 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/VertexBuffer.hpp"
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace CppProject
@@ -235,6 +238,118 @@ namespace CppProject
 		return false;
 	}
 	
+	struct FogDepthInterval
+	{
+		IntType index;
+		RealType nearDepth, farDepth;
+	};
+
+	static bool fog_depth_interval(VarType tl, const Matrix& view, RealType clipNear, RealType clipFar, FogDepthInterval& interval)
+	{
+		if (idVar(tl, type) != e_tl_type_CUBE)
+			return false;
+		const VarType temp = idVar(tl, temp);
+		if (temp == null_ || !instance_exists(temp) || idVar(temp, type) != e_temp_type_CUBE ||
+			idVar(temp, shape_invert) > 0 || idVar(temp, shape_face_camera) > 0)
+			return false;
+		const RealType wind = global::_app->env_wind_strength * (IntType)global::_app->setting_wind_enable * idArr(tl, value_inherit).ValueRef(e_value_WIND_INFLUENCE);
+		if (wind != 0 || !std::isfinite(global::_app->env_wind_directional_strength.ToReal()))
+			return false;
+		const auto* mesh = FindVertexBuffer(idVar(temp, shape_vbuffer).ToInt());
+		if (!mesh || !mesh->valid || !mesh->completed || mesh->bend.enabled || mesh->bounds.empty || mesh->numIndices <= 0)
+			return false;
+
+		const Matrix& model = static_cast<obj_timeline*>(Obj(tl))->matrix_render.matrix;
+		for (IntType i = 0; i < 16; ++i)
+			if (!std::isfinite(model.m[i]) || std::abs(model.m[i]) > std::numeric_limits<float>::max())
+				return false;
+		if (model.m[3] != 0 || model.m[7] != 0 || model.m[11] != 0 || model.m[15] != 1)
+			return false;
+		const RealType determinant = model.GetDeterminant();
+		RealType determinantScale = 1;
+		for (IntType i = 0; i < 3; ++i)
+			determinantScale *= std::max({ std::abs(model.m[i]), std::abs(model.m[i + 4]), std::abs(model.m[i + 8]) });
+		if (!std::isfinite(determinant) || !std::isfinite(determinantScale) || determinant <= determinantScale * 0.0001 || determinant <= 0)
+			return false;
+
+		const RealType low[3] = { mesh->bounds.minPoint.x, mesh->bounds.minPoint.y, mesh->bounds.minPoint.z };
+		const RealType high[3] = { mesh->bounds.maxPoint.x, mesh->bounds.maxPoint.y, mesh->bounds.maxPoint.z };
+		RealType localMagnitude[3];
+		for (IntType i = 0; i < 3; ++i)
+		{
+			if (!std::isfinite(low[i]) || !std::isfinite(high[i]) || low[i] >= high[i])
+				return false;
+			localMagnitude[i] = std::max(std::abs(low[i]), std::abs(high[i]));
+		}
+
+		RealType worldMagnitude[3];
+		for (IntType row = 0; row < 3; ++row)
+		{
+			worldMagnitude[row] = std::abs(model.m[row + 12]);
+			for (IntType column = 0; column < 3; ++column)
+				worldMagnitude[row] += std::abs(model.m[row + 4 * column]) * localMagnitude[column];
+			if (!std::isfinite(worldMagnitude[row]) || worldMagnitude[row] > std::numeric_limits<float>::max() / 128)
+				return false;
+		}
+		RealType magnitude = std::abs(view.m[14]);
+		for (IntType i = 0; i < 3; ++i)
+			magnitude += std::abs(view.m[2 + 4 * i]) * worldMagnitude[i];
+		if (!std::isfinite(magnitude) || magnitude > std::numeric_limits<float>::max() / 128)
+			return false;
+
+		const Matrix transform = model * view;
+		RealType nearDepth = transform.m[14], farDepth = nearDepth;
+		for (IntType i = 0; i < 3; ++i)
+		{
+			const RealType a = transform.m[2 + 4 * i] * low[i], b = transform.m[2 + 4 * i] * high[i];
+			nearDepth += std::min(a, b);
+			farDepth += std::max(a, b);
+		}
+		const RealType margin = 128 * std::numeric_limits<float>::epsilon() * (1 + magnitude + std::abs(clipNear) + std::abs(clipFar));
+		interval.nearDepth = nearDepth - margin;
+		interval.farDepth = farDepth + margin;
+		return std::isfinite(interval.nearDepth) && std::isfinite(interval.farDepth) &&
+			interval.nearDepth > clipNear && interval.farDepth < clipFar &&
+			interval.nearDepth < interval.farDepth;
+	}
+
+	static std::vector<FogDepthInterval> fog_depth_order()
+	{
+		std::vector<FogDepthInterval> order;
+		const RealType clipNear = global::cam_near;
+		const RealType clipFar = std::min(global::cam_far_prev.ToReal(), clipNear + global::depth_far.ToReal());
+		if (!std::isfinite(clipNear) || !std::isfinite(clipFar) || clipNear <= 0 || clipFar <= clipNear)
+			return {};
+		const ArrType viewArray = matrix_create_lookat(global::cam_from, global::cam_to, global::cam_up);
+		const Matrix view(viewArray);
+		for (IntType i = 0; i < 16; ++i)
+			if (!std::isfinite(view.m[i]) || std::abs(view.m[i]) > std::numeric_limits<float>::max())
+				return {};
+		const RealType lookLength = view.m[2] * view.m[2] + view.m[6] * view.m[6] + view.m[10] * view.m[10];
+		if (std::abs(lookLength - 1) > 0.0001 || view.m[3] != 0 || view.m[7] != 0 || view.m[11] != 0 || view.m[15] != 1)
+			return {};
+		for (IntType i = 0; i < ds_list_size(global::_app->project_timeline_list); ++i)
+		{
+			VarType tl = DsList(global::_app->project_timeline_list).Value(i);
+			VarType volumetricFogEnabled = (idVar(tl, volumetric_fog_override) != null_ ? VarType(idVar(tl, volumetric_fog_override)) : VarType(idVar(tl, value).Value(e_value_FOG_VOLUME_ENABLED)));
+			if (!(volumetricFogEnabled > 0) || !(idVar(tl, render_visible) > 0) || idVar(tl, value).Value(e_value_FOG_VOLUME_DENSITY) <= IntType(0) || idArr(tl, value_inherit).ValueRef(e_value_ALPHA) <= IntType(0))
+				continue;
+			FogDepthInterval interval{ i, 0, 0 };
+			if (!fog_depth_interval(tl, view, clipNear, clipFar, interval))
+				return {};
+			order.push_back(interval);
+		}
+		if (order.size() < 2)
+			return {};
+		std::sort(order.begin(), order.end(), [](const FogDepthInterval& a, const FogDepthInterval& b) {
+			return a.nearDepth > b.nearDepth;
+		});
+		for (size_t i = 1; i < order.size(); ++i)
+			if (order[i - 1].nearDepth <= order[i].farDepth)
+				return {};
+		return order;
+	}
+
 	VarType render_volumetric_fog(ScopeAny self, VarType basesurf, VarType scenedepth)
 	{
 		if (!render_volumetric_fog_active())
@@ -242,6 +357,8 @@ namespace CppProject
 		RealType fogLightMax = IntType(31);
 		IntType fogLightAmount = IntType(0);
 		ArrType fogLightData = array_create({ fogLightMax * IntType(20), IntType(0) });
+		const RealType gamma = global::render_gamma.ToReal();
+		const bool finitePositiveGamma = std::isfinite(gamma) && gamma >= std::numeric_limits<float>::min() && gamma <= std::numeric_limits<float>::max();
 		for (IntType i = IntType(0); i < ds_list_size(global::_app->project_timeline_list); i++)
 		{
 			VarType light = DsList(global::_app->project_timeline_list).Value(i);
@@ -252,6 +369,10 @@ namespace CppProject
 			VarType range = idVar(light, value).Value(e_value_LIGHT_RANGE);
 			RealType strength = idVar(light, value).Value(e_value_LIGHT_STRENGTH) * idVar(light, value).Value(e_value_LIGHT_VOLUME_STRENGTH);
 			if (range <= IntType(0) || strength <= IntType(0))
+				continue;
+			const IntType color = idVar(light, value).Value(e_value_LIGHT_COLOR).ToInt();
+			const IntType red = color_get_red(color), green = color_get_green(color), blue = color_get_blue(color);
+			if (finitePositiveGamma && std::isfinite(strength) && strength <= std::numeric_limits<float>::max() && red == 0 && green == 0 && blue == 0)
 				continue;
 			RealType lightKind = IntType(0);
 			VecType direction = vec3(IntType(0));
@@ -272,6 +393,11 @@ namespace CppProject
 				{
 					areaHalfX = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
 					areaHalfZ = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) }) * 0.5;
+					if (idVar(light, area_disk) > 0)
+					{
+						areaHalfZ = areaHalfX;
+						lightKind = IntType(3);
+					}
 					areaAxis = vec3(idVar(light, matrix).Value(IntType(0)), idVar(light, matrix).Value(IntType(1)), idVar(light, matrix).Value(IntType(2)));
 					if (areaHalfX <= IntType(0) || areaHalfZ <= IntType(0) || vec3_length(areaAxis) <= 0.000001)
 						continue;
@@ -288,9 +414,9 @@ namespace CppProject
 			fogLightData[offset + IntType(5)] = direction.Real(Y_);
 			fogLightData[offset + IntType(6)] = direction.Real(Z_);
 			fogLightData[offset + IntType(7)] = (lightKind == IntType(1) ? RealType(spotRadius) : RealType(areaHalfX));
-			fogLightData[offset + IntType(8)] = (RealType)color_get_red((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
-			fogLightData[offset + IntType(9)] = (RealType)color_get_green((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
-			fogLightData[offset + IntType(10)] = (RealType)color_get_blue((IntType)(idVar(light, value).Value(e_value_LIGHT_COLOR))) / 255.0;
+			fogLightData[offset + IntType(8)] = (RealType)red / 255.0;
+			fogLightData[offset + IntType(9)] = (RealType)green / 255.0;
+			fogLightData[offset + IntType(10)] = (RealType)blue / 255.0;
 			fogLightData[offset + IntType(11)] = strength;
 			fogLightData[offset + IntType(12)] = idVar(light, value).Value(e_value_LIGHT_FADE_SIZE);
 			fogLightData[offset + IntType(13)] = idVar(light, value).Value(e_value_LIGHT_SPOT_SHARPNESS);
@@ -304,9 +430,11 @@ namespace CppProject
 		}
 		global::render_surface_volume_front = surface_require(global::render_surface_volume_front, global::render_width, global::render_height, true, surface_r32float);
 		global::render_surface_volume_back = surface_require(global::render_surface_volume_back, global::render_width, global::render_height, true, surface_r32float);
-		for (IntType i = IntType(0); i < ds_list_size(global::_app->project_timeline_list); i++)
+		const auto order = fog_depth_order();
+		const IntType count = order.empty() ? ds_list_size(global::_app->project_timeline_list) : static_cast<IntType>(order.size());
+		for (IntType i = IntType(0); i < count; i++)
 		{
-			VarType tl = DsList(global::_app->project_timeline_list).Value(i);
+			VarType tl = DsList(global::_app->project_timeline_list).Value(order.empty() ? i : order[i].index);
 			VarType volumetricFogEnabled = (idVar(tl, volumetric_fog_override) != null_ ? VarType(idVar(tl, volumetric_fog_override)) : VarType(idVar(tl, value).Value(e_value_FOG_VOLUME_ENABLED)));
 			if (!(volumetricFogEnabled > 0) || !(idVar(tl, render_visible) > 0) || idVar(tl, value).Value(e_value_FOG_VOLUME_DENSITY) <= IntType(0) || idArr(tl, value_inherit).ValueRef(e_value_ALPHA) <= IntType(0))
 				continue;
@@ -752,7 +880,7 @@ namespace CppProject
 		resdif = res_eval(resdif);
 		render_apply_res(resdif);
 		VarType colorres = (idVar(resdif, type) == e_res_type_PACK ? VarType(resdif) : VarType(global::mc_res));
-		render_set_uniform(e_uniform_BLOCK_COLORS, global::render_fast_pass ? ArrType(idArr(colorres, block_colors_fast)) : ArrType(idArr(colorres, block_colors)));
+		render_set_uniform(e_uniform_BLOCK_COLORS, VarType::CreateRef(global::render_fast_pass ? idArr(colorres, block_colors_fast) : idArr(colorres, block_colors)));
 		BoolType hasmat, hasnorm;
 		hasmat = false;
 		hasnorm = false;

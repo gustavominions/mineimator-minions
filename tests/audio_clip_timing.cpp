@@ -1,4 +1,4 @@
-#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -42,6 +42,9 @@ static void Check(const Case& c)
 			}
 		}
 	}
+	for (int64_t output = 0; output < 16000; ++output)
+		assert(AudioClipSourceSampleAt(c.samples, 44100, double(c.start) / 44100, double(c.end) / 44100,
+			double(c.numerator) / c.denominator, double(output - c.first) / 44100) == Reference(c, output));
 }
 
 static void Benchmark()
@@ -96,5 +99,27 @@ int main(int argc, char** argv)
 		Check(c);
 	if (argc == 2 && std::strcmp(argv[1], "--bench") == 0)
 		Benchmark();
-	std::puts("audio clip sample boundaries, trims, pitch, within-packet loops and silence verified");
+
+	// Fade envelope, stereo pan law, and volume/pan automation tests
+	AudioFadeEnvelope env{0.5, 1.0, AudioFadeCurve::EqualPower};
+	assert(std::abs(env.GainAt(0.0, 4.0) - 0.0) < 1e-9);
+	assert(std::abs(env.GainAt(0.25, 4.0) - std::sin(0.5 * 1.5707963267948966)) < 1e-9);
+	assert(std::abs(env.GainAt(2.0, 4.0) - 1.0) < 1e-9);
+	assert(std::abs(env.GainAt(3.5, 4.0) - std::sin(0.5 * 1.5707963267948966)) < 1e-9);
+	assert(std::abs(env.GainAt(4.0, 4.0) - 0.0) < 1e-9);
+
+	const auto panCenter = AudioStereoPanGain(0.0);
+	assert(std::abs(panCenter.left * panCenter.left + panCenter.right * panCenter.right - 1.0) < 1e-9);
+	const auto panLeft = AudioStereoPanGain(-1.0);
+	assert(std::abs(panLeft.left - 1.0) < 1e-9 && std::abs(panLeft.right) < 1e-9);
+	const auto panRight = AudioStereoPanGain(1.0);
+	assert(std::abs(panRight.left) < 1e-9 && std::abs(panRight.right - 1.0) < 1e-9);
+
+	const std::vector<AudioAutomationPoint> curve{{0.0, 0.2}, {2.0, 1.0}, {4.0, 0.0}};
+	assert(std::abs(EvaluateAudioAutomation(curve, -1.0) - 0.2) < 1e-9);
+	assert(std::abs(EvaluateAudioAutomation(curve, 1.0) - 0.6) < 1e-9);
+	assert(std::abs(EvaluateAudioAutomation(curve, 3.0) - 0.5) < 1e-9);
+	assert(std::abs(EvaluateAudioAutomation(curve, 9.0) - 0.0) < 1e-9);
+
+	std::puts("audio clip sample boundaries, trims, pitch, within-packet loops, fades, pan and automation verified");
 }

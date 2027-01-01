@@ -14,6 +14,9 @@
 
 namespace CppProject
 {
+	void RequestLightTemperatureEditor(obj_timeline* light);
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1309,6 +1312,16 @@ namespace CppProject
 			}
 			tab_next(self);
 		}
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/custom"),
+					sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					RequestLightTemperatureEditor(light);
+				tab_next(self);
+			}
 		if (!static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->has_area_light)
 		{
 			tab_control_dragger(self);
@@ -1317,14 +1330,26 @@ namespace CppProject
 		}
 		else
 		{
+			const bool singleArea = global::tl_edit_amount == IntType(1) && idVar(global::tl_edit, type) == e_tl_type_AREA_LIGHT;
+			const bool disk = singleArea && idVar(global::tl_edit, area_disk) > 0;
+			if (singleArea)
+			{
+				tab_control_switch(self);
+				draw_switch(self, StringType("frame_editor/light/area_disk"), sVar(dx), sVar(dy), disk,
+					ID_action_tl_area_disk, StringType("frame_editor/light/area_disk_tip"), idVar(global::tl_edit, lock) > 0);
+				tab_next(self);
+			}
 			global::axis_edit = X_;
 			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/x"*/ STR(4617), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
+			draw_dragger(self, disk ? StringType("frame_editor/light/area_size/diameter") : StringType(STR(4617)), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
 			tab_next(self);
-			global::axis_edit = Z_;
-			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
-			tab_next(self);
+			if (!disk)
+			{
+				global::axis_edit = Z_;
+				tab_control_dragger(self);
+				draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
+				tab_next(self);
+			}
 		}
 		
 		tab_control_dragger(self);
@@ -1348,6 +1373,18 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/strength"*/ STR(4623), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_strength, ID_action_tl_frame_light_strength);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_down"), sVar(dx), sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 0.5);
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_up"), sVar(dx) + width + 8.0, sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 2.0);
+				tab_next(self);
+			}
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/volume_strength"*/ STR(4624), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_VOLUME_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_volume_strength, ID_action_tl_frame_light_volume_strength);
 		tab_next(self);
@@ -1388,6 +1425,16 @@ namespace CppProject
 				tab_control_textfield_group(self, true);
 				draw_textfield_group(self, /*"frame_editor/light/gobo/repeat"*/ STR(4631), sVar(dx), sVar(dy), sVar(dw), null_, null_, null_, snap_min, true, IntType(1), IntType(3));
 				tab_next(self);
+				if (global::tl_edit_amount == IntType(1))
+					if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+						light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+					{
+						tab_control_button_label(self);
+						if (draw_button_label(self, StringType("frame_editor/light/gobo/center_crop"),
+							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+							ApplyLightGoboCenterCrop(light);
+						tab_next(self);
+					}
 			}
 		}
 		sInt(context_menu_group_temp) = null_;

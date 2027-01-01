@@ -1145,6 +1145,10 @@
 			"custom": "Custom"
 		},
 		"frames_per_second": "Frames per second",
+		"range_selected": "Selected region: %1 to %2",
+		"range_full": "Full timeline: %1 to %2",
+		"range_frames": "%1 output frames (%2 s)",
+		"range_invalid": "Invalid render range",
 		"include_audio": "Include audio",
 		"remove_background": "Remove background",
 		"blend_mode_warning": "Custom blend modes on objects may not render correctly.",
@@ -1319,7 +1323,10 @@
 			"ruleofthirds": "Rule of thirds",
 			"radial": "Radial",
 			"triangle": "Triangle",
-			"circular": "Circular"
+			"circular": "Circular",
+			"center": "Center cross",
+			"safe_area": "Safe area (90 / 80%)",
+			"cinema": "Cinema frame (2.39:1)"
 		},
 		"bench_tip": "Open workbench",
 		"tool/": {
@@ -1350,6 +1357,7 @@
 			"standard": "Standard mode",
 			"realistic": "Realistic mode",
 			"pass": "Render pass",
+			"scopes_snapshot": "Viewport scopes snapshot",
 			"pass/": {
 				"combined": "Combined",
 				"depth": "Depth",
@@ -4579,7 +4587,11 @@
 			"hd_720p_cinematic": "HD 720p Cinematic",
 			"fhd_1080p_cinematic": "FHD 1080p Cinematic",
 			"qhd_1440p_cinematic": "QHD 1440p Cinematic",
-			"uhd_4k_cinematic": "UHD 4K Cinematic"
+			"uhd_4k_cinematic": "UHD 4K Cinematic",
+			"portrait_720p": "HD Portrait 9:16",
+			"portrait_1080p": "FHD Portrait 9:16",
+			"square_1080p": "FHD Square 1:1",
+			"scope_239": "Cinema Scope 2.39:1"
 		},
 		"video_size_custom": "Custom",
 		"video_size_custom_width": "W",
@@ -4616,6 +4628,10 @@
 			"qhdplus_4k_cinematic": "QHD+ 1600p Cinematic",
 			"uw4k": "UW4K Cinematic",
 			"uhd_4k_cinematic": "UW5K Cinematic",
+			"portrait_720p": "HD Portrait 9:16",
+			"portrait_1080p": "FHD Portrait 9:16",
+			"square_1080p": "FHD Square 1:1",
+			"scope_239": "Cinema Scope 2.39:1",
 			"preview": "Preview",
 			"final": "Final"
 		},
@@ -4800,6 +4816,8 @@
 		"grade_pivot": "Contrast pivot",
 		"grade_copy": "Copy grade",
 		"grade_paste": "Paste grade",
+		"grade_file_save": "Save grade...",
+		"grade_file_load": "Load grade...",
 		"grade_reset": "Reset creative grade",
 		"grade_copied": "Creative grade copied.",
 		"grade_invalid_clipboard": "Clipboard does not contain a valid creative grade.",
@@ -5530,6 +5548,14 @@
 		"sky_color": "Sky",
 		"sky_clouds_color": "Clouds",
 		"sunlight_color": "Sunlight",
+		"sunlight_temperature": "Sunlight base color from temperature",
+		"sunlight_temperature/": {
+			"2700": "2700 K",
+			"3200": "3200 K",
+			"5600": "5600 K",
+			"6500": "6500 K",
+			"8000": "8000 K"
+		},
 		"ambient_color": "Ambient",
 		"night_sky_color": "Sky",
 		"night_sky_clouds_color": "Clouds",
@@ -5734,6 +5760,7 @@
 		"open_world_folder": "Open world folder",
 		"reload_from_world": "Reload from world",
 		"material_format": "Material map format",
+		"material_inspector": "Inspect material channels",
 		"material_format_labpbr": "LabPBR",
 		"material_format_seus": "OldPBR / SEUS",
 		"itemsheetsizegrid": "Grid",
@@ -6238,15 +6265,21 @@
 				"3200": "3200 K",
 				"5600": "5600 K",
 				"6500": "6500 K",
-				"8000": "8000 K"
+				"8000": "8000 K",
+				"custom": "Custom temperature..."
 			},
 			"strength": "Strength",
+			"strength_stop_down": "-1 stop (half)",
+			"strength_stop_up": "+1 stop (double)",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",
+			"area_disk": "Circular projection",
+			"area_disk_tip": "Static disk-shaped area projection. Uses the X size as diameter; does not simulate a physical soft-shadow emitter.",
 			"area_size/": {
 				"x": "X size",
-				"z": "Z size"
+				"z": "Z size",
+				"diameter": "Diameter"
 			},
 			"range": "Range",
 			"fade_size": "Fade size",
@@ -6254,6 +6287,7 @@
 			"spot_radius": "Spot radius",
 			"gobo/": {
 				"texture": "Gobo texture",
+				"center_crop": "Center crop to beam",
 				"offset": "Offset",
 				"offset/": {
 					"x": "Horizontal",

@@ -354,8 +354,6 @@ namespace CppProject
 						waterlogged = (props->String("waterlogged") == "true");
 				}
 
-				preview.hasBlocks = true;
-				
 				blockStylePalette.Append({
 					Preview::filteredMcBlockIdStyleIndexMap.value(id),
 					(waterlogged || World::filteredMcBlockIdWaterloggedMap.value(id, false))
@@ -415,6 +413,7 @@ namespace CppProject
 			}
 
 			entry.stateFlags = PreviewState(entry.styleIndex != 0, solid, entry.waterlogged, 0).value;
+			preview.hasBlocks |= entry.styleIndex != 0 || entry.waterlogged;
 		}
 
 		if (nbt->HasKey(dataName) && nbt->LongArray(dataName).Size()) // Has array

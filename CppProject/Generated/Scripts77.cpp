@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/DataStructure.hpp"
+#include "../World/PackFormatVersion.hpp"
 
 namespace CppProject
 {
@@ -660,6 +662,52 @@ namespace CppProject
 			{
 				VarType packmap = DsMap(map).Value(/*"pack"*/ STR(940));
 				sVar(pack_format) = value_get_real(DsMap(packmap).Value(/*"pack_format"*/ STR(3690)));
+				if (!ds_map_exists((IntType)packmap, /*"pack_format"*/ STR(3690)))
+				{
+					const Map* metadata = FindMap((IntType)packmap);
+					const auto endpoint = [metadata](const char* key, bool upper) -> std::optional<PackFormatVersion>
+					{
+						if (!metadata)
+							return std::nullopt;
+						const Map::MapValue* entry = nullptr;
+						const StringType name(key);
+						if (metadata->GetType() == Map::HASH_STRING)
+						{
+							const auto& values = static_cast<const StringHashMap*>(metadata)->hash;
+							const auto found = values.constFind(name);
+							if (found != values.constEnd())
+								entry = &found.value();
+						}
+						else if (metadata->GetType() == Map::MAP)
+						{
+							const auto found = metadata->map.constFind(name);
+							if (found != metadata->map.constEnd())
+								entry = &found.value();
+						}
+						if (!entry)
+							return std::nullopt;
+						const auto numeric = [](const VarType& value) {
+							return is_real(value) && !is_bool(value);
+						};
+						if (entry->dsType == ds_type_list)
+						{
+							const List* values = FindList(entry->value);
+							if (!values || values->vec.size() < 1 || values->vec.size() > 2)
+								return std::nullopt;
+							for (const auto& value : values->vec)
+								if (value.dsType || !numeric(value.value))
+									return std::nullopt;
+							const std::optional<double> minor = values->vec.size() == 2 ?
+								std::optional<double>(values->vec[1].value.ToReal()) : std::nullopt;
+							return PackFormatVersion::Create(values->vec[0].value.ToReal(), minor, upper);
+						}
+						if (entry->dsType || !numeric(entry->value))
+							return std::nullopt;
+						return PackFormatVersion::Create(entry->value.ToReal(), std::nullopt, upper);
+					};
+					if (const auto format = ModernPackFormat(endpoint("min_format", false), endpoint("max_format", true)))
+						sVar(pack_format) = IntType(*format);
+				}
 			}
 		}
 		else

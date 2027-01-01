@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
@@ -82,33 +83,26 @@ namespace CppProject
 		sInt(keyframe_value_cache_start) = global::_app->timeline_playing_start_time;
 		if (sVar(type) == e_tl_type_MODIFIER && sVar(parent) != global::_app->id)
 			tl_modifier_apply(sVar(parent));
-		if (!temppose && sVar(type) == e_tl_type_AUDIO_TRACK && !(sVar(hide) > 0) && global::_app->timeline_marker > global::_app->timeline_marker_previous && global::_app->timeline_playing && global::_app->window_busy != /*"timeline/marker"*/ STR(1099))
+		if (!temppose && sVar(type) == e_tl_type_AUDIO_TRACK && !(sVar(hide) > 0) &&
+			global::_app->timeline_marker > global::_app->timeline_marker_previous && global::_app->timeline_playing &&
+			global::_app->window_busy != /*"timeline/marker"*/ STR(1099) && global::_app->window_state != /*"export_movie"*/ STR(101))
 		{
-			if (sVar(keyframe_current) > 0)
+			for (IntType k = 0; k < ds_list_size(sInt(keyframe_list)); ++k)
 			{
-				if (sVar(value).Value(e_value_SOUND_OBJ) > 0 && idBool(sVar(value).Value(e_value_SOUND_OBJ), ready) && sVar(keyframe_prev) != sVar(keyframe_current) && idInt(sVar(keyframe_current), sound_play_index) == null_)
+				withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
 				{
-					idInt(sVar(keyframe_current), sound_play_index) = audio_play_sound(idInt(sVar(value).Value(e_value_SOUND_OBJ), sound_index), IntType(0), (sVar(value).Value(e_value_SOUND_END) > IntType(0) ? BoolType(true) : BoolType(false)));
-					audio_pause_sound(idInt(sVar(keyframe_current), sound_play_index));
-					audio_sound_pitch(idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_PITCH));
-					audio_sound_set_track_position(idInt(sVar(keyframe_current), sound_play_index), (mod(sVar(value).Value(e_value_SOUND_START), (idReal(sVar(value).Value(e_value_SOUND_OBJ), sound_samples) / sample_rate_))) * sVar(value).Value(e_value_SOUND_PITCH));
-					audio_sound_gain(idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_VOLUME), 0.0);
-					tl_audio_spatial_update(Scope<obj_timeline>(self), idInt(sVar(keyframe_current), sound_play_index), sVar(value).Value(e_value_SOUND_VOLUME));
-					audio_resume_sound(idInt(sVar(keyframe_current), sound_play_index));
-				}
-				for (IntType k = IntType(0); k < ds_list_size(sInt(keyframe_list)); k++)
-				{
-					withOne (obj_keyframe, DsList(sInt(keyframe_list)).Value(k), self->id)
+					if (self->position > global::_app->timeline_marker)
+						break;
+					if (self->sound_play_index > 0)
 					{
-						if (self->sound_play_index > 0 && global::_app->timeline_marker > self->position + tl_keyframe_length(self->id))
+						if (global::_app->timeline_marker >= self->position + tl_keyframe_length(self->id))
 						{
 							audio_stop_sound(self->sound_play_index);
 							self->sound_play_index = null_;
 						}
 					}
-					
-					if (sVar(keyframe_current) == DsList(sInt(keyframe_list)).Value(k))
-						break;
+					else if (self->position > global::_app->timeline_marker_previous)
+						self->sound_play_index = StartAudioClipPlayback(self->id, global::_app->timeline_marker.ToReal());
 				}
 			}
 		}
@@ -122,138 +116,154 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct KeyframeSampleRefs
+	{
+		const VarType* current = nullptr;
+		const VarType* next = nullptr;
+	};
+
+	static BoolType tl_update_values_ease_impl(ScopeAny self, VarType vid, BoolType cachechannel, KeyframeSampleRefs& refs);
+
 	RealType tl_update_values_batch(ScopeAny self, BoolType transitions)
 	{
+		KeyframeSampleRefs refs;
+		auto sample = [&](VarType vid, BoolType cachechannel = false) {
+			return tl_update_values_ease_impl(self, vid, cachechannel, refs);
+		};
 		if (sBool(keyframe_value_cache_reuse) && sVar(type) != e_tl_type_MODIFIER)
 		{
 			if (!transitions)
 			{
 				for (IntType i = IntType(0); i < array_length(VarType::CreateRef(sArr(keyframe_value_cache_channels))); i++)
-					tl_update_values_ease(self, sArr(keyframe_value_cache_channels).Value(i));
+					sample(sArr(keyframe_value_cache_channels).Value(i));
 				if (sArr(value_type).IntValue(e_value_type_TRANSFORM_POS) > 0)
 					for (IntType vid = e_value_POS_X; vid <= e_value_POS_Z; vid++)
-						tl_update_values_ease(self, vid);
+						sample(vid);
 				if (sArr(value_type).IntValue(e_value_type_TRANSFORM_ROT) > 0)
 					for (IntType vid = e_value_ROT_X; vid <= e_value_ROT_Z; vid++)
-						tl_update_values_ease(self, vid);
+						sample(vid);
 				if (sArr(value_type).IntValue(e_value_type_TRANSFORM_SCA) > 0)
 					for (IntType vid = e_value_SCA_X; vid <= e_value_SCA_Z; vid++)
-						tl_update_values_ease(self, vid);
+						sample(vid);
 				if (sArr(value_type).IntValue(e_value_type_TRANSFORM_BEND) > 0)
 					for (IntType vid = e_value_BEND_ANGLE_X; vid <= e_value_BEND_ANGLE_Z; vid++)
-						tl_update_values_ease(self, vid);
+						sample(vid);
 			}
 			return IntType(0);
 		}
 		if (transitions)
 		{
 			for (IntType vid = e_value_TRANSITION; vid <= e_value_EASE_OUT_Y; vid++)
-				tl_update_values_ease(self, vid);
+				sample(vid);
 			return IntType(0);
 		}
 		if (sVar(type) == e_tl_type_MODIFIER)
 		{
 			const auto bounds = tl_modifier_value_bounds(sInt(modifier_type));
 			for (IntType vid = bounds.first; vid <= bounds.last; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 			return IntType(0);
 		}
 		if (sArr(value_type).IntValue(e_value_type_TRANSFORM_POS) > 0)
 			for (IntType vid = e_value_POS_X; vid <= e_value_POS_Z; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_TRANSFORM_ROT) > 0)
 			for (IntType vid = e_value_ROT_X; vid <= e_value_ROT_Z; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_TRANSFORM_SCA) > 0)
 			for (IntType vid = e_value_SCA_X; vid <= e_value_SCA_Z; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_TRANSFORM_BEND) > 0)
 			for (IntType vid = e_value_BEND_ANGLE_X; vid <= e_value_BEND_ANGLE_Z; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_TRANSFORM_PATH_POINT) > 0)
 			for (IntType vid = e_value_PATH_POINT_ANGLE; vid <= e_value_PATH_POINT_SCALE; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_MATERIAL_COLOR) > 0)
 			for (IntType vid = e_value_ALPHA; vid <= e_value_WIND_INFLUENCE; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_APPEARANCE) > 0)
 			for (IntType vid = e_value_FOG_VOLUME_ENABLED; vid <= e_value_FOG_PHASE_MODEL; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_PARTICLES) > 0)
 			for (IntType vid = e_value_SPAWN; vid <= e_value_FORCE_VORTEX; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_LIGHT) > 0)
 		{
 			for (IntType vid = e_value_LIGHT_COLOR; vid <= e_value_LIGHT_FADE_SIZE; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 			if (sArr(value_type).IntValue(e_value_type_SPOTLIGHT) > 0)
 			{
 				for (IntType vid = e_value_LIGHT_SPOT_RADIUS; vid <= e_value_LIGHT_SPOT_SHARPNESS; vid++)
-					tl_update_values_ease(self, vid, true);
+					sample(vid, true);
 			}
 			if (sArr(value_type).IntValue(e_value_type_SPOTLIGHT) > 0 || sVar(type) == e_tl_type_AREA_LIGHT)
 			{
-				tl_update_values_ease(self, e_value_TEXTURE_OBJ, true);
-				tl_update_values_ease(self, e_value_LIGHT_SPOT_GOBO_H_OFFSET, true);
-				tl_update_values_ease(self, e_value_LIGHT_SPOT_GOBO_V_OFFSET, true);
-				tl_update_values_ease(self, e_value_LIGHT_SPOT_GOBO_H_REPEAT, true);
-				tl_update_values_ease(self, e_value_LIGHT_SPOT_GOBO_V_REPEAT, true);
+				sample(e_value_TEXTURE_OBJ, true);
+				sample(e_value_LIGHT_SPOT_GOBO_H_OFFSET, true);
+				sample(e_value_LIGHT_SPOT_GOBO_V_OFFSET, true);
+				sample(e_value_LIGHT_SPOT_GOBO_H_REPEAT, true);
+				sample(e_value_LIGHT_SPOT_GOBO_V_REPEAT, true);
 			}
 			if (sVar(type) == e_tl_type_AREA_LIGHT)
 				for (IntType vid = e_value_LIGHT_AREA_SIZE_X; vid <= e_value_LIGHT_AREA_SIZE_Z; vid++)
-					tl_update_values_ease(self, vid, true);
+					sample(vid, true);
 		}
 		if (sArr(value_type).IntValue(e_value_type_CAMERA) > 0)
 			for (IntType vid = e_value_CAM_FOV; vid <= e_value_CAM_ROTATE_ANGLE_Z; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_CAMERA_EFFECT) > 0)
 		{
 			ArrType fxrange = DsList(global::camera_effect_value_range_list).Value(sVar(camera_effect_type));
 			for (VarType vid = fxrange.Value(IntType(0)); vid <= fxrange.ValueRef(IntType(1)); vid++)
 				if (sVar(camera_effect_type) != e_cam_fx_FADE || vid != e_value_GLOW_COLOR)
-					tl_update_values_ease(self, vid, true);
+					sample(vid, true);
 			if (camera_effect_type_use_aperture(sVar(camera_effect_type)))
 				for (IntType vid = e_value_CAM_FX_BLADE_AMOUNT; vid <= e_value_CAM_FX_BLADE_STRETCH; vid++)
-					tl_update_values_ease(self, vid, true);
+					sample(vid, true);
 			if (sVar(camera_effect_type) == e_cam_fx_COLOR_CORRECTION)
 				for (IntType vid = e_value_RGB_ADD; vid <= e_value_HSB_MUL; vid++)
-					tl_update_values_ease(self, vid, true);
+					sample(vid, true);
 			if (sVar(camera_effect_type) == e_cam_fx_LENS_DIRT)
-				tl_update_values_ease(self, e_value_TEXTURE_OBJ, true);
+				sample(e_value_TEXTURE_OBJ, true);
 		}
 		if (sArr(value_type).IntValue(e_value_type_ENVIRONMENT) > 0)
 			for (IntType vid = e_value_ENV_IMAGE_SHOW; vid <= e_value_ENV_BRIGHTNESS; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_MATERIAL_TEXTURE) > 0 || sArr(value_type).IntValue(e_value_type_ITEM) > 0)
 			for (IntType vid = e_value_TEXTURE_OBJ; vid <= e_value_TEXTURE_NORMAL_OBJ; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_SOUND) > 0)
 			for (IntType vid = e_value_SOUND_OBJ; vid <= e_value_SOUND_END; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_TEXT) > 0)
 			for (IntType vid = e_value_TEXT; vid <= e_value_TEXT_CUSTOM_OUTLINE; vid++)
-				tl_update_values_ease(self, vid, true);
+				sample(vid, true);
 		if (sArr(value_type).IntValue(e_value_type_ITEM) > 0)
 			for (IntType vid = e_value_CUSTOM_ITEM_SLOT; vid <= e_value_ITEM_SLOT; vid++)
-				tl_update_values_ease(self, vid, true);
-		tl_update_values_ease(self, e_value_VISIBLE, true);
+				sample(vid, true);
+		sample(e_value_VISIBLE, true);
 		return 0.0;
 	}
 	
-	BoolType tl_update_values_ease(ScopeAny self, VarType vid, BoolType cachechannel)
+	static BoolType tl_update_values_ease_impl(ScopeAny self, VarType vid, BoolType cachechannel, KeyframeSampleRefs& refs)
 	{
 		VarType oldval, curval, nextval, val;
 		oldval = sVar(value).Value(vid);
 		if (sBool(keyframe_animate))
 		{
-			curval = idVar(sVar(keyframe_current), value).Value(vid);
-			nextval = idVar(sVar(keyframe_next), value).Value(vid);
+			if (!refs.current)
+				refs.current = &idVar(sVar(keyframe_current), value);
+			if (!refs.next)
+				refs.next = &idVar(sVar(keyframe_next), value);
+			curval = refs.current->Value(vid);
+			nextval = refs.next->Value(vid);
 			if (cachechannel && curval != nextval)
 				sArr(keyframe_value_cache_channels).Append(vid);
 			if (curval == nextval)
 				val = curval;
 			else if (vid >= e_value_POS_X && vid <= e_value_SCA_Z)
-				val = tl_value_interpolate(vid, ChannelCurveProgress(idVar(sVar(keyframe_current), value).Value(e_value_CHANNEL_CURVES),
+				val = tl_value_interpolate(vid, ChannelCurveProgress(refs.current->Value(e_value_CHANNEL_CURVES),
 					(IntType)vid, sReal(keyframe_progress), sVar(keyframe_progress_ease)), curval, nextval);
 			else
 				val = tl_value_interpolate(vid, sVar(keyframe_progress_ease), curval, nextval);
@@ -261,12 +271,20 @@ namespace CppProject
 		}
 		else
 			if (sVar(keyframe_next) > 0)
-				val = idVar(sVar(keyframe_next), value).Value(vid);
+			{
+				if (!refs.next)
+					refs.next = &idVar(sVar(keyframe_next), value);
+				val = refs.next->Value(vid);
+			}
 			else
 				val = sArr(value_default).ValueRef(vid);
 		
 		
-		val = tl_value_clamp_constraint(self, vid, val);
+		if (((vid >= e_value_POS_X && vid <= e_value_POS_Z) ||
+			(vid >= e_value_ROT_X && vid <= e_value_ROT_Z) ||
+			(vid >= e_value_BEND_ANGLE_X && vid <= e_value_BEND_ANGLE_Z) ||
+			(vid >= e_value_SCA_X && vid <= e_value_SCA_Z)))
+			val = tl_value_clamp_constraint(self, vid, val);
 		if (oldval != val)
 		{
 			IntType updateflags = e_tl_update_LOCAL;
@@ -317,6 +335,12 @@ namespace CppProject
 			return true;
 		}
 		return false;
+	}
+	
+	BoolType tl_update_values_ease(ScopeAny self, VarType vid, BoolType cachechannel)
+	{
+		KeyframeSampleRefs refs;
+		return tl_update_values_ease_impl(self, vid, cachechannel, refs);
 	}
 	
 	RealType tl_update_values_progress(ScopeAny self, VarType markerpos)

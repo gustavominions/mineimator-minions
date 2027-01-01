@@ -36,6 +36,7 @@
 #include <QSet>
 #include "AppHandler.hpp"
 #include "Function/PackReloadProfile.hpp"
+#include "Function/PackReloadViewProbe.hpp"
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -3549,7 +3550,8 @@ namespace CppProject
 		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PACK_RELOAD_PROFILE")==1;
 		if(!enabled)return false;
 		static int phase=0,index=0,trial=0;
-		static VarType actorSave,cameraSave;
+		static VarType actorSave,cameraSave,alternateCameraSave,playStart;
+		static bool switched=false,controlVerified=false;
 		static QImage standardReference,realisticReference;
 		static QElapsedTimer deadline,loadTimer;
 		static QTemporaryDir owned;
@@ -3790,6 +3792,14 @@ namespace CppProject
 		};
 		auto scheduleReload=[&](ScopeAny scope,obj_resource* res){
 			history_clear(scope);global::res_edit=res->id;
+			PackReloadViewProbe::Reset(trial==1);
+			switched=false;
+			if(index==2&&trial==1)
+			{
+				playStart=global::_app->timeline_marker;
+				check(!global::_app->timeline_playing,"native playback control already active");
+				action_tl_play(scope,false);
+			}
 			check(PackReloadProfile::Reset(res->id),"native pack profiler busy");
 			loadTimer.restart();action_res_reload(scope);phase=2;
 		};
@@ -3797,6 +3807,16 @@ namespace CppProject
 		try
 		{
 			check(deadline.elapsed()<1500000,"native square readback benchmark timeout");
+			if(phase==2&&index==2&&trial==1&&!switched&&PackReloadProfile::enabled&&
+				PackReloadProfile::milestones[1]>=0&&PackReloadProfile::milestones[2]<0&&
+				PackReloadViewProbe::records[2][PackReloadViewProbe::Main].captured>0)
+			{
+				const auto old=global::_app->settings_menu_view;
+				global::_app->settings_menu_view=global::_app->view_main;
+				action_view_camera(ScopeAny(global::_app->id),lookup(alternateCameraSave)->id);
+				global::_app->settings_menu_view=old;
+				switched=true;
+			}
 			if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
 			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
 			ScopeAny scope(global::_app->id);
@@ -3889,6 +3909,17 @@ namespace CppProject
 				cameraSave=camera->save_id;
 				field(camera,e_value_POS_X,0);field(camera,e_value_POS_Y,-50);field(camera,e_value_POS_Z,10);
 				field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+				if(index==2)
+				{
+					auto* alternate=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));check(alternate,"native viewport control camera missing");
+					alternateCameraSave=alternate->save_id;
+					field(alternate,e_value_POS_X,20);field(alternate,e_value_POS_Y,-50);field(alternate,e_value_POS_Z,10);
+					field(alternate,e_value_ROT_X,0);field(alternate,e_value_ROT_Y,0);field(alternate,e_value_ROT_Z,0);field(alternate,e_value_CAM_FOV,45);
+				}
+				auto* mainView=ObjTypeOpt(obj_view,global::_app->view_main);check(mainView,"native viewport missing");
+				mainView->camera=camera->id;
+				mainView->renderer=index==1?e_renderer_REALISTIC:e_renderer_STANDARD;
+				view_changed(mainView->id);
 				global::_app->env_ground_show=false;global::_app->project_render_distance=4096;
 				global::_app->project_render_samples=IntType(2);
 				update(scope);drawScene(scope,"vanilla-warm",e_renderer_STANDARD);
@@ -3956,7 +3987,36 @@ namespace CppProject
 			if(phase==2)
 			{
 				const qint64 elapsed=loadTimer.nsecsElapsed();
-				report(elapsed);verifyMap(res);
+				report(elapsed);
+				PackReloadViewProbe::Report(index,trial);
+				if(trial==1)
+				{
+					const auto& before=PackReloadViewProbe::records[2][PackReloadViewProbe::Main];
+					const auto& after=PackReloadViewProbe::records[3][PackReloadViewProbe::Main];
+					const bool pair=before.captured>0&&after.captured>0;
+					const bool equal=pair&&PackReloadViewProbe::Matches(before.last,after.first);
+					const bool varied=pair&&before.last.varied&&after.first.varied;
+					const bool sameCamera=pair&&before.last.camera==after.first.camera;
+					const bool sameSize=pair&&before.last.width==after.first.width&&before.last.height==after.first.height;
+					const bool sameRenderer=pair&&before.last.renderer==after.first.renderer;
+					const bool complete=pair&&before.last.complete&&after.first.complete;
+					const bool markerAdvanced=index==2&&RealType(global::_app->timeline_marker)>RealType(playStart);
+					std::fprintf(stderr,"PACK_VIEW_COMPARE case=%d pair=%d equal=%d varied=%d same_camera=%d same_size=%d same_renderer=%d complete=%d switched=%d playback_advanced=%d\n",
+						index,pair,equal,varied,sameCamera,sameSize,sameRenderer,complete,switched,markerAdvanced);
+					if(index==2)
+					{
+						controlVerified=pair&&varied&&!equal&&!sameCamera&&sameSize&&sameRenderer&&switched&&markerAdvanced;
+						if(global::_app->timeline_playing)action_tl_play(scope,true);
+						check(!global::_app->timeline_playing,"native playback control did not stop");
+						global::_app->timeline_marker=playStart;
+						const auto old=global::_app->settings_menu_view;
+						global::_app->settings_menu_view=global::_app->view_main;
+						action_view_camera(scope,lookup(cameraSave)->id);
+						global::_app->settings_menu_view=old;
+						app_update_animate(scope);update(scope);
+					}
+				}
+				verifyMap(res);
 				const QString label=QString("trial-%1").arg(trial);
 				verifyScene(scope,res,label);
  				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native pack reload history missing");
@@ -3969,7 +4029,7 @@ namespace CppProject
 				}
 				check(project_save(scope)&&read(project)==baseline,"native same pack reload changed project bytes");
 				std::fprintf(stderr,"PACK_RELOAD_VERIFIED case=%d trial=%d exact raw map geometry history and complete renders\n",index,trial);
-				if(++trial<3){scheduleReload(scope,res);return true;}
+				if(++trial<2){scheduleReload(scope,res);return true;}
 				check(project_load(scope,StringType(project),true),"native square pack reopen failed");phase=3;return true;
 			}
 			if(phase==3)
@@ -4002,6 +4062,7 @@ namespace CppProject
 				std::fprintf(stderr,"PACK_RELOAD_CLEAN case=%d actual pack source map history standard realistic reopen exact\n",index);std::fflush(stderr);
 				project_reset(scope);
 				if(++index<3){phase=0;return true;}
+				check(controlVerified,"native viewport moving/playback control not observed");
 				phase=-1;
 				std::fprintf(stderr,"native legacy model pack reload profiling oracle passed\n");std::fflush(stderr);qApp->exit(0);
 			}

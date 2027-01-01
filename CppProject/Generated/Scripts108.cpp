@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
+#include "Function/PackReloadViewProbe.hpp"
 
 namespace CppProject
 {
@@ -241,6 +242,8 @@ namespace CppProject
 	
 	void view_update_surface(ScopeAny self, IntType view, VarType cam, VarType buildedit)
 	{
+		QElapsedTimer probeTimer;
+		if(PackReloadViewProbe::Active())probeTimer.start();
 		static_cast<obj_view*>(Obj(view))->update = false;
 		static_cast<obj_view*>(Obj(view))->update_gizmos = true;
 		global::render_view_current = view;
@@ -348,6 +351,14 @@ namespace CppProject
 		global::render_background = true;
 		global::render_lights = true;
 		global::render_particles = true;
+		if(probeTimer.isValid())
+		{
+			const auto role=view==sInt(view_main)?PackReloadViewProbe::Main:view==sInt(view_second)?PackReloadViewProbe::Second:PackReloadViewProbe::Other;
+			auto* nativeView=static_cast<obj_view*>(Obj(view));
+			PackReloadViewProbe::Observe(role,probeTimer.nsecsElapsed(),int((IntType)(nativeView->renderer)),cam.ToInt(),
+				RealType(global::_app->timeline_marker),int(global::render_samples),bool(global::render_samples_done),
+				PackReloadViewProbe::capture?FindSurface((IntType)(nativeView->surface)):nullptr);
+		}
 		if (buildedit > 0)
 		{
 			view_place(view);

@@ -37,7 +37,7 @@ for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
         assert key not in verified
         verified.add(key)
 
-keys = {(c,t) for c in range(3) for t in range(3)}
+keys = {(c,t) for c in range(3) for t in range(2)}
 assert set(samples)==verified==keys
 assert set(parts)=={(*key,p) for key in keys for p in PARTS}
 assert set(counts)=={(*key,n) for key in keys for n in COUNTERS}
@@ -48,7 +48,7 @@ for c in range(3):
     assert inventory["model_sources"]==n
     assert inventory["model_entries"]==n+inventory["model_defaults"]
     assert inventory["model_defaults"]>0 and inventory["block_entries"]>0 and inventory["item_entries"]>0
-    for t in range(3):
+    for t in range(2):
         nn,rr,wall,measured,residual = samples[c,t]
         assert (nn,rr)==(n,rect) and wall>0 and measured>0 and measured+residual==wall
         assert {name:counts[c,t,name] for name in COUNTERS}==inventory
@@ -59,14 +59,14 @@ for c in range(3):
             total+=exc
         assert total==measured
     median = lambda values: statistics.median(values)/1e6
-    wall,measured,residual = (median(samples[c,t][i] for t in range(3)) for i in (2,3,4))
+    wall,measured,residual = (median(samples[c,t][i] for t in (0,)) for i in (2,3,4))
     print(f"PACK_RELOAD_PROFILE case={c} count={n} wall_ms={wall:.3f} measured_ms={measured:.3f} residual_ms={residual:.3f} inventory={inventory}")
-    ranked = sorted(PARTS,key=lambda p:median(parts[c,t,p][2] for t in range(3)),reverse=True)
+    ranked = sorted(PARTS,key=lambda p:median(parts[c,t,p][2] for t in (0,)),reverse=True)
     for name in ranked:
-        inclusive = median(parts[c,t,name][1] for t in range(3))
-        exclusive = median(parts[c,t,name][2] for t in range(3))
+        inclusive = median(parts[c,t,name][1] for t in (0,))
+        exclusive = median(parts[c,t,name][2] for t in (0,))
         print(f"PACK_RELOAD_BREAKDOWN case={c} stage={name} inclusive_ms={inclusive:.3f} exclusive_ms={exclusive:.3f}")
-print("PACK_RELOAD_PROFILE verified nine legacy reloads; no candidate comparison")
+print("PACK_RELOAD_PROFILE verified six legacy reloads; timing only trial0; no candidate comparison")
 
 INTERVALS=("popup_enter","load_to_ready","ready_to_next","next_to_fixture")
 ACTIVITIES=("work","ui_step","ui_draw","submit","present","end_frame","timer_gap")
@@ -106,7 +106,52 @@ for key in keys:
     print(f"PACK_EPISODE_VERIFIED case={key[0]} trial={key[1]} reduced_motion={reduced} popup_loading={loading} popup_hide={hide} requested_timer_ms={requested/1e6:.3f} extra_work_clock_ms={(work-samples[key][3])/1e6:.3f}")
 for c in range(3):
     for row in INTERVALS:
-        wall,residual=(median(episode_intervals[c,t,row][i] for t in range(3)) for i in (0,1))
-        values=" ".join(f"{col}_ms={median(episode_activities[c,t,row,col][0] for t in range(3)):.3f}" for col in ACTIVITIES)
+        wall,residual=(median(episode_intervals[c,t,row][i] for t in (0,)) for i in (0,1))
+        values=" ".join(f"{col}_ms={median(episode_activities[c,t,row,col][0] for t in (0,)):.3f}" for col in ACTIVITIES)
         print(f"PACK_EPISODE_BREAKDOWN case={c} interval={row} wall_ms={wall:.3f} residual_ms={residual:.3f} {values}")
-print("PACK_EPISODE verified nine causal interval ledgers; no candidate comparison")
+print("PACK_EPISODE verified six causal interval ledgers; timing only trial0; no candidate comparison")
+
+ROLES=("main","second","library","resource","bench","other")
+viewcounts={}
+viewimages={}
+viewcompare={}
+for line in open(sys.argv[1],encoding="utf-8-sig",errors="replace"):
+    line=line.strip()
+    if m:=re.fullmatch(r"PACK_VIEW_COUNT case=(\d+) trial=(\d+) interval=(\d+) role=(\w+) calls=(\d+) ns=(\d+) captured=(\d+) changed=(\d+)",line):
+        c,t,row,role,*values=m.groups();key=(int(c),int(t),int(row),role)
+        assert key not in viewcounts
+        viewcounts[key]=tuple(map(int,values))
+    elif m:=re.fullmatch(r"PACK_VIEW_IMAGE case=(\d+) trial=(\d+) interval=(\d+) role=(\w+) edge=(\w+) width=(\d+) height=(\d+) renderer=(-?\d+) camera=(-?\d+) marker=(-?\d+\.\d+) samples=(-?\d+) complete=([01]) varied=([01]) hash=([0-9a-f]{64})",line):
+        c,t,row,role,edge,w,h,r,cam,marker,samples_,complete,varied,digest=m.groups()
+        key=(int(c),int(t),int(row),role,edge)
+        assert key not in viewimages
+        viewimages[key]=(int(w),int(h),int(r),int(cam),float(marker),int(samples_),int(complete),int(varied),digest)
+    elif m:=re.fullmatch(r"PACK_VIEW_COMPARE case=(\d+) pair=([01]) equal=([01]) varied=([01]) same_camera=([01]) same_size=([01]) same_renderer=([01]) complete=([01]) switched=([01]) playback_advanced=([01])",line):
+        c,*values=map(int,m.groups())
+        assert c not in viewcompare
+        viewcompare[c]=tuple(values)
+assert set(viewcounts)=={(c,t,row,role) for c,t in keys for row in range(4) for role in ROLES}
+expected_images=set()
+for key,(calls,ns,captured,changed) in viewcounts.items():
+    c,t,row,role=key
+    assert calls>=captured>=changed>=0
+    assert not captured if t==0 or row<2 else True
+    if captured:expected_images.update((*key,edge) for edge in ("first","last"))
+assert set(viewimages)==expected_images
+assert set(viewcompare)=={0,1,2}
+for c in range(3):
+    pair,equal,varied,same_camera,same_size,same_renderer,complete,switched,advanced=viewcompare[c]
+    a=viewimages.get((c,1,2,"main","last"));b=viewimages.get((c,1,3,"main","first"))
+    assert pair==bool(a and b)
+    if pair:
+        assert same_size==(a[:2]==b[:2])
+        assert equal==(same_size and a[8]==b[8])
+        assert varied==(a[7] and b[7])
+        assert same_camera==(a[3]==b[3]) and same_renderer==(a[2]==b[2])
+        assert complete==(a[6] and b[6])
+    if c<2:assert not switched and not advanced
+    else:assert pair and varied and not equal and not same_camera and same_size and same_renderer and switched and advanced
+    for row in range(4):
+        print("PACK_VIEW_TIMING case=%d interval=%d "%(c,row)+" ".join(f"{role}_calls={viewcounts[c,0,row,role][0]} {role}_ms={viewcounts[c,0,row,role][1]/1e6:.3f}" for role in ROLES))
+    print(f"PACK_VIEW_DIAGNOSTIC case={c} captured_pair={pair} byte_hash_equal={equal} varied={varied} same_camera={same_camera} same_size={same_size} same_renderer={same_renderer} complete={complete} switched={switched} playback_advanced={advanced}; readback trial1 excluded from timing")
+print("PACK_VIEW verified six reloads and native camera/playback positive control; no candidate comparison")

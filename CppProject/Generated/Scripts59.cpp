@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "Library/ProjectBackup.hpp"
+#include "Function/PackReloadViewProbe.hpp"
 
 namespace CppProject
 {
@@ -209,7 +210,19 @@ namespace CppProject
 			BoolType soundready = (Obj(sVar(select))->subAssetId != ID_obj_resource || idVar(sVar(select), type) != e_res_type_SOUND || (idBool(sVar(select), ready) && audio_is_ready(idInt(sVar(select), sound_index))));
 			sVar(surface) = surface_require(sVar(surface), width, height);
 			if (sBool(update) && soundready)
+			{
+				QElapsedTimer probeTimer;
+				if(PackReloadViewProbe::Active())probeTimer.start();
 				setplaytime = preview_surface_update(self, xx, yy, width, height, is3d, mouseon, isplaying);
+				if(probeTimer.isValid())
+				{
+					const auto role=preview==global::_app->lib_preview?PackReloadViewProbe::Library:
+						preview==global::_app->res_preview?PackReloadViewProbe::Resource:
+						preview==idInt(global::_app->bench_settings,preview)?PackReloadViewProbe::Bench:PackReloadViewProbe::Other;
+					PackReloadViewProbe::Observe(role,probeTimer.nsecsElapsed(),-1,0,RealType(global::_app->timeline_marker),0,true,
+						PackReloadViewProbe::capture?FindSurface((IntType)(sVar(surface))):nullptr);
+				}
+			}
 			RealType surfalpha = draw_get_alpha();
 			gpu_set_blendmode_ext(bm_one, bm_inv_src_alpha);
 			if (surface_exists((IntType)(sVar(surface))))

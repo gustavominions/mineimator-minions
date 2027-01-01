@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Function/PackReloadProfile.hpp"
 
 namespace CppProject
 {
@@ -373,6 +374,7 @@ namespace CppProject
 	
 	void res_load_start(ScopeAny self)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::LoadStart,self->id);
 		switch ((IntType)(sVar(type)))
 		{
 			case e_res_type_SCHEMATIC:

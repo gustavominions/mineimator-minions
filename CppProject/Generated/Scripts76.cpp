@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Function/PackReloadProfile.hpp"
 #include "../World/TextureAnimationTiming.hpp"
 #include "../World/TextureAnimationGeometry.hpp"
 
@@ -605,6 +606,18 @@ namespace CppProject
 	
 	RealType res_load_pack(ScopeAny self)
 	{
+		using PackReloadProfile::Part;
+		Part part=Part::Unknown;
+		switch (StringType(sStr(load_stage)).id)
+		{
+			case 2016: part=Part::Unzip; break;
+			case 3635: part=Part::Model; break;
+			case 3637: part=Part::Blocks; break;
+			case 3639: part=Part::Items; break;
+			case 2656: part=Part::Done; break;
+			case 3645: part=Part::Next; break;
+		}
+		PackReloadProfile::Scope profile(part,self->id);
 		StringType fn = global::load_folder + /*"/"*/ STR(17) + sVar(filename);
 		if (!file_exists_lib(fn))
 			fn = packs_directory_get() + sVar(filename);
@@ -659,7 +672,10 @@ namespace CppProject
 				debug({ /*"res_load_pack"*/ STR(3632), /*"blocktextures"*/ STR(3637) });
 				file_rename_lib(global::load_assets_dir + mc_textures_directory + /*"blocks"*/ STR(1581), global::load_assets_dir + mc_textures_directory + /*"block"*/ STR(902));
 				if (is_cpp())
+				{
+					PackReloadProfile::Scope jsonProfile(Part::BlockJson,self->id);
 					res_load_pack_block_jsons(Scope<obj_resource>(self), global::load_assets_dir);
+				}
 				res_load_pack_block_models(self, true);
 				sStr(load_stage) = /*"itemtextures"*/ STR(3639);
 				withOne (app, global::_app->id, self->id)
@@ -680,7 +696,10 @@ namespace CppProject
 				res_load_pack_item_textures(self, /*"normal"*/ STR(1045), /*"_n"*/ STR(3643));
 				res_load_pack_particle_textures(self);
 				res_load_pack_misc(self);
-				res_save_pack_cache(Scope<obj_resource>(self), packcache_directory + sVar(filename) + /*".packcache"*/ STR(2458));
+				{
+					PackReloadProfile::Scope cacheProfile(Part::CacheSnapshot,self->id);
+					res_save_pack_cache(Scope<obj_resource>(self), packcache_directory + sVar(filename) + /*".packcache"*/ STR(2458));
+				}
 				sStr(load_stage) = /*"done"*/ STR(2656);
 				withOne (app, global::_app->id, self->id)
 					static_cast<obj_popup*>(Obj(global::_app->popup_loading))->progress = 0.9;
@@ -692,12 +711,19 @@ namespace CppProject
 			{
 				if (sBool(pack_cache_loaded))
 					res_load_pack_block_models(self);
-				res_update_colors(self);
+				{
+					PackReloadProfile::Scope colorsProfile(Part::Colors,self->id);
+					res_update_colors(self);
+				}
 				sBool(ready) = true;
 				global::_app->history_resource_update = true;
 				log({ /*"Pack loaded"*/ STR(3644) });
-				move_all_to_texture_page();
-				texture_page_reset();
+				{
+					PackReloadProfile::Scope uploadProfile(Part::Upload,self->id);
+					move_all_to_texture_page();
+					texture_page_reset();
+				}
+				PackReloadProfile::Scope rebindProfile(Part::Rebind,self->id);
 				withAll (obj_template, self->id)
 					if (self->item_tex == self.otherId)
 						render_generate_item(ScopeAny(self));
@@ -752,6 +778,7 @@ namespace CppProject
 	
 	RealType res_load_pack_block_models(ScopeAny self, BoolType loadtextures)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::BlockModels,self->id);
 		BoolType loadmodels = (is_cpp() && self->id != global::mc_res);
 		if (loadmodels)
 			res_clear_pack_block_models(self);
@@ -997,6 +1024,8 @@ namespace CppProject
 	
 	void res_load_pack_block_sheet(ScopeAny self, StringType type, StringType suffix)
 	{
+		using PackReloadProfile::Part;
+		PackReloadProfile::Scope profile(type==STR(1060)?Part::BlockDiffuse:type==STR(1059)?Part::BlockMaterial:Part::BlockNormal,self->id);
 		VarType blocksize;
 		RealType blockscale;
 		ArrType texlist, anifiles, surf, anisurf;
@@ -1057,6 +1086,7 @@ namespace CppProject
 				log({ /*"Block textures"*/ STR(3649), type, /*"load static "*/ STR(3651) + string(block_size_list.RealValue(size)) });
 			}
 			
+			PackReloadProfile::Add(self->id,PackReloadProfile::Counter::BlockEntries,count);
 			texlist[size] = ds_list_create();
 			for (IntType t = IntType(0); t < count; t++)
 			{

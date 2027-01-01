@@ -508,16 +508,23 @@ namespace CppProject
 				const auto* tl = ObjTypeOpt(obj_timeline, id);
 				if (!tl || tl->type == e_tl_type_MODIFIER)
 					continue;
-				for (const VarType* a : {&tl->matrix, &tl->world_pos})
-				{
-					check(a->IsArray(), "native transform not an array");
-					for (IntType i = 0; i < a->Arr().Size(); ++i)
-					{
-						const auto x = a->Arr().ValueRef(i).ToReal();
-						check(std::isfinite(x), "nonfinite native transform");
-						v.append(reinterpret_cast<const char*>(&x), sizeof x);
-					}
-				}
+				const QString label = QString("timeline %1 (%2)").arg(qint64(id)).arg(tl->name.ToStr().QStr());
+				check(tl->matrix.IsMatrix(), label + QString(": expected native matrix, type %1").arg(int(tl->matrix.GetType())));
+				check(tl->world_pos.IsVec(), label + QString(": expected native world vector, type %1").arg(int(tl->world_pos.GetType())));
+				const auto& matrix = tl->matrix.Mat().matrix;
+				const auto& position = tl->world_pos.Vec();
+				check(position.size == 3, label + QString(": expected world vector dimension 3, got %1").arg(int(position.size)));
+				v.append(reinterpret_cast<const char*>(&id), sizeof id);
+				auto number = [&](const RealType& x) {
+					check(std::isfinite(x), label + ": nonfinite native transform");
+					v.append(reinterpret_cast<const char*>(&x), sizeof x);
+				};
+				for (const RealType& x : matrix.m)
+					number(x);
+				number(position.x);
+				number(position.y);
+				number(position.z);
+				number(position.w);
 			}
 			return v;
 		};

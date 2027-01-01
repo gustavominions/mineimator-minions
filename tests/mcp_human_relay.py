@@ -17,7 +17,7 @@ root=opts.output_directory.resolve()
 root.mkdir(parents=True,exist_ok=False)
 url=f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-width,height=320,180
+width,height=384,216
 rid=0
 
 
@@ -129,15 +129,29 @@ def unit(v):
     return [x/n for x in v]
 
 
+def persisted_number(value):
+    if type(value) is not float:
+        return value
+    rounded=float(f"{value:.5f}")
+    return 0.0 if rounded==0 else rounded
+
+
+def canonical(values):
+    return {key:persisted_number(value) for key,value in values.items()}
+
+
 def create(kind,name,values,parent=None):
-    args={"type":kind,"name":name,"values":values}
+    args={"type":kind,"name":name,"values":canonical(values)}
     if parent is not None:
         args["parent_save_id"]=parent
     return call("create_object",**args)["save_id"]
 
 
 def block(name,pos,scale,color,parent=None):
-    return create("cube",name,xyz(pos)|dict(zip(("SCA_X","SCA_Y","SCA_Z"),scale))|{"RGB_MUL":color,"ROUGHNESS":.72},parent)
+    sid=create("cube",name,xyz(pos)|dict(zip(("SCA_X","SCA_Y","SCA_Z"),scale))|{"RGB_MUL":color,"ROUGHNESS":.72},parent)
+    pivot=call("set_rotation_pivot",save_id=sid,position=[0,0,0],enabled=True)
+    assert pivot["enabled"] and pivot["effective_position"]==[0,0,0],(name,pivot)
+    return sid
 
 
 def controller(name,pos,parent=None):
@@ -153,7 +167,38 @@ def world(sid):
 
 
 def key(sid,f,values):
-    call("set_timeline_values",save_id=sid,frame=f,values=values|{"TRANSITION":"linear"})
+    call("set_timeline_values",save_id=sid,frame=f,values=canonical(values)|{"TRANSITION":"linear"})
+
+
+def aim(camera,f,pos,target):
+    call("camera_look_at",save_id=camera,frame=f,pos=[persisted_number(x) for x in pos],
+         target=[persisted_number(x) for x in target])
+    row=next(k for k in call("get_timeline",save_id=camera)["keyframes"] if k["frame"]==f)
+    rotation={k:v for k,v in row["values"].items() if k in ("ROT_X","ROT_Y","ROT_Z")}
+    rounded=canonical(rotation)
+    if rounded!=rotation:
+        key(camera,f,rounded)
+    actual=next(k for k in call("get_timeline",save_id=camera)["keyframes"] if k["frame"]==f)
+    assert {k:v for k,v in actual["values"].items() if k in ("ROT_X","ROT_Y","ROT_Z")}==rounded,(camera,f,actual,rounded)
+
+
+def check_authored_precision():
+    rows=call("list_timelines")["timelines"]
+    ids=[row["save_id"] for row in rows]
+    count=0
+    for start in range(0,len(ids),32):
+        details=call("get_timelines",save_ids=ids[start:start+32],include_keyframes=True,include_children=False)["timelines"]
+        for row in details:
+            values=[(keyframe["frame"],keyframe["values"]) for keyframe in row["keyframes"]]
+            if not row["animated"]:
+                values.append(("static",row["values"]))
+            for frame,fields in values:
+                for name,value in fields.items():
+                    if type(value) is float:
+                        assert value==persisted_number(value),("noncanonical authored value",row["save_id"],frame,name,value)
+                        count+=1
+    print(f"native relay authored numeric precision verified {count} finite decimal fields",flush=True)
+    return count
 
 
 def path(sid,rows):
@@ -204,21 +249,26 @@ def wait(job):
 assert call("get_app_state")["assets_ready"]
 call("project_action",action="new",name="relay checkpoint",folder=str(root/"project"))
 call("set_playback",tempo=30,marker=0,playing=False)
-call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#657080",
-     sky_color="#101C2C",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
+call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#8492A2",
+     sky_color="#172536",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
 actors=[create("character","courier",{"POS_X":-9,"ROT_Z":90,"RGB_MUL":"#F2D1A8"}),
         create("character","receiver",{"POS_X":9,"ROT_Z":-90,"RGB_MUL":"#C0D9F0"})]
 rigs=[part_ids(actor) for actor in actors]
 heads=[parts["head"] for _,parts in rigs]
-fronts=[controller(f"head forward {i}",[0,-4,0],head) for i,head in enumerate(heads)]
+eye_origins=[controller(f"head eye-line origin {i}",[0,0,5],head) for i,head in enumerate(heads)]
+fronts=[controller(f"head forward {i}",[0,4,5],head) for i,head in enumerate(heads)]
 pose(0)
+facings=[]
 for i,actor in enumerate(actors):
     other=actors[1-i]
     desired=unit(sub(world(other),world(actor)))
-    if dot(unit(sub(world(fronts[i]),world(heads[i]))),desired)<0:
+    if dot(unit(sub(world(fronts[i]),world(eye_origins[i]))),desired)<0:
         key(actor,0,{"ROT_Z":-90 if i==0 else 90})
         pose(0)
-    assert dot(unit(sub(world(fronts[i]),world(heads[i]))),desired)>.95,(i,world(fronts[i]),world(heads[i]),desired)
+    actual=unit(sub(world(fronts[i]),world(eye_origins[i])))
+    assert dot(actual,desired)>.95,(i,world(fronts[i]),world(eye_origins[i]),desired)
+    facings.append(actual)
+print("native human face proxies point inward "+json.dumps(facings),flush=True)
 limbs=[]
 free=[]
 feet=[]
@@ -235,19 +285,21 @@ for i,(_,parts) in enumerate(rigs):
 pose(0)
 soles=[world(sid) for sid in feet]
 ground=soles[0][2]
-assert all(abs(p[2]-ground)<1e-5 for p in soles),("uneven neutral foot proxies",soles)
-block("slate platform",(0,0,ground-2),(12,8,.25),"#314355")
-block("checkpoint back wall",(0,36,ground+30),(12,.4,5),"#29384C")
+assert abs(ground)<1e-5 and all(abs(p[2]-ground)<1e-5 for p in soles),("native model base soles",soles)
+block("slate platform",(0,0,ground-2),(12,8,.25),"#3E4C5A")
+block("checkpoint back wall",(0,36,ground+30),(12,.4,5),"#304255")
 for x in (-36,36):
     block("checkpoint pillar",(x,28,ground+24),(.8,.6,3),"#43576A")
     block("pillar capital",(x,28,ground+48),(1,.8,.22),"#5B7283")
 for x in (-20,0,20):
     block("floor seam",(x,0,ground+.03),(.035,7,.006),"#63788B")
-keylight=create("area_light","warm practical",{"POS_X":-22,"POS_Y":-30,"POS_Z":ground+70,"ROT_X":90,
-    "LIGHT_RANGE":140,"LIGHT_STRENGTH":.75,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
-    "LIGHT_AREA_SIZE_X":24,"LIGHT_AREA_SIZE_Z":24})
+keylight=create("area_light","soft overhead practical",{"POS_X":-16,"POS_Y":-20,"POS_Z":ground+58,"ROT_X":90,
+    "LIGHT_RANGE":140,"LIGHT_STRENGTH":.42,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
+    "LIGHT_AREA_SIZE_X":32,"LIGHT_AREA_SIZE_Z":32})
 call("set_area_light_shape",save_id=keylight,shape="disk")
-for name,p,col,power in (("cool fill",[26,-45,ground+35],"#9DBDFF",.35),("rim",[8,18,ground+48],"#F4C38D",.55)):
+for name,p,col,power in (("warm key",[-24,-32,ground+34],"#FFD4AD",1.15),
+                         ("cool fill",[26,-36,ground+28],"#9DBDFF",.65),
+                         ("warm rim",[8,18,ground+42],"#F4C38D",.8)):
     create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
 pose(0)
 origins=[world(sid) for sid in limbs]
@@ -291,12 +343,12 @@ for i,(original,_) in enumerate(rigs):
     neutral=original["parts"]["head"]["rotation"]
     pose(12)
     candidates=[]
-    for pitch in (0,-12,12,-24,24):
+    for pitch in (0,-12,12,-24,24,-36,36):
         for yaw in (0,-12,12):
             angles=[neutral[0]+pitch,neutral[1],neutral[2]+yaw]
             key(heads[i],12,dict(zip(("ROT_X","ROT_Y","ROT_Z"),angles)))
             pose(12)
-            alignment=dot(unit(sub(world(fronts[i]),world(heads[i]))),unit(sub(transfer,world(heads[i]))))
+            alignment=dot(unit(sub(world(fronts[i]),world(eye_origins[i]))),unit(sub(transfer,world(eye_origins[i]))))
             candidates.append((alignment,pitch,yaw,angles))
     baseline=candidates[0][0]
     best=max(candidates,key=lambda row:row[0])
@@ -310,10 +362,10 @@ for i,(original,_) in enumerate(rigs):
 wide=create("camera","relay wideshot",{"CAM_FOV":42})
 medium=create("camera","relay hands",{"CAM_FOV":42})
 for f in (0,15,30):
-    call("camera_look_at",save_id=wide,frame=f,pos=[0,-92,ground+26],target=[0,-2,ground+17])
-    call("camera_look_at",save_id=medium,frame=f,pos=[18,-66,ground+24],target=[0,-4,ground+19])
+    aim(wide,f,[0,-68,ground+24],[0,-2,ground+16])
+    aim(medium,f,[14,-49,ground+23],[0,-4,ground+19.5])
 opposite=create("camera","axis negative control",{"CAM_FOV":42})
-call("camera_look_at",save_id=opposite,frame=0,pos=[0,92,ground+26],target=[0,0,ground+17])
+aim(opposite,0,[0,92,ground+26],[0,0,ground+17])
 negative_continuity=call("check_shot_continuity",subject_a_save_id=actors[0],subject_b_save_id=actors[1],camera_a_save_id=wide,camera_b_save_id=opposite)
 assert negative_continuity["crossed_180_axis"],negative_continuity
 call("delete_timeline",save_id=opposite)
@@ -342,12 +394,15 @@ def contact(f):
     return {"frame":f,"case":prop,"hands":result,"feet":[world(sid) for sid in feet]}
 
 
+authored_decimal_fields=check_authored_precision()
+assert authored_decimal_fields>0
 saved=call("project_action",action="save")
 assert saved["saved"]
 bad=contact(12)
 assert bad["hands"][0]["grip_distance"]<.25 and bad["hands"][1]["grip_distance"]>2.5,bad
 bad_img,bad_meta=preview(wide,12,"blocking-missed-grip")
 key(targets[1],12,xyz(add(transfer,grips[1])))
+assert check_authored_precision()>0
 call("select_timelines",save_ids=[actors[0]])
 pose(12)
 assert call("project_action",action="save")["saved"]
@@ -361,6 +416,8 @@ for f in range(0,31,3):
     for i,hand in enumerate(row["hands"]):
         if (i==0 and f<=18) or (i==1 and f>=12):
             assert hand["grip_distance"]<.25,(f,i,row)
+        if 12<=f<=18:
+            assert dot(sub(hand["joints"][2],hand["joints"][0]),facings[i])>1,(f,i,"arm does not reach forward",hand,facings[i])
     assert all(math.dist(p,q)<1e-5 for p,q in zip(row["feet"],soles)),row
     assert math.dist(row["hands"][0]["joints"][2],row["hands"][1]["joints"][2])>2.5,("hands overlap",row)
     records.append(row)
@@ -372,7 +429,7 @@ foot=call("sample_timeline_motion",save_ids=feet,frames=list(range(0,31,3)),chec
 assert state()==foot_before
 assert len(foot["timelines"])==4 and all(not row["foot_slides"] and len(row["samples"])==11 for row in foot["timelines"]),foot
 for i,head in enumerate(heads):
-    alignment=dot(unit(sub(world(fronts[i]),world(head))),unit(sub(world(case),world(head))))
+    alignment=dot(unit(sub(world(fronts[i]),world(eye_origins[i]))),unit(sub(world(case),world(eye_origins[i]))))
     assert alignment>head_review[i]["neutral_alignment"]+.025,(i,alignment,head_review[i])
     head_review[i]["actual_transfer_alignment"]=alignment
 print("native relay contact correction",json.dumps({"before":bad["hands"][1]["grip_distance"],
@@ -380,6 +437,14 @@ print("native relay contact correction",json.dumps({"before":bad["hands"][1]["gr
 
 images={}
 reviews={}
+framing={}
+for f in (0,12,18,30):
+    camera=wide if f<15 else medium
+    pose(f)
+    points=eye_origins+[case]+(feet if camera==wide else [])
+    report=call("get_camera_framing",camera_save_id=camera,target_save_ids=points,width=width,height=height)
+    assert all(row["status"]=="in_frame" and row["safe90"] for row in report["targets"]),(f,report)
+    framing[f]=report
 for f in (0,5,10,12,15,18,20,25,30):
     camera=wide if f<15 else medium
     pose(f)
@@ -544,7 +609,12 @@ for start in range(0,len(sheet_frames),3):
         sheet.append(b"".join(images[f][y*width*3:(y+1)*width*3] for f in sheet_frames[start:start+3]))
 write_png(root/"contact-sheet.png",width*3,height*2,sheet)
 write_png(root/"blocking-comparison.png",width*2,height,[bad_img[y*width*3:(y+1)*width*3]+fixed_img[y*width*3:(y+1)*width*3] for y in range(height)])
-report={"method":"native IK joint endpoints to explicit case grip points; foot pivots stationary, not mesh collision proof",
+report={"method":"native IK joint endpoints to explicit centered case side-grip points; forward reach checked against native face direction; base sole pivots at centered platform top, not full mesh collision proof",
+        "face_direction":"+Y human face proxy verified in original rendered side view; eye-line origin at head local Z5, not eye tracking",
+        "native_cube_pivot":"explicit centered pivot; radius8 mesh from native temp_update_shape",
+        "facing_vectors":facings,"framing_pivots":framing,
+        "authored_precision":{"decimal_places":5,"checked_numeric_fields":authored_decimal_fields,
+                              "contract":"native JSON writer formats nonintegers with %.5f; authored keys canonical before rendering"},
         "actors":actors,"limbs":limbs,"targets":targets,"poles":poles,"case":case,"ground":ground,
         "head_forward_proxy":head_review,"correction":{"before":bad,"after":fixed,"changed_pixels":changed(bad_img,fixed_img)},
         "contacts":records,"foot_motion":foot,"root_clearance_proxy":clearance,"shot_continuity":continuity,"negative_axis_control":negative_continuity,

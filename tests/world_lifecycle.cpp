@@ -3790,6 +3790,117 @@ namespace CppProject
 			"Native pose clamp canonical resave differs");
 		std::fprintf(stderr,"native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence\n");
 		std::fflush(stderr);
+		checkLimit(24,120);
+		success(ApplyNativePose(findRig(),neutral,24));
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored(),
+			"Native grouped cross-frame fixture needs existing neutral frame24 and unchanged earlier poses");
+		check(project_save(scope) && !global::_app->project_changed,"Native grouped cross-frame fixture save failed");
+		auto readBytes=[&] {
+			QFile fp(file);
+			check(fp.open(QIODevice::ReadOnly),"Native grouped cross-frame fixture file missing");
+			return fp.readAll();
+		};
+		auto runtime=[] {
+			QVector<VarType> result{global::_app->timeline_marker,global::_app->timeline_marker_previous};
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (const auto* tl=ObjTypeOpt(obj_timeline,id))
+				{
+					result << VarType(id) << tl->keyframe_prev << tl->keyframe_current << tl->keyframe_next
+						<< VarType(tl->keyframe_progress) << tl->keyframe_progress_ease
+						<< VarType(tl->keyframe_animate) << tl->keyframe_transition
+						<< VarType(tl->keyframe_value_cache_valid) << VarType(tl->keyframe_value_cache_reuse)
+						<< tl->keyframe_value_cache_current << tl->keyframe_value_cache_next
+						<< VarType(tl->keyframe_value_cache_animate) << VarType(tl->keyframe_value_cache_start)
+						<< VarType(tl->update_value_flags) << VarType(tl->update_matrix)
+						<< VarType(tl->modifier_values_applied) << VarType(tl->keyframe_value_cache_channels.Size());
+					for (IntType i=0;i<tl->keyframe_value_cache_channels.Size();++i)
+						result << tl->keyframe_value_cache_channels.Value(i);
+					for (IntType v=0;v<e_value_amount;++v)
+						result << tl_value_get_save_id(v,tl->value.Value(v));
+				}
+			return result;
+		};
+		const QByteArray crossBytes=readBytes();
+		checkLimit(24,120);
+		const auto invalidRuntime=runtime();
+		const auto invalidRaw=raw(), invalidSelection=selection();
+		const int invalidHistory=global::_app->history_amount, invalidHistoryPos=global::_app->history_pos;
+		const auto invalid=ApplyNativePose(findRig(),requested,12,true);
+		const bool invalidState=raw()==invalidRaw && selection()==invalidSelection && runtime()==invalidRuntime &&
+			global::_app->history_amount==invalidHistory && global::_app->history_pos==invalidHistoryPos &&
+			!global::_app->project_changed && readBytes()==crossBytes &&
+			authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored();
+		const bool invalidCorrect=invalid.error.contains("outside native limits") && invalid.value.isEmpty() && invalidState;
+		std::fprintf(stderr,"native grouped cross-frame restrictive marker=24 destination=12 expected=reject actual_error=%s left_authored=%.17g state_exact=%d\n",
+			qPrintable(invalid.error),authored(12)["left_arm"].toArray()[0].toDouble(),int(invalidState));
+		std::fflush(stderr);
+		check(readBytes()==crossBytes && project_load(scope,StringType(file),true),
+			"Native grouped cross-frame restrictive case changed owned saved project");
+		checkLimit(0,30);
+		check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(neutral) && limitsAuthored() && !global::_app->project_changed &&
+			readBytes()==crossBytes,
+			"Native grouped cross-frame clean reload differs");
+		const auto validRaw=raw(), validSelection=selection();
+		const int validHistory=global::_app->history_amount, validHistoryPos=global::_app->history_pos;
+		const auto validRuntime=runtime();
+		const auto previewBefore=success(CaptureNativePose(findRig()))["pose"].toObject();
+		const auto noop=ApplyNativePose(findRig(),neutral,24,true);
+		check(noop.error.isEmpty() && noop.value["undo_grouped"].toBool() &&
+			noop.value["changed_parts"].toInt()==0 && raw()==validRaw && selection()==validSelection &&
+			runtime()==validRuntime && global::_app->history_amount==validHistory &&
+			global::_app->history_pos==validHistoryPos && !global::_app->project_changed && readBytes()==crossBytes,
+			"Native grouped destination no-op changed evaluated or authored state");
+		const auto valid=ApplyNativePose(findRig(),requested,24,true);
+		const bool validAuthored=authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+			authored(24)==rotations(requested) && limitsAuthored();
+		const bool validState=selection()==validSelection && global::_app->history_amount==validHistory+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed && readBytes()==crossBytes &&
+			clamp(partNamed("left_arm"))==30 &&
+			success(CaptureNativePose(findRig()))["pose"].toObject()==previewBefore;
+		const bool validCorrect=valid.error.isEmpty() && valid.value["undo_grouped"].toBool() &&
+			valid.value["changed_parts"].toInt()==2 && validAuthored && validState;
+		std::fprintf(stderr,"native grouped cross-frame permissive marker=0 destination=24 expected=apply actual_error=%s left_authored=%.17g state_exact=%d history_delta=%d\n",
+			qPrintable(valid.error),authored(24)["left_arm"].toArray()[0].toDouble(),int(validState),
+			int(global::_app->history_amount)-validHistory);
+		std::fflush(stderr);
+		if (validCorrect)
+		{
+			const auto appliedRaw=raw();
+			check(appliedRaw!=validRaw,"Native grouped cross-frame valid pose did not change keys");
+			action_toolbar_undo(scope);
+			check(raw()==validRaw && authored(24)==rotations(neutral) &&
+				global::_app->history_amount==validHistory+1 && global::_app->history_pos==1,
+				"Native grouped cross-frame one undo did not restore keys");
+			action_toolbar_redo(scope);
+			check(raw()==appliedRaw && authored(24)==rotations(requested) &&
+				global::_app->history_amount==validHistory+1 && global::_app->history_pos==0,
+				"Native grouped cross-frame one redo differs");
+			checkLimit(24,120);
+			check(success(CaptureNativePose(findRig()))["pose"].toObject()==requested &&
+				project_save(scope) && !global::_app->project_changed,
+				"Native grouped cross-frame valid preview/save differs");
+			const auto validSaved=serialized();
+			check(project_load(scope,StringType(file),true),"Native grouped cross-frame valid reopen failed");
+			checkLimit(24,120);
+			check(authored(0)==rotations(neutral) && authored(12)==rotations(effective) &&
+				authored(24)==rotations(requested) && limitsAuthored() &&
+				success(CaptureNativePose(findRig()))["pose"].toObject()==requested &&
+				!global::_app->project_changed && project_save(scope) && serialized()==validSaved,
+				"Native grouped cross-frame persisted pose, limits or preview differ");
+		}
+		else
+		{
+			check(valid.error.isEmpty() || (raw()==validRaw && selection()==validSelection &&
+				global::_app->history_amount==validHistory && global::_app->history_pos==validHistoryPos &&
+				!global::_app->project_changed && readBytes()==crossBytes),
+				"Native grouped cross-frame unexpected rejection mutated project");
+		}
+		check(invalidCorrect && validCorrect,"Native grouped pose used current limits instead of destination limits");
+		std::fprintf(stderr,"native grouped pose evaluates exact destination limits across markers, history and persistence passed\n");
+		std::fflush(stderr);
 	}
 
 	static bool RunNativePoseClampFeedbackTest()

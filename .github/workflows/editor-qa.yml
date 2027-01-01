@@ -424,6 +424,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POSE_CLAMP_FEEDBACK_TEST=1 timeout 180 xvfb-run -a -e "$smoke/pose-clamp-feedback-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/pose-clamp-feedback.log" 2>&1 || { tail -120 "$smoke/pose-clamp-feedback.log"; exit 1; }
             grep -F 'native pose clamp feedback reports exact authored destination rotations, grouped rejection, history and persistence' "$smoke/pose-clamp-feedback.log"
+            grep -F 'native grouped pose evaluates exact destination limits across markers, history and persistence passed' "$smoke/pose-clamp-feedback.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LAYER_PLAYHEAD_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/layer-playhead-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/layer-playhead-ui.log" 2>&1
             grep -F 'native layer playhead placement preserves exact fractional start, drafts, tracks, pose and history' "$smoke/layer-playhead-ui.log"

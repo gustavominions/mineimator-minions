@@ -2,6 +2,7 @@ import argparse
 import base64
 import hashlib
 import http.client
+import io
 import json
 import math
 import os
@@ -68,6 +69,94 @@ def verify_frame(meta, png, camera, frame, width, height):
             "invalid native vectorscope coverage")
 
 
+def parse_meter_regions(rows, width, height):
+    require(len(rows) <= 8, "choose up to 8 named meter regions")
+    regions = []
+    names = set()
+    rectangles = set()
+    area = 0
+    for name, *coords in rows:
+        require(0 < len(name) <= 64 and name.isascii() and
+                all(c.isalnum() or c in "_-" for c in name) and name not in names,
+                "meter region names must be distinct ascii letters, digits, underscores or hyphens")
+        require(len(coords) == 4 and all(v.isascii() and v.isdecimal() and len(v) <= 5 for v in coords),
+                "meter rectangles require four nonnegative integer pixel coordinates")
+        rect = tuple(map(int, coords))
+        x0, y0, x1, y1 = rect
+        require(0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height and rect not in rectangles,
+                "meter rectangles must be distinct, nonempty and inside the rendered frame")
+        names.add(name)
+        rectangles.add(rect)
+        area += (x1-x0)*(y1-y0)
+        regions.append({"name": name, "rect": list(rect)})
+    require(area <= 4*width*height, "total meter rectangle area exceeds four rendered frames")
+    return regions
+
+
+def meter_histogram(rgba):
+    names = ("red", "green", "blue", "luma_rec709_code")
+    bins = [[0]*256 for _ in names]
+    transparent = partial = opaque = black = white = low = high = 0
+    for r, g, b, a in rgba.getdata():
+        if a == 0:
+            transparent += 1
+            continue
+        if a == 255:
+            opaque += 1
+        else:
+            partial += 1
+        bins[0][r] += 1
+        bins[1][g] += 1
+        bins[2][b] += 1
+        bins[3][(2126*r + 7152*g + 722*b + 5000)//10000] += 1
+        minimum, maximum = min(r,g,b), max(r,g,b)
+        black += maximum == 0
+        white += minimum == 255
+        low += minimum == 0
+        high += maximum == 255
+    return {"transparent_pixels": transparent, "partial_alpha_pixels": partial, "opaque_pixels": opaque,
+            "visible_pixels": opaque+partial, "rgb_black_pixels": black, "rgb_white_pixels": white,
+            "any_channel_zero_pixels": low, "any_channel_255_pixels": high, **dict(zip(names,bins))}
+
+
+def meter_statistics(histogram):
+    visible = histogram["visible_pixels"]
+
+    def mean(name):
+        return sum(i*n for i,n in enumerate(histogram[name]))/visible if visible else None
+
+    def percentile(p):
+        if not visible:
+            return None
+        rank = (visible*p+99)//100
+        total = 0
+        for i,n in enumerate(histogram["luma_rec709_code"]):
+            total += n
+            if total >= rank:
+                return i
+        raise ValueError("invalid meter histogram percentile")
+
+    return {"mean_rgb_code": [mean(k) for k in ("red","green","blue")],
+            "mean_luma_rec709_code": mean("luma_rec709_code"),
+            "luma_percentile_code": {f"p{p}": percentile(p) for p in (10,50,90)}}
+
+
+def meter_frame(png, meta, regions, image_module):
+    width, height = meta["width"], meta["height"]
+    with image_module.open(io.BytesIO(png)) as image:
+        require(image.format == "PNG" and image.size == (width,height) and image.mode in ("RGB","RGBA"),
+                "unsupported native meter image format")
+        rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+        full = meter_histogram(rgba)
+        require(full == meta["tone_histogram"], "decoded native meter pixels do not match native full-frame scope")
+        results = []
+        for region in regions:
+            rect = region["rect"]
+            histogram = full if rect == [0,0,width,height] else meter_histogram(rgba.crop(tuple(rect)))
+            results.append({**region, "tone_histogram": histogram, **meter_statistics(histogram)})
+        return results
+
+
 def verify_motion(report, targets, frames, speed, jerk, foot_threshold=None):
     require(report["frame_count"] == len(frames) and math.isfinite(report["fps"]) and report["fps"] > 0,
             "invalid native motion timing")
@@ -103,6 +192,14 @@ def review(opts):
             and all(a < b for a, b in zip(frames, frames[1:])), "choose 2 to 16 strictly increasing nonnegative frames")
     require(64 <= opts.width <= 1280 and 64 <= opts.height <= 720, "review resolution must be within 64x64 and 1280x720")
     require(1 <= opts.samples <= 16 and (opts.renderer == "realistic" or opts.samples == 1), "invalid review sample count")
+
+    regions = parse_meter_regions(getattr(opts, "meter_region", []), opts.width, opts.height)
+    image_module = None
+    if regions:
+        try:
+            from PIL import Image as image_module
+        except ImportError as error:
+            raise ValueError("meter regions require Pillow in the review Python environment") from error
 
     targets = opts.motion_target
     require(len(targets) <= 32 and len(set(targets)) == len(targets) and
@@ -215,7 +312,10 @@ def review(opts):
         png = base64.b64decode(content[0]["data"], validate=True)
         verify_frame(meta, png, opts.camera, frame, opts.width, opts.height)
         filename = f"frame-{i + 1:02}.png"
-        rows.append({"file": filename, "sha256": hashlib.sha256(png).hexdigest(), "native": meta})
+        row = {"file": filename, "sha256": hashlib.sha256(png).hexdigest(), "native": meta}
+        if regions:
+            row["meter_regions"] = meter_frame(png, meta, regions, image_module)
+        rows.append(row)
         images.append((filename, png))
 
     require(snapshot() == before, "native editor changed during shot review")
@@ -229,6 +329,12 @@ def review(opts):
     if foot_drift is not None:
         require(motion_state(feet) == foot_before, "native foot targets changed during shot review")
         report["foot_pivot_drift"] = foot_drift
+    if regions:
+        report["spot_meter"] = {"regions": regions, "coordinates": "fixed frame pixels; top-left origin; half-open rectangles",
+                                "units": "8-bit display code values, not linear light, lux or exposure stops",
+                                "alpha": "zero alpha excluded; partial alpha counted once, not weighted",
+                                "luma": "Rec.709 integer code bins; percentiles use nearest rank",
+                                "verification": "decoded full frame histogram equals native tone_histogram"}
     manifest = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
     out.mkdir(mode=0o700)
     for name, png in images:
@@ -257,6 +363,8 @@ def main():
     parser.add_argument("--foot-reference-z", type=float, help="expected world-z pivot height, not a ground surface")
     parser.add_argument("--foot-contact-tolerance", type=float, help="inclusive height band in world units")
     parser.add_argument("--foot-slide-threshold", type=float, help="horizontal world-unit displacement per sampled interval; 0 flags any drift")
+    parser.add_argument("--meter-region", nargs=5, action="append", default=[], metavar=("NAME","X0","Y0","X1","Y1"),
+                        help="fixed display-space rectangle in frame pixels; repeat for up to 8 regions (requires Pillow)")
     parser.add_argument("--output", type=Path, required=True, help="fresh directory for previews and manifest")
     try:
         print(review(parser.parse_args()))

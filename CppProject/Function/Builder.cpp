@@ -6,6 +6,9 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Buffer.hpp"
 #include "Render/BlockPos.hpp"
+#include <QDataStream>
+#include <QElapsedTimer>
+#include <QHash>
 
 namespace CppProject
 {
@@ -243,9 +246,80 @@ namespace CppProject
 		return true;
 	}
 
+	int SchematicPaletteStageCandidate=0;
+	bool SchematicPaletteStageProfile=false;
+	qint64 SchematicPaletteStageParseNs=0,SchematicPaletteStageIndexed=0,SchematicPaletteStageBuilds=0,SchematicPaletteStageCalls=0;
+	QByteArray SchematicPaletteStageSnapshot;
+
+	struct SchematicSectionPaletteIndex
+	{
+		static quint64 Key(const BuilderState& state)
+		{
+			return (quint64(state.blockId)<<17)|(quint64(state.stateId)<<1)|quint64(state.waterlogged);
+		}
+		IntType Add(Section* section,const BuilderState& state)
+		{
+			auto& palette=section->builder.palette;
+			if(!ready)
+			{
+				if(palette.Size()<64 || ++queries<64 || section->builder.sizeTotal>SECTION_SIZE3 || palette.Size()>SECTION_SIZE3)
+					return section->AddBuilderState(state);
+				index.reserve(int(std::min<IntType>(section->builder.sizeTotal,palette.Size()*2)));
+				for(IntType i=0;i<palette.Size();++i)
+					index.insert(Key(palette.Value(i)),i);
+				ready=true;
+				++builds;
+			}
+			++indexed;
+			const quint64 key=Key(state);
+			const auto found=index.constFind(key);
+			if(found!=index.constEnd())
+				return found.value();
+			const IntType position=palette.Size();
+			palette.Append(state);
+			index.insert(key,position);
+			return position;
+		}
+		QHash<quint64,IntType> index;
+		IntType queries=0,indexed=0,builds=0;
+		bool ready=false;
+	};
+
+	bool SchematicPaletteStageDuplicateControl(const QVector<BuilderState>& states)
+	{
+		if(states.size()<70)return false;
+		Section legacy({0,0,0},{16,16,16}),candidate({0,0,0},{16,16,16});
+		for(int i=0;i<64;++i)
+		{
+			legacy.builder.palette.Append(states[i]);
+			candidate.builder.palette.Append(states[i]);
+		}
+		legacy.builder.palette.Append(states[0]);
+		candidate.builder.palette.Append(states[0]);
+		SchematicSectionPaletteIndex lookup;
+		for(int i=0;i<128;++i)
+		{
+			const IntType a=legacy.AddBuilderState(states[0]);
+			const IntType b=lookup.Add(&candidate,states[0]);
+			if(a!=64||b!=a)return false;
+		}
+		for(int i=64;i<70;++i)
+		{
+			if(legacy.AddBuilderState(states[i])!=lookup.Add(&candidate,states[i])||
+				legacy.AddBuilderState(states[i])!=lookup.Add(&candidate,states[i]))return false;
+		}
+		if(!lookup.ready||lookup.builds!=1||lookup.indexed==0||legacy.builder.palette.Size()!=candidate.builder.palette.Size())return false;
+		for(IntType i=0;i<legacy.builder.palette.Size();++i)
+			if(SchematicSectionPaletteIndex::Key(legacy.builder.palette.Value(i))!=
+				SchematicSectionPaletteIndex::Key(candidate.builder.palette.Value(i)))return false;
+		return true;
+	}
+
 	void builder_read_schematic_blocks(Scope<obj_builder> self)
 	{
-		IntType numTimelines = 0;
+		IntType numTimelines = 0, indexedQueries=0,indexBuilds=0;
+		QElapsedTimer stageTimer;
+		if(SchematicPaletteStageProfile)stageTimer.start();
 		Buffer* buffer = FindBuffer(global::buffer_current);
 
 		debug_timer_start();
@@ -273,12 +347,14 @@ namespace CppProject
 		IntType legacyBlockArray = self->sch_legacy_blocks_array;
 		IntType legacyDataArray = self->sch_legacy_data_array;
 		IntType legacyAddArray = self->sch_legacy_add_array;
+		const bool useIndex=SchematicPaletteStageCandidate&&!self->builder_scenery_legacy&&paletteBlocks.Size()>=64;
 
 		// Populate sections with schematic data
-		#pragma OPENMP_FOR(1) reduction(+:numTimelines)
+		#pragma OPENMP_FOR(1) reduction(+:numTimelines,indexedQueries,indexBuilds)
 		for (IntType s = 0; s < Builder::sections.Size(); s++)
 		{
 			Section* section = Builder::sections[s];
+			SchematicSectionPaletteIndex lookup;
 
 			IntType b = 0;
 			for (IntType sz = 0; sz < section->builder.size.z; sz++)
@@ -349,14 +425,40 @@ namespace CppProject
 						numTimelines++;
 				}
 
-				section->builder.paletteIndices[b] = section->AddBuilderState(state);
+				section->builder.paletteIndices[b] = useIndex?lookup.Add(section,state):section->AddBuilderState(state);
 			}
 
+			indexedQueries+=lookup.indexed;
+			indexBuilds+=lookup.builds;
 			section->builder.palette.Trim();
 		}
 
 		self->sch_timeline_amount = numTimelines;
 		debug_timer_stop("Parse blocks");
+		if(SchematicPaletteStageProfile)
+		{
+			SchematicPaletteStageParseNs+=stageTimer.nsecsElapsed();
+			SchematicPaletteStageIndexed+=indexedQueries;
+			SchematicPaletteStageBuilds+=indexBuilds;
+			++SchematicPaletteStageCalls;
+			SchematicPaletteStageSnapshot.clear();
+			QDataStream out(&SchematicPaletteStageSnapshot,QIODevice::WriteOnly);
+			out<<qint64(numTimelines)<<qint64(Builder::sections.Size());
+			for(IntType i=0;i<Builder::sections.Size();++i)
+			{
+				const auto* section=Builder::sections[i];
+				const auto& b=section->builder;
+				out<<qint64(b.pos.x)<<qint64(b.pos.y)<<qint64(b.pos.z)
+					<<qint64(b.size.x)<<qint64(b.size.y)<<qint64(b.size.z)<<qint64(b.palette.Size());
+				for(IntType p=0;p<b.palette.Size();++p)
+				{
+					const auto& state=b.palette.Value(p);
+					out<<quint16(state.blockId)<<quint16(state.stateId)<<quint8(state.waterlogged);
+				}
+				out<<qint64(b.sizeTotal);
+				for(IntType p=0;p<b.sizeTotal;++p)out<<quint16(b.paletteIndices.Value(p));
+			}
+		}
 	}
 
 	void builder_read_blocks_file(Scope<obj_builder> self)

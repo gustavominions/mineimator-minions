@@ -2299,6 +2299,387 @@ namespace CppProject
 		return true;
 	}
 
+	extern int SchematicPaletteStageCandidate;
+	extern bool SchematicPaletteStageProfile;
+	extern qint64 SchematicPaletteStageParseNs,SchematicPaletteStageIndexed,SchematicPaletteStageBuilds,SchematicPaletteStageCalls;
+	extern QByteArray SchematicPaletteStageSnapshot;
+	extern bool SchematicPaletteStageDuplicateControl(const QVector<BuilderState>& states);
+
+	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		struct Entry { QString name; BuilderState state; bool timeline=false; int legacyId=0,legacyData=0; };
+		auto key=[](const BuilderState& state){
+			return (quint64(state.blockId)<<17)|(quint64(state.stateId)<<1)|quint64(state.waterlogged);
+		};
+		auto parse=[&](const QString& name){
+			const ArrType parsed=builder_read_block_state(StringType(name));
+			Entry entry;entry.name=name;
+			entry.state.stateId=uint16_t(parsed.Value(1).ToInt());
+			entry.state.waterlogged=parsed.Value(2)>0;
+			if(const auto* block=ObjTypeOpt(obj_block,parsed.Value(0).ToInt()))
+			{
+				entry.state.blockId=uint16_t(block->block_id);
+				entry.timeline=block->timeline>0;
+			}
+			return entry;
+		};
+		QVector<Entry> modest;
+		QSet<quint64> used;
+		auto append=[&](QVector<Entry>& list,const Entry& entry){
+			if(!entry.timeline&&!used.contains(key(entry.state)))
+			{
+				used.insert(key(entry.state));list.append(entry);
+			}
+		};
+		for(const QString& name:{QString("minecraft:air"),QString("minecraft:stone"),QString("minecraft:dirt"),
+			QString("minecraft:glass"),QString("minecraft:water[level=0]"),
+			QString("minecraft:oak_slab[type=bottom,waterlogged=false]"),QString("minecraft:oak_slab[type=bottom,waterlogged=true]")})
+			append(modest,parse(name));
+		check(modest.size()>=6&&parse("minecraft:oak_slab[type=bottom,waterlogged=true]").state.waterlogged&&
+			!parse("minecraft:oak_slab[type=bottom,waterlogged=false]").state.waterlogged,
+			"native schematic ordinary wet/dry palette fixture unavailable");
+		QVector<Entry> diverse=modest,others;
+		QStringList names;
+		for(IntType i=0;i<global::block_objs.Size();++i)
+		{
+			const auto* block=ObjTypeOpt(obj_block,global::block_objs.Value(i).ToInt());
+			if(!block||block->timeline>0)continue;
+			for(IntType j=0;j<block->mc_ids.Size();++j)
+			{
+				const auto& name=block->mc_ids.ValueRef(j);
+				if(!name.IsString())continue;
+				QString id=name.ToStr().QStr();
+				if(!id.contains(':'))id="minecraft:"+id;
+				if(id.startsWith("minecraft:")&&!id.contains('['))names.append(id);
+			}
+		}
+		names.removeDuplicates();std::sort(names.begin(),names.end());
+		auto solid=[&](const obj_block* block,const Entry& entry){
+			if(!block||block->set_script>=0||block->generate_script>=0)return false;
+			const VarType value=block_get_state_model(block->id,entry.state.stateId);
+			if(!value.IsAnyReal())return false;
+			const auto* variant=ObjTypeOpt(obj_block_load_variant,value.ToInt());
+			if(!variant||!variant->model.IsArray()||variant->model_amount<=0)return false;
+			for(IntType i=0;i<variant->model_amount;++i)
+			{
+				const auto* model=ObjTypeOpt(obj_block_render_model,variant->model.Value(i).ToInt());
+				if(!model)return false;
+				for(IntType f=0;f<block_faces;++f)
+					if(!model->face_full.BoolValue(f)||model->face_min_depth.IntValue(f)!=e_block_depth_DEPTH0)return false;
+			}
+			return true;
+		};
+		for(const auto& name:names)
+		{
+			const ArrType parsed=builder_read_block_state(StringType(name));
+			const auto* block=ObjTypeOpt(obj_block,parsed.Value(0).ToInt());
+			if(!block||block->timeline>0||!block->has_visible_model)continue;
+			const auto entry=parse(name);
+			if(used.contains(key(entry.state)))continue;
+			if(solid(block,entry))append(diverse,entry);
+			else others.append(entry);
+			if(diverse.size()==384)break;
+		}
+		for(const auto& entry:others)
+		{
+			if(diverse.size()>=384)break;
+			append(diverse,entry);
+		}
+		check(diverse.size()>256,"native high-diversity schematic palette has insufficient genuine Minecraft states");
+		QVector<BuilderState> duplicateStates;
+		for(const auto& entry:diverse)duplicateStates.append(entry.state);
+		check(SchematicPaletteStageDuplicateControl(duplicateStates),"native schematic palette last-match duplicate control failed");
+		std::fprintf(stderr,"SCHEM_PALETTE_FIXTURE modest=%d diverse=%d genuine_ids=%d\n",modest.size(),diverse.size(),names.size());
+		std::fflush(stderr);
+		QVector<Entry> legacy;
+		for(int id:{0,1,3,4,5,12,13,20})
+		{
+			Entry e;e.legacyId=id;e.legacyData=0;
+			if(id>0&&global::legacy_block_set[id])
+			{
+				e.state.stateId=uint16_t(global::legacy_block_state_id[id][0].ToInt());
+				if(const auto* b=ObjTypeOpt(obj_block,global::legacy_block_obj[id][0]))
+				{
+					e.state.blockId=uint16_t(b->block_id);e.timeline=b->timeline>0;
+				}
+			}
+			check(!e.timeline,"native legacy schematic unexpectedly has timeline block");
+			legacy.append(e);
+		}
+		struct Fixture { QString name; int width,length,height; QVector<Entry> entries; bool legacy; };
+		const QVector<Fixture> fixtures{
+			{"modest",32,16,16,modest,false},
+			{"diverse",32,32,32,diverse,false},
+			{"diverse-large",64,32,32,diverse,false},
+			{"legacy",32,16,16,legacy,true}
+		};
+		for(const auto& f:fixtures)
+		{
+			const int cells=f.width*f.length*f.height;
+			auto slot=[&](int x,int y,int z){
+				const int local=(x&15)+16*(z&15)+256*(y&15);
+				const int section=x/16+17*(z/16)+37*(y/16);
+				return (local+section*17)%f.entries.size();
+			};
+			QByteArray nbt,blockData,legacyData;
+			for(int y=0;y<f.height;++y)
+				for(int z=0;z<f.length;++z)
+					for(int x=0;x<f.width;++x)
+					{
+						const int p=slot(x,y,z);
+						if(f.legacy)
+						{
+							blockData.append(char(f.entries[p].legacyId));legacyData.append(char(f.entries[p].legacyData));
+						}
+						else
+						{
+							unsigned v=unsigned(p);
+							while(v>=128){blockData.append(char((v&127)|128));v>>=7;}
+							blockData.append(char(v));
+						}
+					}
+			QDataStream bytes(&nbt,QIODevice::WriteOnly);bytes.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& value){bytes<<quint16(value.size());if(!value.isEmpty())bytes.writeRawData(value.constData(),value.size());};
+			auto tag=[&](quint8 type,const QByteArray& value){bytes<<type;name(value);};
+			auto array=[&](const QByteArray& label,const QByteArray& value){
+				tag(7,label);bytes<<qint32(value.size());
+				check(bytes.writeRawData(value.constData(),value.size())==value.size(),"native schematic NBT array write failed");
+			};
+			tag(10,"Schematic");
+			tag(2,"Width");bytes<<qint16(f.width);tag(2,"Length");bytes<<qint16(f.length);tag(2,"Height");bytes<<qint16(f.height);
+			if(f.legacy)
+			{
+				tag(8,"Materials");name("Alpha");
+				array("Blocks",blockData);array("Data",legacyData);
+				tag(9,"TileEntities");bytes<<quint8(10)<<qint32(0);
+			}
+			else
+			{
+				tag(3,"Version");bytes<<qint32(2);tag(3,"DataVersion");bytes<<qint32(3700);
+				tag(3,"PaletteMax");bytes<<qint32(f.entries.size());
+				tag(10,"Palette");
+				for(int i=0;i<f.entries.size();++i){tag(3,f.entries[i].name.toUtf8());bytes<<qint32(i);}
+				bytes<<quint8(0);
+				array("BlockData",blockData);
+				tag(11,"Offset");bytes<<qint32(3)<<qint32(0)<<qint32(0)<<qint32(0);
+				tag(10,"Metadata");bytes<<quint8(0);
+				tag(9,"BlockEntities");bytes<<quint8(10)<<qint32(0);
+			}
+			tag(9,"Entities");bytes<<quint8(10)<<qint32(0);bytes<<quint8(0);
+			check(bytes.status()==QDataStream::Ok&&cells>0,"native valid schematic NBT generation failed");
+			QByteArray expected;
+			QDataStream oracle(&expected,QIODevice::WriteOnly);
+			const int nx=(f.width+15)/16,ny=(f.length+15)/16,nz=(f.height+15)/16;
+			oracle<<qint64(0)<<qint64(nx*ny*nz);
+			for(int sz=0;sz<nz;++sz)
+				for(int sy=0;sy<ny;++sy)
+					for(int sx=0;sx<nx;++sx)
+					{
+						const int px=sx*16,py=sy*16,pz=sz*16;
+						const int wx=std::min(16,f.width-px),wy=std::min(16,f.length-py),wz=std::min(16,f.height-pz);
+						QVector<BuilderState> palette;
+						QVector<quint16> indices;
+						for(int z=0;z<wz;++z)
+							for(int y=0;y<wy;++y)
+								for(int x=0;x<wx;++x)
+								{
+									const auto state=f.entries[slot(px+x,pz+z,py+y)].state;
+									int p=palette.size()-1;
+									for(;p>=0;--p)
+										if(key(palette[p])==key(state))break;
+									if(p<0){p=palette.size();palette.append(state);}
+									indices.append(quint16(p));
+								}
+						oracle<<qint64(px)<<qint64(py)<<qint64(pz)<<qint64(wx)<<qint64(wy)<<qint64(wz)<<qint64(palette.size());
+						for(const auto& state:palette)oracle<<quint16(state.blockId)<<quint16(state.stateId)<<quint8(state.waterlogged);
+						oracle<<qint64(indices.size());
+						for(quint16 p:indices)oracle<<p;
+					}
+			check(oracle.status()==QDataStream::Ok,"native schematic independent palette oracle failed");
+			auto meshDigest=[&](obj_resource* res){
+				check(res&&res->ready&&res->block_meshes.Size()>0,"native schematic mesh inventory missing");
+				QByteArray data;QDataStream out(&data,QIODevice::WriteOnly);
+				out<<qint64(res->block_meshes.Size());
+				qint64 vertices=0,indices=0,meshes=0;
+				for(IntType m=0;m<res->block_meshes.Size();++m)
+				{
+					const IntType id=res->block_meshes.Value(m).ToInt();
+					const auto* mesh=ObjTypeOpt(obj_block_mesh,id);
+					out<<quint8(mesh!=nullptr);
+					if(!mesh)continue;
+					++meshes;
+					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
+					{
+						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
+						auto* vb=FindVertexBuffer(mesh->block_vbuffer.Value(index).ToInt());
+						check(vb&&vb->valid&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&
+							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
+							"native schematic actual mesh vertex bytes missing");
+						out<<qint64(index);vb->Write(out);
+						vertices+=vb->numVertices;indices+=vb->numIndices;
+					}
+				}
+				check(vertices>0&&indices>0&&meshes>0&&out.status()==QDataStream::Ok,"native schematic geometry empty");
+				QByteArray digest=QCryptographicHash::hash(data,QCryptographicHash::Sha256);
+				std::fprintf(stderr,"SCHEM_PALETTE_MESH %s meshes=%lld vertices=%lld indices=%lld sha=%s\n",
+					qPrintable(f.name),(long long)meshes,(long long)vertices,(long long)indices,digest.toHex().constData());
+				std::fflush(stderr);
+				return digest;
+			};
+			QByteArray baselineMesh;
+			QImage baselineRender;
+			const bool renderFixture=f.name=="diverse";
+			const int modes[]={0,1,1,0};
+			const int reps=f.name=="diverse-large"?3:5;
+			for(int phase=0;phase<4;++phase)
+			{
+				QVector<qint64> totalTimes,parseTimes;
+				qint64 indexed=0,builds=0;
+				for(int rep=-1;rep<reps;++rep)
+				{
+					project_reset(scope);
+					QTemporaryDir directory;
+					check(directory.isValid(),"native schematic palette owned directory missing");
+					const QString source=directory.filePath(f.legacy?"fixture.schematic":"fixture.schem");
+					const QString project=directory.filePath("palette.miproject");
+					global::_app->project_folder=StringType(directory.path());
+					global::_app->project_name=StringType("palette fixture");
+					global::_app->project_file=StringType(project);
+					check(Gzip::Compress(nbt,source)&&!QFileInfo::exists(source+".meshcache"),"native valid schematic creation failed");
+					const IntType resId=new_res(scope,StringType(source),e_res_type_SCHEMATIC);
+					auto* res=ObjTypeOpt(obj_resource,resId);
+					check(res,"native schematic resource creation failed");
+					const VarType resSave=res->save_id;
+					res->loaded=true;
+					SchematicPaletteStageCandidate=modes[phase];SchematicPaletteStageProfile=true;
+					SchematicPaletteStageParseNs=SchematicPaletteStageIndexed=SchematicPaletteStageBuilds=SchematicPaletteStageCalls=0;
+					SchematicPaletteStageSnapshot.clear();
+					QElapsedTimer timer;timer.start();
+					res_load(ScopeAny(resId));project_reset_loaded(scope);
+					const qint64 elapsed=timer.nsecsElapsed();
+					SchematicPaletteStageProfile=false;
+					check(res->ready&&res->block_meshes.Size()>0&&SchematicPaletteStageCalls==1,
+						"native schematic did not exercise actual fresh palette parser");
+					const auto actualSnapshot=SchematicPaletteStageSnapshot;
+					check(actualSnapshot==expected,"native schematic palette order/indices differ from independent oracle");
+					check((modes[phase]&&!f.legacy&&f.entries.size()>=64)?SchematicPaletteStageIndexed>0:
+						SchematicPaletteStageIndexed==0,"native schematic adaptive palette path not exercised");
+					if(rep>=0){totalTimes.append(elapsed);parseTimes.append(SchematicPaletteStageParseNs);
+						indexed+=SchematicPaletteStageIndexed;builds+=SchematicPaletteStageBuilds;}
+					const auto mesh=meshDigest(res);
+					if(baselineMesh.isEmpty())baselineMesh=mesh;
+					else check(mesh==baselineMesh,"native schematic geometry bytes changed");
+					if(renderFixture&&rep==0)
+					{
+						auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+						check(bench,"native schematic bench missing");
+						const VarType tab=global::_app->bench_tab,place=global::_app->setting_place_new,old=bench->scenery,
+							replace=global::_app->setting_scenery_replace_ground;
+						const auto before=Object::GetAll(ID_obj_timeline);
+						bench->scenery=resId;global::_app->bench_tab=e_bench_tab_SCHEMATIC;
+						global::_app->setting_place_new=false;global::_app->setting_scenery_replace_ground=false;
+						action_bench_create(scope,e_bench_button_CREATE,false);
+						global::_app->bench_tab=tab;global::_app->setting_place_new=place;bench->scenery=old;
+						global::_app->setting_scenery_replace_ground=replace;
+						obj_timeline* row=nullptr;
+						for(IntType id:Object::GetAll(ID_obj_timeline))
+							if(!before.contains(id))
+								if(auto* tl=ObjTypeOpt(obj_timeline,id);tl&&tl->type==e_tl_type_SCENERY)row=tl;
+						check(row,"native schematic scene timeline missing");
+						const VarType rowSave=row->save_id;
+						auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+						check(camera,"native schematic framing camera missing");
+						const VarType cameraSave=camera->save_id;
+						auto field=[](obj_timeline* tl,IntType vid,RealType v){tl->value[vid]=v;tl->value_default[vid]=v;};
+						field(camera,e_value_POS_X,f.width*8);field(camera,e_value_POS_Y,-f.width*32);
+						field(camera,e_value_POS_Z,f.height*8);
+						field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);
+						field(camera,e_value_CAM_FOV,45);global::_app->project_render_distance=4096;
+						tl_deselect_all();tl_update_list(scope);project_update_counts();
+						for(IntType id:Object::GetAll(ID_obj_timeline))
+							if(auto* tl=ObjTypeOpt(obj_timeline,id))tl->update_matrix=true;
+						tl_update_matrix(scope);
+						auto draw=[&](const QString& label){
+							const VarType pass=global::_app->project_render_pass,active=global::render_active;
+							const IntType view=global::render_view_current;
+							global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");
+							global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+							global::render_lights=true;global::render_particles=false;global::render_effects=false;
+							global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+							app_update_cameras(e_renderer_STANDARD,false);
+							const IntType surf=surface_require(null_,320,180);
+							render_start(scope,surf,save_id_find(cameraSave).ToInt(),StringType("image"),320,180);
+							render_high(scope);const IntType rendered=render_done();
+							const QString path=directory.filePath(label+".png");
+							check(surface_save(rendered,StringType(path)),"native schematic render save failed");
+							surface_free(rendered);QImage image(path);
+							check(image.size()==QSize(320,180),"native schematic render dimensions changed");
+							global::_app->project_render_pass=pass;global::render_active=active;global::render_view_current=view;
+							return image.convertToFormat(QImage::Format_RGBA8888);
+						};
+						draw("warm");const auto image=draw("visible");
+						check(draw("visible-repeat")==image,"native schematic reference image unstable");
+						if(baselineRender.isNull())baselineRender=image;
+						else check(baselineRender==image,"native schematic A/B rendered pixels changed");
+						action_tl_hide(scope,row->id);
+						const auto hidden=draw("hidden");
+						check(draw("hidden-repeat")==hidden&&hidden!=image,"native schematic visible positive control failed");
+						action_tl_hide(scope,row->id);
+						check(draw("restored")==image,"native schematic visibility restore changed image");
+						if(phase==2)
+						{
+							check(project_save(scope),"native schematic project save failed");
+							auto read=[&](const QString& path){QFile file(path);check(file.open(QIODevice::ReadOnly),"native schematic file read failed");return file.readAll();};
+							const auto projectBytes=read(project),sourceBytes=read(source);
+							check(project_load(scope,StringType(project),true),"native schematic project reopen failed");
+							auto* reopened=ObjTypeOpt(obj_resource,save_id_find(resSave).ToInt());
+							check(reopened&&ObjTypeOpt(obj_timeline,save_id_find(rowSave).ToInt())&&meshDigest(reopened)==mesh,
+								"native schematic saved resource/geometry changed");
+							draw("reopen-warm");
+							check(draw("reopen")==image&&draw("reopen-repeat")==image,"native schematic reopened image changed");
+							check(project_save(scope)&&read(project)==projectBytes&&read(source)==sourceBytes,"native schematic reopen changed project/source bytes");
+						}
+					}
+					project_reset(scope);
+				}
+				std::sort(totalTimes.begin(),totalTimes.end());std::sort(parseTimes.begin(),parseTimes.end());
+				std::fprintf(stderr,"SCHEM_PALETTE_ABBA %s cells=%d states=%d phase=%d candidate=%d import_ms=%.6f parse_ms=%.6f indexed=%lld builds=%lld\n",
+					qPrintable(f.name),cells,f.entries.size(),phase,modes[phase],double(totalTimes[totalTimes.size()/2])/1e6,
+					double(parseTimes[parseTimes.size()/2])/1e6,(long long)indexed,(long long)builds);
+				std::fflush(stderr);
+			}
+		}
+		SchematicPaletteStageCandidate=0;
+		std::fprintf(stderr,"native schematic palette exact order indices mesh render and reopen passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeSchematicPaletteIndexTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SCHEMATIC_PALETTE_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(!enabled)return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native schematic palette startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);project_reset(scope);CheckNativeSchematicPaletteIndex(scope);project_reset(scope);qApp->exit(0);
+		}catch(const QString& error){
+			std::fprintf(stderr,"native schematic palette failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}catch(const std::exception& error){
+			std::fprintf(stderr,"native schematic palette failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -11259,6 +11640,8 @@ namespace CppProject
 		if (RunNativeMinecraftMapTest())
 			return;
 		if (RunNativeFlatModelCreationTest())
+			return;
+		if (RunNativeSchematicPaletteIndexTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

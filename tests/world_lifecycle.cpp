@@ -1924,6 +1924,381 @@ namespace CppProject
 	}
 
 
+	extern bool tl_update_flat_new_model_parts(ScopeAny self,VarType part,VarType par);
+
+	static void CheckNativeFlatModelCreation(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		for (int fixture : {8,128,1024,-128})
+		{
+			const bool hierarchy=fixture<0;
+			const int count=hierarchy?-fixture:fixture;
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "native model flat-create directory missing");
+			const QString project=directory.filePath("flat-create.miproject");
+			const QString modelPath=directory.filePath("rig.mimodel");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("flat-create");
+			QImage texture(64,64,QImage::Format_RGBA8888);
+			texture.fill(QColor(220,65,27,255));
+			check(texture.save(directory.filePath("rig.png")), "native model flat-create texture save failed");
+			QJsonArray parts;
+			for (int p=0; p<count; ++p)
+			{
+				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"position",QJsonArray{(p%8)*3,(p/8)%8*3,0}}};
+				if (p<3 || p%16==0)
+					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
+						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
+				parts.append(part);
+			}
+			if(hierarchy)
+			{
+				QJsonObject parent=parts[0].toObject();
+				parent["parts"]=QJsonArray{parts[1]};
+				parts[0]=parent;parts.removeAt(1);
+			}
+			QFile f(modelPath);
+			const auto json=QJsonDocument(QJsonObject{{"name","flat-create rig"},{"texture","rig.png"},
+				{"texture_size",QJsonArray{64,64}},{"parts",parts}}).toJson(QJsonDocument::Compact);
+			check(f.open(QIODevice::WriteOnly)&&f.write(json)==json.size(), "native model flat-create model save failed");
+			f.close();
+			const IntType resId=new_res(scope,StringType(modelPath),e_res_type_MODEL);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res, "native model resource creation failed");
+			res->loaded=true;
+			res_load(ScopeAny(resId));
+			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native model bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
+			const auto before=Object::GetAll(ID_obj_timeline);
+			global::_app->bench_tab=e_bench_tab_MODEL;
+			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
+			obj_timeline* root=nullptr;
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL)
+						root=tl;
+			check(root && root->part_list!=null_,"native imported model root missing");
+			const IntType tempId=root->temp;
+			auto* temp=ObjTypeOpt(obj_template,tempId);
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
+			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
+			check(model && ds_list_size(model->file_part_list)==count,"native imported model part count invalid");
+			const VarType referenceSave=root->save_id;
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+			check(camera,"native flat model camera missing");
+			const VarType cameraSave=camera->save_id;
+			auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+			field(camera,e_value_POS_X,7);field(camera,e_value_POS_Y,-80);field(camera,e_value_POS_Z,4);
+			field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+			tl_deselect_all();tl_update_list(scope);project_update_counts();
+			auto lookup=[&](const VarType& id){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(id).ToInt());
+				check(row,"native model stable root missing");
+				return row;
+			};
+			auto state=[&](obj_timeline* parent,bool matrices,bool runtimeFlags=true){
+				check(parent&&parent->type==e_tl_type_MODEL&&ds_list_size(parent->part_list)==count,
+					"native model creation inventory mismatch");
+				QByteArray result;
+				QDataStream out(&result,QIODevice::WriteOnly);
+				QHash<IntType,IntType> order;
+				QVector<obj_timeline*> rows;
+				for(IntType i=0;i<count;++i)
+				{
+					auto* row=ObjTypeOpt(obj_timeline,DsList(parent->part_list).Value(i).ToInt());
+					check(row&&row->type==e_tl_type_MODEL_PART&&row->part_of==parent->id&&row->temp==parent->temp,
+						"native created model part owner/template mismatch");
+					auto* m=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					check(m&&m->name==row->model_part_name,"native created model part binding mismatch");
+					order.insert(row->id,i);
+					rows.append(row);
+				}
+				auto index=[&](IntType id){
+					if(id==parent->id)return IntType(-1);
+					check(order.contains(id),"native child parent/tree ID missing");
+					return order.value(id);
+				};
+				auto tree=[&](obj_timeline* row){
+					out<<qint64(ds_list_size(row->tree_list));
+					for(IntType i=0;i<ds_list_size(row->tree_list);++i)
+						out<<qint64(index(DsList(row->tree_list).Value(i).ToInt()));
+				};
+				tree(parent);
+				if(runtimeFlags)out<<quint8(parent->modifier_values_applied)<<quint8(parent->update_matrix);
+				for(auto* row:rows)
+				{
+					const auto* m=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					out<<row->model_part_name.ToStr().QStr()<<row->display_name.ToStr().QStr()
+						<<qint64(index(row->parent.ToInt()))<<qint64(row->lock_bend.ToInt())
+						<<quint8(row->part_mixing_shapes)
+						<<qint64(row->render_depth_current.ToInt())<<quint8(row->render_depth_custom_current>0);
+					if(runtimeFlags)out<<quint8(row->update_matrix)<<qint64(row->update_value_flags)<<quint8(row->keyframe_value_cache_valid);
+					tree(row);
+					for(IntType vid=0;vid<e_value_type_amount;++vid)
+						out<<quint8(row->value_type.BoolValue(vid));
+					qint64 vertices=0,indices=0;
+					if(m->shape_list!=null_)
+						for(IntType i=0;i<ds_list_size(m->shape_list);++i)
+						{
+							const IntType shape=DsList(m->shape_list).Value(i).ToInt();
+							const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+							if(vb){vertices+=vb->numVertices;indices+=vb->numIndices;}
+						}
+					out<<vertices<<indices;
+					if(matrices)
+					{
+						check(row->matrix.IsMatrix()&&row->world_pos.IsVec(),"native model transform missing");
+						for(const auto x:row->matrix.Mat().matrix.m)
+						{
+							check(std::isfinite(x),"native created matrix nonfinite");
+							out.writeRawData(reinterpret_cast<const char*>(&x),sizeof x);
+						}
+						const auto& p=row->world_pos.Vec();
+						for(const auto x:{p.x,p.y,p.z,p.w})out.writeRawData(reinterpret_cast<const char*>(&x),sizeof x);
+					}
+				}
+				check(out.status()==QDataStream::Ok,"native model semantic snapshot write failed");
+				return result;
+			};
+			auto update=[&]{
+				tl_update_list(scope);project_update_counts();
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+					if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
+				tl_update_matrix(scope);
+			};
+			auto draw=[&](QString label){
+				const IntType id=lookup(cameraSave)->id;
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;
+				global::render_active=StringType("image");global::render_view_current=null_;
+				global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;
+				global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				const IntType authoredSkin=save_id_find(skinSave).ToInt();
+				const auto* loadedSkin=ObjTypeOpt(obj_resource,authoredSkin);
+				check(loadedSkin&&loadedSkin->ready&&loadedSkin->model_texture!=null_&&sprite_exists(loadedSkin->model_texture),
+					"native flat model authored skin missing");
+				int shapes=0,visible=0;
+				qint64 vertices=0,indices=0;
+				QVector<IntType> rows;
+				for(IntType tlId:Object::GetAll(ID_obj_timeline))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,tlId);
+					if(!row||row->type!=e_tl_type_MODEL_PART)continue;
+					const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					if(!part||part->shape_list==null_||ds_list_size(part->shape_list)==0)continue;
+					const IntType previous=row->model_part_shape_tex.Size();
+					tl_update_render_res(ScopeAny(tlId));
+					const IntType current=row->model_part_shape_tex.Size();
+					const IntType tex=row->model_part_shape_tex.Value(0).ToInt();
+					const IntType shape=DsList(part->shape_list).Value(0).ToInt();
+					const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+					const bool hidden=row->hide>0, renderVisible=tl_get_render_visible(ScopeAny(tlId))>0;
+					std::fprintf(stderr,"FLAT_MODEL_RENDER_PART %s name=%s hidden=%d visible=%d textures=%lld/%lld tex=%lld diffuse=%lld vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
+						qPrintable(label),qPrintable(row->model_part_name.ToStr().QStr()),int(hidden),int(renderVisible),
+						(long long)previous,(long long)current,(long long)tex,(long long)row->render_res_diffuse.ToInt(),
+						(long long)(vb?vb->numVertices:0),(long long)(vb?vb->numIndices:0),
+						row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal());
+					std::fflush(stderr);
+					check(row->render_res_diffuse==authoredSkin&&current==ds_list_size(part->shape_list)&&
+						tex==loadedSkin->model_texture&&sprite_exists(tex)&&vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0,
+						"native flat model actual shape texture/geometry missing");
+					check(renderVisible!=hidden,"native flat model shape visibility did not follow native hide");
+					++shapes;if(renderVisible)++visible;vertices+=vb->numVertices;indices+=vb->numIndices;
+					rows.append(tlId);
+				}
+				const int expectedShapes=3+(count-1)/16;
+				check(shapes>=expectedShapes&&vertices>0&&indices>0,"native flat model shape inventory missing");
+				app_update_cameras(e_renderer_STANDARD,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,id,StringType("image"),320,180);
+				render_high(scope);
+				const IntType rendered=render_done();
+				check(global::cam_from.RealValue(X_)==7&&global::cam_from.RealValue(Y_)==-80&&
+					global::cam_from.RealValue(Z_)==4&&global::cam_to.RealValue(Y_)>global::cam_from.RealValue(Y_),
+					"native flat model framing camera transform invalid");
+				const auto center=point3D_project(point3D(IntType(7),IntType(4),IntType(4)),
+					global::view_proj_matrix,IntType(320),IntType(180));
+				check(!global::point3D_project_error&&center.RealValue(X_)>0&&center.RealValue(X_)<320&&
+					center.RealValue(Y_)>0&&center.RealValue(Y_)<180,"native flat model center outside framing camera");
+				int nativeVisible=0;
+				for(IntType tlId:rows)
+				{
+					const auto* row=ObjTypeOpt(obj_timeline,tlId);
+					check(row&&bool(row->render_visible>0)==!(row->hide>0),"native flat model actual render visibility mismatch");
+					if(row->render_visible>0)++nativeVisible;
+				}
+				check(nativeVisible==visible,"native flat model visible shape count changed during render");
+				const QString path=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(path)),"native new flat model PNG save failed");
+				surface_free(rendered);
+				QImage image(path);
+				check(image.size()==QSize(320,180),"native new flat model image size invalid");
+				const auto rgba=image.convertToFormat(QImage::Format_RGBA8888);
+				QCryptographicHash hash(QCryptographicHash::Sha256);
+				QSet<QRgb> colors;
+				for(int y=0;y<rgba.height();++y)
+				{
+					hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+					for(int x=0;x<rgba.width();++x)colors.insert(rgba.pixel(x,y));
+				}
+				std::fprintf(stderr,"FLAT_MODEL_RENDER %s shapes=%d visible=%d vertices=%lld indices=%lld center=(%.6f %.6f) colors=%d center_pixel=%08x sha=%s\n",
+					qPrintable(label),shapes,nativeVisible,(long long)vertices,(long long)indices,center.RealValue(X_),center.RealValue(Y_),
+					colors.size(),unsigned(rgba.pixel(160,90)),hash.result().toHex().constData());
+				std::fflush(stderr);
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return rgba;
+			};
+			update();
+			const QByteArray baselineMatrix=state(root,true),baselinePersisted=state(root,true,false);
+			QImage reference;
+			if(count==128&&!hierarchy)
+			{
+				draw("warm");reference=draw("reference");
+				check(draw("reference-repeat")==reference,"native initial model reference unstable");
+			}
+			tl_deselect_all();action_tl_hide(scope,root->id);
+			check(root->hide>0,"native flat model root hide action failed");
+			for(IntType i=0;i<count;++i)
+			{
+				const auto* row=ObjTypeOpt(obj_timeline,DsList(root->part_list).Value(i).ToInt());
+				check(row&&row->hide>0,"native flat model recursive child hide action failed");
+			}
+			if(count==128&&!hierarchy)
+			{
+				const auto hidden=draw("hidden");
+				check(draw("hidden-repeat")==hidden,"native flat model hidden reference unstable");
+				int differing=0;
+				for(int y=0;y<hidden.height();++y)
+					for(int x=0;x<hidden.width();++x)
+						if(hidden.pixel(x,y)!=reference.pixel(x,y))++differing;
+				std::fprintf(stderr,"FLAT_MODEL_POSITIVE differing_pixels=%d\n",differing);
+				std::fflush(stderr);
+				check(differing>0&&hidden!=reference,"native flat model visible positive control failed");
+			}
+			auto verifyFlat=[&](obj_timeline* row){
+				if(!hierarchy)
+				{
+					check(ds_list_size(row->tree_list)==count,"native flat model tree count changed");
+					for(IntType i=0;i<count;++i)
+						check(DsList(row->tree_list).Value(i)==DsList(row->part_list).Value(i),
+							"native flat model order changed");
+				}
+			};
+			const auto beforeGuard=state(root,false);
+			const bool hit=tl_update_flat_new_model_parts(ScopeAny(root->id),idVar(root->temp,model_file),root->id);
+			check(hit==(!hierarchy&&count>=128),"native flat model construction guard incorrect");
+			if(!hit)check(state(root,false)==beforeGuard,"native rejected flat guard mutated model");
+			verifyFlat(root);update();
+			check(state(root,true)==baselineMatrix,"native guarded flat binding changed original model state");
+			tl_update_part_list(ScopeAny(root->id),idVar(root->temp,model_file),root->id);
+			verifyFlat(root);update();
+			check(state(root,true)==baselineMatrix,"native original model binding differs from guarded construction");
+			const auto hp=global::_app->history_pos,ha=global::_app->history_amount;
+			auto* final=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(tempId)));
+			check(final&&final->temp==tempId&&global::_app->history_pos==hp&&global::_app->history_amount==ha,
+				"native model creation changed history");
+			verifyFlat(final);update();
+			check(state(final,true)==baselineMatrix,"native model final candidate state changed");
+			if(count==128&&!hierarchy)
+				check(draw("candidate")==reference,"native model creation rendered pixels changed");
+			if(count==128&&!hierarchy)
+			{
+				const auto modelFile=idVar(final->temp,model_file);
+				const IntType last=DsList(final->tree_list).Value(count-1).ToInt();
+				tl_set_parent(ScopeAny(last),final->id,IntType(0),false,null_,false);
+				const auto reordered=state(final,false);
+				check(!tl_update_flat_new_model_parts(ScopeAny(final->id),modelFile,final->id)&&state(final,false)==reordered,
+					"native reordered model incorrectly took flat construction shortcut");
+				tl_update_part_list(ScopeAny(final->id),modelFile,final->id);
+				verifyFlat(final);update();
+				check(state(final,true)==baselineMatrix,"native reordered model fallback did not restore original hierarchy");
+				const IntType attachment=new_tl(e_tl_type_FOLDER);
+				tl_set_parent(ScopeAny(attachment),final->id,-IntType(1),false,null_,false);
+				check(!tl_update_flat_new_model_parts(ScopeAny(final->id),modelFile,final->id)&&
+					DsList(final->tree_list).Value(count)==attachment,"native attached model incorrectly took flat shortcut");
+				tl_update_part_list(ScopeAny(final->id),modelFile,final->id);
+				check(DsList(final->tree_list).Value(0)==attachment&&
+					ObjTypeOpt(obj_timeline,attachment)->parent==final->id,"native attached model fallback moved attachment incorrectly");
+				tl_remove_clean(ScopeAny(attachment));instance_destroy(ScopeAny(attachment));
+				verifyFlat(final);update();
+				check(state(final,true)==baselineMatrix,"native attachment fallback changed model state");
+				std::fprintf(stderr,"FLAT_MODEL_FALLBACK reordered attachment exact\n");
+				std::fflush(stderr);
+			}
+			const auto finalSave=final->save_id;
+			check(project_save(scope),"native model creation project save failed");
+			auto read=[&]{QFile f(project);check(f.open(QIODevice::ReadOnly),"native model project read failed");return f.readAll();};
+			const auto bytes=read();
+			check(project_load(scope,StringType(project),true),"native created model reopen failed");
+			final=lookup(finalSave);
+			verifyFlat(final);
+			check(state(final,true,false)==baselinePersisted,"native created model reopen changed transforms/semantic hierarchy");
+			check(project_save(scope)&&read()==bytes,"native created model reopen changed saved bytes");
+			if(count==128&&!hierarchy)
+			{
+				draw("reopen-warm");
+				check(draw("reopen")==reference&&draw("reopen-repeat")==reference,"native created model reopen changed pixels");
+			}
+		}
+		std::fprintf(stderr,"native flat model creation exact hierarchy transforms render fallback and reopen passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeFlatModelCreationTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_FLAT_MODEL_CREATION_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(!enabled)return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native flat model startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);project_reset(scope);CheckNativeFlatModelCreation(scope);project_reset(scope);qApp->exit(0);
+		}catch(const QString& error){
+			std::fprintf(stderr,"native flat model creation failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}catch(const std::exception& error){
+			std::fprintf(stderr,"native flat model creation failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -10882,6 +11257,8 @@ namespace CppProject
 		if (RunNativeMatrixOrderTest())
 			return;
 		if (RunNativeMinecraftMapTest())
+			return;
+		if (RunNativeFlatModelCreationTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

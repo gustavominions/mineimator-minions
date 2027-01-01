@@ -75,6 +75,17 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-clip-") as tmp:
 
     call("set_playback", tempo=60, playing=False)
     # Existing native file opener, not the new MCP paste route.
+    def authored(track):
+        return [{k: v for k, v in row.items() if k not in ("id", "selected")}
+                for row in call("get_timeline", save_id=track)["keyframes"]]
+    def live_ids(track):
+        return {row["id"] for row in call("get_timeline", save_id=track)["keyframes"]}
+    call("set_timeline_values", save_id=other, frame=7, values={"POS_X": 123, "ROT_Z": 45})
+    native_before = authored(native)
+    native_before_ids = live_ids(native)
+    native_before_animated = call("get_timeline", save_id=native)["animated"]
+    other_before = authored(other)
+    other_ids = live_ids(other)
     call("select_timelines", save_ids=[native])
     result = call("import_asset_to_scene", path=str(clip))
     assert result["ok"], result
@@ -85,6 +96,31 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-clip-") as tmp:
     for actual, src in zip(native_clip_frames, (4,12,20)):
         for channel in ("POS_X", "ROT_Z", "TRANSITION", "EASE_IN_X", "EASE_OUT_Y"):
             assert native_keys[actual].get(channel) == before_source[src].get(channel), (actual, src, channel, native_keys[actual], before_source[src])
+
+    print("native file clip initial import and remapping verified before history", flush=True)
+    imported = authored(native)
+    imported_ids = live_ids(native) - native_before_ids
+    call("select_timelines", save_ids=[other])
+    call("history_action", action="undo")
+    assert authored(native) == native_before, "native clip import undo left imported keys"
+    assert call("get_timeline", save_id=native)["animated"] == native_before_animated
+    assert authored(other) == other_before and live_ids(other) == other_ids
+    assert keys(source) == before_source
+    call("select_timelines", save_ids=[other])
+    call("history_action", action="redo")
+    assert authored(native) == imported, ("native clip redo wrong destination or values", authored(native), imported)
+    assert authored(other) == other_before and live_ids(other) == other_ids
+    assert native_before_ids <= live_ids(native) and live_ids(native).isdisjoint(imported_ids)
+    first_redo = live_ids(native) - native_before_ids
+    call("select_timelines", save_ids=[])
+    call("history_action", action="undo")
+    assert authored(native) == native_before and authored(other) == other_before
+    call("select_timelines", save_ids=[])
+    call("history_action", action="redo")
+    assert authored(native) == imported and native_before_ids <= live_ids(native) and live_ids(native).isdisjoint(first_redo)
+    assert authored(other) == other_before and live_ids(other) == other_ids
+    assert keys(source) == before_source and clip.read_bytes() == payload
+    print("native file import undo and redo preserve destination, unrelated selection and exact clip curves")
 
     call("select_timelines", save_ids=[other])
     initial_target = keys(target)
@@ -108,4 +144,5 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-clip-") as tmp:
     saved_project = call("project_action", action="save")["path"]
     call("project_action", action="open", path=saved_project)
     assert keys(target) == after and keys(source) == before_source
+    assert authored(native) == imported and authored(other) == other_before
 print("native animation clip save, load, remap, undo/redo and persistence passed")

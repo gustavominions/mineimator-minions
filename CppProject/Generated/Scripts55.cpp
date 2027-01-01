@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include <QDir>
 #include <QFile>
@@ -383,13 +384,12 @@ namespace CppProject
 		}
 		QImage image(128, 128, QImage::Format_RGBA8888);
 		image.fill(Qt::transparent);
-		const int yOffset = IS_OPENGL ? 1 : 0;
-		for (int y = yOffset; y < 128; y++)
+		for (int y = 0; y < 128; y++)
 		{
 			uchar* row = image.scanLine(y);
 			for (int x = 0; x < 128; x++)
 			{
-				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - yOffset) * 128)), buffer_u8);
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + y * 128)), buffer_u8);
 				if (col > 3)
 				{
 					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
@@ -442,7 +442,7 @@ namespace CppProject
 		return IntType(0);
 	}
 	
-	static bool PackImportSameFile(const QString& source, const QString& target)
+	bool PackImportSameFile(const QString& source, const QString& target)
 	{
 		const QFileInfo a(source), b(target);
 		if (!a.isFile() || !b.isFile() || b.isSymLink() || a.size() != b.size())
@@ -838,6 +838,16 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasDiskAreaLights())
+		{
+			error(StringType("Object export cannot preserve circular area lights yet. Save the project instead."));
+			return IntType(0);
+		}
+		if (HasChannelCurves())
+		{
+			error(StringType("Object export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		if (HasLiveAnimationTracks())
 		{
 			error(StringType("Object export is unavailable while the project contains animation layers. Save the project instead."));

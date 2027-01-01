@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
 
 namespace CppProject
 {
@@ -985,6 +986,11 @@ namespace CppProject
 	
 	RealType particles_save(ScopeAny self, VarType temp, VarType name)
 	{
+		if (HasChannelCurves())
+		{
+			error(StringType("Particle export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
 		if (name == /*""*/ STR(0))
 			name = idVar(temp, display_name);
 		VarType fn = file_dialog_save_particles(name);

@@ -1,6 +1,7 @@
 #include "ExportJob.hpp"
 
 #include <cassert>
+#include <cstdio>
 #include <string>
 
 using namespace CppProject;
@@ -12,6 +13,16 @@ int main()
 	assert(ExportJob::FrameCount(0, 120, 60, 24) == 48);
 	assert(ExportJob::FrameCount(10, 11, 60, 30) == 1);
 	assert(ExportJob::FrameCount(0, 1, 0, 30) == 0);
+	assert(ExportJob::FrameCount(0, 7, 25, 25) == 7);
+	assert(ExportJob::FrameCount(0, 31, 30, 30) == 31);
+	assert(ExportJob::FrameCount(5, 49, 20, 25) == 55);
+	assert(ExportJob::FrameCount(0, 50, 24, 60) == 125);
+	assert(ExportJob::FrameCount(0, 7, 25, 50) == 14);
+	assert(ExportJob::FrameCount(0, std::nextafter(7.0, 8.0), 25, 25) == 8);
+	assert(ExportJob::FrameCount(0, std::nextafter(7.0, 6.0), 25, 25) == 7);
+	assert(ExportJob::FrameCount(0, 7.1, 25, 25) == 8);
+	assert(ExportJob::FrameCount(0, 2, 1e308, 1e308) == 2);
+	std::puts("native export count retains exact intervals and fractional ceilings");
 
 	job.Begin("video", "scene.mp4", 3);
 	assert(job.Active() && job.id == 1 && job.total == 3);
@@ -67,4 +78,90 @@ int main()
 	job.Frame();
 	job.Complete();
 	assert(job.phase == ExportPhase::Failed && job.error == "incomplete export");
+
+	job.Begin("video", "manual.mp4", 1);
+	job.SetSampleOverride(4);
+	assert(job.sampleOverride == 0 && job.EffectiveSamples(24.5) == 24.5);
+	job.Start();
+	job.Frame(24);
+	job.Complete();
+	assert(job.completedSamples == 0 && job.lastFrameSamples == 0);
+
+	job.Begin("image_sequence", "frames", 2, true);
+	job.SetSampleOverride(0);
+	job.SetSampleOverride(257);
+	assert(job.sampleOverride == 0);
+	job.SetSampleOverride(4);
+	assert(job.EffectiveSamples(24.5) == 4.0);
+	job.Start();
+	job.SetSampleOverride(8);
+	assert(job.sampleOverride == 4 && job.EffectiveSamples(24) == 4);
+	job.Frame(4);
+	job.Frame(4);
+	job.Complete();
+	assert(job.phase == ExportPhase::Succeeded && job.completedSamples == 8 && job.lastFrameSamples == 4);
+	assert(job.EffectiveSamples(24.5) == 24.5);
+
+	job.Begin("video", "retry.mp4", 3, true);
+	assert(job.sampleOverride == 0 && job.completedSamples == 0 && job.lastFrameSamples == 0);
+	job.SetSampleOverride(2);
+	job.Start();
+	job.Frame(2);
+	assert(job.RequestCancel());
+	job.Cancel();
+	assert(job.completedSamples == 2 && job.lastFrameSamples == 2 && job.EffectiveSamples(24) == 24);
+
+	job.Begin("video", "no-png.mp4", 1, true);
+	job.SetPngCompression(0);
+	assert(job.pngCompression == -1);
+	job.Begin("image_sequence", "manual-frames", 1);
+	job.SetPngCompression(9);
+	assert(job.pngCompression == -1);
+	job.Begin("image_sequence", "frames", 3, true);
+	job.SetPngCompression(-1);
+	job.SetPngCompression(10);
+	assert(job.pngCompression == -1);
+	job.SetPngCompression(0);
+	assert(job.pngCompression == 0);
+	job.Start();
+	job.SetPngCompression(9);
+	assert(job.pngCompression == 0);
+	job.Frame();
+	job.Cancel();
+	assert(job.pngCompression == 0 && job.frames == 1);
+	job.Begin("image_sequence", "retry-frames", 1, true);
+	assert(job.pngCompression == -1);
+	job.SetPngCompression(9);
+	job.Start();
+	job.Frame();
+	job.Complete();
+	assert(job.pngCompression == 9 && job.phase == ExportPhase::Succeeded);
+
+	ExportJob diagnostic;
+	diagnostic.Begin("image_sequence", "frames", 2, true);
+	diagnostic.plan = ExportPlan{0, 2, 24, 24, 64, 64, std::nullopt, "realistic", false, false, false};
+	diagnostic.SetSampleOverride(3);
+	diagnostic.SetPngCompression(0);
+	assert(diagnostic.plan->pngCompression == 0 && diagnostic.pngCompression == 0);
+	diagnostic.ObserveRenderIterations(1);
+	assert(diagnostic.renderIterations == 0);
+	diagnostic.Start();
+	diagnostic.ObserveRenderIterations(1);
+	diagnostic.ObserveRenderIterations(2);
+	diagnostic.ObserveRenderIterations(2);
+	assert(diagnostic.currentFrameIterations == 2 && diagnostic.renderIterations == 2);
+	diagnostic.Frame(3);
+	assert(diagnostic.frames == 1 && diagnostic.completedSamples == 3 && diagnostic.lastFrameSamples == 3);
+	assert(diagnostic.lastFrameIterations == 2 && diagnostic.currentFrameIterations == 0);
+	diagnostic.ObserveRenderIterations(3);
+	diagnostic.ObserveRenderIterations(4);
+	diagnostic.Fail("failed while writing second frame");
+	diagnostic.ObserveRenderIterations(5);
+	diagnostic.Frame(3);
+	assert(diagnostic.frames == 1 && diagnostic.completedSamples == 3 && diagnostic.renderIterations == 4);
+	assert(diagnostic.currentFrameIterations == 2 && diagnostic.lastFrameIterations == 2);
+	assert(diagnostic.plan && diagnostic.plan->renderer == "realistic" && diagnostic.plan->pngCompression == 0);
+	diagnostic.Begin("video", "next.mp4", 1, true);
+	assert(!diagnostic.plan && !diagnostic.renderIterations && !diagnostic.currentFrameIterations && !diagnostic.lastFrameIterations);
+	assert(!diagnostic.completedSamples && !diagnostic.sampleOverride && diagnostic.pngCompression == -1);
 }

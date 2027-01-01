@@ -8,10 +8,23 @@
 
 namespace CppProject
 {
+	inline QString ProjectBackupBase(const QString& projectFile)
+	{
+		QFileInfo info(projectFile);
+		const QString stem = info.completeBaseName();
+		if (projectFile.isEmpty() || info.suffix().compare("miproject", Qt::CaseInsensitive) != 0 || stem.isEmpty())
+			return {};
+		return info.absolutePath() + "/" + stem;
+	}
+
 	inline QString LatestProjectBackup(const QString& base)
 	{
+		if (base.isEmpty())
+			return {};
 		QFileInfo single(base + ".backup");
 		QFileInfo numbered(base + ".backup1");
+		for (int i = 2; !numbered.isFile() && i <= 20; ++i)
+			numbered.setFile(base + ".backup" + QString::number(i));
 		if (!single.isFile())
 			return numbered.isFile() ? numbered.filePath() : QString();
 		if (!numbered.isFile())
@@ -36,7 +49,7 @@ namespace CppProject
 	template<class Save, class Rename = BackupRename>
 	ProjectBackupResult SaveProjectBackup(const QString& base, int count, Save save, Rename rename = {})
 	{
-		if (count < 1 || count > 20)
+		if (base.isEmpty() || count < 1 || count > 20)
 			return {};
 
 		QTemporaryDir transaction(QFileInfo(base).absolutePath() + "/.backup-XXXXXX");

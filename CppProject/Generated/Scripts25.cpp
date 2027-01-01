@@ -685,6 +685,7 @@ namespace CppProject
 		
 		global::_app->popup_exportmovie = new_popup(/*"export_movie"*/ STR(101), ID_popup_export_draw, IntType(400), null_, true);
 		popup_add_button(global::_app->popup_exportmovie, /*"popup/cancel"*/ STR(304), null_, ID_popup_close, e_button_NORMAL);
+		popup_add_button(global::_app->popup_exportmovie, StringType("popup/render_queue"), null_, ID_action_show_render_queue, e_button_NORMAL);
 		popup_add_button(global::_app->popup_exportmovie, /*"popup/save"*/ STR(313), icons_SAVE, ID_action_toolbar_exportmovie_save);
 		withOne (obj_popup, global::_app->popup_exportmovie, global::_app->id)
 		{
@@ -1002,6 +1003,8 @@ namespace CppProject
 			self->tbx_grade_lift = new_textbox_ndecimals();
 			self->tbx_grade_gamma = new_textbox_decimals();
 			self->tbx_grade_gain = new_textbox_decimals();
+			self->tbx_grade_contrast = new_textbox_decimals();
+			self->tbx_grade_pivot = new_textbox_decimals();
 			self->tbx_glint_speed = new_textbox_decimals();
 			static_cast<obj_textbox*>(Obj(self->tbx_glint_speed))->suffix = /*"%"*/ STR(320);
 			self->tbx_glint_strength = new_textbox_decimals();

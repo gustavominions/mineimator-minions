@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/GradePresetFile.hpp"
+#include "Render/MaterialMapInspector.hpp"
 
 namespace CppProject
 {
@@ -532,6 +534,15 @@ namespace CppProject
 			togglebutton_add(self, /*"resources/material_format_seus"*/ STR(5139), null_, e_material_FORMAT_SEUS, idVar(global::res_edit, material_format) == e_material_FORMAT_SEUS, ID_action_res_material_format);
 			draw_togglebutton(self, /*"resources/material_format"*/ STR(5140), sVar(dx), sVar(dy));
 			tab_next(self);
+			const auto* mapResource = ObjTypeOpt(obj_resource, global::res_edit.ToInt());
+			if (mapResource && mapResource->type == e_res_type_TEXTURE && !mapResource->is_video && mapResource->ready)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("resources/material_inspector"), sVar(dx), sVar(dy),
+					sVar(dw), icons_EXTERNAL))
+					QueueMaterialMapInspector(mapResource->id);
+				tab_next(self);
+			}
 		}
 		if (idVar(global::res_edit, type) == e_res_type_SCHEMATIC || idVar(global::res_edit, type) == e_res_type_FROM_WORLD)
 		{
@@ -878,11 +889,44 @@ namespace CppProject
 			tab_control_dragger(self);
 			draw_dragger(self, StringType("render/grade_lift"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_lift), 0.01, -1.0, 1.0, 0.0, 0.01, idInt(sVar(tab), tbx_grade_lift), ID_action_project_grade_lift);
 			tab_next(self);
+			tab_control_color(self);
+			draw_button_color(self, StringType("render/grade_lift_color"), sVar(dx), sVar(dy), sVar(dw), sInt(project_grade_lift_color), c_white, false, ID_action_project_grade_lift_color);
+			tab_next(self);
 			tab_control_dragger(self);
 			draw_dragger(self, StringType("render/grade_gamma"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_gamma), 0.01, 0.1, 4.0, 1.0, 0.01, idInt(sVar(tab), tbx_grade_gamma), ID_action_project_grade_gamma);
 			tab_next(self);
+			tab_control_color(self);
+			draw_button_color(self, StringType("render/grade_gamma_color"), sVar(dx), sVar(dy), sVar(dw), sInt(project_grade_gamma_color), c_white, false, ID_action_project_grade_gamma_color);
+			tab_next(self);
 			tab_control_dragger(self);
 			draw_dragger(self, StringType("render/grade_gain"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_gain), 0.01, 0.0, 4.0, 1.0, 0.01, idInt(sVar(tab), tbx_grade_gain), ID_action_project_grade_gain);
+			tab_next(self);
+			tab_control_color(self);
+			draw_button_color(self, StringType("render/grade_gain_color"), sVar(dx), sVar(dy), sVar(dw), sInt(project_grade_gain_color), c_white, false, ID_action_project_grade_gain_color);
+			tab_next(self);
+			tab_control_dragger(self);
+			draw_dragger(self, StringType("render/grade_contrast"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_contrast), 0.01, 0.0, 4.0, 1.0, 0.01, idInt(sVar(tab), tbx_grade_contrast), ID_action_project_grade_contrast);
+			tab_next(self);
+			tab_control_dragger(self);
+			draw_dragger(self, StringType("render/grade_pivot"), sVar(dx), sVar(dy), dragger_width, sReal(project_grade_pivot), 0.01, 0.0, 1.0, 0.5, 0.01, idInt(sVar(tab), tbx_grade_pivot), ID_action_project_grade_pivot);
+			tab_next(self);
+			tab_control_button_label(self);
+			draw_button_label(self, StringType("render/grade_copy"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_copy);
+			tab_next(self);
+			tab_control_button_label(self);
+			draw_button_label(self, StringType("render/grade_paste"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL, ID_action_project_grade_paste);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_file_save"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				GradePresetFile::QueueDialog(true);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_file_load"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				GradePresetFile::QueueDialog(false);
+			tab_next(self);
+			tab_control_button_label(self);
+			if (draw_button_label(self, StringType("render/grade_reset"), sVar(dx), sVar(dy), sVar(dw), null_, e_button_NORMAL))
+				action_project_grade_apply(self, project_grade_default());
 			tab_next(self);
 			tab_collapse_end(self);
 		}

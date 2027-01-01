@@ -104,6 +104,16 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         references[cam] = rgb(path)
     assert difference(references[cam_a], references[cam_b]) > 2
     saved = Path(call("project_action", action="save")["path"])
+
+    def wait_editor_idle():
+        def idle():
+            app = call("get_app_state")
+            if (app["render_queue"]["editor_idle"] and not app["project_changed"] and
+                    Path(app["project_file"]).resolve() == saved.resolve()):
+                return app
+        return wait(idle)
+
+    wait_editor_idle()
     source = saved.read_bytes()
     before = call("get_app_state")
     assert not before["project_changed"]
@@ -126,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         assert app["project_video_width"] == before["project_video_width"]
         assert app["project_video_height"] == before["project_video_height"]
 
-    assert status()["session_only"] and not status()["jobs"]
+    assert status()["persistent"] and not status()["session_only"] and not status()["jobs"]
     existing = root / "existing.mp4"
     existing.write_bytes(b"unrelated disposable file")
     untouched = existing.read_bytes()
@@ -139,6 +149,43 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     queued = call("render_queue_add", jobs=[options(first, cam_a), options(second, cam_b)])
     assert queued["state"] == "paused" and all(j["state"] == "pending" for j in queued["jobs"])
     assert not first.exists() and not second.exists()
+    manifest = Path(queued["manifest_path"])
+    original_manifest = manifest.read_bytes()
+    first_id, second_id = (job["job_id"] for job in queued["jobs"])
+    control("move", job_id=first_id, direction="up", error=True)
+    control("move", job_id=second_id, direction="sideways", error=True)
+    control("move", job_id="missing-job", direction="up", error=True)
+    assert manifest.read_bytes() == original_manifest and status()["jobs"] == queued["jobs"]
+    reverse = control("move", job_id=first_id, direction="down")
+    assert reverse["jobs"] == list(reversed(queued["jobs"]))
+    same = control("move", job_id=first_id, direction="up")
+    assert same["jobs"] == queued["jobs"]
+    assert manifest.read_bytes() == original_manifest and existing.read_bytes() == untouched
+    assert not first.exists() and not second.exists()
+    drop_a, drop_b = root / "drop-a.mp4", root / "drop-b.mp4"
+    added = call("render_queue_add", jobs=[options(drop_a, cam_a), options(drop_b, cam_b)])
+    drop_ids = [job["job_id"] for job in added["jobs"][-2:]]
+    drop_a.write_bytes(b"keep unrelated file")
+    before_edit = manifest.read_bytes()
+    for bad in ([first_id], [first_id, second_id, *drop_ids[:1], first_id],
+                [first_id, second_id, *drop_ids[:1], "missing"]):
+        control("reorder", job_ids=bad, error=True)
+        assert status()["jobs"] == added["jobs"] and manifest.read_bytes() == before_edit
+    swapped = control("reorder", job_ids=[drop_ids[1], second_id, drop_ids[0], first_id])
+    assert [job["job_id"] for job in swapped["jobs"]] == [drop_ids[1], second_id, drop_ids[0], first_id]
+    assert jobs_by_id(swapped) == jobs_by_id(added)
+    swapped_bytes = manifest.read_bytes()
+    assert control("reorder", job_ids=[drop_ids[1], second_id, drop_ids[0], first_id]) == swapped
+    assert manifest.read_bytes() == swapped_bytes
+    for bad in ([drop_ids[0], "missing"], [drop_ids[0], drop_ids[0]], []):
+        control("remove", job_ids=bad, error=True)
+        assert status()["jobs"] == swapped["jobs"] and manifest.read_bytes() == swapped_bytes
+    removed = control("remove", job_ids=drop_ids)
+    assert [job["job_id"] for job in removed["jobs"]] == [second_id, first_id]
+    assert drop_a.read_bytes() == b"keep unrelated file" and not drop_b.exists()
+    assert json.loads(manifest.read_bytes())["next_id"] == json.loads(before_edit)["next_id"]
+    restored = control("reorder", job_ids=[first_id, second_id])
+    assert restored["jobs"] == queued["jobs"]
     control("start")
     wait(lambda: first.is_file() and second.is_file())  # no MCP status polling advances the queue
     finished = wait(lambda: (q if (q := status())["state"] == "finished" else None))
@@ -151,9 +198,19 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
         assert difference(actual, references[cam]) < difference(actual, references[other])
     check_restored()
     print("render queue advanced without polling and both native camera outputs verified")
+    output_bytes = [path.read_bytes() for path in (first, second)]
+    manifest_before = json.loads(manifest.read_bytes())
+    removed = control("remove", job_ids=[first_id, second_id])
+    assert not removed["jobs"] and not json.loads(manifest.read_bytes())["jobs"]
+    assert json.loads(manifest.read_bytes())["next_id"] == manifest_before["next_id"]
+    assert [path.read_bytes() for path in (first, second)] == output_bytes
+    assert drop_a.read_bytes() == b"keep unrelated file" and not drop_b.exists()
+    check_restored()
+    print("native queue batch reorder and selective record removal preserved immutable jobs and output files")
 
     control("clear")
     assert first.is_file() and second.is_file()
+    wait_editor_idle()
     long_output, later_output = root / "retry.mp4", root / "later.mp4"
     queued = call("render_queue_add", jobs=[
         options(long_output, cam_a, end=tempo*10, fps=24), options(later_output, cam_b)])
@@ -171,6 +228,8 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert states[retry_id]["state"] == "cancelled" and states[later_id]["state"] == "pending", cancelled
     assert states[retry_id]["frames_done"] < states[retry_id]["total_frames"]
     assert not long_output.exists() and not later_output.exists()
+    retained = Path(states[retry_id]["temporary_path"]) if states[retry_id].get("temporary_path") else None
+    retained_bytes = retained.read_bytes() if retained and retained.is_file() else None
     check_restored()
     control("retry", job_id=retry_id)
     control("resume")
@@ -179,12 +238,17 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     jobs = jobs_by_id(final)
     assert jobs[retry_id]["state"] == "succeeded" and jobs[retry_id]["attempts"] == 2, final
     assert jobs[later_id]["state"] == "succeeded" and jobs[later_id]["attempts"] == 1
+    if retained:
+        assert retained.resolve() in {Path(path).resolve() for path in jobs[retry_id]["retained_temporary_paths"]}
+        if retained_bytes is not None:
+            assert retained.read_bytes() == retained_bytes
     check_video(long_output, jobs[retry_id]["total_frames"], 24)
     check_video(later_output, jobs[later_id]["total_frames"], 10)
     check_restored()
     print("render queue pause, cancellation, retry from start and resume verified")
 
     control("clear")
+    wait_editor_idle()
     race = root / "later-collision.mp4"
     queued = call("render_queue_add", jobs=[options(race, cam_a)])
     job_id = queued["jobs"][0]["job_id"]
@@ -203,6 +267,7 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     print("render queue preserves newly occupied destination and retries only after explicit cleanup")
 
     control("clear")
+    wait_editor_idle()
     dirty_output = root / "dirty.mp4"
     queued = call("render_queue_add", jobs=[options(dirty_output, cam_b)])
     call("set_timeline_values", save_id=cube, values={"POS_X": 7})
@@ -214,5 +279,5 @@ with tempfile.TemporaryDirectory(prefix="minions-render-queue-") as tmp:
     assert call("get_app_state")["project_changed"]
     control("clear")
     assert not status()["jobs"] and existing.read_bytes() == untouched
-    assert not list(root.glob(".mineimator-render-*"))
+    assert {path.resolve() for path in root.glob(".mineimator-render-*")} <= ({retained.resolve()} if retained else set())
     print("render queue refuses changed scene without saving or replacing user data")

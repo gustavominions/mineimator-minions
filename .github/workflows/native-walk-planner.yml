@@ -3,7 +3,7 @@ name: native walk planner qa
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [pose-integration]
     paths:
       - '.github/workflows/native-walk-planner.yml'
       - 'tests/mcp_plan_walk.py'
@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: e075e4336dbf1d978dfb1521bd26a46ea5f3fbaa
           persist-credentials: false
 
       - name: install build dependencies

@@ -209,7 +209,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native matrix dependency order ABBA
+      - name: native matrix dependency order regression
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -223,13 +223,10 @@ jobs:
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/matrix-order-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_MATRIX_ORDER_STAGE=1 timeout 600 xvfb-run -a -e "$smoke/matrix-order-xvfb.log" -s "$display_args" \
+          MINEIMATOR_NATIVE_MATRIX_ORDER_TEST=1 timeout 180 xvfb-run -a -e "$smoke/matrix-order-xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/matrix-order.log" 2>&1
           grep -F 'native matrix order exact traces and actual transforms passed' "$smoke/matrix-order.log"
           grep -F 'native matrix order exact render save and reopen passed' "$smoke/matrix-order.log"
-          grep -E 'MATRIX_ORDER_STAGE reverse count=512 .*candidate=1 .*attempts=7 accepted=7' "$smoke/matrix-order.log"
-          grep -E 'MATRIX_ORDER_STAGE cycle count=128 .*candidate=1 .*attempts=7 accepted=0' "$smoke/matrix-order.log"
-          grep -F 'MATRIX_ORDER_STAGE' "$smoke/matrix-order.log"
 
       - name: report matrix order diagnostics
         if: failure()

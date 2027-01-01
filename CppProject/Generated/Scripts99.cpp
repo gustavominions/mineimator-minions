@@ -531,10 +531,6 @@ namespace CppProject
 		return false;
 	}
 	
-	int MatrixOrderStageCandidate = 0;
-	IntType MatrixOrderStageAttempted = 0;
-	IntType MatrixOrderStageAccepted = 0;
-
 	static bool tl_update_matrix_order_remaining(IntType tlamount, IntType indexmap,
 		const ArrType& dependencies, const ArrType& ordered, IntType count, ArrType& result)
 	{
@@ -659,7 +655,7 @@ namespace CppProject
 			matrix_dependencies[i] = dependencies;
 		}
 		matrixordercount = IntType(0);
-		bool remainingAttempted = false;
+		bool remainingChecked = false;
 		while (matrixordercount < tlamount)
 		{
 			BoolType matrixorderadded;
@@ -687,19 +683,13 @@ namespace CppProject
 					matrixorderadded = true;
 				}
 			}
-			if (!remainingAttempted)
+			if (!remainingChecked)
 			{
-				remainingAttempted = true;
-				if (MatrixOrderStageCandidate && matrixorderadded && tlamount - matrixordercount >= 128)
-				{
-					++MatrixOrderStageAttempted;
-					if (tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
+				remainingChecked = true;
+				if (matrixorderadded && tlamount - matrixordercount >= 128 &&
+					tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
 						matrix_ordered, matrixordercount, matrix_order))
-					{
-						++MatrixOrderStageAccepted;
-						break;
-					}
-				}
+					break;
 			}
 			if (!matrixorderadded)
 			{

@@ -68,6 +68,26 @@ def verify_frame(meta, png, camera, frame, width, height):
             "invalid native vectorscope coverage")
 
 
+def verify_motion(report, targets, frames, speed, jerk):
+    require(report["frame_count"] == len(frames) and math.isfinite(report["fps"]) and report["fps"] > 0,
+            "invalid native motion timing")
+    timelines = report["timelines"]
+    require([row["save_id"] for row in timelines] == targets, "unexpected native motion target ids")
+    for row in timelines:
+        require([sample["frame"] for sample in row["samples"]] == frames, "unexpected native motion sample frames")
+        for sample in row["samples"]:
+            for name in ("world_pos", "rot"):
+                require(len(sample[name]) == 3 and all(math.isfinite(n) for n in sample[name]),
+                        "invalid native motion sample")
+        for name in ("arc_length", "max_speed", "max_acceleration", "max_jerk"):
+            require(math.isfinite(row[name]) and row[name] >= 0, "invalid native motion metric")
+        for name, threshold in (("speed_spikes", speed), ("jerk_spikes", jerk)):
+            require(all(item["frame"] in frames and item["threshold"] == threshold and
+                        math.isfinite(item["value"]) and item["value"] > threshold for item in row[name]),
+                    "invalid native motion anomaly")
+        require(not row["foot_slides"], "unexpected native foot-slide analysis")
+
+
 def review(opts):
     out = opts.output.absolute()
     require(out.parent.is_dir() and not os.path.lexists(out), "choose a fresh output directory under an existing parent")
@@ -78,6 +98,16 @@ def review(opts):
             and all(a < b for a, b in zip(frames, frames[1:])), "choose 2 to 16 strictly increasing nonnegative frames")
     require(64 <= opts.width <= 1280 and 64 <= opts.height <= 720, "review resolution must be within 64x64 and 1280x720")
     require(1 <= opts.samples <= 16 and (opts.renderer == "realistic" or opts.samples == 1), "invalid review sample count")
+
+    targets = opts.motion_target
+    require(len(targets) <= 32 and len(set(targets)) == len(targets) and
+            all(0 < len(sid) <= 256 and sid.strip() == sid for sid in targets),
+            "choose up to 32 distinct nonempty motion target ids")
+    require(targets or (opts.speed_spike_threshold is None and opts.jerk_spike_threshold is None),
+            "motion thresholds require motion targets")
+    speed = 200.0 if opts.speed_spike_threshold is None else opts.speed_spike_threshold
+    jerk = 5000.0 if opts.jerk_spike_threshold is None else opts.jerk_spike_threshold
+    require(all(math.isfinite(n) and n >= 0 for n in (speed, jerk)), "motion thresholds must be finite and nonnegative")
 
     rid = 0
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -130,6 +160,20 @@ def review(opts):
 
     before = snapshot()
     require(frames[-1] <= before[0]["timeline_length"], "review frame is beyond the timeline")
+    motion = None
+    if targets:
+        def motion_state():
+            rows = get("get_timelines", save_ids=targets, include_keyframes=False, include_children=False)
+            require([row["save_id"] for row in rows["timelines"]] == targets, "unexpected motion target ids")
+            return rows
+
+        target_before = motion_state()
+        native = get("sample_timeline_motion", save_ids=targets, frames=frames,
+                     speed_spike_threshold=speed, jerk_spike_threshold=jerk)
+        verify_motion(native, targets, frames, speed, jerk)
+        require(snapshot() == before and motion_state() == target_before, "native editor changed during motion review")
+        motion = {"targets": targets, "speed_spike_threshold": speed, "jerk_spike_threshold": jerk,
+                  "native": native}
     images = []
     rows = []
     for i, frame in enumerate(frames):
@@ -149,6 +193,9 @@ def review(opts):
               "camera_save_id": opts.camera, "requested_frames": frames,
               "render": {"width": opts.width, "height": opts.height, "renderer": opts.renderer, "samples": opts.samples},
               "shot_context": before[1], "frames": rows}
+    if motion is not None:
+        require(motion_state() == target_before, "native motion targets changed during shot review")
+        report["motion"] = motion
     manifest = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
     out.mkdir(mode=0o700)
     for name, png in images:
@@ -168,6 +215,10 @@ def main():
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--renderer", choices=("quick", "standard", "realistic"), default="standard")
     parser.add_argument("--samples", type=int, default=1)
+    parser.add_argument("--motion-target", action="append", default=[], metavar="SAVE_ID",
+                        help="include native world motion samples for this timeline; repeat for multiple targets")
+    parser.add_argument("--speed-spike-threshold", type=float, help="world units per second; 0 disables detection")
+    parser.add_argument("--jerk-spike-threshold", type=float, help="world units per second cubed; 0 disables detection")
     parser.add_argument("--output", type=Path, required=True, help="fresh directory for previews and manifest")
     try:
         print(review(parser.parse_args()))

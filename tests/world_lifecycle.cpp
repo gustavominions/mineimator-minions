@@ -10079,6 +10079,48 @@ namespace CppProject
 					array_copy_1d(res->scenery_filter_array));
 			};
 			const char* label=layout?"async":"sync";
+			static int waitingLayout=-1, waitingPhase=-1;
+			if (phase>0)
+			{
+				auto* current=scene();
+				if (!current)
+				{
+					check(phase==3 || phase==8,"native scenery root missing before pending phase");
+					if (waitingLayout!=layout || waitingPhase!=phase)
+					{
+						std::fprintf(stderr,"native ownership %s phase=%d waiting for reopened scenery root\n",label,phase);
+						std::fflush(stderr);
+						waitingLayout=layout;
+						waitingPhase=phase;
+					}
+					return true;
+				}
+				auto* res=sceneryResource();
+				const bool importPhase=phase==1 || phase==2;
+				if (!res->ready || importPhase)
+				{
+					if (res->ready || waitingLayout!=layout || waitingPhase!=phase)
+					{
+						std::fprintf(stderr,"native ownership %s phase=%d ready=%d owner=%lld expected_owner=%lld history_top=%lld history_pos=%lld stage=%s popup_ani=%.6f popup_type=%s busy=%s\n",
+							label,phase,int(res->ready),static_cast<long long>(res->scenery_import_hobj.ToInt()),
+							static_cast<long long>(importHistory),
+							static_cast<long long>(global::_app->history_amount>0?global::_app->history.Value(0).ToInt():null_),
+							static_cast<long long>(global::_app->history_pos),qPrintable(res->load_stage.QStr()),
+							VarType(global::_app->popup_ani).ToReal(),qPrintable(global::_app->popup_ani_type.QStr()),qPrintable(global::_app->window_busy.ToStr().QStr()));
+						std::fflush(stderr);
+						waitingLayout=layout;
+						waitingPhase=phase;
+					}
+					if (!res->ready)
+					{
+						if (importPhase)
+							check(res->scenery_import_hobj==importHistory,"pending native import lost its exact owning history");
+						return true;
+					}
+					if (importPhase)
+						check(res->scenery_import_hobj==null_,"completed native import retained owning history pointer");
+				}
+			}
 			if (phase==0)
 			{
 				popup_close(scope);

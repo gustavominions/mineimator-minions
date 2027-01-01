@@ -158,11 +158,39 @@ jobs:
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           python3 "$GITHUB_WORKSPACE/tests/native_scenery_item_ownership_fixture.py" "$root"
           cd "$GITHUB_WORKSPACE/build-editor"
+          touch "$root/crash-start"
+          app="$PWD/Mine-imator"
+          command=("$app" --gfx gl --no-mcp --verbose-logs)
+          if command -v gdb >/dev/null 2>&1; then
+            export DEBUGINFOD_URLS=
+            cat > "$root/fatal.gdb" <<'GDB'
+          set pagination off
+          set confirm off
+          set auto-load off
+          set print frame-arguments scalars
+          set print elements 32
+          break CppProject::Printer::Fatal
+          commands
+          silent
+          printf "native generated ownership fatal throw-site stack\n"
+          bt 40
+          disable 1
+          continue
+          end
+          run
+          GDB
+            command=(gdb --nx --nh --batch -x "$root/fatal.gdb" --args "${command[@]}")
+          else
+            echo "stock gdb unavailable; capturing native crash report only"
+          fi
           status=0
           MINEIMATOR_NATIVE_SCENERY_ITEM_OWNERSHIP_ROOT="$root" MINEIMATOR_NATIVE_SCENERY_GENERATED_PROVENANCE=1 timeout 240 xvfb-run -a -e "$root/xvfb.log" \
-            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp --verbose-logs > "$root/bench.log" 2>&1 || status=$?
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "${command[@]}" > "$root/bench.log" 2>&1 || status=$?
           cat "$root/bench.log"
           if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          if [ -d "$PWD/crash reports" ]; then
+            find "$PWD/crash reports" -maxdepth 1 -type f -name 'crash-*.txt' -newer "$root/crash-start" -exec cp -- '{}' "$root/" \;
+          fi
           if [ "$status" != 0 ]; then
             if [ -f "$root/native-diagnostics.log" ]; then tail -120 "$root/native-diagnostics.log"; fi
             exit "$status"

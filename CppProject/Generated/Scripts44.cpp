@@ -251,6 +251,17 @@ namespace CppProject
 		global::benchmark_export_total_time = IntType(0);
 	}
 	
+	static bool mcp_sequence_needs_smoke_replay()
+	{
+		if (global::renderer_current != e_renderer_STANDARD && global::renderer_current != e_renderer_REALISTIC)
+			return false;
+		withAll (obj_timeline, global::_app->id)
+			if (self->smoke_sim_enabled > 0 && !(self->hide > 0) &&
+				(self->smoke_sim_live_preview > 0 || self->smoke_sim_baked > 0))
+				return true;
+		return false;
+	}
+
 	BoolType export_update(ScopeAny self)
 	{
 		if (sStr(window_state) == /*"export_movie"*/ STR(101) && lastExport.phase == ExportPhase::Failed)
@@ -300,23 +311,29 @@ namespace CppProject
 		{
 			if (sStr(window_state) == /*"export_movie"*/ STR(101) && sVar(exportmovie_format) == /*"png"*/ STR(112) &&
 				lastExport.mcpStarted && lastExport.type == "image_sequence" && lastExport.resumeExisting &&
+				!lastExport.resumeReplayFrame && global::render_samples == -IntType(1) &&
 				mcp_sequence_frame_valid_on_disk())
 			{
-				sReal(exportmovie_frame)++;
-				lastExport.skippedFrames++;
-				lastExport.Frame(0);
-				sVar(exportmovie_frame_last_time) = get_timer();
-				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
-				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
-				if (lastExport.frames >= lastExport.total)
+				if (mcp_sequence_needs_smoke_replay())
+					lastExport.resumeReplayFrame = true;
+				else
 				{
-					export_done_movie(self);
-					window_flash();
-					window_beep();
-					return false;
+					sReal(exportmovie_frame)++;
+					lastExport.skippedFrames++;
+					lastExport.Frame(0);
+					sVar(exportmovie_frame_last_time) = get_timer();
+					global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
+					sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+					if (lastExport.frames >= lastExport.total)
+					{
+						export_done_movie(self);
+						window_flash();
+						window_beep();
+						return false;
+					}
+					app_update_animate(self);
+					continue;
 				}
-				app_update_animate(self);
-				continue;
 			}
 			if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			{
@@ -373,7 +390,18 @@ namespace CppProject
 				if (sVar(exportmovie_format) == /*"png"*/ STR(112) && lastExport.mcpStarted && lastExport.type == "image_sequence")
 				{
 					QString failure;
-					if (!save_mcp_sequence_frame(sVar(export_surface), !global::render_background, failure))
+					bool saved;
+					if (lastExport.resumeReplayFrame)
+					{
+						saved = mcp_sequence_frame_valid_on_disk();
+						if (!saved)
+							failure = "resumed PNG invalid or missing after smoke replay";
+						else
+							lastExport.skippedFrames++;
+					}
+					else
+						saved = save_mcp_sequence_frame(sVar(export_surface), !global::render_background, failure);
+					if (!saved)
 					{
 						lastExport.Fail(failure.toStdString());
 						export_done_movie(self);

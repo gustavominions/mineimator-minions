@@ -119,7 +119,7 @@ ROTATIONS=((90,0,0),(-90,0,0),(0,0,270),(0,0,90),(0,0,0),(0,0,180))
 START=(2,64,3)
 END=(16,89,16)
 
-def create_world(base,modern,painting_only=False):
+def create_world(base,modern,faces,painting_only=False):
     world,_=create_fixture(base)
     if modern:
         dimension=world/"dimensions"/"minecraft"/"overworld"
@@ -134,6 +134,8 @@ def create_world(base,modern,painting_only=False):
     specs=[]
     if not painting_only:
         for facing,x in enumerate((3,5,7,9,11,13)):
+            if facing not in faces:
+                continue
             for rotation in range(8):
                 specs.append(("minecraft:item_frame",(x,67+5*(rotation//2),4+5*(rotation%2)),
                               facing,rotation,"minecraft:apple",False))
@@ -232,8 +234,8 @@ def painting_pixels(sid,label):
     assert max(counts)>0,(label,"positive imported painting geometry produced no visible pixel change",counts)
     return counts
 
-def export_fixture(base,label,modern,painting_only=False):
-    world,expected=create_world(base/("world-"+label),modern,painting_only)
+def export_fixture(base,label,modern,faces,painting_only=False):
+    world,expected=create_world(base/("world-"+label),modern,faces,painting_only)
     original={p:p.read_bytes() for p in world.rglob("*") if p.is_file()}
     before=call("get_app_state")
     raw=base/(label+"-attachments.schem")
@@ -270,10 +272,11 @@ def export_fixture(base,label,modern,painting_only=False):
     assert all(p.read_bytes()==data for p,data in original.items())
     return raw,raw_bytes,original,exported
 
-def frames_by_face(document,hidden=False):
+def frames_by_face(document,faces,hidden=False):
     rows=model_rows(document)
     assert len(rows["painting"])==1 and rows["painting"][0][1]["variant"]=="painting_kebab",rows
-    assert len(rows["item_frame"])==48,rows
+    amount=len(faces)*8
+    assert amount==16 and len(rows["item_frame"])==amount,rows
     by_id={r["id"]:r for r in document["timelines"]}
     templates={r["id"]:r for r in document["templates"]}
     linked=[r for r in templates.values() if "generated_apple_template" in r]
@@ -283,7 +286,7 @@ def frames_by_face(document,hidden=False):
     assert templates[tpl]["type"]=="item" and item["name"]=="item/apple" and item["3d"],item
     assert not any(item.get(key,False) for key in ("face_camera","bounce","spin")),item
     owners={r["generated_attachment_owner"]:r for r in by_id.values() if "generated_attachment_owner" in r}
-    assert len(owners)==48 and sum(r["type"]=="item" for r in by_id.values())==48,owners
+    assert len(owners)==amount and sum(r["type"]=="item" for r in by_id.values())==amount,owners
     found={}
     for sid,state in rows["item_frame"]:
         assert state["type"]=="normal" and state["variant"]=="item_frame",state
@@ -315,7 +318,7 @@ def frames_by_face(document,hidden=False):
         key=(face,rotation)
         assert key not in found,(key,found)
         found[key]=(sid,part,child["id"],live["world_pos"],geometry["world_pos"],apple["world_pos"])
-    assert set(found)=={(face,rotation) for face in range(6) for rotation in range(8)}
+    assert set(found)=={(face,rotation) for face in faces for rotation in range(8)}
     return rows["painting"][0][0],tpl,found
 
 def changed_pixels(a,b):
@@ -354,7 +357,7 @@ def frame_pixels(found,painting,label,expected=None):
         assert call("set_timeline_flags",save_id=item,hide=True)["hide"]
         assert call("set_timeline_flags",save_id=part,hide=True)["hide"]
     assert not call("set_timeline_flags",save_id=painting_part,hide=False)["hide"]
-    for face in range(6):
+    for face in sorted({key[0] for key in found}):
         masks=[]
         for rotation in range(8):
             a,b=images[(face,rotation)][:2]
@@ -375,11 +378,11 @@ def import_scene(path):
     ready(path.name)
     return result
 
-def exercise(base,modern):
-    label="modern" if modern else "legacy"
+def exercise(base,modern,faces):
+    label=("modern" if modern else "legacy")+"-"+str(faces[0])+"-"+str(faces[1])
     call("project_action",action="new",name="attachments-"+label,folder=str(base/("project-"+label)))
-    raw,raw_bytes,original,exported=export_fixture(base,label,modern)
-    assert len(exported["Entities"])==54
+    raw,raw_bytes,original,exported=export_fixture(base,label,modern,faces)
+    assert len(exported["Entities"])==22
     source=raw
     if modern:
         nbt=gzip.decompress(raw_bytes)
@@ -401,11 +404,11 @@ def exercise(base,modern):
     delta=loaded["timeline_count"]-before["timeline_count"]
     print("native filled attachment import "+json.dumps({"layout":label,"source_size":len(source_bytes),
         "initial_created":imported["created_count"],"final_created":delta},sort_keys=True),flush=True)
-    assert delta==1+48*3+2,(label,imported,loaded)
+    assert delta==1+16*3+2,(label,imported,loaded)
     assert (imported["created_count"]<delta) if modern else (imported["created_count"]==delta)
     project=Path(call("project_action",action="save")["path"])
     doc=json.loads(project.read_bytes())
-    painting,tpl,found=frames_by_face(doc)
+    painting,tpl,found=frames_by_face(doc,faces)
     semantic={key:value[3:] for key,value in found.items()}
     assert call("history_action",action="undo")["ok"]
     assert call("get_app_state")["timeline_count"]==before["timeline_count"]
@@ -416,7 +419,7 @@ def exercise(base,modern):
     saved=call("project_action",action="save")
     assert saved["saved"]
     doc=json.loads(project.read_bytes())
-    painting,tpl,found=frames_by_face(doc)
+    painting,tpl,found=frames_by_face(doc,faces)
     assert {key:value[3:] for key,value in found.items()}==semantic
     print("native filled attachment import undo redo "+label,flush=True)
     configure()
@@ -431,7 +434,7 @@ def exercise(base,modern):
     cache.unlink()
     assert call("project_action",action="open",path=str(project))["loaded"]
     ready(source.name)
-    reopened=frames_by_face(json.loads(project.read_bytes()),hidden=True)
+    reopened=frames_by_face(json.loads(project.read_bytes()),faces,hidden=True)
     assert reopened==(painting,tpl,found) and project.read_bytes()==project_bytes
     assert cache.is_file(),cache
     regenerated=frame_pixels(found,painting,label+"-reopened",images)
@@ -443,7 +446,7 @@ def exercise(base,modern):
     print("native filled attachment regenerated stable IDs and exact renders "+label,flush=True)
 
     call("project_action",action="new",name="painting-control-"+label,folder=str(base/("control-"+label)))
-    control,control_bytes,control_original,_=export_fixture(base,label+"-painting-only",modern,True)
+    control,control_bytes,control_original,_=export_fixture(base,label+"-painting-only",modern,faces,True)
     import_scene(control)
     configure()
     control_project=Path(call("project_action",action="save")["path"])
@@ -458,8 +461,14 @@ def exercise(base,modern):
     assert control.read_bytes()==control_bytes and all(p.read_bytes()==data for p,data in control_original.items())
     assert call("project_action",action="save")["saved"]
     print("native filled attachment painting unchanged "+label,flush=True)
+    return set(found)
 
 with tempfile.TemporaryDirectory(prefix="minions-filled-frame-import-") as tmp:
     base=Path(tmp).resolve()
-    exercise(base,opts.layout=="modern")
+    covered=set()
+    for faces in ((0,1),(2,3),(4,5)):
+        current=exercise(base,opts.layout=="modern",faces)
+        assert not covered.intersection(current),current
+        covered.update(current)
+    assert covered=={(face,rotation) for face in range(6) for rotation in range(8)}
     print("native filled ordinary apple all six directions and eight rotations, unsupported filled absent, raw NBT, undo redo regeneration and painting exact",flush=True)

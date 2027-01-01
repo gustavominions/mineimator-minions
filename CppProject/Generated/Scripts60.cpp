@@ -411,7 +411,7 @@ namespace CppProject
 		QSet<IntType> provisional;
 		QSet<StringType> reservedIncoming;
 		QVector<QPair<VarType*, StringType>> assignments;
-		bool identityBatch = true;
+		bool identityBatch = global::load_format >= e_project_FORMAT_110_PRE_1;
 		const auto claim = [&](IntType id, BoolType loaded, VarType& saveId, const VarType& loadId) {
 			if (!identityBatch || !loaded)
 				return;

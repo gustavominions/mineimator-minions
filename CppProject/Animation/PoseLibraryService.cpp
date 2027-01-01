@@ -104,6 +104,60 @@ namespace CppProject
 	}
 
 
+	static bool CheckSampledPoseLimits(obj_timeline* part, const QJsonArray& rotations)
+	{
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const IntType channel = e_value_ROT_X + axis;
+			const RealType value = rotations[axis].toDouble();
+			if (tl_value_clamp_constraint(ScopeAny(part->id), channel,
+				tl_value_clamp(channel, value)).ToReal() != value)
+				return false;
+		}
+		return true;
+	}
+
+	static bool SamplePoseLimits(obj_timeline* part, const QJsonArray& rotations,
+		const std::array<obj_timeline*, 3>& sources, size_t index)
+	{
+		while (index < sources.size() && !sources[index])
+			++index;
+		if (index == sources.size())
+			return CheckSampledPoseLimits(part, rotations);
+		auto* child = sources[index];
+		QScopedValueRollback value(child->value);
+		QScopedValueRollback prev(child->keyframe_prev);
+		QScopedValueRollback current(child->keyframe_current);
+		QScopedValueRollback next(child->keyframe_next);
+		QScopedValueRollback progress(child->keyframe_progress);
+		QScopedValueRollback eased(child->keyframe_progress_ease);
+		QScopedValueRollback animate(child->keyframe_animate);
+		QScopedValueRollback transition(child->keyframe_transition);
+		QScopedValueRollback valid(child->keyframe_value_cache_valid);
+		QScopedValueRollback reuse(child->keyframe_value_cache_reuse);
+		QScopedValueRollback channels(child->keyframe_value_cache_channels);
+		QScopedValueRollback cacheCurrent(child->keyframe_value_cache_current);
+		QScopedValueRollback cacheNext(child->keyframe_value_cache_next);
+		QScopedValueRollback cacheAnimate(child->keyframe_value_cache_animate);
+		QScopedValueRollback cacheStart(child->keyframe_value_cache_start);
+		QScopedValueRollback flags(child->update_value_flags);
+		tl_update_values(ScopeAny(child->id), true);
+		return SamplePoseLimits(part, rotations, sources, index + 1);
+	}
+
+	static bool CheckDestinationPoseLimits(obj_timeline* part, const QJsonArray& rotations, RealType frame)
+	{
+		const auto sources = TimelineEditLimitSources(part);
+		if (!sources[0] && !sources[1] && !sources[2])
+			return CheckSampledPoseLimits(part, rotations);
+		QScopedValueRollback marker(global::_app->timeline_marker);
+		global::_app->timeline_marker = frame;
+		QScopedValueRollback value(part->value);
+		QScopedValueRollback matrix(part->update_matrix);
+		QScopedValueRollback applied(part->modifier_values_applied);
+		return SamplePoseLimits(part, rotations, sources, 0);
+	}
+
 	PoseActionResult ApplyNativePose(obj_timeline* root, const QJsonObject& pose, RealType frame, bool grouped)
 	{
 		if (global::frame_inline_target != null_)
@@ -166,13 +220,12 @@ namespace CppProject
 					return PoseError("Pose key is not in the native timeline list: " + it.key());
 				Target target{part, index, {}, {}, false};
 				const auto rotations = it.value().toObject()["rotation"].toArray();
+				if (!CheckDestinationPoseLimits(part, rotations, frame))
+					return PoseError("Pose rotation is outside native limits: " + it.key());
 				for (int axis = 0; axis < 3; ++axis)
 				{
 					const IntType channel = e_value_ROT_X + axis;
 					const RealType value = rotations[axis].toDouble();
-					if (tl_value_clamp_constraint(ScopeAny(part->id), channel,
-						tl_value_clamp(channel, value)).ToReal() != value)
-						return PoseError("Pose rotation is outside native limits: " + it.key());
 					target.before[axis] = key->value.Value(channel);
 					target.after[axis] = target.before[axis];
 					if (target.before[axis].ToReal() != value)

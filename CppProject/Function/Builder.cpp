@@ -6,6 +6,7 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Buffer.hpp"
 #include "Render/BlockPos.hpp"
+#include "World/SchematicPaletteIndex.hpp"
 
 namespace CppProject
 {
@@ -274,11 +275,14 @@ namespace CppProject
 		IntType legacyDataArray = self->sch_legacy_data_array;
 		IntType legacyAddArray = self->sch_legacy_add_array;
 
+		const bool useIndex = !self->builder_scenery_legacy && paletteBlocks.Size() >= 64;
+
 		// Populate sections with schematic data
 		#pragma OPENMP_FOR(1) reduction(+:numTimelines)
 		for (IntType s = 0; s < Builder::sections.Size(); s++)
 		{
 			Section* section = Builder::sections[s];
+			SchematicSectionPaletteIndex lookup;
 
 			IntType b = 0;
 			for (IntType sz = 0; sz < section->builder.size.z; sz++)
@@ -349,7 +353,7 @@ namespace CppProject
 						numTimelines++;
 				}
 
-				section->builder.paletteIndices[b] = section->AddBuilderState(state);
+				section->builder.paletteIndices[b] = useIndex ? lookup.Add(section, state) : section->AddBuilderState(state);
 			}
 
 			section->builder.palette.Trim();

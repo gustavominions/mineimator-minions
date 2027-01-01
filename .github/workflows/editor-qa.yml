@@ -446,6 +446,10 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
             grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SCHEMATIC_PALETTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/schematic-palette-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/schematic-palette.log" 2>&1
+            test "$(grep -cF 'SCHEM_PALETTE_DETERMINISTIC' "$smoke/schematic-palette.log")" = 2
+            grep -F 'native schematic palette exact order indices mesh render and reopen passed' "$smoke/schematic-palette.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_FLAT_MODEL_CREATION_TEST=1 timeout 180 xvfb-run -a -e "$smoke/flat-model-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/flat-model.log" 2>&1
             grep -F 'native flat model creation exact hierarchy transforms render fallback and reopen passed' "$smoke/flat-model.log"

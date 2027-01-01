@@ -11385,7 +11385,7 @@ namespace CppProject
 						}
 						return frame->image;
 					};
-					const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets.ToInt());
+					const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
 					if(!assets)throw QString("native pack alias model inventory missing");
 					QJsonArray names,records;
 					QHash<IntType,QString> digests;

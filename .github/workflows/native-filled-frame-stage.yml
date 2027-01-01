@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/native-filled-frame-stage.yml'
       - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts*.cpp'
+      - 'CppProject/Generated/Scripts.hpp'
+      - 'CppProject/World/SceneryAttachmentOwnership.hpp'
       - 'tests/native_filled_frame_fixture.py'
 
 permissions:

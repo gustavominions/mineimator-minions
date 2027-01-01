@@ -321,7 +321,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         actual=unit(sub(world(forwards[i]),world(eyes[i])))
         assert dot(actual,desired)>.95,(desired,actual)
         face_evidence.append({"desired":desired,"native_forward":actual,"dot":dot(actual,desired)})
-    print("native dialogue inward face proxies "+json.dumps({"label":label,"actors":face_evidence}),flush=True
+    print("native dialogue inward face proxies "+json.dumps({"label":label,"actors":face_evidence}),flush=True)
     coincident=controller("degenerate line control",world(actors[0]))
     call("select_timelines",save_ids=actors)
     pose(frame)

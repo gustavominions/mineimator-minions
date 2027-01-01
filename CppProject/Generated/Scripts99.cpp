@@ -12,6 +12,8 @@
 #include "Asset/DataStructure.hpp"
 #include <functional>
 #include <queue>
+#include <QSet>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -745,8 +747,72 @@ namespace CppProject
 		return matrix_order;
 	}
 	
+	struct PoseDeferredIndex
+	{
+		static bool Compatible(const VarType& value)
+		{
+			return value.IsInt() && !value.IsVariantRef() &&
+				value.Int() >= -(IntType(1) << 53) && value.Int() <= (IntType(1) << 53);
+		}
+
+		void Append(const ArrType& values)
+		{
+			const VarType& value = values.ValueRef(values.Size() - 1);
+			if (!Compatible(value))
+			{
+				index.reset();
+				disabled = true;
+				return;
+			}
+			index->insert(value.Int());
+			++indexedSize;
+		}
+
+		bool Contains(VarType& value, const ArrType& values)
+		{
+			if (!disabled && Compatible(value))
+			{
+				if (index && indexedSize != values.Size())
+				{
+					index.reset();
+					disabled = true;
+				}
+				if (!index && !disabled && ++queries >= 64)
+				{
+					auto ids = std::make_unique<QSet<IntType>>();
+					ids->reserve(values.Size());
+					for (IntType i = 0; i < values.Size(); ++i)
+					{
+						const VarType& v = values.ValueRef(i);
+						if (!Compatible(v))
+						{
+							disabled = true;
+							break;
+						}
+						ids->insert(v.Int());
+					}
+					if (!disabled)
+					{
+						indexedSize = values.Size();
+						index = std::move(ids);
+					}
+				}
+				if (index)
+					return index->contains(value.Int());
+			}
+			return array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(value));
+		}
+
+		std::unique_ptr<QSet<IntType>> index;
+		IntType indexedSize = 0;
+		int queries = 0;
+		bool disabled = false;
+	};
+
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
+		PoseDeferredIndex poseDeferred;
+		const ArrType& poseDeferredArray = global::_app->project_inherit_pose_array;
 		IntType tlamount, start;
 		BoolType matrixchanged, viewupdate, worldupdate;
 		VarType matrix_order;
@@ -805,7 +871,11 @@ namespace CppProject
 			if (updateik && !updatepose && (idVar(curtl, type) == e_tl_type_CHARACTER || idVar(curtl, type) == e_tl_type_EQUIPMENT || idVar(curtl, type) == e_tl_type_SPECIAL_BLOCK || idVar(curtl, type) == e_tl_type_MODEL))
 				for (IntType t = IntType(0); t < ds_list_size(idInt(curtl, tree_list)); t++)
 					if (idVar(DsList(idInt(curtl, tree_list)).Value(t), inherit_pose) > 0)
+					{
 						global::_app->project_inherit_pose_array.Append(DsList(idInt(curtl, tree_list)).Value(t));
+						if (poseDeferred.index)
+							poseDeferred.Append(poseDeferredArray);
+					}
 			if (idVar(curtl, value).Value(e_value_MODIFIER_SHAKE) > 0 && idBool(curtl, modifier_shake_update))
 			{
 				idBool(curtl, update_matrix) = true;
@@ -818,7 +888,10 @@ namespace CppProject
 				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
-			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl)))
+			if (updateik && !updatepose && poseDeferredArray.Size() > 0 &&
+				(poseDeferredArray.Size() < 64
+					? array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl))
+					: poseDeferred.Contains(curtl, poseDeferredArray)))
 			{
 				idBool(curtl, update_matrix) = false;
 				continue;

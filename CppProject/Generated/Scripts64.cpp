@@ -12,6 +12,12 @@
 #include "Animation/ChannelCurveRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "../Library/ProjectResourceCopy.hpp"
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <cstring>
 
 namespace CppProject
 {
@@ -208,6 +214,130 @@ namespace CppProject
 		return file_exists_lib(localPath) ? localPath : packs_directory_get() + filename;
 	}
 
+	static bool project_smoke_owned_directory(const QString& path)
+	{
+		const QFileInfo info(path);
+		return !info.isSymLink() && info.isDir() && info.canonicalFilePath() == path;
+	}
+
+	static bool project_smoke_path_present(const QString& path)
+	{
+		const QFileInfo info(path);
+		return info.exists() || info.isSymLink();
+	}
+
+	struct ProjectSmokeCopy
+	{
+		QStringList files, directories;
+
+		bool makeDirectory(const QString& path)
+		{
+			const QFileInfo info(path);
+			if (!QDir(info.absolutePath()).mkdir(info.fileName()))
+				return false;
+			directories.append(path);
+			return project_smoke_owned_directory(path);
+		}
+
+		void rollback()
+		{
+			for (auto i = files.crbegin(); i != files.crend(); ++i)
+			{
+				const QFileInfo info(*i);
+				if (!info.isSymLink() && info.isFile() && info.canonicalFilePath() == *i)
+					QFile::remove(*i);
+			}
+			for (auto i = directories.crbegin(); i != directories.crend(); ++i)
+				if (project_smoke_owned_directory(*i))
+					QDir().rmdir(*i);
+		}
+	};
+
+	static bool project_copy_smoke_bakes(ScopeAny self, const StringType& oldFolder,
+		const StringType& newFolder, ProjectSmokeCopy& copy)
+	{
+		if (oldFolder == newFolder)
+			return true;
+		const QString srcProject = QFileInfo(oldFolder.QStr()).canonicalFilePath();
+		const QString dstProject = QFileInfo(newFolder.QStr()).canonicalFilePath();
+		if (!srcProject.isEmpty() && srcProject == dstProject)
+			return true;
+
+		static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9_-]{1,128}\\z"));
+		static const QRegularExpression framePattern(QStringLiteral("^frame_(0|[1-9][0-9]{0,9})\\.vxsmoke\\z"));
+		const QString srcRoot = QDir(srcProject).filePath(".mine-imator-volume-cache");
+		const QString dstRoot = QDir(dstProject).filePath(".mine-imator-volume-cache");
+		withAll (obj_timeline, self->id)
+		{
+			if (!(self->smoke_sim_baked > 0))
+				continue;
+			if (srcProject.isEmpty() || dstProject.isEmpty() || !project_smoke_owned_directory(srcProject) ||
+				!project_smoke_owned_directory(dstProject))
+				return false;
+			const QString sid = self->save_id.ToStr().QStr();
+			if (!idPattern.match(sid).hasMatch())
+				return false;
+			if ((project_smoke_path_present(srcRoot) && !project_smoke_owned_directory(srcRoot)) ||
+				(project_smoke_path_present(dstRoot) && !project_smoke_owned_directory(dstRoot)))
+				return false;
+
+			const QString src = QDir(srcRoot).filePath(sid);
+			const QString dst = QDir(dstRoot).filePath(sid);
+			if (project_smoke_path_present(dst))
+				return false;
+			if (!project_smoke_path_present(src))
+				continue;
+			if (!project_smoke_owned_directory(src) || !QFileInfo(src).isReadable())
+				return false;
+
+			QDirIterator frames(src, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+			while (frames.hasNext())
+			{
+				frames.next();
+				const QFileInfo info = frames.fileInfo();
+				const auto match = framePattern.match(info.fileName());
+				if (!match.hasMatch())
+					continue;
+				bool indexOk = false;
+				const quint32 index = match.captured(1).toUInt(&indexOk);
+				const QString source = QDir(src).filePath(info.fileName());
+				if (!indexOk || info.isSymLink() || !info.isFile() || info.canonicalFilePath() != source)
+					return false;
+
+				QFile input(source);
+				if (!input.open(QIODevice::ReadOnly))
+					return false;
+				const QByteArray bytes = input.read(20 + 64 * 64 * 64 + 1);
+				quint32 header[5] = {};
+				if (bytes.size() < int(sizeof(header)) || input.error() != QFileDevice::NoError || !input.atEnd())
+					return false;
+				std::memcpy(header, bytes.constData(), sizeof(header));
+				if (header[0] != 0x4D535856u || header[4] != index ||
+					header[1] < 8 || header[1] > 64 || header[2] < 8 || header[2] > 64 ||
+					header[3] < 8 || header[3] > 64 ||
+					bytes.size() != int(sizeof(header) + header[1] * header[2] * header[3]))
+					return false;
+
+				if (!project_smoke_path_present(dstRoot) && !copy.makeDirectory(dstRoot))
+					return false;
+				if (!project_smoke_owned_directory(dstRoot))
+					return false;
+				if (!project_smoke_path_present(dst) && !copy.makeDirectory(dst))
+					return false;
+				if (!project_smoke_owned_directory(dst) || !copy.directories.contains(dst))
+					return false;
+				const QString target = QDir(dst).filePath(info.fileName());
+				QFile output(target);
+				if (project_smoke_path_present(target) || !output.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+					return false;
+				copy.files.append(target);
+				if (output.write(bytes) != bytes.size() || !output.flush())
+					return false;
+			}
+		}
+		return true;
+	}
+
 	BoolType project_save_as_to(ScopeAny self, StringType dirname, VarType name, VarType author, VarType description, BoolType strict)
 	{
 		log({ /*"Saving project as new"*/ STR(3517), dirname });
@@ -262,8 +392,10 @@ namespace CppProject
 				if (resourcesSaved && self->id != global::mc_res)
 					resourcesSaved = saveResource(self);
 		}
-		if (!resourcesSaved || !project_save(self))
+		ProjectSmokeCopy smokeCopy;
+		if (!resourcesSaved || !project_copy_smoke_bakes(self, oldFolder, dirname, smokeCopy) || !project_save(self))
 		{
+			smokeCopy.rollback();
 			sVar(project_name) = oldName;
 			sVar(project_author) = oldAuthor;
 			sVar(project_description) = oldDescription;
@@ -1093,7 +1225,7 @@ namespace CppProject
 				json_save_var_color(/*"planar_mirror_tint"*/ STR(3423), sVar(planar_mirror_tint));
 			}
 		}
-		if (sVar(smoke_sim_enabled) > 0 && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
+		if ((sVar(smoke_sim_enabled) > 0 || sVar(smoke_sim_baked) > 0) && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
 			sVar(type) == e_tl_type_SPHERE || sVar(type) == e_tl_type_CYLINDER || sVar(type) == e_tl_type_CONE))
 		{
 			json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));

@@ -105,7 +105,18 @@ for label,parent_scale in (("shear",2),("uniform",1)):
                 return image
             image=render()
             assert render()==image
-            assert call("get_app_state")==state and {sid:read(sid) for sid in ids}==rows
+            after_state=call("get_app_state")
+            after_rows={sid:read(sid) for sid in ids}
+            if after_state!=state or after_rows!=rows:
+                app_changes={key:[state.get(key),after_state.get(key)] for key in sorted(set(state)|set(after_state))
+                             if state.get(key)!=after_state.get(key)}
+                row_changes={sid:{key:[rows[sid].get(key),after_rows[sid].get(key)]
+                                  for key in sorted(set(rows[sid])|set(after_rows[sid]))
+                                  if rows[sid].get(key)!=after_rows[sid].get(key)}
+                             for sid in ids if rows[sid]!=after_rows[sid]}
+                print("native copy rotation snapshot difference",label,name,
+                      json.dumps({"app":app_changes,"rows":row_changes},sort_keys=True),flush=True)
+            assert after_state==state and after_rows==rows,(label,name)
             assert project.read_bytes()==source and seed.read_bytes()==seed_bytes
             (root/f"{label}-{name}.png").write_bytes(image)
             print("native copy rotation basis",label,name,json.dumps({"owner":owner_basis,

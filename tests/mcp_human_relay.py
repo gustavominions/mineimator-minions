@@ -426,19 +426,117 @@ for camera,start,end,frames in ((wide,0,15,[0,5,10]),(medium,15,31,[15,20,25,30]
     exports.append({"camera":camera,"frames":frames,"status":status})
 assert project.read_bytes()==source
 selected=[0,12,18,30]
+
+
+def scene_snapshot(f):
+    pose(f)
+    app,listed,project_bytes=state()
+    ids=sorted(row["save_id"] for row in listed["timelines"])
+    rows={}
+    for offset in range(0,len(ids),32):
+        response=call("get_timelines",save_ids=ids[offset:offset+32],include_keyframes=True,include_children=False)
+        rows.update({row["save_id"]:row for row in response["timelines"]})
+    assert sorted(rows)==ids
+    return {"app":app,"timeline_ids":ids,"timelines":rows,"render":call("get_render_capabilities"),
+            "environment":call("get_environment"),"grading":call("get_color_grading"),
+            "camera_lenses":{sid:call("get_camera_lens",camera_save_id=sid) for sid in (wide,medium)},
+            "camera_effects":{sid:call("list_camera_effects",camera_save_id=sid) for sid in (wide,medium)},
+            "resources":call("list_resources"),"assets":call("get_asset_diagnostics"),
+            "poses":{sid:call("capture_pose",save_id=sid)["pose"] for sid in actors},
+            "ik":{sid:call("configure_ik",save_id=sid) for sid in limbs},
+            "source_sha256":digest(project_bytes)}
+
+
+def differences(old,new,path=""):
+    if old==new:
+        return []
+    if isinstance(old,dict) and isinstance(new,dict):
+        return [entry for key in sorted(old.keys()|new.keys())
+                for entry in differences(old.get(key,"<missing>"),new.get(key,"<missing>"),f"{path}/{key}")]
+    if isinstance(old,list) and isinstance(new,list) and len(old)==len(new):
+        return [entry for i,(a,b) in enumerate(zip(old,new)) for entry in differences(a,b,f"{path}/{i}")]
+    return [{"path":path,"before":old,"after":new}]
+
+
+def authored_rows(snapshot):
+    def authored(row):
+        value={k:v for k,v in row.items() if k not in ("id","selected","world_pos")}
+        value["keyframes"]=[{k:v for k,v in key.items() if k not in ("id","selected")} for key in row["keyframes"]]
+        return value
+    return {sid:authored(row) for sid,row in snapshot["timelines"].items()}
+
+
+def image_diff(a,b):
+    pixels=[(i//3%width,i//3//width,tuple(a[i:i+3]),tuple(b[i:i+3])) for i in range(0,len(a),3) if a[i:i+3]!=b[i:i+3]]
+    result={"changed_pixels":len(pixels),"before_sha256":digest(a),"after_sha256":digest(b)}
+    if pixels:
+        result["bbox"]=[min(p[0] for p in pixels),min(p[1] for p in pixels),
+                        max(p[0] for p in pixels)+1,max(p[1] for p in pixels)+1]
+        result["max_channel_delta"]=max(abs(a-b) for p in pixels for a,b in zip(p[2],p[3]))
+        result["first_changed_pixels"]=pixels[:24]
+    return result
+
+
+pre={}
+failures=[]
+diagnostics={}
+for f in selected:
+    camera=wide if f<15 else medium
+    snapshot=scene_snapshot(f)
+    image,_=preview(camera,f,f"before-reopen-{f:02d}")
+    repeat,_=preview(camera,f,f"before-reopen-repeat-{f:02d}")
+    pre[f]=(snapshot,image,repeat)
+    if image!=images[f] or repeat!=image:
+        failures.append(("pre-reopen render mismatch",f))
+assert project.read_bytes()==source
 assert call("project_action",action="open",path=str(project))["loaded"]
 call("select_timelines",save_ids=[actors[0]])
 for f in selected:
     camera=wide if f<15 else medium
-    pose(f)
+    after=scene_snapshot(f)
     actual,_=preview(camera,f,f"reopened-{f:02d}")
-    assert actual==images[f],("reopened shot differs",f)
-    row=contact(f)
-    expected=records[f//3]
-    assert math.dist(row["case"],expected["case"])<1e-5 and all(math.dist(a,b)<1e-5 for a,b in zip(row["feet"],expected["feet"])),(f,row,expected)
-    for hand,prior in zip(row["hands"],expected["hands"]):
-        assert abs(hand["grip_distance"]-prior["grip_distance"])<1e-4 and max(math.dist(a,b) for a,b in zip(hand["joints"],prior["joints"]))<1e-4,(f,hand,prior)
+    repeat,_=preview(camera,f,f"reopened-repeat-{f:02d}")
+    before,before_image,before_repeat=pre[f]
+    raw_diff=differences(before,after)
+    authored_diff=differences(authored_rows(before),authored_rows(after))
+    render_diff={key:differences(before[key],after[key],key) for key in ("render","environment","grading","camera_lenses","camera_effects","poses","ik","resources","assets")}
+    relevant_app=("project_name","project_folder","project_file","project_changed","project_video_width","project_video_height",
+                  "timeline_marker","timeline_length","project_tempo","timeline_playing","timeline_repeat_mode",
+                  "project_render_samples","project_render_shadows","project_render_planar_mirrors","project_render_smoke_simulation",
+                  "window_state","active_camera_save_id","selected_save_ids")
+    app_diff=differences({key:before["app"].get(key) for key in relevant_app},
+                         {key:after["app"].get(key) for key in relevant_app},"app")
+    pixel_diffs={"original_vs_pre":image_diff(images[f],before_image),
+                 "pre_repeat":image_diff(before_image,before_repeat),
+                 "pre_vs_reopen":image_diff(before_image,actual),
+                 "original_vs_reopen":image_diff(images[f],actual),
+                 "reopen_repeat":image_diff(actual,repeat)}
+    diagnostics[f]={"pixels":pixel_diffs,"raw_diff":raw_diff,"authored_diff":authored_diff,
+                    "render_scene_diff":render_diff,"app_diff":app_diff,"before":before,"after":after}
+    if actual!=images[f] or repeat!=actual:
+        failures.append(("reopened shot differs",f))
+    if authored_diff or app_diff or before["source_sha256"]!=after["source_sha256"]:
+        failures.append(("reopened authored scene differs",f))
+    if any(pixel_diffs[k]["changed_pixels"] for k in pixel_diffs) or authored_diff or app_diff:
+        print("native relay reopen diagnostic "+json.dumps({"frame":f,"pixels":pixel_diffs,
+            "authored_diff":authored_diff[:24],"app_diff":app_diff,"raw_diff_count":len(raw_diff),
+            "render_scene_diff_counts":{k:len(v) for k,v in render_diff.items()},
+            "render_scene_diff_first":{k:v[:8] for k,v in render_diff.items() if v}},sort_keys=True),flush=True)
+    try:
+        row=contact(f)
+        expected=records[f//3]
+        assert math.dist(row["case"],expected["case"])<1e-5 and all(math.dist(a,b)<1e-5 for a,b in zip(row["feet"],expected["feet"])),(f,row,expected)
+        for hand,prior in zip(row["hands"],expected["hands"]):
+            assert abs(hand["grip_distance"]-prior["grip_distance"])<1e-4 and max(math.dist(a,b) for a,b in zip(hand["joints"],prior["joints"]))<1e-4,(f,hand,prior)
+    except AssertionError as error:
+        failures.append(("reopened contact differs",f,str(error)))
+        print(f"native relay reopened contact mismatch frame={f}: {error}",flush=True)
 assert project.read_bytes()==source
+if failures:
+    (root/"reopen-diagnostics.json").write_text(json.dumps({"failures":failures,"source_sha256":digest(source),
+        "authored_project":json.loads(source),"frames":diagnostics},indent=2)+"\n")
+    print("native relay strict reopen failures "+json.dumps(failures),flush=True)
+assert not failures,failures
 sheet_frames=[0,12,15,18,25,30]
 sheet=[]
 for start in range(0,len(sheet_frames),3):

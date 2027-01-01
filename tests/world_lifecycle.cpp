@@ -5530,7 +5530,36 @@ namespace CppProject
 				phase = 1;
 				return true;
 			}
+			if (scenario == 4 && phase == 2)
+			{
+				if (!lastExport.Active())
+					return true;
+				if (main->renderer != e_renderer_STANDARD)
+					throw QString("preview pressure not suspended during direct sequence");
+				second->show = true;
+				global::_app->setting_view_second_show = true;
+				view_toggle_render(scope);
+				if (second->renderer != e_renderer_REALISTIC || main->renderer != e_renderer_STANDARD)
+					throw QString("deliberate secondary viewport toggle failed");
+				viewState = projection();
+				phase = 3;
+				return true;
+			}
+			if (scenario == 4 && phase == 3)
+			{
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				phase = 4;
+				return true;
+			}
 			auto* window = dialog();
+			if (scenario == 4 && (!window || !window->isVisible()))
+			{
+				if (lastExport.Active() || global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				script_execute(scope, {ID_action_show_render_queue});
+				return true;
+			}
 			if (!window || !window->isVisible())
 				throw QString("missing native queue dialog");
 			auto* cameras = window->findChild<QComboBox*>("queueCamera");
@@ -5628,19 +5657,6 @@ namespace CppProject
 			{
 				if (!lastExport.Active())
 					return true;
-				if (scenario == 4)
-				{
-					if (main->renderer != e_renderer_STANDARD)
-						throw QString("preview pressure not suspended during direct sequence");
-					second->show = true;
-					global::_app->setting_view_second_show = true;
-					view_toggle_render(scope);
-					if (second->renderer != e_renderer_REALISTIC || main->renderer != e_renderer_STANDARD)
-						throw QString("deliberate secondary viewport toggle failed");
-					viewState = projection();
-					phase = 3;
-					return true;
-				}
 				if (table->item(0,3)->text() != "running")
 					return true;
 				if (scenario == 1)

@@ -3249,6 +3249,296 @@ namespace CppProject
 
 	extern bool ModelTreeReloadLookupControl(IntType fileList,IntType owner,const QVector<VarType>& names,bool expectIndexed);
 
+	extern bool PathFollowerControl(const QVector<IntType>& paths,bool expectIndexed,int repeats);
+
+	static void CheckNativePathFollowerFanout(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		for(int fixture:{8,16,128,-1})
+		{
+			project_reset(scope);
+			const bool shared=fixture<0;
+			const int paths=shared?1:fixture;
+			const int perPath=shared?256:(paths==8?2:(paths==16?8:4));
+			const int total=paths*perPath;
+			QTemporaryDir directory;
+			check(directory.isValid(),"native path fixture directory missing");
+			const QString project=directory.filePath("path-fanout.miproject");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("path fanout");
+			global::_app->project_render_samples=IntType(2);
+			auto lookup=[&](const VarType& save){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(save).ToInt());
+				check(row,"native path stable timeline missing: "+save.ToStr().QStr());
+				return row;
+			};
+			auto field=[](obj_timeline* row,IntType vid,VarType value){row->value[vid]=value;row->value_default[vid]=value;};
+			auto fresh=[&](IntType type,const QString& name){
+				auto* row=ObjTypeOpt(obj_timeline,new_tl(type));
+				check(row,"native path timeline creation failed");
+				row->name=StringType(name);
+				return row;
+			};
+			auto key=[&](obj_timeline* row,IntType frame){
+				auto* result=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(row->id),frame));
+				check(result,"native path keyframe creation failed");
+				row->animated=true;
+				return result;
+			};
+			QVector<VarType> pathSave,pointSave,actorSave,modifierSave;
+			QVector<IntType> pathIds,actorIds;
+			for(int n=0;n<paths;++n)
+			{
+				auto* path=fresh(e_tl_type_PATH,QString("path-%1").arg(n));
+				pathSave.append(path->save_id);pathIds.append(path->id);
+				path->path_closed=(n%2!=0);path->path_smooth=(n%3!=0);
+				path->path_shape=StringType("none");path->path_detail=IntType(2);
+				const RealType x=(n%16)*24.0,y=(n/16)*24.0;
+				field(path,e_value_POS_X,x);field(path,e_value_POS_Y,y);
+				key(path,0)->value[e_value_POS_X]=x;
+				key(path,8)->value[e_value_POS_X]=x+8+(n%7);
+				for(int j=0;j<4;++j)
+				{
+					auto* pt=fresh(e_tl_type_PATH_POINT,QString("point-%1-%2").arg(n).arg(j));
+					pointSave.append(pt->save_id);
+					tl_set_parent(ScopeAny(pt->id),path->id);
+					const VecType pos=vec3((j==1||j==2)?IntType(16):IntType(0),j>=2?IntType(16):IntType(0),IntType(j%2));
+					tl_value_set_vec3(ScopeAny(pt->id),e_value_POS_X,pos);
+					tl_value_set_vec3(ScopeAny(pt->id),e_value_POS_X,pos,true);
+				}
+				path->path_update=true;
+			}
+			const auto before=Object::GetAll(ID_obj_timeline);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native path cube bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,oldShape=bench->shape_type;
+			bench->shape_type=e_shape_type_CUBE;global::_app->bench_tab=e_bench_tab_SHAPE;
+			global::_app->setting_place_new=false;
+			action_bench_create(scope,e_bench_button_CREATE);
+			bench->shape_type=oldShape;global::_app->bench_tab=oldTab;global::_app->setting_place_new=oldPlace;
+			obj_timeline* first=nullptr;
+			for(IntType id:Object::GetAll(ID_obj_timeline))
+				if(!before.contains(id))
+					if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_CUBE)first=row;
+			check(first&&first->temp!=null_,"native path actor cube missing");
+			const IntType actorTemp=first->temp.ToInt();
+			for(int n=0;n<total;++n)
+			{
+				auto* row=n==0?first:ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(actorTemp)));
+				check(row&&row->type==e_tl_type_CUBE,"native path actor creation failed");
+				row->name=StringType(QString("actor-%1").arg(n));
+				actorSave.append(row->save_id);actorIds.append(row->id);
+				field(row,e_value_POS_X,IntType(0));field(row,e_value_POS_Y,IntType(0));field(row,e_value_POS_Z,IntType(0));
+				for(IntType axis=e_value_SCA_X;axis<=e_value_SCA_Z;++axis)field(row,axis,RealType(.25));
+				auto* m=fresh(e_tl_type_MODIFIER,QString("follower-%1").arg(n));
+				modifierSave.append(m->save_id);
+				m->modifier_type=e_modifier_PATH;m->modifier_parent=row->id;
+				tl_update(ScopeAny(m->id));tl_set_parent(ScopeAny(m->id),row->id);
+				const IntType target=pathIds[n%paths];
+				const RealType offset=(n/paths)%4*3.0;
+				field(m,e_value_PATH_OBJ,target);field(m,e_value_PATH_OFFSET,offset);
+				for(IntType frame:{IntType(0),IntType(8)})
+				{
+					auto* k=key(m,frame);k->value[e_value_PATH_OBJ]=target;k->value[e_value_PATH_OFFSET]=offset;
+				}
+				tl_modifier_apply(row->id);
+			}
+			auto* camera=fresh(e_tl_type_CAMERA,"path camera");
+			const VarType cameraSave=camera->save_id;
+			field(camera,e_value_POS_X,RealType(8));field(camera,e_value_POS_Y,RealType(-80));field(camera,e_value_POS_Z,RealType(8));
+			field(camera,e_value_ROT_X,RealType(0));field(camera,e_value_ROT_Y,RealType(0));field(camera,e_value_ROT_Z,RealType(0));
+			field(camera,e_value_CAM_FOV,RealType(45));
+			tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();app_update_tl_edit(scope);
+			auto update=[&](int frame){
+				global::_app->timeline_marker=IntType(frame);
+				app_update_animate(scope,false,null_,true);
+			};
+			auto snapshot=[&]{
+				QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);
+				auto rowState=[&](obj_timeline* row){
+					out<<row->save_id.ToStr().QStr()<<qint64(row->type.ToInt())<<quint8(row->path_follow_update)
+						<<quint8(row->path_update)<<quint8(row->update_matrix)<<qint64(row->update_value_flags);
+					for(IntType k=0;k<16;++k)out<<double(row->matrix_render.Real(k));
+					for(IntType k=0;k<3;++k)out<<double(row->world_pos.Value(k).ToReal());
+				};
+				for(const auto& save:pathSave)
+				{
+					auto* row=lookup(save);rowState(row);
+					out<<double(row->path_length);
+					for(const ArrType* table:{&row->path_table,&row->path_table_matrix})
+					{
+						out<<qint64(table->Size());
+						for(IntType i=0;i<table->Size();++i)
+						{
+							const auto& point=table->ValueRef(i).Arr();
+							out<<qint64(point.Size());
+							for(IntType v=0;v<point.Size();++v)out<<double(point.ValueRef(v).ToReal());
+						}
+					}
+				}
+				for(const auto& save:pointSave)rowState(lookup(save));
+				for(int n=0;n<actorSave.size();++n)
+				{
+					auto* row=lookup(actorSave[n]);rowState(row);
+					const VarType target=row->value.Value(e_value_PATH_OBJ);
+					out<<(target==null_?QString():save_id_get(target).ToStr().QStr())
+						<<double(row->value.Value(e_value_PATH_OFFSET).ToReal());
+					rowState(lookup(modifierSave[n]));
+				}
+				return bytes;
+			};
+			auto draw=[&](const QString& label,IntType renderer){
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;
+				global::render_active=StringType("image");global::render_view_current=null_;
+				global::renderer_current=renderer;global::render_lights=true;
+				global::render_particles=false;global::render_effects=false;global::render_background=true;
+				global::render_watermark=false;global::render_hidden=false;
+				app_update_cameras(renderer,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,lookup(cameraSave)->id,StringType("image"),320,180);
+				render_high(scope);const IntType rendered=render_done();
+				const QString file=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(file)),"native path frame save failed");
+				surface_free(rendered);QImage image(file);
+				check(image.size()==QSize(320,180)&&global::cam_from.RealValue(X_)==8&&global::cam_from.RealValue(Y_)==-80,
+					"native path camera/frame invalid");
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			auto read=[&]{
+				QFile file(project);
+				check(file.open(QIODevice::ReadOnly),"native path project read failed");
+				return file.readAll();
+			};
+			update(0);update(0);
+			check(global::_app->project_use_path_tl_array.Size()==total,"native path authored follower inventory mismatch");
+			for(int n=0;n<total;++n)
+				check(lookup(actorSave[n])->value.Value(e_value_PATH_OBJ)==pathIds[n%paths],
+					"native authored path modifier ineffective");
+			for(const auto& save:pathSave)
+				check(lookup(save)->path_table.Size()>0&&lookup(save)->path_length>0,"native path spline not constructed");
+			const RealType startX=lookup(actorSave.first())->world_pos.Value(X_).ToReal();
+			update(8);
+			const RealType endX=lookup(actorSave.first())->world_pos.Value(X_).ToReal();
+			check(endX!=startX,"native moving path did not move follower");
+			update(0);draw("warm",e_renderer_STANDARD);
+			const auto visible=draw("reference",e_renderer_STANDARD);
+			check(draw("reference-repeat",e_renderer_STANDARD)==visible,"native path reference render unstable");
+			if(paths==128)
+			{
+				for(const auto& save:actorSave)lookup(save)->hide=true;
+				const auto hidden=draw("hidden",e_renderer_STANDARD);
+				check(hidden!=visible,"native path follower visibility positive failed");
+				for(const auto& save:actorSave)lookup(save)->hide=false;
+				check(draw("restored",e_renderer_STANDARD)==visible,"native path follower visibility restore failed");
+				const ArrType original=global::_app->project_use_path_tl_array;
+				check(PathFollowerControl(pathIds,true,2),"native ordered path follower direct oracle failed");
+				global::_app->project_use_path_tl_array.Append(actorIds.first());
+				global::_app->project_use_path_tl_array.Append(actorIds.first());
+				check(PathFollowerControl(pathIds,true,2),"native duplicate path follower order changed");
+				const VarType owner=lookup(actorSave.first())->value.Value(e_value_PATH_OBJ);
+				lookup(actorSave.first())->value[e_value_PATH_OBJ]=RealType(owner.ToInt());
+				check(PathFollowerControl(pathIds,false,2),"native nonplain path owner fallback changed");
+				lookup(actorSave.first())->value[e_value_PATH_OBJ]=owner;
+				global::_app->project_use_path_tl_array.Append(IntType(-99999));
+				check(PathFollowerControl(pathIds,false,2),"native dangling path follower fallback changed");
+				global::_app->project_use_path_tl_array=original;
+				std::fprintf(stderr,"PATH_FOLLOWER_DIRECT duplicate order nonplain dangling exact\n");
+			}
+			history_clear(scope);tl_deselect_all();
+			check(project_save(scope),"native path baseline save failed");
+			const QByteArray baseline=read();
+			const IntType historyAmount=global::_app->history_amount,historyPos=global::_app->history_pos;
+			const int frames[]={2,7,4,1};
+			QVector<QByteArray> referenceStates;
+			QVector<QImage> referenceImages;
+			for(int trial=0;trial<2;++trial)
+			{
+				update(0);
+				for(int f=0;f<4;++f)
+				{
+					update(frames[f]);
+					const auto state=snapshot();
+					const auto image=draw(QString("trial-%1-frame-%2").arg(trial).arg(f),e_renderer_STANDARD);
+					if(trial==0){referenceStates.append(state);referenceImages.append(image);}
+					else check(state==referenceStates[f]&&image==referenceImages[f],"native path evaluation or captured pixels changed");
+				}
+				check(global::_app->history_amount==historyAmount&&global::_app->history_pos==historyPos,"native scrub changed history");
+			}
+			check(PathFollowerControl(pathIds,!shared&&paths>=16,1),"native path single-pass threshold/fallback changed");
+			std::fprintf(stderr,"PATH_FOLLOWER_CLEAN fixture=%d exact evaluation render threshold\n",fixture);
+			update(0);
+			check(project_save(scope)&&read()==baseline,"native path authored project bytes changed by scrubs");
+			if(paths==128)
+			{
+				update(2);draw("realistic-warm-a",e_renderer_REALISTIC);
+				const auto a=draw("realistic-a",e_renderer_REALISTIC);
+				update(2);draw("realistic-warm-b",e_renderer_REALISTIC);
+				check(draw("realistic-b",e_renderer_REALISTIC)==a,"native path realistic render changed");
+				QByteArray reassignReference,undoReference,redoReference;
+				QImage reassignImage;
+				for(int mode:{0,1})
+				{
+					QFile file(project);
+					check(file.open(QIODevice::WriteOnly|QIODevice::Truncate)&&file.write(baseline)==baseline.size(),"native path baseline restore failed");
+					file.close();check(project_load(scope,StringType(project),true),"native path baseline re-open failed");
+					update(0);history_clear(scope);tl_deselect_all();
+					auto* modifier=lookup(modifierSave.first());
+					tl_select(ScopeAny(modifier->id));app_update_tl_edit(scope);
+					action_tl_frame_path_obj(scope,lookup(pathSave[1])->id);
+					update(0);
+					check(lookup(actorSave.first())->value.Value(e_value_PATH_OBJ)==lookup(pathSave[1])->id,
+						"native path reassignment action did not change owner");
+					check(global::_app->history_pos==0&&global::_app->history_amount==1,"native path reassignment history missing");
+					const auto authored=snapshot();const auto image=draw(QString("reassign-%1").arg(mode),e_renderer_STANDARD);
+					if(mode==0){reassignReference=authored;reassignImage=image;}
+					else check(authored==reassignReference&&image==reassignImage,"native reassign state/image changed between repeated native runs");
+					action_toolbar_undo(scope);update(0);
+					check(global::_app->history_pos==1&&global::_app->history_amount==1&&
+						lookup(actorSave.first())->value.Value(e_value_PATH_OBJ)==lookup(pathSave.first())->id,
+						"native path owner undo failed");
+					const auto undone=snapshot();if(mode==0)undoReference=undone;else check(undone==undoReference,"native path undo differs");
+					action_toolbar_redo(scope);update(0);
+					check(global::_app->history_pos==0&&global::_app->history_amount==1&&
+						lookup(actorSave.first())->value.Value(e_value_PATH_OBJ)==lookup(pathSave[1])->id,
+						"native path owner redo failed");
+					const auto redone=snapshot();if(mode==0)redoReference=redone;else check(redone==redoReference,"native path redo differs");
+					draw("reassign-persist-warm",e_renderer_STANDARD);
+					const auto persisted=draw("reassign-persist",e_renderer_STANDARD);
+					check(project_save(scope),"native reassignment save failed");
+					const auto bytes=read();
+					check(project_load(scope,StringType(project),true),"native reassignment reopen failed");
+					update(0);draw("reassign-reopen-warm",e_renderer_STANDARD);
+					check(snapshot()==redone&&draw("reassign-reopen",e_renderer_STANDARD)==persisted&&project_save(scope)&&read()==bytes,
+						"native reassigned path state, render or bytes changed after reopen");
+				}
+				std::fprintf(stderr,"PATH_FOLLOWER_REASSIGN owner undo redo exact render reopen\n");
+			}
+			project_reset(scope);
+		}
+		std::fprintf(stderr,"native path follower fanout exact evaluation render history and reopen passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativePathFollowerFanoutTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PATH_FOLLOWER_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native path follower startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativePathFollowerFanout(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native path follower failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native path follower failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
 	static void CheckNativeModelTreeReload(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -14109,6 +14399,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeSchematicPaletteIndexTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
+			return;
+		if (RunNativePathFollowerFanoutTest())
 			return;
 		if (RunNativeModelTreeReloadTest())
 			return;

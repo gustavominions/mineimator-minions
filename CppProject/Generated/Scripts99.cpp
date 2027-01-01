@@ -861,8 +861,104 @@ namespace CppProject
 		bool disabled = false;
 	};
 
+	static bool path_follower_plain_id(const VarType& value)
+	{
+		return value.IsInt()&&!value.IsVariantRef()&&value.Int()>=-(IntType(1)<<53)&&value.Int()<=(IntType(1)<<53);
+	}
+
+	struct PathFollowerIndex
+	{
+		template<class Notify>
+		void Visit(IntType path,Notify notify)
+		{
+			const auto& followers=global::_app->project_use_path_tl_array;
+			if(!checked&&followers.Size()>=128&&++queries>=16)
+			{
+				checked=true;indexed=true;
+				rows.reserve(followers.Size());
+				for(IntType i=0;i<followers.Size();++i)
+				{
+					const auto& id=followers.ValueRef(i);
+					if(!path_follower_plain_id(id)){indexed=false;break;}
+					Scope<obj_timeline> row(id.Int(),path);
+					if(!row.IsValid()||!row->value.IsArray()||row->value.IsVariantRef()||row->value.IsArrayRef())
+					{indexed=false;break;}
+					const auto& owner=static_cast<const VarType&>(row->value).Arr().ValueRef(e_value_PATH_OBJ);
+					if(!path_follower_plain_id(owner)){indexed=false;break;}
+					rows[owner.Int()].append(id.Int());
+				}
+				if(!indexed)rows.clear();
+			}
+			if(indexed&&path>=-(IntType(1)<<53)&&path<=(IntType(1)<<53))
+			{
+				const auto it=rows.constFind(path);
+				if(it!=rows.cend())
+					for(IntType id:it.value())notify(id);
+			}
+			else
+				for(IntType f=0;f<array_length(VarType::CreateRef(global::_app->project_use_path_tl_array));++f)
+					notify(global::_app->project_use_path_tl_array.Value(f));
+		}
+		void Mark(IntType path)
+		{
+			Visit(path,[&](VarType id){
+				withOne (obj_timeline,id,path)
+					if(self->value.Value(e_value_PATH_OBJ)==self.otherId)
+						self->path_follow_update=true;
+			});
+		}
+		bool checked=false,indexed=false;
+		IntType queries=0;
+		QHash<IntType,QVector<IntType>> rows;
+	};
+
+	#ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
+	bool PathFollowerControl(const QVector<IntType>& paths,bool expectIndexed,int repeats)
+	{
+		QVector<IntType> a,b;
+		const auto all=Object::GetAll(ID_obj_timeline);
+		QVector<bool> flags;
+		for(IntType id:all)flags.append(static_cast<obj_timeline*>(Obj(id))->path_follow_update);
+		auto reset=[&]{
+			for(IntType i=0;i<all.size();++i)
+				static_cast<obj_timeline*>(Obj(all[i]))->path_follow_update=flags[i];
+		};
+		auto visit=[](IntType path,VarType id,QVector<IntType>& trace){
+			withOne (obj_timeline,id,path)
+				if(self->value.Value(e_value_PATH_OBJ)==self.otherId)
+				{
+					self->path_follow_update=true;
+					trace.append(self->id);
+				}
+		};
+		for(int rep=0;rep<repeats;++rep)
+			for(IntType path:paths)
+				for(IntType i=0;i<array_length(VarType::CreateRef(global::_app->project_use_path_tl_array));++i)
+					visit(path,global::_app->project_use_path_tl_array.Value(i),a);
+		QVector<bool> expected;
+		for(IntType id:all)expected.append(static_cast<obj_timeline*>(Obj(id))->path_follow_update);
+		reset();
+		PathFollowerIndex candidate;
+		bool boundary=true;
+		IntType queries=0;
+		for(int rep=0;rep<repeats;++rep)
+			for(IntType path:paths)
+			{
+				candidate.Visit(path,[&](VarType id){visit(path,id,b);});
+				++queries;
+				if(queries<16)boundary=boundary&&!candidate.indexed&&!candidate.checked;
+			}
+		bool exact=boundary&&a==b&&candidate.indexed==expectIndexed;
+		for(IntType i=0;i<all.size();++i)
+			exact=exact&&static_cast<obj_timeline*>(Obj(all[i]))->path_follow_update==expected[i];
+		reset();
+		return exact;
+	}
+	#endif
+
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
+		PathFollowerIndex pathFollowers;
 		std::optional<PosePartIndex> poseParts;
 		if (updatepose)
 			poseParts.emplace();
@@ -1427,17 +1523,7 @@ namespace CppProject
 					
 				}
 				if (transformupdate && sVar(type) == e_tl_type_PATH)
-				{
-					for (IntType f = IntType(0); f < array_length(VarType::CreateRef(global::_app->project_use_path_tl_array)); f++)
-					{
-						withOne (obj_timeline, global::_app->project_use_path_tl_array.Value(f), self->id)
-						{
-							if (self->value.Value(e_value_PATH_OBJ) == self.otherId)
-								self->path_follow_update = true;
-						}
-						
-					}
-				}
+					pathFollowers.Mark(self->id);
 				if (!usepaths && sVar(value).Value(e_value_PATH_OBJ) != null_)
 					sBool(path_follow_update) = true;
 				if (transformupdate && sVar(type) == e_tl_type_PATH_POINT && sVar(parent) != global::_app->id && idVar(sVar(parent), type) == e_tl_type_PATH)

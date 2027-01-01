@@ -654,6 +654,14 @@ jobs:
             grep -F 'MODEL_TREE_RELOAD_LOOKUP_CONTROL duplicate missing malformed exact' "$smoke/model-tree-reload.log"
             grep -F 'MODEL_TREE_RELOAD_CHANGED add remove reorder animated attachment history render reopen exact' "$smoke/model-tree-reload.log"
             grep -F 'native model tree reload exact lookup identities transforms render history reopen passed' "$smoke/model-tree-reload.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_PATH_FOLLOWER_TEST=1 timeout 180 xvfb-run -a -e "$smoke/path-follower-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/path-follower.log" 2>&1
+            for fixture in 8 16 128 -1; do
+              grep -F "PATH_FOLLOWER_CLEAN fixture=$fixture exact evaluation render threshold" "$smoke/path-follower.log"
+            done
+            grep -F 'PATH_FOLLOWER_DIRECT duplicate order nonplain dangling exact' "$smoke/path-follower.log"
+            grep -F 'PATH_FOLLOWER_REASSIGN owner undo redo exact render reopen' "$smoke/path-follower.log"
+            grep -F 'native path follower fanout exact evaluation render history and reopen passed' "$smoke/path-follower.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
             grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"

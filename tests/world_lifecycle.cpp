@@ -2609,9 +2609,59 @@ namespace CppProject
 				check(project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
 					"native unchanged scenery reload changed authored files");
 			}
+			auto describe=[&]{
+				QJsonArray rows;
+				std::function<void(obj_timeline*,const QString&)> append=[&](obj_timeline* row,const QString& parent){
+					QJsonArray pos,matrix,world,keys;
+					for(IntType v=e_value_POS_X;v<=e_value_POS_Z;++v)pos.append(double(row->value_default.ValueRef(v).ToReal()));
+					for(int v=0;v<16;++v)matrix.append(double(row->matrix_render.Real(v)));
+					for(int v=0;v<3;++v)world.append(double(row->world_pos.Value(v).ToReal()));
+					for(IntType i=0;i<ds_list_size(row->keyframe_list);++i)
+					{
+						const auto* key=ObjTypeOpt(obj_keyframe,DsList(row->keyframe_list).Value(i).ToInt());check(key,"native diagnostic key missing");
+						keys.append(QJsonArray{double(key->position),double(key->value.Value(e_value_POS_X).ToReal())});
+					}
+					const QString id=row->save_id.ToStr().QStr();
+					rows.append(QJsonObject{{"id",id},{"parent",parent},{"name",row->name.ToStr().QStr()},
+						{"type",int(row->type.ToInt())},{"block",row->block_name.ToStr().QStr()},{"model",row->model_name.ToStr().QStr()},
+						{"default_position",pos},{"matrix",matrix},{"world",world},{"keys",keys}});
+					for(IntType i=0;i<ds_list_size(row->tree_list);++i)
+					{
+						auto* child=ObjTypeOpt(obj_timeline,DsList(row->tree_list).Value(i).ToInt());check(child,"native diagnostic child missing");
+						append(child,id);
+					}
+				};
+				for(IntType i=0;i<rootCount();++i)append(partAt(i),rootSave.ToStr().QStr());
+				return QJsonDocument(rows).toJson(QJsonDocument::Indented);
+			};
+			const QByteArray beforeDescription=describe();
 			check(project_load(scope,StringType(project),true),"native unchanged scenery reopen failed");update();draw("reopen-warm");
-			check(snapshot(true)==state&&meshSnapshot()==geometry&&draw("reopen-reference")==referenceImage&&project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
-				"native unchanged scenery reopen changed state, geometry or pixels");
+			const QByteArray reopenedState=snapshot(true),reopenedGeometry=meshSnapshot(),afterDescription=describe();
+			const QImage reopenedImage=draw("reopen-reference");
+			const bool saved=project_save(scope);
+			const QByteArray reopenedProject=saved?read(project):QByteArray(),reopenedSource=read(source);
+			const bool stateSame=reopenedState==state,geometrySame=reopenedGeometry==geometry,imageSame=reopenedImage==referenceImage,
+				projectSame=saved&&reopenedProject==baseline,sourceSame=reopenedSource==sourceBytes;
+			auto firstDiff=[](const QByteArray& a,const QByteArray& b){
+				const int n=std::min(a.size(),b.size());for(int j=0;j<n;++j)if(a[j]!=b[j])return j;
+				return a.size()==b.size()?-1:n;
+			};
+			int pixelDiff=0;
+			for(int y=0;y<referenceImage.height();++y)for(int x=0;x<referenceImage.width();++x)
+				pixelDiff+=reopenedImage.pixelColor(x,y)!=referenceImage.pixelColor(x,y);
+			std::fprintf(stderr,"SCENERY_REBIND_REOPEN_DIAG fixture=%d state=%d first_state=%d state_sizes=%d,%d geometry=%d first_geometry=%d geometry_sizes=%d,%d image=%d differing_pixels=%d save=%d project=%d first_project=%d source=%d root=%lld source_count=%lld\n",
+				fixture,int(stateSame),firstDiff(state,reopenedState),state.size(),reopenedState.size(),int(geometrySame),firstDiff(geometry,reopenedGeometry),
+				geometry.size(),reopenedGeometry.size(),int(imageSame),pixelDiff,int(saved),int(projectSame),firstDiff(baseline,reopenedProject),int(sourceSame),
+				(long long)rootCount(),(long long)srcCount());std::fflush(stderr);
+			if(!stateSame||!geometrySame||!imageSame||!projectSame||!sourceSame)
+			{
+				directory.setAutoRemove(false);
+				write(directory.filePath("before-rows.json"),beforeDescription);write(directory.filePath("after-rows.json"),afterDescription);
+				write(directory.filePath("before-project.json"),baseline);write(directory.filePath("after-project.json"),reopenedProject);
+				write(directory.filePath("before-state.bin"),state);write(directory.filePath("after-state.bin"),reopenedState);
+				write(directory.filePath("before-geometry.bin"),geometry);write(directory.filePath("after-geometry.bin"),reopenedGeometry);
+			}
+			check(stateSame&&geometrySame&&imageSame&&projectSame&&sourceSame,"native unchanged scenery reopen changed state, geometry or pixels");
 			std::fprintf(stderr,"SCENERY_REBIND_CLEAN fixture=%d exact history geometry render reopen\n",fixture);
 			if(count==1024)
 			{

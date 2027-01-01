@@ -475,15 +475,67 @@ namespace CppProject
 			ArrType used, parts;
 			used = array_create({ ds_list_size(list), false });
 			parts = ArrType::From({});
-			SceneryRebindIndex lookup(true,list,idVar(sVar(temp),scenery),ds_list_size(sInt(part_list)));
-			for (IntType p = IntType(0); p < ds_list_size(sInt(part_list)); p++)
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+			if(qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SCENERY_REBIND_LEGACY")==1)
 			{
-				VarType part=DsList(sInt(part_list)).Value(p);
-				const IntType match=lookup.Find(part,used);
-				if(match<0)parts.Append(part);
-				else
+				for (IntType p = IntType(0); p < ds_list_size(sInt(part_list)); p++)
 				{
-					used[match]=true;
+					VarType part;
+					IntType match, posmatch;
+					part = DsList(sInt(part_list)).Value(p);
+					match = -IntType(1);
+					posmatch = -IntType(1);
+					for (IntType i = IntType(0); i < ds_list_size(list); i++)
+					{
+						VarType source = DsList(list).Value(i);
+						if (idVar(part, type) != e_tl_type_BLOCK && idVar(part, type) != e_tl_type_SPECIAL_BLOCK)
+							continue;
+						if (used.BoolValue(i))
+							continue;
+						VarType xx, zz;
+						RealType yy;
+						xx = idVar(source, position).Value(Y_);
+						yy = idVar(idVar(sVar(temp), scenery), scenery_size).Value(Y_) * block_size_ - idVar(source, position).Value(X_);
+						zz = idVar(source, position).Value(Z_);
+						if (abs(idArr(part, value_default).ValueRef(e_value_POS_X) - xx) < 0.01 && abs(idArr(part, value_default).ValueRef(e_value_POS_Y) - yy) < 0.01 && abs(idArr(part, value_default).ValueRef(e_value_POS_Z) - zz) < 0.01)
+						{
+							if (posmatch < IntType(0))
+								posmatch = i;
+							if (idVar(part, type) == e_tl_type_BLOCK)
+							{
+								if (idVar(source, model_name) != /*""*/ STR(0) || idVar(idVar(source, block), name) != idVar(part, block_name))
+									continue;
+							}
+							else
+								if (idVar(source, model_name) != idVar(part, model_name))
+									continue;
+							
+							match = i;
+							break;
+						}
+					}
+					if (match < IntType(0))
+						match = posmatch;
+					if (match < IntType(0))
+						parts.Append(part);
+					else
+						used[match] = true;
+					
+				}
+			}
+			else
+#endif
+			{
+				SceneryRebindIndex lookup(true,list,idVar(sVar(temp),scenery),ds_list_size(sInt(part_list)));
+				for (IntType p = IntType(0); p < ds_list_size(sInt(part_list)); p++)
+				{
+					VarType part=DsList(sInt(part_list)).Value(p);
+					const IntType match=lookup.Find(part,used);
+					if(match<0)parts.Append(part);
+					else
+					{
+						used[match]=true;
+					}
 				}
 			}
 			if (removeparts && array_length(VarType::CreateRef(parts)) > IntType(0))

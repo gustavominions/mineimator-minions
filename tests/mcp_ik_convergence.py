@@ -414,11 +414,30 @@ def sample(c):
         assert len(joints)==3 and all(len(p)==3 and all(math.isfinite(v) for v in p) for p in joints),details
         assert math.dist(joints[0],c["hip_reference"][i])<1e-5,(c,i,joints)
         residual=math.dist(row["soles"][i],joints[2])
-        assert residual<1e-5,(c,i,row,joints)
         lengths=[math.dist(joints[0],joints[1]),math.dist(joints[1],joints[2])]
         assert all(abs(length-6)<1e-5 for length in lengths),(c,i,lengths,joints)
+        if c["blend"]==1:
+            predicted=joints[2]
+            assert residual<1e-5,(c,i,row,joints)
+        else:
+            upper=unit(sub(joints[1],joints[0]))
+            lower=unit(sub(joints[2],joints[1]))
+            cosine=max(-1,min(1,dot(upper,lower)))
+            radial=sub(lower,[v*cosine for v in upper])
+            radial_length=math.sqrt(dot(radial,radial))
+            angle=math.atan2(radial_length,cosine)*c["blend"]
+            if radial_length<=1e-12:
+                assert cosine>0,(c,i,joints)
+                direction=upper
+            else:
+                direction=add([v*math.cos(angle) for v in upper],
+                              [v*math.sin(angle)/radial_length for v in radial])
+            predicted=add(joints[1],[v*lengths[1] for v in direction])
+        prediction_error=math.dist(row["soles"][i],predicted)
+        assert prediction_error<1e-5,(c,i,row,joints,predicted,prediction_error)
         row["native"].append({"info":details,"target":target,"pole":world(pole) if i==0 else None,
                               "endpoint_error":math.dist(joints[2],target),"sole_endpoint_error":residual,
+                              "sole_blend_prediction":predicted,"sole_blend_prediction_error":prediction_error,
                               "lengths":lengths,"hip_target_distance":math.dist(joints[0],target)})
     return row
 

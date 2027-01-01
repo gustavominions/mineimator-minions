@@ -9,6 +9,10 @@
 #include "Scripts.hpp"
 #include "World/SceneryAttachmentOwnership.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
+#include "Asset/DataStructure.hpp"
+#include <algorithm>
+#include <cmath>
+#include <QHash>
 
 namespace CppProject
 {
@@ -308,6 +312,156 @@ namespace CppProject
 		return 0.0;
 	}
 	
+
+	struct SceneryRebindCell
+	{
+		IntType x,y,z;
+		bool operator==(const SceneryRebindCell& v) const{return x==v.x&&y==v.y&&z==v.z;}
+		friend uint qHash(const SceneryRebindCell& v,uint seed=0)
+		{
+			return ::qHash(qint64(v.z),::qHash(qint64(v.y),::qHash(qint64(v.x),seed)));
+		}
+	};
+
+	static bool scenery_rebind_number(const VarType& v,RealType limit,RealType& out)
+	{
+		if(v.IsVariantRef()||v.IsRealRef()||(!v.IsReal()&&!v.IsInt()))return false;
+		out=v.ToReal();return std::isfinite(out)&&std::abs(out)<=limit;
+	}
+
+	static bool scenery_rebind_component(const VarType& v,IntType axis,RealType limit,RealType& out)
+	{
+		if(v.IsVariantRef()||v.IsArrayRef())return false;
+		if(v.IsVec())return v.Vec().size>axis&&scenery_rebind_number(v.Value(axis),limit,out);
+		if(!v.IsArray()||v.Arr().Size()<=axis)return false;
+		return scenery_rebind_number(v.Arr().ValueRef(axis),limit,out);
+	}
+
+	static bool scenery_rebind_id(const VarType& id)
+	{
+		return id.IsInt()&&!id.IsVariantRef()&&id.Int()>=-(IntType(1)<<53)&&id.Int()<=(IntType(1)<<53);
+	}
+
+	struct SceneryRebindIndex
+	{
+		SceneryRebindIndex(bool enabled,IntType sourceList,VarType scenery,IntType partCount):
+			enabled(enabled&&partCount>=256&&ds_list_size(sourceList)>=256),list(sourceList),res(scenery){}
+		bool Build()
+		{
+			constexpr RealType bound=1099511627776.0;
+			if(!scenery_rebind_id(res)||!ObjTypeOpt(obj_resource,res.Int()))return false;
+			const auto& size=idVar(res,scenery_size);
+			RealType sy=0;
+			if(!scenery_rebind_component(size,Y_,bound/16.0,sy))return false;
+			const auto* sourceList=FindList(list);
+			if(!sourceList)return false;
+			cells.reserve(sourceList->vec.size());
+			for(IntType i=0;i<sourceList->vec.size();++i)
+			{
+				const auto& id=sourceList->vec[i].value;
+				if(!scenery_rebind_id(id))return false;
+				const auto* source=ObjTypeOpt(obj_block_tl,id.Int());
+				if(!source)return false;
+				RealType sx=0,sy2=0,sz=0;
+				if(!scenery_rebind_component(source->position,X_,bound,sx)||
+					!scenery_rebind_component(source->position,Y_,bound,sy2)||
+					!scenery_rebind_component(source->position,Z_,bound,sz))return false;
+				const RealType yy=size.Value(Y_)*block_size_-source->position.Value(X_);
+				if(!std::isfinite(yy)||std::abs(yy)>bound)return false;
+				cells[{IntType(std::floor(sy2)),IntType(std::floor(yy)),IntType(std::floor(sz))}].append(i);
+			}
+			return true;
+		}
+		bool Query(const VarType& part,SceneryRebindCell& cell)
+		{
+			constexpr RealType bound=1099511627776.0;
+			if(!scenery_rebind_id(part))return false;
+			const auto* row=ObjTypeOpt(obj_timeline,part.Int());
+			if(!row||(row->type!=e_tl_type_BLOCK&&row->type!=e_tl_type_SPECIAL_BLOCK))return false;
+			const auto& v=row->value_default;
+			if(v.Size()<=e_value_POS_Z)return false;
+			RealType x,y,z;
+			if(!scenery_rebind_number(v.ValueRef(e_value_POS_X),bound,x)||
+				!scenery_rebind_number(v.ValueRef(e_value_POS_Y),bound,y)||
+				!scenery_rebind_number(v.ValueRef(e_value_POS_Z),bound,z))return false;
+			cell={IntType(std::floor(x)),IntType(std::floor(y)),IntType(std::floor(z))};
+			return true;
+		}
+		IntType Find(const VarType& part,ArrType& used)
+		{
+			IntType match=-IntType(1),posmatch=-IntType(1);
+			auto visit=[&](IntType i){
+				VarType source=DsList(list).Value(i);
+				if(idVar(part,type)!=e_tl_type_BLOCK&&idVar(part,type)!=e_tl_type_SPECIAL_BLOCK)return false;
+				if(used.BoolValue(i))return false;
+				VarType xx,zz;
+				RealType yy;
+				xx=idVar(source,position).Value(Y_);
+				yy=idVar(res,scenery_size).Value(Y_)*block_size_-idVar(source,position).Value(X_);
+				zz=idVar(source,position).Value(Z_);
+				if(abs(idArr(part,value_default).ValueRef(e_value_POS_X)-xx)<0.01&&abs(idArr(part,value_default).ValueRef(e_value_POS_Y)-yy)<0.01&&abs(idArr(part,value_default).ValueRef(e_value_POS_Z)-zz)<0.01)
+				{
+					if(posmatch<0)posmatch=i;
+					if(idVar(part,type)==e_tl_type_BLOCK)
+					{
+						if(idVar(source,model_name)!=STR(0)||idVar(idVar(source,block),name)!=idVar(part,block_name))
+							return false;
+					}
+					else if(idVar(source,model_name)!=idVar(part,model_name))
+						return false;
+					match=i;return true;
+				}
+				return false;
+			};
+			SceneryRebindCell cell{};
+			const bool query=enabled&&Query(part,cell);
+			if(query&&!checked&&++queries>=33)
+			{
+				checked=true;indexed=Build();
+				if(!indexed)cells.clear();
+			}
+			if(query&&indexed)
+			{
+				scratch.clear();
+				for(IntType dx=-1;dx<=1;++dx)
+					for(IntType dy=-1;dy<=1;++dy)
+						for(IntType dz=-1;dz<=1;++dz)
+						{
+							auto it=cells.constFind({cell.x+dx,cell.y+dy,cell.z+dz});
+							if(it!=cells.cend())for(IntType i:it.value())scratch.append(i);
+						}
+				std::sort(scratch.begin(),scratch.end());
+				for(IntType i:scratch)if(visit(i))break;
+			}
+			else for(IntType i=0;i<ds_list_size(list);++i)
+				if(visit(i))break;
+			return match<0?posmatch:match;
+		}
+		bool enabled=false,checked=false,indexed=false;
+		IntType list,queries=0;
+		VarType res;
+		QHash<SceneryRebindCell,QVector<IntType>> cells;
+		QVector<IntType> scratch;
+	};
+
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+	bool SceneryRebindLookupControl(IntType list,VarType res,const QVector<VarType>& parts,bool expectIndex,QVector<IntType>& trace)
+	{
+		SceneryRebindIndex original(false,list,res,parts.size()),candidate(true,list,res,parts.size());
+		ArrType a=array_create({ds_list_size(list),false}),b=array_create({ds_list_size(list),false});
+		trace.clear();
+		for(const auto& part:parts)
+		{
+			const IntType first=original.Find(part,a),second=candidate.Find(part,b);
+			if(first!=second)return false;
+			trace.append(first);
+			if(first>=0){a[first]=true;b[second]=true;}
+		}
+		return candidate.indexed==expectIndex&&a==b;
+	}
+
+#endif
+
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts)
 	{
 		IntType list, hobj;
@@ -321,49 +475,16 @@ namespace CppProject
 			ArrType used, parts;
 			used = array_create({ ds_list_size(list), false });
 			parts = ArrType::From({});
+			SceneryRebindIndex lookup(true,list,idVar(sVar(temp),scenery),ds_list_size(sInt(part_list)));
 			for (IntType p = IntType(0); p < ds_list_size(sInt(part_list)); p++)
 			{
-				VarType part;
-				IntType match, posmatch;
-				part = DsList(sInt(part_list)).Value(p);
-				match = -IntType(1);
-				posmatch = -IntType(1);
-				for (IntType i = IntType(0); i < ds_list_size(list); i++)
-				{
-					VarType source = DsList(list).Value(i);
-					if (idVar(part, type) != e_tl_type_BLOCK && idVar(part, type) != e_tl_type_SPECIAL_BLOCK)
-						continue;
-					if (used.BoolValue(i))
-						continue;
-					VarType xx, zz;
-					RealType yy;
-					xx = idVar(source, position).Value(Y_);
-					yy = idVar(idVar(sVar(temp), scenery), scenery_size).Value(Y_) * block_size_ - idVar(source, position).Value(X_);
-					zz = idVar(source, position).Value(Z_);
-					if (abs(idArr(part, value_default).ValueRef(e_value_POS_X) - xx) < 0.01 && abs(idArr(part, value_default).ValueRef(e_value_POS_Y) - yy) < 0.01 && abs(idArr(part, value_default).ValueRef(e_value_POS_Z) - zz) < 0.01)
-					{
-						if (posmatch < IntType(0))
-							posmatch = i;
-						if (idVar(part, type) == e_tl_type_BLOCK)
-						{
-							if (idVar(source, model_name) != /*""*/ STR(0) || idVar(idVar(source, block), name) != idVar(part, block_name))
-								continue;
-						}
-						else
-							if (idVar(source, model_name) != idVar(part, model_name))
-								continue;
-						
-						match = i;
-						break;
-					}
-				}
-				if (match < IntType(0))
-					match = posmatch;
-				if (match < IntType(0))
-					parts.Append(part);
+				VarType part=DsList(sInt(part_list)).Value(p);
+				const IntType match=lookup.Find(part,used);
+				if(match<0)parts.Append(part);
 				else
-					used[match] = true;
-				
+				{
+					used[match]=true;
+				}
 			}
 			if (removeparts && array_length(VarType::CreateRef(parts)) > IntType(0))
 			{

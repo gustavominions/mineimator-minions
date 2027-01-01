@@ -3,6 +3,8 @@
 #include "World/Schematic.hpp"
 #include "World/SchematicPaletteIndex.hpp"
 #include <cstring>
+#include <functional>
+#include <limits>
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
@@ -2299,6 +2301,370 @@ namespace CppProject
 		}catch(const std::exception& error){
 			std::fprintf(stderr,"native flat model creation failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
 		}
+		return true;
+	}
+
+	extern bool SceneryRebindLookupControl(IntType list,VarType res,const QVector<VarType>& parts,bool expectIndex,QVector<IntType>& trace);
+
+	static void CheckNativeSceneryRebind(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		QVector<QString> palette;
+		QVector<VarType> tltypes;
+		for(const QString& name:{QString("minecraft:chest[facing=north,type=single,waterlogged=false]"),
+			QString("minecraft:trapped_chest[facing=north,type=single,waterlogged=false]"),
+			QString("minecraft:ender_chest[facing=north,waterlogged=false]"),
+			QString("minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]"),
+			QString("minecraft:barrel[facing=north,open=false]"),
+			QString("minecraft:lever[face=floor,facing=north,powered=false]"),
+			QString("minecraft:oak_fence_gate[facing=north,in_wall=false,open=false,powered=false]")})
+		{
+			const ArrType parsed=builder_read_block_state(StringType(name));
+			const auto* block=ObjTypeOpt(obj_block,parsed.Value(0).ToInt());
+			if(!block||!(block->timeline>0)||block->tl_type==STR(0)||tltypes.contains(block->tl_type))continue;
+			palette.append(name);tltypes.append(block->tl_type);
+			if(palette.size()==2)break;
+		}
+		check(palette.size()==2,"native animated scenery block palette missing two genuine extraction types");
+		std::fprintf(stderr,"SCENERY_REBIND_PALETTE %s %s\n",qPrintable(palette[0]),qPrintable(palette[1]));
+		for(int fixture:{8,128,256,1024,2048,-1})
+		{
+			project_reset(scope);
+			const int count=fixture<0?0:fixture;
+			const int width=count<=8?16:64,length=count?((count+(width/2)-1)/(width/2))*2:16;
+			QTemporaryDir directory(QDir::tempPath()+QString("/scenery-rebind-%1-XXXXXX").arg(fixture));
+			check(directory.isValid(),"native scenery rebind directory missing");
+			const QString project=directory.filePath("scenery.miproject"),source=directory.filePath("fixture.schem");
+			global::_app->project_folder=StringType(directory.path());global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("scenery rebind");
+			QByteArray nbt,data;
+			for(int y=0;y<2;++y)for(int z=0;z<length;++z)for(int x=0;x<width;++x)
+			{
+				int p=0;
+				if(y==0)p=1;
+				else if(!(x%2)&&!(z%2))
+				{
+					const int n=x/2+(z/2)*(width/2);
+					if(n<count)p=n%8==0?3:2;
+				}
+				data.append(char(p));
+			}
+			QDataStream out(&nbt,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](quint8 type,const QByteArray& value){out<<type;name(value);};
+			tag(10,"Schematic");tag(2,"Width");out<<qint16(width);tag(2,"Length");out<<qint16(length);tag(2,"Height");out<<qint16(2);
+			tag(3,"Version");out<<qint32(2);tag(3,"DataVersion");out<<qint32(3700);tag(3,"PaletteMax");out<<qint32(4);
+			tag(10,"Palette");tag(3,"minecraft:air");out<<qint32(0);tag(3,"minecraft:stone");out<<qint32(1);
+			tag(3,palette[0].toUtf8());out<<qint32(2);tag(3,palette[1].toUtf8());out<<qint32(3);out<<quint8(0);
+			tag(7,"BlockData");out<<qint32(data.size());check(out.writeRawData(data.constData(),data.size())==data.size(),"native scenery NBT write failed");
+			tag(11,"Offset");out<<qint32(3)<<qint32(0)<<qint32(0)<<qint32(0);
+			tag(10,"Metadata");out<<quint8(0);tag(9,"BlockEntities");out<<quint8(10)<<qint32(0);
+			tag(9,"Entities");out<<quint8(10)<<qint32(0);out<<quint8(0);
+			check(out.status()==QDataStream::Ok&&Gzip::Compress(nbt,source)&&QFileInfo(source).size()<50*1024,
+				"native compact scenery rebind source generation failed");
+			auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native scenery file read failed");return f.readAll();};
+			auto write=[&](const QString& path,const QByteArray& bytes){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native scenery file write failed");};
+			const QByteArray sourceBytes=read(source);
+			auto* res=ObjTypeOpt(obj_resource,new_res(scope,StringType(source),e_res_type_SCHEMATIC));
+			check(res,"native scenery resource missing");const VarType resSave=res->save_id;
+			res->loaded=true;res->scenery_tl_set=true;res->scenery_tl_all_types=true;
+			res_load(ScopeAny(res->id));project_reset_loaded(scope);
+			check(res->ready&&res->block_meshes.Size()>0,"native scenery resource not loaded");
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native scenery bench missing");
+			const VarType tab=global::_app->bench_tab,place=global::_app->setting_place_new,old=bench->scenery,
+				replace=global::_app->setting_scenery_replace_ground;
+			const auto before=Object::GetAll(ID_obj_timeline);
+			bench->scenery=res->id;global::_app->bench_tab=e_bench_tab_SCHEMATIC;global::_app->setting_place_new=false;
+			global::_app->setting_scenery_replace_ground=false;action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=tab;global::_app->setting_place_new=place;bench->scenery=old;global::_app->setting_scenery_replace_ground=replace;
+			obj_timeline* root=nullptr;
+			for(IntType id:Object::GetAll(ID_obj_timeline))if(!before.contains(id))
+				if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY)root=row;
+			check(root,"native scenery root missing");
+			const VarType rootSave=root->save_id;
+			auto lookup=[&](const VarType& save){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(save).ToInt());check(row,"native scenery stable row missing");return row;
+			};
+			auto resource=[&]{
+				auto* row=ObjTypeOpt(obj_resource,save_id_find(resSave).ToInt());check(row&&row->ready,"native scenery resource not ready");return row;
+			};
+			auto rootCount=[&]{const auto* row=lookup(rootSave);return ds_list_valid(row->part_list)?ds_list_size(row->part_list):IntType(0);};
+			auto srcCount=[&]{const auto* row=resource();return ds_list_valid(row->scenery_tl_list)?ds_list_size(row->scenery_tl_list):IntType(0);};
+			check(rootCount()==count&&srcCount()==count,QString("native ordinary animated scenery extraction expected=%1 root=%2 source=%3").arg(count).arg(rootCount()).arg(srcCount()));
+			auto partAt=[&](IntType p){
+				auto* row=ObjTypeOpt(obj_timeline,DsList(lookup(rootSave)->part_list).Value(p).ToInt());
+				check(row&&row->part_of==lookup(rootSave)->id,"native scenery part binding missing");return row;
+			};
+			QVector<VarType> oldIds;
+			for(IntType i=0;i<rootCount();++i)oldIds.append(partAt(i)->save_id);
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));check(camera,"native scenery camera missing");
+			const VarType cameraSave=camera->save_id;
+			auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+			field(camera,e_value_POS_X,width*8.0);field(camera,e_value_POS_Y,-std::max(width,length)*24.0);
+			field(camera,e_value_POS_Z,18);field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);
+			field(camera,e_value_CAM_FOV,45);global::_app->project_render_distance=4096;
+			VarType keeperSave=null_,attachmentSave=null_;
+			if(count>0)
+			{
+				RealType sy=resource()->scenery_size.Value(Y_).ToReal()*block_size_;
+				for(IntType p=0;p<rootCount()&&keeperSave==null_;++p)
+				{
+					auto* row=partAt(p);
+					for(IntType i=0;i<srcCount();++i)
+					{
+						auto* src=ObjTypeOpt(obj_block_tl,DsList(resource()->scenery_tl_list).Value(i).ToInt());
+						const auto* block=src?ObjTypeOpt(obj_block,src->block.ToInt()):nullptr;
+						if(!block||block->tl_type!=tltypes[0])continue;
+						if(std::abs(row->value_default.ValueRef(e_value_POS_X).ToReal()-src->position.Value(Y_).ToReal())<.01&&
+							std::abs(row->value_default.ValueRef(e_value_POS_Y).ToReal()-(sy-src->position.Value(X_).ToReal()))<.01&&
+							std::abs(row->value_default.ValueRef(e_value_POS_Z).ToReal()-src->position.Value(Z_).ToReal())<.01)
+						{keeperSave=row->save_id;break;}
+					}
+				}
+				check(keeperSave!=null_,"native retained animated scenery row missing");
+				auto* keeper=lookup(keeperSave);
+				auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(keeper->id),IntType(4)));
+				check(key,"native scenery authored key missing");
+				key->value[e_value_POS_X]=keeper->value_default.ValueRef(e_value_POS_X).ToReal()+1;
+				auto* attachment=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_FOLDER));
+				check(attachment,"native scenery authored attachment missing");
+				attachment->name=StringType("authored attachment");tl_set_parent(ScopeAny(attachment->id),keeper->id);attachmentSave=attachment->save_id;
+			}
+			auto update=[&]{tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();
+				for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
+				tl_update_matrix(scope);};
+			auto snapshot=[&](bool stable){
+				QByteArray bytes;QDataStream stream(&bytes,QIODevice::WriteOnly);
+				auto identity=[&](obj_timeline* row){
+					if(stable)stream<<row->save_id.ToStr().QStr();
+					stream<<row->name.ToStr().QStr()<<qint64(row->type.ToInt())<<row->block_name.ToStr().QStr()<<row->model_name.ToStr().QStr();
+					for(IntType v=e_value_POS_X;v<=e_value_POS_Z;++v)stream<<double(row->value_default.ValueRef(v).ToReal());
+					for(int v=0;v<16;++v)stream<<double(row->matrix_render.Real(v));
+					for(int v=0;v<3;++v)stream<<double(row->world_pos.Value(v).ToReal());
+					stream<<qint64(ds_list_size(row->keyframe_list));
+					for(IntType i=0;i<ds_list_size(row->keyframe_list);++i)
+					{
+						const auto* k=ObjTypeOpt(obj_keyframe,DsList(row->keyframe_list).Value(i).ToInt());
+						check(k,"native scenery key missing");
+						stream<<double(k->position)<<double(k->value.Value(e_value_POS_X).ToReal());
+					}
+				};
+				std::function<void(obj_timeline*)> tree=[&](obj_timeline* row){
+					identity(row);stream<<qint64(ds_list_size(row->tree_list));
+					for(IntType c=0;c<ds_list_size(row->tree_list);++c)
+					{
+						auto* child=ObjTypeOpt(obj_timeline,DsList(row->tree_list).Value(c).ToInt());
+						check(child&&child->parent==row->id,"native scenery child tree changed");tree(child);
+					}
+				};
+				stream<<qint64(rootCount());
+				for(IntType p=0;p<rootCount();++p)tree(partAt(p));
+				return bytes;
+			};
+			auto meshSnapshot=[&]{
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);
+				auto vertexKey=[](const Vertex& v){
+					static_assert(sizeof(Vertex)==32,"unexpected native scenery vertex layout");
+					QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+					for(float value:{v.x,v.y,v.z,v.u,v.v}){quint32 bits;std::memcpy(&bits,&value,sizeof(bits));stream<<bits;}
+					stream<<quint32(v.data1)<<quint32(v.data2)<<quint32(v.tangent);return key;
+				};
+				const auto* res=resource();qint64 vertices=0,indices=0;
+				out<<qint64(res->block_meshes.Size());
+				for(IntType m=0;m<res->block_meshes.Size();++m)
+				{
+					const auto* mesh=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(m).ToInt());
+					out<<quint8(mesh!=nullptr);if(!mesh)continue;
+					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
+					{
+						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
+						const auto* vb=FindVertexBuffer(mesh->block_vbuffer.Value(index).ToInt());
+						check(vb&&vb->valid&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&vb->numIndices%3==0&&
+							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
+							"native scenery actual vertex buffer missing");
+						out<<qint64(index)<<qint64(vb->numVertices)<<qint64(vb->numIndices);
+						QVector<QByteArray> ordered,triangles,vertexKeys;
+						ordered.reserve(vb->numVertices);triangles.reserve(vb->numIndices/3);
+						for(IntType j=0;j<vb->numVertices;++j)ordered.append(vertexKey(vb->vertexData.Value(j)));
+						vertexKeys=ordered;
+						for(IntType j=0;j<vb->numIndices;j+=3)
+						{
+							QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+							const auto block=vb->GetTriangleBlockPos(j/3);
+							stream<<quint8(block.IsValid());
+							if(block.IsValid())stream<<qint32(block.x)<<qint32(block.y)<<qint32(block.z)<<quint8(block.doubleBlock);
+							for(IntType c=0;c<3;++c)
+							{
+								const IntType v=vb->indexData.Value(j+c);check(v>=0&&v<vb->numVertices,"native scenery mesh index invalid");
+								stream.writeRawData(ordered[v].constData(),32);
+							}
+							triangles.append(key);
+						}
+						std::sort(vertexKeys.begin(),vertexKeys.end());std::sort(triangles.begin(),triangles.end());
+						for(const auto& key:vertexKeys)out<<key;
+						for(const auto& key:triangles)out<<key;
+						vertices+=vb->numVertices;indices+=vb->numIndices;
+					}
+				}
+				check(vertices>0&&indices>0,"native scenery floor geometry missing");
+				return result;
+			};
+			auto draw=[&](const QString& label){
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");
+				global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+				global::render_lights=true;global::render_particles=false;global::render_effects=false;global::render_background=true;
+				global::render_watermark=false;global::render_hidden=false;app_update_cameras(e_renderer_STANDARD,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,lookup(cameraSave)->id,StringType("image"),320,180);render_high(scope);
+				const IntType rendered=render_done();const QString png=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(png)),"native scenery frame save failed");surface_free(rendered);
+				QImage image(png);check(image.size()==QSize(320,180),"native scenery render dimensions wrong");
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			update();draw("warm");const auto referenceImage=draw("reference");
+			check(draw("reference-repeat")==referenceImage,"native scenery repeated reference unstable");
+			if(count==256)
+			{
+				action_tl_hide(scope,lookup(rootSave)->id);
+				const auto hidden=draw("hidden");check(hidden!=referenceImage,"native scenery render positive control failed");
+				action_tl_hide(scope,lookup(rootSave)->id);
+				check(draw("restored")==referenceImage,"native scenery visibility restoration changed");
+				auto* probe=partAt(0);auto* miss=partAt(1);auto* boundary=partAt(2);
+				const ArrType orig0=probe->value_default,orig1=miss->value_default,orig2=boundary->value_default;
+				auto pos=[&](obj_timeline* row,RealType x,RealType y,RealType z){
+					row->value_default[e_value_POS_X]=x;row->value_default[e_value_POS_Y]=y;row->value_default[e_value_POS_Z]=z;
+				};
+				pos(probe,-.001,4.999,-1.001);pos(miss,100000,100000,100000);pos(boundary,0,32,32);
+				const RealType height=resource()->scenery_size.Value(Y_).ToReal()*block_size_;
+				const IntType list=ds_list_create();
+				QVector<IntType> created;
+				auto add=[&](RealType x,RealType y,RealType z,bool match){
+					auto* row=new obj_block_tl;created.append(row->id);
+					row->position=vec3(height-y,x,z);
+					row->model_name=probe->type==e_tl_type_BLOCK?(match?VarType(STR(0)):VarType(StringType("other-model"))):
+						(match?probe->model_name:VarType(StringType("other-model")));
+					row->block=DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_name_map).Value(probe->block_name);
+					ds_list_add({list,row->id});return row;
+				};
+				add(-.012,5.008,-.992,true);add(.010,5.008,-.992,true);
+				add(.008,5.008,-.992,false);auto* good=add(.008,5.008,-.992,true);ds_list_add({list,good->id});
+				add(.01,32,32,true);add(std::nextafter(.01,0.0),32,32,true);
+				auto* distant=add(9000,9000,9000,true);
+				while(ds_list_size(list)<256)ds_list_add({list,distant->id});
+				QVector<VarType> queries;
+				for(int n=0;n<32;++n)queries.append(miss->id);
+				for(int n=0;n<4;++n)queries.append(probe->id);
+				queries.append(boundary->id);
+				while(queries.size()<256)queries.append(miss->id);
+				QVector<IntType> trace;
+				check(SceneryRebindLookupControl(list,resource()->id,queries,true,trace)&&
+					trace[31]==-1&&trace[32]==3&&trace[33]==4&&trace[34]==2&&trace[35]==-1&&trace[36]==6,
+					"native spatial first exact/name, fallback, duplicate or .01 boundary changed");
+				const VarType saved=distant->position;
+				distant->position=vec3(0,RealType(1099511627777.0),0);
+				check(SceneryRebindLookupControl(list,resource()->id,queries,false,trace),"native oversized source fallback changed");
+				distant->position=vec3(0,std::numeric_limits<RealType>::quiet_NaN(),0);
+				check(SceneryRebindLookupControl(list,resource()->id,queries,false,trace),"native nonfinite source fallback changed");
+				distant->position=saved;
+				ArrType referenced=ArrType::From({saved.Value(X_),saved.Value(Y_),saved.Value(Z_)});
+				distant->position.SetUndefined();distant->position.SetVar(VarType::CreateRef(referenced),false);
+				check(SceneryRebindLookupControl(list,resource()->id,queries,false,trace),"native referenced source fallback changed");
+				distant->position.SetUndefined();distant->position=saved;
+				probe->value_default[e_value_POS_X]=std::numeric_limits<RealType>::quiet_NaN();
+				check(SceneryRebindLookupControl(list,resource()->id,queries,true,trace),"native malformed individual old query fallback changed");
+				probe->value_default=orig0;miss->value_default=orig1;boundary->value_default=orig2;
+				ds_list_destroy(list);for(IntType id:created)instance_destroy(ScopeAny(id));
+				std::fprintf(stderr,"SCENERY_REBIND_CONTROL ordered exact fallback duplicate negative fractional boundary malformed exact\n");
+			}
+			history_clear(scope);tl_deselect_all();update();
+			const auto state=snapshot(true),geometry=meshSnapshot();check(project_save(scope),"native scenery baseline save failed");
+			const auto baseline=read(project);
+			auto reload=[&](bool reduce){
+				auto* r=resource();global::res_edit=r->id;
+				action_res_block_settings(scope,reduce?VarType(false):r->scenery_tl_all_types,
+					reduce?ArrType::From({tltypes[0]}):r->scenery_tl_types,r->scenery_integrity,r->scenery_palette,r->scenery_randomize,
+					r->scenery_filter_enabled,r->scenery_filter_mode,array_copy_1d(r->scenery_filter_array));
+				check(resource()==r&&!load_active(),"native compact scenery whole reload was asynchronous or resource identity changed");
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native scenery reload history cursor wrong");
+				const auto* entry=ObjTypeOpt(obj_history,global::_app->history.Value(0).ToInt());
+				check(entry&&entry->script==ID_action_res_block_settings&&entry->save_res_edit==resSave,
+					"native scenery incorrect reload history");
+			};
+			for(int trial=0;trial<2;++trial)
+			{
+				history_clear(scope);reload(false);
+				check(srcCount()==count&&rootCount()==count&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery reload changed IDs/geometry state");
+				check(draw(QString("trial-%1").arg(trial))==referenceImage,"native scenery reload rendered pixels changed");
+				const VarType entry=global::_app->history.Value(0);
+				action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery undo state changed");
+				action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery redo state changed");
+				check(project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
+					"native unchanged scenery reload changed authored files");
+			}
+			check(project_load(scope,StringType(project),true),"native unchanged scenery reopen failed");update();draw("reopen-warm");
+			check(snapshot(true)==state&&meshSnapshot()==geometry&&draw("reopen-reference")==referenceImage&&project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
+				"native unchanged scenery reopen changed state, geometry or pixels");
+			std::fprintf(stderr,"SCENERY_REBIND_CLEAN fixture=%d exact history geometry render reopen\n",fixture);
+			if(count==1024)
+			{
+				QByteArray changedReference,changedMesh,undoReference,redoReference;QImage changedImage;
+				for(int mode:{0,1})
+				{
+					write(project,baseline);check(project_load(scope,StringType(project),true),"native scenery baseline reopen failed");update();
+					check(snapshot(true)==state,"native reopened unchanged scenery state changed");
+					history_clear(scope);reload(true);
+					const int remaining=count-count/8;
+					check(rootCount()==remaining&&srcCount()==remaining&&
+						lookup(attachmentSave)->parent==lookup(keeperSave)->id&&ds_list_size(lookup(keeperSave)->keyframe_list)==1,
+						"native reduced extraction discarded retained authored state");
+					int retained=0;
+					for(const auto& id:oldIds)if(save_id_find(id)!=null_)++retained;
+					check(retained==remaining,"native reduced extraction stable IDs lost");
+					const auto changed=snapshot(false),currentMesh=meshSnapshot();const auto image=draw(QString("changed-%1").arg(mode));
+					if(mode==0){changedReference=changed;changedMesh=currentMesh;changedImage=image;}
+					else check(changed==changedReference&&currentMesh==changedMesh&&image==changedImage,"native reduced extraction A/B differs");
+					action_toolbar_undo(scope);
+					check(global::_app->history_pos==1&&rootCount()==count&&srcCount()==count&&
+						lookup(attachmentSave)->parent==lookup(keeperSave)->id,"native reduced scenery undo failed");
+					const auto undone=snapshot(false);if(mode==0)undoReference=undone;else check(undone==undoReference,"native scenery undo differs");
+					action_toolbar_redo(scope);
+					check(global::_app->history_pos==0&&rootCount()==remaining&&lookup(attachmentSave)->parent==lookup(keeperSave)->id,
+						"native reduced scenery redo failed");
+					const auto redone=snapshot(false),redoMesh=meshSnapshot();if(mode==0)redoReference=redone;else check(redone==redoReference,"native scenery redo differs");
+					const auto persisted=draw(QString("persisted-%1").arg(mode));
+					check(project_save(scope),"native changed scenery save failed");const auto bytes=read(project);
+					check(project_load(scope,StringType(project),true),"native changed scenery reopen failed");update();draw("reopen-warm");
+					check(snapshot(false)==redone&&meshSnapshot()==redoMesh&&draw("reopen")==persisted&&project_save(scope)&&read(project)==bytes&&read(source)==sourceBytes,
+						"native changed scenery persisted state or pixels changed");
+				}
+				std::fprintf(stderr,"SCENERY_REBIND_CHANGED retained key attachment IDs reduced extraction undo redo render reopen exact\n");
+			}
+			project_reset(scope);
+		}
+		std::fprintf(stderr,"native scenery rebind exact ordering geometry history render and reopen passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativeSceneryRebindTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SCENERY_REBIND_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native scenery rebind startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeSceneryRebind(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native scenery rebind failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native scenery rebind failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
 	}
 
@@ -14395,6 +14761,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeMinecraftMapTest())
 			return;
 		if (RunNativeFlatModelCreationTest())
+			return;
+		if (RunNativeSceneryRebindTest())
 			return;
 		if (RunNativeSchematicPaletteIndexTest())
 			return;

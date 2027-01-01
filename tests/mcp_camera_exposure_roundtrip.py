@@ -1,4 +1,5 @@
 import argparse
+import copy
 import json
 import hashlib
 import math
@@ -39,9 +40,7 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     for frame,value in zip((0,10),raw):
         call("set_timeline_values", save_id=roundtrip_effect, frame=frame,
              values={"CAM_FX_EXPOSURE":value,"TRANSITION":"linear"})
-    call("set_timeline_values", save_id=control_effect, frame=0, values={"CAM_FX_EXPOSURE":1.5})
-    call("select_timelines", save_ids=[control_cube])
-    call("set_playback", marker=5, playing=False)
+    call("set_timeline_values", save_id=control_effect, frame=0, values={"CAM_FX_EXPOSURE":1})
 
     def exposure(frame):
         return call("get_camera_exposure", camera_save_id=roundtrip_camera, frame=frame)
@@ -54,9 +53,13 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     def multipliers():
         return [exposure(frame)["multiplier"] for frame in (0,10)]
 
+    before_sentinel=exposure_snapshot()
+    call("set_timeline_values", save_id=control_effect, frame=0, values={"CAM_FX_EXPOSURE":1.5})
+    call("select_timelines", save_ids=[control_cube])
+    call("set_playback", marker=5, playing=False)
+
     before=exposure_snapshot()
-    print("native exposure authored before",multipliers(),flush=True)
-    assert multipliers()==raw
+    assert before!=before_sentinel and multipliers()==raw
     assert exposure(0)["stops"]==-8
     assert abs(exposure(10)["stops"]-math.log2(raw[1]))<1e-12
     saved=call("project_action", action="save")
@@ -67,32 +70,68 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     assert not state["project_changed"] and state["timeline_marker"]==5 and state["selected_save_ids"]==[control_cube]
     assert exposure_snapshot()==before and multipliers()==raw
     disk=json.loads(source)
-    stored=next(row for row in disk["timelines"] if row["id"]==roundtrip_effect)["keyframes"]
-    assert [stored[str(frame)]["CAM_FX_EXPOSURE"] for frame in (0,10)]==quantized
-    reads=[exposure(frame) for frame in (0,10)]
-    targets=[{"camera_save_id":roundtrip_camera,"frame":row["frame"],"stops":row["stops"]} for row in reads]
+
+    def disk_values(document):
+        return next(row for row in document["timelines"] if row["id"]==roundtrip_effect)["keyframes"]
+
+    assert [disk_values(disk)[str(frame)]["CAM_FX_EXPOSURE"] for frame in (0,10)]==quantized
+
+    def targets_for_current_values():
+        return [{"camera_save_id":roundtrip_camera,"frame":row["frame"],"stops":row["stops"]}
+                for row in (exposure(0),exposure(10))]
+
+    def assert_noop(snapshot, values):
+        reads=[exposure(frame) for frame in (0,10)]
+        app=call("get_app_state")
+        result=call("set_camera_exposure_keys", targets=targets_for_current_values())
+        assert result["undo_grouped"] and result["changed"]==0, result
+        assert [row["requested_stops"] for row in result["targets"]]==[row["stops"] for row in reads]
+        assert [row["multiplier"] for row in result["targets"]]==multipliers()==values
+        assert all(not row["changed"] for row in result["targets"])
+        for row,read in zip(result["targets"],reads):
+            assert {key:value for key,value in row.items() if key not in ("requested_stops","changed")}==read
+        assert exposure_snapshot()==snapshot and call("get_app_state")==app
+        assert path.read_bytes()==source
+
+    assert_noop(before,raw)
+    print("native exposure exact no-op preserves",multipliers(),flush=True)
+    call("history_action", action="undo")
+    assert exposure_snapshot()==before_sentinel and multipliers()==raw
+    call("history_action", action="redo")
+    assert exposure_snapshot()==before and multipliers()==raw
+    call("set_playback", marker=state["timeline_marker"], playing=False)
+    call("select_timelines", save_ids=[control_cube])
+    assert call("project_action", action="save")["saved"] and path.read_bytes()==source
+    clean=call("get_app_state")
+    assert not clean["project_changed"] and clean["timeline_marker"]==5 and clean["selected_save_ids"]==[control_cube]
+
+    targets=targets_for_current_values()
+    targets[1]["stops"]=0.5
+    mixed=[raw[0],round(math.sqrt(2),5)]
     result=call("set_camera_exposure_keys", targets=targets)
-    print("native exposure baseline raw multipliers",raw,"round-trip authored",multipliers(),flush=True)
-    assert result["undo_grouped"] and result["changed"]==2
-    assert [row["requested_stops"] for row in result["targets"]]==[row["stops"] for row in reads]
-    assert [row["multiplier"] for row in result["targets"]]==multipliers()==quantized
-    assert all(row["changed"] for row in result["targets"])
+    assert result["undo_grouped"] and result["changed"]==1, result
+    assert [row["requested_stops"] for row in result["targets"]]==[row["stops"] for row in targets]
+    assert [row["changed"] for row in result["targets"]]==[False,True]
+    assert [row["multiplier"] for row in result["targets"]]==multipliers()==mixed
+    assert all({key:value for key,value in row.items() if key not in ("requested_stops","changed")}==exposure(row["frame"])
+               for row in result["targets"])
     after=exposure_snapshot()
-    expected={sid:[dict(row,values=dict(row["values"])) for row in rows] for sid,rows in before.items()}
-    for frame,value in zip((0,10),quantized):
-        row=next(row for row in expected[roundtrip_effect] if row["frame"]==frame)
-        row["values"]["CAM_FX_EXPOSURE"]=value
+    expected=copy.deepcopy(before)
+    row=next(row for row in expected[roundtrip_effect] if row["frame"]==10)
+    row["values"]["CAM_FX_EXPOSURE"]=mixed[1]
     assert after==expected
     changed=call("get_app_state")
-    assert changed["project_changed"] and changed["timeline_marker"]==state["timeline_marker"] and changed["selected_save_ids"]==state["selected_save_ids"]
+    assert changed["project_changed"] and changed["timeline_marker"]==clean["timeline_marker"] and changed["selected_save_ids"]==clean["selected_save_ids"]
     assert path.read_bytes()==source
+    assert_noop(after,mixed)
     call("history_action", action="undo")
     assert exposure_snapshot()==before and multipliers()==raw
+    assert path.read_bytes()==source
     call("history_action", action="redo")
-    assert exposure_snapshot()==after and multipliers()==quantized
+    assert exposure_snapshot()==after and multipliers()==mixed
+    assert path.read_bytes()==source
     call("history_action", action="undo")
     assert exposure_snapshot()==before and multipliers()==raw
-    assert path.read_bytes()==source
     call("set_playback", marker=state["timeline_marker"], playing=False)
     call("select_timelines", save_ids=[control_cube])
     assert multipliers()==raw and exposure_snapshot()==before
@@ -102,7 +141,22 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
           hashlib.sha256(restored).hexdigest(),flush=True)
     assert resaved["saved"] and restored==source
     assert not call("get_app_state")["project_changed"] and multipliers()==raw
-    assert call("project_action", action="open", path=str(path))["loaded"]
-    assert multipliers()==quantized and not call("get_app_state")["project_changed"]
+    call("history_action", action="redo")
+    assert exposure_snapshot()==after and multipliers()==mixed
+    call("set_playback", marker=state["timeline_marker"], playing=False)
+    call("select_timelines", save_ids=[control_cube])
     assert path.read_bytes()==source
-    print("native exposure roundtrip baseline mutates live authored precision and history while existing five-decimal source serialization is unchanged",flush=True)
+    assert call("project_action", action="save")["saved"]
+    committed=path.read_bytes()
+    expected_disk=copy.deepcopy(disk)
+    disk_values(expected_disk)["10"]["CAM_FX_EXPOSURE"]=mixed[1]
+    assert json.loads(committed)==expected_disk
+    assert committed!=source and not call("get_app_state")["project_changed"]
+    assert multipliers()==mixed
+    assert call("project_action", action="open", path=str(path))["loaded"]
+    assert multipliers()==[quantized[0],mixed[1]] and not call("get_app_state")["project_changed"]
+    assert path.read_bytes()==committed
+    call("set_playback", marker=state["timeline_marker"], playing=False)
+    call("select_timelines", save_ids=[control_cube])
+    assert call("project_action", action="save")["saved"] and path.read_bytes()==committed
+    print("native exposure exact no-op preserves raw authored values and history; mixed edit and canonical project roundtrip passed",flush=True)

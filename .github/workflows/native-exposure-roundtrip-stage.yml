@@ -277,7 +277,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_camera_exposure_roundtrip.py" --disposable-editor "$port" 2>&1 | tee "$run/roundtrip.log"
-          grep -F 'native exposure roundtrip baseline mutates live authored precision and history while existing five-decimal source serialization is unchanged' "$run/roundtrip.log"
+          grep -F 'native exposure exact no-op preserves raw authored values and history; mixed edit and canonical project roundtrip passed' "$run/roundtrip.log"
 
       - name: save native exposure evidence
         if: always()

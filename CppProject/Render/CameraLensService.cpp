@@ -202,7 +202,7 @@ namespace CppProject::CameraLens
 		}
 
 		bool FocusContext(obj_timeline* camera, obj_timeline* target, FocusReading& out,
-			obj_timeline*& effect, obj_keyframe*& key, QString& error)
+			obj_timeline*& effect, obj_keyframe*& key, QString& error, bool edit)
 		{
 			if (!global::_app || !target || target == camera || target->type == e_tl_type_CAMERA_EFFECT ||
 				target->type == e_tl_type_AUDIO_TRACK || target->type == e_tl_type_MODIFIER ||
@@ -218,9 +218,10 @@ namespace CppProject::CameraLens
 				return false;
 			const double frame = global::_app->timeline_marker.ToReal();
 			key = FindKeyframe(effect, frame);
-			if (!effect->animated || effect->lock || !key)
+			if (!effect->animated || !key || (edit && (camera->lock || effect->lock)))
 			{
-				error = "Choose an unlocked existing depth-of-field keyframe at the current marker.";
+				error = edit ? "Choose an unlocked existing depth-of-field keyframe at the current marker." :
+					"Choose an existing depth-of-field keyframe at the current marker.";
 				return false;
 			}
 			const VecType origin = point3D_copy(camera->world_pos);
@@ -1138,8 +1139,9 @@ namespace CppProject::CameraLens
 				return false;
 			}
 			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
-			const double value = std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			const double previous = key->value.Value(e_value_CAM_FX_EXPOSURE).ToReal();
+			const double value = previous > 0 && input.stops == std::log2(previous) ?
+				previous : std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			if (index < 0 || !std::isfinite(previous) || previous < 0 ||
 				tl_value_clamp_constraint(ScopeAny(effect->id), e_value_CAM_FX_EXPOSURE,
 					tl_value_clamp(e_value_CAM_FX_EXPOSURE, RealType(value))).ToReal() != value)
@@ -1364,7 +1366,7 @@ namespace CppProject::CameraLens
 	{
 		obj_timeline* effect = nullptr;
 		obj_keyframe* key = nullptr;
-		return FocusContext(camera, target, out, effect, key, error);
+		return FocusContext(camera, target, out, effect, key, error, false);
 	}
 
 	bool ApplyFocus(obj_timeline* camera, obj_timeline* target, FocusReading& out, bool& changed, QString& error)
@@ -1372,7 +1374,7 @@ namespace CppProject::CameraLens
 		changed = false;
 		obj_timeline* effect = nullptr;
 		obj_keyframe* key = nullptr;
-		if (!FocusContext(camera, target, out, effect, key, error))
+		if (!FocusContext(camera, target, out, effect, key, error, true))
 			return false;
 		if (out.depth == out.previousDepth)
 			return true;

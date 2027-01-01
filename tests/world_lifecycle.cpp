@@ -2556,8 +2556,8 @@ namespace CppProject
 				add(-.012,5.008,-.992,true);add(.010,5.008,-.992,true);
 				add(.008,5.008,-.992,false);auto* good=add(.008,5.008,-.992,true);ds_list_add({list,good->id});
 				add(.01,32,32,true);add(std::nextafter(.01,0.0),32,32,true);
-				auto* far=add(9000,9000,9000,true);
-				while(ds_list_size(list)<256)ds_list_add({list,far->id});
+				auto* distant=add(9000,9000,9000,true);
+				while(ds_list_size(list)<256)ds_list_add({list,distant->id});
 				QVector<VarType> queries;
 				for(int n=0;n<32;++n)queries.append(miss->id);
 				for(int n=0;n<4;++n)queries.append(probe->id);
@@ -2567,16 +2567,16 @@ namespace CppProject
 				check(SceneryRebindStageControl(list,resource()->id,queries,true,trace)&&
 					trace[31]==-1&&trace[32]==3&&trace[33]==4&&trace[34]==2&&trace[35]==-1&&trace[36]==6,
 					"native spatial first exact/name, fallback, duplicate or .01 boundary changed");
-				const VarType saved=far->position;
-				far->position=vec3(0,RealType(1099511627777.0),0);
+				const VarType saved=distant->position;
+				distant->position=vec3(0,RealType(1099511627777.0),0);
 				check(SceneryRebindStageControl(list,resource()->id,queries,false,trace),"native oversized source fallback changed");
-				far->position=vec3(0,std::numeric_limits<RealType>::quiet_NaN(),0);
+				distant->position=vec3(0,std::numeric_limits<RealType>::quiet_NaN(),0);
 				check(SceneryRebindStageControl(list,resource()->id,queries,false,trace),"native nonfinite source fallback changed");
-				far->position=saved;
+				distant->position=saved;
 				ArrType referenced=ArrType::From({saved.Value(X_),saved.Value(Y_),saved.Value(Z_)});
-				far->position.SetUndefined();far->position.SetVar(VarType::CreateRef(referenced),false);
+				distant->position.SetUndefined();distant->position.SetVar(VarType::CreateRef(referenced),false);
 				check(SceneryRebindStageControl(list,resource()->id,queries,false,trace),"native referenced source fallback changed");
-				far->position.SetUndefined();far->position=saved;
+				distant->position.SetUndefined();distant->position=saved;
 				probe->value_default[e_value_POS_X]=std::numeric_limits<RealType>::quiet_NaN();
 				check(SceneryRebindStageControl(list,resource()->id,queries,true,trace),"native malformed individual old query fallback changed");
 				probe->value_default=orig0;miss->value_default=orig1;boundary->value_default=orig2;

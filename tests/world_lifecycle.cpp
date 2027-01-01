@@ -1,5 +1,6 @@
 #include "World/World.hpp"
 #include "World/Schematic.hpp"
+#include <cstring>
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
@@ -2497,19 +2498,37 @@ namespace CppProject
 						for(quint16 p:indices)oracle<<p;
 					}
 			check(oracle.status()==QDataStream::Ok,"native schematic independent palette oracle failed");
-			auto meshDigest=[&](obj_resource* res){
+			struct MeshData
+			{
+				QByteArray wire,ordered,triangles,vertices,inventory;
+			};
+			auto meshDigest=[&](obj_resource* res,MeshData* details=nullptr){
 				check(res&&res->ready&&res->block_meshes.Size()>0,"native schematic mesh inventory missing");
 				QByteArray data;QDataStream out(&data,QIODevice::WriteOnly);
+				MeshData contents;
+				QDataStream ordered(&contents.ordered,QIODevice::WriteOnly),triangles(&contents.triangles,QIODevice::WriteOnly),
+					allVertices(&contents.vertices,QIODevice::WriteOnly),inventory(&contents.inventory,QIODevice::WriteOnly);
+				auto describeVertex=[](const Vertex& v){
+					static_assert(sizeof(Vertex)==32,"unexpected native mesh vertex layout");
+					QByteArray result;QDataStream stream(&result,QIODevice::WriteOnly);
+					for(float value:{v.x,v.y,v.z,v.u,v.v})
+					{
+						quint32 bits;std::memcpy(&bits,&value,sizeof(bits));stream<<bits;
+					}
+					stream<<quint32(v.data1)<<quint32(v.data2)<<quint32(v.tangent);
+					return result;
+				};
+				inventory<<qint64(res->block_meshes.Size());
 				out<<qint64(res->block_meshes.Size());
 				qint64 vertices=0,indices=0,meshes=0;
 				for(IntType m=0;m<res->block_meshes.Size();++m)
 				{
 					const IntType id=res->block_meshes.Value(m).ToInt();
 					const auto* mesh=ObjTypeOpt(obj_block_mesh,id);
-					out<<quint8(mesh!=nullptr);
+					out<<quint8(mesh!=nullptr);inventory<<quint8(mesh!=nullptr);
 					if(!mesh)continue;
 					++meshes;
-					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					out<<qint64(mesh->block_vbuffer_render_order.Size());inventory<<qint64(mesh->block_vbuffer_render_order.Size());
 					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
 					{
 						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
@@ -2518,17 +2537,53 @@ namespace CppProject
 							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
 							"native schematic actual mesh vertex bytes missing");
 						out<<qint64(index);vb->Write(out);
+						if(details)
+						{
+							inventory<<qint64(index)<<qint64(vb->numVertices)<<qint64(vb->numIndices)
+								<<qint64(vb->GetWriteBytes());
+							ordered<<qint64(index)<<qint64(vb->numIndices);
+							triangles<<qint64(index)<<qint64(vb->numIndices);
+							allVertices<<qint64(index)<<qint64(vb->numVertices);
+							QVector<QByteArray> keys,vertexKeys;
+							check(vb->numIndices%3==0,
+								"native schematic triangle diagnostic invalid count");
+							keys.reserve(int(vb->numIndices/3));vertexKeys.reserve(int(vb->numVertices));
+							for(IntType v=0;v<vb->numVertices;++v)
+								vertexKeys.append(describeVertex(vb->vertexData.Value(v)));
+							for(IntType p=0;p<vb->numIndices;p+=3)
+							{
+								QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+								const auto block=vb->GetTriangleBlockPos(p/3);
+								stream<<quint8(block.IsValid());
+								if(block.IsValid())
+									stream<<qint32(block.x)<<qint32(block.y)<<qint32(block.z)<<quint8(block.doubleBlock);
+								for(IntType corner=0;corner<3;++corner)
+								{
+									const IntType vertex=vb->indexData.Value(p+corner);
+									check(vertex>=0&&vertex<vb->numVertices,"native schematic triangle index outside buffer");
+									stream.writeRawData(vertexKeys[int(vertex)].constData(),32);
+								}
+								ordered<<key;
+								keys.append(key);
+							}
+							std::sort(keys.begin(),keys.end());
+							std::sort(vertexKeys.begin(),vertexKeys.end());
+							for(const auto& key:keys)triangles<<key;
+							for(const auto& key:vertexKeys)allVertices<<key;
+						}
 						vertices+=vb->numVertices;indices+=vb->numIndices;
 					}
 				}
 				check(vertices>0&&indices>0&&meshes>0&&out.status()==QDataStream::Ok,"native schematic geometry empty");
 				QByteArray digest=QCryptographicHash::hash(data,QCryptographicHash::Sha256);
+				if(details){contents.wire=data;*details=std::move(contents);}
 				std::fprintf(stderr,"SCHEM_PALETTE_MESH %s meshes=%lld vertices=%lld indices=%lld sha=%s\n",
 					qPrintable(f.name),(long long)meshes,(long long)vertices,(long long)indices,digest.toHex().constData());
 				std::fflush(stderr);
 				return digest;
 			};
 			QByteArray baselineMesh;
+			MeshData baselineDetails;
 			QImage baselineRender;
 			const bool renderFixture=f.name=="diverse";
 			const int modes[]={0,1,1,0};
@@ -2568,9 +2623,32 @@ namespace CppProject
 						SchematicPaletteStageIndexed==0,"native schematic adaptive palette path not exercised");
 					if(rep>=0){totalTimes.append(elapsed);parseTimes.append(SchematicPaletteStageParseNs);
 						indexed+=SchematicPaletteStageIndexed;builds+=SchematicPaletteStageBuilds;}
-					const auto mesh=meshDigest(res);
-					if(baselineMesh.isEmpty())baselineMesh=mesh;
-					else check(mesh==baselineMesh,"native schematic geometry bytes changed");
+					MeshData details;
+					const auto mesh=meshDigest(res,&details);
+					if(baselineMesh.isEmpty()){baselineMesh=mesh;baselineDetails=std::move(details);}
+					else if(mesh!=baselineMesh)
+					{
+						auto first=[](const QByteArray& a,const QByteArray& b){
+							for(int i=0;i<std::min(a.size(),b.size());++i)
+								if(a[i]!=b[i])return i;
+							return a==b?-1:std::min(a.size(),b.size());
+						};
+						auto report=[&](const char* name,const QByteArray& a,const QByteArray& b){
+							std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC %s equal=%d first=%d sizes=%d/%d sha=%s/%s\n",
+								name,int(a==b),first(a,b),a.size(),b.size(),
+								QCryptographicHash::hash(a,QCryptographicHash::Sha256).toHex().constData(),
+								QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex().constData());
+						};
+						std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC case=%s phase=%d rep=%d mode=%d workers=%lld max=%d\n",
+							qPrintable(f.name),phase,rep,modes[phase],(long long)thread_get_number(),omp_get_max_threads());
+						report("wire",baselineDetails.wire,details.wire);
+						report("inventory",baselineDetails.inventory,details.inventory);
+						report("ordered_triangles",baselineDetails.ordered,details.ordered);
+						report("sorted_triangles",baselineDetails.triangles,details.triangles);
+						report("sorted_vertices",baselineDetails.vertices,details.vertices);
+						std::fflush(stderr);
+						check(false,"native schematic geometry bytes changed");
+					}
 					if(renderFixture&&rep==0)
 					{
 						auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);

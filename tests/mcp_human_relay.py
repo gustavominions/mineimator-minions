@@ -803,9 +803,10 @@ if row["animated"]:
 baseline_fill=states[0]["rows"][fill]
 for before in states.values():
     assert before["rows"][fill]==baseline_fill,("fill is not constant",before["rows"][fill],baseline_fill)
-edits=canonical(xyz([0,-18,ground+30])|{"LIGHT_RANGE":40,"LIGHT_STRENGTH":.65,"LIGHT_COLOR":"#C7D8F2"})
-applied=call("set_timeline_values",save_id=fill,values=edits)
-assert applied["save_id"]==fill and set(applied["applied"])==set(edits),applied
+practical_pos=[4,-8,ground+32]
+edits=canonical(xyz(practical_pos)|{"LIGHT_RANGE":16,"LIGHT_STRENGTH":.25,"LIGHT_COLOR":"#C7D8F2","LIGHT_VOLUME_STRENGTH":0})
+practical=create("point_light","receiver practical",edits)
+assert practical not in states[0]["rows"]
 select_focus()
 pose(0)
 assert check_authored_precision()>0
@@ -813,42 +814,39 @@ assert call("project_action",action="save")["saved"]
 candidate_source=copy.read_bytes()
 assert candidate_source!=base_copy and project.read_bytes()==old_source
 candidate_states={}
+expected_values=dict(edits)
+expected_values["LIGHT_COLOR"]=int("F2D8C7",16)
+practical_row=None
+
 def compare_lighting_state(before,after):
-    assert before["rows"].keys()==after["rows"].keys()
-    for sid in before["rows"]:
-        a,b=before["rows"][sid],after["rows"][sid]
-        if sid!=fill:
-            assert a==b,(sid,differences(a,b))
-        else:
-            assert b["animated"]==a["animated"]
-            assert {k:v for k,v in b.items() if k not in ("values","keyframes")}=={k:v for k,v in a.items() if k not in ("values","keyframes")}
-            def revised(values):
-                expected=dict(values)
-                expected.update(edits)
-                expected.pop("POS_X",None)
-                expected["LIGHT_COLOR"]=int("F2D8C7",16)
-                return expected
-            expected=revised(a["values"])
-            assert b["values"]==expected,differences(expected,b["values"])
-            if a["animated"]:
-                assert len(a["keyframes"])==len(b["keyframes"])==1
-                old_key=a["keyframes"][0]
-                new_key=b["keyframes"][0]
-                assert old_key["frame"]==new_key["frame"]==0
-                assert {k:v for k,v in old_key.items() if k!="values"}=={k:v for k,v in new_key.items() if k!="values"}
-                assert new_key["values"]==revised(old_key["values"]),differences(revised(old_key["values"]),new_key["values"])
-            else:
-                assert b["keyframes"]==a["keyframes"]
-    assert {k:v for k,v in before["positions"].items() if k!=fill}=={k:v for k,v in after["positions"].items() if k!=fill}
+    global practical_row
+    assert after["rows"].keys()==before["rows"].keys()|{practical}
+    assert {sid:row for sid,row in after["rows"].items() if sid!=practical}==before["rows"]
+    assert after["positions"].keys()==before["positions"].keys()|{practical}
+    assert {sid:value for sid,value in after["positions"].items() if sid!=practical}==before["positions"]
     assert {k:v for k,v in before.items() if k not in ("rows","positions")}=={k:v for k,v in after.items() if k not in ("rows","positions")}
-    assert after["positions"][fill]==[0,-18,ground+30]
+    assert after["positions"][practical]==practical_pos
+    row=after["rows"][practical]
+    assert row["save_id"]==practical and row["name"]=="receiver practical" and row["type"]=="Point light",row
+    assert row["values"]==expected_values,differences(expected_values,row["values"])
+    assert not row["hide"] and not row["ghost"] and not row["lock"] and row["casts_shadows"] and row["falloff_mode"]=="legacy",row
+    assert row["renderer_visibility"]=={"quick":True,"standard":True,"realistic":True},row
+    assert row["animated"] and row["keyframe_count"]==len(row["keyframes"])==1,row
+    assert row["keyframes"][0]["frame"]==0 and row["keyframes"][0]["values"]==expected_values,row
+    if practical_row is None:
+        practical_row=row
+        print("native relay localized practical "+json.dumps(row,sort_keys=True),flush=True)
+    else:
+        assert row==practical_row,(differences(practical_row,row))
 
 for kind,f,cam in lighting_frames:
     label=f"{kind}-{f:02d}"
     pose(f)
     direct,_=preview(cam,f,"lighting-after-"+label)
     repeat,_=preview(cam,f,"lighting-after-repeat-"+label)
-    assert direct==repeat and changed(base[label]["pixels"],direct)>0,(label,"lighting revision had no visible response")
+    assert direct==repeat,(label,"lighting repeat differs")
+    if label in ("shot-12","shot-18"):
+        assert changed(base[label]["pixels"],direct)>0,(label,"practical had no visible response")
     if f not in candidate_states:
         actual=capture_state(f)
         compare_lighting_state(states[f],actual)
@@ -879,6 +877,11 @@ for label,regions in regions_by_shot.items():
             "percentile":before["luma_percentile_code"],"clipped":before["tone_histogram"]["any_channel_255_pixels"]},
             "after":{"mean":after["mean_luma_rec709_code"],"percentile":after["luma_percentile_code"],
             "clipped":after["tone_histogram"]["any_channel_255_pixels"]}}
+new_clipped={}
+for label,entry in candidate.items():
+    before=base[label]["pixels"]
+    after=entry["pixels"]
+    new_clipped[label]=sum(255 in after[i:i+3] and 255 not in before[i:i+3] for i in range(0,len(before),3))
 screen_checks={}
 for label in ("shot-12","shot-18"):
     meter_rows=comparisons[label]
@@ -887,18 +890,21 @@ for label in ("shot-12","shot-18"):
     far=meter_rows["far-frame-reference"]
     screen_checks[label]={"receiver_plus_six":receiver["after"]["mean"]-receiver["before"]["mean"]>=6,
         "receiver_no_new_clipping":receiver["after"]["clipped"]<=receiver["before"]["clipped"],
-        "courier_not_darker":courier["after"]["mean"]-courier["before"]["mean"]>=-3,
+        "courier_within_three":abs(courier["after"]["mean"]-courier["before"]["mean"])<=3,
+        "full_no_new_clipping":meter_rows["full"]["after"]["clipped"]<=meter_rows["full"]["before"]["clipped"],
         "courier_no_new_clipping":courier["after"]["clipped"]<=courier["before"]["clipped"],
         "far_patch_within_three":abs(far["after"]["mean"]-far["before"]["mean"])<=3}
-    if "case-proxy" in meter_rows:
-        prop=meter_rows["case-proxy"]
-        screen_checks[label]["case_relative_contrast_not_degraded"]=(prop["after"]["mean"]-far["after"]["mean"])>=(prop["before"]["mean"]-far["before"]["mean"])-3
-    else:
-        screen_checks[label]["case_proxy_unmeasurable"]=True
+    assert "case-proxy" in meter_rows,label
+    prop=meter_rows["case-proxy"]
+    screen_checks[label]["case_relative_contrast_not_degraded"]=(prop["after"]["mean"]-far["after"]["mean"])>=(prop["before"]["mean"]-far["before"]["mean"])-3
+    screen_checks[label]["case_within_three"]=abs(prop["after"]["mean"]-prop["before"]["mean"])<=3
+    screen_checks[label]["case_no_new_clipping"]=prop["after"]["clipped"]<=prop["before"]["clipped"]
 for label in ("insert-12","insert-18"):
     prop=comparisons[label]["case-proxy"]
-    screen_checks[label]={"case_mean_not_darker":prop["after"]["mean"]-prop["before"]["mean"]>=-3,
-                           "case_no_new_clipping":prop["after"]["clipped"]<=prop["before"]["clipped"]}
+    full=comparisons[label]["full"]
+    screen_checks[label]={"case_within_three":abs(prop["after"]["mean"]-prop["before"]["mean"])<=3,
+                           "case_no_new_clipping":prop["after"]["clipped"]<=prop["before"]["clipped"],
+                           "full_no_new_clipping":full["after"]["clipped"]<=full["before"]["clipped"]}
 rows=[]
 for kind,f,_ in lighting_frames:
     label=f"{kind}-{f:02d}"
@@ -907,9 +913,13 @@ for kind,f,_ in lighting_frames:
 write_png(root/"lighting-before-after-sheet.png",width*2,height*len(lighting_frames),rows)
 result={"method":"fixed display-space regions near native projections, nine baseline pixels changed under native subject hide; not segmentation, film exposure or physical photometry",
         "screen_side":"receiver is screen-left in original wide and medium; original stage contact geometry held fixed",
-        "revision":edits,"original_source":digest(old_source),"candidate_source":digest(candidate_source),
-        "comparisons":comparisons,"screening_checks":screen_checks,"changed_pixels":{label:changed(base[label]["pixels"],entry["pixels"]) for label,entry in candidate.items()},
+        "revision":{"operation":"add localized point light; preserve all original lights","save_id":practical,"values":edits},
+        "original_source":digest(old_source),"candidate_source":digest(candidate_source),
+        "comparisons":comparisons,"screening_checks":screen_checks,"new_clipped_pixels":new_clipped,
+        "changed_pixels":{label:changed(base[label]["pixels"],entry["pixels"]) for label,entry in candidate.items()},
         "visual_review":"candidate only; inspect actual before/after images before any improvement claim"}
 (root/"lighting-review.json").write_text(json.dumps(result,indent=2)+"\n")
 print("native relay lighting diagnostic "+json.dumps(result),flush=True)
 print("native relay lighting revision exact authored state, fixed ROI and reopen verified",flush=True)
+assert all(all(checks.values()) for checks in screen_checks.values()) and not any(new_clipped.values()),(screen_checks,new_clipped)
+print("native relay lighting localized practical passed quantitative screening; visual review still required",flush=True)

@@ -681,9 +681,10 @@ namespace CppProject
 			log({ /*"Litematic error"*/ STR(1555), /*"Invalid regions or unsupported version"*/ STR(1556) });
 			return false;
 		}
-		ArrType regions, offsets, sizes, bitcounts, keys, minimum, maximum;
+		ArrType regions, origins, offsets, sizes, bitcounts, keys, minimum, maximum;
 		VarType key;
 		regions = ArrType::From({});
+		origins = ArrType::From({});
 		offsets = ArrType::From({});
 		sizes = ArrType::From({});
 		bitcounts = ArrType::From({});
@@ -696,7 +697,7 @@ namespace CppProject
 			if (DsMap(regionmap).Value(key + /*"_NBT_type"*/ STR(1557)) == e_nbt_TAG_COMPOUND)
 			{
 				VarType region, position, sizemap, palette, offset, length;
-				ArrType start, size;
+				ArrType origin, start, size;
 				RealType bits, volume;
 				IntType r;
 				region = DsMap(regionmap).Value(key);
@@ -710,6 +711,7 @@ namespace CppProject
 					log({ /*"Litematic error"*/ STR(1555), /*"Missing region position, size or palette"*/ STR(1560) });
 					return false;
 				}
+				origin = vec3(IntType(0));
 				start = vec3(IntType(0));
 				size = vec3(IntType(0));
 				r = array_length(VarType::CreateRef(regions));
@@ -727,6 +729,7 @@ namespace CppProject
 						log({ /*"Litematic error"*/ STR(1555), /*"Invalid region dimensions"*/ STR(1561) });
 						return false;
 					}
+					origin[a] = coordinate;
 					start[a] = coordinate + min({ IntType(0), extent + IntType(1) });
 					size[a] = abs(extent);
 					if (r == IntType(0))
@@ -754,6 +757,7 @@ namespace CppProject
 					return false;
 				}
 				regions[r] = region;
+				origins[r] = origin;
 				offsets[r] = start;
 				sizes[r] = size;
 				bitcounts[r] = bits;
@@ -913,8 +917,8 @@ namespace CppProject
 			{
 				for (IntType r = IntType(0); r < array_length(VarType::CreateRef(regions)); r++)
 				{
-					ArrType start = offsets.ValueRef(r);
-					builder_read_entities(self, DsMap(regions[r]).Value(/*"Entities"*/ STR(1572)), vec3(start.ValueRef(X_) - minimum.ValueRef(X_), start.ValueRef(Z_) - minimum.ValueRef(Z_), start.ValueRef(Y_) - minimum.ValueRef(Y_)));
+					ArrType origin = origins.ValueRef(r);
+					builder_read_entities(self, DsMap(regions[r]).Value(/*"Entities"*/ STR(1572)), vec3(origin.ValueRef(X_) - minimum.ValueRef(X_), origin.ValueRef(Z_) - minimum.ValueRef(Z_), origin.ValueRef(Y_) - minimum.ValueRef(Y_)));
 				}
 			}
 			if (!valid)

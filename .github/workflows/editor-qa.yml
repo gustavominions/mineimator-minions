@@ -685,6 +685,17 @@ jobs:
             done
             grep -F 'SCENERY_REBIND_CHANGED retained key attachment IDs reduced extraction undo redo render reopen exact' "$smoke/scenery-rebind.log"
             grep -F 'native scenery rebind exact ordering geometry history render and reopen passed' "$smoke/scenery-rebind.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_LITEMATIC_ENTITY_ORIGIN_TEST=1 timeout 300 xvfb-run -a -e "$smoke/litematic-entity-origin-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/litematic-entity-origin.log" 2>&1
+            grep -Fx 'LITEMATIC_SPONGE_CONTROL source=2 timelines=2 positions=1 painting_changed=1 camera_views=4' "$smoke/litematic-entity-origin.log"
+            for mask in 0 1 2 4 7; do
+              grep -Fx "LITEMATIC_ENTITY_INVENTORY mask=$mask source=2 timelines=2" "$smoke/litematic-entity-origin.log"
+              grep -Fx "LITEMATIC_ENTITY_VISIBILITY mask=$mask painting_changed=1 camera_views=4" "$smoke/litematic-entity-origin.log"
+              grep -Fx "LITEMATIC_ENTITY_ORIGIN mask=$mask count=2 state=1 pixels=1 geometry=1" "$smoke/litematic-entity-origin.log"
+              grep -Fx "LITEMATIC_ENTITY_LIFECYCLE mask=$mask full_json=1 second_bytes=1 source=1 geometry=1 pixels=1 history=1" "$smoke/litematic-entity-origin.log"
+            done
+            grep -Fx 'LITEMATIC_ENTITY_ORIGIN_RESULT exact=1' "$smoke/litematic-entity-origin.log"
+            grep -Fx 'native litematic signed region entity origin exact render history reopen passed' "$smoke/litematic-entity-origin.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
             grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"

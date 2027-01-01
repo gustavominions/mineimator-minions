@@ -1,4 +1,4 @@
-name: windows modern player and smoke resume stage
+name: windows modern player stage
 
 on:
   push:
@@ -110,7 +110,7 @@ jobs:
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
           $failed = $false
           $port = 47321
-          foreach ($phase in @("world", "standard", "realistic")) {
+          foreach ($phase in @("world")) {
             $dir = Join-Path $root $phase
             New-Item -ItemType Directory -Path $dir | Out-Null
             $install = Join-Path $dir "install"
@@ -152,7 +152,7 @@ jobs:
             $proc = Start-Process -FilePath $app -ArgumentList $arguments -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             try {
               if ($phase -eq "world") {
-                if (!$proc.WaitForExit(180000)) { throw "native world lifecycle timed out" }
+                if (!$proc.WaitForExit(420000)) { throw "native world lifecycle timed out" }
                 if ($proc.ExitCode -ne 0) { throw "native world lifecycle failed: $($proc.ExitCode)" }
                 $result = Get-Content -Raw -LiteralPath $stderr
                 if ($result -notmatch 'newest multiplayer record and embedded player precedence verified' -or

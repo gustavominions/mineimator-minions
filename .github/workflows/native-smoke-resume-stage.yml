@@ -7,6 +7,7 @@ on:
       - '.github/workflows/native-smoke-resume-stage.yml'
       - 'tests/mcp_smoke_resume.py'
       - 'CppProject/Generated/Scripts44.cpp'
+      - 'CppProject/ExportJob.hpp'
 
 permissions:
   contents: read
@@ -276,8 +277,13 @@ jobs:
             tail -120 "$run/editor.log"
             exit 1
           fi
-          python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/smoke-resume.log"
-          grep -F 'native unbaked smoke resume skips evolution despite exact fresh and disabled controls' "$run/smoke-resume.log"
+          for renderer in standard realistic; do
+            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --renderer "$renderer" --output-directory "$run/evidence/$renderer" 2>&1 | tee "$run/smoke-resume-$renderer.log"
+            grep -F "native $renderer smoke resume preserves all frame bytes and actual replay work" "$run/smoke-resume-$renderer.log"
+          done
+          python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" 2>&1 | tee "$run/sequence-regression.log"
+          grep -F 'native PNG sequence cancellation and late occupied frame retained all prior outputs without overwriting' "$run/sequence-regression.log"
+          grep -F 'native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite' "$run/sequence-regression.log"
 
       - name: save native smoke resume evidence
         if: always()
@@ -287,5 +293,5 @@ jobs:
           path: |
             ${{ runner.temp }}/smoke-resume.*/*.log
             ${{ runner.temp }}/smoke-resume.*/health.json
-            ${{ runner.temp }}/smoke-resume.*/evidence/*.png
+            ${{ runner.temp }}/smoke-resume.*/evidence/**/*.png
           if-no-files-found: warn

@@ -13,6 +13,7 @@ import copy
 parser = argparse.ArgumentParser(description="native live smoke resume regression for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
 parser.add_argument("--output-directory", required=True, type=Path)
+parser.add_argument("--renderer", choices=("standard","realistic"), default="standard")
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -170,7 +171,10 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
         source=json.dumps(doc,ensure_ascii=True,separators=(",",":")).encode()
         path.write_bytes(source)
         sources[label]=(path,source)
-    base=dict(camera_save_id=camera,width=192,height=128,fps=30,renderer="standard",remove_background=False)
+    base=dict(camera_save_id=camera,width=192,height=128,fps=30,renderer=opts.renderer,remove_background=False)
+    if opts.renderer=="realistic":
+        base["samples"]=2
+    statuses={}
 
     def run(label,source_label,prefix=(),start=0,end=8):
         project,source=sources[source_label]
@@ -194,6 +198,7 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
                      resume_existing=bool(prefix),**base)
         assert started["started"] and started["total_frames"]==count,started
         done=terminal(started["job_id"])
+        statuses[label]=done
         print("native smoke resume status "+json.dumps({"label":label,"status":done},sort_keys=True),flush=True)
         assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==count and done["camera_save_id"]==camera,done
         if prefix:
@@ -247,7 +252,14 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
         outside_changes.append(sum(c[j*4:j*4+4]!=d[j*4:j*4+4] for j in outside))
     print("native smoke resume footprint "+json.dumps({"bounds":footprints,"full_resume_changed":differences,
           "outside_changed":outside_changes},sort_keys=True),flush=True)
-    assert differences[:2]==[0,0] and any(differences[2:]) and not any(outside_changes), (differences,outside_changes)
+    assert resumed==enabled and not any(differences) and not any(outside_changes),(differences,outside_changes)
+    def work(label):
+        return int(statuses[label]["progress"]["render_iterations_done"])
+    assert work("enabled-resume")==work("enabled")
+    assert work("disabled-resume")*8==work("disabled")*6
+    if opts.renderer=="realistic":
+        assert statuses["enabled-resume"]["completed_samples"]==statuses["enabled"]["completed_samples"]
+        assert statuses["disabled-resume"]["completed_samples"]*8==statuses["disabled"]["completed_samples"]*6
 
     nonzero=run("enabled-nonzero","enabled",start=2,end=8)
     nonzero_b=run("enabled-nonzero-repeat","enabled",start=2,end=8)
@@ -256,4 +268,31 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
     prefix_delta=[diff_pixels(a,b) for a,b in zip(enabled,nonzero)]
     print("native live smoke nonzero range "+json.dumps({"start_frame":2,"suffix_changed":suffix_delta,
           "prefix_changed":prefix_delta},sort_keys=True),flush=True)
-    print("native unbaked smoke resume skips evolution despite exact fresh and disabled controls",flush=True)
+    if opts.renderer=="standard":
+        assert nonzero==enabled[:6] and prefix_delta==[0]*6
+
+    assert call("project_action",action="open",path=str(sources["enabled"][0]))["loaded"]
+    call("add_keyframe",save_id=cube,frame=8,values={"POS_Z":24})
+    baked_state=call("configure_smoke_simulation",save_id=cube,bake=True,live_preview=False)
+    assert baked_state["smoke_simulation_settings"]["baked"] and not baked_state["smoke_simulation_settings"]["live_preview"]
+    baked_path=seed_path.with_name("baked.miproject")
+    saved=call("project_action",action="save",path=str(baked_path))
+    assert saved["saved"] and Path(saved["path"]).resolve()==baked_path.resolve()
+    sources["baked"]=(baked_path,baked_path.read_bytes())
+    cache=baked_path.parent/".mine-imator-volume-cache"/cube
+    cache_frames=[cache/f"frame_{i}.vxsmoke" for i in range(8)]
+    assert all(path.is_file() and path.stat().st_size>20 for path in cache_frames)
+    cache_bytes={path:path.read_bytes() for path in cache_frames}
+    baked=run("baked","baked")
+    baked_resume=run("baked-resume","baked",baked[:2])
+    assert baked_resume==baked and work("baked-resume")==work("baked")
+    assert all(path.read_bytes()==data for path,data in cache_bytes.items())
+
+    missing=cache_frames[2]
+    missing.unlink()
+    partial=run("baked-missing","baked")
+    partial_repeat=run("baked-missing-repeat","baked")
+    partial_resume=run("baked-missing-resume","baked",partial[:2])
+    assert partial==partial_repeat==partial_resume and work("baked-missing-resume")==work("baked-missing")
+    assert not missing.exists() and all(path.read_bytes()==data for path,data in cache_bytes.items() if path!=missing)
+    print(f"native {opts.renderer} smoke resume preserves all frame bytes and actual replay work",flush=True)

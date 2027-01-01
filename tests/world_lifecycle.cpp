@@ -712,7 +712,22 @@ namespace CppProject
 			throw QString("native keyframe mutation bytes differ: %1").arg(phase);
 		};
 		const auto originalState = snapshot();
+		const VarType originalMarkerValue = global::_app->timeline_marker;
+		const RealType originalMarker = originalMarkerValue.ToReal();
+		auto requireMarker = [&](RealType expected, const char* phase) {
+			if (global::_app->timeline_marker.ToReal() != expected)
+				throw QString("native keyframe mutation marker differs: %1 (actual %2, expected %3)")
+					.arg(phase).arg(global::_app->timeline_marker.ToReal()).arg(expected);
+		};
+		auto requireSavedMarker = [&](const QByteArray& bytes, RealType expected, const char* phase) {
+			const auto marker = QJsonDocument::fromJson(bytes).object().value("project").toObject()
+				.value("timeline").toObject().value("marker");
+			if (!marker.isDouble() || marker.toDouble() != expected)
+				throw QString("native keyframe saved marker differs: %1").arg(phase);
+		};
+		requireMarker(0, "original");
 		const QByteArray originalBytes = save();
+		requireSavedMarker(originalBytes, originalMarker, "original");
 		QByteArray finalReference;
 		for (IntType selectedCount : {IntType(16), IntType(96)})
 		{
@@ -730,7 +745,9 @@ namespace CppProject
 					std::fflush(stderr);
 					nativeKeyframeIndexCandidate = candidate;
 					select(selected);
+					requireMarker(originalMarker, "before start");
 					start(scale, selected);
+					requireMarker(originalMarker, "after start");
 					checkStart(selected, indices);
 					const bool indexed = candidate && selectedCount >= 64;
 					if (nativeKeyframeIndexBuilds != (indexed ? 1 : 0) ||
@@ -741,6 +758,10 @@ namespace CppProject
 					if (scale) action_tl_keyframes_scale(scope);
 					else action_tl_keyframes_move(scope);
 					action_tl_keyframes_move_done(scope);
+					const RealType changedMarker = scale ? originalMarker : RealType(8);
+					requireMarker(changedMarker, "changed");
+					if (!scale && ObjTypeOpt(obj_keyframe, selected.first())->position != changedMarker)
+						throw QString("native moved keyframe handle does not match marker");
 					const auto changed = snapshot();
 					const IntType stationary = (selectedCount + 1) * 4;
 					if (!scale && (ObjTypeOpt(obj_keyframe, medium.second[selectedCount+1])->position != stationary ||
@@ -749,6 +770,7 @@ namespace CppProject
 					if (changed == originalState)
 						throw QString("native keyframe index mutation did not change scene");
 					const QByteArray persisted = save();
+					requireSavedMarker(persisted, changedMarker, "changed");
 					if (!candidate)
 					{
 						reference = changed;
@@ -762,28 +784,44 @@ namespace CppProject
 					select({other.second[1]});
 					action_toolbar_undo(scope);
 					requireSnapshot(snapshot(), originalState, "undo", selectedCount, scale, candidate);
+					requireMarker(changedMarker, "undo");
 					if (!ObjTypeOpt(obj_keyframe, other.second[1])->selected)
 						throw QString("native indexed undo changed unrelated selection");
 					action_toolbar_redo(scope);
 					requireSnapshot(snapshot(), reference, "redo", selectedCount, scale, candidate);
+					requireMarker(changedMarker, "redo");
 					if (!ObjTypeOpt(obj_keyframe, other.second[1])->selected)
 						throw QString("native indexed redo changed unrelated selection");
 					if (scale && candidate && indexed) finalReference = referenceBytes;
 					action_toolbar_undo(scope);
 					requireSnapshot(snapshot(), originalState, "final undo", selectedCount, scale, candidate);
-					requireBytes(save(), originalBytes, "final undo", selectedCount, scale, candidate);
+					requireMarker(changedMarker, "final undo before restore");
+					std::fprintf(stderr, "KEYFRAME_MUTATION_MARKER selected=%lld scale=%d candidate=%d changed_undo_redo=%.17g restored=%.17g\n",
+						static_cast<long long>(selectedCount), int(scale), int(candidate), changedMarker, originalMarker);
+					std::fflush(stderr);
+					global::_app->timeline_marker = originalMarkerValue;
+					requireMarker(originalMarker, "final undo after restore");
+					const QByteArray restoredBytes = save();
+					requireSavedMarker(restoredBytes, originalMarker, "final undo");
+					requireBytes(restoredBytes, originalBytes, "final undo", selectedCount, scale, candidate);
 				}
 			}
 		}
 		action_toolbar_redo(scope);
 		if (finalReference.isEmpty())
 			throw QString("native indexed final redo missing reference");
-		requireBytes(save(), finalReference, "final redo", 96, true, true);
+		requireMarker(originalMarker, "final scale redo");
+		const QByteArray finalBytes = save();
+		requireSavedMarker(finalBytes, originalMarker, "final scale redo");
+		requireBytes(finalBytes, finalReference, "final redo", 96, true, true);
 		const StringType filename = global::_app->project_file.ToStr();
 		const QJsonArray originalTimelines = QJsonDocument::fromJson(finalReference).object().value("timelines").toArray();
 		if (originalTimelines.size() != 3 || !project_load(scope, filename, true) || global::_app->project_changed)
 			throw QString("native keyframe index reopen failed");
-		const QJsonArray reopened = QJsonDocument::fromJson(save()).object().value("timelines").toArray();
+		requireMarker(originalMarker, "reopened");
+		const QByteArray reopenedBytes = save();
+		requireSavedMarker(reopenedBytes, originalMarker, "reopened");
+		const QJsonArray reopened = QJsonDocument::fromJson(reopenedBytes).object().value("timelines").toArray();
 		if (reopened != originalTimelines)
 			throw QString("native indexed keyframe project reopen changed canonical timelines");
 		nativeKeyframeIndexCandidate = false;

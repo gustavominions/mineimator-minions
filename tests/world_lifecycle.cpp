@@ -1418,17 +1418,37 @@ namespace CppProject
 			res->loaded=true;
 			res_load(ScopeAny(resId));
 			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
 			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
 			check(bench,"native model bench missing");
-			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,oldModel=bench->model;
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"MODEL_REBIND_TEXTURE model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
 			const auto before=Object::GetAll(ID_obj_timeline);
-			bench->model=resId;
 			global::_app->bench_tab=e_bench_tab_MODEL;
 			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
 			action_bench_create(scope,e_bench_button_CREATE,false);
 			global::_app->bench_tab=oldTab;
 			global::_app->setting_place_new=oldPlace;
 			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
 			obj_timeline* root=nullptr;
 			for (IntType id:Object::GetAll(ID_obj_timeline))
 				if (!before.contains(id))
@@ -1437,7 +1457,8 @@ namespace CppProject
 			check(root && root->part_list!=null_,"native imported model root missing");
 			const IntType tempId=root->temp;
 			auto* temp=ObjTypeOpt(obj_template,tempId);
-			check(temp && temp->model_file!=null_,"native imported model template missing");
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
 			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
 			check(model && ds_list_size(model->file_part_list)==count,"native imported model part count invalid");
 			const IntType secondId=temp_animate(ScopeAny(tempId));
@@ -1603,7 +1624,12 @@ namespace CppProject
 							qPrintable(label),qPrintable(tl->model_part_name.ToStr().QStr()),(long long)previous,(long long)current,
 							(long long)tex,(long long)tl->render_res_diffuse.ToInt(),int(tl->hide>0));
 						std::fflush(stderr);
-						check(current==ds_list_size(part->shape_list)&&tex!=null_&&sprite_exists(tex),"native model diffuse shape texture missing");
+						const IntType authoredSkin=save_id_find(skinSave).ToInt();
+						const auto* loadedSkin=ObjTypeOpt(obj_resource,authoredSkin);
+						check(loadedSkin&&loadedSkin->ready&&loadedSkin->model_texture!=null_&&
+							tl->render_res_diffuse==authoredSkin&&current==ds_list_size(part->shape_list)&&
+							tex==loadedSkin->model_texture&&sprite_exists(tex),
+							"native model diffuse shape texture does not match authored imported skin");
 						++readyShapes;
 					}
 					check(readyShapes==6,"native render fixture lost imported textured shapes");

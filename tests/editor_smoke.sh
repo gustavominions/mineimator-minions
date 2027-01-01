@@ -210,6 +210,10 @@ fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_crossed_modifier_limits.py" --disposable-editor "$port" | tee "$run/crossed-limits.log"
+  grep -F 'native crossed limit serial edits use destination rotation limits, exact undo redo and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed limit batch uses each destination rotation limit, native history and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed position limit edits preserve independent rotation and modifier keys, history and persistence verified' "$run/crossed-limits.log"
 fi
 ;;
 authoring)

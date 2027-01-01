@@ -355,4 +355,29 @@ for renderer,samples,measured in (("standard",1,measured_standard),("realistic",
     prior["shot_context"]["camera"].pop("id",None)
     current["shot_context"]["camera"].pop("id",None)
     assert current==prior
+compare_cli=cli.with_name("compare_shots.py")
+compare_tests=compare_cli.parents[1]/"tests"/"test_compare_shots.py"
+units=subprocess.run([sys.executable,str(compare_tests)],capture_output=True,text=True,timeout=90)
+assert units.returncode==0,(units.stdout,units.stderr)
+comparison_inputs={}
+for renderer in ("standard","realistic"):
+    paths=[root/(renderer+"-meter"),root/(renderer+"-reopened-meter")]
+    for directory in paths:
+        comparison_inputs.update({p:p.read_bytes() for p in directory.iterdir()})
+    compared=subprocess.run([sys.executable,str(compare_cli),*(str(d/"manifest.json") for d in paths)],
+                            capture_output=True,text=True,timeout=90)
+    assert compared.returncode==0 and not compared.stderr,(compared.stdout,compared.stderr)
+    report=json.loads(compared.stdout)
+    assert report["camera_save_id"]==camera and report["requested_frames"]==frames
+    for frame in report["frames"]:
+        assert [r["name"] for r in frame["meter_regions"]]==[r["name"] for r in regions]
+        for metric in [frame["full"],*frame["meter_regions"]]:
+            assert metric["rgba_changed_pixels"]==metric["alpha_changed_pixels"]==metric["new_any_channel_255_pixels"]==0
+            assert metric["delta_mean_luma_rec709_code"]==0
+    (root/(renderer+"-comparison.json")).write_text(compared.stdout,encoding="utf-8")
+mismatch=subprocess.run([sys.executable,str(compare_cli),str(root/"standard-meter"/"manifest.json"),
+                         str(root/"realistic-meter"/"manifest.json")],capture_output=True,text=True,timeout=90)
+assert mismatch.returncode!=0 and not mismatch.stdout and "render settings" in mismatch.stderr,mismatch
+assert all(path.read_bytes()==data for path,data in comparison_inputs.items()) and snapshot()==original
+print("native offline shot comparison exact repeat, mismatch refusal and original inputs verified",flush=True)
 print("native fixed-region display metering exact scope, light isolation, alpha and reopen verified",flush=True)

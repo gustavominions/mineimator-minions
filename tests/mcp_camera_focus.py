@@ -6,11 +6,15 @@ import math
 from pathlib import Path
 import struct
 import tempfile
+import time
 import urllib.request
 
 parser = argparse.ArgumentParser(description="native camera lens and framing regression")
 parser.add_argument("--disposable-editor", required=True, type=int)
+parser.add_argument("--output-directory", type=Path)
 opts = parser.parse_args()
+if opts.output_directory:
+    opts.output_directory.mkdir(parents=True, exist_ok=True)
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
 
@@ -29,13 +33,15 @@ def call(name, /, *, error=False, raw=False, **args):
     return result if raw or error else json.loads(result["content"][0]["text"])
 
 
-def render(camera, mode, frame):
+def render(camera, mode, frame, label=None):
     args = {"camera_save_id": camera, "renderer": mode, "frame": frame, "width": 192, "height": 128}
     if mode == "realistic":
         args["samples"] = 2
     result = call("render_camera_frame", raw=True, **args)
     image = base64.b64decode(result["content"][1]["data"], validate=True)
     assert image.startswith(bytes.fromhex("89504e470d0a1a0a")) and struct.unpack(">II", image[16:24]) == (192, 128)
+    if label and opts.output_directory:
+        (opts.output_directory/(label+"-"+mode+".png")).write_bytes(image)
     return hashlib.sha256(image).hexdigest()
 
 
@@ -268,6 +274,143 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-focus-") as tmp:
     assert keys(call("get_timeline",save_id=grade)["keyframes"],True)==keys(serial_grade,True) and grade_images()==serial_images
     assert call("get_color_grading")==global_grade and {mode:render(other,mode,10) for mode in modes}==other_images
     print("native camera local grade matches direct keys, exact isolated renders, grouped history and persistence",flush=True)
+    precision_results=[]
+    precision_ids=(camera,other,effect,bloom,grade,near,target)
+    def precisions(reopened=False):
+        return {sid:keys(call("get_timeline",save_id=sid)["keyframes"],reopened) for sid in precision_ids}
+    def read_fields(tool):
+        row=call(tool,camera_save_id=camera,frame=10)
+        assert not row["changed"]
+        return {k:v for k,v in row.items() if k not in ("camera_save_id","effect_save_id","frame","changed")}
+    def capture(label):
+        return {mode:render(camera,mode,10,label) for mode in modes}
+    def isolate():
+        call("set_playback",marker=10,playing=False)
+        call("select_timelines",save_ids=[near])
+    def settle(path,expected):
+        previous=None
+        stable=0
+        for _ in range(12):
+            result=call("project_action",action="save")
+            assert result["saved"] and Path(result["path"]).resolve()==path.resolve()
+            current=path.read_bytes()
+            assert precisions()==expected
+            stable=stable+1 if previous==current else 0
+            if stable==2:
+                return current
+            previous=current
+            time.sleep(.25)
+        raise AssertionError("native effect baseline never reached stable exact save")
+    cases=(
+        ("dof",effect,"blur_size","CAM_FX_DOF_BLUR_SIZE",0.07654321,"depth","CAM_FX_DOF_DEPTH",44.23456789,
+         {"blades":17},"#D06020"),
+        ("bloom",bloom,"intensity","CAM_FX_BLOOM_INTENSITY",1.23456789,"threshold","CAM_FX_BLOOM_THRESHOLD",0.65432109,
+         {"ratio":1.1},"#B05090"),
+        ("grade",grade,"brightness","CAM_FX_BRIGHTNESS",-0.123456789,"saturation","CAM_FX_SATURATION",0.87654321,
+         {"contrast":-1},"#7090C0"),
+    )
+    for kind,sid,field,channel,raw,changed_field,changed_channel,requested,invalid,sentinel_color in cases:
+        tool="configure_camera_"+kind
+        request={"camera_save_id":camera,"frame":10}
+        call("set_timeline_values",save_id=sid,frame=10,values={channel:raw})
+        isolate()
+        assert read_fields(tool)[field]==raw,(kind,read_fields(tool))
+        for locked in (camera,sid):
+            assert call("set_timeline_flags",save_id=locked,lock=True)["lock"]
+            locked_state=call("get_app_state")
+            locked_rows=precisions()
+            assert read_fields(tool)[field]==raw
+            call(tool,error=True,**request,**{field:raw,changed_field:requested})
+            assert call("get_app_state")==locked_state and precisions()==locked_rows
+            assert not call("set_timeline_flags",save_id=locked,lock=False)["lock"]
+        before_sentinel=precisions()
+        call("set_timeline_values",save_id=near,frame=0,values={"RGB_MUL":sentinel_color})
+        isolate()
+        before=precisions()
+        assert before!=before_sentinel and all(before[k]==before_sentinel[k] for k in before if k!=near)
+        saved=call("project_action",action="save")
+        assert saved["saved"]
+        path=Path(saved["path"])
+        source=settle(path,before)
+        app=call("get_app_state")
+        assert not app["project_changed"] and app["timeline_marker"]==10 and app["selected_save_ids"]==[near]
+        original=capture(kind+"-raw-before")
+        other_control={mode:render(other,mode,10) for mode in modes}
+        assert call("get_app_state")==app and call("get_color_grading")==global_grade
+        read=read_fields(tool)
+        assert read[field]==raw and precisions()==before
+        for bad in ({"unknown":1},invalid):
+            call(tool,error=True,**request,**{field:raw,changed_field:requested},**bad)
+            assert call("get_app_state")==app and precisions()==before and path.read_bytes()==source
+        result=call(tool,**request,**read)
+        after=precisions()
+        current=call("get_app_state")
+        identity_images=capture(kind+"-raw-reapply")
+        actual=read_fields(tool)
+        exact=not result["changed"] and after==before and actual==read and current==app
+        allowed={k:[dict(row,values=dict(row["values"])) for row in rows] for k,rows in before.items()}
+        next(row for row in allowed[sid] if row["frame"]==10)["values"][channel]=actual[field]
+        assert after==allowed and all(actual[k]==read[k] for k in read if k!=field),(kind,actual,read)
+        identity_pixels=identity_images==original
+        assert {mode:render(other,mode,10) for mode in modes}==other_control and call("get_color_grading")==global_grade
+        assert current["timeline_marker"]==app["timeline_marker"] and current["selected_save_ids"]==app["selected_save_ids"]
+        assert path.read_bytes()==source
+        saved=call("project_action",action="save")
+        save_exact=saved["saved"] and path.read_bytes()==source
+        call("history_action",action="undo")
+        undone=precisions()
+        history_exact=undone==before_sentinel
+        if result["changed"]:
+            assert undone==before,(kind,"identity mutation did not undo exactly")
+            call("history_action",action="undo")
+            assert precisions()==before_sentinel,(kind,"sentinel missing")
+        else:
+            assert history_exact,(kind,"no-op consumed history")
+        call("history_action",action="redo")
+        assert precisions()==before and read_fields(tool)[field]==raw
+        isolate()
+        assert capture(kind+"-raw-restored")==original
+        positive=call(tool,**request,**{field:raw,changed_field:requested})
+        rounded=float(f"{requested:.5f}")
+        assert positive["changed"] and positive[changed_field]==rounded,positive
+        mixed=precisions()
+        expected={k:[dict(row,values=dict(row["values"])) for row in rows] for k,rows in before.items()}
+        expected_key=next(row for row in expected[sid] if row["frame"]==10)
+        expected_key["values"][changed_channel]=rounded
+        mixed_exact=mixed==expected and positive[field]==raw
+        expected_key["values"][channel]=positive[field]
+        assert mixed==expected and all(positive[k]==read[k] for k in read if k not in (field,changed_field)),(kind,positive,read)
+        changed_images=capture(kind+"-mixed")
+        assert all(changed_images[mode]!=original[mode] for mode in modes),(kind,"genuine effect edit had no native visual response")
+        assert {mode:render(other,mode,10) for mode in modes}==other_control and call("get_color_grading")==global_grade
+        call("history_action",action="undo")
+        assert precisions()==before and capture(kind+"-mixed-undo")==original
+        call("history_action",action="redo")
+        assert precisions()==mixed and capture(kind+"-mixed-redo")==changed_images
+        canonical=float(f"{raw:.5f}")
+        call("set_timeline_values",save_id=sid,frame=10,values={channel:canonical})
+        isolate()
+        persisted=precisions(True)
+        disk_images=capture(kind+"-canonical")
+        saved=call("project_action",action="save")
+        assert saved["saved"]
+        committed=path.read_bytes()
+        doc=json.loads(committed)
+        disk=next(row for row in doc["timelines"] if row["id"]==sid)["keyframes"]["10"]
+        assert disk[channel]==canonical and disk[changed_channel]==rounded,(kind,disk)
+        assert call("project_action",action="open",path=str(path))["loaded"]
+        isolate()
+        assert precisions(True)==persisted and read_fields(tool)[field]==canonical
+        assert capture(kind+"-canonical-reopened")==disk_images and path.read_bytes()==committed
+        assert {mode:render(other,mode,10) for mode in modes}==other_control and call("get_color_grading")==global_grade
+        evidence={"kind":kind,"raw":raw,"reapplied":actual[field],"reported_changed":result["changed"],
+                  "exact":exact,"pixels":identity_pixels,"history":history_exact,"save":save_exact,
+                  "mixed_exact":mixed_exact,"real_change":True,"undo_redo":True,"disk_reopen":True}
+        precision_results.append(evidence)
+        print("native raw camera effect roundtrip "+json.dumps(evidence,sort_keys=True),flush=True)
+    if opts.output_directory:
+        (opts.output_directory/"camera-effect-roundtrip.json").write_text(json.dumps(precision_results,indent=2)+"\n",encoding="utf-8")
+
     shake = call("add_camera_effect", camera_save_id=camera, effect="shake")["effect_save_id"]
     call("set_playback", marker=10, playing=False)
     saved = call("project_action", action="save")
@@ -278,3 +421,5 @@ with tempfile.TemporaryDirectory(prefix="minions-camera-focus-") as tmp:
     assert call("get_app_state") == app and call("get_timeline", save_id=effect) == before
 
 print("native camera optical focus, direct render parity, history and persistence passed", flush=True)
+assert len(precision_results)==3 and all(all(row[key] for key in ("exact","pixels","history","save","mixed_exact")) for row in precision_results),"native camera effect read/apply changed raw authoring or history"
+print("native camera effect raw read apply identity, mixed rounding, history, render and persistence exact",flush=True)

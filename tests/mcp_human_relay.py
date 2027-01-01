@@ -281,7 +281,7 @@ for i,(_,parts) in enumerate(rigs):
     limbs.append(limb)
     free.append(arms[1])
     for name in ("left_leg","right_leg"):
-        feet.append(controller(f"sole pivot {i} {name}",[0,0,-12],parts[name]))
+        feet.append(controller(f"sole pivot {i} {name}",[0,0,-6],parts[name]))
 pose(0)
 soles=[world(sid) for sid in feet]
 ground=soles[0][2]

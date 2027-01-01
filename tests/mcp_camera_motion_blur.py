@@ -152,7 +152,22 @@ def export(camera,mode,label):
 
 
 def strength(effect,n):
-    call("set_timeline_values",save_id=effect,frame=0,values={"CAM_FX_MOTION_BLUR_STRENGTH":n})
+    field="CAM_FX_MOTION_BLUR_STRENGTH"
+    call("set_timeline_values",save_id=effect,frame=0,values={field:n})
+    call("set_playback",marker=frame,playing=False)
+    initial=call("get_timeline",save_id=effect)
+    print(f"native motion blur strength request={n} before constant keys: evaluated={initial['values'].get(field)} "
+          f"keys={[(k['frame'],k['values'].get(field)) for k in initial['keyframes']]}",flush=True)
+    assert initial["animated"] and any(k["frame"]==0 for k in initial["keyframes"]),initial
+    # The fixture requires constant shutter strength, not a keyframed ramp.
+    for at in sorted({k["frame"] for k in initial["keyframes"]} | {0,10,20}):
+        if at!=0:
+            call("set_timeline_values",save_id=effect,frame=at,values={field:n})
+    call("set_playback",marker=frame,playing=False)
+    actual=call("get_timeline",save_id=effect)
+    values=[(k["frame"],k["values"].get(field)) for k in actual["keyframes"]]
+    print(f"native motion blur constant strength request={n} evaluated={actual['values'].get(field)} keys={values}",flush=True)
+    assert actual["values"].get(field)==n and all(value==n for _,value in values),(n,actual)
 
 
 def settle(camera):
@@ -206,7 +221,8 @@ sharp_active={m:preview(a,m,"active-sharp") for m in modes}
 assert {m:preview(None,m,"implicit-active-sharp") for m in modes}==sharp_active
 strength(fx,5)
 settle(a)
-assert call("get_timeline",save_id=fx)["values"]["CAM_FX_MOTION_BLUR_STRENGTH"]==5
+actual_fx=call("get_timeline",save_id=fx)
+assert actual_fx["values"]["CAM_FX_MOTION_BLUR_STRENGTH"]==5,actual_fx
 blur_active={m:preview(a,m,"active-blur") for m in modes}
 assert {m:preview(None,m,"implicit-active-blur") for m in modes}==blur_active
 assert {m:preview(a,m,"active-blur-repeat") for m in modes}==blur_active

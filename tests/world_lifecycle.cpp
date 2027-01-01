@@ -23,6 +23,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMap>
+#include <QSet>
 #include "AppHandler.hpp"
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
@@ -759,6 +760,621 @@ namespace CppProject
 			throw QString("native indexed keyframe project reopen changed canonical timelines");
 		std::fprintf(stderr, "native keyframe start index exact move scale collision history and reopen passed\n");
 		std::fflush(stderr);
+	}
+
+	static void CheckNativeMatrixOrder(ScopeAny scope)
+	{
+		auto check = [](bool ok, const QString& message) {
+			if (!ok)
+				throw message;
+		};
+		auto cold = [] {
+			global::_app->project_matrix_order_key = null_;
+			global::_app->project_matrix_order_cache = null_;
+		};
+		auto trace = [&](const VarType& value) {
+			check(value.IsArray(), "matrix dependency order missing");
+			QVector<IntType> ids;
+			const auto& a = value.Arr();
+			for (IntType i = 0; i < a.Size(); ++i)
+				ids.append(a.ValueRef(i).ToInt());
+			check(ids.size() == ds_list_size(global::_app->project_timeline_list),
+				"matrix order omitted timeline");
+			return ids;
+		};
+		auto snapshot = [&] {
+			QByteArray v;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+			{
+				const auto* tl = ObjTypeOpt(obj_timeline, id);
+				if (!tl || tl->type == e_tl_type_MODIFIER)
+					continue;
+				const QString label = QString("timeline %1 (%2)").arg(qint64(id)).arg(tl->name.ToStr().QStr());
+				check(tl->matrix.IsMatrix(), label + QString(": expected native matrix, type %1").arg(int(tl->matrix.GetType())));
+				check(tl->world_pos.IsVec(), label + QString(": expected native world vector, type %1").arg(int(tl->world_pos.GetType())));
+				const auto& matrix = tl->matrix.Mat().matrix;
+				const auto& position = tl->world_pos.Vec();
+				check(position.size == 3, label + QString(": expected world vector dimension 3, got %1").arg(int(position.size)));
+				v.append(reinterpret_cast<const char*>(&id), sizeof id);
+				auto number = [&](const RealType& x) {
+					check(std::isfinite(x), label + ": nonfinite native transform");
+					v.append(reinterpret_cast<const char*>(&x), sizeof x);
+				};
+				for (const RealType& x : matrix.m)
+					number(x);
+				number(position.x);
+				number(position.y);
+				number(position.z);
+				number(position.w);
+			}
+			return v;
+		};
+		auto dirty = [] {
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (auto* tl = ObjTypeOpt(obj_timeline, id))
+					tl->update_matrix = true;
+		};
+		auto field = [](obj_timeline* tl, IntType vid, VarType value) {
+			tl->value_default[vid] = value;
+			tl->value[vid] = value;
+		};
+		auto attach = [&](IntType id) {
+			auto* m = ObjTypeOpt(obj_timeline, new_tl(e_tl_type_MODIFIER));
+			check(m != nullptr, "copy position modifier creation failed");
+			m->modifier_type = e_modifier_COPY_POS;
+			m->modifier_parent = id;
+			tl_update(ScopeAny(m->id));
+			tl_set_parent(ScopeAny(m->id), id);
+			field(m, e_value_COPY_POS_BLEND, IntType(1));
+			field(m, e_value_COPY_POS_X, true);
+			field(m, e_value_COPY_POS_Y, false);
+			field(m, e_value_COPY_POS_Z, false);
+			field(m, e_value_COPY_POS_CHILD, false);
+			field(m, e_value_COPY_POS_BEND, false);
+			field(m, e_value_COPY_POS_OFFSET_X, IntType(0));
+			return m;
+		};
+
+		for (int count : {8, 128, 512})
+		{
+			project_reset(scope);
+			QVector<obj_timeline*> nodes, modifiers;
+			QVector<IntType> ids;
+			for (int i = 0; i < count; ++i)
+			{
+				auto* tl = ObjTypeOpt(obj_timeline, new_tl(e_tl_type_CAMERA));
+				check(tl != nullptr, "native camera creation failed");
+				tl->name = StringType(QString("chain-%1").arg(i));
+				field(tl, e_value_POS_X, IntType(0));
+				nodes.append(tl);
+				ids.append(tl->id);
+			}
+			for (auto* tl : nodes)
+				modifiers.append(attach(tl->id));
+			auto* orphan = ObjTypeOpt(obj_timeline, new_tl(e_tl_type_CAMERA));
+			check(orphan != nullptr, "native missing dependency fixture failed");
+			tl_update_list(scope);
+			check(ds_list_size(global::_app->project_timeline_list) >= 2 * count + 1,
+				"native graph fixture missing modifier nodes");
+			auto configure = [&](const QString& kind) {
+				for (int i = 0; i < count; ++i)
+				{
+					field(nodes[i], e_value_POS_X, IntType(0));
+					VarType target = null_;
+					if (kind == "reverse" || kind == "cycle" || kind == "missing")
+					{
+						if (i + 1 < count)
+							target = ids[i + 1];
+						if (kind == "cycle" && i == 1)
+							target = ids[0];
+						if (kind == "missing" && i == count - 2)
+							target = orphan->id;
+						if (kind == "missing" && i == count - 1)
+							target = IntType(-123456);
+					}
+					else if (kind == "forward" || kind == "duplicate")
+					{
+						if (i > 0)
+							target = ids[i - 1];
+						if (kind == "duplicate" && i == count - 1)
+							target = ids[0];
+					}
+					else if (kind == "branch")
+					{
+						if (i + 1 < count)
+							target = ids[std::min(count - 1, 2 * i + 1)];
+					}
+					field(modifiers[i], e_value_POS_TARGET, target);
+					tl_modifier_apply(ids[i]);
+				}
+				if (kind == "reverse" || kind == "branch")
+					field(nodes.last(), e_value_POS_X, IntType(7));
+				else
+					field(nodes.first(), e_value_POS_X, IntType(7));
+				if (kind == "duplicate")
+					tl_set_parent(ScopeAny(ids.last()), ids.first());
+				if (kind == "missing")
+					ds_list_delete_value(global::_app->tree_list, orphan->id);
+				tl_update_list(scope);
+				cold();
+			};
+			auto restore = [&](const QString& kind) {
+				if (kind == "duplicate")
+					tl_set_parent_root(ScopeAny(ids.last()));
+				if (kind == "missing")
+					ds_list_add({global::_app->tree_list, orphan->id});
+				tl_update_list(scope);
+				cold();
+			};
+			auto oracle = [&] {
+				QVector<IntType> original, result;
+				QSet<IntType> pending;
+				QMap<IntType, QVector<IntType>> deps;
+				QMap<IntType, IntType> parent;
+				for (IntType i = 0; i < ds_list_size(global::_app->project_timeline_list); ++i)
+				{
+					const IntType id = DsList(global::_app->project_timeline_list).Value(i);
+					original.append(id);
+					pending.insert(id);
+				}
+				for (IntType id : original)
+				{
+					const auto* tl = ObjTypeOpt(obj_timeline, id);
+					check(tl, "oracle timeline missing");
+					const IntType p = tl->parent.ToInt();
+					parent[id] = p;
+					if (pending.contains(p))
+						deps[id].append(p);
+					int index = ids.indexOf(id);
+					if (index < 0)
+						for (int i = 0; i < modifiers.size(); ++i)
+							if (modifiers[i]->id == id)
+							{
+								index = i;
+								break;
+							}
+					if (index >= 0)
+					{
+						const IntType target = modifiers[index]->value.Value(e_value_POS_TARGET).ToInt();
+						if (pending.contains(target))
+							deps[id].append(target);
+					}
+				}
+				auto appendReady = [&](IntType id) { result.append(id); pending.remove(id); };
+				while (!pending.isEmpty())
+				{
+					bool progress = false;
+					for (IntType id : original)
+					{
+						if (!pending.contains(id))
+							continue;
+						bool ready = true;
+						for (IntType d : deps.value(id))
+							if (pending.contains(d))
+								ready = false;
+						if (ready)
+						{
+							appendReady(id);
+							progress = true;
+						}
+					}
+					if (progress)
+						continue;
+					IntType cycle = -1, parentReady = -1, first = -1;
+					for (IntType id : original)
+					{
+						if (!pending.contains(id))
+							continue;
+						if (first < 0)
+							first = id;
+						if (pending.contains(parent.value(id)))
+							continue;
+						if (parentReady < 0)
+							parentReady = id;
+						QVector<IntType> queue = deps.value(id);
+						QSet<IntType> visited;
+						for (int k = 0; k < queue.size(); ++k)
+						{
+							const IntType d = queue[k];
+							if (!pending.contains(d) || visited.contains(d))
+								continue;
+							if (d == id)
+							{
+								cycle = id;
+								break;
+							}
+							visited.insert(d);
+							queue += deps.value(d);
+						}
+						if (cycle >= 0)
+							break;
+					}
+					appendReady(cycle >= 0 ? cycle : parentReady >= 0 ? parentReady : first);
+				}
+				return result;
+			};
+			QStringList kinds{"reverse", "forward"};
+			if (count == 128)
+				kinds << "branch" << "cycle" << "duplicate" << "missing";
+			for (const QString& kind : kinds)
+			{
+				configure(kind);
+				const IntType n = ds_list_size(global::_app->project_timeline_list);
+				const auto expected = oracle();
+				check(trace(tl_update_matrix_order(n)) == expected, "cold native dependency order changed: " + kind);
+				const VarType cachedKey = global::_app->project_matrix_order_key;
+				check(trace(tl_update_matrix_order(n)) == expected &&
+					global::_app->project_matrix_order_key == cachedKey, "warm native dependency order changed: " + kind);
+				if (kind != "cycle" && kind != "missing")
+				{
+					dirty();
+					cold();
+					tl_update_matrix(scope);
+					check(trace(global::_app->project_matrix_order_cache) == expected, "native matrix order changed: " + kind);
+					if (kind != "duplicate")
+						for (const auto* node : nodes)
+							check(node->world_pos.Value(X_).ToReal() == 7, "native copy position failed: " + kind);
+					const auto expectedMatrix = snapshot();
+					dirty();
+					cold();
+					tl_update_matrix(scope);
+					check(snapshot() == expectedMatrix &&
+						trace(global::_app->project_matrix_order_cache) == expected, "native transform changed after cold rebuild: " + kind);
+				}
+				restore(kind);
+			}
+			if (count == 128)
+			{
+				configure("reverse");
+				const auto before = Object::GetAll(ID_obj_timeline);
+				auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+				check(bench != nullptr, "native cube bench unavailable");
+				const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+				const VarType oldShape = bench->shape_type;
+				bench->shape_type = e_shape_type_CUBE;
+				global::_app->bench_tab = e_bench_tab_SHAPE;
+				global::_app->setting_place_new = false;
+				action_bench_create(scope, e_bench_button_CREATE);
+				global::_app->bench_tab = oldTab;
+				global::_app->setting_place_new = oldPlace;
+				bench->shape_type = oldShape;
+				obj_timeline* cube = nullptr;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (!before.contains(id))
+						if (auto* tl = ObjTypeOpt(obj_timeline, id); tl && tl->type == e_tl_type_CUBE)
+							cube = tl;
+				check(cube != nullptr, "native copy position render fixture cube missing");
+				cube->name = StringType("constraint cube");
+				const VarType cubeSave = cube->save_id;
+				auto* modifier = attach(cube->id);
+				field(cube, e_value_POS_X, IntType(0));
+				field(modifier, e_value_POS_TARGET, ids.first());
+				tl_modifier_apply(cube->id);
+				tl_deselect_all();
+				tl_update_list(scope);
+				app_update_tl_edit(scope);
+				project_update_counts();
+				QTemporaryDir directory;
+				check(directory.isValid(), "native matrix fixture directory missing");
+				const QString filename = directory.filePath("matrix-order.miproject");
+				global::_app->project_file = StringType(filename);
+				global::_app->project_folder = StringType(directory.path());
+				global::_app->project_name = StringType("matrix order");
+				auto read = [&] {
+					QFile f(filename);
+					check(f.open(QIODevice::ReadOnly), "native matrix project file missing");
+					const QByteArray data = f.readAll();
+					check(QJsonDocument::fromJson(data).isObject(), "native matrix project not JSON");
+					return data;
+				};
+				auto draw = [&](const QString& name) {
+					const IntType surf = surface_require(null_, 128, 128);
+					global::renderer_current = e_renderer_QUICK;
+					global::render_lights = false;
+					global::render_particles = false;
+					global::render_effects = false;
+					global::render_background = true;
+					global::render_watermark = false;
+					app_update_cameras(e_renderer_QUICK, false);
+					render_start(scope, surf, null_, StringType("image"), IntType(128), IntType(128));
+					render_low(scope);
+					const IntType rendered = render_done();
+					const QString path = directory.filePath(name + ".png");
+					check(surface_save(rendered, StringType(path)), "native matrix render save failed");
+					surface_free(rendered);
+					const QImage image(path);
+					check(image.size() == QSize(128, 128), "native matrix render dimensions invalid");
+					return image.convertToFormat(QImage::Format_RGBA8888);
+				};
+				auto update = [&] {
+					cold();
+					dirty();
+					tl_update_matrix(scope);
+				};
+				auto digest = [](const QByteArray& b) {
+					return QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex();
+				};
+				auto imageDigest = [](const QImage& image) {
+					QCryptographicHash hash(QCryptographicHash::Sha256);
+					for (int y = 0; y < image.height(); ++y)
+						hash.addData(reinterpret_cast<const char*>(image.constScanLine(y)), image.width() * 4);
+					return hash.result().toHex();
+				};
+				auto compareImage = [&](const QString& label, const QImage& a, const QImage& b) {
+					check(a.size() == b.size() && a.format() == b.format(), label + ": image shape/format changed");
+					int differing = 0, firstX = -1, firstY = -1;
+					QRgb firstA = 0, firstB = 0;
+					for (int y = 0; y < a.height(); ++y)
+						for (int x = 0; x < a.width(); ++x)
+							if (a.pixel(x, y) != b.pixel(x, y))
+							{
+								++differing;
+								if (firstX < 0)
+								{
+									firstX = x;
+									firstY = y;
+									firstA = a.pixel(x, y);
+									firstB = b.pixel(x, y);
+								}
+							}
+					std::fprintf(stderr, "native matrix render %s differing=%d first=(%d,%d) pixel=%08x/%08x sha=%s/%s\n",
+						qPrintable(label), differing, firstX, firstY, unsigned(firstA), unsigned(firstB),
+						imageDigest(a).constData(), imageDigest(b).constData());
+					std::fflush(stderr);
+					return a == b && differing == 0;
+				};
+				auto compareBytes = [&](const QString& label, const QByteArray& a, const QByteArray& b) {
+					int first = 0;
+					while (first < std::min(a.size(), b.size()) && a[first] == b[first])
+						++first;
+					check(a == b, label + QString(": bytes differ at %1, sizes %2/%3 hashes %4/%5")
+						.arg(first).arg(a.size()).arg(b.size())
+						.arg(QString::fromLatin1(digest(a))).arg(QString::fromLatin1(digest(b))));
+				};
+				auto verifyCube = [&](const QString& label) {
+					check(cube != nullptr, label + ": missing constrained cube");
+					const RealType x = cube->world_pos.Value(X_).ToReal();
+					check(x == 7, label + QString(": constrained world x expected 7 got %1").arg(x, 0, 'g', 17));
+				};
+				update();
+				verifyCube("baseline before render");
+				const auto rawTrace = trace(global::_app->project_matrix_order_cache);
+				const auto rawTransforms = snapshot();
+				const QString targetName = DsList(global::value_name_list).Value(e_value_POS_TARGET).ToStr().QStr();
+				const QString cubeModifierSave = modifier->save_id.ToStr().QStr();
+				const QString headSave = nodes.first()->save_id.ToStr().QStr();
+				const QString tailSave = nodes.last()->save_id.ToStr().QStr();
+				auto jsonRow = [&](const QByteArray& data, const QString& sid) {
+					const auto rows = QJsonDocument::fromJson(data).object()["timelines"].toArray();
+					for (const auto& row : rows)
+						if (row.toObject()["id"].toString() == sid)
+							return row.toObject();
+					throw QString("native saved timeline missing: ") + sid;
+				};
+				struct AuthoredReference { QString modifier, owner, target; };
+				QVector<AuthoredReference> references;
+				QVector<obj_timeline*> authoredModifiers = modifiers;
+				authoredModifiers.append(modifier);
+				global::_app->timeline_marker = IntType(0);
+				for (auto* m : authoredModifiers)
+				{
+					check(m && m->animated > 0 && ds_list_size(m->keyframe_list) == 0,
+						"native modifier must be animated without existing authored keys");
+					const VarType target = m->value.Value(e_value_POS_TARGET);
+					const auto* owner = ObjTypeOpt(obj_timeline, m->parent.ToInt());
+					check(owner != nullptr, "native modifier owner missing");
+					QString targetSave;
+					if (target != null_)
+					{
+						const auto* targetObject = ObjTypeOpt(obj_timeline, target.ToInt());
+						check(targetObject != nullptr, "native modifier target missing");
+						targetSave = targetObject->save_id.ToStr().QStr();
+					}
+					references.append({m->save_id.ToStr().QStr(), owner->save_id.ToStr().QStr(), targetSave});
+					const auto* key = ObjTypeOpt(obj_keyframe, tl_keyframe_add(ScopeAny(m->id), IntType(0)));
+					check(key && key->position == IntType(0) && key->value.Value(e_value_POS_TARGET) == target,
+						"native frame zero modifier authoring lost target: " + references.last().modifier);
+					// The edit path stores animated object references in frame values, not defaults.
+					m->value_default[e_value_POS_TARGET] = null_;
+					m->keyframe_value_cache_valid = false;
+				}
+				auto stableOrder = [&](const QVector<IntType>& order) {
+					QStringList stable;
+					for (IntType id : order)
+					{
+						const auto* tl = ObjTypeOpt(obj_timeline, id);
+						check(tl != nullptr, "missing ordered native timeline");
+						stable.append(tl->save_id.ToStr().QStr());
+					}
+					return stable;
+				};
+				auto verifyReferenceRows = [&](const QByteArray& data) {
+					for (const auto& ref : references)
+					{
+						const auto row = jsonRow(data, ref.modifier);
+						const auto frame = row["keyframes"].toObject()["0"].toObject();
+						check(row["animated"].toBool() && row["parent"].toString() == ref.owner &&
+							row["keyframes"].toObject().contains("0"),
+							"saved native modifier frame/owner missing: " + ref.modifier);
+						if (!ref.target.isEmpty())
+							check(frame[targetName].toString() == ref.target,
+								"saved native modifier frame target missing: " + ref.modifier);
+						else
+							check(!frame.contains(targetName) || frame[targetName].toString() == "null" || frame[targetName].isNull(),
+								"unexpected saved frame target: " + ref.modifier);
+						check(!row["default_values"].toObject().contains(targetName) ||
+							row["default_values"].toObject()[targetName].toString() == "null" ||
+							row["default_values"].toObject()[targetName].isNull(),
+							"animated modifier still has default object target: " + ref.modifier);
+					}
+					std::fprintf(stderr, "native matrix persistence saved frame-zero modifier references count=%d cube=%s target=%s\n",
+						references.size(), qPrintable(cubeModifierSave), qPrintable(headSave));
+					std::fflush(stderr);
+				};
+				auto verifyNativeReferences = [&](const QString& phase) {
+					for (const auto& ref : references)
+					{
+						const auto* m = ObjTypeOpt(obj_timeline, save_id_find(StringType(ref.modifier)).ToInt());
+						const IntType owner = save_id_find(StringType(ref.owner)).ToInt();
+						const IntType target = ref.target.isEmpty() ? IntType(null_) :
+							save_id_find(StringType(ref.target)).ToInt();
+						check(m && ObjTypeOpt(obj_timeline, owner) && m->parent == owner &&
+							m->modifier_type == e_modifier_COPY_POS && ds_list_size(m->keyframe_list) == 1,
+							phase + ": modifier parent/keyframe missing " + ref.modifier);
+						const auto* key = ObjTypeOpt(obj_keyframe, DsList(m->keyframe_list).Value(0).ToInt());
+						check(key && key->position == IntType(0) && (ref.target.isEmpty() ||
+							ObjTypeOpt(obj_timeline, target)) && key->value.Value(e_value_POS_TARGET) == target &&
+							m->value.Value(e_value_POS_TARGET) == target && m->value_default.Value(e_value_POS_TARGET) == null_,
+							phase + ": modifier key/current/default reference mismatch " + ref.modifier);
+						const auto* p = ObjTypeOpt(obj_timeline, owner);
+						check(p->modifier_values_applied && p->value.Value(e_value_POS_TARGET) == target,
+							phase + ": owner did not apply frame target " + ref.owner);
+					}
+					const auto* head = ObjTypeOpt(obj_timeline, save_id_find(StringType(headSave)).ToInt());
+					const auto* tail = ObjTypeOpt(obj_timeline, save_id_find(StringType(tailSave)).ToInt());
+					check(head && tail && head->world_pos.Value(X_).ToReal() == 7 &&
+						tail->world_pos.Value(X_).ToReal() == 7, phase + ": chain endpoints no longer at x=7");
+					std::fprintf(stderr, "native matrix persistence %s references=%d head_x=%.17g tail_x=%.17g cube_x=%.17g\n",
+						qPrintable(phase), references.size(), head->world_pos.Value(X_).ToReal(),
+						tail->world_pos.Value(X_).ToReal(), cube->world_pos.Value(X_).ToReal());
+					std::fflush(stderr);
+				};
+				tl_modifier_update_values();
+				update();
+				verifyCube("baseline after native frame-zero authoring");
+				check(trace(global::_app->project_matrix_order_cache) == rawTrace,
+					"native animated frame authoring changed dependency order");
+				compareBytes("native frame authoring actual transforms", rawTransforms, snapshot());
+				verifyNativeReferences("authored frame-zero");
+				const auto traceA = trace(global::_app->project_matrix_order_cache);
+				const auto stableA = stableOrder(traceA);
+				const auto transformsA = snapshot();
+				const auto warmup = draw("initial-warm-up");
+				verifyCube("baseline after renderer warm-up");
+				compareBytes("baseline renderer warm-up transforms", transformsA, snapshot());
+				const auto imageA = draw("a");
+				compareImage("initial-first-warm-up-vs-reference", warmup, imageA);
+				const auto imageRepeat = draw("a-repeat");
+				verifyCube("baseline after repeat render");
+				compareBytes("baseline after repeat render transforms", transformsA, snapshot());
+				const bool repeatExact = compareImage("initial-render-repeat", imageA, imageRepeat);
+				check(project_save(scope), "baseline native matrix project save failed");
+				const auto bytesA = read();
+				verifyReferenceRows(bytesA);
+				update();
+				verifyCube("baseline after save and cold transform");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "baseline after save changed dependency order");
+				compareBytes("baseline after save and cold transform", transformsA, snapshot());
+				const auto imageAfterSave = draw("a-after-save");
+				const bool saveExact = compareImage("initial-render-after-save", imageA, imageAfterSave);
+				update();
+				verifyCube("rebuilt after cold transform");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "rebuilt visible cube dependency order changed");
+				compareBytes("rebuilt actual native transforms", transformsA, snapshot());
+				const auto imageB = draw("b");
+				const bool rebuiltExact = compareImage("rebuilt-vs-original", imageA, imageB);
+				const bool rebuiltAfterSaveExact = compareImage("rebuilt-vs-initial-after-save", imageAfterSave, imageB);
+				check(project_save(scope), "rebuilt native matrix project save failed");
+				compareBytes("rebuilt native matrix save", bytesA, read());
+				update();
+				verifyCube("initial return after rebuilt save");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "return initial dependency order changed");
+				compareBytes("return initial actual native transforms", transformsA, snapshot());
+				const auto imageReturn = draw("a-return");
+				const bool returnExact = compareImage("initial-return", imageA, imageReturn);
+				check(repeatExact, "baseline repeated native renderer changed pixels without edits");
+				check(saveExact, "baseline native renderer changed pixels after save/cold transform");
+				check(returnExact, "baseline return native renderer changed pixels");
+				check(rebuiltExact && rebuiltAfterSaveExact, "rebuilt native renderer pixels changed with exact dependency order and transforms");
+				cube->hide = true;
+				render_world_changed();
+				check(!compareImage("hidden-cube-control", imageA, draw("hidden")),
+					"native cube render control did not show the constrained cube");
+				cube->hide = false;
+				render_world_changed();
+				check(project_load(scope, StringType(filename), true), "native matrix project reopen failed");
+				tl_modifier_update_values();
+				update();
+				cube = ObjTypeOpt(obj_timeline, save_id_find(cubeSave).ToInt());
+				verifyCube("reopened initial graph");
+				verifyNativeReferences("reopened initial graph");
+				const auto reopenedTrace = trace(global::_app->project_matrix_order_cache);
+				check(stableOrder(reopenedTrace) == stableA, "reopened initial stable order changed");
+				const auto reopenedTransforms = snapshot();
+				update();
+				verifyCube("reopened rebuilt graph");
+				verifyNativeReferences("reopened rebuilt graph");
+				check(trace(global::_app->project_matrix_order_cache) == reopenedTrace,
+					"reopened rebuilt exact order changed");
+				compareBytes("reopened rebuilt actual native transforms", reopenedTransforms, snapshot());
+				const auto reopenedWarmup = draw("reopened-warm-up");
+				verifyCube("reopened graph after renderer warm-up");
+				const auto reopened = draw("reopened");
+				compareImage("reopened-first-warm-up-vs-reference", reopenedWarmup, reopened);
+				const auto reopenedRepeat = draw("reopened-repeat");
+				verifyCube("reopened graph after stable render repeat");
+				check(compareImage("reopened-render-repeat", reopened, reopenedRepeat),
+					"reopened baseline renderer did not settle after warm-up");
+				check(compareImage("reopened-native-graph", imageA, reopened) &&
+					compareImage("reopened-native-graph-repeat", imageA, reopenedRepeat),
+					"native reopened graph rendered pixels changed");
+				check(project_save(scope), "native reopened matrix project save failed");
+				compareBytes("native reopened matrix project saved bytes", bytesA, read());
+				std::fprintf(stderr, "native matrix order exact render save and reopen passed\n");
+				std::fflush(stderr);
+			}
+		}
+		std::fprintf(stderr, "native matrix order exact traces and actual transforms passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeMatrixOrderTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_MATRIX_ORDER_TEST") == 1;
+		static bool done = false;
+		static QElapsedTimer deadline;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		if (deadline.elapsed() > 90000)
+		{
+			done = true;
+			std::fprintf(stderr, "native matrix order startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state != "" ||
+			global::mc_res == null_ || !World::preview)
+			return true;
+		auto* resource = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!resource || !resource->ready)
+			return true;
+		done = true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeMatrixOrder(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr, "native matrix order failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "native matrix order failed: %s\n", error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
 	}
 
 	static bool RunNativeKeyframeMoveTest()
@@ -7864,6 +8480,8 @@ namespace CppProject
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
 		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+			return;
+		if (RunNativeMatrixOrderTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

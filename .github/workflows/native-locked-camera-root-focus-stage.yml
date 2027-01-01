@@ -277,7 +277,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_locked_camera_root_focus.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/focus.log"
-          grep -F 'native locked camera root focus baseline mutates locked shot despite direct DOF guard' "$run/focus.log"
+          grep -F 'native locked camera root focus blocks edits and preserves read-only review' "$run/focus.log"
 
       - name: save native locked camera root evidence
         if: always()

@@ -218,7 +218,7 @@ namespace CppProject::CameraLens
 				return false;
 			const double frame = global::_app->timeline_marker.ToReal();
 			key = FindKeyframe(effect, frame);
-			if (!effect->animated || !key || (edit && effect->lock))
+			if (!effect->animated || !key || (edit && (camera->lock || effect->lock)))
 			{
 				error = edit ? "Choose an unlocked existing depth-of-field keyframe at the current marker." :
 					"Choose an existing depth-of-field keyframe at the current marker.";

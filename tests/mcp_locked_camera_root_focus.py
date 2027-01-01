@@ -94,29 +94,59 @@ with tempfile.TemporaryDirectory(prefix="minions-locked-camera-root-focus-") as 
     assert snapshot(project) == state
     original = render(camera,"unlocked")
     assert snapshot(project) == state
-    call("set_timeline_flags",save_id=camera,lock=True)
-    project = save()
-    locked = snapshot(project)
-    assert locked[1][camera]["lock"] and not locked[1][effect]["lock"]
-    assert call("get_camera_focus_target",**args) == prior
-    assert call("configure_camera_dof",**dof) == dof_read
-    denied = call("configure_camera_dof",error=True,**dict(dof,depth=100))
-    assert "Choose an unlocked effect keyframe" in denied["content"][0]["text"], denied
-    assert render(camera,"locked-root") == original
-    assert snapshot(project) == locked
-
     def current():
         return call("get_app_state"),{sid:call("get_timeline",save_id=sid) for sid in ids},project.read_bytes()
 
+    def check_denied(label, root_lock, effect_lock):
+        state = snapshot(project)
+        assert state[1][camera]["lock"] == root_lock and state[1][effect]["lock"] == effect_lock
+        assert call("get_camera_focus_target",**args) == prior
+        assert call("configure_camera_dof",**dof) == dof_read
+        denied = call("configure_camera_dof",error=True,**dict(dof,depth=100))
+        assert "Choose an unlocked effect keyframe" in denied["content"][0]["text"], denied
+        denied = call("set_camera_focus_target",error=True,**args)
+        assert "Choose an unlocked existing depth-of-field keyframe" in denied["content"][0]["text"], denied
+        assert snapshot(project) == state
+        assert render(camera,label) == original
+        assert snapshot(project) == state
+        print("native locked camera root focus denied",label,flush=True)
+        return state
+
+    call("set_timeline_flags",save_id=camera,lock=True)
+    project = save()
+    locked = check_denied("locked-root",True,False)
+    call("history_action",action="undo")
+    undone = current()
+    assert not undone[1][camera]["lock"] and undone[1][effect] == locked[1][effect]
+    assert undone[2] == locked[2] and dict(undone[0],project_changed=False) == locked[0]
+    call("history_action",action="redo")
+    redone = current()
+    assert redone[1:] == locked[1:] and dict(redone[0],project_changed=False) == locked[0]
+    project = save()
+    call("project_action",action="open",path=str(project))
+    project = save()
+    check_denied("locked-root-reopened",True,False)
+
+    call("set_timeline_flags",save_id=camera,lock=False)
+    call("set_timeline_flags",save_id=effect,lock=True)
+    project = save()
+    check_denied("locked-effect",False,True)
+    call("set_timeline_flags",save_id=effect,lock=False)
+    project = save()
+    unlocked = snapshot(project)
+    assert not unlocked[1][camera]["lock"] and not unlocked[1][effect]["lock"]
+    assert call("get_camera_focus_target",**args) == prior
+    assert render(camera,"unlocked-positive-before") == original
+    assert snapshot(project) == unlocked
+
     result = call("set_camera_focus_target",**args)
     assert result["changed"] and result["depth"] == 100 and result["previous_depth"] == 44, result
-    print("native locked camera root focus mutation",json.dumps(result,sort_keys=True),flush=True)
     changed = current()
-    assert changed[0] == dict(locked[0],project_changed=True) and changed[2] == locked[2]
-    assert all(changed[1][sid] == locked[1][sid] for sid in ids if sid != effect)
-    assert changed[1][camera]["lock"] and not changed[1][effect]["lock"]
+    assert changed[0] == dict(unlocked[0],project_changed=True) and changed[2] == unlocked[2]
+    assert all(changed[1][sid] == unlocked[1][sid] for sid in ids if sid != effect)
+    assert not changed[1][camera]["lock"] and not changed[1][effect]["lock"]
     assert call("configure_camera_dof",**dof)["depth"] == 100
-    old_keys = locked[1][effect]["keyframes"]
+    old_keys = unlocked[1][effect]["keyframes"]
     new_keys = changed[1][effect]["keyframes"]
     assert len(old_keys) == len(new_keys)
     edits = 0
@@ -127,27 +157,33 @@ with tempfile.TemporaryDirectory(prefix="minions-locked-camera-root-focus-") as 
             edits += 1
         assert new == expected,(old,new)
     assert edits == 1
-    focused = render(camera,"locked-root-mutated")
+    focused = render(camera,"unlocked-focused")
     assert all(focused[mode] != original[mode] for mode in focused)
     assert current() == changed
 
     call("history_action",action="undo")
     undone = current()
-    assert undone[1:] == locked[1:] and dict(undone[0],project_changed=False) == locked[0]
+    assert undone[1:] == unlocked[1:] and dict(undone[0],project_changed=False) == unlocked[0]
     assert call("get_camera_focus_target",**args) == prior
-    assert render(camera,"locked-root-undone") == original
+    assert render(camera,"unlocked-focus-undone") == original
     call("history_action",action="redo")
     assert current() == changed
-    assert render(camera,"locked-root-redone") == focused
+    assert render(camera,"unlocked-focus-redone") == focused
 
     project = save()
-    assert project.read_bytes() != locked[2]
+    assert project.read_bytes() != unlocked[2]
     call("project_action",action="open",path=str(project))
     project = save()
     reopened = snapshot(project)
-    assert reopened[1][camera]["lock"] and not reopened[1][effect]["lock"]
+    assert not reopened[1][camera]["lock"] and not reopened[1][effect]["lock"]
     assert call("configure_camera_dof",**dof)["depth"] == 100
     assert call("get_camera_focus_target",**args)["previous_depth"] == 100
-    assert render(camera,"locked-root-reopened") == focused
+    assert render(camera,"unlocked-focus-reopened") == focused
     assert snapshot(project) == reopened
-    print("native locked camera root focus baseline mutates locked shot despite direct DOF guard",flush=True)
+    original_hashes = {"standard":"d8562dd6d8185b3ed9d3530f8c7e85bef39fb0eb278ba3a2b6f693e0674f8597",
+                       "realistic":"055f536e6e1dcafd6294f266eeb2dee80ec2d6bbc0b2531545f7d0dc9cc823dd"}
+    focused_hashes = {"standard":"e514376e18fe4372bf145c6a50d99da128cbf502573e7341ef7aedceb860d0b9",
+                      "realistic":"2080ff64647a658591ac088d8778c8d09896270a13afb524585150aaa4d25b6f"}
+    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in original.items()} == original_hashes
+    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in focused.items()} == focused_hashes
+    print("native locked camera root focus blocks edits and preserves read-only review",flush=True)

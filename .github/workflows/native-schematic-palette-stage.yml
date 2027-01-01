@@ -129,6 +129,7 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "native schematic palette benchmark failed: $($proc.ExitCode)" }
             $result=Get-Content -Raw -LiteralPath $stderr
             if ([regex]::Matches($result,'SCHEM_PALETTE_ABBA').Count -ne 16 -or !$result.Contains('native schematic palette exact order indices mesh render and reopen passed')) { throw "missing native benchmark evidence" }
+            if ([regex]::Matches($result,'SCHEM_PALETTE_DETERMINISTIC').Count -ne 2) { throw "missing deterministic raw geometry evidence" }
             $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
           } finally {

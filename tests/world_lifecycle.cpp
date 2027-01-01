@@ -2586,15 +2586,27 @@ namespace CppProject
 			MeshData baselineDetails;
 			QImage baselineRender;
 			const bool renderFixture=f.name=="diverse";
-			const int modes[]={0,1,1,0};
+			const int modes[]={0,1,1,0,0,0,1};
+			const int originalWorkers=omp_get_max_threads();
+			const bool deterministicControl=f.name=="modest"||f.name=="diverse";
+			bool reportedDifference=false;
 			const int reps=f.name=="diverse-large"?3:5;
-			for(int phase=0;phase<4;++phase)
+			for(int phase=0;phase<(deterministicControl?7:4);++phase)
 			{
+				const bool deterministic=phase>=4;
+				if(phase==4)
+				{
+					omp_set_num_threads(1);
+					check(omp_get_max_threads()==1&&thread_get_number()==1,"native schematic deterministic worker control failed");
+					baselineMesh.clear();baselineDetails=MeshData{};baselineRender=QImage();
+					reportedDifference=false;
+				}
 				QVector<qint64> totalTimes,parseTimes;
 				qint64 indexed=0,builds=0;
-				for(int rep=-1;rep<reps;++rep)
+				for(int rep=deterministic?0:-1;rep<(deterministic?1:reps);++rep)
 				{
 					project_reset(scope);
+					check(omp_get_max_threads()==(deterministic?1:originalWorkers),"native schematic worker count changed");
 					QTemporaryDir directory;
 					check(directory.isValid(),"native schematic palette owned directory missing");
 					const QString source=directory.filePath(f.legacy?"fixture.schematic":"fixture.schem");
@@ -2621,33 +2633,43 @@ namespace CppProject
 					check(actualSnapshot==expected,"native schematic palette order/indices differ from independent oracle");
 					check((modes[phase]&&!f.legacy&&f.entries.size()>=64)?SchematicPaletteStageIndexed>0:
 						SchematicPaletteStageIndexed==0,"native schematic adaptive palette path not exercised");
-					if(rep>=0){totalTimes.append(elapsed);parseTimes.append(SchematicPaletteStageParseNs);
+					if(!deterministic&&rep>=0){totalTimes.append(elapsed);parseTimes.append(SchematicPaletteStageParseNs);
 						indexed+=SchematicPaletteStageIndexed;builds+=SchematicPaletteStageBuilds;}
 					MeshData details;
 					const auto mesh=meshDigest(res,&details);
 					if(baselineMesh.isEmpty()){baselineMesh=mesh;baselineDetails=std::move(details);}
-					else if(mesh!=baselineMesh)
+					else
 					{
-						auto first=[](const QByteArray& a,const QByteArray& b){
-							for(int i=0;i<std::min(a.size(),b.size());++i)
-								if(a[i]!=b[i])return i;
-							return a==b?-1:std::min(a.size(),b.size());
-						};
-						auto report=[&](const char* name,const QByteArray& a,const QByteArray& b){
-							std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC %s equal=%d first=%d sizes=%d/%d sha=%s/%s\n",
-								name,int(a==b),first(a,b),a.size(),b.size(),
-								QCryptographicHash::hash(a,QCryptographicHash::Sha256).toHex().constData(),
-								QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex().constData());
-						};
-						std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC case=%s phase=%d rep=%d mode=%d workers=%lld max=%d\n",
-							qPrintable(f.name),phase,rep,modes[phase],(long long)thread_get_number(),omp_get_max_threads());
-						report("wire",baselineDetails.wire,details.wire);
-						report("inventory",baselineDetails.inventory,details.inventory);
-						report("ordered_triangles",baselineDetails.ordered,details.ordered);
-						report("sorted_triangles",baselineDetails.triangles,details.triangles);
-						report("sorted_vertices",baselineDetails.vertices,details.vertices);
-						std::fflush(stderr);
-						check(false,"native schematic geometry bytes changed");
+						const bool wireEqual=baselineDetails.wire==details.wire;
+						const bool exact=baselineDetails.inventory==details.inventory&&baselineDetails.triangles==details.triangles&&
+							baselineDetails.vertices==details.vertices;
+						std::fprintf(stderr,"SCHEM_PALETTE_WIRE case=%s phase=%d rep=%d mode=%d workers=%lld raw_equal=%d semantic_equal=%d\n",
+							qPrintable(f.name),phase,rep,modes[phase],(long long)thread_get_number(),int(wireEqual),int(exact));
+						if(!exact||(!wireEqual&&(!reportedDifference||deterministic||originalWorkers==1)))
+						{
+							reportedDifference=true;
+							auto first=[](const QByteArray& a,const QByteArray& b){
+								for(int i=0;i<std::min(a.size(),b.size());++i)
+									if(a[i]!=b[i])return i;
+								return a==b?-1:std::min(a.size(),b.size());
+							};
+							auto report=[&](const char* name,const QByteArray& a,const QByteArray& b){
+								std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC %s equal=%d first=%d sizes=%d/%d sha=%s/%s\n",
+									name,int(a==b),first(a,b),a.size(),b.size(),
+									QCryptographicHash::hash(a,QCryptographicHash::Sha256).toHex().constData(),
+									QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex().constData());
+							};
+							std::fprintf(stderr,"SCHEM_PALETTE_DIAGNOSTIC case=%s phase=%d rep=%d mode=%d workers=%lld max=%d\n",
+								qPrintable(f.name),phase,rep,modes[phase],(long long)thread_get_number(),omp_get_max_threads());
+							report("wire",baselineDetails.wire,details.wire);
+							report("inventory",baselineDetails.inventory,details.inventory);
+							report("ordered_triangles",baselineDetails.ordered,details.ordered);
+							report("sorted_triangles",baselineDetails.triangles,details.triangles);
+							report("sorted_vertices",baselineDetails.vertices,details.vertices);
+							std::fflush(stderr);
+						}
+						check(exact,"native schematic exact oriented triangle or vertex multiset changed");
+						check((!deterministic&&originalWorkers>1)||wireEqual,"native schematic deterministic raw geometry bytes changed");
 					}
 					if(renderFixture&&rep==0)
 					{
@@ -2706,7 +2728,7 @@ namespace CppProject
 						check(draw("hidden-repeat")==hidden&&hidden!=image,"native schematic visible positive control failed");
 						action_tl_hide(scope,row->id);
 						check(draw("restored")==image,"native schematic visibility restore changed image");
-						if(phase==2)
+						if(phase==2||phase==6)
 						{
 							check(project_save(scope),"native schematic project save failed");
 							auto read=[&](const QString& path){QFile file(path);check(file.open(QIODevice::ReadOnly),"native schematic file read failed");return file.readAll();};
@@ -2722,12 +2744,21 @@ namespace CppProject
 					}
 					project_reset(scope);
 				}
-				std::sort(totalTimes.begin(),totalTimes.end());std::sort(parseTimes.begin(),parseTimes.end());
-				std::fprintf(stderr,"SCHEM_PALETTE_ABBA %s cells=%d states=%d phase=%d candidate=%d import_ms=%.6f parse_ms=%.6f indexed=%lld builds=%lld\n",
-					qPrintable(f.name),cells,f.entries.size(),phase,modes[phase],double(totalTimes[totalTimes.size()/2])/1e6,
-					double(parseTimes[parseTimes.size()/2])/1e6,(long long)indexed,(long long)builds);
+				if(!deterministic)
+				{
+					std::sort(totalTimes.begin(),totalTimes.end());std::sort(parseTimes.begin(),parseTimes.end());
+					std::fprintf(stderr,"SCHEM_PALETTE_ABBA %s cells=%d states=%d phase=%d candidate=%d import_ms=%.6f parse_ms=%.6f indexed=%lld builds=%lld workers=%lld\n",
+						qPrintable(f.name),cells,f.entries.size(),phase,modes[phase],double(totalTimes[totalTimes.size()/2])/1e6,
+						double(parseTimes[parseTimes.size()/2])/1e6,(long long)indexed,(long long)builds,(long long)thread_get_number());
+				}
+				else if(phase==6)
+				{
+					std::fprintf(stderr,"SCHEM_PALETTE_DETERMINISTIC %s exact raw A/A and A/B passed workers=1\n",qPrintable(f.name));
+				}
 				std::fflush(stderr);
 			}
+			omp_set_num_threads(originalWorkers);
+			check(omp_get_max_threads()==originalWorkers,"native schematic worker count restore failed");
 		}
 		SchematicPaletteStageCandidate=0;
 		std::fprintf(stderr,"native schematic palette exact order indices mesh render and reopen passed\n");

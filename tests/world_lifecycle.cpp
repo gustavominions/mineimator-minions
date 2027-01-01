@@ -1377,6 +1377,274 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativePoseDefer(ScopeAny scope)
+	{
+		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
+		for (int count : {8,128})
+		{
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "native model pose-defer directory missing");
+			const QString project=directory.filePath("pose-defer.miproject");
+			const QString modelPath=directory.filePath("rig.mimodel");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("pose-defer");
+			QImage texture(64,64,QImage::Format_RGBA8888);
+			texture.fill(QColor(220,65,27,255));
+			check(texture.save(directory.filePath("rig.png")), "native model pose-defer texture save failed");
+			QJsonArray parts;
+			for (int p=0; p<2; ++p)
+			{
+				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"position",QJsonArray{(p%8)*3,(p/8)%8*3,0}}};
+				if (p<3)
+					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
+						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
+				parts.append(part);
+			}
+			QFile f(modelPath);
+			const auto json=QJsonDocument(QJsonObject{{"name","pose-defer rig"},{"texture","rig.png"},
+				{"texture_size",QJsonArray{64,64}},{"parts",parts}}).toJson(QJsonDocument::Compact);
+			check(f.open(QIODevice::WriteOnly)&&f.write(json)==json.size(), "native model pose-defer model save failed");
+			f.close();
+			const IntType resId=new_res(scope,StringType(modelPath),e_res_type_MODEL);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res, "native model resource creation failed");
+			res->loaded=true;
+			res_load(ScopeAny(resId));
+			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native model bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
+			const auto before=Object::GetAll(ID_obj_timeline);
+			global::_app->bench_tab=e_bench_tab_MODEL;
+			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
+			obj_timeline* root=nullptr;
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL)
+						root=tl;
+			check(root && root->part_list!=null_,"native imported model root missing");
+			const IntType tempId=root->temp;
+			auto* temp=ObjTypeOpt(obj_template,tempId);
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
+			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
+			check(model && ds_list_size(model->file_part_list)==2,"native imported model part count invalid");
+			struct Pair { VarType parent,child,parentPart,childPart; };
+			QVector<Pair> pairs;
+			auto newRig=[&](){
+				auto* rig=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(tempId)));
+				check(rig&&rig->type==e_tl_type_MODEL&&rig->temp==tempId&&ds_list_size(rig->part_list)==2,"native repeated pose rig missing");
+				return rig;
+			};
+			auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+			auto firstPart=[&](obj_timeline* rig){
+				auto* row=ObjTypeOpt(obj_timeline,DsList(rig->part_list).Value(0).ToInt());
+				check(row&&row->model_part_name==StringType("joint-0"),"native first pose part missing");
+				return row;
+			};
+			auto key=[&](obj_timeline* row,IntType frame,IntType vid,RealType value) {
+				const IntType id=tl_keyframe_add(ScopeAny(row->id),frame);
+				auto* k=ObjTypeOpt(obj_keyframe,id);
+				check(k&&k->position==frame,"native inherited pose key missing");
+				k->value[vid]=value;
+			};
+			for(int i=0;i<count;++i)
+			{
+				auto* parent=i==0?root:newRig();
+				auto* child=newRig();
+				tl_set_parent(ScopeAny(child->id),parent->id,-IntType(1),false,null_,false);
+				check(child->parent==parent->id,"native inherited pose parent failed");
+				child->inherit_pose=true;
+				const RealType x=(i%16)*32;
+				field(parent,e_value_POS_X,x);field(parent,e_value_POS_Z,(i/16)*32);
+				field(child,e_value_POS_Y,12);
+				auto* pp=firstPart(parent);
+				auto* cp=firstPart(child);
+				key(parent,0,e_value_POS_X,x);key(parent,8,e_value_POS_X,x+4);
+				key(pp,0,e_value_POS_Z,0);key(pp,8,e_value_POS_Z,8);
+				pairs.append({parent->save_id,child->save_id,pp->save_id,cp->save_id});
+			}
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+			check(camera,"native pose benchmark camera missing");
+			const VarType cameraSave=camera->save_id;
+			field(camera,e_value_POS_X,50);field(camera,e_value_POS_Y,-180);field(camera,e_value_POS_Z,16);
+			field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+			tl_deselect_all();tl_update_list(scope);project_update_counts();tl_update_length();
+			auto lookup=[&](const VarType& id){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(id).ToInt());
+				check(row,"native pose stable id missing");
+				return row;
+			};
+			auto snapshot=[&]{
+				QMap<QString,QByteArray> state;
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,id);
+					if(!row||(row->type!=e_tl_type_MODEL&&row->type!=e_tl_type_MODEL_PART))continue;
+					check(row->matrix.IsMatrix()&&row->world_pos.IsVec(),"native pose transform uninitialized");
+					QByteArray bytes;
+					for(const auto x:row->matrix.Mat().matrix.m)
+					{
+						check(std::isfinite(x),"native pose matrix nonfinite");
+						bytes.append(reinterpret_cast<const char*>(&x),sizeof x);
+					}
+					const auto& p=row->world_pos.Vec();
+					for(const auto x:{p.x,p.y,p.z,p.w})bytes.append(reinterpret_cast<const char*>(&x),sizeof x);
+					for(IntType vid=e_value_POS_X;vid<=e_value_SCA_Z;++vid)
+					{
+						const RealType v=row->value.Value(vid).ToReal();
+						bytes.append(reinterpret_cast<const char*>(&v),sizeof v);
+					}
+					const bool dirty=row->update_matrix;
+					const IntType flags=row->update_value_flags;
+					bytes.append(reinterpret_cast<const char*>(&dirty),sizeof dirty);
+					bytes.append(reinterpret_cast<const char*>(&flags),sizeof flags);
+					state.insert(row->save_id.ToStr().QStr(),bytes);
+				}
+				check(state.size()==count*6,"native pose inventory changed");
+				check(global::_app->project_inherit_pose_array.Size()==0,"native recursive pose array not cleared");
+				return state;
+			};
+			auto update=[&](int frame){
+				global::_app->timeline_marker_previous=global::_app->timeline_marker;
+				global::_app->timeline_marker=frame;
+				app_update_animate(scope,false,null_,true);
+			};
+			auto draw=[&](QString label){
+				const IntType cameraId=lookup(cameraSave)->id;
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;
+				global::render_active=StringType("image");global::render_view_current=null_;
+				global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;
+				global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				app_update_cameras(e_renderer_STANDARD,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,cameraId,StringType("image"),320,180);
+				render_high(scope);
+				const IntType rendered=render_done();
+				const QString path=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(path)),"native pose PNG save failed");
+				surface_free(rendered);
+				QImage image(path);
+				check(image.size()==QSize(320,180),"native pose image size invalid");
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			update(0);
+			update(8);
+			const auto inherited=snapshot();
+			auto* firstChild=lookup(pairs.first().child);
+			const auto inheritedZ=lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal();
+			QVector<RealType> beforeZ;
+			for(const auto& pair:pairs)
+			{
+				const auto parentZ=lookup(pair.parentPart)->world_pos.Value(Z_).ToReal();
+				const auto childZ=lookup(pair.childPart)->world_pos.Value(Z_).ToReal();
+				check(childZ==parentZ,"native inherited part did not follow authored parent pose");
+				beforeZ.append(childZ);
+			}
+			QImage reference;
+			if(count==8)
+			{
+				draw("warm");reference=draw("inherited");
+				check(draw("inherited-repeat")==reference,"native inherited pose reference unstable");
+			}
+			firstChild->inherit_pose=false;
+			firstChild->update_matrix=true;
+			lookup(pairs.first().childPart)->update_matrix=true;
+			update(0);update(8);
+			check(lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal()==inheritedZ-8,"native inherited pose positive control failed");
+			if(count==8)
+				check(draw("without-inheritance")!=reference,"native inherited pose visual positive control failed");
+			firstChild->inherit_pose=true;
+			firstChild->update_matrix=true;lookup(pairs.first().childPart)->update_matrix=true;
+			update(0);update(8);
+			check(snapshot()==inherited,"native inheritance restore changed transforms");
+			if(count==8)check(draw("restored")==reference,"native inherited pose restore changed pixels");
+			if(count==128)
+			{
+				for(int i=0;i<pairs.size();i+=4)
+				{
+					lookup(pairs[i].child)->inherit_pose=false;
+					lookup(pairs[i].child)->update_matrix=true;
+					lookup(pairs[i].childPart)->update_matrix=true;
+				}
+				update(0);update(8);
+				for(int i=0;i<pairs.size();++i)
+					check(lookup(pairs[i].childPart)->world_pos.Value(Z_).ToReal()==beforeZ[i]-(i%4==0?8:0),
+						"native mixed deferred and ordinary pose membership changed");
+				for(int i=0;i<pairs.size();i+=4)
+				{
+					lookup(pairs[i].child)->inherit_pose=true;
+					lookup(pairs[i].child)->update_matrix=true;
+					lookup(pairs[i].childPart)->update_matrix=true;
+				}
+				update(0);update(8);
+				check(snapshot()==inherited,"native mixed pose restore changed state");
+			}
+			QMap<int,QMap<QString,QByteArray>> expected;
+			const auto historyPos=global::_app->history_pos,historyAmount=global::_app->history_amount;
+			for(int rep=0;rep<2;++rep)
+				for(int frame:{0,2,4,6,8,6,4,2})
+				{
+					update(frame);
+					if(expected.contains(frame))check(snapshot()==expected[frame],"native reverse/forward scrub differs");
+					else expected.insert(frame,snapshot());
+				}
+			update(8);
+			check(global::_app->history_pos==historyPos&&global::_app->history_amount==historyAmount,"native pose scrub changed history");
+			check(snapshot()==inherited,"native pose final state differs");
+			check(project_save(scope),"native pose project save failed");
+			auto read=[&]{QFile file(project);check(file.open(QIODevice::ReadOnly),"native pose save read failed");return file.readAll();};
+			const auto bytes=read();
+			check(project_load(scope,StringType(project),true),"native inherited pose reopen failed");
+			for(const auto& pair:pairs)
+			{
+				auto* child=lookup(pair.child);
+				check(child->inherit_pose>0&&child->parent==lookup(pair.parent)->id,"native pose inherit relationship not persisted");
+			}
+			update(0);update(8);
+			check(snapshot()==inherited,"native reopened inherited pose matrices differ");
+			check(project_save(scope)&&read()==bytes,"native reopened inherited pose save bytes changed");
+			if(count==8)
+			{
+				draw("reopen-warm");
+				check(draw("reopen")==reference&&draw("reopen-repeat")==reference,"native inherited pose reopen changed pixels");
+			}
+		}
+		std::fprintf(stderr,"native inherited pose exact scrub, render, history-free save and reopen passed\n");
+		std::fflush(stderr);
+	}
+
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -1750,7 +2018,8 @@ namespace CppProject
 		done=true;
 		try {
 			ScopeAny scope(global::_app->id);
-			popup_close(scope);project_reset(scope);CheckNativeModelRebind(scope);project_reset(scope);qApp->exit(0);
+			popup_close(scope);project_reset(scope);CheckNativeModelRebind(scope);project_reset(scope);
+			CheckNativePoseDefer(scope);project_reset(scope);qApp->exit(0);
 		} catch(const QString& error) {
 			std::fprintf(stderr,"native model rebind failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
 		} catch(const std::exception& error) {

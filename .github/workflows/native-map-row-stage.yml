@@ -215,10 +215,10 @@ jobs:
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_MAP_TEST=1 MINEIMATOR_NATIVE_MAP_EXPECT_LEGACY=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+          MINEIMATOR_NATIVE_MAP_TEST=1 MINEIMATOR_NATIVE_MAP_EXPECT_LEGACY=0 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -160 "$run/editor.log"; exit 1; }
           grep -F 'NATIVE_MAP_RENDER gl=1' "$run/editor.log"
-          grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1 legacy=1' "$run/editor.log"
+          grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1 legacy=0' "$run/editor.log"
 
       - name: save native viewport export evidence
         if: always()
@@ -333,7 +333,7 @@ jobs:
           $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
           $env:ALSOFT_DRIVERS = "null"
           $env:MINEIMATOR_NATIVE_MAP_TEST = "1"
-          $env:MINEIMATOR_NATIVE_MAP_EXPECT_LEGACY = "1"
+          $env:MINEIMATOR_NATIVE_MAP_EXPECT_LEGACY = "0"
           Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
           Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
           $stderr=Join-Path $root "editor-error.log"
@@ -343,7 +343,7 @@ jobs:
             if (!$proc.WaitForExit(600000)) { throw "native pose benchmark timed out" }
             if ($proc.ExitCode -ne 0) { throw "native pose benchmark failed: $($proc.ExitCode)" }
             $result=Get-Content -Raw -LiteralPath $stderr
-            if (!$result.Contains('NATIVE_MAP_RENDER gl=0') -or !$result.Contains('native minecraft map exact row palette alpha render save reopen passed gl=0 legacy=1')) { throw "missing native benchmark evidence" }
+            if (!$result.Contains('NATIVE_MAP_RENDER gl=0') -or !$result.Contains('native minecraft map exact row palette alpha render save reopen passed gl=0 legacy=0')) { throw "missing native benchmark evidence" }
             $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
           } finally {

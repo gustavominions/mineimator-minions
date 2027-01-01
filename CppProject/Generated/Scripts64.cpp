@@ -1225,7 +1225,7 @@ namespace CppProject
 				json_save_var_color(/*"planar_mirror_tint"*/ STR(3423), sVar(planar_mirror_tint));
 			}
 		}
-		if (sVar(smoke_sim_enabled) > 0 && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
+		if ((sVar(smoke_sim_enabled) > 0 || sVar(smoke_sim_baked) > 0) && (sVar(type) == e_tl_type_SURFACE || sVar(type) == e_tl_type_CUBE ||
 			sVar(type) == e_tl_type_SPHERE || sVar(type) == e_tl_type_CYLINDER || sVar(type) == e_tl_type_CONE))
 		{
 			json_save_var_bool(/*"smoke_sim_enabled"*/ STR(3424), sVar(smoke_sim_enabled));

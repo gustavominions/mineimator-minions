@@ -8866,10 +8866,43 @@ namespace CppProject
 				"native partial Save As copy reopen failed");
 			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
 			check(cube && atlas(cube,"partial-after") == baked, "native copied partial atlas differs");
-			cube->smoke_sim_enabled = false;
-			check(cube->smoke_sim_baked > 0 && project_save(scope),
-				"native latent baked save failed");
-			const QByteArray latentBytes = read(partialDestination.filePath("saved-volume.miproject"));
+			auto smokeRow = [&](const QByteArray& bytes) {
+				const auto doc = QJsonDocument::fromJson(bytes);
+				for (const auto& value : doc.object()["timelines"].toArray())
+					if (value.toObject()["id"].toString() == sid)
+						return value.toObject();
+				return QJsonObject();
+			};
+			const QString latentSourceFile = partialDestination.filePath("saved-volume.miproject");
+			const QJsonObject activeRow = smokeRow(read(latentSourceFile));
+			tl_deselect_all();
+			tl_select(ScopeAny(cube->id));
+			app_update_tl_edit(scope);
+			action_tl_frame_smoke_enabled(scope,false);
+			std::fprintf(stderr,"native latent bake disabled enabled=%d baked=%d live=%d changed=%d\n",
+				int(cube->smoke_sim_enabled > 0),int(cube->smoke_sim_baked > 0),
+				int(cube->smoke_sim_live_preview > 0),int(global::_app->project_changed > 0));
+			std::fflush(stderr);
+			check(!(cube->smoke_sim_enabled > 0) && cube->smoke_sim_baked > 0 &&
+				!(cube->smoke_sim_live_preview > 0) && global::_app->project_changed > 0 &&
+				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id) == 0 &&
+				project_save(scope), "native disable retained bake but could not save");
+			const QByteArray latentBytes = read(latentSourceFile);
+			const QJsonObject latentRow = smokeRow(latentBytes);
+			const QStringList smokeKeys = {"smoke_sim_enabled","smoke_sim_emit","smoke_sim_live_preview",
+				"smoke_sim_density","smoke_sim_buoyancy","smoke_sim_dissipation","smoke_sim_emission_strength",
+				"smoke_sim_resolution","smoke_sim_baked","smoke_sim_affect_simulations"};
+			std::fprintf(stderr,"native latent source JSON enabled_present=%d baked_present=%d enabled=%d baked=%d\n",
+				int(latentRow.contains("smoke_sim_enabled")),int(latentRow.contains("smoke_sim_baked")),
+				int(latentRow["smoke_sim_enabled"].toBool()),int(latentRow["smoke_sim_baked"].toBool()));
+			std::fflush(stderr);
+			check(activeRow["smoke_sim_enabled"].toBool() && activeRow["smoke_sim_baked"].toBool() &&
+				latentRow["smoke_sim_enabled"].isBool() && !latentRow["smoke_sim_enabled"].toBool() &&
+				latentRow["smoke_sim_baked"].toBool(), "native latent source save dropped flags");
+			for (const auto& key : smokeKeys)
+				check(activeRow.contains(key) && latentRow.contains(key) &&
+					(key == "smoke_sim_enabled" || activeRow[key] == latentRow[key]),
+					"native latent source save changed smoke parameter: " + key);
 			QTemporaryDir latent(root + "/save-as-latent-baked-XXXXXX");
 			check(latent.isValid() && attempt(latent.path(),true), "native latent bake Save As failed");
 			const QString latentFile = latent.filePath("saved-volume.miproject");
@@ -8879,12 +8912,76 @@ namespace CppProject
 				!QFileInfo(latentDir + "/frame_2.vxsmoke").exists() &&
 				read(partialDestination.filePath("saved-volume.miproject")) == latentBytes,
 				"native latent Save As lost cache or changed source");
+			const QByteArray latentCopyBytes = read(latentFile);
+			const QJsonObject copiedLatentRow = smokeRow(latentCopyBytes);
+			std::fprintf(stderr,"native latent copy JSON enabled_present=%d baked_present=%d enabled=%d baked=%d\n",
+				int(copiedLatentRow.contains("smoke_sim_enabled")),int(copiedLatentRow.contains("smoke_sim_baked")),
+				int(copiedLatentRow["smoke_sim_enabled"].toBool()),int(copiedLatentRow["smoke_sim_baked"].toBool()));
+			std::fflush(stderr);
+			for (const auto& key : smokeKeys)
+				check(copiedLatentRow.contains(key) && copiedLatentRow[key] == latentRow[key],
+					"native latent Save As changed smoke parameter: " + key);
 			check(project_load(scope,StringType(latentFile),true), "native latent Save As reopen failed");
 			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
-			check(cube && !(cube->smoke_sim_enabled > 0) && cube->smoke_sim_baked > 0,
+			check(cube, "native latent Save As did not reopen timeline");
+			std::fprintf(stderr,"native latent reopened enabled=%d baked=%d live=%d\n",
+				int(cube->smoke_sim_enabled > 0),int(cube->smoke_sim_baked > 0),int(cube->smoke_sim_live_preview > 0));
+			std::fflush(stderr);
+			check(!(cube->smoke_sim_enabled > 0) && cube->smoke_sim_baked > 0 &&
+				!(cube->smoke_sim_live_preview > 0) &&
+				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id) == 0,
 				"native latent bake settings changed");
-			cube->smoke_sim_enabled = true;
-			check(atlas(cube,"latent-reenabled") == baked, "native latent reenabled bake atlas differs");
+			auto selectCube = [&]() {
+				tl_deselect_all();
+				tl_select(ScopeAny(cube->id));
+				app_update_tl_edit(scope);
+			};
+			selectCube();
+			action_tl_frame_smoke_reset();
+			check(cube->smoke_sim_baked > 0 && !(global::_app->project_changed > 0),
+				"native disabled reset unexpectedly changed bake");
+			action_tl_frame_smoke_enabled(scope,true);
+			check(cube->smoke_sim_enabled > 0 && cube->smoke_sim_baked > 0 &&
+				atlas(cube,"latent-reenabled") == baked, "native latent reenabled bake atlas differs");
+			check(project_save(scope), "native reenabled save failed");
+			action_tl_frame_smoke_reset();
+			check(!(cube->smoke_sim_baked > 0) && global::_app->project_changed > 0 &&
+				project_save(scope), "native enabled reset did not dirty and save");
+			check(smokeRow(read(latentFile))["smoke_sim_enabled"].toBool() &&
+				!smokeRow(read(latentFile))["smoke_sim_baked"].toBool(),
+				"native enabled reset did not persist cleared baked flag");
+			check(project_load(scope,StringType(latentFile),true), "native enabled reset reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && cube->smoke_sim_enabled > 0 && !(cube->smoke_sim_baked > 0),
+				"native enabled reset lost flag after reopen");
+
+			check(project_load(scope,StringType(latentSourceFile),true), "native disabled bake source reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && !(cube->smoke_sim_enabled > 0) && cube->smoke_sim_baked > 0 &&
+				!(global::_app->project_changed > 0), "native disabled bake source not clean");
+			selectCube();
+			action_tl_frame_smoke_bake_free();
+			check(!(cube->smoke_sim_baked > 0) && global::_app->project_changed > 0 &&
+				read(latentSourceFile) == latentBytes && project_save(scope),
+				"native disabled bake free did not dirty and explicitly save");
+			const QJsonObject freed = smokeRow(read(latentSourceFile));
+			for (const auto& key : smokeKeys)
+				check(!freed.contains(key), "native disabled no-bake serialization changed: " + key);
+			check(project_load(scope,StringType(latentSourceFile),true), "native freed disabled bake reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && !(cube->smoke_sim_enabled > 0) && !(cube->smoke_sim_baked > 0) &&
+				!(global::_app->project_changed > 0), "native disabled cleared baked flag did not reopen");
+			selectCube();
+			action_tl_frame_smoke_bake_free();
+			check(!(global::_app->project_changed > 0) && read(latentDir + "/frame_0.vxsmoke") == cache[0] &&
+				read(latentDir + "/frame_1.vxsmoke") == cache[1] &&
+				read(partialCopyDir + "/frame_0.vxsmoke") == cache[0] &&
+				read(partialCopyDir + "/frame_1.vxsmoke") == cache[1] &&
+				!QFileInfo(latentDir + "/frame_2.vxsmoke").exists() &&
+				!QFileInfo(partialCopyDir + "/frame_2.vxsmoke").exists(),
+				"native unchanged free dirtied project or modified authored cache");
+			std::fprintf(stderr,"native latent bake save, reenable, reset and free controls passed\n");
+			std::fflush(stderr);
 			check(project_load(scope,StringType(secondFile),true), "native source reopen failed after partial test");
 			verifySource();
 			check(project_save_as_to(scope,StringType(second.path() + "/."),oldName,oldAuthor,oldDescription,true),

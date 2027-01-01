@@ -3247,6 +3247,378 @@ namespace CppProject
 		return true;
 	}
 
+	extern bool ModelTreeReloadLookupControl(IntType fileList,IntType owner,const QVector<VarType>& names,bool expectIndexed);
+
+	static void CheckNativeModelTreeReload(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		for(int count:{8,128,1024})
+		{
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "native model tree-reload directory missing");
+			const QString project=directory.filePath("tree-reload.miproject");
+			const QString modelPath=directory.filePath("rig.mimodel");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("tree-reload");
+			QImage texture(64,64,QImage::Format_RGBA8888);
+			texture.fill(QColor(220,65,27,255));
+			check(texture.save(directory.filePath("rig.png")), "native model tree-reload texture save failed");
+			QJsonArray parts;
+			for (int p=0; p<count; ++p)
+			{
+				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"position",QJsonArray{(p%8)*3,(p/8)%8*3,0}}};
+				if (p<3 || p%128==0)
+					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
+						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
+				parts.append(part);
+			}
+			
+			QFile f(modelPath);
+			const auto json=QJsonDocument(QJsonObject{{"name","tree-reload rig"},{"texture","rig.png"},
+				{"texture_size",QJsonArray{64,64}},{"parts",parts}}).toJson(QJsonDocument::Compact);
+			check(f.open(QIODevice::WriteOnly)&&f.write(json)==json.size(), "native model tree-reload model save failed");
+			f.close();
+			const IntType resId=new_res(scope,StringType(modelPath),e_res_type_MODEL);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res, "native model resource creation failed");
+			res->loaded=true;
+			res_load(ScopeAny(resId));
+			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native model bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
+			const auto before=Object::GetAll(ID_obj_timeline);
+			global::_app->bench_tab=e_bench_tab_MODEL;
+			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
+			obj_timeline* root=nullptr;
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL)
+						root=tl;
+			check(root && root->part_list!=null_,"native imported model root missing");
+			const IntType tempId=root->temp;
+			auto* temp=ObjTypeOpt(obj_template,tempId);
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
+			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
+			check(model && ds_list_size(model->file_part_list)==count,"native imported model part count invalid");
+
+			const VarType rootSave=root->save_id,resSave=res->save_id;
+			auto lookup=[&](const VarType& id){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(id).ToInt());
+				check(row,"native model tree stable timeline missing");
+				return row;
+			};
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+			check(camera,"native model tree camera missing");
+			const VarType cameraSave=camera->save_id;
+			auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+			field(camera,e_value_POS_X,7);field(camera,e_value_POS_Y,-80);field(camera,e_value_POS_Z,4);
+			field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+			auto partAt=[&](obj_timeline* owner,IntType p){
+				auto* row=ObjTypeOpt(obj_timeline,DsList(owner->part_list).Value(p).ToInt());
+				check(row&&row->part_of==owner->id,"native model tree part ownership missing");
+				return row;
+			};
+			const VarType attachedPartSave=partAt(root,0)->save_id,keyPartSave=partAt(root,1)->save_id,removedPartSave=partAt(root,2)->save_id;
+			QHash<QString,QString> originalIds;
+			for(IntType p=0;p<count;++p)
+			{
+				const auto* row=partAt(root,p);
+				originalIds.insert(row->model_part_name.ToStr().QStr(),row->save_id.ToStr().QStr());
+			}
+			auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(partAt(root,1)->id),IntType(4)));
+			check(key,"native model reload authored keyframe missing");
+			const IntType attachmentId=new_tl(e_tl_type_FOLDER);
+			auto* attachment=ObjTypeOpt(obj_timeline,attachmentId);
+			check(attachment,"native model reload attachment missing");
+			attachment->name=StringType("authored attachment");
+			tl_set_parent(ScopeAny(attachmentId),partAt(root,0)->id);
+			const VarType attachmentSave=attachment->save_id;
+			auto update=[&]{
+				tl_deselect_all();tl_update_list(scope);project_update_counts();
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+					if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
+				tl_update_matrix(scope);
+			};
+			auto state=[&](bool stableIds){
+				auto* owner=lookup(rootSave);
+				QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);
+				auto name=[&](IntType id){
+					if(id==global::_app->id)return QString("app");
+					if(id==owner->id)return QString("root");
+					const auto* row=ObjTypeOpt(obj_timeline,id);
+					check(row,"native model tree parent/list child missing");
+					return row->part_of==owner->id?row->model_part_name.ToStr().QStr():row->name.ToStr().QStr();
+				};
+				auto identity=[&](obj_timeline* row){
+					out<<row->model_part_name.ToStr().QStr()<<row->name.ToStr().QStr()<<qint64(row->type.ToInt());
+					if(stableIds)out<<row->save_id.ToStr().QStr();
+				};
+				out<<qint64(ds_list_size(owner->part_list));
+				for(IntType p=0;p<ds_list_size(owner->part_list);++p)identity(partAt(owner,p));
+				QVector<obj_timeline*> rows;
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+					if(auto* row=ObjTypeOpt(obj_timeline,id);row&&(row->part_of==owner->id||row==owner||row->save_id==attachmentSave))
+						rows.append(row);
+				std::sort(rows.begin(),rows.end(),[&](const auto* a,const auto* b){
+					return name(a->id)<name(b->id);
+				});
+				out<<qint64(rows.size());
+				for(auto* row:rows)
+				{
+					identity(row);out<<name(row->parent.ToInt())<<quint8(row->lock_bend>0)<<quint8(row->part_mixing_shapes);
+					const auto* modelPart=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					out<<quint8(modelPart!=nullptr);
+					if(modelPart)out<<modelPart->name.ToStr().QStr();
+					out<<qint64(ds_list_size(row->tree_list));
+					for(IntType p=0;p<ds_list_size(row->tree_list);++p)out<<name(DsList(row->tree_list).Value(p).ToInt());
+					for(int k=0;k<16;++k)out<<double(row->matrix_render.Real(k));
+					for(int k=0;k<3;++k)out<<double(row->world_pos.Value(k).ToReal());
+					out<<qint64(ds_list_size(row->keyframe_list));
+					for(IntType p=0;p<ds_list_size(row->keyframe_list);++p)
+					{
+						const auto* k=ObjTypeOpt(obj_keyframe,DsList(row->keyframe_list).Value(p).ToInt());
+						check(k,"native model tree authored key missing");
+						out<<double(k->position);
+						for(IntType v=0;v<3;++v)out<<double(k->value.Value(e_value_POS_X+v).ToReal());
+					}
+				}
+				return bytes;
+			};
+			auto draw=[&](const QString& label){
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");
+				global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+				global::render_lights=true;global::render_particles=false;global::render_effects=false;
+				global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				auto* owner=lookup(rootSave);
+				const IntType skin=save_id_find(skinSave).ToInt();
+				const auto* loadedSkin=ObjTypeOpt(obj_resource,skin);
+				check(loadedSkin&&loadedSkin->ready&&sprite_exists(loadedSkin->model_texture),"native model tree skin unavailable");
+				int shapes=0;
+				for(IntType p=0;p<ds_list_size(owner->part_list);++p)
+				{
+					auto* row=partAt(owner,p);
+					const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					if(!part||part->shape_list==null_||ds_list_size(part->shape_list)==0)continue;
+					tl_update_render_res(ScopeAny(row->id));
+					const auto shape=DsList(part->shape_list).Value(0).ToInt();
+					const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+					check(row->render_res_diffuse==skin&&row->model_part_shape_tex.Size()>0&&
+						row->model_part_shape_tex.Value(0)==loadedSkin->model_texture&&vb&&vb->completed&&vb->numVertices>0,
+						"native model reload actual shape geometry/skin missing");
+					++shapes;
+				}
+				check(shapes>0,"native model reload render geometry empty");
+				app_update_cameras(e_renderer_STANDARD,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,lookup(cameraSave)->id,StringType("image"),320,180);
+				render_high(scope);const IntType rendered=render_done();
+				const QString path=directory.filePath(label+".png");
+				check(surface_save(rendered,StringType(path)),"native model reload rendering failed");
+				surface_free(rendered);QImage image(path);
+				check(image.size()==QSize(320,180)&&global::cam_from.RealValue(X_)==7&&global::cam_from.RealValue(Y_)==-80,
+					"native model reload camera/result changed");
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			update();
+			draw("warm");const auto referenceImage=draw("reference");
+			check(draw("reference-repeat")==referenceImage,"native model reload reference was unstable");
+			if(count==128)
+			{
+				action_tl_hide(scope,root->id);
+				const auto hidden=draw("hidden");
+				check(hidden!=referenceImage&&draw("hidden-repeat")==hidden,"native model reload visible geometry control failed");
+				action_tl_hide(scope,root->id);
+				check(draw("visible-restored")==referenceImage,"native model reload visibility restore changed image");
+				const IntType fileList=model->file_part_list;
+				QVector<VarType> names;
+				for(IntType p=0;p<count;++p)
+					names.append(idVar(DsList(fileList).Value(p),name));
+				names.append(StringType("absent-part"));names.append(IntType(17));
+				check(ModelTreeReloadLookupControl(fileList,root->id,names,true),
+					"native model tree indexed lookup direct oracle failed");
+				auto* first=ObjTypeOpt(obj_model_part,DsList(fileList).Value(0).ToInt());
+				auto* second=ObjTypeOpt(obj_model_part,DsList(fileList).Value(1).ToInt());
+				auto* firstRow=partAt(root,0);auto* secondRow=partAt(root,1);
+				const VarType fileName=second->name,rowName=secondRow->model_part_name;
+				second->name=first->name;secondRow->model_part_name=firstRow->model_part_name;
+				check(ModelTreeReloadLookupControl(fileList,root->id,names,true),
+					"native model tree duplicate first-wins oracle failed");
+				second->name=IntType(17);secondRow->model_part_name=IntType(17);
+				check(ModelTreeReloadLookupControl(fileList,root->id,names,false),
+					"native model tree malformed name fallback oracle failed");
+				second->name=fileName;secondRow->model_part_name=rowName;
+				std::fprintf(stderr,"MODEL_TREE_RELOAD_LOOKUP_CONTROL duplicate missing malformed exact\n");
+			}
+			history_clear(scope);tl_deselect_all();
+			const auto referenceState=state(true);
+			check(project_save(scope),"native model tree baseline save failed");
+			auto read=[&](const QString& path){QFile file(path);check(file.open(QIODevice::ReadOnly),"native model reload file read failed");return file.readAll();};
+			auto write=[&](const QString& path,const QByteArray& data){QFile file(path);check(file.open(QIODevice::WriteOnly|QIODevice::Truncate)&&file.write(data)==data.size(),"native model reload file write failed");};
+			const QByteArray baseline=read(project),source=read(modelPath);
+			auto reload=[&](){
+				const IntType id=save_id_find(resSave).ToInt();
+				auto* resource=ObjTypeOpt(obj_resource,id);
+				check(resource&&resource->ready,"native actual reload resource unavailable");
+				global::res_edit=id;
+				const IntType pos=global::_app->history_pos,amount=global::_app->history_amount;
+				check(pos==0&&amount==0,"native model reload history was not empty before trial");
+				action_res_reload(scope);
+				check(resource==ObjTypeOpt(obj_resource,id)&&resource->save_id==resSave&&resource->ready,
+					"native actual resource reload identity changed");
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,
+					QString("native model reload history expected (pos=0,amount=1), actual (%1,%2)")
+						.arg(global::_app->history_pos).arg(global::_app->history_amount));
+				const auto* entry=ObjTypeOpt(obj_history,global::_app->history.Value(0).ToInt());
+				check(entry&&entry->script==ID_action_res_reload&&entry->save_res_edit==resSave,
+					"native model reload wrong history action/resource");
+			};
+			for(int trial=0;trial<2;++trial)
+			{
+				history_clear(scope);
+				reload();
+				check(state(true)==referenceState,"native identical model reload changed IDs hierarchy transforms or authored state");
+				check(draw(QString("trial-%1").arg(trial))==referenceImage,"native model reload actual image changed");
+				const VarType entry=global::_app->history.Value(0);
+				action_toolbar_undo(scope);
+				check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==entry&&state(true)==referenceState,
+					"native unchanged model reload undo changed history or state");
+				action_toolbar_redo(scope);
+				check(global::_app->history_pos==0&&global::_app->history_amount==1&&global::_app->history.Value(0)==entry&&state(true)==referenceState,
+					"native unchanged model reload redo changed history or state");
+				check(project_save(scope)&&read(project)==baseline&&read(modelPath)==source,
+					"native identical model reload changed canonical project/source bytes");
+			}
+			check(project_load(scope,StringType(project),true),"native unchanged model reload reopen failed");
+			update();
+			draw("reopen-warm");
+			check(state(true)==referenceState&&draw("reopen")==referenceImage&&project_save(scope)&&read(project)==baseline,
+				"native unchanged model reload reopen changed authored state image or bytes");
+			std::fprintf(stderr,"MODEL_TREE_RELOAD_CLEAN parts=%d exact history render reopen\n",count);
+			if(count==128)
+			{
+				QJsonArray changed;
+				for(int p=count-1;p>=0;--p)if(p!=1&&p!=2)changed.append(parts[p]);
+				changed.append(QJsonObject{{"name","new-joint"},{"position",QJsonArray{12,0,0}},
+					{"shapes",QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}}}});
+				const auto changedJson=QJsonDocument(QJsonObject{{"name","tree-reload rig"},{"texture","rig.png"},
+					{"texture_size",QJsonArray{64,64}},{"parts",changed}}).toJson(QJsonDocument::Compact);
+				QByteArray changedReference,undoReference,redoReference;
+				QImage changedImage;
+				for(int mode:{0,1})
+				{
+					write(modelPath,source);write(project,baseline);
+					check(project_load(scope,StringType(project),true),"native model changed fixture baseline reopen failed");
+					update();
+					check(state(true)==referenceState,"native changed fixture original model state changed");
+					write(modelPath,changedJson);
+					history_clear(scope);
+					reload();
+					auto* owner=lookup(rootSave);
+					check(ds_list_size(owner->part_list)==count-1,"native model changed file part count mismatch");
+					check(lookup(keyPartSave)->model_part==null_&&ds_list_size(lookup(keyPartSave)->keyframe_list)==1,
+						"native removed animated part lost authored keyframe");
+					check(save_id_find(removedPartSave)==null_,"native removed unused model part survived");
+					check(lookup(attachmentSave)->parent==lookup(attachedPartSave)->id,
+						"native attached child no longer belongs to retained original part");
+					bool added=false;
+					for(IntType p=0;p<ds_list_size(owner->part_list);++p)
+					{
+						const auto* row=partAt(owner,p);
+						const auto name=row->model_part_name.ToStr().QStr();
+						if(name=="new-joint"){added=true;check(!row->save_id.ToStr().QStr().isEmpty(),"native new model part missing stable ID");}
+						else check(originalIds.value(name)==row->save_id.ToStr().QStr(),"native retained model part stable ID changed");
+					}
+					check(added,"native model changed reload missing newly authored part");
+					const auto authored=state(false);const auto image=draw(QString("changed-%1").arg(mode));
+					check(image!=referenceImage,"native changed model actual render positive control failed");
+					if(mode==0){changedReference=authored;changedImage=image;}
+					else check(authored==changedReference&&image==changedImage,"native model changed reload repeat state/render differs");
+					const VarType historyEntry=global::_app->history.Value(0);
+					check(global::_app->history_pos==0&&global::_app->history_amount==1,"native changed model reload history missing");
+					action_toolbar_undo(scope);
+					check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==historyEntry,
+						"native changed model reload undo missing or replaced history entry");
+					const auto undone=state(false);
+					if(mode==0)undoReference=undone;else check(undone==undoReference,"native changed reload undo repeat differs");
+					action_toolbar_redo(scope);
+					check(global::_app->history_pos==0&&global::_app->history_amount==1&&global::_app->history.Value(0)==historyEntry,
+						"native changed model reload redo missing or replaced history entry");
+					const auto redone=state(false);
+					if(mode==0)redoReference=redone;else check(redone==redoReference,"native changed reload redo repeat differs");
+					const auto beforePersist=state(false);
+					const auto persistedImage=draw(QString("changed-persisted-%1").arg(mode));
+					check(project_save(scope),"native changed model project save failed");
+					const auto data=read(project);
+					check(project_load(scope,StringType(project),true),"native changed model project reopen failed");
+					update();
+					draw("changed-reopen-warm");
+					check(state(false)==beforePersist&&draw("changed-reopen")==persistedImage&&project_save(scope)&&read(project)==data,
+						"native changed model reload persisted state/image/bytes changed");
+				}
+				std::fprintf(stderr,"MODEL_TREE_RELOAD_CHANGED add remove reorder animated attachment history render reopen exact\n");
+			}
+			project_reset(scope);
+		}
+		std::fprintf(stderr,"native model tree reload exact lookup identities transforms render history reopen passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeModelTreeReloadTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_MODEL_TREE_RELOAD_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(!enabled)return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native model tree reload startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);project_reset(scope);CheckNativeModelTreeReload(scope);project_reset(scope);qApp->exit(0);
+		}catch(const QString& error){
+			std::fprintf(stderr,"native model tree reload failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}catch(const std::exception& error){
+			std::fprintf(stderr,"native model tree reload failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -13515,6 +13887,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeSchematicPaletteIndexTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
+			return;
+		if (RunNativeModelTreeReloadTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

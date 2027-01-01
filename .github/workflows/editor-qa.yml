@@ -552,6 +552,14 @@ jobs:
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
             grep -F 'native inherited pose exact scrub, render, history-free save and reopen passed' "$smoke/model-rebind.log"
             grep -F 'native inherited pose part index exact transforms scrub render save reopen passed' "$smoke/model-rebind.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MODEL_TREE_RELOAD_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-tree-reload-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/model-tree-reload.log" 2>&1
+            for parts in 8 128 1024; do
+              grep -F "MODEL_TREE_RELOAD_CLEAN parts=$parts exact history render reopen" "$smoke/model-tree-reload.log"
+            done
+            grep -F 'MODEL_TREE_RELOAD_LOOKUP_CONTROL duplicate missing malformed exact' "$smoke/model-tree-reload.log"
+            grep -F 'MODEL_TREE_RELOAD_CHANGED add remove reorder animated attachment history render reopen exact' "$smoke/model-tree-reload.log"
+            grep -F 'native model tree reload exact lookup identities transforms render history reopen passed' "$smoke/model-tree-reload.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
             grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"

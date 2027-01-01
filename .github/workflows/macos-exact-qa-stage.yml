@@ -1,0 +1,32 @@
+name: macos exact qa stage
+
+on:
+  push:
+    branches: [mac-native-clean-integration]
+    paths:
+      - '.github/workflows/macos-exact-qa-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-exact-qa-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2b9d927177dd8a441a4df80907527aca33167978
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = 2b9d927177dd8a441a4df80907527aca33167978
+          sw_vers
+          uname -m
+      - run: cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build-tests --config Debug --parallel
+      - run: ctest --test-dir build-tests -C Debug --output-on-failure
+      - run: sh -n Setup.sh

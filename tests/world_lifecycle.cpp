@@ -830,7 +830,11 @@ namespace CppProject
 				verifyCube("baseline before render");
 				const auto traceA = trace(global::_app->project_matrix_order_cache);
 				const auto transformsA = snapshot();
+				const auto warmup = draw("legacy-warm-up");
+				verifyCube("baseline after renderer warm-up");
+				compareBytes("baseline renderer warm-up transforms", transformsA, snapshot());
 				const auto imageA = draw("a");
+				compareImage("legacy-first-warm-up-vs-reference", warmup, imageA);
 				const auto imageRepeat = draw("a-repeat");
 				verifyCube("baseline after repeat render");
 				compareBytes("baseline after repeat render transforms", transformsA, snapshot());
@@ -882,7 +886,16 @@ namespace CppProject
 				update();
 				cube = ObjTypeOpt(obj_timeline, save_id_find(cubeSave).ToInt());
 				verifyCube("reopened native graph");
-				check(compareImage("reopened-native-graph", imageA, draw("reopened")),
+				const auto reopenedWarmup = draw("reopened-warm-up");
+				verifyCube("reopened graph after renderer warm-up");
+				const auto reopened = draw("reopened");
+				compareImage("reopened-first-warm-up-vs-reference", reopenedWarmup, reopened);
+				const auto reopenedRepeat = draw("reopened-repeat");
+				verifyCube("reopened graph after stable render repeat");
+				check(compareImage("reopened-render-repeat", reopened, reopenedRepeat),
+					"reopened baseline renderer did not settle after warm-up");
+				check(compareImage("reopened-native-graph", imageA, reopened) &&
+					compareImage("reopened-native-graph-repeat", imageA, reopenedRepeat),
 					"native reopened graph rendered pixels changed");
 				check(project_save(scope), "native reopened matrix project save failed");
 				compareBytes("native reopened matrix project saved bytes", bytesA, read());

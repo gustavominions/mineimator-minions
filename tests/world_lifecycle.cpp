@@ -2331,7 +2331,7 @@ namespace CppProject
 					else if(p%7!=0)depth=(p%2?1:-1)*(1+((count-p)/4)*.25);
 				}
 				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"depth",depth},
-					{"position",QJsonArray{p<2?0:(p%8)*12,p<2?0:(p/8)%8*12,0}}};
+					{"position",QJsonArray{p<2?0:(p%8)*12,p==0?0:(p==1?12:(p/8)%8*12),0}}};
 				if(p<3||p%64==0)
 					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
 						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
@@ -2574,20 +2574,89 @@ namespace CppProject
 				"native original custom render reference unstable");
 			if(count==128&&!shared)
 			{
+				auto diff=[](const QImage& a,const QImage& b){
+					int pixels=0;
+					for(int y=0;y<a.height();++y)
+						for(int x=0;x<a.width();++x)pixels+=a.pixel(x,y)!=b.pixel(x,y);
+					return pixels;
+				};
+				auto diagnostics=[&](const char* label){
+					for(int p=0;p<2;++p)
+					{
+						const auto* row=partsRows[p];
+						const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+						check(part&&ds_list_size(part->shape_list)==1,"native overlap part shape missing");
+						const IntType shape=DsList(part->shape_list).Value(0).ToInt();
+						const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+						const auto matrix=row->model_part_shape_render_matrix.Value(0);
+						const auto center=point3D_project(point3D(row->world_pos.Value(X_)+4,row->world_pos.Value(Y_)+4,
+							row->world_pos.Value(Z_)+4),global::view_proj_matrix,IntType(320),IntType(180));
+						const bool projection=!global::point3D_project_error&&center.RealValue(X_)>0&&center.RealValue(X_)<320&&
+							center.RealValue(Y_)>0&&center.RealValue(Y_)<180;
+						std::fprintf(stderr,"CUSTOM_DEPTH_PAIR %s p=%d id=%lld hidden=%d visibility=%d shape_hidden=%d depth=%.6f alpha=%.6f rgb=%08x vertices=%lld indices=%lld pos=(%.6f,%.6f,%.6f) shape_matrix=(%.6f,%.6f,%.6f) center=(%.6f,%.6f) projected=%d\n",
+							label,p,(long long)row->id,int(row->hide>0),int(row->render_visible>0),
+							int(row->model_part_shape_hidden.Value(0)>0),row->render_depth_current.ToReal(),
+							row->value_inherit.Value(e_value_ALPHA).ToReal(),unsigned(row->value_inherit.Value(e_value_RGB_MUL).ToInt()),
+							(long long)(vb?vb->numVertices:0),(long long)(vb?vb->numIndices:0),
+							row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal(),
+							matrix.Value(IntType(12)).ToReal(),matrix.Value(IntType(13)).ToReal(),matrix.Value(IntType(14)).ToReal(),
+							center.RealValue(X_),center.RealValue(Y_),int(projection));
+						std::fflush(stderr);
+						check(vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&
+							row->render_res_diffuse==skinId&&row->model_part_shape_tex.Value(0)==skin->model_texture&&
+							sprite_exists(skin->model_texture)&&projection&&!(row->model_part_shape_hidden.Value(0)>0)&&
+							row->value_inherit.Value(e_value_ALPHA)==RealType(.5)&&
+							row->value_inherit.Value(e_value_RGB_MUL)==IntType(p==0?c_red:c_green),
+							"native overlap pair has no actual authored visible geometry/color");
+					}
+				};
+				QVector<VarType> hidden;
+				for(auto* row:partsRows)hidden.append(row->hide);
+				for(int p=2;p<count;++p)partsRows[p]->hide=true;
+				render_world_changed();
+				draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-warm",0);
+				const auto isolated=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated",0);
+				diagnostics("both");
+				check(partsRows[0]->render_visible>0&&partsRows[1]->render_visible>0&&
+					partsRows[0]->world_pos.Value(Y_)!=partsRows[1]->world_pos.Value(Y_),
+					"native overlap actual visible pair has no distinct physical depth");
+				partsRows[0]->hide=true;partsRows[1]->hide=false;render_world_changed();
+				const auto second=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-second",0);
+				partsRows[0]->hide=false;partsRows[1]->hide=true;render_world_changed();
+				const auto first=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-first",0);
+				partsRows[0]->hide=true;partsRows[1]->hide=true;render_world_changed();
+				const auto empty=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-empty",0);
+				const int firstPixels=diff(first.image,empty.image),secondPixels=diff(second.image,empty.image);
+				int overlap=0;
+				for(int y=0;y<empty.image.height();++y)
+					for(int x=0;x<empty.image.width();++x)
+						overlap+=first.image.pixel(x,y)!=empty.image.pixel(x,y)&&second.image.pixel(x,y)!=empty.image.pixel(x,y);
+				std::fprintf(stderr,"CUSTOM_DEPTH_PAIR_VISIBLE first=%d second=%d overlap=%d isolated=%d different_layers=%d\n",
+					firstPixels,secondPixels,overlap,diff(isolated.image,empty.image),diff(first.image,second.image));
+				std::fflush(stderr);
+				check(firstPixels>0&&secondPixels>0&&overlap>0&&diff(first.image,second.image)>0,
+					"native overlap layers not separately visible and physically overlapping");
+				partsRows[0]->hide=false;partsRows[1]->hide=false;render_world_changed();
+				check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-restored",0).image==isolated.image,
+					"native isolated overlap visibility restore changed pixels");
 				const auto a=partsRows[0]->render_depth,b=partsRows[1]->render_depth;
 				partsRows[0]->render_depth=b;partsRows[1]->render_depth=a;
-				tl_update_depth(ScopeAny(root->id));update();
+				tl_update_depth(ScopeAny(root->id));update();render_world_changed();
 				const auto swapped=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-swapped",0);
-				int pixels=0;
-				for(int y=0;y<swapped.image.height();++y)
-					for(int x=0;x<swapped.image.width();++x)
-						pixels+=swapped.image.pixel(x,y)!=reference[0].image.pixel(x,y);
-				std::fprintf(stderr,"CUSTOM_DEPTH_OVERLAP differing_pixels=%d\n",pixels);
-				check(pixels>0&&swapped.order!=reference[0].order,"native transparent overlap depth positive control failed");
+				diagnostics("swapped");
+				const int pixels=diff(swapped.image,isolated.image);
+				std::fprintf(stderr,"CUSTOM_DEPTH_OVERLAP differing_pixels=%d order_changed=%d\n",pixels,int(swapped.order!=isolated.order));
+				std::fflush(stderr);
+				check(pixels>0&&swapped.order!=isolated.order,"native transparent overlap depth positive control failed");
 				partsRows[0]->render_depth=a;partsRows[1]->render_depth=b;
-				tl_update_depth(ScopeAny(root->id));update();
-				check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-restored",0).image==reference[0].image,
-					"native custom depth overlap restore changed pixels");
+				tl_update_depth(ScopeAny(root->id));update();render_world_changed();
+				check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-depth-restored",0).image==isolated.image,
+					"native isolated custom depth restore changed pixels");
+				for(int p=0;p<count;++p)partsRows[p]->hide=hidden[p];
+				render_world_changed();
+				const auto restored=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-restored",0);
+				check(restored.image==reference[0].image&&restored.order==reference[0].order,
+					"native full workload custom depth overlap restore changed pixels/order");
 			}
 			const int modes[]={0,1,1,0};
 			const int repetitions=count>=4096?3:5;

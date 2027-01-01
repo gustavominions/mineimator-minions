@@ -733,22 +733,26 @@ def region_near(img,hidden,uv,name):
 def meter(camera,f,name,regions,reference):
     out=root/name
     args=[sys.executable,str(meter_cli),"--port",str(opts.disposable_editor),"--camera",camera,
-          "--frame",str(f),"--width",str(width),"--height",str(height),"--renderer","realistic",
+          "--frame",str(f),"--frame",str(f+1),"--width",str(width),"--height",str(height),"--renderer","realistic",
           "--samples","4","--output",str(out)]
     for region in regions:
         args.extend(["--meter-region",region["name"],*map(str,region["rect"])])
     before=state()
+    adjacent,_=preview(camera,f+1,name+"-adjacent-direct")
+    assert state()==before
     result=subprocess.run(args,capture_output=True,text=True,timeout=180)
     assert result.returncode==0,(result.stdout,result.stderr)
     assert state()==before
     manifest=json.loads((out/"manifest.json").read_text())
-    frame=manifest["frames"][0]
-    assert decode((out/frame["file"]).read_bytes())==reference
-    actual=frame["meter_regions"]
-    assert len(actual)==len(regions)
-    assert actual[0]["tone_histogram"]==frame["native"]["tone_histogram"]
-    assert [r["name"] for r in actual]==[r["name"] for r in regions]
-    return {r["name"]:r for r in actual}
+    assert manifest["requested_frames"]==[f,f+1] and len(manifest["frames"])==2
+    for expected_frame,expected_image,frame in zip((f,f+1),(reference,adjacent),manifest["frames"]):
+        assert frame["native"]["frame"]==expected_frame and frame["native"]["camera_save_id"]==camera
+        assert decode((out/frame["file"]).read_bytes())==expected_image
+        actual=frame["meter_regions"]
+        assert len(actual)==len(regions)
+        assert actual[0]["tone_histogram"]==frame["native"]["tone_histogram"]
+        assert [r["name"] for r in actual]==[r["name"] for r in regions]
+    return {r["name"]:r for r in manifest["frames"][0]["meter_regions"]}
 
 base={}
 candidate={}

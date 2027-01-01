@@ -1,16 +1,16 @@
-name: windows camera focus and smoke visibility stage
+name: windows modern player and smoke resume stage
 
 on:
   push:
     branches: [cumulative-windows-integration]
     paths:
-      - '.github/workflows/windows-camera-smoke-stage.yml'
+      - '.github/workflows/windows-modern-player-smoke-resume-stage.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-camera-smoke-stage-${{ github.ref }}
+  group: windows-modern-player-smoke-resume-stage-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -81,7 +81,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           . .\WinUtils.ps1
           Import-VisualStudioEnvironment -TargetArchitecture x64
-          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR"
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,7 +90,7 @@ jobs:
           cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: native d3d camera focus and smoke visibility
+      - name: native d3d world importer and smoke resume
         timeout-minutes: 25
         shell: pwsh
         run: |
@@ -104,13 +104,13 @@ jobs:
           $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
           $env:NO_PROXY = "127.0.0.1,localhost"
           Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
-          $root = "$env:RUNNER_TEMP\native-camera-smoke"
+          $root = "$env:RUNNER_TEMP\native-modern-player-smoke-resume"
           if (Test-Path -LiteralPath $root) { throw "isolated fixture root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, AdapterCompatibility
           $failed = $false
           $port = 47321
-          foreach ($phase in @("camera", "standard", "realistic")) {
+          foreach ($phase in @("world", "standard", "realistic")) {
             $dir = Join-Path $root $phase
             New-Item -ItemType Directory -Path $dir | Out-Null
             $install = Join-Path $dir "install"
@@ -134,8 +134,43 @@ jobs:
             $stderr = Join-Path $dir "editor-error.log"
             $proof = Join-Path $dir "fixture.log"
             $evidence = Join-Path $dir "evidence"
-            $proc = Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port",$port,"--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if ($phase -eq "world") {
+              $fixture = Join-Path $dir "fixture"
+              python tests/world_lifecycle_fixture.py $fixture
+              if ($LASTEXITCODE -ne 0) {
+                $failed = $true
+                Write-Host "world fixture generation failed"
+                continue
+              }
+              $env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE = $fixture
+              $env:MINEIMATOR_WORLD_LIFECYCLE_ISOLATED = "1"
+              $env:MINEIMATOR_TEST_DATA_ROOT = $dir
+              $arguments = @("--gfx","d3d","--no-mcp","--verbose-logs")
+            } else {
+              $arguments = @("--gfx","d3d","--mcp-port",$port,"--verbose-logs")
+            }
+            $proc = Start-Process -FilePath $app -ArgumentList $arguments -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             try {
+              if ($phase -eq "world") {
+                if (!$proc.WaitForExit(180000)) { throw "native world lifecycle timed out" }
+                if ($proc.ExitCode -ne 0) { throw "native world lifecycle failed: $($proc.ExitCode)" }
+                $result = Get-Content -Raw -LiteralPath $stderr
+                if ($result -notmatch 'newest multiplayer record and embedded player precedence verified' -or
+                    $result -notmatch '1.21.9 spawn dimension, player precedence, explicit selection and unavailable fallback verified' -or
+                    $result -notmatch 'native modern multiplayer newest and metadata-only controls passed' -or
+                    $result -notmatch 'native modern singleplayer reference metadata dimension=the_nether' -or
+                    $result -notmatch 'native modern singleplayer UUID selects referenced host and preserves explicit spawn preview' -or
+                    $result -notmatch 'native modern duplicate Data and reference semantics passed' -or
+                    $result -notmatch 'native modern invalid player references use spawn without guest fallback' -or
+                    $result -notmatch 'world lifecycle checks passed') { throw "missing native world lifecycle evidence" }
+                foreach ($case in @("modern-missing","modern-corrupt","modern-invalid-player","modern-malformed-length","modern-wrong-type","modern-duplicate-invalid")) {
+                  if ($result -notmatch "native modern invalid local reference spawn verified $case") { throw "missing reference fallback evidence: $case" }
+                }
+                $native = Join-Path $install "logs\latest.log"
+                $startup = Get-Content -Raw -LiteralPath $native
+                if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing native d3d startup" }
+                Get-Content -LiteralPath $stderr | Tee-Object -FilePath $proof
+              } else {
               $ready = $false
               $deadline = [DateTime]::UtcNow.AddSeconds(240)
               while ([DateTime]::UtcNow -lt $deadline) {
@@ -154,21 +189,20 @@ jobs:
               if (!(Test-Path -LiteralPath $native)) { throw "missing native log" }
               $startup = Get-Content -Raw -LiteralPath $native
               if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing native d3d startup" }
-              if ($phase -eq "camera") {
-                python tests/mcp_locked_camera_root_focus.py --disposable-editor $port --output-directory $evidence | Tee-Object -FilePath $proof
-                if ($LASTEXITCODE -ne 0) { throw "camera focus regression failed" }
-                if ((Get-Content -Raw -LiteralPath $proof) -notmatch 'native locked camera root focus blocks edits and preserves read-only review') { throw "missing camera focus evidence" }
-              } else {
-                python tests/mcp_smoke_visibility.py --disposable-editor $port --renderer $phase --output-directory $evidence | Tee-Object -FilePath $proof
-                if ($LASTEXITCODE -ne 0) { throw "smoke visibility regression failed: $phase" }
+                python tests/mcp_smoke_resume.py --disposable-editor $port --renderer $phase --output-directory $evidence | Tee-Object -FilePath $proof
+                if ($LASTEXITCODE -ne 0) { throw "smoke resume regression failed: $phase" }
                 $result = Get-Content -Raw -LiteralPath $proof
-                if ($result -notmatch "native $phase smoke renders locally evolving density with exact outside scene" -or $result -notmatch "native $phase smoke respects renderer visibility and inherited visibility") { throw "missing smoke evidence: $phase" }
+                if ($result -notmatch 'native smoke resume footprint' -or $result -notmatch 'native live smoke nonzero range' -or
+                    $result -notmatch "native $phase smoke resume preserves all frame bytes and actual replay work") { throw "missing smoke resume evidence: $phase" }
+                if ($proc.HasExited) { throw "editor exited during fixture" }
               }
-              if ($proc.HasExited) { throw "editor exited during fixture" }
             } catch {
               $failed = $true
               Write-Host "$phase failed: $_"
             } finally {
+              Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_FIXTURE -ErrorAction SilentlyContinue
+              Remove-Item Env:MINEIMATOR_WORLD_LIFECYCLE_ISOLATED -ErrorAction SilentlyContinue
+              Remove-Item Env:MINEIMATOR_TEST_DATA_ROOT -ErrorAction SilentlyContinue
               if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
               $proc.WaitForExit()
               Get-Content -LiteralPath $stdout -Tail 60 -ErrorAction SilentlyContinue
@@ -186,8 +220,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-d3d-camera-smoke
+          name: native-d3d-modern-player-smoke-resume
           path: |
-            ${{ runner.temp }}/native-camera-smoke/*/*.log
-            ${{ runner.temp }}/native-camera-smoke/*/evidence/*.png
+            ${{ runner.temp }}/native-modern-player-smoke-resume/*/*.log
+            ${{ runner.temp }}/native-modern-player-smoke-resume/*/evidence/*.png
           if-no-files-found: warn

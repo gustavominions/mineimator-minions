@@ -409,8 +409,15 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     reflect=add(master["position"],[-2*dot(offset,normal)*n for n in normal])
     opposite=create("camera","crossed line control",{"CAM_FOV":master["vertical_fov"]})
     aim(opposite,frame,reflect,master["target"])
-    call("select_timelines",save_ids=actors)
+    assert call("select_timelines",save_ids=[coincident])["selected_count"]==1
     pose(frame)
+    focus_position=world(coincident)
+
+    def check_focus():
+        assert call("get_app_state")["selected_save_ids"]==[coincident]
+        assert world(coincident)==focus_position
+
+    check_focus()
     numeric=check_authored_precision()
     assert call("project_action",action="save")["saved"]
     source=copy.read_bytes()
@@ -570,6 +577,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         for i in selected:
             visible_markers=continuity[2]["targets"] if name=="opposite" else metadata[name]["targets"]
             eye=next(m for m in visible_markers if m["save_id"]==eyes[i])
+            check_focus()
             original_flags=visibility()
             hidden_flags={sid:True for sid in model_ids[i]}
             assert all(sid in original_flags and not original_flags[sid] for sid in model_ids[i]),(model_ids[i],original_flags)
@@ -577,12 +585,14 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
                 actual=call("set_timeline_flags",save_id=sid,hide=True)
                 assert actual["save_id"]==sid and actual["hide"] is True,actual
             assert visibility()==(original_flags|hidden_flags),"unrelated timeline hide state changed"
+            check_focus()
             pose(frame)
             hidden,_=preview(cam,frame,label+"-"+name+"-without-"+str(i))
             for sid in model_ids[i]:
                 actual=call("set_timeline_flags",save_id=sid,hide=original_flags[sid])
                 assert actual["save_id"]==sid and actual["hide"]==original_flags[sid],actual
             assert visibility()==original_flags,"original per-timeline hide states were not restored"
+            check_focus()
             pose(frame)
             restored,_=preview(cam,frame,label+"-"+name+"-restored-"+str(i))
             assert restored==image,("subject visibility did not restore exact native shot",name,i)
@@ -592,7 +602,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
             contributions[name+"-"+str(i)]={"changed_rgb":changed_count,"eye_neighborhood_changed":local,
                                             "hidden_model_nodes":len(model_ids[i])}
     assert len(set(images.values()))==4
-    call("select_timelines",save_ids=actors)
+    check_focus()
     pose(frame)
     check_sources("before-restored-resave")
     save_result=call("project_action",action="save")
@@ -601,8 +611,9 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     rows=[b"".join(images[name][y*width*3:(y+1)*width*3] for name in ("master","single-a","single-b")) for y in range(height)]
     write_png(root/(label+"-coverage-sheet.png"),width*3,height,rows)
     assert call("project_action",action="open",path=str(copy))["loaded"]
-    call("select_timelines",save_ids=actors)
+    assert call("select_timelines",save_ids=[coincident])["selected_count"]==1
     pose(frame)
+    check_focus()
     assert native_framing()==metadata and native_continuity()==continuity
     for cam,name in zip(cameras+[opposite],("master","single-a","single-b","opposite")):
         image,_=preview(cam,frame,label+"-"+name+"-reopened")

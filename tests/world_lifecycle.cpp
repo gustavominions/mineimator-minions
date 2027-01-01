@@ -18,6 +18,7 @@
 #include "Asset/VertexBuffer.hpp"
 #include <cmath>
 #include <array>
+#include <algorithm>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -1755,6 +1756,248 @@ namespace CppProject
 			std::fprintf(stderr,"native model rebind failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
 		} catch(const std::exception& error) {
 			std::fprintf(stderr,"native model rebind failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
+		}
+		return true;
+	}
+
+	extern int WorldRestoreStageCandidate,WorldRestoreStageProbe;
+	extern bool WorldRestoreStageProfile;
+	extern qint64 WorldRestoreStageNs;
+	extern IntType WorldRestoreStageCalls,WorldRestoreStageEligible,WorldRestoreStageSkipped,
+		WorldRestoreStageRestored,WorldRestoreStageWater,WorldRestoreStageEmpty,WorldRestoreStageInvalid,
+		WorldRestoreStageEntrySetters,WorldRestoreStageFinalSetters;
+
+	static void CheckNativeBlockRestore(ScopeAny scope,const QString& fixture)
+	{
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		QTemporaryDir directory;
+		check(directory.isValid(),"native block render fixture directory missing");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("block restore");
+		global::_app->project_file=StringType(directory.filePath("block-restore.miproject"));
+		auto field=[](obj_timeline* tl,IntType vid,VarType v){tl->value_default[vid]=v;tl->value[vid]=v;};
+		auto firstScenery=[&](const QString& name){
+			const QString src=QDir(fixture).filePath(name+".nbt"),dst=directory.filePath(name+".nbt");
+			check(QFile::copy(src,dst),"native structure fixture copy failed: "+name);
+			const IntType resId=new_res(scope,StringType(dst),e_res_type_SCHEMATIC);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res,"native structure resource missing");
+			res->loaded=true;res_load(ScopeAny(resId));project_reset_loaded(scope);
+			check(res->ready&&res->block_meshes.Size()>0,"native structure geometry not ready: "+name);
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native scenery bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,oldScenery=bench->scenery,
+				oldReplace=global::_app->setting_scenery_replace_ground;
+			const auto before=Object::GetAll(ID_obj_timeline);
+			bench->scenery=resId;
+			global::_app->bench_tab=e_bench_tab_SCHEMATIC;
+			global::_app->setting_place_new=false;
+			global::_app->setting_scenery_replace_ground=false;
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;global::_app->setting_place_new=oldPlace;
+			global::_app->setting_scenery_replace_ground=oldReplace;bench->scenery=oldScenery;
+			for(IntType id:Object::GetAll(ID_obj_timeline))
+				if(!before.contains(id))
+					if(auto* tl=ObjTypeOpt(obj_timeline,id);tl&&tl->type==e_tl_type_SCENERY)
+						return tl;
+			throw QString("native scenery timeline missing: ")+name;
+		};
+		QVector<obj_timeline*> solid,water,mixed;
+		auto* first=firstScenery("solid");
+		solid.append(first);
+		for(int i=1;i<256;++i)
+		{
+			auto* row=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(first->temp.ToInt())));
+			check(row&&row->type==e_tl_type_SCENERY,"native repeated scenery creation failed");
+			solid.append(row);
+		}
+		auto* waterRoot=firstScenery("water");
+		auto* mixedRoot=firstScenery("mixed");
+		water.append(waterRoot);mixed.append(mixedRoot);
+		for(int i=1;i<8;++i)
+		{
+			auto* a=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(waterRoot->temp.ToInt())));
+			auto* b=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(mixedRoot->temp.ToInt())));
+			check(a&&b,"native water scenery creation failed");
+			water.append(a);mixed.append(b);
+		}
+		for(int i=0;i<solid.size();++i)
+		{
+			field(solid[i],e_value_POS_X,IntType((i%16)*64));
+			field(solid[i],e_value_POS_Y,IntType((i/16)*32));
+		}
+		for(int i=0;i<water.size();++i)
+		{
+			field(water[i],e_value_POS_X,IntType(200+i*48));
+			field(water[i],e_value_POS_Y,IntType(-32));
+			field(mixed[i],e_value_POS_X,IntType(200+i*48));
+			field(mixed[i],e_value_POS_Y,IntType(-64));
+		}
+		auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+		const auto before=Object::GetAll(ID_obj_timeline);
+		const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,oldShape=bench->shape_type;
+		bench->shape_type=e_shape_type_CUBE;global::_app->bench_tab=e_bench_tab_SHAPE;global::_app->setting_place_new=false;
+		action_bench_create(scope,e_bench_button_CREATE,false);
+		global::_app->bench_tab=oldTab;global::_app->setting_place_new=oldPlace;bench->shape_type=oldShape;
+		obj_timeline* sentinel=nullptr;
+		for(IntType id:Object::GetAll(ID_obj_timeline))
+			if(!before.contains(id))
+				if(auto* tl=ObjTypeOpt(obj_timeline,id);tl&&tl->type==e_tl_type_CUBE)sentinel=tl;
+		check(sentinel,"native sentinel material cube missing");
+		field(sentinel,e_value_POS_X,IntType(490));field(sentinel,e_value_POS_Y,IntType(-80));
+		field(sentinel,e_value_POS_Z,IntType(20));field(sentinel,e_value_ROUGHNESS,RealType(.23));
+		field(sentinel,e_value_METALLIC,RealType(.72));field(sentinel,e_value_EMISSIVE,RealType(.14));
+		field(sentinel,e_value_NORMAL_STRENGTH,RealType(.61));field(sentinel,e_value_RGB_MUL,IntType(0x0080ff));
+		auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+		check(camera,"native block framing camera missing");
+		field(camera,e_value_POS_X,IntType(500));field(camera,e_value_POS_Y,IntType(-1400));
+		field(camera,e_value_POS_Z,IntType(700));field(camera,e_value_ROT_X,IntType(-24));
+		field(camera,e_value_ROT_Y,IntType(0));field(camera,e_value_ROT_Z,IntType(0));field(camera,e_value_CAM_FOV,IntType(45));
+		tl_deselect_all();tl_update_list(scope);project_update_counts();
+		for(IntType id:Object::GetAll(ID_obj_timeline))
+			if(auto* tl=ObjTypeOpt(obj_timeline,id))tl->update_matrix=true;
+		tl_update_matrix(scope);
+		auto hide=[&](const QVector<obj_timeline*>& rows,bool value){
+			for(auto* row:rows)row->hide=value;
+			render_world_changed();
+		};
+		struct Result {
+			QImage image;
+			qint64 meshNs,submitNs,captureNs;
+			IntType calls,eligible,skipped,restored,water,empty,invalid,entry,finals;
+		};
+		auto draw=[&](int candidate,int probe,IntType renderer,IntType pass,int width,int height,const QString& name){
+			WorldRestoreStageCandidate=candidate;WorldRestoreStageProbe=probe;
+			WorldRestoreStageNs=0;WorldRestoreStageCalls=WorldRestoreStageEligible=WorldRestoreStageSkipped=
+				WorldRestoreStageRestored=WorldRestoreStageWater=WorldRestoreStageEmpty=WorldRestoreStageInvalid=
+				WorldRestoreStageEntrySetters=WorldRestoreStageFinalSetters=0;
+			const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+			const IntType oldView=global::render_view_current;
+			global::_app->project_render_pass=pass;
+			global::render_active=StringType("image");global::render_view_current=null_;
+			global::renderer_current=renderer;global::render_lights=true;global::render_particles=false;
+			global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+			app_update_cameras(renderer,false);
+			const IntType surf=surface_require(null_,width,height);
+			WorldRestoreStageProfile=true;
+			QElapsedTimer timer;timer.start();
+			render_start(scope,surf,camera->id,StringType("image"),width,height);
+			if(renderer==e_renderer_REALISTIC)global::render_use_samples=false;
+			render_high(scope);
+			const IntType rendered=render_done();
+			const qint64 submit=timer.nsecsElapsed();
+			WorldRestoreStageProfile=false;
+			const QString path=directory.filePath(name+".png");
+			check(surface_save(rendered,StringType(path)),"native structure PNG save failed");
+			const qint64 capture=timer.nsecsElapsed();
+			surface_free(rendered);
+			const QImage image(path);
+			check(image.size()==QSize(width,height),"native structure render dimensions invalid");
+			global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+			return Result{image.convertToFormat(QImage::Format_RGBA8888),WorldRestoreStageNs,submit,capture,
+				WorldRestoreStageCalls,WorldRestoreStageEligible,WorldRestoreStageSkipped,WorldRestoreStageRestored,
+				WorldRestoreStageWater,WorldRestoreStageEmpty,WorldRestoreStageInvalid,
+				WorldRestoreStageEntrySetters,WorldRestoreStageFinalSetters};
+		};
+		auto verify=[&](const Result& a,const Result& b,const QString& label,int mode){
+			check(a.image==b.image,label+": rendered pixels changed");
+			check(a.calls==b.calls&&a.entry==b.entry&&a.eligible==b.eligible&&a.water==b.water&&
+				a.empty==b.empty&&a.invalid==b.invalid,label+": mesh dispatch or uniform inputs changed");
+			check(!a.skipped&&a.finals==a.restored*6&&b.skipped==(mode?a.eligible:0)&&
+				b.restored==a.restored-b.skipped&&b.finals==a.finals-b.skipped*6,
+				label+": final restore count incorrect");
+		};
+		hide(water,true);hide(mixed,true);
+		draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"warm");
+		const auto reference=draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"reference");
+		check(reference.calls>0&&reference.eligible>0&&!reference.water,"native pure nonwater fixture did not exercise path");
+		hide(solid,true);
+		const auto hidden=draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"hidden");
+		check(hidden.image!=reference.image,"native visible scenery positive control failed");
+		hide(solid,false);
+		verify(reference,draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"restored"),"restored",0);
+
+		const auto benchRun=[&](const QString& label,IntType renderer,int width,int height){
+			draw(0,0,renderer,e_render_pass_COMBINED,width,height,label+"-warm");
+			const auto base=draw(0,0,renderer,e_render_pass_COMBINED,width,height,label+"-base");
+			const int modes[]={0,1,1,0};
+			for(int phase=0;phase<4;++phase)
+			{
+				QVector<qint64> mesh,submit,capture;
+				for(int rep=-2;rep<7;++rep)
+				{
+					const auto result=draw(modes[phase],0,renderer,e_render_pass_COMBINED,width,height,label+"-run");
+					verify(base,result,label,modes[phase]);
+					if(rep>=0){mesh.append(result.meshNs);submit.append(result.submitNs);capture.append(result.captureNs);}
+				}
+				auto median=[](QVector<qint64> v){std::sort(v.begin(),v.end());return double(v[v.size()/2])/1e6;};
+				std::fprintf(stderr,"BLOCK_RESTORE_ABBA %s %dx%d phase=%d candidate=%d mesh_ms=%.6f submit_ms=%.6f capture_ms=%.6f calls=%lld eligible=%lld entry=%lld final=%lld\n",
+					qPrintable(label),width,height,phase,modes[phase],median(mesh),median(submit),median(capture),
+					(long long)base.calls,(long long)base.eligible,(long long)base.entry,(long long)(base.finals-(modes[phase]?base.eligible*6:0)));
+				std::fflush(stderr);
+			}
+		};
+		benchRun("pure-standard",e_renderer_STANDARD,320,180);
+		benchRun("pure-standard-hd",e_renderer_STANDARD,960,540);
+
+		for(int probe:{1,2,3})
+		{
+			const QString label=QString("edge-%1").arg(probe);
+			const auto a=draw(0,probe,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,label+"-a");
+			const auto b=draw(1,probe,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,label+"-b");
+			verify(a,b,label,1);
+			check(a.calls>0&&!a.eligible&&a.restored>0&&(probe==1?a.empty>0:a.invalid>0),label+": native fallback not exercised");
+			if(probe==1)check(a.image!=reference.image,"native empty range did not remove visible structure draws");
+		}
+		verify(reference,draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"after-edge"),"after-edge",0);
+		hide(solid,true);hide(water,false);hide(mixed,true);
+		draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"water-warm");
+		const auto waterOnly=draw(0,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"water-only-a");
+		const auto waterCandidate=draw(1,0,e_renderer_STANDARD,e_render_pass_COMBINED,320,180,"water-only-b");
+		verify(waterOnly,waterCandidate,"water-only",1);
+		check(waterOnly.water>0&&!waterOnly.eligible&&waterOnly.image!=hidden.image,
+			"native water-only visible path or preserved tail restore missing");
+		hide(solid,false);hide(mixed,false);
+		for(bool reflections:{false,true})
+		{
+			global::_app->project_render_water_reflections=reflections;
+			for(IntType renderer:{IntType(e_renderer_STANDARD),IntType(e_renderer_REALISTIC)})
+				for(IntType pass:{IntType(e_render_pass_COMBINED),IntType(e_render_pass_DEPTH),IntType(e_render_pass_NORMAL),IntType(e_render_pass_MATERIAL)})
+				{
+					const QString label=QString("mixed-%1-%2-%3").arg(int(reflections)).arg(qint64(renderer)).arg(qint64(pass));
+					draw(0,0,renderer,pass,320,180,label+"-warm");
+					const auto a=draw(0,0,renderer,pass,320,180,label+"-a");
+					const auto b=draw(1,0,renderer,pass,320,180,label+"-b");
+					verify(a,b,label,1);
+					if(pass==e_render_pass_COMBINED)
+						check(a.water>0&&a.eligible>0,"native mixed water/nonwater path not exercised");
+				}
+		}
+		WorldRestoreStageCandidate=0;WorldRestoreStageProbe=0;WorldRestoreStageProfile=false;
+		std::fprintf(stderr,"native block uniform restore exact geometry pixels depth material and fallback passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeBlockRestoreTest()
+	{
+		static const QString fixture=qEnvironmentVariable("MINEIMATOR_NATIVE_BLOCK_RESTORE_FIXTURE");
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(fixture.isEmpty())return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native block restore startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);project_reset(scope);CheckNativeBlockRestore(scope,fixture);project_reset(scope);qApp->exit(0);
+		}catch(const QString& error){
+			std::fprintf(stderr,"native block restore failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}catch(const std::exception& error){
+			std::fprintf(stderr,"native block restore failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
 		}
 		return true;
 	}
@@ -8866,6 +9109,8 @@ namespace CppProject
 		if (RunNativeMatrixOrderTest())
 			return;
 		if (RunNativeModelRebindTest())
+			return;
+		if (RunNativeBlockRestoreTest())
 			return;
 		CheckPreviewAtlasCache();
 		static const QString root = qEnvironmentVariable("MINEIMATOR_WORLD_LIFECYCLE_FIXTURE");

@@ -1,25 +1,26 @@
-name: native model rebind stage
+name: native block uniform restore stage
 
 on:
   push:
     branches:
       - native-save-values-stage
     paths:
-      - '.github/workflows/native-model-rebind-stage.yml'
+      - '.github/workflows/native-block-restore-stage.yml'
       - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts93.cpp'
+      - 'CppProject/Generated/Scripts72.cpp'
+      - 'tests/native_block_restore_fixture.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-model-rebind-stage-${{ github.ref }}
+  group: native-block-restore-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 70
     env:
       JOBS: "4"
       QA_SCOPE: render-export
@@ -209,8 +210,8 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native model rebind clean regression
-        timeout-minutes: 20
+      - name: native block restore ABBA
+        timeout-minutes: 35
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -221,11 +222,13 @@ jobs:
           export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0
           unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
-          xvfb-run -a -e "$smoke/model-rebind-glx.log" -s "$display_args" glxinfo -B
+          xvfb-run -a -e "$smoke/block-restore-glx.log" -s "$display_args" glxinfo -B
+          python3 "$GITHUB_WORKSPACE/tests/native_block_restore_fixture.py" "$smoke/fixture"
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
-          grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
+          MINEIMATOR_NATIVE_BLOCK_RESTORE_FIXTURE="$smoke/fixture" timeout 1800 xvfb-run -a -e "$smoke/block-restore-xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/block-restore.log" 2>&1
+          grep -F 'native block uniform restore exact geometry pixels depth material and fallback passed' "$smoke/block-restore.log"
+          grep -F 'BLOCK_RESTORE_ABBA' "$smoke/block-restore.log"
 
       - name: report matrix order diagnostics
         if: failure()
@@ -238,9 +241,113 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-model-rebind-clean-stage
+          name: native-block-restore-clean-stage
           path: |
-            ${{ runner.temp }}/editor-smoke/model-rebind.log
-            ${{ runner.temp }}/editor-smoke/model-rebind-xvfb.log
+            ${{ runner.temp }}/editor-smoke/block-restore.log
+            ${{ runner.temp }}/editor-smoke/block-restore-xvfb.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" "-DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native block restore d3d
+        shell: pwsh
+        timeout-minutes: 40
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:RUNNER_TEMP\editor-install\Mine-imator Minions.exe"
+          if (!(Test-Path $app)) { throw "installed editor missing" }
+          $dir = "$env:RUNNER_TEMP\block-restore"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          python tests/native_block_restore_fixture.py "$dir\fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MINEIMATOR_NATIVE_BLOCK_RESTORE_FIXTURE = "$dir\fixture"
+          $env:QT_HASH_SEED = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          $proc = Start-Process -FilePath $app -ArgumentList "--gfx","d3d","--no-mcp" -WorkingDirectory "$env:RUNNER_TEMP\editor-install" -PassThru -RedirectStandardOutput "$dir\stdout.log" -RedirectStandardError "$dir\stderr.log"
+          if (!$proc.WaitForExit(1800000)) { $proc.Kill(); throw "native block restore timeout" }
+          Get-Content "$dir\stderr.log"
+          if ($proc.ExitCode -ne 0) { throw "native block restore failed: $($proc.ExitCode)" }
+          if (!(Select-String -Path "$dir\stderr.log" -SimpleMatch "native block uniform restore exact geometry pixels depth material and fallback passed")) { throw "missing native block restore success" }
+          if (!(Select-String -Path "$dir\stderr.log" -SimpleMatch "BLOCK_RESTORE_ABBA")) { throw "missing native block benchmark" }
+      - name: retain windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-block-restore-windows
+          path: ${{ runner.temp }}/block-restore/*.log
           if-no-files-found: warn
           retention-days: 7

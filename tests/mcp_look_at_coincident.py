@@ -195,8 +195,12 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
                 (opts.output_directory/(label+"-"+name+"-"+mode+".png")).write_bytes(image)
             assert call("get_app_state")==state and {sid:read(sid) for sid in ids}==rows
             assert project.read_bytes()==source and seed.read_bytes()==seed_bytes
-            assert rows[owner]["values"]["ROT_Z"]==45
-            print("native look-at coincident sample",label,name,json.dumps({"origin":origin,"target":target_pos,"basis":points},sort_keys=True),flush=True)
+            authored_value=next(k["values"]["ROT_Z"] for k in rows[owner]["keyframes"] if k["frame"]==0)
+            live_value=rows[owner]["values"]["ROT_Z"]
+            constrained=name.startswith("limit-")
+            print("native look-at coincident sample",label,name,json.dumps({"origin":origin,"target":target_pos,"basis":points,
+                "authored_rotation_z":authored_value,"evaluated_rotation_z":live_value},sort_keys=True),flush=True)
+            assert authored_value==45 and live_value==(30 if constrained else 45),(name,authored_value,live_value,rows[owner])
             return origin,target_pos,points,pixels
 
         def equal_pose(a,b):
@@ -298,6 +302,10 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
         coincident(clamped)
         assert read(owner)["values"]["LIMIT_ROT_MAX_ENABLED_Z"] and read(owner)["values"]["LIMIT_ROT_MAX_Z"]==30
         assert clamped[2]!=zero[2] and all(value>0 for value in positive(clamped,zero).values())
+        angle=math.radians(30)
+        near(clamped[2][0],[24*math.cos(angle)*parent_scale,-24*math.sin(angle),0])
+        near(clamped[2][1],[24*math.sin(angle)*parent_scale,24*math.cos(angle),0])
+        near(clamped[2][2],[0,0,24])
         edit(1,frame=10)
         limited=snapshot("limit-coincident",10)
         coincident(limited)
@@ -308,6 +316,10 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
         saved=call("project_action",action="save")
         assert saved["saved"]
         project=Path(saved["path"])
+        limit_authored=json.loads(project.read_bytes())
+        assert next(row for row in limit_authored["timelines"] if row["id"]==owner)["keyframes"]["0"]["ROT_Z"]==45
+        limit_key=next(row for row in limit_authored["timelines"] if row["id"]==limit)["keyframes"]["10"]
+        assert limit_key["LIMIT_ROT_MAX_ENABLED_Z"] and limit_key["LIMIT_ROT_MAX_Z"]==30,limit_key
         assert call("project_action",action="open",path=str(project))["loaded"]
         restored=snapshot("limit-reopened",10)
         assert equal_pose(restored,limited) and read(owner)["values"]["LIMIT_ROT_MAX_Z"]==30

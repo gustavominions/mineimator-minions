@@ -517,7 +517,7 @@ namespace CppProject
 			auto* part=frame?ObjTypeOpt(obj_timeline,tl_part_find(ScopeAny(frame->id),StringType("item_frame")).ToInt()):nullptr;
 			obj_timeline* item=nullptr;
 			bool mounted=false;
-			const auto near=[](VecType a,VecType b) { return (a-b).GetLength()<0.001; };
+			const auto closeVec=[](VecType a,VecType b) { return (a-b).GetLength()<0.001; };
 			if (frame && part && frame->model_name==StringType("item_frame") && part->part_of==frame->id &&
 				part->model_part_name==StringType("item_frame") && ds_list_size(frame->part_list)==1)
 			{
@@ -526,9 +526,9 @@ namespace CppProject
 				{
 					const VarType action=tl_get_parent_action(ScopeAny(item->id),part->id);
 					if (is_array(action) && action.Value(e_parent_action_TARGET)==part->id &&
-						near(action.Value(e_parent_action_POS),VecType(0,1,-4)) &&
-						near(action.Value(e_parent_action_SCA),VecType(.5,.5,.5)) &&
-						near(action.Value(e_parent_action_ROT_POINT),VecType(8,.5,8)))
+						closeVec(action.Value(e_parent_action_POS),VecType(0,1,-4)) &&
+						closeVec(action.Value(e_parent_action_SCA),VecType(.5,.5,.5)) &&
+						closeVec(action.Value(e_parent_action_ROT_POINT),VecType(8,.5,8)))
 					{
 						item->animated=false;
 						tl_set_parent(ScopeAny(item->id),part->id,-IntType(1),false,null_,true);
@@ -537,7 +537,7 @@ namespace CppProject
 						item->update_matrix=true;
 						tl_update_values(ScopeAny(item->id));
 						mounted=item->parent==part->id && item->rot_point_custom>0 &&
-							near(item->rot_point,VecType(8,.5,8)) && ds_list_size(item->keyframe_list)==0;
+							closeVec(item->rot_point,VecType(8,.5,8)) && ds_list_size(item->keyframe_list)==0;
 						if (mounted)
 							item->generated_attachment_owner=frame->save_id.ToStr().QStr();
 					}

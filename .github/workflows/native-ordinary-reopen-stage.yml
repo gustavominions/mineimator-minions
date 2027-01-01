@@ -1,8 +1,8 @@
-name: native ordinary reference graph
+name: native ordinary reference baseline
 
 on:
   push:
-    branches: [selection-preflight-integration]
+    branches: [editor-state-integration]
     paths:
       - '.github/workflows/native-ordinary-reopen-stage.yml'
       - 'tests/world_lifecycle.cpp'

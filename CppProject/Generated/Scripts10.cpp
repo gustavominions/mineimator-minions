@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include <cmath>
 #include <QClipboard>
 #include <QJsonDocument>
@@ -113,8 +114,7 @@ namespace CppProject
 			withOne (obj_resource, res, self->id)
 				res_load(ScopeAny(self));
 			
-			if (!static_cast<obj_resource*>(Obj(res))->ready)
-				static_cast<obj_resource*>(Obj(res))->scenery_import_hobj = hobj;
+			static_cast<obj_resource*>(Obj(res))->scenery_import_hobj = hobj;
 			withOne (obj_template, (new obj_template)->id, self->id)
 			{
 				self->type = e_temp_type_SCENERY;
@@ -125,6 +125,8 @@ namespace CppProject
 				temp_update_display_name(ScopeAny(self));
 				temp_update_rot_point(ScopeAny(self));
 				self->loaded = true;
+				if (auto* resource=ObjTypeOpt(obj_resource,res);resource && resource->ready)
+					SceneryAttachment::CreateImportApple(ObjTypeOpt(obj_template,self->id),resource,ObjTypeOpt(obj_history,hobj.ToInt()),false);
 				withOne (obj_timeline, temp_animate(ScopeAny(self)), self->id)
 				{
 					self->loaded = true;
@@ -139,6 +141,8 @@ namespace CppProject
 				sVar(filename) = fn;
 				history_save_loaded(self);
 			}
+			if (static_cast<obj_resource*>(Obj(res))->ready)
+				static_cast<obj_resource*>(Obj(res))->scenery_import_hobj=null_;
 			
 		}
 		

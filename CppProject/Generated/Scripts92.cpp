@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 
 namespace CppProject
 {
@@ -681,7 +682,7 @@ namespace CppProject
 						{
 							withOne (Object, DsList(sInt(tree_list)).Value(t), self->id)
 							{
-								if (sVar(part_of) != null_)
+								if (sVar(part_of) != null_ || SceneryAttachment::Owner(ObjTypeOpt(obj_timeline,self->id)))
 									continue;
 								withOne (obj_history, hobj, self->id)
 								{
@@ -699,7 +700,7 @@ namespace CppProject
 					{
 						withOne (Object, DsList(sInt(tree_list)).Value(t), self->id)
 						{
-							if (sVar(part_of) == null_)
+							if (sVar(part_of) == null_ && !SceneryAttachment::Owner(ObjTypeOpt(obj_timeline,self->id)))
 							{
 								tl_set_parent(self, root);
 								t--;
@@ -719,7 +720,7 @@ namespace CppProject
 									{
 										withOne (Object, DsList(sInt(tree_list)).Value(t), self->id)
 										{
-											if (sVar(part_of) != null_)
+											if (sVar(part_of) != null_ || SceneryAttachment::Owner(ObjTypeOpt(obj_timeline,self->id)))
 												continue;
 											withOne (obj_history, hobj, self->id)
 											{
@@ -737,7 +738,7 @@ namespace CppProject
 								{
 									withOne (Object, DsList(sInt(tree_list)).Value(t), self->id)
 									{
-										if (sVar(part_of) == null_)
+										if (sVar(part_of) == null_ && !SceneryAttachment::Owner(ObjTypeOpt(obj_timeline,self->id)))
 										{
 											tl_set_parent(self, root);
 											t--;

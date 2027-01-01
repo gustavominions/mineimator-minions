@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 
 namespace CppProject
 {
@@ -182,6 +183,14 @@ namespace CppProject
 	{
 		sInt(copy) = (new obj_timeline)->id;
 		tl_copy(self, sInt(copy));
+		if (const auto* owner=SceneryAttachment::Owner(ObjTypeOpt(obj_timeline,self->id));owner)
+		{
+			const auto* scene=ObjTypeOpt(obj_timeline,owner->part_of.ToInt());
+			const auto* copiedOwner=ObjTypeOpt(obj_timeline,owner->copy);
+			const auto* copiedScene=scene?ObjTypeOpt(obj_timeline,scene->copy):nullptr;
+			if (copiedOwner && copiedScene && copiedOwner->part_of==copiedScene->id)
+				ObjTypeOpt(obj_timeline,sInt(copy))->generated_attachment_owner=copiedOwner->save_id.ToStr().QStr();
+		}
 		if (sBool(block_timeline) && !(sVar(has_temp) > 0) && idInt(sVar(part_of), copy) == null_)
 		{
 			if (sVar(type) == e_tl_type_BLOCK)

@@ -4446,6 +4446,7 @@ namespace CppProject
 	
 	struct obj_block_tl: Object
 	{
+		int frame_apple_rotation{-1};
 		VarType block;
 		VarType block_build_name;
 		VarType block_build_state;
@@ -5630,6 +5631,8 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
+		QString generated_apple_template;
+		QString generated_attachment_owner;
 		VarType area_disk{false};
 		struct AudioReactiveRef
 		{
@@ -7244,6 +7247,7 @@ namespace CppProject
 	
 	struct obj_resource: Object
 	{
+		bool has_source_apple_frames{false};
 		VarType save_id;
 		BoolType loaded;
 		VarType creator;
@@ -7721,6 +7725,7 @@ namespace CppProject
 	
 	struct obj_template: Object
 	{
+		QString generated_apple_template;
 		VarType save_id;
 		VarType model;
 		VarType model_tex;
@@ -7917,6 +7922,7 @@ namespace CppProject
 	
 	struct obj_timeline: Object
 	{
+		QString generated_attachment_owner;
 		VarType area_disk{false};
 		std::unique_ptr<AnimationLayerTrack> animation_layer_track;
 		VarType save_id;

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include <cmath>
@@ -1017,6 +1018,12 @@ namespace CppProject
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::temp_type_name_list, typename_);
 			self->name = value_get_string(DsMap(map).Value(/*"name"*/ STR(1383)), self->name);
+			if (self->type==e_temp_type_SCENERY)
+			{
+				const QString linked=value_get_string(DsMap(map).Value(StringType("generated_apple_template"))).ToStr().QStr();
+				if (SceneryAttachment::ValidOwnerId(linked))
+					self->generated_apple_template=linked;
+			}
 			if (self->type == e_temp_type_CHARACTER || self->type == e_temp_type_EQUIPMENT || self->type == e_temp_type_SPECIAL_BLOCK || self->type == e_temp_type_MODEL_PART)
 			{
 				if (global::load_format == e_project_FORMAT_110_PRE_1)

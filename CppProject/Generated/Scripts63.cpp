@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
@@ -79,6 +80,11 @@ namespace CppProject
 			if (ds_map_exists(global::legacy_type_name_map, typename_))
 				typename_ = DsMap(global::legacy_type_name_map).Value(typename_).Str();
 			self->type = ds_list_find_index(global::tl_type_name_list, typename_);
+			const VarType attachmentOwner=DsMap(map).Value(StringType("generated_attachment_owner"));
+			self->generated_attachment_owner.clear();
+			if (self->type==e_tl_type_ITEM && is_string(attachmentOwner) &&
+				SceneryAttachment::ValidOwnerId(attachmentOwner.ToStr().QStr()))
+				self->generated_attachment_owner=attachmentOwner.ToStr().QStr();
 			const VarType disk = DsMap(map).Value(StringType("area_disk"));
 			self->area_disk = self->type == e_tl_type_AREA_LIGHT &&
 			(global::load_format == IntType(AreaDiskProjectFormat) || global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||

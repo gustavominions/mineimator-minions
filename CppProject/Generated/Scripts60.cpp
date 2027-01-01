@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PoseLibraryRuntime.hpp"
@@ -534,6 +535,11 @@ namespace CppProject
 				continue;
 			if (!identityBatch && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
+			if (!self->generated_apple_template.isEmpty())
+			{
+				const QString mapped=value_get_string(DsMap(global::save_id_map).Value(StringType(self->generated_apple_template))).ToStr().QStr();
+				self->generated_apple_template=SceneryAttachment::ValidOwnerId(mapped)?mapped:QString();
+			}
 			self->model = save_id_find(DsMap(global::save_id_map).Value(self->model));
 			self->model_tex = save_id_find(DsMap(global::save_id_map).Value(self->model_tex));
 			self->model_tex_material = save_id_find(DsMap(global::save_id_map).Value(self->model_tex_material));
@@ -576,6 +582,11 @@ namespace CppProject
 				if (!self->loaded)
 					continue;
 				self->temp = referenceIds.find(DsMap(global::save_id_map).Value(self->temp));
+				if (!self->generated_attachment_owner.isEmpty())
+				{
+					const QString mapped=value_get_string(DsMap(global::save_id_map).Value(StringType(self->generated_attachment_owner))).ToStr().QStr();
+					self->generated_attachment_owner=SceneryAttachment::ValidOwnerId(mapped)?mapped:QString();
+				}
 				if (self->type == e_tl_type_SPECIAL_BLOCK && self->temp != null_ && idVar(self->temp, type) == e_temp_type_EQUIPMENT)
 					self->type = e_tl_type_EQUIPMENT;
 				tl_update_value_types(ScopeAny(self));

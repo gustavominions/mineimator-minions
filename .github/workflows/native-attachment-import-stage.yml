@@ -1,17 +1,17 @@
-name: native distant fog light budget baseline
+name: native attachment import baseline
 
 on:
   push:
     branches: [render-integration]
     paths:
-      - '.github/workflows/native-fog-distant-budget-stage.yml'
-      - 'tests/mcp_fog_distant_light_budget.py'
+      - '.github/workflows/native-attachment-import-stage.yml'
+      - 'tests/mcp_attachment_import.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-fog-distant-budget-stage-${{ github.ref }}
+  group: native-attachment-import-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -113,16 +113,11 @@ jobs:
             exit 1
           fi
 
-      - name: install fixture dependencies
-        run: |
-          python3 -m venv "$RUNNER_TEMP/editor-venv"
-          "$RUNNER_TEMP/editor-venv/bin/python" -m pip install mcp==1.29.0 Pillow==11.3.0
-
-      - name: native black and distant fog light budget
+      - name: native actual attachment import
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/fog-distant-budget-native"
+          root="$RUNNER_TEMP/attachment-import-native"
           mkdir "$root"
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
@@ -130,8 +125,8 @@ jobs:
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT
           export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
-          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           run_phase() (
             set -euo pipefail
             phase="$1"
@@ -168,34 +163,22 @@ jobs:
               sleep 1
             done
             test "$ready" = 1 || exit 1
-            "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_${phase}_light_budget.py" \
-              --disposable-editor "$port" --report "$smoke/report.json" | tee "$smoke/bench.log" || exit 1
+            python3 "$GITHUB_WORKSPACE/tests/mcp_attachment_import.py" --disposable-editor "$port" \
+              --output-directory "$smoke/evidence" | tee "$smoke/bench.log" || exit 1
           )
-          failed=0
-          if run_phase black; then
-            grep -F 'FOG_BLACK_LIGHT_ORACLE ' "$root/black/bench.log" || failed=1
-            grep -F 'native volumetric light budget ignores only black radiance, exact lit and near-black controls passed' "$root/black/bench.log" || failed=1
-            test -s "$root/black/report.json" || failed=1
-          else
-            failed=1
-          fi
-          if run_phase distant; then
-            grep -F 'FOG_DISTANT_LIGHT_ORACLE ' "$root/distant/bench.log" || failed=1
-            grep -F 'native distant volumetric light budget preserves reachable lights and exact controls' "$root/distant/bench.log" || failed=1
-          else
-            failed=1
-          fi
-          test -s "$root/distant/report.json" || failed=1
-          grep -F 'FOG_DISTANT_LIGHT_ORACLE ' "$root/distant/bench.log" || true
-          exit "$failed"
+          status=0
+          run_phase attachments || status=$?
+          grep -F 'native attachment import oracle ' "$root/attachments/bench.log" || true
+          test "$status" = 0 || exit "$status"
+          grep -F 'native legacy and modern frame materialization verified' "$root/attachments/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-fog-distant-budget
+          name: native-attachment-import
           path: |
-            ${{ runner.temp }}/fog-distant-budget-native/*/*.log
-            ${{ runner.temp }}/fog-distant-budget-native/*/*.txt
-            ${{ runner.temp }}/fog-distant-budget-native/*/report.json
+            ${{ runner.temp }}/attachment-import-native/*/*.log
+            ${{ runner.temp }}/attachment-import-native/*/*.txt
+            ${{ runner.temp }}/attachment-import-native/*/evidence/*.png
           if-no-files-found: error

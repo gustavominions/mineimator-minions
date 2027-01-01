@@ -1,0 +1,216 @@
+name: windows layer endpoint tempo stage
+
+on:
+  push:
+    branches: [native-storage-integration]
+    paths:
+      - '.github/workflows/windows-layer-end-tempo-stage.yml'
+      - 'tests/mcp_animation_layer_panel.py'
+      - 'CppProject/Animation/AnimationLayerDialog.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-layer-end-tempo-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      JOBS: "4"
+      LAYER_REF: 1f4dcbcc0bc16590dc2b871f150b3489469391c5
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.LAYER_REF }}
+          persist-credentials: false
+
+      - name: verify pinned clean layer revision
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:LAYER_REF) { throw "wrong clean layer revision" }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d layer endpoint panel
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root="$env:RUNNER_TEMP\native-d3d-layer-end-tempo"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install="$env:RUNNER_TEMP\editor-install"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile=Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          $env:NO_PROXY="127.0.0.1,localhost"
+          foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS","MINEIMATOR_SMOKE_BAKE_OWNED_ROOT")) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $env:MINEIMATOR_ANIMATION_LAYERS_QA="1"
+          $env:MINEIMATOR_POSE_LIBRARY_QA="1"
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47428
+          if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "fixture port already in use" }
+          $stdout=Join-Path $root "editor-out.log"
+          $stderr=Join-Path $root "editor.log"
+          $proof=Join-Path $root "fixture-out.log"
+          $testerr=Join-Path $root "fixture-error.log"
+          $screenshot=Join-Path $root "animation-layer-panel.png"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $ready=$false
+            $deadline=[DateTime]::UtcNow.AddSeconds(420)
+            while ([DateTime]::UtcNow -lt $deadline) {
+              if ($proc.HasExited) { throw "editor exited: $($proc.ExitCode)" }
+              try {
+                $health=Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -NoProxy -TimeoutSec 2
+                if ($health.ok -eq $true -and $health.app -eq "Mine-imator" -and $health.port -eq $port -and $health.assets_ready -eq $true -and $health.window_state -eq "") { $ready=$true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw "editor not ready" }
+            $native=Join-Path $install "logs\latest.log"
+            $startup=Get-Content -Raw -LiteralPath $native
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            $health | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $root "health.json")
+            $script=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_animation_layer_panel.py"
+            $arguments=@("-u","`"$script`"","--disposable-editor","$port","--editor-pid","$($proc.Id)","--trace","`"$stderr`"","--screenshot","`"$screenshot`"")
+            $test=Start-Process -FilePath (Get-Command python).Source -ArgumentList $arguments -RedirectStandardOutput $proof -RedirectStandardError $testerr -PassThru
+            try {
+              if (!$test.WaitForExit(360000)) { throw "native layer panel exceeded deadline" }
+              if ($test.ExitCode -ne 0) { throw "native layer panel failed: $($test.ExitCode)" }
+            } finally {
+              if (!$test.HasExited) {
+                $test.Kill()
+                if (!$test.WaitForExit(5000)) { throw "owned fixture did not exit" }
+              }
+              Get-Content -LiteralPath $proof,$testerr -ErrorAction SilentlyContinue
+            }
+            $result=Get-Content -Raw -LiteralPath $proof
+            foreach ($marker in @(
+                'native untouched end after tempo edit ',
+                'native explicit end draft survives tempo change with exact history',
+                'native move to playhead refreshes untouched end and preserves explicit draft with exact history',
+                'native animation layer panel file save/load, source clip and undo passed',
+                'native animation layer panel physical stack controls passed',
+                'native animation layer fade panel, exact neutral undo and authored envelope persistence passed',
+                'native animation layer panel physical controls, history, persistence and reset passed',
+                'native untouched layer endpoint follows tempo, preserving explicit draft and history')) {
+              if (!$result.Contains($marker)) { throw "missing native layer panel result: $marker" }
+            }
+            foreach ($name in @("animation-layer-panel.png","animation-layer-panel-muted.png","animation-layer-panel-tempo-end.png","animation-layer-panel-explicit-end.png","animation-layer-panel-moved-end.png")) {
+              $path=Join-Path $root $name
+              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -le 0) { throw "missing native screenshot: $name" }
+            }
+          } finally {
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+          }
+      - name: save native d3d layer panel evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-layer-end-tempo
+          path: |
+            ${{ runner.temp }}/native-d3d-layer-end-tempo/*.log
+            ${{ runner.temp }}/native-d3d-layer-end-tempo/health.json
+            ${{ runner.temp }}/native-d3d-layer-end-tempo/*.png
+          if-no-files-found: error

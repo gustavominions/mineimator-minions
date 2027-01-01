@@ -231,6 +231,7 @@ namespace CppProject
 				connect(saveClip, &QPushButton::clicked, this, [this] { ChooseClipFile(true); });
 				connect(loadClip, &QPushButton::clicked, this, [this] { ChooseClipFile(false); });
 				connect(layers, &QListWidget::currentRowChanged, this, [this] { LoadSelectedLayer(); UpdateEnabled(); });
+				connect(endFrame, &QLineEdit::textEdited, this, [this] { endDraft = true; });
 				connect(selectedRange, &QPushButton::clicked, this, [this] { UseSelectedRange(); });
 				connect(capture, &QPushButton::clicked, this, [this] { Capture(); });
 				connect(renameClip, &QPushButton::clicked, this, [this]
@@ -278,6 +279,7 @@ namespace CppProject
 				captureEnd->setText(Number(global::_app ? global::_app->timeline_length.ToReal() : 0));
 				start->setText(Number(global::_app ? global::_app->timeline_marker.ToReal() : 0));
 				speed->setText("1");
+				endDraft = false;
 				endFrame->clear();
 				weight->setText("1");
 				fadeIn->setText("0");
@@ -334,6 +336,7 @@ namespace CppProject
 
 			void LoadSelectedLayer()
 			{
+				endDraft = false;
 				const QString id = SelectedId(layers);
 				if (!track)
 					return;
@@ -346,7 +349,7 @@ namespace CppProject
 					start->setText(Number(layer.sample.start));
 					speed->setText(Number(layer.sample.speed));
 					const auto end = AnimationClipEnd(layer.sample, global::_app->project_tempo.ToReal());
-					endFrame->setText(end ? Number(*end) : QString());
+					SyncEndField(end);
 					weight->setText(Number(layer.sample.weight));
 					fadeIn->setText(Number(layer.sample.fadeIn * 100));
 					fadeOut->setText(Number(layer.sample.fadeOut * 100));
@@ -362,6 +365,15 @@ namespace CppProject
 					mute->setChecked(!layer.sample.enabled);
 					break;
 				}
+			}
+
+			void SyncEndField(const std::optional<double>& end)
+			{
+				if (endDraft)
+					return;
+				const QString text = end ? Number(*end) : QString();
+				if (endFrame->text() != text)
+					endFrame->setText(text);
 			}
 
 			void UpdateEnabled()
@@ -400,6 +412,7 @@ namespace CppProject
 				const auto* selected = track && selectedRow >= 0 && selectedRow < track->size() ? &(*track)[selectedRow] : nullptr;
 				const auto end = selected && global::_app ? AnimationClipEnd(selected->sample, global::_app->project_tempo.ToReal()) : std::nullopt;
 				endLabel->setText(end ? QString("End (%1)").arg(Number(*end)) : QString("End frame"));
+				SyncEndField(end);
 				const bool hasSpan = end && *end > selected->sample.start;
 				endFrame->setEnabled(editable && hasSpan);
 				fitEnd->setEnabled(editable && hasSpan);
@@ -449,8 +462,10 @@ namespace CppProject
 				if (row < 0 || row >= track->size())
 					return;
 				const auto& layer = (*track)[row];
-				bool ok = false;
-				const double requested = endFrame->text().toDouble(&ok);
+				const auto current = AnimationClipEnd(layer.sample, global::_app->project_tempo.ToReal());
+				SyncEndField(current);
+				bool ok = current.has_value();
+				const double requested = endDraft ? endFrame->text().toDouble(&ok) : current.value_or(0);
 				const auto fit = ok ? FitAnimationClipEnd(layer.sample, requested, global::_app->project_tempo.ToReal()) : std::nullopt;
 				if (!fit)
 				{
@@ -590,6 +605,7 @@ namespace CppProject
 					if (changed)
 						Refresh(true, result.value["layer_id"].toString(), false, true);
 					speed->setText(Number(args["speed"].toDouble()));
+					endDraft = false;
 					endFrame->setText(Number(*fittedEnd));
 					status->setText(changed ? QString("Layer retimed. Actual end: %1.").arg(Number(*fittedEnd)) :
 						QString("Layer timing unchanged. Actual end: %1.").arg(Number(*fittedEnd)));
@@ -695,7 +711,7 @@ namespace CppProject
 #ifdef MINEIMATOR_WORLD_LIFECYCLE_TEST
 				if (qEnvironmentVariableIsSet("MINEIMATOR_ANIMATION_LAYERS_QA") && isVisible())
 				{
-					for (QWidget* widget : std::array<QWidget*, 21>{add, update, remove, mute, start, weight, speed, endFrame, fitEnd, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll})
+					for (QWidget* widget : std::array<QWidget*, 22>{add, update, remove, mute, start, weight, speed, endFrame, fitEnd, cycles, fadeIn, fadeOut, fadeCurve, clipName, renameClip, saveClip, loadClip, up, down, solo, unmuteAll, moveToPlayhead})
 					{
 						QPoint localCenter = widget->rect().center();
 						if (widget == mute)
@@ -765,6 +781,7 @@ namespace CppProject
 			QLineEdit* start;
 			QLineEdit* speed;
 			QLineEdit* endFrame;
+			bool endDraft = false;
 			QLabel* endLabel;
 			QPushButton* fitEnd;
 			QLineEdit* weight;

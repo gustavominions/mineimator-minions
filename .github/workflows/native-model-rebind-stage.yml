@@ -209,7 +209,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native model rebind ABBA
+      - name: native model rebind clean regression
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -223,12 +223,9 @@ jobs:
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$smoke/model-rebind-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_MODEL_REBIND_STAGE=1 timeout 900 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
+          MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
           grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
-          grep -E 'MODEL_REBIND_STAGE count=4096 .*candidate=1 .*builds=7 indexed=' "$smoke/model-rebind.log"
-          grep -F 'MODEL_REBIND_STAGE' "$smoke/model-rebind.log"
-          grep -F 'MODEL_REBIND_OPEN' "$smoke/model-rebind.log"
 
       - name: report matrix order diagnostics
         if: failure()

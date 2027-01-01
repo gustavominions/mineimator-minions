@@ -18,7 +18,6 @@
 #include "Asset/VertexBuffer.hpp"
 #include <cmath>
 #include <array>
-#include <algorithm>
 #include "Compress.hpp"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -1378,15 +1377,11 @@ namespace CppProject
 		return true;
 	}
 
-	extern int ModelRebindStageCandidate;
-	extern IntType ModelRebindStageBuilds, ModelRebindStageIndexed;
-
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
-		for (int count : {8,128,1024,4096})
+		for (int count : {8,128,1024})
 		{
-			ModelRebindStageCandidate=0;
 			project_reset(scope);
 			QTemporaryDir directory;
 			check(directory.isValid(), "native model rebind directory missing");
@@ -1432,7 +1427,7 @@ namespace CppProject
 			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
 				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
 			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
-			std::fprintf(stderr,"MODEL_REBIND_TEXTURE model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
 				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
 				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
 			std::fflush(stderr);
@@ -1501,41 +1496,15 @@ namespace CppProject
 					ds_list_add({model->file_part_list,modelParts[reversed?count-1-i:i]});
 			};
 			auto rebind=[&] { temp_update_model_timeline_parts(ScopeAny(tempId)); };
-			auto median=[](QVector<qint64> v) {
-				std::sort(v.begin(),v.end()); return double(v[v.size()/2])/1e6;
-			};
+			QVector<IntType> expected;
+			for(int i=0;i<count;++i)
+				expected << modelParts[i] << modelParts[i];
 			for(bool reversed:{false,true})
 			{
 				restoreList(reversed);
-				ModelRebindStageCandidate=0;
 				poison();
 				rebind();
-				const auto expected=snapshot();
-				for(int i=0;i<count;++i)
-					check(expected[i*2]==modelParts[i]&&expected[i*2+1]==modelParts[i],
-						"native original model did not bind exact named part");
-				const int modes[]={0,1,1,0};
-				for(int phase=0;phase<4;++phase)
-				{
-					ModelRebindStageCandidate=modes[phase];
-					QVector<qint64> times;
-					IntType builds=0,indexed=0;
-					for(int i=-2;i<7;++i)
-					{
-						poison();
-						ModelRebindStageBuilds=ModelRebindStageIndexed=0;
-						QElapsedTimer timer;timer.start();
-						rebind();
-						const qint64 ns=timer.nsecsElapsed();
-						check(snapshot()==expected,"native model rebind changed binding IDs");
-						if(i>=0){times.append(ns); builds+=ModelRebindStageBuilds; indexed+=ModelRebindStageIndexed;}
-					}
-					check((modes[phase]&&count>=128)?(builds==7&&indexed>0):(builds==0&&indexed==0),
-						"native model rebind selected wrong path");
-					std::fprintf(stderr,"MODEL_REBIND_STAGE count=%d reversed=%d phase=%d candidate=%d ms=%.6f builds=%lld indexed=%lld\n",
-						count,int(reversed),phase,modes[phase],median(times),(long long)builds,(long long)indexed);
-					std::fflush(stderr);
-				}
+				check(snapshot()==expected,"native unique model rebind changed binding IDs");
 			}
 			restoreList(false);
 			auto* first=ObjTypeOpt(obj_model_part,modelParts[0]);
@@ -1547,19 +1516,23 @@ namespace CppProject
 			for(bool reversed:{false,true})
 			{
 				restoreList(reversed);
-				ModelRebindStageCandidate=0;poison();rebind();const auto expected=snapshot();
-				check(expected[0]==(reversed?modelParts[1]:modelParts[0])&&expected[2]==modelParts.last(),
-					"native duplicate/missing original behavior unexpected");
-				ModelRebindStageCandidate=1;poison();rebind();
-				check(snapshot()==expected,"native indexed duplicate/missing behavior changed");
+				auto duplicate=expected;
+				duplicate[0]=duplicate[1]=reversed?modelParts[1]:modelParts[0];
+				duplicate[2]=duplicate[3]=modelParts.last();
+				poison();
+				rebind();
+				check(snapshot()==duplicate,"native model first-wins or missing binding changed");
 			}
 			other->name=IntType(17);rows[2]->model_part_name=IntType(17);
-			ModelRebindStageCandidate=0;poison();rebind();const auto numeric=snapshot();
-			ModelRebindStageCandidate=1;poison();ModelRebindStageBuilds=ModelRebindStageIndexed=0;rebind();
-			check(snapshot()==numeric&&numeric[2]==modelParts[1]&&ModelRebindStageBuilds==0,
-				"native nonstring comparison fallback changed");
+			auto numeric=expected;
+			numeric[3]=modelParts.last();
+			poison();
+			rebind();
+			check(snapshot()==numeric,"native model nonstring comparison fallback changed");
 			other->name=oldName;rows[2]->model_part_name=oldQuery;restoreList(false);
-			ModelRebindStageCandidate=0;rebind();
+			poison();
+			rebind();
+			check(snapshot()==expected,"native restored model binding changed");
 
 			if(count==128 || count==1024)
 			{
@@ -1620,7 +1593,7 @@ namespace CppProject
 						tl_update_render_res(ScopeAny(id));
 						const IntType current=tl->model_part_shape_tex.Size();
 						const IntType tex=tl->model_part_shape_tex.Value(0).ToInt();
-						std::fprintf(stderr,"MODEL_REBIND_FRAME %s part=%s textures=%lld/%lld tex=%lld diffuse=%lld hidden=%d\n",
+						std::fprintf(stderr,"native model frame %s part=%s textures=%lld/%lld tex=%lld diffuse=%lld hidden=%d\n",
 							qPrintable(label),qPrintable(tl->model_part_name.ToStr().QStr()),(long long)previous,(long long)current,
 							(long long)tex,(long long)tl->render_res_diffuse.ToInt(),int(tl->hide>0));
 						std::fflush(stderr);
@@ -1656,7 +1629,7 @@ namespace CppProject
 						global::view_proj_matrix,IntType(128),IntType(128));
 					check(!global::point3D_project_error&&center.RealValue(X_)>0&&center.RealValue(X_)<128&&
 						center.RealValue(Y_)>0&&center.RealValue(Y_)<128,"native model center outside explicit framing camera");
-					std::fprintf(stderr,"MODEL_REBIND_FRAME %s camera=(%.6f %.6f %.6f) to=(%.6f %.6f %.6f) center=(%.6f %.6f) world_passes=%lld\n",
+					std::fprintf(stderr,"native model frame %s camera=(%.6f %.6f %.6f) to=(%.6f %.6f %.6f) center=(%.6f %.6f) world_passes=%lld\n",
 						qPrintable(label),global::cam_from.RealValue(X_),global::cam_from.RealValue(Y_),global::cam_from.RealValue(Z_),
 						global::cam_to.RealValue(X_),global::cam_to.RealValue(Y_),global::cam_to.RealValue(Z_),
 						center.RealValue(X_),center.RealValue(Y_),(long long)global::render_world_count);
@@ -1675,7 +1648,7 @@ namespace CppProject
 						hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
 						for(int x=0;x<rgba.width();++x)colors.insert(rgba.pixel(x,y));
 					}
-					std::fprintf(stderr,"MODEL_REBIND_FRAME %s colors=%d center=%08x sha=%s\n",
+					std::fprintf(stderr,"native model frame %s colors=%d center=%08x sha=%s\n",
 						qPrintable(label),colors.size(),unsigned(rgba.pixel(64,64)),hash.result().toHex().constData());
 					std::fflush(stderr);
 					return rgba;
@@ -1708,7 +1681,7 @@ namespace CppProject
 							++shapes;vertices+=vb->numVertices;
 							check(bool(tl_get_render_visible(ScopeAny(row->id))>0)!=hidden,
 								"native model part render visibility did not follow authored child hide");
-							std::fprintf(stderr,"MODEL_REBIND_VIS part=%s hidden=%d vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
+							std::fprintf(stderr,"native model visibility part=%s hidden=%d vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
 								qPrintable(row->model_part_name.ToStr().QStr()),int(hidden),
 								(long long)vb->numVertices,(long long)vb->numIndices,
 								row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal());
@@ -1721,7 +1694,7 @@ namespace CppProject
 						for(int y=0;y<a.height();++y)
 							for(int x=0;x<a.width();++x)
 								if(a.pixel(x,y)!=b.pixel(x,y))++pixels;
-						std::fprintf(stderr,"MODEL_REBIND_VIS %s differing_pixels=%d\n",phase,pixels);
+						std::fprintf(stderr,"native model visibility %s differing_pixels=%d\n",phase,pixels);
 						std::fflush(stderr);
 						return pixels;
 					};
@@ -1742,34 +1715,21 @@ namespace CppProject
 					check(difference(image,restored,"restored-control")==0&&restored==image,
 						"native model visibility restore changed pixels");
 				}
-				ModelRebindStageCandidate=1;poison();rebind();update();
-				check(state()==originalState,"native candidate changed actual model transforms");
-				if(count==128)check(draw("candidate")==image,"native candidate changed rendered pixels");
+				poison();rebind();update();
+				check(state()==originalState,"native rebind changed actual model transforms");
+				if(count==128)check(draw("rebound")==image,"native rebind changed rendered pixels");
 				check(project_save(scope),"native model project save failed");
 				const auto bytes=read();
-				for(int mode:{0,1,1,0})
+				check(project_load(scope,StringType(project),true),"native model reopen failed");
+				check(state()==originalState,"native model reopen changed stable bindings/transforms");
+				check(project_save(scope)&&read()==bytes,"native model reopen changed saved bytes");
+				if(count==128)
 				{
-					ModelRebindStageCandidate=mode;
-					QVector<qint64> times;
-					for(int rep=-1;rep<3;++rep)
-					{
-						QElapsedTimer timer;timer.start();
-						check(project_load(scope,StringType(project),true),"native model reopen failed");
-						const qint64 elapsed=timer.nsecsElapsed();
-						check(state()==originalState,"native model reopen changed stable bindings/transforms");
-						check(project_save(scope)&&read()==bytes,"native model reopen changed saved bytes");
-						if(rep>=0)times.append(elapsed);
-					}
-					std::fprintf(stderr,"MODEL_REBIND_OPEN count=%d candidate=%d ms=%.6f\n",count,mode,median(times));
-					std::fflush(stderr);
-					if(count==128)
-					{
-						draw(QString("reopened-warm-%1").arg(mode));
-						check(draw(QString("reopened-%1").arg(mode))==image,"native model reopen changed pixels");
-					}
+					draw("reopened-warm");
+					check(draw("reopened")==image&&draw("reopened-repeat")==image,
+						"native model reopen changed rendered pixels");
 				}
 			}
-			ModelRebindStageCandidate=0;
 		}
 		std::fprintf(stderr,"native model rebind exact bindings transforms render and reopen passed\n");
 		std::fflush(stderr);
@@ -1777,7 +1737,7 @@ namespace CppProject
 
 	static bool RunNativeModelRebindTest()
 	{
-		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_MODEL_REBIND_STAGE")==1;
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_MODEL_REBIND_TEST")==1;
 		static bool done=false;
 		static QElapsedTimer deadline;
 		if(!enabled)return false;

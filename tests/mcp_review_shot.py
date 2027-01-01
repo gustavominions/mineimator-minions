@@ -153,14 +153,18 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
     context = call("get_shot_context",camera_save_id=camera,start_frame=0,end_frame=10)
     assert context["camera_source"] == "explicit" and context["camera"]["save_id"] == camera
 
-    def verify_bundle(directory,renderer,samples):
-        invoke(directory,camera,frames,renderer,samples)
+    def verify_bundle(directory,renderer,samples,extra=(),expected_motion=None):
+        invoke(directory,camera,frames,renderer,samples,extra=extra)
         manifest = json.loads((directory/"manifest.json").read_text(encoding="utf-8"))
         assert manifest["version"] == 1 and manifest["project"] == "shot-review" and not manifest["project_changed"]
         assert manifest["camera_save_id"] == camera and manifest["requested_frames"] == frames
         assert manifest["render"] == dict(width=width,height=height,renderer=renderer,samples=samples)
         assert manifest["shot_context"] == context
-        assert sorted(p.name for p in directory.iterdir()) == ["frame-01.png","frame-02.png","frame-03.png","manifest.json"]
+        assert sorted(p.name for p in directory.iterdir()) == [f"frame-{i+1:02}.png" for i in range(len(frames))]+["manifest.json"]
+        if expected_motion is None:
+            assert "motion" not in manifest
+        else:
+            assert manifest["motion"] == expected_motion
         assert len(manifest["frames"]) == len(frames)
         digests = []
         histograms = []
@@ -221,6 +225,67 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
     for a,b in zip(standard["frames"],reopened["frames"]):
         assert a == b
     print("native review bundle preserves exact previews scopes authored scene and rejects occupied outputs",flush=True)
+
+    call("set_playback",marker=0,playing=False)
+    smooth = call("create_object",type="folder",name="smooth motion parent",
+                  values={"POS_X":-26,"POS_Y":18,"POS_Z":8})["save_id"]
+    child = call("create_object",type="cube",name="parented motion subject",parent_save_id=smooth,
+                 values={"POS_X":4,"RGB_MUL":"#ffd040"})["save_id"]
+    pop = call("create_object",type="cube",name="intentional motion pop",
+               values={"POS_X":-6,"POS_Y":25,"POS_Z":8,"RGB_MUL":"#40ff50"})["save_id"]
+    frames = [0,2,4,6,8,10]
+    for f in frames:
+        call("add_keyframe",save_id=smooth,frame=f,values={"POS_X":-26+f,"TRANSITION":"linear"})
+        call("add_keyframe",save_id=pop,frame=f,values={"POS_X":55 if f==6 else -6+f,"TRANSITION":"linear"})
+    ids.extend((smooth,child,pop))
+    call("set_playback",marker=7,playing=False)
+    call("select_timelines",save_ids=[companion])
+    saved = call("project_action",action="save")
+    assert saved["saved"]
+    project = Path(saved["path"])
+    original = snapshot()
+    context = call("get_shot_context",camera_save_id=camera,start_frame=0,end_frame=10)
+
+    targets = [smooth,child,pop]
+    speed,jerk = 100.0,5000.0
+    direct = call("sample_timeline_motion",save_ids=targets,frames=frames,
+                  speed_spike_threshold=speed,jerk_spike_threshold=jerk)
+    assert snapshot() == original
+    assert direct["frame_count"] == len(frames)
+    assert [row["save_id"] for row in direct["timelines"]] == targets
+    parent_motion,child_motion,pop_motion = direct["timelines"]
+    for row in (parent_motion,child_motion):
+        assert not row["speed_spikes"] and not row["jerk_spikes"]
+        assert [s["frame"] for s in row["samples"]] == frames
+    assert [s["world_pos"][0] for s in parent_motion["samples"]] == [-26+f for f in frames]
+    assert [s["world_pos"][0] for s in child_motion["samples"]] == [-22+f for f in frames]
+    assert pop_motion["speed_spikes"] and pop_motion["jerk_spikes"]
+    assert any(s["frame"]==6 for s in pop_motion["speed_spikes"])
+    assert all(s["value"]>jerk for s in pop_motion["jerk_spikes"])
+
+    motion = {"targets":targets,"speed_spike_threshold":speed,"jerk_spike_threshold":jerk,"native":direct}
+    args = []
+    for sid in targets:
+        args.extend(("--motion-target",sid))
+    args.extend(("--speed-spike-threshold",str(speed),"--jerk-spike-threshold",str(jerk)))
+    ordinary = verify_bundle(root/"motion-control","standard",1)
+    enhanced = verify_bundle(root/"motion-review","standard",1,extra=args,expected_motion=motion)
+    assert enhanced["frames"] == ordinary["frames"]
+    assert {k:v for k,v in enhanced.items() if k!="motion"} == ordinary
+
+    for label,extra in (
+        ("motion-missing",("--motion-target","missing-motion-id")),
+        ("motion-duplicate",("--motion-target",smooth,"--motion-target",smooth)),
+        ("motion-empty",("--motion-target","")),
+        ("motion-negative-threshold",("--motion-target",smooth,"--speed-spike-threshold","-1")),
+        ("motion-nan-threshold",("--motion-target",smooth,"--jerk-spike-threshold","NaN")),
+        ("motion-threshold-without-target",("--speed-spike-threshold","100")),
+        ("motion-too-many",tuple(arg for i in range(33) for arg in ("--motion-target",str(i)))),
+    ):
+        out = root/label
+        invoke(out,camera,frames,extra=extra,ok=False)
+        assert not out.exists() and snapshot() == original
+    print("native shot review motion evidence matches exact direct samples and previews without scene changes",flush=True)
 
 if temporary is not None:
     temporary.cleanup()

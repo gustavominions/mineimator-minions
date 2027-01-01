@@ -247,9 +247,6 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	int ModelRebindStageCandidate = 0;
-	IntType ModelRebindStageBuilds = 0, ModelRebindStageIndexed = 0;
-
 	RealType temp_update_model_timeline_parts(ScopeAny self)
 	{
 		if (sVar(model_file) == null_)
@@ -262,7 +259,7 @@ namespace CppProject
 			if (self->temp != self.otherId)
 				continue;
 			const auto& name = self->model_part_name;
-			if (ModelRebindStageCandidate && name.IsString() && !name.IsVariantRef())
+			if (name.IsString() && !name.IsVariantRef())
 			{
 				if (!checked && ++queries >= 64)
 				{
@@ -285,13 +282,10 @@ namespace CppProject
 							if (!index.contains(key))
 								index.insert(key, part->id);
 						}
-						if (indexed)
-							++ModelRebindStageBuilds;
 					}
 				}
 				if (indexed)
 				{
-					++ModelRebindStageIndexed;
 					const auto it = index.constFind(name.Str().GetId());
 					if (it != index.constEnd())
 						self->model_part = it.value();

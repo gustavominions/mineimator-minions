@@ -213,6 +213,12 @@ namespace CppProject
 				
 				sArr(block_sheet_texture_material)[e_block_sheet_STATIC16] = texture_duplicate(sArr(block_sheet_texture).Value(e_block_sheet_STATIC16));
 				sArr(block_sheet_texture_normal)[e_block_sheet_STATIC16] = texture_duplicate(sArr(block_sheet_texture).Value(e_block_sheet_STATIC16));
+				if (sInt(colormap_grass_texture) != null_)
+					texture_free(sInt(colormap_grass_texture));
+				if (sInt(colormap_foliage_texture) != null_)
+					texture_free(sInt(colormap_foliage_texture));
+				if (sInt(colormap_dry_foliage_texture) != null_)
+					texture_free(sInt(colormap_dry_foliage_texture));
 				sInt(colormap_grass_texture) = texture_duplicate(idInt(global::mc_res, colormap_grass_texture));
 				sInt(colormap_foliage_texture) = texture_duplicate(idInt(global::mc_res, colormap_foliage_texture));
 				sInt(colormap_dry_foliage_texture) = texture_duplicate(idInt(global::mc_res, colormap_dry_foliage_texture));
@@ -320,7 +326,8 @@ namespace CppProject
 			
 			case e_res_type_FONT:
 			{
-				if (font_exists(sInt(font)))
+				const bool replacingFont = font_exists(sInt(font));
+				if (replacingFont)
 					font_delete(sInt(font));
 				if (font_exists(sInt(font_preview)))
 					font_delete(sInt(font_preview));
@@ -335,6 +342,23 @@ namespace CppProject
 					sInt(font_preview) = new_minecraft_font(self);
 					sInt(font_no_aa) = new_minecraft_font(self);
 					sBool(font_minecraft) = true;
+				}
+				else
+					sBool(font_minecraft) = false;
+				if (replacingFont)
+				{
+					withAll (obj_timeline, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_particle_type, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_preview, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
+					withAll (obj_bench_settings, noone)
+						if (self->text_res == res)
+							self->text_res = null_;
 				}
 				break;
 			}

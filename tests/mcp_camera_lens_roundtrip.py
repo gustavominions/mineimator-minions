@@ -192,7 +192,7 @@ def history_sentinel(ids,before_sentinel,expected,after,cube,state):
     call("select_timelines",save_ids=[cube])
     return undo==before_sentinel and after==expected
 def strip(row):
-    return {key:value for key,value in row.items() if key not in ("camera_save_id","requested_focal_length_mm","changed")}
+    return {key:value for key,value in row.items() if key not in ("requested_focal_length_mm","changed")}
 def safe_target_change(before,after,camera,allowed):
     assert set(before)==set(after)
     for sid in before:
@@ -236,7 +236,8 @@ with tempfile.TemporaryDirectory(prefix="minions-lens-roundtrip-") as tmp:
         if rejected:
             assert after==prior and current==app and actual==read
         else:
-            assert result["requested_focal_length_mm"]==args["focal_length_mm"] and strip(result)==actual
+            assert result["requested_focal_length_mm"]==args["focal_length_mm"],(args,result)
+            assert strip(result)==actual,(args,result,actual)
             safe_target_change(prior,after,camera,{frame})
             state_isolated(app,current)
         exact=not rejected and not result["changed"] and after==prior and current==app and actual==read
@@ -264,8 +265,9 @@ with tempfile.TemporaryDirectory(prefix="minions-lens-roundtrip-") as tmp:
     else:
         assert result["undo_grouped"] and len(result["targets"])==len(targets)
         for row,args in zip(result["targets"],targets):
-            assert row["requested_focal_length_mm"]==args["focal_length_mm"]
-            assert strip(row)==lens(camera,args["frame"],args["sensor_height_mm"])
+            actual_read=lens(camera,args["frame"],args["sensor_height_mm"])
+            assert row["requested_focal_length_mm"]==args["focal_length_mm"],(args,row)
+            assert strip(row)==actual_read,(args,row,actual_read)
         safe_target_change(before,after,camera,set(frames))
         state_isolated(state,app)
     batch_exact=not rejected and result["changed"]==0 and all(not row["changed"] for row in result["targets"]) and after==before and app==state and fovs(camera)==raw_fov and all(strip(row)==read for row,read in zip(result["targets"],reads))

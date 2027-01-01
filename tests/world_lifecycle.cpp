@@ -2306,7 +2306,7 @@ namespace CppProject
 	static void CheckNativeCustomDepthSort(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
-		for(int fixture:{8,128,1024,4096,-1024})
+		for(int fixture:{8,128,256,512,1024,4096,-254,-255,-1024})
 		{
 			const bool shared=fixture<0;
 			const int count=shared?-fixture:fixture;
@@ -2572,7 +2572,7 @@ namespace CppProject
 			for(int v=0;v<4;++v)reference.append(draw(v,e_renderer_STANDARD,e_render_pass_COMBINED,QString("ref-%1").arg(v),0));
 			check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"reference-repeat",0).image==reference[0].image,
 				"native original custom render reference unstable");
-			if(count==128&&!shared)
+			if((count==128||count==512)&&!shared)
 			{
 				auto diff=[](const QImage& a,const QImage& b){
 					int pixels=0;
@@ -2660,6 +2660,15 @@ namespace CppProject
 				check(restored.image==reference[0].image&&restored.order==reference[0].order,
 					"native full workload custom depth overlap restore changed pixels/order");
 			}
+			IntType genuineCustom=0;
+			for(IntType id:nativeList(global::render_list_custom))
+				if(ObjTypeOpt(obj_timeline,id)->render_depth_custom_current>0)++genuineCustom;
+			check(genuineCustom==customNegative+customPositive+(shared?1:0),"native actual custom depth count changed");
+			if(shared&&(count==254||count==255))
+				check(genuineCustom==count+1,"native exact custom threshold fixture did not include owner");
+			const bool expectBulk=genuineCustom>=256;
+			std::fprintf(stderr,"CUSTOM_DEPTH_THRESHOLD parts=%d shared=%d custom=%lld bulk=%d\n",
+				count,int(shared),(long long)genuineCustom,int(expectBulk));
 			const int modes[]={0,1,1,0};
 			const int repetitions=count>=4096?3:5;
 			for(int phase=0;phase<4;++phase)
@@ -2676,7 +2685,7 @@ namespace CppProject
 						check(actual.image==reference[v].image&&actual.order==reference[v].order,
 							"native custom depth actual camera-motion image/order changed");
 						check(actual.calls>0,"native camera motion did not rebuild depth list");
-						check((modes[phase]&&count>=128)?actual.sorted>0:actual.sorted==0,
+						check((modes[phase]&&expectBulk)?actual.sorted>0:actual.sorted==0,
 							"native custom depth bulk path not exercised");
 						elapsed+=actual.total;depth+=actual.depth;
 						if(rep>=0){calls+=actual.calls;sorted+=actual.sorted;}
@@ -2689,7 +2698,7 @@ namespace CppProject
 					double(depthTimes[depthTimes.size()/2])/1e6,(long long)calls,(long long)sorted);
 				std::fflush(stderr);
 			}
-			if(count==128&&!shared)
+			if(count==512&&!shared)
 			{
 				for(IntType renderer:{IntType(e_renderer_STANDARD),IntType(e_renderer_REALISTIC)})
 					for(IntType pass:{IntType(e_render_pass_COMBINED),IntType(e_render_pass_DEPTH)})
@@ -2710,8 +2719,16 @@ namespace CppProject
 				check(CustomDepthStageCalls==calls&&oracle(lookup(cameraSave)->render_depth_list)==cameraOrder,
 					"native unchanged owner cache unexpectedly rebuilt");
 				CustomDepthStageProfile=false;
-				const auto beforeMalformed=partsRows[100]->render_depth_current;
-				partsRows[100]->render_depth_current=std::numeric_limits<RealType>::infinity();
+				obj_timeline* invalid=nullptr;
+				IntType seen=0;
+				for(IntType id:nativeList(global::render_list_custom))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,id);
+					if(row->render_depth_custom_current>0&&++seen==300){invalid=row;break;}
+				}
+				check(invalid&&expectBulk,"native late malformed depth guard fixture unavailable");
+				const auto beforeMalformed=invalid->render_depth_current;
+				invalid->render_depth_current=std::numeric_limits<RealType>::infinity();
 				global::render_list_default_update=true;
 				CustomDepthStageCandidate=0;render_update_depth_list(StringType("image"));
 				const auto malformed=oracle(global::_app->render_depth_list);
@@ -2721,7 +2738,7 @@ namespace CppProject
 				check(CustomDepthStageFallbacks>0&&CustomDepthStageSorted==0&&oracle(global::_app->render_depth_list)==malformed,
 					"native nonfinite custom depth fallback changed original order");
 				CustomDepthStageProfile=false;
-				partsRows[100]->render_depth_current=beforeMalformed;global::render_list_default_update=true;
+				invalid->render_depth_current=beforeMalformed;global::render_list_default_update=true;
 			}
 			check(global::_app->history_pos==hp&&global::_app->history_amount==ha,
 				"native render depth capture changed history");

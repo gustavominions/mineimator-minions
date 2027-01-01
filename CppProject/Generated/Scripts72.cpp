@@ -81,7 +81,8 @@ namespace CppProject
 				IntType index;
 			};
 			std::vector<CustomEntry> pending;
-			BoolType eligible=CustomDepthStageCandidate&&bulk;
+			constexpr IntType customThreshold=256;
+			BoolType eligible=CustomDepthStageCandidate&&ds_list_size(global::render_list_custom)>=customThreshold;
 			IntType customSeen=0,customSorted=0,customFallbacks=0;
 			auto insertCustom=[&](const VarType& tl)
 			{
@@ -161,6 +162,11 @@ namespace CppProject
 					ds_list_insert(list, (IntType)(lo), tl);
 				}
 				
+			}
+			if(customSeen<customThreshold)
+			{
+				for(const auto& entry:pending)insertCustom(entry.timeline);
+				pending.clear();
 			}
 			if(!pending.empty())
 			{

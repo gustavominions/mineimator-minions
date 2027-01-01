@@ -828,7 +828,132 @@ namespace CppProject
 				MatrixOrderStageCandidate = 0;
 				update();
 				verifyCube("baseline before render");
+				const auto rawTrace = trace(global::_app->project_matrix_order_cache);
+				const auto rawTransforms = snapshot();
+				const QString defaultProbe = directory.filePath("default-target-probe.miproject");
+				const QString targetName = DsList(global::value_name_list).Value(e_value_POS_TARGET).ToStr().QStr();
+				const QString cubeModifierSave = modifier->save_id.ToStr().QStr();
+				const QString headSave = nodes.first()->save_id.ToStr().QStr();
+				const QString tailSave = nodes.last()->save_id.ToStr().QStr();
+				auto jsonRow = [&](const QByteArray& data, const QString& sid) {
+					const auto rows = QJsonDocument::fromJson(data).object()["timelines"].toArray();
+					for (const auto& row : rows)
+						if (row.toObject()["id"].toString() == sid)
+							return row.toObject();
+					throw QString("native saved timeline missing: ") + sid;
+				};
+				auto readFile = [&](const QString& path) {
+					QFile f(path);
+					check(f.open(QIODevice::ReadOnly), "native probe file missing: " + path);
+					return f.readAll();
+				};
+				check(project_save(scope, StringType(defaultProbe)), "default-only probe save failed");
+				const auto defaultBytes = readFile(defaultProbe);
+				const auto rawRow = jsonRow(defaultBytes, cubeModifierSave);
+				check(rawRow["animated"].toBool() && rawRow["keyframes"].toObject().isEmpty() &&
+					rawRow["default_values"].toObject()[targetName].toString() == headSave,
+					"default-only probe did not serialize actual animated default target");
+				std::fprintf(stderr, "MATRIX_PERSIST_STAGE default-only saved modifier=%s target=%s parent=%s\n",
+					qPrintable(cubeModifierSave), qPrintable(headSave), qPrintable(rawRow["parent"].toString()));
+				std::fflush(stderr);
+
+				struct AuthoredReference { QString modifier, owner, target; };
+				QVector<AuthoredReference> references;
+				QVector<obj_timeline*> authoredModifiers = modifiers;
+				authoredModifiers.append(modifier);
+				global::_app->timeline_marker = IntType(0);
+				for (auto* m : authoredModifiers)
+				{
+					check(m && m->animated > 0 && ds_list_size(m->keyframe_list) == 0,
+						"native modifier must be animated without existing authored keys");
+					const VarType target = m->value.Value(e_value_POS_TARGET);
+					const auto* owner = ObjTypeOpt(obj_timeline, m->parent.ToInt());
+					check(owner != nullptr, "native modifier owner missing");
+					QString targetSave;
+					if (target != null_)
+					{
+						const auto* targetObject = ObjTypeOpt(obj_timeline, target.ToInt());
+						check(targetObject != nullptr, "native modifier target missing");
+						targetSave = targetObject->save_id.ToStr().QStr();
+					}
+					references.append({m->save_id.ToStr().QStr(), owner->save_id.ToStr().QStr(), targetSave});
+					const auto* key = ObjTypeOpt(obj_keyframe, tl_keyframe_add(ScopeAny(m->id), IntType(0)));
+					check(key && key->position == IntType(0) && key->value.Value(e_value_POS_TARGET) == target,
+						"native frame zero modifier authoring lost target: " + references.last().modifier);
+					// The edit path stores animated object references in frame values, not defaults.
+					m->value_default[e_value_POS_TARGET] = null_;
+					m->keyframe_value_cache_valid = false;
+				}
+				auto stableOrder = [&](const QVector<IntType>& order) {
+					QStringList stable;
+					for (IntType id : order)
+					{
+						const auto* tl = ObjTypeOpt(obj_timeline, id);
+						check(tl != nullptr, "missing ordered native timeline");
+						stable.append(tl->save_id.ToStr().QStr());
+					}
+					return stable;
+				};
+				auto verifyReferenceRows = [&](const QByteArray& data) {
+					for (const auto& ref : references)
+					{
+						const auto row = jsonRow(data, ref.modifier);
+						const auto frame = row["keyframes"].toObject()["0"].toObject();
+						check(row["animated"].toBool() && row["parent"].toString() == ref.owner &&
+							row["keyframes"].toObject().contains("0"),
+							"saved native modifier frame/owner missing: " + ref.modifier);
+						if (!ref.target.isEmpty())
+							check(frame[targetName].toString() == ref.target,
+								"saved native modifier frame target missing: " + ref.modifier);
+						else
+							check(!frame.contains(targetName) || frame[targetName].toString() == "null" || frame[targetName].isNull(),
+								"unexpected saved frame target: " + ref.modifier);
+						check(!row["default_values"].toObject().contains(targetName) ||
+							row["default_values"].toObject()[targetName].toString() == "null" ||
+							row["default_values"].toObject()[targetName].isNull(),
+							"animated modifier still has default object target: " + ref.modifier);
+					}
+					std::fprintf(stderr, "MATRIX_PERSIST_STAGE saved frame-zero modifier references count=%d cube=%s target=%s\n",
+						references.size(), qPrintable(cubeModifierSave), qPrintable(headSave));
+					std::fflush(stderr);
+				};
+				auto verifyNativeReferences = [&](const QString& phase) {
+					for (const auto& ref : references)
+					{
+						const auto* m = ObjTypeOpt(obj_timeline, save_id_find(StringType(ref.modifier)).ToInt());
+						const IntType owner = save_id_find(StringType(ref.owner)).ToInt();
+						const IntType target = ref.target.isEmpty() ? IntType(null_) :
+							save_id_find(StringType(ref.target)).ToInt();
+						check(m && ObjTypeOpt(obj_timeline, owner) && m->parent == owner &&
+							m->modifier_type == e_modifier_COPY_POS && ds_list_size(m->keyframe_list) == 1,
+							phase + ": modifier parent/keyframe missing " + ref.modifier);
+						const auto* key = ObjTypeOpt(obj_keyframe, DsList(m->keyframe_list).Value(0).ToInt());
+						check(key && key->position == IntType(0) && (ref.target.isEmpty() ||
+							ObjTypeOpt(obj_timeline, target)) && key->value.Value(e_value_POS_TARGET) == target &&
+							m->value.Value(e_value_POS_TARGET) == target && m->value_default.Value(e_value_POS_TARGET) == null_,
+							phase + ": modifier key/current/default reference mismatch " + ref.modifier);
+						const auto* p = ObjTypeOpt(obj_timeline, owner);
+						check(p->modifier_values_applied && p->value.Value(e_value_POS_TARGET) == target,
+							phase + ": owner did not apply frame target " + ref.owner);
+					}
+					const auto* head = ObjTypeOpt(obj_timeline, save_id_find(StringType(headSave)).ToInt());
+					const auto* tail = ObjTypeOpt(obj_timeline, save_id_find(StringType(tailSave)).ToInt());
+					check(head && tail && head->world_pos.Value(X_).ToReal() == 7 &&
+						tail->world_pos.Value(X_).ToReal() == 7, phase + ": chain endpoints no longer at x=7");
+					std::fprintf(stderr, "MATRIX_PERSIST_STAGE %s references=%d head_x=%.17g tail_x=%.17g cube_x=%.17g\n",
+						qPrintable(phase), references.size(), head->world_pos.Value(X_).ToReal(),
+						tail->world_pos.Value(X_).ToReal(), cube->world_pos.Value(X_).ToReal());
+					std::fflush(stderr);
+				};
+				tl_modifier_update_values();
+				update();
+				verifyCube("baseline after native frame-zero authoring");
+				check(trace(global::_app->project_matrix_order_cache) == rawTrace,
+					"native animated frame authoring changed dependency order");
+				compareBytes("native frame authoring actual transforms", rawTransforms, snapshot());
+				verifyNativeReferences("authored frame-zero");
 				const auto traceA = trace(global::_app->project_matrix_order_cache);
+				const auto stableA = stableOrder(traceA);
 				const auto transformsA = snapshot();
 				const auto warmup = draw("legacy-warm-up");
 				verifyCube("baseline after renderer warm-up");
@@ -841,6 +966,7 @@ namespace CppProject
 				const bool repeatExact = compareImage("legacy-render-repeat", imageA, imageRepeat);
 				check(project_save(scope), "baseline native matrix project save failed");
 				const auto bytesA = read();
+				verifyReferenceRows(bytesA);
 				update();
 				verifyCube("baseline after save and cold transform");
 				check(trace(global::_app->project_matrix_order_cache) == traceA, "baseline after save changed dependency order");
@@ -881,11 +1007,25 @@ namespace CppProject
 					"native cube render control did not show the constrained cube");
 				cube->hide = false;
 				render_world_changed();
+				MatrixOrderStageCandidate = 0;
 				check(project_load(scope, StringType(filename), true), "native matrix project reopen failed");
 				tl_modifier_update_values();
 				update();
 				cube = ObjTypeOpt(obj_timeline, save_id_find(cubeSave).ToInt());
-				verifyCube("reopened native graph");
+				verifyCube("reopened legacy graph");
+				verifyNativeReferences("reopened legacy graph");
+				const auto reopenedTrace = trace(global::_app->project_matrix_order_cache);
+				check(stableOrder(reopenedTrace) == stableA, "reopened legacy stable order changed");
+				const auto reopenedTransforms = snapshot();
+				MatrixOrderStageCandidate = 1;
+				MatrixOrderStageAttempted = MatrixOrderStageAccepted = 0;
+				update();
+				verifyCube("reopened candidate graph");
+				verifyNativeReferences("reopened candidate graph");
+				check(MatrixOrderStageAttempted == 1 && MatrixOrderStageAccepted == 1 &&
+					trace(global::_app->project_matrix_order_cache) == reopenedTrace,
+					"reopened candidate exact order or scheduler acceptance changed");
+				compareBytes("reopened candidate actual native transforms", reopenedTransforms, snapshot());
 				const auto reopenedWarmup = draw("reopened-warm-up");
 				verifyCube("reopened graph after renderer warm-up");
 				const auto reopened = draw("reopened");
@@ -899,6 +1039,40 @@ namespace CppProject
 					"native reopened graph rendered pixels changed");
 				check(project_save(scope), "native reopened matrix project save failed");
 				compareBytes("native reopened matrix project saved bytes", bytesA, read());
+
+				MatrixOrderStageCandidate = 0;
+				check(project_load(scope, StringType(defaultProbe), true), "legacy default-only fixture reopen failed");
+				tl_modifier_update_values();
+				update();
+				cube = ObjTypeOpt(obj_timeline, save_id_find(cubeSave).ToInt());
+				const auto* defaultModifier = ObjTypeOpt(obj_timeline, save_id_find(StringType(cubeModifierSave)).ToInt());
+				const auto* defaultHead = ObjTypeOpt(obj_timeline, save_id_find(StringType(headSave)).ToInt());
+				check(cube && defaultModifier && defaultHead &&
+					defaultModifier->parent == cube->id && ds_list_size(defaultModifier->keyframe_list) == 0,
+					"default-only diagnostic fixture lost its owner/modifier");
+				const auto defaultTarget = defaultModifier->value_default.Value(e_value_POS_TARGET);
+				const auto currentTarget = defaultModifier->value.Value(e_value_POS_TARGET);
+				const auto ownerTarget = cube->value.Value(e_value_POS_TARGET);
+				const RealType defaultX = cube->world_pos.Value(X_).ToReal();
+				std::fprintf(stderr, "MATRIX_PERSIST_STAGE default-only legacy saved-target=%s runtime-target-id=%lld default-type=%d default=%s current-type=%d current=%s owner-type=%d owner=%s head_x=%.17g cube_x=%.17g\n",
+					qPrintable(headSave), (long long)defaultHead->id, int(defaultTarget.GetType()), qPrintable(defaultTarget.ToStr().QStr()),
+					int(currentTarget.GetType()), qPrintable(currentTarget.ToStr().QStr()),
+					int(ownerTarget.GetType()), qPrintable(ownerTarget.ToStr().QStr()),
+					defaultHead->world_pos.Value(X_).ToReal(), defaultX);
+				std::fflush(stderr);
+				const auto defaultTransforms = snapshot();
+				const VarType legacyDefaultOrder = global::_app->project_matrix_order_cache;
+				MatrixOrderStageCandidate = 1;
+				update();
+				check(cube->world_pos.Value(X_).ToReal() == defaultX &&
+					defaultModifier->value_default.Value(e_value_POS_TARGET) == defaultTarget &&
+					defaultModifier->value.Value(e_value_POS_TARGET) == currentTarget &&
+					cube->value.Value(e_value_POS_TARGET) == ownerTarget,
+					"candidate changed preexisting default-only loader behavior");
+				compareBytes("default-only diagnostic legacy/candidate transforms", defaultTransforms, snapshot());
+				check(global::_app->project_matrix_order_cache == legacyDefaultOrder,
+					"candidate changed default-only diagnostic dependency order");
+				std::fprintf(stderr, "MATRIX_PERSIST_STAGE default-only legacy/candidate behavior exact, cube_x=%.17g\n", defaultX);
 				std::fprintf(stderr, "native matrix order exact render save and reopen passed\n");
 				std::fflush(stderr);
 				MatrixOrderStageCandidate = 0;

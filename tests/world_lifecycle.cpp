@@ -3499,12 +3499,17 @@ namespace CppProject
 				ModelTreeReloadStageCandidate=mode;ModelTreeReloadStageProfile=true;
 				ModelTreeReloadStageNs=ModelTreeReloadStageLookupNs=ModelTreeReloadStageFileHits=ModelTreeReloadStageOwnerHits=0;
 				const IntType pos=global::_app->history_pos,amount=global::_app->history_amount;
+				check(pos==0&&amount==0,"native model reload history was not empty before trial");
 				QElapsedTimer timer;timer.start();action_res_reload(scope);const qint64 elapsed=timer.nsecsElapsed();
 				ModelTreeReloadStageProfile=false;
 				check(resource==ObjTypeOpt(obj_resource,id)&&resource->save_id==resSave&&resource->ready,
 					"native actual resource reload identity changed");
-				check(global::_app->history_pos==pos+1&&global::_app->history_amount==amount+1,
-					"native model reload did not record exactly one history action");
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,
+					QString("native model reload history expected (pos=0,amount=1), actual (%1,%2)")
+						.arg(global::_app->history_pos).arg(global::_app->history_amount));
+				const auto* entry=ObjTypeOpt(obj_history,global::_app->history.Value(0).ToInt());
+				check(entry&&entry->script==ID_action_res_reload&&entry->save_res_edit==resSave,
+					"native model reload wrong history action/resource");
 				return elapsed;
 			};
 			const int modes[]={0,1,1,0};
@@ -3525,10 +3530,13 @@ namespace CppProject
 					if(rep==0)
 					{
 						check(draw(QString("phase-%1").arg(phase))==referenceImage,"native model reload actual image changed");
+						const VarType entry=global::_app->history.Value(0);
 						action_toolbar_undo(scope);
-						check(state(true)==referenceState,"native unchanged model reload undo changed state");
+						check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==entry&&state(true)==referenceState,
+							"native unchanged model reload undo changed history or state");
 						action_toolbar_redo(scope);
-						check(state(true)==referenceState,"native unchanged model reload redo changed state");
+						check(global::_app->history_pos==0&&global::_app->history_amount==1&&global::_app->history.Value(0)==entry&&state(true)==referenceState,
+							"native unchanged model reload redo changed history or state");
 						check(project_save(scope)&&read(project)==baseline&&read(modelPath)==source,
 							"native identical model reload changed canonical project/source bytes");
 					}
@@ -3579,14 +3587,17 @@ namespace CppProject
 					check(image!=referenceImage,"native changed model actual render positive control failed");
 					if(mode==0){changedReference=authored;changedImage=image;}
 					else check(authored==changedReference&&image==changedImage,"native model changed reload A/B state/render differs");
-					const auto historyPos=global::_app->history_pos;
+					const VarType historyEntry=global::_app->history.Value(0);
+					check(global::_app->history_pos==0&&global::_app->history_amount==1,"native changed model reload history missing");
 					action_toolbar_undo(scope);
-					check(global::_app->history_pos<historyPos,"native changed model reload undo missing");
+					check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==historyEntry,
+						"native changed model reload undo missing or replaced history entry");
 					const auto undone=state(false);
 					write(directory.filePath(QString("normalized-undo-%1.bin").arg(mode)),undone);
 					if(mode==0)undoReference=undone;else check(undone==undoReference,"native changed reload undo A/B differs");
 					action_toolbar_redo(scope);
-					check(global::_app->history_pos==historyPos,"native changed model reload redo missing");
+					check(global::_app->history_pos==0&&global::_app->history_amount==1&&global::_app->history.Value(0)==historyEntry,
+						"native changed model reload redo missing or replaced history entry");
 					const auto redone=state(false);
 					write(directory.filePath(QString("normalized-redo-%1.bin").arg(mode)),redone);
 					if(mode==0)redoReference=redone;else check(redone==redoReference,"native changed reload redo A/B differs");

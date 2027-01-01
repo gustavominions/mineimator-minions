@@ -217,7 +217,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST=1 timeout 240 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -160 "$run/editor.log"; exit 1; }
-          grep -F 'native queue success cancellation and failure downgrade realistic preview after idle' "$run/editor.log"
+          grep -F 'native restore viewport preview only after terminal export and preserve user toggle' "$run/editor.log"
 
       - name: save native viewport export evidence
         if: always()

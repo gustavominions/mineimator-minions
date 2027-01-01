@@ -5435,6 +5435,7 @@ namespace CppProject
 		static RealType marker;
 		static IntType activeCamera;
 		static BoolType selected;
+		static bool sawBetween = false;
 		if (!enabled)
 			return false;
 		if (phase < 0)
@@ -5503,6 +5504,9 @@ namespace CppProject
 				if (!QDir().mkpath(folder))
 					throw QString("could not create project");
 				global::_app->project_name = StringType("viewport-export");
+				global::_app->project_video_width = IntType(96);
+				global::_app->project_video_height = IntType(64);
+				global::_app->project_tempo = IntType(30);
 				global::_app->project_folder = StringType(folder);
 				global::_app->project_file = StringType(QDir(folder).filePath("viewport-export.miproject"));
 				cameraId = new_tl(e_tl_type_CAMERA);
@@ -5542,8 +5546,10 @@ namespace CppProject
 			auto* cancel = window->findChild<QPushButton*>("queueCancel");
 			auto* clear = window->findChild<QPushButton*>("queueClear");
 			auto* table = window->findChild<QTableWidget*>("queueJobs");
+			auto* sequenceFolder = window->findChild<QLineEdit*>("sequenceFolder");
+			auto* sequenceExport = window->findChild<QPushButton*>("sequenceExport");
 			if (!cameras || !path || !width || !height || !fps || !end || !renderer ||
-				!samples || !add || !run || !cancel || !clear || !table)
+				!samples || !add || !run || !cancel || !clear || !table || !sequenceFolder || !sequenceExport)
 				throw QString("missing queue controls");
 			if (phase == 1)
 			{
@@ -5571,13 +5577,39 @@ namespace CppProject
 				marker = global::_app->timeline_marker.ToReal();
 				activeCamera = global::_app->timeline_camera.ToInt();
 				selected = ObjTypeOpt(obj_timeline,cameraId)->selected;
+				if (scenario == 3)
+				{
+					output = QDir(directory.path()).filePath("direct-still.png");
+					global::_app->export_filename = StringType(output);
+					static_cast<obj_popup*>(Obj(global::_app->popup_exportimage))->renderer = e_renderer_QUICK;
+					global::render_hidden = false;
+					global::render_background = true;
+					global::render_watermark = false;
+					export_start(scope, StringType("export_image"));
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image")
+						throw QString("native direct still did not start");
+					phase = 3;
+					return true;
+				}
 				width->setValue(scenario == 0 ? 96 : 192);
 				height->setValue(scenario == 0 ? 64 : 128);
 				fps->setValue(30);
-				end->setValue(scenario == 0 ? 4 : 120);
+				end->setValue(scenario == 0 ? 12 : scenario == 4 ? 30 : 120);
 				renderer->setCurrentIndex(renderer->findData(QString(scenario == 0 ? "quick" : "realistic")));
 				if (scenario != 0)
 					samples->setValue(2);
+				if (scenario == 4)
+				{
+					output = QDir(directory.path()).filePath("direct-toggle-sequence");
+					sequenceFolder->setText(output);
+					if (!sequenceExport->isEnabled())
+						throw QString("native direct sequence control disabled");
+					sequenceExport->click();
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image_sequence")
+						throw QString("native direct sequence did not start");
+					phase = 2;
+					return true;
+				}
 				output = QDir(directory.path()).filePath(QString("case-%1.mp4").arg(scenario));
 				path->setText(output);
 				add->click();
@@ -5594,7 +5626,22 @@ namespace CppProject
 			}
 			else if (phase == 2)
 			{
-				if (!lastExport.Active() || table->item(0,3)->text() != "running")
+				if (!lastExport.Active())
+					return true;
+				if (scenario == 4)
+				{
+					if (main->renderer != e_renderer_STANDARD)
+						throw QString("preview pressure not suspended during direct sequence");
+					second->show = true;
+					global::_app->setting_view_second_show = true;
+					view_toggle_render(scope);
+					if (second->renderer != e_renderer_REALISTIC || main->renderer != e_renderer_STANDARD)
+						throw QString("deliberate secondary viewport toggle failed");
+					viewState = projection();
+					phase = 3;
+					return true;
+				}
+				if (table->item(0,3)->text() != "running")
 					return true;
 				if (scenario == 1)
 				{
@@ -5612,9 +5659,41 @@ namespace CppProject
 				}
 				phase = 3;
 			}
-			else if (phase == 3)
+			else if (phase == 3 || phase == 4)
 			{
-				if (lastExport.Active() || global::_app->window_state != "" || !clear->isEnabled())
+				if (scenario == 0 && QFileInfo::exists(output) && !QFileInfo::exists(secondOutput))
+				{
+					if (main->renderer != e_renderer_STANDARD || second->renderer != e_renderer_QUICK)
+						throw QString("realistic preview restored between queued jobs");
+					sawBetween = true;
+				}
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				if (scenario >= 3)
+				{
+					if (phase == 3)
+					{
+						phase = 4;
+						return true;
+					}
+					if (lastExport.phase != ExportPhase::Succeeded || table->rowCount())
+						throw QString("direct export did not succeed outside queue");
+					if (scenario == 3)
+					{
+						const QImage image(output);
+						if (image.isNull() || image.size() != QSize(96,64))
+							throw QString("invalid native direct still");
+					}
+					else
+					{
+						const QDir frames(output);
+						if (frames.entryList(QDir::Files).size() != 30)
+							throw QString("invalid native direct sequence");
+					}
+				}
+				else
+				{
+				if (!clear->isEnabled())
 					return true;
 				const QString expected = scenario == 0 ? "succeeded" : scenario == 1 ? "cancelled" : "failed";
 				if (table->item(0,3)->text() != expected ||
@@ -5622,6 +5701,8 @@ namespace CppProject
 					return true;
 				if (scenario == 0)
 				{
+					if (!sawBetween)
+						throw QString("queue boundary not observed");
 					for (const QString& file : {output,secondOutput})
 						if (read(file).mid(4,4) != "ftyp")
 							throw QString("bad successful native video");
@@ -5633,27 +5714,31 @@ namespace CppProject
 				}
 				else if (read(output) != "keep")
 					throw QString("failed destination overwritten");
+				}
 				if (projection() != viewState || global::_app->timeline_marker.ToReal() != marker ||
 					global::_app->timeline_camera.ToInt() != activeCamera ||
 					ObjTypeOpt(obj_timeline,cameraId)->selected != selected || global::_app->project_changed ||
 					read(project) != source)
 					throw QString("export changed projection, camera, selection, marker or source");
-				const bool secondary = scenario == 1;
-				const IntType expectedMain = secondary ? e_renderer_QUICK : e_renderer_STANDARD;
-				const IntType expectedSecond = secondary ? e_renderer_STANDARD : (scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
-				std::fprintf(stderr,"native viewport export baseline %d main=%lld second=%lld\n",scenario,
+				const IntType expectedMain = scenario == 1 ? e_renderer_QUICK : scenario == 4 ? e_renderer_STANDARD : e_renderer_REALISTIC;
+				const IntType expectedSecond = scenario == 1 || scenario == 4 ? e_renderer_REALISTIC :
+					(scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
+				std::fprintf(stderr,"native viewport export restored %d main=%lld second=%lld\n",scenario,
 					static_cast<long long>(main->renderer.ToInt()),static_cast<long long>(second->renderer.ToInt()));
 				std::fflush(stderr);
 				if (main->renderer != expectedMain || second->renderer != expectedSecond)
 					throw QString("unexpected native viewport renderer after terminal export");
-				clear->click();
-				if (table->rowCount())
-					throw QString("queue not cleared");
-				if (++scenario < 3)
+				if (scenario < 3)
+				{
+					clear->click();
+					if (table->rowCount())
+						throw QString("queue not cleared");
+				}
+				if (++scenario < 5)
 					phase = 1;
 				else
 				{
-					std::fprintf(stderr,"native queue success cancellation and failure downgrade realistic preview after idle\n");
+					std::fprintf(stderr,"native restore viewport preview only after terminal export and preserve user toggle\n");
 					std::fflush(stderr);
 					phase = -1;
 					qApp->exit(0);

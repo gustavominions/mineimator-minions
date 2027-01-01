@@ -531,6 +531,8 @@ namespace CppProject
 		return false;
 	}
 	
+	bool NativeMatrixOracleLegacy = false;
+
 	static bool tl_update_matrix_order_remaining(IntType tlamount, IntType indexmap,
 		const ArrType& dependencies, const ArrType& ordered, IntType count, ArrType& result)
 	{
@@ -686,7 +688,7 @@ namespace CppProject
 			if (!remainingChecked)
 			{
 				remainingChecked = true;
-				if (matrixorderadded && tlamount - matrixordercount >= 128 &&
+				if (!NativeMatrixOracleLegacy && matrixorderadded && tlamount - matrixordercount >= 128 &&
 					tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
 						matrix_ordered, matrixordercount, matrix_order))
 					break;

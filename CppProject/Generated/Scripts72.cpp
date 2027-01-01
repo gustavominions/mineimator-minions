@@ -67,29 +67,62 @@ namespace CppProject
 			const BoolType bulk = ds_list_size(global::render_list_custom) >= 64;
 			std::vector<DepthEntry> automatic;
 			BoolType finite = true;
+			struct CustomEntry
+			{
+				VarType timeline;
+				RealType depth;
+				IntType index;
+			};
+			std::vector<CustomEntry> pending;
+			constexpr IntType customThreshold=256;
+			BoolType eligible=ds_list_size(global::render_list_custom)>=customThreshold;
+			IntType customSeen=0;
+			auto insertCustom=[&](const VarType& tl)
+			{
+				IntType index, list;
+				RealType pos, lo, hi;
+				index = (idVar(tl, render_depth_current) < IntType(0)) ? RealType(IntType(0)) : RealType(IntType(1));
+				list = sVar(render_depth_list).Value(index);
+				lo = IntType(0);
+				hi = customcount.RealValue(index);
+				while (lo < hi)
+				{
+					pos = (IntType)((lo + hi) / IntType(2));
+					if (idVar(DsList(list).Value(pos), render_depth_current) <= idVar(tl, render_depth_current))
+						lo = pos + IntType(1);
+					else
+						hi = pos;
+					
+				}
+				
+				ds_list_insert(list, (IntType)(lo), tl);
+				customcount[index]++;
+			};
+			auto plainDepth=[](const VarType& depth)
+			{
+				constexpr IntType exactLimit=IntType(1)<<53;
+				return (depth.IsInt()&&depth.Int()>=-exactLimit&&depth.Int()<=exactLimit)||
+					(depth.IsReal()&&std::isfinite(depth.Real()));
+			};
 			for (IntType i = IntType(0); i < ds_list_size(global::render_list_custom); i++)
 			{
 				VarType tl = DsList(global::render_list_custom).Value(i);
 				if (idVar(tl, render_depth_custom_current) > 0)
 				{
-					IntType index, list;
-					RealType pos, lo, hi;
-					index = (idVar(tl, render_depth_current) < IntType(0)) ? RealType(IntType(0)) : RealType(IntType(1));
-					list = sVar(render_depth_list).Value(index);
-					lo = IntType(0);
-					hi = customcount.RealValue(index);
-					while (lo < hi)
+					const VarType& depth=idVar(tl,render_depth_current);
+					if(eligible&&!plainDepth(depth))
 					{
-						pos = (IntType)((lo + hi) / IntType(2));
-						if (idVar(DsList(list).Value(pos), render_depth_current) <= idVar(tl, render_depth_current))
-							lo = pos + IntType(1);
-						else
-							hi = pos;
-						
+						for(const auto& entry:pending)insertCustom(entry.timeline);
+						pending.clear();
+						eligible=false;
 					}
-					
-					ds_list_insert(list, (IntType)(lo), tl);
-					customcount[index]++;
+					if(eligible&&++customSeen>64)
+					{
+						const IntType index=(depth<IntType(0))?e_depth_list_NEGATIVE:e_depth_list_POSITIVE;
+						pending.push_back({tl,depth.ToReal(),index});
+					}
+					else
+						insertCustom(tl);
 				}
 				else
 				{
@@ -121,6 +154,35 @@ namespace CppProject
 					ds_list_insert(list, (IntType)(lo), tl);
 				}
 				
+			}
+			if(customSeen<customThreshold)
+			{
+				for(const auto& entry:pending)insertCustom(entry.timeline);
+				pending.clear();
+			}
+			if(!pending.empty())
+			{
+				for(IntType index:{IntType(e_depth_list_NEGATIVE),IntType(e_depth_list_POSITIVE)})
+				{
+					const IntType list=sVar(render_depth_list).Value(index);
+					std::vector<DepthEntry> sorted;
+					sorted.reserve(ds_list_size(list)+pending.size());
+					for(IntType i=0;i<ds_list_size(list);++i)
+					{
+						const VarType tl=DsList(list).Value(i);
+						sorted.push_back({tl,idVar(tl,render_depth_current).ToReal()});
+					}
+					const auto prefix=sorted.size();
+					for(const auto& entry:pending)
+						if(entry.index==index)sorted.push_back({entry.timeline,entry.depth});
+					if(sorted.size()==prefix)continue;
+					std::stable_sort(sorted.begin(),sorted.end(),[](const DepthEntry& a,const DepthEntry& b){
+						return a.distance<b.distance;
+					});
+					ds_list_clear(list);
+					for(const auto& entry:sorted)ds_list_add({list,entry.timeline});
+					customcount[index]=IntType(sorted.size());
+				}
 			}
 			if (!automatic.empty())
 			{

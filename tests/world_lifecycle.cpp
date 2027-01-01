@@ -2770,6 +2770,483 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativeCustomDepthSort(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		for(int fixture:{8,128,256,512,-254,-255})
+		{
+			const bool shared=fixture<0;
+			const int count=shared?-fixture:fixture;
+			project_reset(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "native model depth-order directory missing");
+			const QString project=directory.filePath("depth-order.miproject");
+			const QString modelPath=directory.filePath("rig.mimodel");
+			global::_app->project_folder=StringType(directory.path());
+			global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("depth-order");
+			QImage texture(64,64,QImage::Format_RGBA8888);
+			texture.fill(QColor(255,255,255,255));
+			check(texture.save(directory.filePath("rig.png")), "native model depth-order texture save failed");
+			QJsonArray parts;
+			for(int p=0;p<count;++p)
+			{
+				RealType depth=0;
+				if(!shared)
+				{
+					if(p==0)depth=1;else if(p==1)depth=2;
+					else if(p%7!=0)depth=(p%2?1:-1)*(1+((count-p)/4)*.25);
+				}
+				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"depth",depth},
+					{"position",QJsonArray{p<2?0:(p%8)*12,p<2?0:(p/8)%8*12,p==1?12:0}}};
+				if(p<3||p%64==0)
+					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
+						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
+				parts.append(part);
+			}
+			QFile f(modelPath);
+			const auto json=QJsonDocument(QJsonObject{{"name","depth-order rig"},{"texture","rig.png"},
+				{"texture_size",QJsonArray{64,64}},{"parts",parts}}).toJson(QJsonDocument::Compact);
+			check(f.open(QIODevice::WriteOnly)&&f.write(json)==json.size(), "native model depth-order model save failed");
+			f.close();
+			const IntType resId=new_res(scope,StringType(modelPath),e_res_type_MODEL);
+			auto* res=ObjTypeOpt(obj_resource,resId);
+			check(res, "native model resource creation failed");
+			res->loaded=true;
+			res_load(ScopeAny(resId));
+			project_reset_loaded(scope);
+			const IntType skinId=new_res(scope,StringType(directory.filePath("rig.png")),e_res_type_SKIN);
+			auto* skin=ObjTypeOpt(obj_resource,skinId);
+			check(skin,"native model skin resource creation failed");
+			skin->loaded=true;
+			res_load(ScopeAny(skinId));
+			project_reset_loaded(scope);
+			check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture),
+				"native imported diffuse skin texture missing");
+			const VarType skinSave=skin->save_id;
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+			check(bench,"native model bench missing");
+			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,
+				oldModel=bench->model,oldType=bench->type,oldTex=bench->model_tex;
+			const VarType embedded=res_get_model_texture(ScopeAny(resId),StringType("rig.png"));
+			std::fprintf(stderr,"native model texture model_res=%lld model_ready=%d embedded=%lld skin_res=%lld skin_texture=%lld previous_bench_tex=%lld\n",
+				(long long)resId,int(res->ready),(long long)embedded.ToInt(),
+				(long long)skinId,(long long)skin->model_texture,(long long)oldTex.ToInt());
+			std::fflush(stderr);
+			const auto before=Object::GetAll(ID_obj_timeline);
+			global::_app->bench_tab=e_bench_tab_MODEL;
+			global::_app->setting_place_new=false;
+			bench->type=e_temp_type_MODEL;
+			action_bench_model(scope,resId);
+			action_bench_model_tex(scope,skinId);
+			check(bench->model==resId&&bench->model_tex==skinId,"native bench model texture selection failed");
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=oldTab;
+			global::_app->setting_place_new=oldPlace;
+			bench->model=oldModel;
+			bench->type=oldType;
+			bench->model_tex=oldTex;
+			obj_timeline* root=nullptr;
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (!before.contains(id))
+					if (auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->type==e_tl_type_MODEL)
+						root=tl;
+			check(root && root->part_list!=null_,"native imported model root missing");
+			const IntType tempId=root->temp;
+			auto* temp=ObjTypeOpt(obj_template,tempId);
+			check(temp && temp->model_file!=null_ && temp->model_tex==skinId,
+				"native imported model template or authored skin override missing");
+			auto* model=ObjTypeOpt(obj_model_file,temp->model_file.ToInt());
+			check(model && ds_list_size(model->file_part_list)==count,"native imported model part count invalid");
+
+			const VarType rootSave=root->save_id;
+			auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+			check(camera,"native depth-order camera missing");
+			const VarType cameraSave=camera->save_id;
+			auto lookup=[&](const VarType& id){
+				auto* row=ObjTypeOpt(obj_timeline,save_id_find(id).ToInt());
+				check(row,"native render depth stable timeline missing");
+				return row;
+			};
+			auto rows=[&]{
+				QVector<obj_timeline*> result;
+				auto* parent=lookup(rootSave);
+				check(ds_list_size(parent->part_list)==count,"native render depth model part inventory changed");
+				for(IntType p=0;p<count;++p)
+				{
+					auto* row=ObjTypeOpt(obj_timeline,DsList(parent->part_list).Value(p).ToInt());
+					check(row&&row->type==e_tl_type_MODEL_PART&&row->part_of==parent->id&&
+						row->model_part_name==StringType(QString("joint-%1").arg(p)),"native render depth part identity changed");
+					result.append(row);
+				}
+				return result;
+			};
+			auto field=[](obj_timeline* row,IntType vid,const VarType& v){
+				row->value[vid]=v;row->value_default[vid]=v;
+			};
+			auto update=[&]{
+				tl_update_list(scope);project_update_counts();
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+					if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
+				tl_update_matrix(scope);
+			};
+			auto partsRows=rows();
+			if(shared)
+			{
+				root->render_depth_custom=true;root->render_depth=RealType(3.25);
+			}
+			for(int p=0;p<count;++p)
+			{
+				auto* row=partsRows[p];
+				const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+				check(part,"native render depth part model missing");
+				check(row->render_depth==part->render_depth,"native authored model part depth not loaded");
+				field(row,e_value_ALPHA,RealType(.5));
+				if(p<2)field(row,e_value_RGB_MUL,IntType(p==0?c_red:c_green));
+				row->alpha_mode=e_alpha_mode_BLEND;
+				if(p<3||p%64==0)
+				{
+					tl_update_render_res(ScopeAny(row->id));
+					check(row->render_res_diffuse==skinId&&row->model_part_shape_tex.Size()>0&&
+						row->model_part_shape_tex.Value(0)==skin->model_texture,"native depth order actual texture missing");
+				}
+			}
+			tl_update_depth(ScopeAny(root->id));
+			field(camera,e_value_POS_X,RealType(4));field(camera,e_value_POS_Y,RealType(-90));field(camera,e_value_POS_Z,RealType(4));
+			field(camera,e_value_ROT_X,RealType(0));field(camera,e_value_ROT_Y,RealType(0));field(camera,e_value_ROT_Z,RealType(0));
+			field(camera,e_value_CAM_FOV,RealType(45));
+			global::_app->project_render_alpha_mode=e_alpha_mode_BLEND;
+			global::_app->project_render_distance=4096;
+			tl_deselect_all();update();
+			IntType customNegative=0,customPositive=0,automaticCount=0;
+			for(auto* row:partsRows)
+			{
+				if(row->render_depth_custom_current>0&&row->render_depth_current<IntType(0))++customNegative;
+				else if(row->render_depth_custom_current>0&&row->render_depth_current>IntType(0))++customPositive;
+				else if(!(row->render_depth_custom_current>0))++automaticCount;
+				check(row->value_inherit.Value(e_value_ALPHA)==RealType(.5),"native depth blend inherited alpha not applied");
+				if(shared)check(row->render_depth_custom_current>0&&row->render_depth_current==RealType(3.25),
+					"native inherited equal depth fixture not applied");
+			}
+			check(shared?(customPositive==count):(customNegative>0&&customPositive>0&&automaticCount>0),
+				"native depth fixture did not contain real negative/positive/automatic mix");
+			std::fprintf(stderr,"CUSTOM_DEPTH_FIXTURE count=%d shared=%d negative=%lld positive=%lld automatic=%lld\n",
+				count,int(shared),(long long)customNegative,(long long)customPositive,(long long)automaticCount);
+			auto nativeList=[](IntType list){
+				QVector<IntType> result;
+				for(IntType p=0;p<ds_list_size(list);++p)result.append(DsList(list).Value(p).ToInt());
+				return result;
+			};
+			auto oracle=[&](const VarType& ownerLists){
+				QVector<IntType> expectedDefault,expectedCustom,negative,positive,automatic;
+				for(int pass=0;pass<2;++pass)
+					for(IntType id:nativeList(global::_app->project_timeline_list))
+					{
+						const auto* row=ObjTypeOpt(obj_timeline,id);
+						check(row,"native render list invalid timeline");
+						const bool scenery=row->type==e_tl_type_SCENERY||row->type==e_tl_type_STRUCTURE;
+						if(scenery!=(pass==1))continue;
+						if((row->render_depth_custom_current>0&&row->render_depth_current==IntType(0))||
+							(!(row->render_depth_custom_current>0)&&row->value_inherit.Value(e_value_ALPHA)>=IntType(1)))
+							expectedDefault.append(id);
+						else expectedCustom.append(id);
+					}
+				check(nativeList(global::render_list_default)==expectedDefault&&nativeList(global::render_list_custom)==expectedCustom,
+					"native render depth default/custom classification changed");
+				QHash<IntType,RealType> distances;
+				for(IntType id:expectedCustom)
+				{
+					const auto* row=ObjTypeOpt(obj_timeline,id);
+					if(row->render_depth_custom_current>0)
+					{
+						auto& list=row->render_depth_current<IntType(0)?negative:positive;
+						int lo=0,hi=list.size();
+						while(lo<hi)
+						{
+							const auto* prev=ObjTypeOpt(obj_timeline,list[(lo+hi)/2]);
+							if(prev->render_depth_current<=row->render_depth_current)lo=(lo+hi)/2+1;
+							else hi=(lo+hi)/2;
+						}
+						list.insert(lo,id);
+					}
+					else
+					{
+						const RealType distance=sqr(row->world_pos.Value(X_)-global::cam_from.RealValue(X_))+
+							sqr(row->world_pos.Value(Y_)-global::cam_from.RealValue(Y_))+
+							sqr(row->world_pos.Value(Z_)-global::cam_from.RealValue(Z_));
+						const RealType stored=row->render_sort_distance;
+						check(distance==stored||(std::isnan(distance)&&std::isnan(stored)),"native automatic distance value changed");
+						distances.insert(id,distance);
+						int lo=0,hi=automatic.size();
+						while(lo<hi)
+						{
+							const int mid=(lo+hi)/2;
+							if(distances.value(automatic[mid])>=distance)lo=mid+1;else hi=mid;
+						}
+						automatic.insert(lo,id);
+					}
+				}
+				positive+=automatic;
+				check(nativeList(ownerLists.Value(e_depth_list_NEGATIVE).ToInt())==negative&&
+					nativeList(ownerLists.Value(e_depth_list_POSITIVE).ToInt())==positive,
+					"native render depth order differs from original stable upper-bound oracle");
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);
+				for(const auto* list:{&expectedDefault,&negative,&positive})
+				{
+					out<<qint64(list->size());
+					for(IntType id:*list)out<<ObjTypeOpt(obj_timeline,id)->save_id.ToStr().QStr();
+				}
+				return result;
+			};
+			auto moveCamera=[&](int view){
+				auto* row=lookup(cameraSave);
+				field(row,e_value_POS_X,RealType(4+view*2));field(row,e_value_POS_Y,RealType(-90-view*3));
+				row->update_matrix=true;tl_update_matrix(scope);
+			};
+			struct Capture{QImage image;QByteArray order;};
+			auto draw=[&](int view,IntType renderer,IntType pass,const QString& label){
+				moveCamera(view);
+				const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+				const IntType oldView=global::render_view_current;
+				global::_app->project_render_pass=pass;
+				global::render_active=StringType("image");global::render_view_current=null_;
+				global::renderer_current=renderer;global::render_lights=true;global::render_particles=false;
+				global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				app_update_cameras(renderer,false);
+				const IntType surf=surface_require(null_,320,180);
+				render_start(scope,surf,lookup(cameraSave)->id,StringType("image"),320,180);
+				render_high(scope);const IntType done=render_done();
+				const QString path=directory.filePath(label+".png");
+				check(surface_save(done,StringType(path)),"native custom depth image save failed");
+				surface_free(done);
+				QImage image(path);
+				check(image.size()==QSize(320,180),"native custom depth image size changed");
+				check(global::cam_from.RealValue(X_)==4+view*2&&global::cam_from.RealValue(Y_)==-90-view*3,
+					"native camera movement did not reach renderer");
+				const auto order=oracle(global::_app->render_depth_list);
+				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				return Capture{image.convertToFormat(QImage::Format_RGBA8888),order};
+			};
+			const auto hp=global::_app->history_pos,ha=global::_app->history_amount;
+			QVector<Capture> reference;
+			for(int v=0;v<4;++v)draw(v,e_renderer_STANDARD,e_render_pass_COMBINED,QString("warm-%1").arg(v));
+			for(int v=0;v<4;++v)reference.append(draw(v,e_renderer_STANDARD,e_render_pass_COMBINED,QString("ref-%1").arg(v)));
+			check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"reference-repeat").image==reference[0].image,
+				"native original custom render reference unstable");
+			if((count==128||count==512)&&!shared)
+			{
+				auto diff=[](const QImage& a,const QImage& b){
+					int pixels=0;
+					for(int y=0;y<a.height();++y)
+						for(int x=0;x<a.width();++x)pixels+=a.pixel(x,y)!=b.pixel(x,y);
+					return pixels;
+				};
+				auto diagnostics=[&](const char* label){
+					for(int p=0;p<2;++p)
+					{
+						const auto* row=partsRows[p];
+						const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+						check(part&&ds_list_size(part->shape_list)==1,"native overlap part shape missing");
+						const IntType shape=DsList(part->shape_list).Value(0).ToInt();
+						const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+						const auto matrix=row->model_part_shape_render_matrix.Value(0);
+						const auto center=point3D_project(point3D(row->world_pos.Value(X_)+4,row->world_pos.Value(Y_)+4,
+							row->world_pos.Value(Z_)+4),global::view_proj_matrix,IntType(320),IntType(180));
+						const bool projection=!global::point3D_project_error&&center.RealValue(X_)>0&&center.RealValue(X_)<320&&
+							center.RealValue(Y_)>0&&center.RealValue(Y_)<180;
+						std::fprintf(stderr,"CUSTOM_DEPTH_PAIR %s p=%d id=%lld hidden=%d visibility=%d shape_hidden=%d depth=%.6f alpha=%.6f rgb=%08x vertices=%lld indices=%lld pos=(%.6f,%.6f,%.6f) shape_matrix=(%.6f,%.6f,%.6f) center=(%.6f,%.6f) projected=%d\n",
+							label,p,(long long)row->id,int(row->hide>0),int(row->render_visible>0),
+							int(row->model_part_shape_hidden.Value(0)>0),row->render_depth_current.ToReal(),
+							row->value_inherit.Value(e_value_ALPHA).ToReal(),unsigned(row->value_inherit.Value(e_value_RGB_MUL).ToInt()),
+							(long long)(vb?vb->numVertices:0),(long long)(vb?vb->numIndices:0),
+							row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal(),
+							matrix.Value(IntType(12)).ToReal(),matrix.Value(IntType(13)).ToReal(),matrix.Value(IntType(14)).ToReal(),
+							center.RealValue(X_),center.RealValue(Y_),int(projection));
+						std::fflush(stderr);
+						check(vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&
+							row->render_res_diffuse==skinId&&row->model_part_shape_tex.Value(0)==skin->model_texture&&
+							sprite_exists(skin->model_texture)&&projection&&!(row->model_part_shape_hidden.Value(0)>0)&&
+							row->value_inherit.Value(e_value_ALPHA)==RealType(.5)&&
+							row->value_inherit.Value(e_value_RGB_MUL)==IntType(p==0?c_red:c_green),
+							"native overlap pair has no actual authored visible geometry/color");
+					}
+				};
+				QVector<VarType> hidden;
+				for(auto* row:partsRows)hidden.append(row->hide);
+				for(int p=2;p<count;++p)partsRows[p]->hide=true;
+				render_world_changed();
+				draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-warm");
+				const auto isolated=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated");
+				diagnostics("both");
+				check(partsRows[0]->render_visible>0&&partsRows[1]->render_visible>0&&
+					partsRows[0]->world_pos.Value(X_)==partsRows[1]->world_pos.Value(X_)&&
+					partsRows[0]->world_pos.Value(Z_)==partsRows[1]->world_pos.Value(Z_)&&
+					partsRows[1]->world_pos.Value(Y_)-partsRows[0]->world_pos.Value(Y_)==IntType(12),
+					"native overlap actual visible pair does not share X/Z with exact Y depth separation");
+				partsRows[0]->hide=true;partsRows[1]->hide=false;render_world_changed();
+				const auto second=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-second");
+				partsRows[0]->hide=false;partsRows[1]->hide=true;render_world_changed();
+				const auto first=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-first");
+				partsRows[0]->hide=true;partsRows[1]->hide=true;render_world_changed();
+				const auto empty=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-empty");
+				const int firstPixels=diff(first.image,empty.image),secondPixels=diff(second.image,empty.image);
+				int overlap=0;
+				for(int y=0;y<empty.image.height();++y)
+					for(int x=0;x<empty.image.width();++x)
+						overlap+=first.image.pixel(x,y)!=empty.image.pixel(x,y)&&second.image.pixel(x,y)!=empty.image.pixel(x,y);
+				std::fprintf(stderr,"CUSTOM_DEPTH_PAIR_VISIBLE first=%d second=%d overlap=%d isolated=%d different_layers=%d\n",
+					firstPixels,secondPixels,overlap,diff(isolated.image,empty.image),diff(first.image,second.image));
+				std::fflush(stderr);
+				check(firstPixels>0&&secondPixels>0&&overlap>0&&diff(first.image,second.image)>0,
+					"native overlap layers not separately visible and physically overlapping");
+				partsRows[0]->hide=false;partsRows[1]->hide=false;render_world_changed();
+				check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-restored").image==isolated.image,
+					"native isolated overlap visibility restore changed pixels");
+				const auto a=partsRows[0]->render_depth,b=partsRows[1]->render_depth;
+				partsRows[0]->render_depth=b;partsRows[1]->render_depth=a;
+				tl_update_depth(ScopeAny(root->id));update();render_world_changed();
+				const auto swapped=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-swapped");
+				diagnostics("swapped");
+				const int pixels=diff(swapped.image,isolated.image);
+				std::fprintf(stderr,"CUSTOM_DEPTH_OVERLAP differing_pixels=%d order_changed=%d\n",pixels,int(swapped.order!=isolated.order));
+				std::fflush(stderr);
+				check(pixels>0&&swapped.order!=isolated.order,"native transparent overlap depth positive control failed");
+				partsRows[0]->render_depth=a;partsRows[1]->render_depth=b;
+				tl_update_depth(ScopeAny(root->id));update();render_world_changed();
+				check(draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated-depth-restored").image==isolated.image,
+					"native isolated custom depth restore changed pixels");
+				for(int p=0;p<count;++p)partsRows[p]->hide=hidden[p];
+				render_world_changed();
+				const auto restored=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-restored");
+				check(restored.image==reference[0].image&&restored.order==reference[0].order,
+					"native full workload custom depth overlap restore changed pixels/order");
+			}
+			IntType genuineCustom=0;
+			for(IntType id:nativeList(global::render_list_custom))
+				if(ObjTypeOpt(obj_timeline,id)->render_depth_custom_current>0)++genuineCustom;
+			check(genuineCustom==customNegative+customPositive+(shared?1:0),"native actual custom depth count changed");
+			if(shared&&(count==254||count==255))
+				check(genuineCustom==count+1,"native exact custom threshold fixture did not include owner");
+			const bool expectBulk=genuineCustom>=256;
+			std::fprintf(stderr,"CUSTOM_DEPTH_THRESHOLD parts=%d shared=%d custom=%lld bulk=%d\n",
+				count,int(shared),(long long)genuineCustom,int(expectBulk));
+			for(int v=0;v<4;++v)
+			{
+				const auto actual=draw(v,e_renderer_STANDARD,e_render_pass_COMBINED,QString("repeat-%1").arg(v));
+				check(actual.image==reference[v].image&&actual.order==reference[v].order,
+					"native custom depth repeated camera-motion image/order changed");
+			}
+
+			if(count==512&&!shared)
+			{
+				for(IntType renderer:{IntType(e_renderer_STANDARD),IntType(e_renderer_REALISTIC)})
+					for(IntType pass:{IntType(e_render_pass_COMBINED),IntType(e_render_pass_DEPTH)})
+					{
+						draw(2,renderer,pass,"pass-warm");
+						const auto a=draw(1,renderer,pass,"pass-old");
+						draw(2,renderer,pass,"pass-new-warm");
+						const auto b=draw(1,renderer,pass,"pass-new");
+						check(a.image==b.image&&a.order==b.order,"native renderer/depth pass changed");
+					}
+				moveCamera(2);
+				auto* owner=lookup(cameraSave);
+				render_update_depth_list(owner->id);
+				const auto cameraOrder=oracle(owner->render_depth_list);
+				obj_timeline* automaticRow=nullptr;
+				for(IntType id:nativeList(global::render_list_custom))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,id);
+					if(!(row->render_depth_custom_current>0)){automaticRow=row;break;}
+				}
+				check(automaticRow&&!owner->render_list_update,"native unchanged owner cache fixture missing");
+				const RealType distance=automaticRow->render_sort_distance;
+				const RealType sentinel=distance+12345.0;
+				automaticRow->render_sort_distance=sentinel;
+				render_update_depth_list(owner->id);
+				check(automaticRow->render_sort_distance==sentinel&&!owner->render_list_update,
+					"native unchanged owner cache unexpectedly rebuilt");
+				automaticRow->render_sort_distance=distance;
+				check(oracle(owner->render_depth_list)==cameraOrder,"native unchanged owner cache changed exact order");
+				std::fprintf(stderr,"CUSTOM_DEPTH_OWNER_CACHE exact unchanged owner passed\n");
+				obj_timeline* invalid=nullptr;
+				IntType seen=0;
+				for(IntType id:nativeList(global::render_list_custom))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,id);
+					if(row->render_depth_custom_current>0&&++seen==300){invalid=row;break;}
+				}
+				check(invalid&&expectBulk,"native late malformed depth guard fixture unavailable");
+				const auto original=invalid->render_depth_current;
+				const QVector<VarType> malformedDepths{
+					std::numeric_limits<RealType>::infinity(),
+					std::numeric_limits<RealType>::quiet_NaN(),
+					(IntType(1)<<53)+IntType(1)};
+				for(const auto& malformed:malformedDepths)
+				{
+					invalid->render_depth_current=malformed;
+					global::render_list_default_update=true;
+					render_update_depth_list(StringType("image"));
+					oracle(global::_app->render_depth_list);
+				}
+				invalid->render_depth_current=original;global::render_list_default_update=true;
+				render_update_depth_list(StringType("image"));
+				oracle(global::_app->render_depth_list);
+				std::fprintf(stderr,"CUSTOM_DEPTH_FALLBACK exact late infinity NaN oversized integer passed\n");
+			}
+			check(global::_app->history_pos==hp&&global::_app->history_amount==ha,
+				"native render depth capture changed history");
+			moveCamera(0);
+			const auto final=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"save-reference");
+			check(final.image==reference[0].image&&final.order==reference[0].order,"native final render depth reference changed");
+			check(project_save(scope),"native render depth save failed");
+			auto read=[&]{QFile file(project);check(file.open(QIODevice::ReadOnly),"native render depth file read failed");return file.readAll();};
+			const auto saved=read();
+			check(project_load(scope,StringType(project),true),"native render depth project reopen failed");
+			const auto reopenedRows=rows();
+			const auto* reopenedSkin=ObjTypeOpt(obj_resource,save_id_find(skinSave).ToInt());
+			check(reopenedSkin&&reopenedSkin->ready,"native reopened render depth skin missing");
+			for(int p=0;p<count;++p)
+				if(p<3||p%64==0)
+				{
+					auto* row=reopenedRows[p];
+					tl_update_render_res(ScopeAny(row->id));
+					check(row->render_res_diffuse==reopenedSkin->id&&row->model_part_shape_tex.Size()>0&&
+						row->model_part_shape_tex.Value(0)==reopenedSkin->model_texture,"native reopened depth texture missing");
+				}
+			draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"reopen-warm");
+			const auto reopened=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"reopened");
+			check(reopened.image==final.image&&reopened.order==final.order,"native render depth reopened pixels/order changed");
+			check(project_save(scope)&&read()==saved,"native render depth reopened bytes changed");
+			project_reset(scope);
+		}
+		std::fprintf(stderr,"native custom depth exact order camera renderer overlap fallback history reopen passed\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeCustomDepthSortTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_CUSTOM_DEPTH_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(!enabled)return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native custom depth startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);project_reset(scope);CheckNativeCustomDepthSort(scope);project_reset(scope);qApp->exit(0);
+		}catch(const QString& error){
+			std::fprintf(stderr,"native custom depth failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}catch(const std::exception& error){
+			std::fprintf(stderr,"native custom depth failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
@@ -13036,6 +13513,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeFlatModelCreationTest())
 			return;
 		if (RunNativeSchematicPaletteIndexTest())
+			return;
+		if (RunNativeCustomDepthSortTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

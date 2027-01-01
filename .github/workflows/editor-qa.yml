@@ -539,6 +539,14 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/matrix-order.log" 2>&1
             grep -F 'native matrix order exact traces and actual transforms passed' "$smoke/matrix-order.log"
             grep -F 'native matrix order exact render save and reopen passed' "$smoke/matrix-order.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CUSTOM_DEPTH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/custom-depth-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/custom-depth.log" 2>&1
+            grep -F 'CUSTOM_DEPTH_THRESHOLD parts=254 shared=1 custom=255 bulk=0' "$smoke/custom-depth.log"
+            grep -F 'CUSTOM_DEPTH_THRESHOLD parts=255 shared=1 custom=256 bulk=1' "$smoke/custom-depth.log"
+            test "$(grep -cE 'CUSTOM_DEPTH_OVERLAP differing_pixels=[1-9][0-9]* order_changed=1' "$smoke/custom-depth.log")" = 2
+            grep -F 'CUSTOM_DEPTH_OWNER_CACHE exact unchanged owner passed' "$smoke/custom-depth.log"
+            grep -F 'CUSTOM_DEPTH_FALLBACK exact late infinity NaN oversized integer passed' "$smoke/custom-depth.log"
+            grep -F 'native custom depth exact order camera renderer overlap fallback history reopen passed' "$smoke/custom-depth.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"

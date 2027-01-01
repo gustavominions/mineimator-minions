@@ -1008,6 +1008,24 @@ namespace CppProject
 		tl_value_set_done();
 	}
 	
+	static void smoke_authored_value(VarType& field, const VarType& value)
+	{
+		if (field != value)
+		{
+			field = value;
+			global::_app->project_changed = true;
+		}
+	}
+
+	static void smoke_baked_value(Scope<obj_timeline> self, bool value)
+	{
+		if (self->smoke_sim_enabled > 0 && (self->type == e_tl_type_SURFACE || self->type == e_tl_type_CUBE ||
+			self->type == e_tl_type_SPHERE || self->type == e_tl_type_CYLINDER || self->type == e_tl_type_CONE))
+			smoke_authored_value(self->smoke_sim_baked, value);
+		else
+			self->smoke_sim_baked = value;
+	}
+
 	void action_tl_frame_smoke_bake()
 	{
 		RealType total_frames = max({ IntType(1), min({ IntType(300), round(global::_app->timeline_length) }) });
@@ -1024,7 +1042,7 @@ namespace CppProject
 					smoke_simulation_frame_end(self->id, dt, emit_val, self->smoke_sim_buoyancy, self->smoke_sim_dissipation);
 					smoke_simulation_cache_save(self->id, volume_simulation_bake_cache_path(self, self->id, f), f);
 				}
-				self->smoke_sim_baked = true;
+				smoke_baked_value(self, true);
 			}
 		}
 		
@@ -1035,21 +1053,12 @@ namespace CppProject
 		withAll (obj_timeline, noone)
 			if (self->selected > 0)
 			{
-				self->smoke_sim_baked = false;
+				smoke_baked_value(self, false);
 				smoke_simulation_reset(self->id, self->smoke_sim_resolution, self->smoke_sim_resolution, self->smoke_sim_resolution);
 			}
 		
 	}
 	
-	static void smoke_authored_value(VarType& field, const VarType& value)
-	{
-		if (field != value)
-		{
-			field = value;
-			global::_app->project_changed = true;
-		}
-	}
-
 	void action_tl_frame_smoke_buoyancy(ScopeAny self, RealType value, VarType add)
 	{
 		RealType v = value / 100.0;
@@ -1122,7 +1131,7 @@ namespace CppProject
 		withAll (obj_timeline, noone)
 			if (self->selected > 0 && self->smoke_sim_enabled > 0)
 			{
-				self->smoke_sim_baked = false;
+				smoke_baked_value(self, false);
 				smoke_simulation_reset(self->id, self->smoke_sim_resolution, self->smoke_sim_resolution, self->smoke_sim_resolution);
 			}
 		

@@ -7076,6 +7076,345 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeSmokeBakeDirtyTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST") == 1;
+		static QElapsedTimer deadline;
+		static bool done = false;
+		if (!enabled)
+			return false;
+		if (done)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto check = [](bool condition, const QString& why) {
+			if (!condition)
+				throw why;
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("cannot read smoke bake dirty fixture: ") + path;
+			return file.readAll();
+		};
+		auto row = [&](const QByteArray& bytes, const QString& id) {
+			const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+			check(doc.isObject(), "native smoke bake dirty project invalid JSON");
+			for (const auto& item : doc.object()["timelines"].toArray())
+				if (item.toObject()["id"].toString() == id)
+					return item.toObject();
+			throw QString("native smoke bake dirty fixture row missing: ") + id;
+		};
+		try
+		{
+			check(deadline.elapsed() < 90000, "native smoke bake dirty startup timed out");
+			if (!global::_app || load_active() || global::mc_res == null_ || global::_app->window_state != "")
+				return true;
+			auto* mc = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+			if (!mc || !mc->ready)
+				return true;
+			done = true;
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			QTemporaryDir directory;
+			check(directory.isValid(), "cannot create smoke bake dirty fixture");
+			const QString sourceFolder = directory.filePath("source");
+			const QString targetFolder = directory.filePath("target");
+			check(QDir().mkpath(sourceFolder) && QDir().mkpath(targetFolder), "cannot create owned smoke bake dirty projects");
+			const QString source = QDir(sourceFolder).filePath("source.miproject");
+			const QString target = QDir(targetFolder).filePath("target.miproject");
+			auto reset = [&](const QString& file, const QString& folder, const QString& name) {
+				project_reset(scope);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(file);
+				global::_app->project_name = StringType(name);
+			};
+			auto camera = [&](const QString& name) {
+				const IntType id = new_tl(e_tl_type_CAMERA);
+				auto* tl = ObjTypeOpt(obj_timeline,id);
+				check(tl, "cannot create smoke bake dirty camera");
+				tl->name = StringType(name);
+				tl_keyframe_add(ScopeAny(id), IntType(2));
+				return tl->save_id.ToStr().QStr();
+			};
+			auto update = [&]() {
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+			};
+			reset(target,targetFolder,"smoke bake dirty target");
+			const QString targetCamera = camera("target camera");
+			update();
+			check(project_save(scope), "cannot save target smoke bake dirty project");
+			const QByteArray targetBytes = read(target);
+			check(row(targetBytes,targetCamera)["name"].toString() == "target camera", "target camera missing");
+			reset(source,sourceFolder,"smoke bake dirty source");
+			const QString sourceCamera = camera("unrelated camera");
+			const auto oldIds = Object::GetAll(ID_obj_timeline);
+			auto* bench = ObjTypeOpt(obj_bench_settings, global::_app->bench_settings);
+			check(bench, "native smoke bake dirty bench missing");
+			const VarType oldTab = global::_app->bench_tab, oldPlace = global::_app->setting_place_new;
+			const VarType oldShape = bench->shape_type;
+			bench->shape_type = e_shape_type_CUBE;
+			global::_app->bench_tab = e_bench_tab_SHAPE;
+			global::_app->setting_place_new = false;
+			action_bench_create(scope, e_bench_button_CREATE);
+			global::_app->bench_tab = oldTab;
+			global::_app->setting_place_new = oldPlace;
+			bench->shape_type = oldShape;
+			obj_timeline* cube = nullptr;
+			for (IntType id : Object::GetAll(ID_obj_timeline))
+				if (!oldIds.contains(id))
+					if (auto* tl = ObjTypeOpt(obj_timeline,id); tl && tl->type == e_tl_type_CUBE)
+						cube = tl;
+			check(cube, "cannot create ordinary smoke cube");
+			cube->name = StringType("smoke cube");
+			const QString cubeId = cube->save_id.ToStr().QStr();
+			auto select = [&]() {
+				auto* tl = ObjTypeOpt(obj_timeline,save_id_find(StringType(cubeId)).ToInt());
+				check(tl && tl->type == e_tl_type_CUBE, "native smoke cube missing");
+				tl_deselect_all();
+				tl_select(ScopeAny(tl->id));
+				app_update_tl_edit(scope);
+				return tl;
+			};
+			cube = select();
+			action_tl_frame_smoke_enabled(scope, true);
+			action_tl_frame_smoke_emit(scope,true);
+			action_tl_frame_smoke_live_preview(scope,false);
+			action_tl_frame_smoke_density(scope,RealType(175),false);
+			action_tl_frame_smoke_buoyancy(scope,RealType(75),false);
+			action_tl_frame_smoke_dissipation(scope,RealType(85),false);
+			update();
+			global::_app->timeline_marker = IntType(1);
+			check(project_save(scope), "cannot save original unbaked smoke scene");
+			check(project_load(scope,StringType(source),true), "cannot reopen unbaked smoke scene");
+			cube = select();
+			global::_app->timeline_marker = IntType(1);
+			check(project_save(scope) && !global::_app->project_changed, "cannot establish clean smoke bake project");
+			const QByteArray unbaked = read(source);
+			const QJsonObject sourceCube = row(unbaked,cubeId);
+			const QJsonObject sourceCameraRow = row(unbaked,sourceCamera);
+			check(sourceCube["smoke_sim_enabled"].toBool() && sourceCube["smoke_sim_baked"].isBool() &&
+				!sourceCube["smoke_sim_baked"].toBool() && !sourceCube["smoke_sim_live_preview"].toBool() &&
+				cube->smoke_sim_enabled>0 && !(cube->smoke_sim_baked>0) && !(cube->smoke_sim_live_preview>0),
+				"native unbaked smoke settings mismatch");
+			check(!cubeId.isEmpty() && cubeId!="." && cubeId!=".." && !cubeId.contains('/') && !cubeId.contains('\\'),
+				"native smoke bake save id unsafe");
+			const QFileInfo ownedRoot(directory.path());
+			check(ownedRoot.isDir() && !ownedRoot.isSymLink() &&
+				ownedRoot.canonicalFilePath()==directory.path(), "native smoke bake fixture root not canonical");
+			const QString cacheRoot = sourceFolder+"/.mine-imator-volume-cache";
+			const QString cacheDir = cacheRoot+"/"+cubeId;
+			check(!QFileInfo(cacheRoot).exists() && !QFileInfo(cacheRoot).isSymLink() &&
+				QFileInfo(sourceFolder).canonicalFilePath()==sourceFolder && sourceFolder.startsWith(directory.path()+"/"),
+				"native smoke bake cache root not fresh and owned");
+			std::array<QString,3> paths;
+			auto checkPaths = [&]() {
+				check(QDir::cleanPath(volume_simulation_bake_cache_directory(
+					Scope<obj_timeline>(cube->id),cube->id).QStr())==cacheDir &&
+					cacheDir.startsWith(directory.path()+"/"), "native smoke bake cache escaped fixture");
+				for (int frame=0;frame<3;++frame)
+				{
+					paths[frame]=QDir::cleanPath(volume_simulation_bake_cache_path(
+						Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+					check(paths[frame]==cacheDir+"/frame_"+QString::number(frame)+".vxsmoke" &&
+						!QFileInfo(paths[frame]).isSymLink(), "native smoke bake unsafe frame file");
+				}
+			};
+			checkPaths();
+			auto checkState = [&](const QByteArray& expected, bool wantedBaked, RealType hCount, RealType hPos, bool dirty, const QString& label) {
+				auto* cameraObject = ObjTypeOpt(obj_timeline,save_id_find(StringType(sourceCamera)).ToInt());
+				check(global::_app->project_file==StringType(source) &&
+					QDir::cleanPath(global::_app->project_folder.QStr())==sourceFolder &&
+					(global::_app->project_changed>0)==dirty && cube->selected>0 && cameraObject && !(cameraObject->selected>0) &&
+					global::_app->timeline_marker==1 && global::_app->history_amount==hCount &&
+					global::_app->history_pos==hPos && (cube->smoke_sim_baked>0)==wantedBaked &&
+					!(cube->smoke_sim_live_preview>0) && read(source)==expected &&
+					read(target)==targetBytes, label+" changed editor or persisted state");
+			};
+			auto seedRuntime = [&]() {
+				smoke_simulation_frame_begin(cube->id,1);
+				smoke_simulation_frame_end(cube->id,1.0/30.0,cube->smoke_sim_density,
+					cube->smoke_sim_buoyancy,cube->smoke_sim_dissipation);
+				check(smoke_simulation_info(cube->id).Value(4)>0,"native runtime smoke seed missing");
+			};
+			auto runtimeOnlyClear = [&](const char* label, auto action) {
+				const auto hc=global::_app->history_amount, hp=global::_app->history_pos;
+				seedRuntime();
+				action();
+				check(smoke_simulation_info(cube->id).Value(4)==0 && !QFileInfo(cacheRoot).exists(),
+					QString("native unbaked runtime-only clear failed: ")+label);
+				checkState(unbaked,false,hc,hp,false,QString(label));
+				std::fprintf(stderr,"native smoke bake dirty %s unbaked runtime reset no authored change\n",label);
+			};
+			runtimeOnlyClear("reset",[]{ action_tl_frame_smoke_reset(); });
+			runtimeOnlyClear("free",[]{ action_tl_frame_smoke_bake_free(); });
+			std::array<QByteArray,3> cache;
+			auto readCache = [&]() {
+				checkPaths();
+				check(QFileInfo(cacheDir).canonicalFilePath()==cacheDir &&
+					QDir(cacheDir).entryList(QDir::Files | QDir::NoDotAndDotDot).size()==3,
+					"native cache directory does not contain exactly three owned frames");
+				for (int frame=0;frame<3;++frame)
+				{
+					check(QFileInfo(paths[frame]).canonicalFilePath()==paths[frame],"native cache path not canonical");
+					cache[frame]=read(paths[frame]);
+					QByteArray index(4,'\0');
+					index[0]=char(frame);
+					check(cache[frame].size()==20+32*32*32 && cache[frame].left(4)=="VXSM" &&
+						cache[frame].mid(16,4)==index, "native smoke bake frame bytes invalid");
+				}
+			};
+			auto exactCache = [&]() {
+				checkPaths();
+				check(QFileInfo(cacheDir).canonicalFilePath()==cacheDir &&
+					QDir(cacheDir).entryList(QDir::Files | QDir::NoDotAndDotDot).size()==3, "native cache frame count changed");
+				for (int frame=0;frame<3;++frame)
+					check(QFileInfo(paths[frame]).canonicalFilePath()==paths[frame] &&
+						read(paths[frame])==cache[frame],"native owned cache changed unexpectedly");
+			};
+			auto bake = [&]() {
+				checkPaths();
+				global::_app->timeline_length=IntType(2);
+				action_tl_frame_smoke_bake();
+			};
+			auto atlas = [&](const QString& label) {
+				check(global::_app->timeline_marker==1 &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)>0 &&
+					smoke_simulation_info(cube->id).Value(4)>0 && sprite_exists(cube->smoke_sim_surface),
+					"native baked cache atlas missing");
+				const QString imagePath=directory.filePath(label+".png");
+				check(!QFileInfo(imagePath).exists() && !QFileInfo(imagePath).isSymLink(),
+					"native baked density fixture path occupied");
+				texture_export(cube->smoke_sim_surface,StringType(imagePath));
+				QImage image(imagePath);
+				check(!image.isNull(),"cannot read native baked atlas");
+				return image.convertToFormat(QImage::Format_RGBA8888);
+			};
+			auto cancelOpen = [&](const char* label, const QByteArray& saved, bool wantedBaked, RealType hc, RealType hp) {
+				const QString expectedText=text_get({StringType("question/confirm_open"),global::_app->project_name}).ToStr().QStr();
+				const QString cancelText=text_get({StringType("question/cancel")}).ToStr().QStr();
+				bool modalSeen=false, expectedModal=false;
+				QTimer dismiss;
+				QObject::connect(&dismiss,&QTimer::timeout,[&]() {
+					auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+					if (!box)
+						return;
+					modalSeen=true;
+					for (auto* button:box->buttons())
+						if (box->windowTitle()=="Mine-imator" && box->text()==expectedText &&
+							box->buttonRole(button)==QMessageBox::RejectRole && button->text()==cancelText)
+						{
+							expectedModal=true;
+							dismiss.stop();
+							button->click();
+							return;
+						}
+					dismiss.stop();
+					std::fprintf(stderr,"unexpected smoke bake dirty modal: %s / %s\n",qPrintable(box->windowTitle()),qPrintable(box->text()));
+					box->reject();
+				});
+				dismiss.start(20);
+				const bool opened=action_toolbar_open(scope,StringType(target));
+				dismiss.stop();
+				std::fprintf(stderr,"native smoke bake dirty %s open=%d modal=%d expected=%d\n",
+					label,int(opened),int(modalSeen),int(expectedModal));
+				std::fflush(stderr);
+				check(!opened && modalSeen && expectedModal &&
+					!ObjTypeOpt(obj_timeline,save_id_find(StringType(targetCamera)).ToInt()),
+					QString(label)+" did not cancel the expected confirmation");
+				checkState(saved,wantedBaked,hc,hp,true,QString(label));
+				exactCache();
+			};
+			const auto bakeCount=global::_app->history_amount,bakePos=global::_app->history_pos;
+			bake();
+			readCache();
+			checkState(unbaked,true,bakeCount,bakePos,true,"first bake");
+			const QImage bakedAtlas=atlas("baked-first");
+			std::fprintf(stderr,"native smoke bake dirty bake flag=1 dirty=1 frames=3\n");
+			cancelOpen("bake",unbaked,true,bakeCount,bakePos);
+			check(atlas("bake-cancel")==bakedAtlas,"native cancelled open changed baked density");
+			check(project_save(scope) && !global::_app->project_changed,"native explicit baked flag save failed");
+			QByteArray baked=read(source);
+			QJsonObject wantedBaked=sourceCube;
+			wantedBaked["smoke_sim_baked"]=true;
+			check(row(baked,cubeId)==wantedBaked && row(baked,sourceCamera)==sourceCameraRow &&
+				read(target)==targetBytes, "native explicit baked save changed unrelated rows");
+			check(project_load(scope,StringType(source),true),"native explicit baked flag reopen failed");
+			cube=select();
+			check(cube->smoke_sim_baked>0 && atlas("baked-reopen")==bakedAtlas,
+				"native explicit baked state not restored");
+			exactCache();
+			const auto refreshedCount=global::_app->history_amount,refreshedPos=global::_app->history_pos;
+			bake();
+			checkState(baked,true,refreshedCount,refreshedPos,false,"already-baked refresh");
+			exactCache();
+			check(atlas("baked-refresh")==bakedAtlas,"native already-baked runtime refresh differed");
+			std::fprintf(stderr,"native smoke bake dirty already-baked runtime refresh stayed clean\n");
+			auto clearBaked = [&](const char* label, auto action) {
+				const auto hc=global::_app->history_amount,hp=global::_app->history_pos;
+				check(cube->smoke_sim_baked>0 && smoke_simulation_info(cube->id).Value(4)>0,
+					QString(label)+" baked control missing");
+				action();
+				checkState(baked,false,hc,hp,true,QString(label));
+				exactCache();
+				check(smoke_simulation_info(cube->id).Value(4)==0 &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
+					QString(label)+" did not clear baked runtime state");
+				std::fprintf(stderr,"native smoke bake dirty %s flag=0 dirty=1 retained frames=3\n",label);
+				cancelOpen(label,baked,false,hc,hp);
+				check(smoke_simulation_info(cube->id).Value(4)==0 &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
+					QString(label)+" cancelled open changed cleared runtime state");
+				check(project_save(scope) && !global::_app->project_changed,QString(label)+" explicit clear save failed");
+				const QByteArray resetBytes=read(source);
+				check(row(resetBytes,cubeId)==sourceCube && row(resetBytes,sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,QString(label)+" explicit clear save changed unrelated rows");
+				check(project_load(scope,StringType(source),true),QString(label)+" explicit clear reopen failed");
+				cube=select();
+				check(!(cube->smoke_sim_baked>0) && !(cube->smoke_sim_live_preview>0) &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+					!global::_app->project_changed && read(source)==resetBytes,
+					QString(label)+" explicit clear was not preserved on reopening");
+				exactCache();
+				std::fprintf(stderr,"native smoke bake dirty %s explicit clear saved and reopened\n",label);
+				const auto count=global::_app->history_amount,pos=global::_app->history_pos;
+				bake();
+				checkState(resetBytes,true,count,pos,true,QString(label)+" rebake");
+				exactCache();
+				check(atlas(QString("rebaked-")+label)==bakedAtlas,QString(label)+" rebake density differed");
+				check(project_save(scope) && !global::_app->project_changed &&
+					row(read(source),cubeId)==wantedBaked && row(read(source),sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,QString(label)+" rebake save changed unrelated rows");
+				baked=read(source);
+			};
+			clearBaked("reset",[]{ action_tl_frame_smoke_reset(); });
+			clearBaked("free",[]{ action_tl_frame_smoke_bake_free(); });
+			action_tl_frame_smoke_enabled(scope,false);
+			check(cube->smoke_sim_baked>0 && project_save(scope) && !global::_app->project_changed,
+				"native disabled stale baked control missing");
+			const QByteArray disabled=read(source);
+			check(!row(disabled,cubeId).contains("smoke_sim_baked"),"native disabled flag unexpectedly serialized");
+			const auto disabledCount=global::_app->history_amount,disabledPos=global::_app->history_pos;
+			action_tl_frame_smoke_bake_free();
+			checkState(disabled,false,disabledCount,disabledPos,false,"disabled free");
+			exactCache();
+			std::fprintf(stderr,"native smoke bake dirty disabled free stayed clean\n");
+			std::fprintf(stderr,"native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged\n");
+			std::fflush(stderr);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done = true;
+			std::fprintf(stderr,"native smoke bake dirty fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	static bool RunNativeSmokeBakePathTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST") == 1;
@@ -7492,6 +7831,8 @@ namespace CppProject
 	{
 		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
+		if (RunNativeSmokeBakeDirtyTest())
+			return;
 		if (RunNativeSmokeBakePathTest())
 			return;
 		if (RunNativeSmokeDirtyTest())

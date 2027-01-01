@@ -176,25 +176,34 @@ def model_rows(document):
     return found
 
 def painting_pixels(sid,label):
-    live=call("get_timeline",save_id=sid)
+    root=call("get_timeline",save_id=sid)
+    children=[child for child in root.get("children",[]) if child.get("parent_save_id")==sid]
+    assert len(children)==1,(label,"expected actual painting geometry part",root)
+    part=children[0]["save_id"]
+    live=call("get_timeline",save_id=part)
+    assert live["parent_save_id"]==sid and live["type_id"]==3 and live["renderer_visibility"]["standard"],live
     center=list(live["world_pos"])
-    center[2]+=8
+    assert len(center)==3 and center!=root["world_pos"],(root,live)
     cam=call("create_object",type="camera",name="attachment oracle camera")["save_id"]
     args=dict(camera_save_id=cam,renderer="standard",frame=0,width=192,height=128,samples=1)
     counts=[]
     for name,offset in (("north",(0,48,0)),("south",(0,-48,0)),("east",(48,0,0)),("west",(-48,0,0))):
-        call("camera_look_at",save_id=cam,pos=[a+b for a,b in zip(center,offset)],target=center)
-        call("set_timeline_flags",save_id=sid,hide=False)
+        eye=[a+b for a,b in zip(center,offset)]
+        directed=call("camera_look_at",save_id=cam,pos=eye,target=center)
+        assert directed["target"]==center and directed["pos"]==eye,directed
+        assert call("set_timeline_flags",save_id=part,hide=False)["hide"] is False
         visible=call("render_camera_frame",image=True,**args)
         assert png_rgba(visible)==png_rgba(call("render_camera_frame",image=True,**args))
-        call("set_timeline_flags",save_id=sid,hide=True)
+        assert call("set_timeline_flags",save_id=part,hide=True)["hide"] is True
         hidden=call("render_camera_frame",image=True,**args)
         a,b=png_rgba(visible),png_rgba(hidden)
         counts.append(sum(a[i:i+4]!=b[i:i+4] for i in range(0,len(a),4)))
         (opts.output_directory/(label+"-"+name+"-painting.png")).write_bytes(visible)
         (opts.output_directory/(label+"-"+name+"-hidden.png")).write_bytes(hidden)
-    call("set_timeline_flags",save_id=sid,hide=False)
-    assert max(counts)>0,(label,"positive imported painting produced no visible pixel change",counts)
+    assert call("set_timeline_flags",save_id=part,hide=False)["hide"] is False
+    print("native attachment painting geometry "+json.dumps({"layout":label,"root_world":root["world_pos"],
+        "part_world":center,"part":part,"visible_pixels":counts},sort_keys=True),flush=True)
+    assert max(counts)>0,(label,"positive imported painting geometry produced no visible pixel change",counts)
     return counts
 
 def exercise(base,modern):

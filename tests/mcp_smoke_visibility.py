@@ -165,9 +165,42 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
     next(t for t in disabled_doc["timelines"] if t["id"]==cube)["smoke_sim_enabled"]=False
     empty_doc=copy.deepcopy(disabled_doc)
     empty_doc["timelines"]=[t for t in empty_doc["timelines"] if t["id"]!=cube]
+    mask_enabled_doc=copy.deepcopy(enabled_doc)
+    mask_disabled_doc=copy.deepcopy(disabled_doc)
+    mask=[1,1,1]
+    mask[{"standard":1,"realistic":2}[opts.renderer]]=0
+    for doc in (mask_enabled_doc,mask_disabled_doc):
+        next(t for t in doc["timelines"] if t["id"]==cube)["mode_visible"]=mask
+
+    cube_before=call("get_timeline",save_id=cube)
+    parent=call("create_object",type="folder",name="smoke visibility parent")["save_id"]
+    call("set_timeline_parent",save_id=cube,parent_save_id=parent,space="world")
+    call("set_timeline_values",save_id=parent,frame=0,values={"VISIBLE":False})
+    call("set_playback",marker=7,tempo=30,playing=False)
+    parent_live=call("get_timeline",save_id=parent)
+    cube_live=call("get_timeline",save_id=cube)
+    assert not parent_live["values"].get("VISIBLE",True) and not parent_live["hide"]
+    assert cube_live["parent_save_id"]==parent and not cube_live["hide"]
+    assert cube_live["world_pos"]==cube_before["world_pos"] and all(cube_live["renderer_visibility"].values())
+    clone=call("project_action",action="save_as",name="smoke-hidden-parent-seed",folder=str(root/"parent-project"))
+    assert clone["saved"] and seed_path.read_bytes()==seed_bytes
+    parent_seed_path=Path(clone["path"])
+    parent_seed_bytes=parent_seed_path.read_bytes()
+    parent_enabled_doc=json.loads(parent_seed_bytes)
+    parent_smoke=next(t for t in parent_enabled_doc["timelines"] if t["id"]==cube)
+    parent_smoke.update({k:v for k,v in row.items() if k.startswith("smoke_sim_")})
+    parent_disabled_doc=copy.deepcopy(parent_enabled_doc)
+    next(t for t in parent_disabled_doc["timelines"] if t["id"]==cube)["smoke_sim_enabled"]=False
+    parent_empty_doc=copy.deepcopy(parent_disabled_doc)
+    parent_empty_doc["timelines"]=[t for t in parent_empty_doc["timelines"] if t["id"]!=cube]
+
     sources={}
-    for label,doc in (("enabled",enabled_doc),("disabled",disabled_doc),("empty",empty_doc)):
-        path=seed_path.with_name(label+".miproject")
+    for label,doc in (("enabled",enabled_doc),("disabled",disabled_doc),("empty",empty_doc),
+                      ("mask-enabled",mask_enabled_doc),("mask-disabled",mask_disabled_doc),
+                      ("parent-enabled",parent_enabled_doc),("parent-disabled",parent_disabled_doc),
+                      ("parent-empty",parent_empty_doc)):
+        home=parent_seed_path if label.startswith("parent-") else seed_path
+        path=home.with_name(label+".miproject")
         source=json.dumps(doc,ensure_ascii=True,separators=(",",":")).encode()
         path.write_bytes(source)
         sources[label]=(path,source)
@@ -186,6 +219,17 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
         before=wait(ready)
         wait(lambda:call("render_queue_status")["editor_idle"])
         assert not before["project_changed"] and before["project_tempo"]==30
+        if source_label.startswith("mask-"):
+            live=call("get_timeline",save_id=cube)
+            assert not live["hide"] and live["renderer_visibility"]==dict(zip(
+                ("quick","standard","realistic"),map(bool,mask))),live
+        if source_label.startswith("parent-"):
+            inherited=call("get_timeline",save_id=parent)
+            assert not inherited["values"].get("VISIBLE",True) and not inherited["hide"],inherited
+            if source_label!="parent-empty":
+                live=call("get_timeline",save_id=cube)
+                assert live["parent_save_id"]==parent and not live["hide"],live
+                assert live["world_pos"]==cube_before["world_pos"] and all(live["renderer_visibility"].values()),live
         target=root/label
         started=call("export_image_sequence",output_directory=str(target),**base)
         assert started["started"] and started["total_frames"]==8,started
@@ -202,7 +246,8 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
         for key in ("active_camera_save_id","project_changed","project_video_width","project_video_height",
                     "timeline_marker","project_tempo"):
             assert before[key]==after[key],(label,key,before[key],after[key])
-        assert seed_path.read_bytes()==seed_bytes and all(path.read_bytes()==data for path,data in sources.values())
+        assert seed_path.read_bytes()==seed_bytes and parent_seed_path.read_bytes()==parent_seed_bytes
+        assert all(path.read_bytes()==data for path,data in sources.values())
         return frames
 
     empty=run("empty","empty")
@@ -243,3 +288,21 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-binding-") as tmp:
     assert all(count==192*128 for count in opacity) and all(count>0 for count in nonblack),(opacity,nonblack)
     assert not any(outside_counts) and all(count>0 for count in smoke_diff) and any(evolution),(outside_counts,smoke_diff,evolution)
     print(f"native {opts.renderer} smoke renders locally evolving density with exact outside scene",flush=True)
+    mask_off=run("mask-disabled","mask-disabled")
+    mask_on_a=run("mask-enabled-a","mask-enabled")
+    mask_on_b=run("mask-enabled-b","mask-enabled")
+    parent_empty=run("parent-empty","parent-empty")
+    parent_off=run("parent-disabled","parent-disabled")
+    parent_on_a=run("parent-enabled-a","parent-enabled")
+    parent_on_b=run("parent-enabled-b","parent-enabled")
+    controls={"mask":[diff_pixels(a,b) for a,b in zip(empty,mask_off)],
+              "parent":[diff_pixels(a,b) for a,b in zip(parent_empty,parent_off)]}
+    leakage={"mask_a":[diff_pixels(a,b) for a,b in zip(mask_off,mask_on_a)],
+             "mask_b":[diff_pixels(a,b) for a,b in zip(mask_off,mask_on_b)],
+             "parent_a":[diff_pixels(a,b) for a,b in zip(parent_off,parent_on_a)],
+             "parent_b":[diff_pixels(a,b) for a,b in zip(parent_off,parent_on_b)]}
+    print("native smoke visibility mask and inheritance "+json.dumps({"renderer":opts.renderer,
+          "mask":mask,"controls":controls,"leakage":leakage,"visible":smoke_diff}),flush=True)
+    assert not any(controls["mask"]) and not any(controls["parent"]),controls
+    assert not any(count for counts in leakage.values() for count in counts),leakage
+    print(f"native {opts.renderer} smoke respects renderer visibility and inherited visibility",flush=True)

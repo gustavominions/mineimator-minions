@@ -10827,7 +10827,8 @@ namespace CppProject
 
 	static bool RunNativeSmokeBakeDirtyTest()
 	{
-		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST") == 1;
+		static const bool failure = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_FAIL_TEST") == 1;
+		static const bool enabled = failure || qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST") == 1;
 		static QElapsedTimer deadline;
 		static bool done = false;
 		if (!enabled)
@@ -11076,11 +11077,230 @@ namespace CppProject
 				checkState(saved,wantedBaked,hc,hp,true,QString(label));
 				exactCache();
 			};
+			if (failure)
+			{
+				const QByteArray obstacleBytes("owned bake directory obstruction\n");
+				check(QDir().mkpath(cacheRoot) && !QFileInfo(cacheDir).exists() && !QFileInfo(cacheDir).isSymLink(),
+					"cannot create owned bake collision root");
+				QFile obstacle(cacheDir);
+				check(obstacle.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+					obstacle.write(obstacleBytes)==obstacleBytes.size(),"cannot create owned bake collision");
+				obstacle.close();
+				auto blockedCache = [&] {
+					check(QFileInfo(cacheDir).isFile() && !QFileInfo(cacheDir).isSymLink() &&
+						QFileInfo(cacheDir).canonicalFilePath()==cacheDir && read(cacheDir)==obstacleBytes &&
+						QDir(cacheRoot).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size()==1,
+						"native failed bake changed owned obstruction");
+					for (const auto& path:paths)
+						check(!QFileInfo(path).exists() && !QFileInfo(path).isSymLink() && !file_exists_lib(StringType(path)),
+							"native collision unexpectedly produced a frame");
+				};
+				blockedCache();
+				check(smoke_simulation_cache_save(cube->id,StringType(paths[0]),0)==0,
+					"native cache writer accepted invalid owned destination");
+				auto runtimeExact = [&](const ArrType& before) {
+					const ArrType now=smoke_simulation_info(cube->id);
+					for (IntType i=0;i<6;++i)
+						check(now.Value(i)==before.Value(i),"native failed bake changed runtime density state");
+				};
+				const ArrType failedRuntime=smoke_simulation_info(cube->id);
+				const auto failedCount=global::_app->history_amount,failedPos=global::_app->history_pos;
+				bake();
+				runtimeExact(failedRuntime);
+				const bool failedBaked=cube->smoke_sim_baked>0,failedDirty=global::_app->project_changed>0;
+				check(cube->smoke_sim_enabled>0 && !(cube->smoke_sim_live_preview>0),
+					"native failed bake changed baked-only configuration");
+				const auto failedUpdate=volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id);
+				blockedCache();
+				check(failedUpdate==0,"native failed baked-only smoke unexpectedly has a cache update");
+				checkState(unbaked,failedBaked,failedCount,failedPos,failedDirty,"failed bake");
+				std::fprintf(stderr,"native smoke bake collision writer=0 frames=0 baked=%d dirty=%d update=%d\n",
+					int(failedBaked),int(failedDirty),int(failedUpdate));
+				check(project_save(scope) && !global::_app->project_changed,"native failed bake explicit save failed");
+				const QByteArray failedSave=read(source);
+				QJsonObject expectedFailed=sourceCube;
+				expectedFailed["smoke_sim_baked"]=failedBaked;
+				const auto failedRow=row(failedSave,cubeId);
+				check(failedRow["smoke_sim_baked"].isBool() && failedRow["smoke_sim_live_preview"].isBool() &&
+					failedRow["smoke_sim_enabled"].toBool() && !failedRow["smoke_sim_live_preview"].toBool(),
+					"native failed bake serialized baked-only flags missing");
+				const bool persistedBaked=failedRow["smoke_sim_baked"].toBool();
+				check(row(failedSave,cubeId)==expectedFailed && row(failedSave,sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,"native failed bake changed unrelated serialized state");
+				check(project_load(scope,StringType(source),true),"native failed bake reopen failed");
+				cube=select();
+				global::_app->timeline_marker=IntType(1);
+				const bool reopenedBaked=cube->smoke_sim_baked>0;
+				check(reopenedBaked==persistedBaked && cube->smoke_sim_enabled>0 && !(cube->smoke_sim_live_preview>0) &&
+					!global::_app->project_changed &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+					read(source)==failedSave,"native failed bake reopen altered state");
+				blockedCache();
+				std::fprintf(stderr,"native smoke bake collision persisted=%d reopened=%d frames=0\n",
+					int(persistedBaked),int(reopenedBaked));
+				check(QFile::remove(cacheDir) && !QFileInfo(cacheDir).exists(),"cannot remove owned bake obstruction");
+				check(QDir().mkpath(cacheDir) && QFileInfo(cacheDir).canonicalFilePath()==cacheDir,
+					"cannot create owned partial bake cache");
+				auto obstacleDirectory = [&](const QString& path) {
+					check(!QFileInfo(path).exists() && !QFileInfo(path).isSymLink() && QDir().mkdir(path) &&
+						QFileInfo(path).canonicalFilePath()==path,"cannot create owned frame obstruction");
+					QFile marker(path+"/owned");
+					check(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+						marker.write(obstacleBytes)==obstacleBytes.size(),"cannot create owned frame marker");
+				};
+				auto frameObstructionExact = [&](const QString& path) {
+					check(QFileInfo(path).isDir() && !QFileInfo(path).isSymLink() &&
+						QFileInfo(path).canonicalFilePath()==path && read(path+"/owned")==obstacleBytes &&
+						QDir(path).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{"owned"},
+						"native failed bake changed frame obstruction");
+				};
+				auto clearFrameObstruction = [&](const QString& path) {
+					frameObstructionExact(path);
+					check(QFile::remove(path+"/owned") && QDir().rmdir(path),"cannot remove owned frame obstruction");
+				};
+				obstacleDirectory(paths[1]);
+				const ArrType partialRuntime=smoke_simulation_info(cube->id);
+				const auto partialCount=global::_app->history_amount,partialPos=global::_app->history_pos;
+				bake();
+				runtimeExact(partialRuntime);
+				checkState(failedSave,false,partialCount,partialPos,false,"partial first bake");
+				check(!QFileInfo(paths[0]).exists() && !QFileInfo(paths[2]).exists() &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+					QDir(cacheRoot).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{cubeId},
+					"native partial bake published incomplete cache");
+				clearFrameObstruction(paths[1]);
+#ifndef Q_OS_WIN
+				const QString linkedTarget=directory.filePath("bake-link-target");
+				check(QDir().mkdir(linkedTarget) && QFileInfo(linkedTarget).canonicalFilePath()==linkedTarget,
+					"cannot create owned bake link target");
+				const QString linkedSentinel=linkedTarget+"/keep";
+				QFile sentinel(linkedSentinel);
+				check(sentinel.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+					sentinel.write(obstacleBytes)==obstacleBytes.size(),"cannot create owned bake link marker");
+				sentinel.close();
+				auto rejectLink = [&](const QString& path,const QString& targetPath,const char* label) {
+					check(!QFileInfo(path).exists() && !QFileInfo(path).isSymLink() &&
+						QFile::link(targetPath,path) && QFileInfo(path).isSymLink(),"cannot create owned bake symlink");
+					const auto before=smoke_simulation_info(cube->id);
+					const auto count=global::_app->history_amount,pos=global::_app->history_pos;
+					bake();
+					runtimeExact(before);
+					checkState(failedSave,false,count,pos,false,QString(label));
+					check(QFileInfo(path).isSymLink() && QFileInfo(path).symLinkTarget()==targetPath &&
+						read(linkedSentinel)==obstacleBytes &&
+						QDir(linkedTarget).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{"keep"},
+						"native bake followed or changed owned symlink target");
+					check(QFile::remove(path) && !QFileInfo(path).isSymLink(),"cannot remove owned bake symlink");
+				};
+				check(QDir().rmdir(cacheDir) && QDir().rmdir(cacheRoot),"cannot remove empty owned partial cache");
+				rejectLink(cacheRoot,linkedTarget,"cache root symlink");
+				check(QDir().mkdir(cacheRoot),"cannot recreate owned cache root");
+				rejectLink(cacheDir,linkedTarget,"cache directory symlink");
+				check(QDir().mkdir(cacheDir),"cannot recreate owned cache directory");
+				rejectLink(paths[1],linkedSentinel,"cache frame symlink");
+				check(QDir(cacheDir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty() &&
+					QDir(cacheRoot).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{cubeId},
+					"native bake symlink rejection produced cache files");
+				std::fprintf(stderr,"native smoke bake root directory and frame symlinks rejected without target mutation\n");
+#endif
+				std::fprintf(stderr,"native smoke bake partial frame collision leaves zero frames and runtime exact\n");
+				const auto recoveryCount=global::_app->history_amount,recoveryPos=global::_app->history_pos;
+				bake();
+				readCache();
+				checkState(failedSave,true,recoveryCount,recoveryPos,!reopenedBaked,"recovered bake");
+				const QImage recoveredAtlas=atlas("bake-collision-recovered");
+				check(project_save(scope) && !global::_app->project_changed,"native recovered bake save failed");
+				const QByteArray recoveredSave=read(source);
+				QJsonObject expectedRecovered=sourceCube;
+				expectedRecovered["smoke_sim_baked"]=true;
+				check(row(recoveredSave,cubeId)==expectedRecovered && row(recoveredSave,sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,"native recovered bake changed unrelated serialized state");
+				check(project_load(scope,StringType(source),true),"native recovered bake reopen failed");
+				cube=select();
+				global::_app->timeline_marker=IntType(1);
+				check(cube->smoke_sim_baked>0 && atlas("bake-collision-reopened")==recoveredAtlas &&
+					!global::_app->project_changed && read(source)==recoveredSave,"native recovered bake atlas/reopen differs");
+				exactCache();
+				std::fprintf(stderr,"native smoke bake collision recovery frames=3 exact atlas and reopen\n");
+				const auto priorCache=cache;
+				action_tl_frame_smoke_density(scope,RealType(275),false);
+				check(cube->smoke_sim_baked>0 && cube->smoke_sim_density==2.75 &&
+					global::_app->project_changed && project_save(scope) && !global::_app->project_changed,
+					"native rebake density setup failed");
+				const QByteArray changedSave=read(source);
+				QJsonObject expectedChanged=expectedRecovered;
+				expectedChanged["smoke_sim_density"]=2.75;
+				check(row(changedSave,cubeId)==expectedChanged && row(changedSave,sourceCamera)==sourceCameraRow &&
+					atlas("rebake-collision-before")==recoveredAtlas,"native prior baked state changed before rebake");
+				const QString extra=cacheDir+"/owned-unrelated.bin";
+				QFile unrelated(extra);
+				check(!QFileInfo(extra).exists() && !QFileInfo(extra).isSymLink() &&
+					unrelated.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+					unrelated.write(obstacleBytes)==obstacleBytes.size(),"cannot create owned unrelated cache control");
+				unrelated.close();
+				const QString later=cacheDir+"/frame_3.vxsmoke";
+				obstacleDirectory(later);
+				const auto oldRuntime=smoke_simulation_info(cube->id);
+				const auto rebakeCount=global::_app->history_amount,rebakePos=global::_app->history_pos;
+				global::_app->timeline_length=IntType(3);
+				action_tl_frame_smoke_bake();
+				runtimeExact(oldRuntime);
+				checkState(changedSave,true,rebakeCount,rebakePos,false,"failed rebake");
+				for (int frame=0;frame<3;++frame)
+					check(QFileInfo(paths[frame]).canonicalFilePath()==paths[frame] &&
+						read(paths[frame])==priorCache[frame],"native failed rebake changed prior frame bytes");
+				check(read(extra)==obstacleBytes && atlas("rebake-collision-after")==recoveredAtlas &&
+					QDir(cacheRoot).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{cubeId},
+					"native failed rebake changed prior atlas or unrelated cache control");
+				clearFrameObstruction(later);
+				std::fprintf(stderr,"native smoke bake failed rebake preserves prior bytes atlas runtime and authored state\n");
+				bake();
+				checkState(changedSave,true,rebakeCount,rebakePos,false,"successful rebake");
+				check(read(extra)==obstacleBytes && QFileInfo(extra).canonicalFilePath()==extra &&
+					QFile::remove(extra),"native successful rebake changed unrelated cache control");
+				readCache();
+				const QImage newAtlas=atlas("rebake-collision-recovered");
+				check(cache!=priorCache && newAtlas!=recoveredAtlas,"native successful changed-density rebake did not replace cache");
+				check(project_load(scope,StringType(source),true),"native changed-density rebake reopen failed");
+				cube=select();
+				global::_app->timeline_marker=IntType(1);
+				check(cube->smoke_sim_baked>0 && atlas("rebake-collision-reopened")==newAtlas &&
+					!global::_app->project_changed && read(source)==changedSave,"native changed-density rebake reopen differed");
+				exactCache();
+				std::fprintf(stderr,"native smoke bake changed-density retry exact after reopen and unrelated file preserved\n");
+				check(!failedBaked && !failedDirty && !persistedBaked && !reopenedBaked,
+					"native failed bake incorrectly published baked state");
+				std::fprintf(stderr,"native smoke bake write failure leaves unbaked authored state and recovery exact\n");
+				project_reset(scope);
+				std::fflush(stderr);
+				qApp->exit(0);
+				return true;
+			}
 			const auto bakeCount=global::_app->history_amount,bakePos=global::_app->history_pos;
 			bake();
 			readCache();
 			checkState(unbaked,true,bakeCount,bakePos,true,"first bake");
 			const QImage bakedAtlas=atlas("baked-first");
+			const QString compareRoot=QDir::fromNativeSeparators(qEnvironmentVariable("MINEIMATOR_NATIVE_SMOKE_BAKE_COMPARE_ROOT"));
+			if (!compareRoot.isEmpty())
+			{
+				check(QFileInfo(compareRoot).isDir() && !QFileInfo(compareRoot).isSymLink() &&
+					QFileInfo(compareRoot).canonicalFilePath()==compareRoot,"native bake comparison root not owned");
+				auto writeExact = [&](const QString& name,const QByteArray& bytes) {
+					QFile file(QDir(compareRoot).filePath(name));
+					check(!QFileInfo(file.fileName()).exists() && !QFileInfo(file.fileName()).isSymLink() &&
+						file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(bytes)==bytes.size() && file.flush(),
+						"native bake comparison evidence write failed");
+				};
+				for (int i=0;i<3;++i)
+					writeExact("frame_"+QString::number(i)+".vxsmoke",cache[i]);
+				QByteArray pixels=QByteArray::number(bakedAtlas.width())+" "+QByteArray::number(bakedAtlas.height())+"\n";
+				for (int y=0;y<bakedAtlas.height();++y)
+					pixels.append(reinterpret_cast<const char*>(bakedAtlas.constScanLine(y)),bakedAtlas.width()*4);
+				writeExact("atlas.rgba",pixels);
+				std::fprintf(stderr,"native smoke bake successful comparison evidence frames=3 atlas=%dx%d\n",
+					bakedAtlas.width(),bakedAtlas.height());
+			}
 			std::fprintf(stderr,"native smoke bake dirty bake flag=1 dirty=1 frames=3\n");
 			cancelOpen("bake",unbaked,true,bakeCount,bakePos);
 			check(atlas("bake-cancel")==bakedAtlas,"native cancelled open changed baked density");

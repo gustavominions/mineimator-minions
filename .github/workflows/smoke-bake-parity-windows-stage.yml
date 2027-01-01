@@ -1,0 +1,246 @@
+name: windows smoke bake native parity stage
+
+on:
+  push:
+    branches: [cumulative-windows-integration]
+    paths:
+      - '.github/workflows/smoke-bake-parity-windows-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts16.cpp'
+      - 'CppProject/Function/SmokeSimulation.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-smoke-bake-parity-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: "4"
+  QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+  QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: e075e4336dbf1d978dfb1521bd26a46ea5f3fbaa
+          path: bake-baseline
+          persist-credentials: false
+
+      - name: share exact native fixture
+        shell: pwsh
+        run: Copy-Item -LiteralPath tests\world_lifecycle.cpp -Destination bake-baseline\tests\world_lifecycle.cpp
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($checkout in @("bake-baseline", ".")) {
+            Push-Location $checkout
+            try {
+              .\Setup.ps1 Sources x64
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally { Pop-Location }
+          }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build paired native editors
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("baseline","product")) {
+            $checkout = if ($phase -eq "baseline") { Join-Path $env:GITHUB_WORKSPACE "bake-baseline" } else { $env:GITHUB_WORKSPACE }
+            $build = Join-Path $env:RUNNER_TEMP "bake-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "bake-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($phase -eq "product") {
+              cmake --install $build --config RelWithDebInfo --prefix (Join-Path $env:RUNNER_TEMP "bake-install-failure")
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: actual d3d smoke bake parity and failure
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root=Join-Path $env:RUNNER_TEMP "bake-parity"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          foreach ($phase in @("baseline","product","failure")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "bake-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS","MINEIMATOR_SMOKE_BAKE_OWNED_ROOT","MINEIMATOR_NATIVE_SMOKE_BAKE_COMPARE_ROOT","MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST","MINEIMATOR_NATIVE_SMOKE_BAKE_FAIL_TEST")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            if ($phase -eq "failure") {
+              $env:MINEIMATOR_NATIVE_SMOKE_BAKE_FAIL_TEST="1"
+              $markers=@(
+                'native smoke bake collision writer=0 frames=0 baked=0 dirty=0 update=0',
+                'native smoke bake collision persisted=0 reopened=0 frames=0',
+                'native smoke bake partial frame collision leaves zero frames and runtime exact',
+                'native smoke bake collision recovery frames=3 exact atlas and reopen',
+                'native smoke bake failed rebake preserves prior bytes atlas runtime and authored state',
+                'native smoke bake changed-density retry exact after reopen and unrelated file preserved',
+                'native smoke bake write failure leaves unbaked authored state and recovery exact'
+              )
+            } else {
+              $env:MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST="1"
+              $evidence=Join-Path $run "evidence"
+              New-Item -ItemType Directory -Path $evidence | Out-Null
+              $env:MINEIMATOR_NATIVE_SMOKE_BAKE_COMPARE_ROOT=$evidence
+              $markers=@(
+                'native smoke bake successful comparison evidence frames=3 atlas=',
+                'native smoke bake dirty reset unbaked runtime reset no authored change',
+                'native smoke bake dirty free unbaked runtime reset no authored change',
+                'native smoke bake dirty bake flag=1 dirty=1 frames=3',
+                'native smoke bake dirty bake open=0 modal=1 expected=1',
+                'native smoke bake dirty already-baked runtime refresh stayed clean',
+                'native smoke bake dirty reset flag=0 dirty=1 retained frames=3',
+                'native smoke bake dirty reset open=0 modal=1 expected=1',
+                'native smoke bake dirty free flag=0 dirty=1 retained frames=3',
+                'native smoke bake dirty free open=0 modal=1 expected=1',
+                'native smoke bake dirty reset explicit clear saved and reopened',
+                'native smoke bake dirty free explicit clear saved and reopened',
+                'native smoke bake dirty disabled baked settings saved and reopened',
+                'native smoke bake dirty disabled baked free flag=0 dirty=1 retained frames=3',
+                'native smoke bake dirty disabled-free open=0 modal=1 expected=1',
+                'native smoke bake dirty disabled baked free explicit clear saved and reopened',
+                'native smoke bake dirty disabled free stayed clean',
+                'native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged'
+              )
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $native=Join-Path $install "logs\latest.log"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              if (!$proc.WaitForExit(600000)) { throw "native smoke bake fixture timed out: $phase" }
+              if ($proc.ExitCode -ne 0) { throw "native smoke bake fixture failed: $phase $($proc.ExitCode)" }
+              $result=Get-Content -Raw -LiteralPath $stderr
+              foreach ($marker in $markers) {
+                if (!$result.Contains($marker)) { throw "missing native evidence: $phase $marker" }
+              }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 smoke bake $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              Get-Content -LiteralPath $stderr -Tail 160 -ErrorAction SilentlyContinue
+            }
+          }
+          @'
+          import hashlib, pathlib, sys
+          a, b = map(pathlib.Path, sys.argv[1:])
+          names = {"frame_0.vxsmoke", "frame_1.vxsmoke", "frame_2.vxsmoke", "atlas.rgba"}
+          assert {p.name for p in a.iterdir()} == {p.name for p in b.iterdir()} == names
+          for name in sorted(names):
+              left, right = (a/name).read_bytes(), (b/name).read_bytes()
+              assert left == right, name
+              if name.endswith(".vxsmoke"):
+                  assert len(left) == 20+32**3 and left[:4] == b"VXSM"
+              else:
+                  header, pixels = left.split(b"\n", 1)
+                  width, height = map(int, header.split())
+                  assert width > 0 and height > 0 and len(pixels) == width*height*4
+              print("native successful bake old new exact", name, len(left), hashlib.sha256(left).hexdigest())
+          '@ | python - (Join-Path $root "baseline\evidence") (Join-Path $root "product\evidence")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: save native d3d paired evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-smoke-bake-parity-windows
+          path: |
+            ${{ runner.temp }}/bake-parity/*/*.log
+            ${{ runner.temp }}/bake-parity/*/evidence/*.vxsmoke
+            ${{ runner.temp }}/bake-parity/*/evidence/*.rgba
+          if-no-files-found: warn

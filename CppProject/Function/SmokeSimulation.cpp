@@ -15,6 +15,8 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QSaveFile>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 
 namespace CppProject
 {
@@ -384,17 +386,14 @@ namespace CppProject
 		return info;
 	}
 
-	IntType smoke_simulation_cache_save(IntType domainId, StringType filePath, IntType frameIndex)
+	static bool SaveSmokeDomain(const SmokeDomain& dom, const QString& path, IntType frameIndex)
 	{
-		auto it = smokeDomains.find(domainId);
-		if (it == smokeDomains.end())
-			return 0;
-		const SmokeDomain& dom = it->second;
-		QFileInfo fi(filePath.QStr());
-		QDir().mkpath(fi.absolutePath());
-		QSaveFile out(filePath.QStr());
+		QFileInfo fi(path);
+		if (!QDir().mkpath(fi.absolutePath()))
+			return false;
+		QSaveFile out(path);
 		if (!out.open(QIODevice::WriteOnly))
-			return 0;
+			return false;
 		const uint32_t header[5] = {
 			0x4D535856u, // "VXSM"
 			uint32_t(dom.nx),
@@ -402,12 +401,150 @@ namespace CppProject
 			uint32_t(dom.nz),
 			uint32_t(frameIndex)
 		};
-		out.write(reinterpret_cast<const char*>(header), sizeof(header));
+		if (out.write(reinterpret_cast<const char*>(header), sizeof(header)) != sizeof(header))
+			return false;
 		std::vector<uint8_t> quant(dom.density.size());
 		for (size_t i = 0; i < dom.density.size(); i++)
 			quant[i] = uint8_t(std::clamp(dom.density[i] * 255.0f, 0.0f, 255.0f));
-		out.write(reinterpret_cast<const char*>(quant.data()), qint64(quant.size()));
-		return out.commit() ? 1 : 0;
+		if (out.write(reinterpret_cast<const char*>(quant.data()), qint64(quant.size())) != qint64(quant.size()))
+			return false;
+		return out.commit();
+	}
+
+	IntType smoke_simulation_cache_save(IntType domainId, StringType filePath, IntType frameIndex)
+	{
+		auto it = smokeDomains.find(domainId);
+		return it != smokeDomains.end() && SaveSmokeDomain(it->second, filePath.QStr(), frameIndex) ? 1 : 0;
+	}
+
+	static bool SmokeBakeOwnedDirectory(const QString& path)
+	{
+		const QFileInfo info(path);
+		return info.isDir() && !info.isSymLink() && info.canonicalFilePath() == path;
+	}
+
+	static bool SmokeBakePresent(const QFileInfo& info)
+	{
+		return info.exists() || info.isSymLink();
+	}
+
+	static bool SmokeBakeOwnedFile(const QString& path)
+	{
+		const QFileInfo info(path);
+		return info.isFile() && !info.isSymLink() && info.canonicalFilePath() == path;
+	}
+
+	IntType smoke_simulation_bake_cache(IntType domainId, StringType cacheDirectory, IntType frames,
+		IntType resolution, RealType dt, RealType emitStrength, RealType buoyancy, RealType dissipation)
+	{
+		if (frames < 1 || frames > 300)
+			return 0;
+		const QFileInfo requested(cacheDirectory.QStr());
+		const QFileInfo requestedRoot(requested.absolutePath());
+		static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9_-]{1,128}\\z"));
+		const QString sid=requested.fileName();
+		const QString parent=QFileInfo(requestedRoot.absolutePath()).canonicalFilePath();
+		if (parent.isEmpty() || requestedRoot.fileName()!=QStringLiteral(".mine-imator-volume-cache") ||
+			!idPattern.match(sid).hasMatch())
+			return 0;
+		const QString root=QDir(parent).filePath(requestedRoot.fileName());
+		if (!SmokeBakePresent(QFileInfo(root)) && !QDir(parent).mkdir(requestedRoot.fileName()))
+			return 0;
+		if (!SmokeBakeOwnedDirectory(root))
+			return 0;
+		const QString directory=QDir(root).filePath(sid);
+		const bool existing=SmokeBakePresent(QFileInfo(directory));
+		if (existing && !SmokeBakeOwnedDirectory(directory))
+			return 0;
+
+		struct Frame
+		{
+			QString target, incoming, backup;
+			bool hadOld=false, movedOld=false, movedNew=false;
+		};
+		std::vector<Frame> paths;
+		paths.reserve(size_t(frames)+1);
+		QTemporaryDir stage(QDir(root).filePath(QStringLiteral(".bake-XXXXXX")));
+		if (!stage.isValid() || !SmokeBakeOwnedDirectory(stage.path()))
+			return 0;
+		for (IntType f=0; f<=frames; ++f)
+		{
+			const QString name=QStringLiteral("frame_")+QString::number(qlonglong(f))+QStringLiteral(".vxsmoke");
+			Frame frame;
+			frame.target=QDir(directory).filePath(name);
+			frame.incoming=QDir(stage.path()).filePath(name);
+			frame.backup=QDir(stage.path()).filePath(QStringLiteral("old_")+name);
+			frame.hadOld=SmokeBakePresent(QFileInfo(frame.target));
+			if (frame.hadOld && !SmokeBakeOwnedFile(frame.target))
+				return 0;
+			paths.push_back(std::move(frame));
+		}
+
+		SmokeDomain candidate;
+		candidate.Resize(int(resolution),int(resolution),int(resolution));
+		for (IntType f=0; f<=frames; ++f)
+		{
+			std::fill(candidate.solid.begin(),candidate.solid.end(),0);
+			candidate.frame=int(f);
+			candidate.Step(float(dt),float(emitStrength),float(buoyancy),float(dissipation));
+			if (!SaveSmokeDomain(candidate,paths[size_t(f)].incoming,f))
+				return 0;
+		}
+
+		if (!existing && !QDir(root).mkdir(sid))
+			return 0;
+		if (!SmokeBakeOwnedDirectory(directory))
+			return 0;
+		bool committed=true;
+		for (auto& frame:paths)
+		{
+			if (!SmokeBakeOwnedDirectory(directory) || !SmokeBakeOwnedFile(frame.incoming) ||
+				SmokeBakePresent(QFileInfo(frame.target))!=frame.hadOld ||
+				(frame.hadOld && !SmokeBakeOwnedFile(frame.target)))
+			{
+				committed=false;
+				break;
+			}
+			if (frame.hadOld)
+			{
+				if (!QFile::rename(frame.target,frame.backup))
+				{
+					committed=false;
+					break;
+				}
+				frame.movedOld=true;
+			}
+			if (!QFile::rename(frame.incoming,frame.target))
+			{
+				committed=false;
+				break;
+			}
+			frame.movedNew=true;
+		}
+		if (!committed)
+		{
+			bool restored=true;
+			for (auto i=paths.rbegin(); i!=paths.rend(); ++i)
+			{
+				if (i->movedNew && (!SmokeBakeOwnedDirectory(directory) || !SmokeBakeOwnedFile(i->target) ||
+					!QFile::rename(i->target,i->incoming)))
+					restored=false;
+				if (i->movedOld && (!SmokeBakeOwnedDirectory(directory) || !SmokeBakeOwnedFile(i->backup) ||
+					!QFile::rename(i->backup,i->target)))
+					restored=false;
+			}
+			if (!restored)
+			{
+				stage.setAutoRemove(false);
+				WARNING(QStringLiteral("smoke bake rollback incomplete; recover cache from ")+stage.path());
+				return -1;
+			}
+			if (!existing && SmokeBakeOwnedDirectory(directory))
+				QDir(root).rmdir(sid);
+			return 0;
+		}
+		smokeDomains.insert_or_assign(domainId,std::move(candidate));
+		return 1;
 	}
 
 	IntType smoke_simulation_cache_load(IntType domainId, StringType filePath, IntType frameIndex)

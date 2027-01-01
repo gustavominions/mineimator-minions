@@ -10944,6 +10944,7 @@ namespace CppProject
 	StringType skins_directory_get();
 	IntType smoke_simulation_cache_load(IntType, StringType, IntType);
 	IntType smoke_simulation_cache_save(IntType, StringType, IntType);
+	IntType smoke_simulation_bake_cache(IntType, StringType, IntType, IntType, RealType, RealType, RealType, RealType);
 	IntType smoke_simulation_collider_add(IntType, RealType, RealType, RealType, RealType, RealType, RealType);
 	void smoke_simulation_destroy(IntType);
 	IntType smoke_simulation_frame_begin(IntType, IntType);

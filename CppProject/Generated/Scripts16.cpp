@@ -1050,24 +1050,29 @@ namespace CppProject
 
 	void action_tl_frame_smoke_bake()
 	{
-		RealType total_frames = max({ IntType(1), min({ IntType(300), round(global::_app->timeline_length) }) });
+		IntType total_frames = max({ IntType(1), min({ IntType(300), round(global::_app->timeline_length) }) });
 		RealType dt = 1.0 / max({ IntType(1), global::_app->project_tempo });
+		bool failed=false;
 		withAll (obj_timeline, noone)
 		{
 			if (self->selected > 0 && self->smoke_sim_enabled > 0)
 			{
-				smoke_simulation_reset(self->id, self->smoke_sim_resolution, self->smoke_sim_resolution, self->smoke_sim_resolution);
-				for (IntType f = IntType(0); f <= total_frames; f++)
+				const RealType emitStrength = self->smoke_sim_emit > 0 ? self->smoke_sim_density.ToReal() : 0.0;
+				const IntType result=smoke_simulation_bake_cache(self->id,volume_simulation_bake_cache_directory(self,self->id),
+					total_frames,self->smoke_sim_resolution,dt,emitStrength,self->smoke_sim_buoyancy,self->smoke_sim_dissipation);
+				if (result>0)
+					smoke_baked_value(self,true);
+				else
 				{
-					smoke_simulation_frame_begin(self->id, f);
-					VarType emit_val = ((self->smoke_sim_emit > 0) ? VarType(self->smoke_sim_density) : VarType(0.0));
-					smoke_simulation_frame_end(self->id, dt, emit_val, self->smoke_sim_buoyancy, self->smoke_sim_dissipation);
-					smoke_simulation_cache_save(self->id, volume_simulation_bake_cache_path(self, self->id, f), f);
+					if (result<0)
+						smoke_baked_value(self,false);
+					failed=true;
+					WARNING(QStringLiteral("smoke bake failed: ")+self->name.ToStr().QStr());
 				}
-				smoke_baked_value(self, true);
 			}
 		}
-		
+		if (failed)
+			toast_new(ScopeAny(global::_app->id),e_toast_NEGATIVE,StringType("could not bake smoke cache"));
 	}
 	
 	void action_tl_frame_smoke_bake_free()

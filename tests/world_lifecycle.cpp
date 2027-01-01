@@ -21,6 +21,7 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "Render/TexturePage.hpp"
 #include <cmath>
 #include <array>
 #include "Compress.hpp"
@@ -11339,6 +11340,131 @@ namespace CppProject
 		}
 	}
 
+	static void RunNativePackAliasProbe()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PACK_ALIAS_ROOT");
+		if(root.isEmpty()||!global::_app||load_active()||global::_app->window_state!="")
+			return;
+		const QDir directory(root);
+		const QStringList labels{"base","alias-sparse","alias-rich","alias-unique"};
+		const QStringList phases{"cold","reopen","legacy","candidate"};
+		try
+		{
+			for(const auto& label:labels)
+				for(const auto& phase:phases)
+				{
+					const QString request=directory.filePath(label+"-"+phase+".request");
+					const QString report=directory.filePath(label+"-"+phase+".probe.json");
+					if(!QFileInfo::exists(request)||QFileInfo::exists(report))continue;
+					obj_resource* resource=nullptr;
+					if(label=="base")
+						resource=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+					else
+						for(IntType id:Object::GetAll(ID_obj_resource))
+						{
+							auto* row=ObjTypeOpt(obj_resource,id);
+							if(row&&row->type==e_res_type_PACK&&row->filename.ToStr().QStr()==label+".zip")
+							{
+								if(resource)throw QString("native pack alias duplicate resource");
+								resource=row;
+							}
+						}
+					if(!resource||!resource->ready)continue;
+					QFile input(request);
+					if(!input.open(QIODevice::ReadOnly))throw QString("native pack alias probe request unavailable");
+					const auto requested=QJsonDocument::fromJson(input.readAll()).object();
+					const QString sample=requested.value("sample").toString();
+					auto imageOf=[](IntType id){
+						auto* sprite=FindSprite(id);
+						if(!sprite||sprite->frames.isEmpty())return QImage();
+						const auto* frame=sprite->frames[0];
+						if(frame->pageLoc)
+						{
+							if(!frame->pageLoc->page)return QImage();
+							return frame->pageLoc->page->image.copy(frame->pageLoc->rect);
+						}
+						return frame->image;
+					};
+					const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets.ToInt());
+					if(!assets)throw QString("native pack alias model inventory missing");
+					QJsonArray names,records;
+					QHash<IntType,QString> digests;
+					IntType maps[]={resource->model_texture_map,resource->model_texture_material_map,resource->model_texture_normal_map};
+					for(IntType p=0;p<ds_list_size(assets->model_texture_list);++p)
+					{
+						const VarType name=DsList(assets->model_texture_list).Value(p);
+						names.append(name.ToStr().QStr());
+						QJsonArray channels;
+						for(IntType map:maps)
+						{
+							const VarType value=DsMap(map).Value(name);
+							const IntType id=value.ToInt();
+							if(value==null_){channels.append(QJsonValue::Null);continue;}
+							const auto found=digests.constFind(id);
+							if(found!=digests.constEnd()){channels.append(found.value());continue;}
+							const auto native=imageOf(id);
+							if(native.isNull())throw QString("native pack alias model pixels missing: ")+name.ToStr().QStr();
+							const auto rgba=native.convertToFormat(QImage::Format_RGBA8888);
+							QCryptographicHash hash(QCryptographicHash::Sha256);
+							AtlasWord(hash,rgba.width());AtlasWord(hash,rgba.height());
+							for(int y=0;y<rgba.height();++y)
+								hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+							const QString digest=QString::fromLatin1(hash.result().toHex());
+							digests.insert(id,digest);channels.append(digest);
+						}
+						records.append(QJsonArray{name.ToStr().QStr(),channels});
+					}
+					QJsonObject state{{"label",label},{"phase",phase},{"cache",bool(resource->pack_cache_loaded)},
+						{"format",int(resource->pack_format.ToInt())},{"textures",records},{"names",names},
+						{"unique_sprite_ids",int(digests.size())}};
+					if(!sample.isEmpty())
+					{
+						const IntType id=DsMap(resource->model_texture_map).Value(StringType(sample)).ToInt();
+						const auto image=imageOf(id);
+						if(image.isNull()||!sprite_exists(id))throw QString("native pack alias sample missing");
+						const IntType surf=surface_create({IntType(image.width()),IntType(image.height())});
+						surface_set_target(surf);
+						draw_clear_alpha(c_black,0.0);
+						gpu_set_blendmode_ext(bm_one,bm_zero);
+						draw_texture(id,IntType(0),IntType(0));
+						gpu_set_blendmode(bm_normal);
+						surface_reset_target();
+						const QString path=directory.filePath(label+"-"+phase+"-sample.png");
+						if(!surface_save(surf,StringType(path)))throw QString("native pack alias sample render failed");
+						surface_free(surf);
+						state["sample_size"]=QJsonArray{image.width(),image.height()};
+					}
+					ArrType armor=ArrType::From({StringType("iron"),c_white,StringType("sentry"),StringType("gold"),
+						StringType("none"),c_white,StringType("none"),StringType("none"),
+						StringType("none"),c_white,StringType("none"),StringType("none"),
+						StringType("none"),c_white,StringType("none"),StringType("none")});
+					const VarType previousShader=global::render_shader_obj;
+					ArrType skins=minecraft_update_armor_generate(StringType("armor"),armor,resource->id);
+					const IntType skin=skins.Value(0).ToInt();
+					const QString armorPath=directory.filePath(label+"-"+phase+"-armor.png");
+					if(!sprite_exists(skin))throw QString("native pack alias armor render missing");
+					texture_export(skin,StringType(armorPath));
+					const QImage armorImage(armorPath);
+					for(IntType i=0;i<skins.Size();++i)
+						if(skins.Value(i)!=null_)texture_free(skins.Value(i));
+					global::render_shader_obj=previousShader;
+					if(armorImage.isNull())throw QString("native pack alias armor export invalid");
+					state["armor_size"]=QJsonArray{armorImage.width(),armorImage.height()};
+					QFile file(report);
+					const auto bytes=QJsonDocument(state).toJson(QJsonDocument::Compact);
+					if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size())
+						throw QString("native pack alias report failed");
+					std::fprintf(stderr,"PACK_ALIAS_NATIVE_PROBE %s %s names=%d unique=%d cache=%d\n",
+						qPrintable(label),qPrintable(phase),names.size(),digests.size(),int(resource->pack_cache_loaded));
+					std::fflush(stderr);
+				}
+		}
+		catch(const QString& error)
+		{
+			std::fprintf(stderr,"native pack alias probe failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
+		}
+	}
+
 	static void RunNativeTrimPaletteProbe()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT");
@@ -11688,6 +11814,7 @@ namespace CppProject
 	{
 		if (RunNativeScenerySelectionLifecycleTest())
 			return;
+		RunNativePackAliasProbe();
 		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakeDirtyTest())

@@ -14,6 +14,12 @@
 #include <QQueue>
 #include <QSaveFile>
 #include <QWaitCondition>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <algorithm>
+#include <cstdio>
 #include <QtGui/private/qpnghandler_p.h>
 
 namespace CppProject
@@ -31,12 +37,17 @@ namespace CppProject
 			int offset;
 			IntType channel;
 			QImage pixels;
+			int aliasOf = -1;
+			int aliasUses = 0;
 		};
 
 		QString filename;
 		QByteArray data;
 		QVector<Image> images;
 
+		bool useAliases = true;
+		QString stageRoot, stageLabel;
+		qint64 stageEncodes=0,stageAliases=0,stageFallbacks=0,stageEncodeNs=0;
 		BoolType Write();
 	};
 
@@ -86,6 +97,85 @@ namespace CppProject
 		wait();
 	}
 
+	static bool PackAliasExactFile(const QString& a,const QString& b)
+	{
+		QFile first(a),second(b);
+		if(!first.open(QIODevice::ReadOnly)||!second.open(QIODevice::ReadOnly)||first.size()!=second.size())
+			return false;
+		while(!first.atEnd())
+		{
+			const auto left=first.read(1024*1024),right=second.read(1024*1024);
+			if(left.isEmpty()||left!=right)return false;
+		}
+		return second.atEnd()&&first.error()==QFile::NoError&&second.error()==QFile::NoError;
+	}
+	
+	static bool PackAliasStage(const PackCacheWrite& snapshot)
+	{
+		const QDir root(snapshot.stageRoot);
+		if(!root.exists())return false;
+		const QString prefix=root.filePath(snapshot.stageLabel);
+		const QString original=prefix+"-a.packcache",candidate=prefix+"-b.packcache";
+		const QString report=prefix+".json";
+		qint64 planned=0,plannedBytes=0,encodedInputs=0;
+		for(const auto& image:snapshot.images)
+		{
+			if(!image.pixels.isNull())++encodedInputs;
+			if(image.aliasOf>=0){++planned;plannedBytes+=image.pixels.sizeInBytes();}
+		}
+		const int modes[]={0,1,1,0};
+		QJsonArray evidence;
+		for(int phase=0;phase<4;++phase)
+		{
+			QVector<qint64> totals,encodes;
+			qint64 encoded=0,reused=0;
+			for(int rep=0;rep<3;++rep)
+			{
+				PackCacheWrite trial=snapshot;
+				trial.useAliases=modes[phase]!=0;
+				trial.filename=prefix+QString("-phase%1-%2.tmp").arg(phase).arg(rep);
+				QElapsedTimer total;total.start();
+				if(!trial.Write())return false;
+				totals.append(total.nsecsElapsed());encodes.append(trial.stageEncodeNs);
+				encoded=trial.stageEncodes;reused=trial.stageAliases;
+				if(trial.stageFallbacks!=0||encoded!=(encodedInputs-(modes[phase]?planned:0))||
+					reused!=(modes[phase]?planned:0))return false;
+				if(phase==0&&rep==0)
+				{
+					QFile::remove(original);
+					if(!QFile::rename(trial.filename,original))return false;
+				}
+				else
+				{
+					if(!PackAliasExactFile(original,trial.filename))return false;
+					if(phase==1&&rep==0)
+					{
+						QFile::remove(candidate);
+						if(!QFile::rename(trial.filename,candidate))return false;
+					}
+					else if(!QFile::remove(trial.filename))return false;
+				}
+			}
+			std::sort(totals.begin(),totals.end());std::sort(encodes.begin(),encodes.end());
+			std::fprintf(stderr,"PACK_ALIAS_ABBA %s phase=%d candidate=%d inputs=%lld aliases=%lld alias_pixel_bytes=%lld encoded=%lld reused=%lld write_ms=%.6f encode_ms=%.6f\n",
+				qPrintable(snapshot.stageLabel),phase,modes[phase],(long long)encodedInputs,(long long)planned,
+				(long long)plannedBytes,(long long)encoded,(long long)reused,double(totals[1])/1e6,double(encodes[1])/1e6);
+			std::fflush(stderr);
+			evidence.append(QJsonObject{{"phase",phase},{"candidate",modes[phase]},{"encoded",double(encoded)},
+				{"reused",double(reused)},{"write_ms",double(totals[1])/1e6},{"encode_ms",double(encodes[1])/1e6}});
+		}
+		if(!PackAliasExactFile(original,candidate)||!PackAliasExactFile(original,snapshot.filename))return false;
+		QSaveFile manifest(report);
+		const auto json=QJsonDocument(QJsonObject{{"label",snapshot.stageLabel},{"actual",snapshot.filename},
+			{"baseline",original},{"candidate",candidate},{"aliases",double(planned)},{"inputs",double(encodedInputs)},
+			{"bytes",double(QFileInfo(original).size())},{"phases",evidence}}).toJson(QJsonDocument::Compact);
+		if(!manifest.open(QIODevice::WriteOnly)||manifest.write(json)!=json.size()||!manifest.commit())return false;
+		std::fprintf(stderr,"PACK_ALIAS_EXACT %s aliases=%lld bytes=%lld\n",qPrintable(snapshot.stageLabel),
+			(long long)planned,(long long)QFileInfo(original).size());
+		std::fflush(stderr);
+		return true;
+	}
+
 	// Wait for snapshots and write them one at a time
 	void PackCacheWriter::run()
 	{
@@ -103,7 +193,16 @@ namespace CppProject
 				write = pending.dequeue();
 			}
 
+			const bool benchmark=!write.stageRoot.isEmpty();
+			const PackCacheWrite snapshot=benchmark?write:PackCacheWrite{};
 			const bool saved = write.Write();
+			if(benchmark&&(!saved||!PackAliasStage(snapshot)))
+			{
+				std::fprintf(stderr,"PACK_ALIAS_STAGE_FAILURE %s\n",qPrintable(snapshot.stageLabel));
+				std::fflush(stderr);
+				QFile failure(QDir(snapshot.stageRoot).filePath(snapshot.stageLabel+".failed"));
+				if(failure.open(QIODevice::WriteOnly))failure.write("failed\n");
+			}
 			QMetaObject::invokeMethod(App, [filename = write.filename, saved]
 			{
 				if (saved)
@@ -989,12 +1088,35 @@ namespace CppProject
 	// Write model textures in the asset list order
 	BoolType PackCache::WriteModelTextures()
 	{
+		QHash<IntType,int> first;
+		auto capture=[&](IntType id)
+		{
+			const int before=write.images.size();
+			if(!WriteSprite(id))return false;
+			if(write.images.size()!=before+1||write.images[before].pixels.isNull()||id<=0)
+				return true;
+			auto& image=write.images[before];
+			const auto previous=first.constFind(id);
+			if(previous==first.constEnd())
+				first.insert(id,before);
+			else
+			{
+				auto& original=write.images[previous.value()];
+				if(original.channel<0&&image.channel<0&&!original.pixels.isNull()&&
+					original.pixels.cacheKey()==image.pixels.cacheKey())
+				{
+					image.aliasOf=previous.value();
+					++original.aliasUses;
+				}
+			}
+			return true;
+		};
 		for (IntType i = 0; i < modelTextures->vec.size(); i++)
 		{
 			VarType name = modelTextures->Value(i);
-			if (!WriteSprite(DsMap(res->model_texture_map).Value(name)) ||
-				!WriteSprite(DsMap(res->model_texture_material_map).Value(name)) ||
-				!WriteSprite(DsMap(res->model_texture_normal_map).Value(name)))
+			if (!capture(DsMap(res->model_texture_map).Value(name)) ||
+				!capture(DsMap(res->model_texture_material_map).Value(name)) ||
+				!capture(DsMap(res->model_texture_normal_map).Value(name)))
 				return false;
 		}
 
@@ -1103,6 +1225,16 @@ namespace CppProject
 			stream.setDevice(nullptr);
 			buffer.close();
 			write.filename = QFileInfo(filename).absoluteFilePath();
+			const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PACK_ALIAS_ROOT");
+			if(!root.isEmpty())
+			{
+				const QString label=res->id==global::mc_res?QString("base"):QFileInfo(res->filename.ToStr().QStr()).completeBaseName();
+				if(label=="base"||label=="alias-sparse"||label=="alias-rich"||label=="alias-unique")
+				{
+					write.stageRoot=root;
+					write.stageLabel=label;
+				}
+			}
 
 			if (!packCacheWriter)
 			{
@@ -1133,16 +1265,40 @@ namespace CppProject
 
 		QDataStream stream(&file);
 		QByteArray previous[e_texture_channel_amount];
+		QHash<int,QByteArray> retained;
+		stageEncodes=stageAliases=stageFallbacks=stageEncodeNs=0;
 		int offset = 0;
-		for (Image& image : images)
+		for(int index=0;index<images.size();++index)
 		{
+			Image& image=images[index];
 			const int size = image.offset - offset;
 			if (size && stream.writeRawData(data.constData() + offset, size) != size)
 				return false;
 
 			QByteArray png;
-			if (image.pixels.isNull())
-				png = previous[image.channel];
+			bool reused=false;
+			if(useAliases&&image.aliasOf>=0)
+			{
+				if(image.aliasOf>=index)return false;
+				auto& original=images[image.aliasOf];
+				if(original.aliasUses<=0)return false;
+				const auto found=retained.constFind(image.aliasOf);
+				if(found!=retained.constEnd())
+				{
+					png=found.value();
+					reused=true;
+					++stageAliases;
+				}
+				else ++stageFallbacks;
+				if(--original.aliasUses==0)retained.remove(image.aliasOf);
+			}
+			if(reused)
+				image.pixels={};
+			else if(image.pixels.isNull())
+			{
+				if(image.channel<0||image.channel>=e_texture_channel_amount)return false;
+				png=previous[image.channel];
+			}
 			else
 			{
 				QBuffer buffer(&png);
@@ -1155,13 +1311,18 @@ namespace CppProject
 				if (image.pixels.sizeInBytes() >= 4 * 1024 * 1024)
 					writer.setOption(QImageIOHandler::CompressionRatio, 11);
 
+				QElapsedTimer encoder;
+				if(!stageRoot.isEmpty())encoder.start();
 				if (!writer.write(image.pixels))
 					return false;
+				++stageEncodes;
+				if(encoder.isValid())stageEncodeNs+=encoder.nsecsElapsed();
 
 				image.pixels = {};
 				if (image.channel >= 0)
 					previous[image.channel] = png;
 			}
+			if(useAliases&&image.aliasUses>0)retained.insert(index,png);
 
 			stream << qint64(png.size());
 			if (stream.writeRawData(png.constData(), png.size()) != png.size())
@@ -1170,6 +1331,7 @@ namespace CppProject
 			offset = image.offset;
 		}
 
+		if(!retained.isEmpty())return false;
 		const int size = data.size() - offset;
 		if (size && stream.writeRawData(data.constData() + offset, size) != size)
 			return false;

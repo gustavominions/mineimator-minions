@@ -1,19 +1,19 @@
-name: native matrix order stage
+name: native model rebind stage
 
 on:
   push:
     branches:
       - native-save-values-stage
     paths:
-      - '.github/workflows/native-matrix-order-stage.yml'
+      - '.github/workflows/native-model-rebind-stage.yml'
       - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts99.cpp'
+      - 'CppProject/Generated/Scripts93.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-matrix-order-stage-${{ github.ref }}
+  group: native-model-rebind-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -209,8 +209,8 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native matrix dependency order regression
-        timeout-minutes: 15
+      - name: native model rebind ABBA
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/editor-smoke"
@@ -221,12 +221,14 @@ jobs:
           export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0
           unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
-          xvfb-run -a -e "$smoke/matrix-order-glx.log" -s "$display_args" glxinfo -B
+          xvfb-run -a -e "$smoke/model-rebind-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_MATRIX_ORDER_TEST=1 timeout 180 xvfb-run -a -e "$smoke/matrix-order-xvfb.log" -s "$display_args" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/matrix-order.log" 2>&1
-          grep -F 'native matrix order exact traces and actual transforms passed' "$smoke/matrix-order.log"
-          grep -F 'native matrix order exact render save and reopen passed' "$smoke/matrix-order.log"
+          MINEIMATOR_NATIVE_MODEL_REBIND_STAGE=1 timeout 900 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
+          grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
+          grep -E 'MODEL_REBIND_STAGE count=4096 .*candidate=1 .*builds=7 indexed=' "$smoke/model-rebind.log"
+          grep -F 'MODEL_REBIND_STAGE' "$smoke/model-rebind.log"
+          grep -F 'MODEL_REBIND_OPEN' "$smoke/model-rebind.log"
 
       - name: report matrix order diagnostics
         if: failure()
@@ -239,9 +241,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-matrix-order-clean-stage
+          name: native-model-rebind-clean-stage
           path: |
-            ${{ runner.temp }}/editor-smoke/matrix-order.log
-            ${{ runner.temp }}/editor-smoke/matrix-order-xvfb.log
+            ${{ runner.temp }}/editor-smoke/model-rebind.log
+            ${{ runner.temp }}/editor-smoke/model-rebind-xvfb.log
           if-no-files-found: warn
           retention-days: 7

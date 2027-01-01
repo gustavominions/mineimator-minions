@@ -10596,8 +10596,253 @@ namespace CppProject
 		}
 	}
 
+	static bool RunNativeScenerySelectionLifecycleTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_SCENERY_SELECTION_ROOT");
+		static QElapsedTimer deadline;
+		static int phase=0, mode=0, historyBefore=0;
+		static QString source, file, rootId, partId, selectedId;
+		static QByteArray sourceBytes;
+		if (root.isEmpty()) return false;
+		if (phase<0) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		auto bytes=[](const QString& path) {
+			QFile f(path);
+			if (!f.open(QIODevice::ReadOnly)) throw QString("cannot read owned scenery fixture: ")+path;
+			return f.readAll();
+		};
+		auto sid=[](const auto* obj) { return obj->save_id.ToStr().QStr(); };
+		auto live=[](const QString& id) { return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt()); };
+		try
+		{
+			check(deadline.elapsed()<120000,"native scenery selection timeout");
+			if (!global::_app || !Region::loader || global::mc_res==null_ || !World::preview) return true;
+			auto* app=global::_app;
+			const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready) return true;
+			const char* label=mode==0?"sync-selected":(mode==1?"async-unrelated":"async-selected");
+			const bool async=mode!=0, unrelated=mode==1;
+			const auto* popup=ObjTypeOpt(obj_popup,app->popup_current);
+			const auto* loadPopup=ObjTypeOpt(obj_popup,app->popup_loading);
+			const IntType queued=ds_priority_size(global::load_queue);
+			if (load_active() || queued>0 || app->popup_current==app->popup_loading ||
+				(popup && popup->block>0) || app->window_state!="" || app->window_busy!="")
+			{
+				static int waitingMode=-1,waitingPhase=-1;
+				static qint64 lastWait=-5000;
+				const auto elapsed=deadline.elapsed();
+				if (waitingMode!=mode || waitingPhase!=phase || elapsed-lastWait>=5000)
+				{
+					std::fprintf(stderr,"native scenery selection %s phase=%d elapsed_ms=%lld queued=%lld popup=%lld ani=%.6f busy=%s load_object=%lld load_script=%lld\n",
+						label,phase,static_cast<long long>(elapsed),static_cast<long long>(queued),static_cast<long long>(app->popup_current),
+						VarType(app->popup_ani).ToReal(),qPrintable(app->window_busy.ToStr().QStr()),
+						static_cast<long long>(loadPopup?loadPopup->load_object:null_),static_cast<long long>(loadPopup?loadPopup->load_script:null_));
+					std::fflush(stderr);
+					waitingMode=mode;
+					waitingPhase=phase;
+					lastWait=elapsed;
+				}
+				return true;
+			}
+			ScopeAny scope(app->id);
+			auto scene=[&]() -> obj_timeline* {
+				obj_timeline* found=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY)
+					{
+						check(!found,"unexpected second scenery root");
+						found=t;
+					}
+				return found;
+			};
+			auto resource=[&]() -> obj_resource* {
+				auto* t=scene();
+				check(t,"native scenery root absent");
+				const auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());
+				check(owner && owner->type==e_temp_type_SCENERY,"native scenery template missing");
+				auto* res=ObjTypeOpt(obj_resource,owner->scenery.ToInt());
+				check(res && res->type==e_res_type_SCHEMATIC,"native scenery resource missing");
+				return res;
+			};
+			auto painting=[&]() -> obj_timeline* {
+				auto* t=scene();
+				if (!t) return nullptr;
+				obj_timeline* found=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* part=ObjTypeOpt(obj_timeline,id);part && part->part_of==t->id &&
+						part->type==e_tl_type_SPECIAL_BLOCK && part->model_name==StringType("painting"))
+					{
+						check(!found && state_vars_get_value(part->model_state,StringType("variant"))==StringType("painting_kebab"),
+							"native painting extraction differs");
+						found=part;
+					}
+				return found;
+			};
+			auto modelPart=[&]() -> obj_timeline* {
+				auto* p=painting();
+				check(p && p->part_list!=null_ && ds_list_size(p->part_list)==1,"native actual painting model part missing");
+				auto* part=ObjTypeOpt(obj_timeline,DsList(p->part_list).Value(0).ToInt());
+				check(part && part->type==e_tl_type_MODEL_PART && part->part_of==p->id,"native actual painting part invalid");
+				return part;
+			};
+			auto ui=[&](obj_timeline* expected) {
+				const auto* frame=ObjTypeOpt(obj_tab,app->frame_editor);
+				const auto* timeline=ObjTypeOpt(obj_tab,app->timeline_editor);
+				const auto* transform=frame?ObjTypeOpt(obj_category,frame->transform):nullptr;
+				check(frame && timeline && transform,"native editor categories absent");
+				int count=0;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (const auto* t=ObjTypeOpt(obj_timeline,id);t && t->selected>0) ++count;
+				if (expected)
+					check(count==1 && expected->selected>0 && expected->value_type.IntValue(e_value_type_TRANSFORM_POS)>0 &&
+						global::tl_edit==expected->id && global::tl_edit_amount==1 && frame->show>0 && timeline->show>0 &&
+						transform->enabled>0 && transform->show>0,"actual selected transform panel differs");
+				else
+					check(count==0 && global::tl_edit==null_ && global::tl_edit_amount==0 && global::tl_focus==null_ &&
+						!(frame->show>0) && !(timeline->show>0) && !(transform->enabled>0) && !(transform->show>0),
+						"actual removed selection left frame editor open");
+			};
+			auto verifySource=[&] {
+				check(bytes(source)==sourceBytes && bytes(QDir(app->project_folder.QStr()).filePath(resource()->filename.ToStr().QStr()))==sourceBytes,
+					"owned source or project schematic changed");
+			};
+			auto filter=[&] {
+				auto* res=resource();
+				global::res_edit=res->id;
+				action_res_block_settings(scope,false,ArrType::From({}),res->scenery_integrity,res->scenery_palette,
+					res->scenery_randomize,res->scenery_filter_enabled,res->scenery_filter_mode,array_copy_1d(res->scenery_filter_array));
+				check(bool(res->ready)==!async,"native filter did not take expected sync/async path");
+			};
+			if (phase==0)
+			{
+				popup_close(scope);
+				project_reset(scope);
+				const QString folder=QDir(root).filePath(QString("project-")+label);
+				check(QDir().mkpath(folder),"cannot create owned project folder");
+				source=QDir(root).filePath(async?"async.schem":"sync.schem");
+				sourceBytes=bytes(source);
+				check((sourceBytes.size()>50*1024)==async,"source size class differs");
+				file=QDir(folder).filePath("scenery-selection.miproject");
+				app->project_folder=StringType(folder);
+				app->project_file=StringType(file);
+				app->project_name=StringType("scenery selection");
+				check(asset_load(scope,StringType(source)) && bool(resource()->ready)==!async,"actual native import path differs");
+				phase=1;
+			}
+			else if (phase==1)
+			{
+				if (!resource()->ready) return true;
+				check(modelPart(),"native model part import missing");
+				verifySource();
+				check(project_save(scope) && project_load(scope,StringType(file),true),"native scenery project save/reopen failed");
+				phase=2;
+			}
+			else if (phase==2)
+			{
+				if (!scene() || !resource()->ready) return true;
+				auto* extracted=painting();
+				check(extracted,"native reopened painting missing");
+				rootId=sid(extracted);
+				partId=sid(modelPart());
+				check(resource()->scenery_tl_all_types>0,"native initial extraction disabled");
+				verifySource();
+				auto* target=unrelated?ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA)):modelPart();
+				check(target,"native ordinary selection target missing");
+				selectedId=sid(target);
+				tl_deselect_all();
+				tl_select(ScopeAny(target->id));
+				app_update_tl_edit(scope);
+				ui(target);
+				phase=3;
+			}
+			else if (phase==3)
+			{
+				auto* target=live(selectedId);
+				check(target && (unrelated || target==modelPart()),"native initial selected identity differs");
+				ui(target);
+				std::fprintf(stderr,"native scenery selection %s actual initial draw selected transform panel id=%s\n",label,qPrintable(selectedId));
+				historyBefore=app->history_amount-app->history_pos;
+				filter();
+				phase=4;
+			}
+			else if (phase==4)
+			{
+				if (!resource()->ready) return true;
+				check(!painting() && !live(partId) && !live(rootId) && app->history_amount==historyBefore+1 &&
+					app->history_pos==0,"native ordinary filter off did not remove extracted timeline");
+				ui(nullptr);
+				verifySource();
+				action_toolbar_undo(scope);
+				check(bool(resource()->ready)==!async,"native ordinary filter undo path differs");
+				phase=5;
+			}
+			else if (phase==5)
+			{
+				if (!resource()->ready) return true;
+				check(app->history_pos==1 && painting() && sid(painting())==rootId && sid(modelPart())==partId,
+					"native ordinary filter undo did not restore exact extracted identities");
+				auto* target=live(selectedId);
+				check(target && (unrelated || target==modelPart()),"native undo selected identity differs");
+				ui(target);
+				verifySource();
+				std::fprintf(stderr,"native scenery selection %s undo restored selected identity and actual open transform panel before redo\n",label);
+				std::fflush(stderr);
+				action_toolbar_redo(scope);
+				check(bool(resource()->ready)==!async,"native ordinary filter redo path differs");
+				phase=6;
+			}
+			else if (phase==6)
+			{
+				if (!resource()->ready) return true;
+				check(!painting() && !live(partId) && !live(rootId) && app->history_pos==0 &&
+					app->history_amount==historyBefore+1,"native ordinary redo extraction/history differs");
+				if (unrelated)
+				{
+					auto* target=live(selectedId);
+					check(target && target->type==e_tl_type_CAMERA,"unrelated authored camera lost");
+					ui(target);
+				}
+				else
+				{
+					check(!live(selectedId),"removed selected extracted timeline survived");
+					ui(nullptr);
+				}
+				verifySource();
+				std::fprintf(stderr,"native scenery selection %s actual post-redo draw and exact source/history passed\n",label);
+				if (++mode<3)
+					phase=0;
+				else
+				{
+					std::fprintf(stderr,"native ordinary scenery selection sync and async redo lifecycle passed\n");
+					project_reset(scope);
+					phase=-1;
+					qApp->exit(0);
+				}
+			}
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native scenery selection mode=%d phase=%d failed: %s\n",mode,phase,qPrintable(error));
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native scenery selection mode=%d phase=%d failed: %s\n",mode,phase,error.what());
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeScenerySelectionLifecycleTest())
+			return;
 		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakeDirtyTest())

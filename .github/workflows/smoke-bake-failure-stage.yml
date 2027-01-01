@@ -141,8 +141,50 @@ jobs:
           test "$status" = 0 || exit "$status"
           grep -F 'native smoke bake collision writer=0 frames=0 baked=0 dirty=0 update=0' "$root/bench.log"
           grep -F 'native smoke bake collision persisted=0 reopened=0 frames=0' "$root/bench.log"
+          grep -F 'native smoke bake partial frame collision leaves zero frames and runtime exact' "$root/bench.log"
           grep -F 'native smoke bake collision recovery frames=3 exact atlas and reopen' "$root/bench.log"
+          grep -F 'native smoke bake failed rebake preserves prior bytes atlas runtime and authored state' "$root/bench.log"
+          grep -F 'native smoke bake changed-density retry exact after reopen and unrelated file preserved' "$root/bench.log"
           grep -F 'native smoke bake write failure leaves unbaked authored state and recovery exact' "$root/bench.log"
+
+      - name: native successful smoke bake dirty controls
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/smoke-bake-success-native"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_FAIL_TEST
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          cd "$GITHUB_WORKSPACE/build-editor"
+          status=0
+          MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST=1 timeout 240 xvfb-run -a -e "$root/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+          cat "$root/bench.log"
+          if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          test "$status" = 0 || exit "$status"
+          grep -F 'native smoke bake dirty reset unbaked runtime reset no authored change' "$root/bench.log"
+          grep -F 'native smoke bake dirty free unbaked runtime reset no authored change' "$root/bench.log"
+          grep -F 'native smoke bake dirty bake flag=1 dirty=1 frames=3' "$root/bench.log"
+          grep -F 'native smoke bake dirty bake open=0 modal=1 expected=1' "$root/bench.log"
+          grep -F 'native smoke bake dirty already-baked runtime refresh stayed clean' "$root/bench.log"
+          grep -F 'native smoke bake dirty reset flag=0 dirty=1 retained frames=3' "$root/bench.log"
+          grep -F 'native smoke bake dirty reset open=0 modal=1 expected=1' "$root/bench.log"
+          grep -F 'native smoke bake dirty free flag=0 dirty=1 retained frames=3' "$root/bench.log"
+          grep -F 'native smoke bake dirty free open=0 modal=1 expected=1' "$root/bench.log"
+          grep -F 'native smoke bake dirty reset explicit clear saved and reopened' "$root/bench.log"
+          grep -F 'native smoke bake dirty free explicit clear saved and reopened' "$root/bench.log"
+          grep -F 'native smoke bake dirty disabled baked settings saved and reopened' "$root/bench.log"
+          grep -F 'native smoke bake dirty disabled baked free flag=0 dirty=1 retained frames=3' "$root/bench.log"
+          grep -F 'native smoke bake dirty disabled-free open=0 modal=1 expected=1' "$root/bench.log"
+          grep -F 'native smoke bake dirty disabled baked free explicit clear saved and reopened' "$root/bench.log"
+          grep -F 'native smoke bake dirty disabled free stayed clean' "$root/bench.log"
+          grep -F 'native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged' "$root/bench.log"
 
       - name: save isolated bake evidence
         if: always()
@@ -151,4 +193,5 @@ jobs:
           name: native-smoke-bake-failure
           path: |
             ${{ runner.temp }}/smoke-bake-failure-native/*.log
+            ${{ runner.temp }}/smoke-bake-success-native/*.log
           if-no-files-found: warn

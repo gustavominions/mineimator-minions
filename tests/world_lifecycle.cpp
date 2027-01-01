@@ -2331,7 +2331,7 @@ namespace CppProject
 					else if(p%7!=0)depth=(p%2?1:-1)*(1+((count-p)/4)*.25);
 				}
 				QJsonObject part{{"name",QString("joint-%1").arg(p)},{"depth",depth},
-					{"position",QJsonArray{p<2?0:(p%8)*12,p==0?0:(p==1?12:(p/8)%8*12),0}}};
+					{"position",QJsonArray{p<2?0:(p%8)*12,p<2?0:(p/8)%8*12,p==1?12:0}}};
 				if(p<3||p%64==0)
 					part["shapes"]=QJsonArray{QJsonObject{{"type","block"},{"from",QJsonArray{0,0,0}},
 						{"to",QJsonArray{8,8,8}},{"uv",QJsonArray{0,0}}}};
@@ -2618,8 +2618,10 @@ namespace CppProject
 				const auto isolated=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-isolated",0);
 				diagnostics("both");
 				check(partsRows[0]->render_visible>0&&partsRows[1]->render_visible>0&&
-					partsRows[0]->world_pos.Value(Y_)!=partsRows[1]->world_pos.Value(Y_),
-					"native overlap actual visible pair has no distinct physical depth");
+					partsRows[0]->world_pos.Value(X_)==partsRows[1]->world_pos.Value(X_)&&
+					partsRows[0]->world_pos.Value(Z_)==partsRows[1]->world_pos.Value(Z_)&&
+					partsRows[1]->world_pos.Value(Y_)-partsRows[0]->world_pos.Value(Y_)==IntType(12),
+					"native overlap actual visible pair does not share X/Z with exact Y depth separation");
 				partsRows[0]->hide=true;partsRows[1]->hide=false;render_world_changed();
 				const auto second=draw(0,e_renderer_STANDARD,e_render_pass_COMBINED,"overlap-second",0);
 				partsRows[0]->hide=false;partsRows[1]->hide=true;render_world_changed();

@@ -976,7 +976,8 @@ namespace CppProject::CameraLens
 					error = "Invalid native " + label + " value: " + QString(field.name);
 					return false;
 				}
-				value = RealType(std::round(number * 100000.0) / 100000.0);
+				const double previousValue = key->value.Value(field.channel).ToReal();
+				value = RealType(number == previousValue ? previousValue : std::round(number * 100000.0) / 100000.0);
 			}
 			if (tl_value_clamp_constraint(ScopeAny(effect->id), field.channel,
 				tl_value_clamp(field.channel, value)).ToReal() != value.ToReal())

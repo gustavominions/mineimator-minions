@@ -245,7 +245,7 @@ for x in (-20,0,20):
     block("floor seam",(x,0,ground+.03),(.035,7,.006),"#63788B")
 keylight=create("area_light","warm practical",{"POS_X":-22,"POS_Y":-30,"POS_Z":ground+70,"ROT_X":90,
     "LIGHT_RANGE":140,"LIGHT_STRENGTH":.75,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
-    "LIGHT_AREA_SIZE_X":24,"LIGHT_AREA_SIZE_Y":24})
+    "LIGHT_AREA_SIZE_X":24,"LIGHT_AREA_SIZE_Z":24})
 call("set_area_light_shape",save_id=keylight,shape="disk")
 for name,p,col,power in (("cool fill",[26,-45,ground+35],"#9DBDFF",.35),("rim",[8,18,ground+48],"#F4C38D",.55)):
     create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})

@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa combined texture and modifier validation
 
 on:
   workflow_dispatch:
@@ -51,7 +51,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       JOBS: "4"
       QA_SCOPE: full

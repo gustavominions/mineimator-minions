@@ -121,7 +121,7 @@ jobs:
           }
 
       - name: actual d3d baseline and product gobo roll
-        timeout-minutes: 20
+        timeout-minutes: 35
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -163,10 +163,31 @@ jobs:
             $evidence=Join-Path $run "evidence"
             $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             try {
-              $deadline=[DateTime]::UtcNow.AddSeconds(240)
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
               $ready=$false
-              while ([DateTime]::UtcNow -lt $deadline) {
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
                 if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
                 curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
                 if ($LASTEXITCODE -eq 0) {
                   try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
@@ -175,9 +196,18 @@ jobs:
                     break
                   }
                 }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
                 Start-Sleep -Seconds 1
               }
-              if (!$ready) { throw "native D3D readiness timed out: $phase" }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
               if ($phase -eq "baseline") {
                 $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_gobo_roll_baseline.py"
                 $marker="native spot gobo ignores authored beam-axis roll while native area rotates; exact receiver and reopen controls verified"

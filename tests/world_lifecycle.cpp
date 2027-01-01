@@ -8680,9 +8680,31 @@ namespace CppProject
 				const QString copiedDir = destination.path() + suffix;
 				check(!QFileInfo(copiedFile).exists() && !QFileInfo(copiedDir).exists() &&
 					!QFileInfo(copiedDir).isSymLink(), "native Save As destination is not fresh");
-				check(project_save_as_to(scope,StringType(destination.path()),StringType("saved-volume"),
-					global::_app->project_author,global::_app->project_description,strict),
-					"native Save As baked project operation failed");
+				const QString appFolder = global::_app->project_folder.QStr();
+				const QString appCanonical = QFileInfo(appFolder).canonicalFilePath();
+				const QString chosenSource = QDir::cleanPath(volume_simulation_bake_cache_directory(
+					Scope<obj_timeline>(cube->id),cube->id).QStr());
+				const QString actualSid = cube->save_id.ToStr().QStr();
+				const QStringList sourceEntries = QDir(chosenSource).entryList(QDir::AllEntries |
+					QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+				std::fprintf(stderr,"native smoke fixture pre strict=%d save=%d baked=%d enabled=%d live=%d scope=%lld app=%lld id=%s actual_id=%s folder=%s canonical=%s expected=%s actual=%s entries=%s\n",
+					int(strict),int(cube->save > 0),int(cube->smoke_sim_baked > 0),int(cube->smoke_sim_enabled > 0),
+					int(cube->smoke_sim_live_preview > 0),static_cast<long long>(scope->id),static_cast<long long>(global::_app->id),
+					qPrintable(sid),qPrintable(actualSid),qPrintable(appFolder),qPrintable(appCanonical),qPrintable(secondDir),
+					qPrintable(chosenSource),qPrintable(sourceEntries.join(",")));
+				std::fflush(stderr);
+				check(cube->save > 0 && actualSid == sid && chosenSource == secondDir && appCanonical == second.path() &&
+					sourceEntries.size() == 3, "native Save As source fixture gate mismatch");
+				const BoolType savedCopy = project_save_as_to(scope,StringType(destination.path()),StringType("saved-volume"),
+					global::_app->project_author,global::_app->project_description,strict);
+				const QString actualDestination = QDir::cleanPath(volume_simulation_bake_cache_directory(
+					Scope<obj_timeline>(cube->id),cube->id).QStr());
+				std::fprintf(stderr,"native smoke fixture post strict=%d result=%d appfolder=%s actual=%s expected=%s entries=%s\n",
+					int(strict),int(savedCopy > 0),qPrintable(global::_app->project_folder.QStr()),qPrintable(actualDestination),
+					qPrintable(copiedDir),qPrintable(QDir(actualDestination).entryList(QDir::AllEntries |
+						QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).join(",")));
+				std::fflush(stderr);
+				check(savedCopy, "native Save As baked project operation failed");
 				check(global::_app->project_file == StringType(copiedFile) && read(secondFile) == sourceBytes,
 					"native Save As changed source project");
 				const QByteArray copyBytes = read(copiedFile);

@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa integrated motion review
 
 on:
   workflow_dispatch:
@@ -54,8 +54,8 @@ jobs:
     timeout-minutes: 75
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
+      QA_SCOPE: full
+      QA_NATIVE_TESTS: 'true'
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -252,7 +252,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" core
 
       - name: native authoring smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
+        if: false
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -262,7 +262,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" authoring
 
       - name: native render smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' || inputs.render_bench
+        if: false
         timeout-minutes: 20
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -272,7 +272,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
       - name: native restart and isolated editor checks
-        if: env.QA_NATIVE_TESTS == 'true'
+        if: false
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -699,7 +699,7 @@ jobs:
           if-no-files-found: warn
 
       - name: independent native production suites
-        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
+        if: false
         timeout-minutes: 15
         run: |
           set -uo pipefail

@@ -151,12 +151,8 @@ for label,parent_scale in (("shear",2),("uniform",1)):
         full=snapshot("full")
         assert same_basis(half[1],before[1]) and same_basis(full[1],before[1])
         assert read(owner)["values"]["ROT_Z"]==read(target)["values"]["ROT_Z"]==45
-        if label=="shear":
-            assert delta(half[0],before[0])>1 and delta(full[0],before[0])>1
-            assert half[2]!=before[2] and full[2]!=before[2]
-        else:
-            assert same_basis(half[0],before[0]) and same_basis(full[0],before[0])
-            assert half[2]==full[2]==before[2]
+        assert half[0]==full[0]==before[0]
+        assert half[2]==full[2]==before[2]
         assert call("history_action",action="undo")["ok"]
         undone=snapshot("undo-half")
         assert same_basis(undone[0],half[0]) and undone[2]==half[2]
@@ -185,6 +181,29 @@ for label,parent_scale in (("shear",2),("uniform",1)):
         assert same_basis(restored[0],full[0]) and restored[2]==full[2]
         assert call("history_action",action="redo")["ok"]
         assert same_basis(snapshot("distinct-redone")[0],distinct[0])
+
+        def mask(x,y,z):
+            call("set_timeline_values",save_id=modifier,frame=0,values={
+                "COPY_ROT_X":x,"COPY_ROT_Y":y,"COPY_ROT_Z":z})
+            call("set_playback",marker=0,playing=False)
+        mask(True,False,False)
+        masked=snapshot("masked-neutral-x")
+        assert masked[0]==before[0] and masked[2]==before[2]
+        assert same_basis(masked[1],distinct[1])
+        mask(False,False,True)
+        masked_distinct=snapshot("masked-distinct-z")
+        assert same_basis(masked_distinct[0],distinct[0]) and masked_distinct[2]==distinct[2]
+        call("set_timeline_values",save_id=target,frame=0,values={"ROT_Z":45.0001})
+        call("set_playback",marker=0,playing=False)
+        assert abs(read(target)["values"]["ROT_Z"]-45.0001)<1e-9
+        tiny=snapshot("masked-tiny-z")
+        tiny_angle=math.degrees(math.atan2(-tiny[0][0][1],tiny[0][0][0]))
+        assert abs(tiny_angle-45.0001)<1e-5 and abs(tiny_angle-45)>5e-5,tiny_angle
+        assert abs(dot(tiny[0][0],tiny[0][1]))<1e-5
+        call("set_timeline_values",save_id=target,frame=0,values={"ROT_Z":90})
+        mask(True,True,True)
+        restored_distinct=snapshot("distinct-restored")
+        assert restored_distinct[0]==distinct[0] and restored_distinct[2]==distinct[2]
         if label=="uniform":
             assert same_basis(distinct[0],distinct[1])
             blend(0)
@@ -201,4 +220,12 @@ for label,parent_scale in (("shear",2),("uniform",1)):
             assert call("history_action",action="undo")["ok"]
             limited_undo=snapshot("limited-undo")
             assert same_basis(limited_undo[0],limited[0]) and limited_undo[2]==limited[2]
-print("native neutral copy rotation deforms inherited nonuniform basis despite uniform and limit controls",flush=True)
+        expected_before={"shear":"d02490f6cc74cdd380595cea8f16b842f07931d4e6615749286447219255d7ea",
+                         "uniform":"f46a6728fb1debe718ded9f7d3116ca99c0efe6b9d341a6de53bf9eb018de0bf"}
+        expected_distinct={"shear":"5a58dba551904765dc6aaf0cd039a74b213278b377b6aae2f9516516e6f7788f",
+                           "uniform":"108d81b619ffde962c6190afde835543fa9ce662e2dbde2812e34a1ff18caf32"}
+        assert hashlib.sha256(before[2]).hexdigest()==expected_before[label]
+        assert hashlib.sha256(distinct[2]).hexdigest()==expected_distinct[label]
+        if label=="uniform":
+            assert hashlib.sha256(limited[2]).hexdigest()=="1588dc3a5f7955128bcbcbf33a3757c19474bbf397859526a7935cbfcd11fb3b"
+print("native neutral copy rotation preserves inherited basis and genuine rotation controls",flush=True)

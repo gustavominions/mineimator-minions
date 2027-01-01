@@ -277,7 +277,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_copy_rotation_neutral.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/copy-rotation.log"
-          grep -F 'native neutral copy rotation deforms inherited nonuniform basis despite uniform and limit controls' "$run/copy-rotation.log"
+          grep -F 'native neutral copy rotation preserves inherited basis and genuine rotation controls' "$run/copy-rotation.log"
 
       - name: save native copy rotation evidence
         if: always()

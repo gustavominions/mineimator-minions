@@ -8726,6 +8726,156 @@ namespace CppProject
 				check(project_load(scope,StringType(secondFile),true), "native Save As source return failed");
 			}
 			check(allCopied, "native Save As did not preserve baked smoke cache and density atlas");
+			const auto verifySource = [&]() {
+				check(read(secondFile) == sourceBytes && global::_app->project_file == StringType(secondFile),
+					"native Save As failure changed source project");
+				for (int frame = 0; frame < 3; ++frame)
+					check(read(secondPaths[frame]) == cache[frame] && read(paths[frame]) == cache[frame],
+						"native Save As failure changed original bake");
+			};
+			auto writeNew = [&](const QString& path, const QByteArray& bytes) {
+				QFile file(path);
+				check(!QFileInfo(path).exists() && !QFileInfo(path).isSymLink() &&
+					file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(bytes) == bytes.size(),
+					"cannot create owned smoke Save As control");
+				file.close();
+			};
+			const VarType oldName = global::_app->project_name, oldAuthor = global::_app->project_author,
+				oldDescription = global::_app->project_description;
+			const StringType oldFolder = global::_app->project_folder, oldLoad = global::load_folder,
+				oldSave = global::save_folder;
+			const auto verifyMetadata = [&]() {
+				verifySource();
+				check(global::_app->project_name == oldName && global::_app->project_author == oldAuthor &&
+					global::_app->project_description == oldDescription && global::_app->project_folder == oldFolder &&
+					global::load_folder == oldLoad && global::save_folder == oldSave,
+					"native Save As failure changed metadata or folder context");
+			};
+			auto attempt = [&](const QString& folder, bool strict) {
+				return project_save_as_to(scope,StringType(folder),StringType("saved-volume"),
+					StringType("different author"),StringType("different description"),strict);
+			};
+			for (bool strict : {false, true})
+			{
+				QTemporaryDir collision(root + "/save-as-collision-XXXXXX");
+				check(collision.isValid(), "cannot create owned collision fixture");
+				const QString target = collision.path() + suffix;
+				check(QDir().mkpath(target) && QFileInfo(target).canonicalFilePath() == target,
+					"cannot create owned collision cache");
+				const QString sentinel = target + "/frame_1.vxsmoke";
+				writeNew(sentinel,QByteArray("unrelated destination bytes"));
+				check(!attempt(collision.path(),strict), "native Save As accepted existing target bake cache");
+				verifyMetadata();
+				check(read(sentinel) == "unrelated destination bytes" &&
+					QDir(target).entryList(QDir::Files | QDir::NoDotAndDotDot).size() == 1 &&
+					!QFileInfo(collision.filePath("saved-volume.miproject")).exists(),
+					"native Save As overwrote or extended existing cache");
+
+				QTemporaryDir writeFailure(root + "/save-as-write-failure-XXXXXX");
+				check(writeFailure.isValid(), "cannot create owned write-failure fixture");
+				const QString blocked = writeFailure.filePath("saved-volume.miproject");
+				const QString unrelated = writeFailure.filePath(".mine-imator-volume-cache/unrelated");
+				check(QDir().mkdir(blocked) && QDir().mkpath(unrelated), "cannot create owned failure controls");
+				const QString keep = unrelated + "/keep";
+				writeNew(keep,QByteArray("keep"));
+				check(!attempt(writeFailure.path(),strict), "native Save As accepted project write failure");
+				verifyMetadata();
+				check(QFileInfo(blocked).isDir() && read(keep) == "keep" &&
+					!QFileInfo(writeFailure.path() + suffix).exists(),
+					"native Save As rollback left cache or removed unrelated destination files");
+			}
+#ifndef Q_OS_WIN
+			QTemporaryDir linked(root + "/save-as-symlink-XXXXXX");
+			QTemporaryDir linkTarget(root + "/save-as-symlink-target-XXXXXX");
+			check(linked.isValid() && linkTarget.isValid(), "cannot create owned symlink controls");
+			const QString linkedRoot = linked.filePath(".mine-imator-volume-cache");
+			const QString linkSentinel = linkTarget.filePath("keep");
+			writeNew(linkSentinel,QByteArray("keep"));
+			check(QFile::link(linkTarget.path(),linkedRoot) && QFileInfo(linkedRoot).isSymLink(),
+				"cannot create owned destination cache link");
+			check(!attempt(linked.path(),true), "native Save As followed destination cache link");
+			verifyMetadata();
+			check(read(linkSentinel) == "keep" && QDir(linkTarget.path()).entryList(QDir::AllEntries |
+				QDir::NoDotAndDotDot).size() == 1 && QFileInfo(linkedRoot).isSymLink(),
+				"native Save As changed symlink target");
+			const QString sourceLink = secondDir + "/frame_3.vxsmoke";
+			check(QFile::link(paths[1],sourceLink) && QFileInfo(sourceLink).isSymLink(),
+				"cannot create owned source frame link");
+			QTemporaryDir sourceLinked(root + "/save-as-source-link-XXXXXX");
+			check(sourceLinked.isValid() && !attempt(sourceLinked.path(),true),
+				"native Save As followed source frame link");
+			verifyMetadata();
+			check(QFileInfo(sourceLink).isSymLink() && read(paths[1]) == cache[1] &&
+				!QFileInfo(sourceLinked.path() + suffix).exists() && QFile::remove(sourceLink),
+				"native source link rollback changed owned source or destination");
+#endif
+			const QString malformed = secondDir + "/frame_3.vxsmoke";
+			writeNew(malformed,QByteArray("VXSM"));
+			QTemporaryDir corrupt(root + "/save-as-corrupt-XXXXXX");
+			check(corrupt.isValid() && !attempt(corrupt.path(),true), "native Save As accepted malformed source frame");
+			verifyMetadata();
+			check(read(malformed) == "VXSM" && !QFileInfo(corrupt.path() + suffix).exists() &&
+				!QFileInfo(corrupt.filePath("saved-volume.miproject")).exists(),
+				"native Save As malformed-source rollback failed");
+			check(QFile::remove(malformed), "cannot remove owned malformed source control");
+
+			const QString ignored = secondDir + "/notes.txt";
+			writeNew(ignored,QByteArray("not a bake"));
+			const QString orphan = second.path() + "/.mine-imator-volume-cache/orphan";
+			check(QDir().mkdir(orphan), "cannot create owned orphan cache");
+			writeNew(orphan + "/frame_1.vxsmoke",cache[1]);
+			QTemporaryDir partialSource(root + "/save-as-partial-source-XXXXXX");
+			check(partialSource.isValid() && attempt(partialSource.path(),true), "native Save As control copy failed");
+			const QString partialFile = partialSource.filePath("saved-volume.miproject");
+			const QString partialDir = partialSource.path() + suffix;
+			check(!QFileInfo(partialDir + "/notes.txt").exists() &&
+				!QFileInfo(partialSource.path() + "/.mine-imator-volume-cache/orphan").exists() &&
+				read(ignored) == "not a bake" && read(orphan + "/frame_1.vxsmoke") == cache[1],
+				"native Save As copied or changed unrelated source data");
+			check(QFile::remove(partialDir + "/frame_2.vxsmoke"), "cannot remove owned partial cache frame");
+			check(project_load(scope,StringType(partialFile),true), "native partial cache reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && atlas(cube,"partial-before") == baked, "native available partial atlas differs");
+			QTemporaryDir partialDestination(root + "/save-as-partial-destination-XXXXXX");
+			check(partialDestination.isValid() && attempt(partialDestination.path(),false), "native partial Save As failed");
+			const QString partialCopyDir = partialDestination.path() + suffix;
+			check(read(partialCopyDir + "/frame_0.vxsmoke") == cache[0] &&
+				read(partialCopyDir + "/frame_1.vxsmoke") == cache[1] &&
+				!QFileInfo(partialCopyDir + "/frame_2.vxsmoke").exists() &&
+				!QFileInfo(partialDir + "/frame_2.vxsmoke").exists(),
+				"native partial Save As regenerated or omitted available frames");
+			check(project_load(scope,StringType(partialDestination.filePath("saved-volume.miproject")),true),
+				"native partial Save As copy reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && atlas(cube,"partial-after") == baked, "native copied partial atlas differs");
+			cube->smoke_sim_enabled = false;
+			check(cube->smoke_sim_baked > 0 && project_save(scope),
+				"native latent baked save failed");
+			const QByteArray latentBytes = read(partialDestination.filePath("saved-volume.miproject"));
+			QTemporaryDir latent(root + "/save-as-latent-baked-XXXXXX");
+			check(latent.isValid() && attempt(latent.path(),true), "native latent bake Save As failed");
+			const QString latentFile = latent.filePath("saved-volume.miproject");
+			const QString latentDir = latent.path() + suffix;
+			check(read(latentDir + "/frame_0.vxsmoke") == cache[0] &&
+				read(latentDir + "/frame_1.vxsmoke") == cache[1] &&
+				!QFileInfo(latentDir + "/frame_2.vxsmoke").exists() &&
+				read(partialDestination.filePath("saved-volume.miproject")) == latentBytes,
+				"native latent Save As lost cache or changed source");
+			check(project_load(scope,StringType(latentFile),true), "native latent Save As reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && !(cube->smoke_sim_enabled > 0) && cube->smoke_sim_baked > 0,
+				"native latent bake settings changed");
+			cube->smoke_sim_enabled = true;
+			check(atlas(cube,"latent-reenabled") == baked, "native latent reenabled bake atlas differs");
+			check(project_load(scope,StringType(secondFile),true), "native source reopen failed after partial test");
+			verifySource();
+			check(project_save_as_to(scope,StringType(second.path() + "/."),oldName,oldAuthor,oldDescription,true),
+				"native canonical same-folder Save As unexpectedly copied cache");
+			check(read(ignored) == "not a bake" && read(orphan + "/frame_1.vxsmoke") == cache[1],
+				"native same-folder Save As changed unrelated source data");
+			for (int frame = 0; frame < 3; ++frame)
+				check(read(secondPaths[frame]) == cache[frame], "native same-folder Save As changed cache bytes");
+			std::fprintf(stderr,"native smoke Save As failure rollback, partial cache and same-folder controls passed\n");
 			std::fprintf(stderr,"native smoke Save As preserves actual baked atlas in both modes\n");
 			std::fflush(stderr);
 			qApp->exit(0);

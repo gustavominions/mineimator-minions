@@ -32,10 +32,15 @@ jobs:
 
       - name: verify exact source
         run: |
-          test "$(git hash-object tests/world_lifecycle.cpp)" = cb1c16e5a8aef21becaf54afc7b266f06d9c7744
-          test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = 44dead437a1ac8e507fa91294937847f44f9ee4d
+          test "$(git hash-object tests/world_lifecycle.cpp)" = eaaffd506bb955c2ffe1d34f667f6a6cb4963131
+          test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = f2aa5678a20d620724e2e777e61e965d268ceee6
           test "$(git hash-object CppProject/Asset/Sprite.cpp)" = 3ade4c99250e3066b4b414908491c35e45bff8f4
           test "$(git hash-object CppProject/Asset/Surface.cpp)" = 5dbf0e041b868e26fbdab499a61ff22e2eb02e8f
+          test "$(git hash-object CppProject/Render/PrimitiveRenderer.cpp)" = 1397316fdb71acef7a7bc43b95c9840082ce26b0
+          test "$(git hash-object CppProject/Asset/Shader.cpp)" = 130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3
+          test "$(git hash-object CppProject/Asset/Shaders/common_screen.vsh)" = 323a0a88cbe5d441b050ddf52c2fe84a0bb6c8f4
+          test "$(git hash-object CppProject/Asset/Shaders/shader_draw_texture.vsh)" = b73f84335fa3109d37f0e7b8c68f570bd12607bc
+          test "$(git hash-object CppProject/Asset/Shaders/shader_draw_texture.fsh)" = ecd684ee395fe737d0406d78076e50d82d2fe4a5
 
       - name: install build dependencies
         run: |
@@ -230,10 +235,11 @@ jobs:
           test "$(grep -c '^SQUARE_PACK_CALL .*eligible=1 raw=1 ' "$run/editor.log")" = 66
           test "$(grep -c '^SQUARE_PACK_CALL .*eligible=0 raw=1 ' "$run/editor.log")" = 16
           test "$(grep -c '^SQUARE_PACK_COVERAGE ' "$run/editor.log")" = 6
+          grep -Fx 'SQUARE_PACK_NONIDENTITY primitive ortho raw exact' "$run/editor.log"
           test "$(grep -c '^native square model pack case=' "$run/editor.log")" = 3
           grep -Fx 'native square model pack exact guard coverage and reload oracle passed' "$run/editor.log"
           ! grep -F 'native square model pack failed:' "$run/editor.log"
-          grep -E '^(SQUARE_PACK_(CALL|COVERAGE)|native square model pack case=)' "$run/editor.log"
+          grep -E '^(SQUARE_PACK_(CALL|COVERAGE|NONIDENTITY)|native square model pack case=)' "$run/editor.log"
       - name: save native gl square texture evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -258,10 +264,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if ((git hash-object tests/world_lifecycle.cpp) -ne 'cb1c16e5a8aef21becaf54afc7b266f06d9c7744') { throw "wrong native fixture" }
-          if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne '44dead437a1ac8e507fa91294937847f44f9ee4d') { throw "wrong texture source" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne 'eaaffd506bb955c2ffe1d34f667f6a6cb4963131') { throw "wrong native fixture" }
+          if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne 'f2aa5678a20d620724e2e777e61e965d268ceee6') { throw "wrong texture source" }
           if ((git hash-object CppProject/Asset/Sprite.cpp) -ne '3ade4c99250e3066b4b414908491c35e45bff8f4') { throw "wrong sprite source" }
           if ((git hash-object CppProject/Asset/Surface.cpp) -ne '5dbf0e041b868e26fbdab499a61ff22e2eb02e8f') { throw "wrong surface source" }
+          if ((git hash-object CppProject/Render/PrimitiveRenderer.cpp) -ne '1397316fdb71acef7a7bc43b95c9840082ce26b0') { throw "wrong primitive ortho source: CppProject/Render/PrimitiveRenderer.cpp" }
+          if ((git hash-object CppProject/Asset/Shader.cpp) -ne '130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3') { throw "wrong primitive ortho source: CppProject/Asset/Shader.cpp" }
+          if ((git hash-object CppProject/Asset/Shaders/common_screen.vsh) -ne '323a0a88cbe5d441b050ddf52c2fe84a0bb6c8f4') { throw "wrong primitive ortho source: CppProject/Asset/Shaders/common_screen.vsh" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_draw_texture.vsh) -ne 'b73f84335fa3109d37f0e7b8c68f570bd12607bc') { throw "wrong primitive ortho source: CppProject/Asset/Shaders/shader_draw_texture.vsh" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_draw_texture.fsh) -ne 'ecd684ee395fe737d0406d78076e50d82d2fe4a5') { throw "wrong primitive ortho source: CppProject/Asset/Shaders/shader_draw_texture.fsh" }
 
       - name: identify compiler
         id: compiler
@@ -367,7 +378,7 @@ jobs:
             if (!$proc.WaitForExit(2100000)) { throw "native square model pack baseline timed out" }
             if ($proc.ExitCode -ne 0) { throw "native square model pack baseline failed: $($proc.ExitCode)" }
             $result=Get-Content -Raw -LiteralPath $stderr
-            foreach ($entry in @(@('^SQUARE_PACK_CALL ',82),@('^SQUARE_PACK_CALL .*eligible=1 raw=1 ',66),@('^SQUARE_PACK_CALL .*eligible=0 raw=1 ',16),@('^SQUARE_PACK_COVERAGE ',6),@('^native square model pack case=',3))) {
+            foreach ($entry in @(@('^SQUARE_PACK_CALL ',82),@('^SQUARE_PACK_CALL .*eligible=1 raw=1 ',66),@('^SQUARE_PACK_CALL .*eligible=0 raw=1 ',16),@('^SQUARE_PACK_COVERAGE ',6),@('^SQUARE_PACK_NONIDENTITY primitive ortho raw exact',1),@('^native square model pack case=',3))) {
               $count = [regex]::Matches($result, "(?m)$($entry[0])").Count
               if ($count -ne $entry[1]) { throw "wrong native inventory $($entry[0]): $count" }
             }

@@ -3697,6 +3697,25 @@ namespace CppProject
 			{
 				verifyMap(res);
 				check(project_save(scope)&&read(project)==baseline,"native same pack reopen changed project bytes");
+				if(index==1)
+				{
+					const QImage target=expected.first();
+					const QString path=owned.filePath("nonidentity.png");
+					check(target.copy(QRect(0,0,64,32)).save(path,"PNG"),"native nonidentity texture source encode failed");
+					const Matrix prevM=GFX->matrixM,prevV=GFX->matrixV,prevP=GFX->matrixP;
+					GFX->SetMatrix(matrix_world,Matrix::Translation(17,-11,3));
+					GFX->SetMatrix(matrix_view,Matrix::Scale(2,3,4));
+					check(GFX->matrixM!=Matrix::Identity()&&GFX->matrixV!=Matrix::Identity(),"native nonidentity matrices not installed");
+					const IntType id=texture_create_square(StringType(path));
+					auto* sprite=FindSprite(id);check(sprite&&sprite->frames.size()==1,"native nonidentity texture sprite missing");
+					const auto* frame=sprite->frames[0];
+					const QImage actual=frame->pageLoc?
+						(frame->pageLoc->page?frame->pageLoc->page->image.copy(frame->pageLoc->rect):QImage()):frame->image;
+					check(exact(target,actual),"native primitive ortho with nonidentity model/view changed raw RGBA");
+					texture_free(id);
+					GFX->SetMatrix(matrix_world,prevM);GFX->SetMatrix(matrix_view,prevV);GFX->SetMatrix(matrix_projection,prevP);
+					std::fprintf(stderr,"SQUARE_PACK_NONIDENTITY primitive ortho raw exact\n");
+				}
 				std::fprintf(stderr,"native square model pack case=%d exact source map history and reopen\n",index);std::fflush(stderr);
 				project_reset(scope);
 				if(++index<3){phase=0;return true;}

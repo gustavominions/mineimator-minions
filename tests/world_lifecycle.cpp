@@ -3870,10 +3870,53 @@ namespace CppProject
 				check(standardReference!=vanilla&&realisticReference!=vanillaRealistic,"native actual pack model not visibly different from default");
 				verifyScene(scope,res,"repeat");
 				std::fprintf(stderr,"SQUARE_READBACK_AA case=%d legacy texture map geometry and complete two-sample realistic exact\n",index);
-				lookup(actorSave)->hide=true;
-				check(drawScene(scope,"hidden-standard",e_renderer_STANDARD)!=standardReference&&
-					drawScene(scope,"hidden-realistic",e_renderer_REALISTIC)!=realisticReference,"native actor visibility positive control failed");
-				lookup(actorSave)->hide=false;verifyScene(scope,res,"restored");
+				auto hideFlags=[&](){
+					QMap<QString,BoolType> flags;
+					auto add=[&](obj_timeline* row){
+						const QString key=row->save_id.ToStr().QStr();
+						check(!flags.contains(key),"native square visibility identity duplicated");
+						flags.insert(key,row->hide>0);
+					};
+					auto* actor=lookup(actorSave);add(actor);
+					for(IntType i=0;i<ds_list_size(actor->part_list);++i)
+					{
+						auto* part=ObjTypeOpt(obj_timeline,DsList(actor->part_list).Value(i).ToInt());
+						check(part,"native square visibility part missing");add(part);
+					}
+					return flags;
+				};
+				const auto visibleFlags=hideFlags();
+				check(visibleFlags.size()>1&&!(lookup(actorSave)->hide>0),"native square visibility root not visible");
+				tl_deselect_all();app_update_tl_edit(scope);history_clear(scope);
+				check(!lookup(actorSave)->selected,"native square visibility root unexpectedly selected");
+				action_tl_hide(scope,lookup(actorSave)->id);
+				const auto hiddenFlags=hideFlags();
+				check(hiddenFlags.keys()==visibleFlags.keys()&&
+					std::all_of(hiddenFlags.cbegin(),hiddenFlags.cend(),[](BoolType hidden){return hidden;}),
+					"native hide action did not hide every model part");
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native square visibility history missing");
+				const auto hideHistory=global::_app->history.Value(0);
+				const auto* hideEntry=ObjTypeOpt(obj_history,hideHistory.ToInt());
+				check(hideEntry&&hideEntry->script==ID_action_tl_hide,"native square visibility history action mismatch");
+				geometryGate("hidden-before");
+				const auto hiddenStandard=drawScene(scope,"hidden-standard",e_renderer_STANDARD);
+				const auto hiddenRealistic=drawScene(scope,"hidden-realistic",e_renderer_REALISTIC);
+				geometryGate("hidden-after");
+				auto changes=[](const QImage& a,const QImage& b){
+					int count=0;
+					for(int y=0;y<a.height();++y)for(int x=0;x<a.width();++x)
+						count+=memcmp(a.constScanLine(y)+4*x,b.constScanLine(y)+4*x,4)!=0;
+					return count;
+				};
+				const int standardChanges=changes(standardReference,hiddenStandard),realisticChanges=changes(realisticReference,hiddenRealistic);
+				std::fprintf(stderr,"SQUARE_READBACK_VISIBILITY case=%d hidden_rows=%d standard=%d realistic=%d\n",
+					index,int(hiddenFlags.size()),standardChanges,realisticChanges);
+				check(standardChanges>0&&realisticChanges>0,"native actor visibility positive control failed");
+				action_toolbar_undo(scope);
+				check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==hideHistory&&
+					hideFlags()==visibleFlags,"native square visibility undo did not restore exact flags and history");
+				verifyScene(scope,res,"restored");
+				history_clear(scope);check(global::_app->history_amount==0,"native square visibility history cleanup failed");
 				std::fprintf(stderr,"SQUARE_READBACK_SCENE case=%d visible pack override standard realistic exact\n",index);
 				check(project_save(scope),"native square readback scene baseline save failed");baseline=read(project);
 				trial=-2;scheduleReload(scope,res);return true;

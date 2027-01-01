@@ -1,0 +1,277 @@
+name: native scenery rebind benchmark
+
+on:
+  push:
+    branches: [native-storage-integration]
+    paths:
+      - '.github/workflows/native-scenery-rebind-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts98.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-scenery-rebind-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      SOURCE_MEDIA_KIT: 'false'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
+          #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          build_type=RelWithDebInfo
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
+          fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native scenery rebind benchmark
+        timeout-minutes: 75
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/scenery-rebind.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_SCENERY_REBIND_TEST=1 timeout 4200 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -160 "$run/editor.log"; exit 1; }
+          grep -F 'SCENERY_REBIND_PALETTE' "$run/editor.log"
+          grep -F 'SCENERY_REBIND_CONTROL ordered exact fallback duplicate negative fractional boundary malformed exact' "$run/editor.log"
+          grep -F 'SCENERY_REBIND_CHANGED retained key attachment IDs reduced extraction undo redo render reopen exact' "$run/editor.log"
+          grep -F 'native scenery rebind exact ordering geometry history render and reopen passed' "$run/editor.log"
+          ! grep -F 'native scenery rebind failed:' "$run/editor.log"
+          grep -F 'SCENERY_REBIND_ABBA' "$run/editor.log"
+          for dir in "$run"/fixtures/scenery-rebind-256-*; do
+            for label in reference reference-repeat hidden restored phase-0 phase-1 phase-2 phase-3; do
+              test -s "$dir/$label.png"
+            done
+          done
+          for dir in "$run"/fixtures/scenery-rebind-1024-*; do
+            for label in changed-0 changed-1 persisted-0 persisted-1 reopen; do
+              test -s "$dir/$label.png"
+            done
+          done
+          python3 - "$run/editor.log" <<'PY' | tee "$run/performance.log"
+          import re,sys,statistics,math
+          pat=r'SCENERY_REBIND_ABBA fixture=(-?\d+) phase=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)'
+          rows={}
+          for line in open(sys.argv[1]):
+              m=re.search(pat,line)
+              if m:
+                  n,p,c,u,f,r,probes,idx,matched=m.groups()
+                  key=(int(n),int(p))
+                  assert key not in rows,key
+                  rows[key]=(int(c),float(u),float(f),float(r),int(probes),int(idx),int(matched))
+          assert set(rows)=={(n,p) for n in (8,128,256,1024,2048,-1) for p in range(4)},rows
+          for n in (8,128,256,1024,2048,-1):
+              group=[rows[n,p] for p in range(4)]
+              assert [x[0] for x in group]==[0,1,1,0],group
+              for c,u,f,r,probes,idx,matched in group:
+                  assert all(math.isfinite(v) and v>=0 for v in (u,f,r)) and r>=u>0
+                  assert matched==max(n,0)*3,('real native match count mismatch',n,matched)
+                  assert (probes>0 and f>0) if n>0 else (probes==0 and matched==0)
+                  assert idx>0 if c and n>=256 else idx==0
+              means=[(statistics.mean(group[p][j] for p in (0,3)),statistics.mean(group[p][j] for p in (1,2))) for j in (1,2,3)]
+              print(f'SCENERY_REBIND_SUMMARY fixture={n} reload={means[0]} matching={means[1]} capture={means[2]}')
+              for a,b in (means[0],means[2]):
+                  assert b<=a+max(1.0,.05*a),('native reload/capture regression',n,a,b)
+              if n==2048:
+                  a,b=means[0]
+                  assert b<=.95*a and max(group[p][1] for p in (1,2))<min(group[p][1] for p in (0,3)),('no repeatable whole reload gain',a,b)
+          print('SCENERY_REBIND_PERFORMANCE_GATE passed')
+          PY
+
+      - name: save native scenery rebind evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-scenery-rebind-stage
+          path: |
+            ${{ runner.temp }}/scenery-rebind.*/*.log
+            ${{ runner.temp }}/scenery-rebind.*/fixtures/scenery-rebind-*/*.png
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

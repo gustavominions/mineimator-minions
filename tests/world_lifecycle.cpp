@@ -8872,7 +8872,7 @@ namespace CppProject
 		static QElapsedTimer deadline;
 		static int phase = 0;
 		static IntType resourceCount = 0;
-		if (root.isEmpty() || phase < 0 || phase >= 16)
+		if (root.isEmpty() || phase < 0 || phase >= 22)
 			return;
 		auto fail = [&](const QString& message)
 		{
@@ -9213,12 +9213,62 @@ namespace CppProject
 						if (World::preview->hasPlayer || !(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
 							{ fail("modern explicit overworld reused Nether player origin"); return; }
 						std::fprintf(stderr, "native modern singleplayer UUID selects referenced host and preserves explicit spawn preview\n");
-						std::fprintf(stderr, "world lifecycle checks passed\n");
-						std::fflush(stderr);
-						advance("exit with active world loader");
-						qApp->exit(0);
+						SaveInfo info;
+						if (!World::ReadSave(QDir(root).filePath("modern-duplicate-valid"), info) ||
+							!info.hasPlayer || info.playerDim != "the_nether" || info.playerPos.x != 6 ||
+							info.playerPos.y != 66.5 || info.playerPos.z != 7)
+							{ fail("last valid local reference did not win"); return; }
+						if (!World::ReadSave(QDir(root).filePath("modern-duplicate-data"), info) ||
+							!info.hasPlayer || info.playerDim != "overworld" || info.playerPos.x != 11 ||
+							info.playerPos.y != 71.5 || info.playerPos.z != 5)
+							{ fail("last Data compound did not control local reference"); return; }
+						std::fprintf(stderr, "native modern duplicate Data and reference semantics passed\n");
+						world_import_select_world(scope, StringType(QDir(root).filePath("modern-missing")), StringType(""), false);
+						advance("requested missing referenced host");
 					}
 					break;
+
+				case 16:
+				case 17:
+				case 18:
+				case 19:
+				case 20:
+				case 21:
+				{
+					static const char* bad[] = {"modern-missing", "modern-corrupt", "modern-invalid-player",
+						"modern-malformed-length", "modern-wrong-type", "modern-duplicate-invalid"};
+					const QString name = QString::fromLatin1(bad[phase - 16]);
+					if (ready(name + "/dimensions/minecraft/overworld/region"))
+					{
+						SaveInfo info;
+						if (!World::ReadSave(QDir(root).filePath(name), info) || info.hasPlayer ||
+							info.spawnDim != "overworld" || info.spawnPos.x != 8 || info.spawnPos.y != 81 ||
+							info.spawnPos.z != 9 || World::preview->hasPlayer ||
+							global::_app->world_import_dimension != "overworld" ||
+							!(World::preview->worldOriginPos == WorldVec(8, 81, 9)))
+							{ fail("invalid local reference did not preserve spawn-only preview: " + name); return; }
+						const SaveInfo spawnOnly = info;
+						if (!World::ReadSave(QDir(root).filePath(name), info, false) || info.hasPlayer ||
+							info.playerDim != spawnOnly.playerDim || !(info.playerPos == spawnOnly.playerPos) ||
+							!(info.playerRot == spawnOnly.playerRot))
+							{ fail("metadata-only read changed for invalid local reference: " + name); return; }
+						std::fprintf(stderr, "native modern invalid local reference spawn verified %s\n", qPrintable(name));
+						if (phase < 21)
+						{
+							world_import_select_world(scope, StringType(QDir(root).filePath(bad[phase - 15])), StringType(""), false);
+							advance("requested next invalid local reference");
+						}
+						else
+						{
+							std::fprintf(stderr, "native modern invalid player references use spawn without guest fallback\n");
+							std::fprintf(stderr, "world lifecycle checks passed\n");
+							std::fflush(stderr);
+							advance("exit with active world loader");
+							qApp->exit(0);
+						}
+					}
+					break;
+				}
 			}
 		}
 		catch (const QString& error)

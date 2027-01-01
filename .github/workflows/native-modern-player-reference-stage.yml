@@ -147,6 +147,8 @@ jobs:
           grep -F 'native modern multiplayer newest and metadata-only controls passed' "$root/world-lifecycle.log"
           grep -F 'native modern singleplayer reference metadata dimension=' "$root/world-lifecycle.log"
           grep -F 'native modern singleplayer UUID selects referenced host and preserves explicit spawn preview' "$root/world-lifecycle.log"
+          grep -F 'native modern duplicate Data and reference semantics passed' "$root/world-lifecycle.log"
+          grep -F 'native modern invalid player references use spawn without guest fallback' "$root/world-lifecycle.log"
           grep -F 'world lifecycle checks passed' "$root/world-lifecycle.log"
 
       - name: save isolated world importer evidence

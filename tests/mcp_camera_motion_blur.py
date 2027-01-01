@@ -147,7 +147,28 @@ def export(camera,mode,label):
     files=list(output.glob("*.png"))
     assert len(files)==1,files
     pixels=decode(files[0].read_bytes())
-    assert snapshot()==before, ("pinned movie changed source or editor state",label,mode)
+    after=snapshot()
+    assert after[0]["export"]==status and before[0]["export"]!=status,("unexpected export status",before[0]["export"],after[0]["export"],status)
+    assert status["terminal"] and status["success"] and status["frames_done"]==status["total_frames"]==1,status
+    old_app=dict(before[0])
+    new_app=dict(after[0])
+    old_app.pop("export")
+    new_app.pop("export")
+    expected=(old_app,*before[1:])
+    actual=(new_app,*after[1:])
+    if expected!=actual:
+        def diff(old,new,path):
+            if old==new:
+                return []
+            if isinstance(old,dict) and isinstance(new,dict):
+                return [entry for key in sorted(old.keys()|new.keys()) for entry in diff(old.get(key),new.get(key),f"{path}/{key}")]
+            if isinstance(old,(tuple,list)) and isinstance(new,(tuple,list)) and len(old)==len(new):
+                return [entry for i,(x,y) in enumerate(zip(old,new)) for entry in diff(x,y,f"{path}/{i}")]
+            if isinstance(old,bytes) and isinstance(new,bytes):
+                return [(path,{"bytes":len(old),"sha256":digest(old)},{"bytes":len(new),"sha256":digest(new)})]
+            return [(path,old,new)]
+        print("native pinned movie unexpected state diff "+json.dumps(diff(expected,actual,"snapshot"),sort_keys=True),flush=True)
+    assert expected==actual, ("pinned movie changed authored or editor state",label,mode)
     return pixels
 
 

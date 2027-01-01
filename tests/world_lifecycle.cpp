@@ -10959,11 +10959,47 @@ namespace CppProject
 						check(!modifier,"unexpected duplicate copy position modifier");
 						modifier=t;
 					}
+				if (!modifier || modifier->modifier_parent!=owner->id || modifier->modifier_type!=e_modifier_COPY_POS ||
+					ds_list_size(modifier->keyframe_list)!=2)
+				{
+					auto value=[](const auto& v) { return VarType(v).ToStr().QStr(); };
+					std::fprintf(stderr,"native reference owner sid=%s id=%s load=%s target sid=%s id=%s load=%s expected modifier type=%s\n",
+						qPrintable(sid(owner)),qPrintable(value(owner->id)),qPrintable(value(owner->load_id)),
+						qPrintable(sid(target)),qPrintable(value(target->id)),qPrintable(value(target->load_id)),
+						qPrintable(value(e_modifier_COPY_POS)));
+					for (IntType id:Object::GetAll(ID_obj_timeline))
+						if (auto* t=ObjTypeOpt(obj_timeline,id);t && (t->type==e_tl_type_MODIFIER || t->parent==owner->id))
+						{
+							std::fprintf(stderr,"native reference candidate sid=%s id=%s load=%s loaded=%d type=%s parent=%s modifier_parent=%s modifier_type=%s keys=%s animated=%s\n",
+								qPrintable(sid(t)),qPrintable(value(t->id)),qPrintable(value(t->load_id)),int(t->loaded),
+								qPrintable(value(t->type)),qPrintable(value(t->parent)),qPrintable(value(t->modifier_parent)),
+								qPrintable(value(t->modifier_type)),qPrintable(value(ds_list_size(t->keyframe_list))),qPrintable(value(t->animated)));
+							for (IntType i=0;i<ds_list_size(t->keyframe_list);++i)
+								if (const auto* k=ObjTypeOpt(obj_keyframe,DsList(t->keyframe_list).Value(i).ToInt()))
+									std::fprintf(stderr,"native reference key id=%s position=%s owner=%s loaded=%d target=%s\n",
+										qPrintable(value(k->id)),qPrintable(value(k->position)),qPrintable(value(k->timeline)),
+										int(k->loaded),qPrintable(value(k->value.Value(e_value_POS_TARGET))));
+						}
+					std::fflush(stderr);
+				}
 				check(modifier && modifier->modifier_parent==owner->id && modifier->modifier_type==e_modifier_COPY_POS &&
 					ds_list_size(modifier->keyframe_list)==2,"native modifier/keyframe relationship changed");
 				for (IntType i=0;i<2;++i)
 				{
 					const auto* key=ObjTypeOpt(obj_keyframe,DsList(modifier->keyframe_list).Value(i).ToInt());
+					if (!key || key->position!=i*8 || key->timeline!=modifier->id ||
+						key->value.Value(e_value_POS_TARGET)!=target->id)
+					{
+						auto value=[](const auto& v) { return VarType(v).ToStr().QStr(); };
+						std::fprintf(stderr,"native keyed target failure index=%lld modifier sid=%s id=%s target sid=%s id=%s present=%d\n",
+							(long long)i,qPrintable(sid(modifier)),qPrintable(value(modifier->id)),qPrintable(sid(target)),
+							qPrintable(value(target->id)),int(key!=nullptr));
+						if (key)
+							std::fprintf(stderr,"native keyed target actual position=%s owner=%s target=%s loaded=%d\n",
+								qPrintable(value(key->position)),qPrintable(value(key->timeline)),
+								qPrintable(value(key->value.Value(e_value_POS_TARGET))),int(key->loaded));
+						std::fflush(stderr);
+					}
 					check(key && key->position==i*8 && key->timeline==modifier->id &&
 						key->value.Value(e_value_POS_TARGET)==target->id,"native keyed target misrouted");
 				}

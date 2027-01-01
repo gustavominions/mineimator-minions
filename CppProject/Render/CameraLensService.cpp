@@ -1216,8 +1216,7 @@ namespace CppProject::CameraLens
 		int changed = 0;
 		for (const auto& input : inputs)
 		{
-			const auto fov = VerticalFov(input.focal, input.sensorHeight);
-			if (!fov || !Editable(input.camera, input.frame))
+			if (!Positive(input.focal) || !Positive(input.sensorHeight) || !Editable(input.camera, input.frame))
 			{
 				error = "Choose unlocked existing camera keyframes and valid native lenses.";
 				return false;
@@ -1233,6 +1232,13 @@ namespace CppProject::CameraLens
 			Reading reading;
 			if (!Read(input.camera, input.sensorHeight, input.frame, reading, error))
 				return false;
+			const auto fov = input.focal == reading.focal ? std::optional<double>(reading.verticalFov) :
+				VerticalFov(input.focal, input.sensorHeight);
+			if (!fov)
+			{
+				error = "Choose unlocked existing camera keyframes and valid native lenses.";
+				return false;
+			}
 			if (tl_value_clamp_constraint(ScopeAny(input.camera->id), e_value_CAM_FOV,
 				tl_value_clamp(e_value_CAM_FOV, RealType(*fov))).ToReal() != *fov)
 			{
@@ -1304,8 +1310,7 @@ namespace CppProject::CameraLens
 		Reading& out, bool& changed, QString& error)
 	{
 		changed = false;
-		const auto fov = VerticalFov(focal, sensorHeight);
-		if (!fov || !Editable(camera, frame))
+		if (!Positive(focal) || !Positive(sensorHeight) || !Editable(camera, frame))
 		{
 			error = "Choose an unlocked existing camera keyframe and a lens within native FOV 1 to 170.";
 			return false;
@@ -1313,6 +1318,12 @@ namespace CppProject::CameraLens
 		Reading before;
 		if (!Read(camera, sensorHeight, frame, before, error))
 			return false;
+		const auto fov = focal == before.focal ? std::optional<double>(before.verticalFov) : VerticalFov(focal, sensorHeight);
+		if (!fov)
+		{
+			error = "Choose an unlocked existing camera keyframe and a lens within native FOV 1 to 170.";
+			return false;
+		}
 		auto* key = Keyframe(camera, frame);
 		if (tl_value_clamp_constraint(ScopeAny(camera->id), e_value_CAM_FOV,
 			tl_value_clamp(e_value_CAM_FOV, RealType(*fov))).ToReal() != *fov)

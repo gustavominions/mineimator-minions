@@ -415,6 +415,71 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     assert call("project_action",action="save")["saved"]
     source=copy.read_bytes()
 
+    def runtime_state():
+        listed=call("list_timelines")
+        ids=[row["save_id"] for row in listed["timelines"]]
+        details=[]
+        for start in range(0,len(ids),32):
+            details.extend(call("get_timelines",save_ids=ids[start:start+32],include_keyframes=True,
+                                include_children=False)["timelines"])
+        return {"app":call("get_app_state"),"scene":listed,"details":details}
+
+    runtime_before=runtime_state()
+
+    def differences(before,after):
+        hits=[]
+        def short(value):
+            if isinstance(value,(list,dict)):
+                return {"type":type(value).__name__,"length":len(value)}
+            if isinstance(value,str) and len(value)>240:
+                return value[:240]+"..."
+            return value
+        def visit(a,b,path):
+            if type(a) is not type(b):
+                hits.append({"path":path,"before":short(a),"after":short(b)})
+            elif isinstance(a,dict):
+                for k in sorted(set(a)|set(b)):
+                    if k not in a or k not in b:
+                        hits.append({"path":path+[k],"before":short(a.get(k)) if k in a else "<missing>",
+                                     "after":short(b.get(k)) if k in b else "<missing>"})
+                    else:
+                        visit(a[k],b[k],path+[k])
+            elif isinstance(a,list):
+                if len(a)!=len(b):
+                    hits.append({"path":path+["length"],"before":len(a),"after":len(b)})
+                for i,(x,y) in enumerate(zip(a,b)):
+                    visit(x,y,path+[i])
+            elif a!=b:
+                hits.append({"path":path,"before":short(a),"after":short(b)})
+        visit(before,after,[])
+        return {"count":len(hits),"diff":hits[:128]}
+
+    def file_comparison(expected,actual):
+        info={"same":expected==actual,"before_sha256":digest(expected),"after_sha256":digest(actual),
+              "before_bytes":len(expected),"after_bytes":len(actual)}
+        if expected!=actual:
+            first=next((i for i,(a,b) in enumerate(zip(expected,actual)) if a!=b),min(len(expected),len(actual)))
+            info["first_difference_offset"]=first
+            info["before_near_difference"]=expected[max(0,first-96):first+128].decode("utf-8",errors="replace")
+            info["after_near_difference"]=actual[max(0,first-96):first+128].decode("utf-8",errors="replace")
+            try:
+                info["json"]=differences(json.loads(expected),json.loads(actual))
+            except (UnicodeError,ValueError) as error:
+                info["json_error"]=str(error)
+        return info
+
+    def check_sources(stage,save_result=None):
+        copy_actual=copy.read_bytes()
+        original_actual=original.read_bytes()
+        if copy_actual!=source or original_actual!=original_bytes:
+            report={"stage":stage,"save_result":save_result,"copy":file_comparison(source,copy_actual),
+                    "original":file_comparison(original_bytes,original_actual),
+                    "runtime":differences(runtime_before,runtime_state()),"subject_contributions":contributions}
+            (root/(label+"-coverage-review.json")).write_text(json.dumps(report,indent=2)+"\n")
+            print("native dialogue persistence diagnostic "+json.dumps(report),flush=True)
+            raise AssertionError(("native dialogue source changed",stage,report["copy"]["same"],report["original"]["same"]))
+        assert copy_actual==source and original_actual==original_bytes
+
     def native_framing():
         outputs={}
         for cam,row in zip(cameras,applied["shots"]):
@@ -506,8 +571,10 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     assert len(set(images.values()))==4
     call("select_timelines",save_ids=actors)
     pose(frame)
-    assert call("project_action",action="save")["saved"]
-    assert copy.read_bytes()==source and original.read_bytes()==original_bytes
+    check_sources("before-restored-resave")
+    save_result=call("project_action",action="save")
+    assert save_result["saved"],save_result
+    check_sources("after-restored-resave",save_result)
     rows=[b"".join(images[name][y*width*3:(y+1)*width*3] for name in ("master","single-a","single-b")) for y in range(height)]
     write_png(root/(label+"-coverage-sheet.png"),width*3,height,rows)
     assert call("project_action",action="open",path=str(copy))["loaded"]
@@ -518,7 +585,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         image,_=preview(cam,frame,label+"-"+name+"-reopened")
         repeat,_=preview(cam,frame,label+"-"+name+"-reopened-repeat")
         assert image==images[name] and repeat==image,(name,"native coverage reopen pixel mismatch")
-    assert copy.read_bytes()==source and original.read_bytes()==original_bytes
+    check_sources("after-reopen-and-renders")
     report={"label":label,"source_sha256":digest(original_bytes),"copy_sha256":digest(source),"canonical_fields":numeric,
             "rejections":rejections,"initial_framing":initial_framing,"native_framing":metadata,
             "native_continuity":continuity,"subject_contributions":contributions,

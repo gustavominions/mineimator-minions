@@ -2,7 +2,7 @@ name: native particle template compatibility
 
 on:
   push:
-    branches: [main]
+    branches: [windows-map-pixel-oracle-stage]
     paths:
       - '.github/workflows/particle-template-compatibility.yml'
       - 'tests/mcp_particle_template_compatibility.py'
@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: db09cc130e5b18fa96f78a002caf5c0a4bc208d9
           persist-credentials: false
 
       - name: install build dependencies

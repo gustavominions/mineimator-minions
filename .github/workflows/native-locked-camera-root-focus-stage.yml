@@ -1,18 +1,18 @@
-name: native shot review bundle
+name: native locked camera root focus
 
 on:
   push:
     branches: [preview-render-integration]
     paths:
-      - '.github/workflows/native-shot-review-bundle-stage.yml'
-      - 'tests/mcp_review_shot.py'
-      - 'tools/review_shot.py'
+      - '.github/workflows/native-locked-camera-root-focus-stage.yml'
+      - 'tests/mcp_locked_camera_root_focus.py'
+      - 'CppProject/Render/CameraLensService.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-shot-review-bundle-${{ github.ref }}
+  group: native-locked-camera-root-focus-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -199,11 +199,11 @@ jobs:
             exit 1
           fi
 
-      - name: native shot review bundle
+      - name: native locked camera root focus
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          run=$(mktemp -d "$RUNNER_TEMP/shot-review-bundle.XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/locked-camera-root-focus.XXXXXX")
           mkdir -p "$run"/{home,config,cache,data,runtime}
           chmod 700 "$run/runtime"
           export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
@@ -276,17 +276,16 @@ jobs:
             tail -120 "$run/editor.log"
             exit 1
           fi
-          python3 "$GITHUB_WORKSPACE/tests/mcp_review_shot.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
-          grep -F 'native review bundle preserves exact previews scopes authored scene and rejects occupied outputs' "$run/review.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_locked_camera_root_focus.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/focus.log"
+          grep -F 'native locked camera root focus baseline mutates locked shot despite direct DOF guard' "$run/focus.log"
 
-      - name: save native review evidence
+      - name: save native locked camera root evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-shot-review-bundle
+          name: native-locked-camera-root-focus
           path: |
-            ${{ runner.temp }}/shot-review-bundle.*/*.log
-            ${{ runner.temp }}/shot-review-bundle.*/health.json
-            ${{ runner.temp }}/shot-review-bundle.*/evidence/**/*.png
-            ${{ runner.temp }}/shot-review-bundle.*/evidence/**/manifest.json
+            ${{ runner.temp }}/locked-camera-root-focus.*/*.log
+            ${{ runner.temp }}/locked-camera-root-focus.*/health.json
+            ${{ runner.temp }}/locked-camera-root-focus.*/evidence/*.png
           if-no-files-found: warn

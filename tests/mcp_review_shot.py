@@ -13,10 +13,12 @@ import zlib
 
 parser = argparse.ArgumentParser(description="native shot review bundle regression")
 parser.add_argument("--disposable-editor", required=True, type=int)
-parser.add_argument("--output-directory", required=True, type=Path)
+parser.add_argument("--output-directory", type=Path)
 opts = parser.parse_args()
-root = opts.output_directory.resolve()
-root.mkdir(parents=True, exist_ok=False)
+temporary = tempfile.TemporaryDirectory(prefix="minions-review-evidence-") if opts.output_directory is None else None
+root = Path(temporary.name) if temporary is not None else opts.output_directory.resolve()
+if temporary is None:
+    root.mkdir(parents=True, exist_ok=False)
 cli = Path(__file__).resolve().parents[1] / "tools" / "review_shot.py"
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -219,3 +221,6 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
     for a,b in zip(standard["frames"],reopened["frames"]):
         assert a == b
     print("native review bundle preserves exact previews scopes authored scene and rejects occupied outputs",flush=True)
+
+if temporary is not None:
+    temporary.cleanup()

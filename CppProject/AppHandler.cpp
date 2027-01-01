@@ -11,6 +11,7 @@
 #include "ErrorDialog.hpp"
 #include "ExportJob.hpp"
 #include "Generated/Scripts.hpp"
+#include "Function/PackReloadProfile.hpp"
 #include "Render/GLWidget.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/GpuProfiler.hpp"
@@ -709,6 +710,9 @@ namespace CppProject
 
 	void AppHandler::timerEvent(QTimerEvent* event)
 	{
+		using PackReloadProfile::Activity;
+		using PackReloadProfile::ActivityScope;
+		PackReloadProfile::TimerWake();
 		stepTimer.stop();
 
 	#if OS_WINDOWS
@@ -807,8 +811,8 @@ namespace CppProject
 							global::_app->popup_current == null_ && !global::_app->timeline_playing && !load_active())
 							RestoreExportViewportRenderers();
 					}
-					app_event_step(global::_app->id);
-					app_event_draw(global::_app->id);
+					{ ActivityScope measured(Activity::UiStep); app_event_step(global::_app->id); }
+					{ ActivityScope measured(Activity::UiDraw); app_event_draw(global::_app->id); }
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)
 					if (win == mainWindow)
 						RunWorldLifecycleTest();
@@ -881,10 +885,12 @@ namespace CppProject
 				return;
 			}
 
-			GFX->SubmitBatch();
-
-			GFX->shader->EndUse();
-			GFX->surface->EndUse();
+			{
+				ActivityScope measured(Activity::Submit);
+				GFX->SubmitBatch();
+				GFX->shader->EndUse();
+				GFX->surface->EndUse();
+			}
 
 			if (win && drawFrame)
 			{
@@ -894,13 +900,12 @@ namespace CppProject
 				if (win->mouseUnlock)
 					win->mouseLocked = win->mouseUnlock = false;
 
-				win->Present();
-				win->UpdateSize();
+				{ ActivityScope measured(Activity::Present); win->Present(); win->UpdateSize(); }
 			}
 		}
 
 		if (drawFrame)
-			VB->EndFrame();
+		{ ActivityScope measured(Activity::EndFrame); VB->EndFrame(); }
 
 		currentWindow = mainWindow;
 		blocked = false;
@@ -911,6 +916,7 @@ namespace CppProject
 			int delay = 0;
 			if (!loadMore && load_active())
 				delay = 33;
+			PackReloadProfile::TimerScheduled(delay);
 			stepTimer.start(delay, Qt::PreciseTimer, this);
 			
 			return;
@@ -977,6 +983,7 @@ namespace CppProject
 			if (!loadMore)
 				delay = 33;
 			
+			PackReloadProfile::TimerScheduled(delay);
 			stepTimer.start(delay, Qt::PreciseTimer, this);
 			
 			return;
@@ -990,6 +997,7 @@ namespace CppProject
 			stepDeadline = stepNow; // Do not accumulate catch-up frames after a slow frame or dialog
 		
 		auto stepDelay = std::chrono::ceil<std::chrono::milliseconds>(stepDeadline - stepNow);
+		PackReloadProfile::TimerScheduled(int(stepDelay.count()));
 		stepTimer.start(int(stepDelay.count()), Qt::PreciseTimer, this);
 	}
 

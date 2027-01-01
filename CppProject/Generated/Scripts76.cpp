@@ -716,6 +716,7 @@ namespace CppProject
 					res_update_colors(self);
 				}
 				sBool(ready) = true;
+				PackReloadProfile::Mark(1,self->id);
 				global::_app->history_resource_update = true;
 				log({ /*"Pack loaded"*/ STR(3644) });
 				{

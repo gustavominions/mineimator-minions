@@ -33,13 +33,14 @@ jobs:
 
       - name: verify exact source
         run: |
+          test "$(git hash-object CppProject/AppHandler.cpp)" = f748c32743000ef922e218a91aa5539e6110d2db
           test "$(git hash-object CppProject/Generated/Scripts12.cpp)" = bf99ed73008e9509d41ff6ed9f727ee50be4ef64
           test "$(git hash-object CppProject/Generated/Scripts78.cpp)" = ad760867ba0b7d8a0b0b4fcfc3c65287f1ab2b7c
-          test "$(git hash-object CppProject/Generated/Scripts76.cpp)" = d7f2d852cebf76268729b06a0082d714d61a693a
+          test "$(git hash-object CppProject/Generated/Scripts76.cpp)" = abb8babaaf6159176361acdeb662b9df74b086b6
           test "$(git hash-object CppProject/Generated/Scripts77.cpp)" = 8824afc87b9bde02fcdcdff731cbbfc6ed628cb7
-          test "$(git hash-object CppProject/Function/PackReloadProfile.hpp)" = 8cde0b9aadef8a51e84bb4679301723d8b219503
-          test "$(git hash-object tests/world_lifecycle.cpp)" = fd6a1d3a2ea3834c02521ffb40e11d1c406b724d
-          test "$(git hash-object tests/pack_reload_profile_report.py)" = 1beccc79f25e81dcba94ebeac0acaf937e7dd703
+          test "$(git hash-object CppProject/Function/PackReloadProfile.hpp)" = 07f7e08e80ea10c9f8f46b394fe0f7f2eae9ac24
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 3630a818b626c2e3c19ffece8cff2840ea857ab3
+          test "$(git hash-object tests/pack_reload_profile_report.py)" = 51fdaff5101d494ea0520b8dcd5636bf8f8cd22d
           test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = b712d37af0c21ec078a0083d94c0f6265460046f
           test "$(git hash-object CppProject/Asset/Sprite.cpp)" = 3ade4c99250e3066b4b414908491c35e45bff8f4
           test "$(git hash-object CppProject/Asset/Surface.cpp)" = 5dbf0e041b868e26fbdab499a61ff22e2eb02e8f
@@ -273,13 +274,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          if ((git hash-object CppProject/AppHandler.cpp) -ne 'f748c32743000ef922e218a91aa5539e6110d2db') { throw "wrong profile source: CppProject/AppHandler.cpp" }
           if ((git hash-object CppProject/Generated/Scripts12.cpp) -ne 'bf99ed73008e9509d41ff6ed9f727ee50be4ef64') { throw "wrong profile source: CppProject/Generated/Scripts12.cpp" }
           if ((git hash-object CppProject/Generated/Scripts78.cpp) -ne 'ad760867ba0b7d8a0b0b4fcfc3c65287f1ab2b7c') { throw "wrong profile source: CppProject/Generated/Scripts78.cpp" }
-          if ((git hash-object CppProject/Generated/Scripts76.cpp) -ne 'd7f2d852cebf76268729b06a0082d714d61a693a') { throw "wrong profile source: CppProject/Generated/Scripts76.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts76.cpp) -ne 'abb8babaaf6159176361acdeb662b9df74b086b6') { throw "wrong profile source: CppProject/Generated/Scripts76.cpp" }
           if ((git hash-object CppProject/Generated/Scripts77.cpp) -ne '8824afc87b9bde02fcdcdff731cbbfc6ed628cb7') { throw "wrong profile source: CppProject/Generated/Scripts77.cpp" }
-          if ((git hash-object CppProject/Function/PackReloadProfile.hpp) -ne '8cde0b9aadef8a51e84bb4679301723d8b219503') { throw "wrong profile source: CppProject/Function/PackReloadProfile.hpp" }
-          if ((git hash-object tests/world_lifecycle.cpp) -ne 'fd6a1d3a2ea3834c02521ffb40e11d1c406b724d') { throw "wrong profile source: tests/world_lifecycle.cpp" }
-          if ((git hash-object tests/pack_reload_profile_report.py) -ne '1beccc79f25e81dcba94ebeac0acaf937e7dd703') { throw "wrong profile source: tests/pack_reload_profile_report.py" }
+          if ((git hash-object CppProject/Function/PackReloadProfile.hpp) -ne '07f7e08e80ea10c9f8f46b394fe0f7f2eae9ac24') { throw "wrong profile source: CppProject/Function/PackReloadProfile.hpp" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '3630a818b626c2e3c19ffece8cff2840ea857ab3') { throw "wrong profile source: tests/world_lifecycle.cpp" }
+          if ((git hash-object tests/pack_reload_profile_report.py) -ne '51fdaff5101d494ea0520b8dcd5636bf8f8cd22d') { throw "wrong profile source: tests/pack_reload_profile_report.py" }
           if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne 'b712d37af0c21ec078a0083d94c0f6265460046f') { throw "wrong profile source: CppProject/Generated/Scripts95.cpp" }
           if ((git hash-object CppProject/Asset/Sprite.cpp) -ne '3ade4c99250e3066b4b414908491c35e45bff8f4') { throw "wrong profile source: CppProject/Asset/Sprite.cpp" }
           if ((git hash-object CppProject/Asset/Surface.cpp) -ne '5dbf0e041b868e26fbdab499a61ff22e2eb02e8f') { throw "wrong profile source: CppProject/Asset/Surface.cpp" }

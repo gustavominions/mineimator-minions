@@ -3604,6 +3604,33 @@ namespace CppProject
 		auto report=[&](qint64 wall){
 			using namespace PackReloadProfile;
 			check(Stop(),"native pack profiling scope did not close");
+			check(milestones[0]>=0&&milestones[0]<milestones[1]&&milestones[1]<milestones[2]&&milestones[2]<=episodeWall,
+				"native pack episode boundaries invalid");
+			qint64 last=0,work=0;
+			for(std::size_t row=0;row<durations.size();++row)
+			{
+				const qint64 end=row<milestones.size()?milestones[row]:episodeWall;
+				qint64 classified=0;
+				for(std::size_t col=0;col<activities;++col)
+				{
+					const auto ns=durations[row][col];check(ns>=0,"native pack episode negative interval");
+					classified+=ns;if(col==static_cast<std::size_t>(Activity::Work))work+=ns;
+					std::fprintf(stderr,"PACK_EPISODE_ACTIVITY case=%d trial=%d interval=%s name=%s ns=%lld\n",
+						index,trial,intervalNames[row],activityNames[col],static_cast<long long>(ns));
+				}
+				check(classified<=end-last,"native pack episode double counted");
+				std::fprintf(stderr,"PACK_EPISODE_INTERVAL case=%d trial=%d interval=%s wall_ns=%lld residual_ns=%lld\n",
+					index,trial,intervalNames[row],static_cast<long long>(end-last),static_cast<long long>(end-last-classified));
+				last=end;
+			}
+			check(work>=rootNs,"native pack episode work disagreement");
+			for(std::size_t col=0;col<activities;++col)
+				std::fprintf(stderr,"PACK_EPISODE_CALLS case=%d trial=%d name=%s count=%lld\n",
+					index,trial,activityNames[col],static_cast<long long>(activityCalls[col]));
+			std::fprintf(stderr,"PACK_EPISODE_STATE case=%d trial=%d wall_ns=%lld requested_timer_ns=%lld reduced_motion=%d popup_loading=%d popup_hide=%d\n",
+				index,trial,static_cast<long long>(episodeWall),static_cast<long long>(requestedTimerNs),
+				int(global::_app->setting_reduced_motion>0),int(global::_app->popup_current==global::_app->popup_loading),
+				int(global::_app->popup_ani_type==StringType("hide")));
 			check(rootNs>0&&wall>=rootNs,"native pack measured work exceeds actual reload wall time");
 			qint64 sum=0;
 			for(std::size_t k=0;k<parts;++k)

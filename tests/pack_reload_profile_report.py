@@ -67,3 +67,46 @@ for c in range(3):
         exclusive = median(parts[c,t,name][2] for t in range(3))
         print(f"PACK_RELOAD_BREAKDOWN case={c} stage={name} inclusive_ms={inclusive:.3f} exclusive_ms={exclusive:.3f}")
 print("PACK_RELOAD_PROFILE verified nine legacy reloads; no candidate comparison")
+
+INTERVALS=("popup_enter","load_to_ready","ready_to_next","next_to_fixture")
+ACTIVITIES=("work","ui_step","ui_draw","submit","present","end_frame","timer_gap")
+episode_intervals={}
+episode_activities={}
+episode_calls={}
+episode_states={}
+patterns=(
+    (re.compile(r"PACK_EPISODE_INTERVAL case=(\d+) trial=(\d+) interval=(\w+) wall_ns=(\d+) residual_ns=(\d+)"),episode_intervals,1),
+    (re.compile(r"PACK_EPISODE_ACTIVITY case=(\d+) trial=(\d+) interval=(\w+) name=(\w+) ns=(\d+)"),episode_activities,2),
+    (re.compile(r"PACK_EPISODE_CALLS case=(\d+) trial=(\d+) name=(\w+) count=(\d+)"),episode_calls,1),
+    (re.compile(r"PACK_EPISODE_STATE case=(\d+) trial=(\d+) wall_ns=(\d+) requested_timer_ns=(\d+) reduced_motion=(\d+) popup_loading=(\d+) popup_hide=(\d+)"),episode_states,0),
+)
+for line in open(sys.argv[1],encoding="utf-8-sig",errors="replace"):
+    for pattern,table,names in patterns:
+        if match:=pattern.fullmatch(line.strip()):
+            c,t,*rest=match.groups()
+            key=(int(c),int(t),*rest[:names])
+            assert key not in table
+            table[key]=tuple(map(int,rest[names:]))
+            break
+assert set(episode_intervals)=={(*key,row) for key in keys for row in INTERVALS}
+assert set(episode_activities)=={(*key,row,col) for key in keys for row in INTERVALS for col in ACTIVITIES}
+assert set(episode_calls)=={(*key,col) for key in keys for col in ACTIVITIES}
+assert set(episode_states)==keys
+for key in keys:
+    wall,requested,reduced,loading,hide=episode_states[key]
+    assert reduced in (0,1) and loading in (0,1) and hide in (0,1)
+    assert wall>=samples[key][2]
+    assert sum(episode_intervals[(*key,row)][0] for row in INTERVALS)==wall
+    assert all(episode_calls[(*key,col)][0]>0 for col in ACTIVITIES)
+    work=sum(episode_activities[(*key,row,"work")][0] for row in INTERVALS)
+    assert work>=samples[key][3]
+    for row in INTERVALS:
+        elapsed,residual=episode_intervals[(*key,row)]
+        assert elapsed==residual+sum(episode_activities[(*key,row,col)][0] for col in ACTIVITIES)
+    print(f"PACK_EPISODE_VERIFIED case={key[0]} trial={key[1]} reduced_motion={reduced} popup_loading={loading} popup_hide={hide} requested_timer_ms={requested/1e6:.3f} extra_work_clock_ms={(work-samples[key][3])/1e6:.3f}")
+for c in range(3):
+    for row in INTERVALS:
+        wall,residual=(median(episode_intervals[c,t,row][i] for t in range(3)) for i in (0,1))
+        values=" ".join(f"{col}_ms={median(episode_activities[c,t,row,col][0] for t in range(3)):.3f}" for col in ACTIVITIES)
+        print(f"PACK_EPISODE_BREAKDOWN case={c} interval={row} wall_ms={wall:.3f} residual_ms={residual:.3f} {values}")
+print("PACK_EPISODE verified nine causal interval ledgers; no candidate comparison")

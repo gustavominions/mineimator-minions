@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 
 namespace CppProject
 {
@@ -416,7 +417,13 @@ namespace CppProject
 	
 	void block_animate(ScopeAny self, IntType root)
 	{
-		withOne (obj_timeline, (new obj_timeline)->id, self->id)
+		const auto* source=ObjTypeOpt(obj_block_tl,self->id);
+		const int appleRotation=source?source->frame_apple_rotation:-1;
+		auto* apple=appleRotation>=0?SceneryAttachment::AppleForGeneration(ObjTypeOpt(obj_timeline,root)):nullptr;
+		if (appleRotation>=0 && !apple)
+			return;
+		const IntType created=(new obj_timeline)->id;
+		withOne (obj_timeline, created, self->id)
 		{
 			self->temp = self->id;
 			self->has_temp = false;
@@ -502,6 +509,58 @@ namespace CppProject
 					idVar(banner, pattern_type) = /*"banner"*/ STR(40);
 				}
 				global::pattern_update.Arr().Append(self->id);
+			}
+		}
+		if (apple)
+		{
+			auto* frame=ObjTypeOpt(obj_timeline,created);
+			auto* part=frame?ObjTypeOpt(obj_timeline,tl_part_find(ScopeAny(frame->id),StringType("item_frame")).ToInt()):nullptr;
+			obj_timeline* item=nullptr;
+			bool mounted=false;
+			const auto near=[](VecType a,VecType b) { return (a-b).GetLength()<0.001; };
+			if (frame && part && frame->model_name==StringType("item_frame") && part->part_of==frame->id &&
+				part->model_part_name==StringType("item_frame") && ds_list_size(frame->part_list)==1)
+			{
+				item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(apple->id)));
+				if (item && item->has_temp && item->temp==apple->id && item->part_of==null_)
+				{
+					const VarType action=tl_get_parent_action(ScopeAny(item->id),part->id);
+					if (is_array(action) && action.Value(e_parent_action_TARGET)==part->id &&
+						near(action.Value(e_parent_action_POS),VecType(0,1,-4)) &&
+						near(action.Value(e_parent_action_SCA),VecType(.5,.5,.5)) &&
+						near(action.Value(e_parent_action_ROT_POINT),VecType(8,.5,8)))
+					{
+						item->animated=false;
+						tl_set_parent(ScopeAny(item->id),part->id,-IntType(1),false,null_,true);
+						item->value_default[e_value_ROT_Y]=-45*appleRotation;
+						item->value[e_value_ROT_Y]=-45*appleRotation;
+						item->update_matrix=true;
+						tl_update_values(ScopeAny(item->id));
+						mounted=item->parent==part->id && item->rot_point_custom>0 &&
+							near(item->rot_point,VecType(8,.5,8)) && ds_list_size(item->keyframe_list)==0;
+						if (mounted)
+							item->generated_attachment_owner=frame->save_id.ToStr().QStr();
+					}
+				}
+			}
+			if (!mounted)
+			{
+				QVector<IntType> owned;
+				if (frame) owned.append(frame->id);
+				for (int i=0;i<owned.size();++i)
+					if (const auto* t=ObjTypeOpt(obj_timeline,owned[i]);t && ds_list_valid(t->tree_list))
+						for (IntType k=0;k<ds_list_size(t->tree_list);++k)
+							owned.append(DsList(t->tree_list).Value(k).ToInt());
+				if (item && !owned.contains(item->id))
+				{
+					owned.append(item->id);
+					tl_remove_clean(ScopeAny(item->id));
+				}
+				if (frame)
+					tl_remove_clean(ScopeAny(frame->id));
+				for (int i=owned.size()-1;i>=0;--i)
+					if (auto* t=ObjTypeOpt(obj_timeline,owned[i]);t && t->delete_ready)
+						instance_destroy(ScopeAny(t->id));
 			}
 		}
 		

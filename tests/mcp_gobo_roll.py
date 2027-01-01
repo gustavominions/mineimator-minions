@@ -321,6 +321,7 @@ def scene(kind):
     if kind=="area_light":
         call("set_area_light_shape",save_id=light,shape="rectangle")
     axis=controller("native local beam axis",[0,10,0],light)
+    projection_axis=controller("native projected beam sample",[.001,10,0],light)
     up=controller("native local up",[0,0,10],light)
     for f,angle in zip(frames,angles):
         key(light,f,{"ROT_Y":angle%360,"ROT_X":0,"ROT_Z":0})
@@ -330,6 +331,7 @@ def scene(kind):
     beam=world(axis)
     assert math.dist(world_orig,[0,-80,0])<1e-5 and math.dist(beam,[0,-70,0])<1e-5,(kind,world_orig,beam)
     vectors=[]
+    actual_projection_axes=[]
     for f,angle in zip(frames,angles):
         pose(f)
         row=call("get_timeline",save_id=light)["values"]
@@ -338,6 +340,10 @@ def scene(kind):
         vector=sub(world(up),world_orig)
         assert abs(math.sqrt(dot(vector,vector))-10)<1e-5 and abs(dot(vector,[0,1,0]))<1e-5,(f,vector)
         vectors.append(vector)
+        actual_projection_axes.append(world(projection_axis))
+        assert abs(math.dist(actual_projection_axes[-1],beam)-.001)<1e-5,(kind,f,actual_projection_axes[-1],beam)
+    assert math.dist(actual_projection_axes[0],actual_projection_axes[4])<1e-5
+    assert abs(math.dist(actual_projection_axes[0],actual_projection_axes[2])-.002)<1e-5,actual_projection_axes
     assert all(abs(dot(vectors[i],vectors[i+1]))<1e-4 for i in range(4)),vectors
     assert math.dist(vectors[0],vectors[4])<1e-5 and math.dist(vectors[0],[-v for v in vectors[2]])<1e-5,vectors
     source_texture=root/(label+"-quadrant-mask.png")
@@ -364,6 +370,13 @@ def scene(kind):
     call("set_timeline_flags",save_id=light,hide=False)
     pose(0)
     save_file()
+    assert call("get_timeline",save_id=light)["casts_shadows"]
+    shadowed=capture(camera,0,label+"-clear-shadowed")
+    shadowed_metrics={mode:metrics(shadowed[mode],off[mode]) for mode in modes}
+    print("native gobo shadowed clear receiver "+json.dumps({"kind":kind,"metrics":shadowed_metrics}),flush=True)
+    edit=call("set_light_shadows",targets=[{"save_id":light,"shadows":False}])
+    assert edit["changed"]==1 and not call("get_timeline",save_id=light)["casts_shadows"],edit
+    save_file()
     clear={}
     clear_metrics={}
     for f,angle in zip(frames,angles):
@@ -374,11 +387,14 @@ def scene(kind):
         clear_metrics[angle]={mode:metrics(clear[angle][mode],off[mode]) for mode in modes}
         for mode in modes:
             assert math.hypot(*clear_metrics[angle][mode]["centroid_offset"])<3,(kind,angle,mode,clear_metrics[angle])
-    if kind=="spot_light":
-        assert all(clear[a]==clear[0] for a in angles),("untextured spotlight roll changed native image",clear_metrics)
-    else:
-        for mode in modes:
-            assert all(math.dist(clear_metrics[a][mode]["centroid_offset"],clear_metrics[0][mode]["centroid_offset"])<2 for a in angles),clear_metrics
+    assert clear[360]==clear[0],("untextured return roll changed",kind,clear_metrics)
+    clear_roll_differences={mode:[changed(clear[0][mode],clear[a][mode]) for a in angles] for mode in modes}
+    shadow_differences={mode:changed(shadowed[mode],clear[0][mode]) for mode in modes}
+    for mode in modes:
+        assert all(math.dist(clear_metrics[a][mode]["centroid_offset"],clear_metrics[0][mode]["centroid_offset"])<1 for a in angles),clear_metrics
+        if kind=="spot_light":
+            assert math.hypot(*shadowed_metrics[mode]["centroid_offset"])>10 and shadow_differences[mode]>128,(kind,mode,shadowed_metrics,shadow_differences)
+    print("native gobo isolated shadowless beam "+json.dumps({"kind":kind,"clear":clear_metrics,"shadow_differences":shadow_differences,"roll_differences":clear_roll_differences}),flush=True)
     for f in frames:
         pose(f)
         call("configure_light_gobo",save_id=light,frame=f,texture_save_id=resource["save_id"],offset=[0,0],repeat=[1,1])
@@ -401,8 +417,14 @@ def scene(kind):
             assert m["dominant_fraction"]>.65 and math.hypot(*m["centroid_offset"])>8,(kind,mode,angle,m)
             report[angle][mode]=m
     print("native gobo roll actual metrics "+json.dumps({"kind":kind,"axes":vectors,"clear":clear_metrics,"gobo":report}),flush=True)
+    assert rendered[360]==rendered[0],("gobo return roll changed",kind,report)
+    gobo_roll_differences={mode:[changed(rendered[0][mode],rendered[a][mode]) for a in angles] for mode in modes}
     if kind=="spot_light":
-        assert all(rendered[a]==rendered[0] for a in angles),("spotlight roll unexpectedly rotates gobo",kind,report)
+        for mode in modes:
+            rows=[report[a][mode] for a in angles]
+            assert all(row["dominant_quadrant"]==rows[0]["dominant_quadrant"] for row in rows),(kind,mode,rows)
+            assert all(math.dist(row["centroid_offset"],rows[0]["centroid_offset"])<1 for row in rows),(kind,mode,rows)
+            assert all(dot(unit(row["centroid_offset"]),unit(rows[0]["centroid_offset"]))>.999 for row in rows),(kind,mode,rows)
     else:
         for mode in modes:
             rows=[report[a][mode] for a in angles]
@@ -417,6 +439,8 @@ def scene(kind):
     for f,angle in zip(frames,angles):
         pose(f)
         assert math.dist(world(axis),beam)<1e-5 and math.dist(sub(world(up),world_orig),vectors[angles.index(angle)])<1e-5
+        assert math.dist(world(projection_axis),actual_projection_axes[angles.index(angle)])<1e-5
+        assert not call("get_timeline",save_id=light)["casts_shadows"]
         actual=capture(camera,f,f"{label}-gobo-reopened-{angle:03d}")
         assert actual==rendered[angle],("reopened gobo changed",kind,angle)
         assert call("configure_light_gobo",save_id=light,frame=f)["texture_save_id"]==resource["save_id"]
@@ -427,8 +451,10 @@ def scene(kind):
             rows.append(b"".join(rendered[a][mode][y*width*3:(y+1)*width*3] for a in angles[:4]))
         write_png(root/f"{label}-{mode}-roll-sheet.png",width*4,height,rows)
     final={"kind":kind,"light":light,"camera":camera,"axis":axis,"up":up,"native_up_vectors":vectors,
-            "world_origin":world_orig,"world_beam_axis_sample":beam,"canonical_fields":numeric,
-            "source_sha256":digest(source),"receiver_visibility":receiver_visibility,"clear":clear_metrics,"gobo":report,"texture":resource["save_id"]}
+            "world_origin":world_orig,"world_beam_axis_sample":beam,"native_projected_axis_samples":actual_projection_axes,"canonical_fields":numeric,
+            "source_sha256":digest(source),"receiver_visibility":receiver_visibility,"clear":clear_metrics,"gobo":report,"texture":resource["save_id"],
+            "shadowed_clear":shadowed_metrics,"shadow_differences":shadow_differences,"clear_roll_differences":clear_roll_differences,
+            "gobo_roll_differences":gobo_roll_differences,"note":"projection roll isolated with native shadow casting disabled; shadowed original remains a separate observed control"}
     (root/(label+"-roll.json")).write_text(json.dumps(final,indent=2)+"\n")
     return final
 

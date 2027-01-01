@@ -13,6 +13,8 @@
 #include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurves.hpp"
 #include <QHash>
+#include <QSet>
+#include <QVector>
 
 namespace CppProject
 {
@@ -339,6 +341,7 @@ namespace CppProject
 		class ProjectLoadIdIndex
 		{
 			QHash<StringType, IntType> ids;
+			const QSet<IntType>* provisional = nullptr;
 			int stringQueries = 0;
 			bool indexed = false;
 
@@ -351,7 +354,7 @@ namespace CppProject
 
 			void add(const VarType& value, IntType id)
 			{
-				if (!is_string(value) || value == /*""*/ STR(0))
+				if (!is_string(value) || value == /*""*/ STR(0) || (provisional && provisional->contains(id)))
 					return;
 				StringType key = value.ToStr();
 				if (!ids.contains(key))
@@ -376,6 +379,8 @@ namespace CppProject
 			}
 
 		public:
+			explicit ProjectLoadIdIndex(const QSet<IntType>* provisional = nullptr) : provisional(provisional) {}
+
 			VarType find(VarType saveid)
 			{
 				if (saveid == particle_sheet || saveid == particle_template || saveid == project_pack_res)
@@ -389,7 +394,12 @@ namespace CppProject
 					if (stringQueries < 32 && ++stringQueries == 32 && liveCount() >= 64)
 						build();
 					else
-						return save_id_find(saveid);
+					{
+						const VarType found = save_id_find(saveid);
+						if (!provisional || found == null_ || !provisional->contains(found.ToInt()))
+							return found;
+						build();
+					}
 				}
 				auto entry = ids.constFind(saveid.ToStr());
 				return entry == ids.constEnd() ? VarType(null_) : VarType(entry.value());
@@ -399,8 +409,64 @@ namespace CppProject
 
 	void project_load_find_save_ids(ScopeAny self, BoolType isproject)
 	{
+		QSet<IntType> provisional;
+		QSet<StringType> reservedIncoming;
+		QVector<QPair<VarType*, StringType>> assignments;
+		bool identityBatch = global::load_format >= e_project_FORMAT_110_PRE_1;
+		const auto claim = [&](IntType id, BoolType loaded, VarType& saveId, const VarType& loadId) {
+			if (!identityBatch || !loaded)
+				return;
+			if (!is_string(loadId) || DsMap(global::save_id_map).Value(loadId) != loadId)
+			{
+				identityBatch = false;
+				return;
+			}
+			const StringType incoming = loadId.ToStr();
+			const QString value = incoming.QStr();
+			if (value.size() != 16 || reservedIncoming.contains(incoming))
+			{
+				identityBatch = false;
+				return;
+			}
+			for (QChar c : value)
+			{
+				const auto code = c.unicode();
+				if (!((code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z')))
+				{
+					identityBatch = false;
+					return;
+				}
+			}
+			reservedIncoming.insert(incoming);
+			provisional.insert(id);
+			assignments.append(qMakePair(&saveId, incoming));
+		};
+		withAll (obj_resource, self->id)
+			claim(self->id, self->loaded, self->save_id, self->load_id);
+		withAll (obj_timeline, self->id)
+			claim(self->id, self->loaded, self->save_id, self->load_id);
+		withAll (obj_template, self->id)
+			claim(self->id, self->loaded, self->save_id, self->load_id);
+		withAll (obj_particle_type, self->id)
+			claim(self->id, self->loaded, self->save_id, self->load_id);
+		if (isproject)
+			withAll (obj_marker, self->id)
+				claim(self->id, self->loaded, self->save_id, self->load_id);
+
+		if (identityBatch)
 		{
-			ProjectLoadIdIndex collisionIds;
+			for (VarType key = ds_map_find_first(global::save_id_map); !is_undefined(key); key = ds_map_find_next(global::save_id_map, key))
+			{
+				const VarType mapped = DsMap(global::save_id_map).Value(key);
+				if (is_string(key))
+					reservedIncoming.insert(key.ToStr());
+				if (is_string(mapped))
+					reservedIncoming.insert(mapped.ToStr());
+			}
+		}
+
+		{
+			ProjectLoadIdIndex collisionIds(identityBatch ? &provisional : nullptr);
 			VarType key = ds_map_find_first(global::save_id_map);
 			while (!is_undefined(key))
 			{
@@ -411,7 +477,7 @@ namespace CppProject
 						StringType sid;
 						do
 							sid = save_id_create();
-						while (!(is_undefined(ds_map_find_value(global::save_id_map, sid))));
+						while ((identityBatch && reservedIncoming.contains(sid)) || !(is_undefined(ds_map_find_value(global::save_id_map, sid))));
 						DsMap(global::save_id_map)[key] = sid;
 					}
 				}
@@ -424,8 +490,11 @@ namespace CppProject
 		DsMap(global::save_id_map)[/*"default"*/ STR(1527)] = project_pack_res;
 		DsMap(global::save_id_map)[/*"minecraft"*/ STR(2694)] = /*"minecraft"*/ STR(2694);
 		DsMap(global::save_id_map)[project_pack_res] = project_pack_res;
+		if (identityBatch)
+			for (const auto& assignment : assignments)
+				*assignment.first = DsMap(global::save_id_map).Value(assignment.second);
 		withAll (obj_resource, self->id)
-			if (self->loaded && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
+			if (!identityBatch && self->loaded && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
 		
 		if (is_string(sVar(project_pack)))
@@ -457,14 +526,14 @@ namespace CppProject
 			}
 		}
 		withAll (obj_timeline, self->id)
-			if (self->loaded && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
+			if (!identityBatch && self->loaded && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
 		
 		withAll (obj_template, self->id)
 		{
 			if (!self->loaded)
 				continue;
-			if (!is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
+			if (!identityBatch && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
 			if (!self->generated_apple_template.isEmpty())
 			{
@@ -654,7 +723,7 @@ namespace CppProject
 		{
 			if (!self->loaded)
 				continue;
-			if (!is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
+			if (!identityBatch && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
 			if (self->temp != particle_sheet && self->temp != particle_template)
 				self->temp = save_id_find(DsMap(global::save_id_map).Value(self->temp));
@@ -668,7 +737,7 @@ namespace CppProject
 			if (!self->loaded || !isproject)
 				continue;
 			markersort = true;
-			if (!is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
+			if (!identityBatch && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
 			ds_list_add({ global::_app->timeline_marker_list, self->id });
 		}

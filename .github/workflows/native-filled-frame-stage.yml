@@ -144,6 +144,9 @@ jobs:
             grep -F "native filled frame $layout actual import one undo restores exact object counts" "$root/bench.log"
             grep -F "native filled frame $layout redo regenerated actual apple" "$root/bench.log"
             grep -F "native filled frame $layout re-extracted actual apple and authored child preserved after reopen" "$root/bench.log"
+            grep -F "native filled frame $layout older import history slot and later independent replay exact" "$root/bench.log"
+            grep -F "native filled frame $layout whole scenery duplicate remaps generated ownership and exact undo redo IDs" "$root/bench.log"
+            grep -F "native filled frame $layout selected-object collision remaps both save IDs and preserves original through undo redo" "$root/bench.log"
           done
           grep -F 'native filled frame actual import redo, filter, re-extract and reopen passed' "$root/bench.log"
 

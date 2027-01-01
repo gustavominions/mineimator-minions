@@ -11224,6 +11224,10 @@ static bool RunNativeFilledFrameTest()
 		static IntType importHistory=null_, templateCount=0, timelineCount=0, resourceCount=0;
 		static QString file, source, authoredTemplate, authoredItem, generatedTemplate, generatedItem, generatedParent;
 		static QString generatedOwner, attachedTemplate, attachedItem;
+		static QString beforeRename;
+		static QString rigPath, originalSceneId, remappedSceneId, remappedFrameId, remappedItemId, remappedTemplateId;
+		static IntType rigBeforeHistory=0, rigBeforeTimelines=0, rigBeforeTemplates=0;
+		static QByteArray rigBytes;
 		static QByteArray sourceBytes;
 		if (root.isEmpty()) return false;
 		if (phase<0) return true;
@@ -11410,10 +11414,10 @@ static bool RunNativeFilledFrameTest()
 					child->value_default.Value(e_value_SCA_Z)==.5,"actual apple mounting differs");
 				return child;
 			};
-			auto recorded=[&](const QString& id) {
+			auto recorded=[&](const QString& id,IntType expectedPosition=0,IntType extra=0) {
 				auto* h=ObjTypeOpt(obj_history,importHistory);
-				check(h && h->script==ID_action_lib_scenery_load && global::_app->history_pos==0 &&
-					global::_app->history.Value(0)==h->id && global::_app->history_amount==historyBefore+1,"wrong owning native import action");
+				check(h && h->script==ID_action_lib_scenery_load && global::_app->history_pos==expectedPosition &&
+					global::_app->history.Value(expectedPosition)==h->id && global::_app->history_amount==historyBefore+1+extra,"wrong owning native import action");
 				check(SceneryAttachment::Recorded(h,StringType(id)) &&
 					!SceneryAttachment::Recorded(h,StringType(authoredTemplate)) &&
 					!SceneryAttachment::Recorded(h,StringType(authoredItem)),"actual import history missing generated template or contains authored objects");
@@ -11427,7 +11431,7 @@ static bool RunNativeFilledFrameTest()
 			};
 			const char* label=layout?"async":"sync";
 			static int waitingLayout=-1, waitingPhase=-1;
-			if (phase>0)
+			if (phase>0 && phase<9)
 			{
 				auto* current=scene();
 				if (!current)
@@ -11507,8 +11511,17 @@ static bool RunNativeFilledFrameTest()
 				generatedItem=sid(generated);
 				recorded(generatedTemplate);
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				beforeRename=live(authoredItem)->name.ToStr().QStr();
+				tl_deselect_all();
+				tl_select(ScopeAny(live(authoredItem)->id));
+				action_tl_name(scope,StringType("later authored rename"));
+				check(global::_app->history_amount==historyBefore+2 && live(authoredItem)->name==StringType("later authored rename"),
+					"later independent history not recorded");
 				action_toolbar_undo(scope);
-				check(global::_app->history_pos==1 && !scene() && !tpl(generatedTemplate) && !live(generatedItem) &&
+				check(global::_app->history_pos==1 && live(authoredItem)->name==StringType(beforeRename) &&
+					sid(findGenerated())==generatedItem,"undo later action altered the import");
+				action_toolbar_undo(scope);
+				check(global::_app->history_pos==2 && !scene() && !tpl(generatedTemplate) && !live(generatedItem) &&
 					Object::GetAll(ID_obj_template).size()==templateCount && Object::GetAll(ID_obj_timeline).size()==timelineCount &&
 					Object::GetAll(ID_obj_resource).size()==resourceCount,"explicitly registered template undo leaked or removed unrelated state");
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
@@ -11519,7 +11532,7 @@ static bool RunNativeFilledFrameTest()
 			}
 			else if (phase==2)
 			{
-				check(sceneryResource()->ready && global::_app->history_pos==0,"native scenery redo failed");
+				check(sceneryResource()->ready && global::_app->history_pos==1,"native scenery redo failed");
 				auto* part=modelPart();
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
 				auto* generated=findGenerated();
@@ -11527,8 +11540,12 @@ static bool RunNativeFilledFrameTest()
 				generatedItem=sid(generated);
 				generatedParent=sid(part);
 				generatedOwner=sid(painting());
-				recorded(generatedTemplate);
-				check(generated->generated_attachment_owner==generatedOwner,"actual redo ownership lost");
+				recorded(generatedTemplate,1,1);
+				check(generated->generated_attachment_owner==generatedOwner && live(authoredItem)->name==StringType(beforeRename),"actual older redo ownership or unrelated name lost");
+				action_toolbar_redo(scope);
+				check(global::_app->history_pos==0 && live(authoredItem)->name==StringType("later authored rename") &&
+					sid(findGenerated())==generatedItem,"later redo changed older import");
+				std::fprintf(stderr,"native filled frame %s older import history slot and later independent replay exact\n",label);
 				std::fprintf(stderr,"native filled frame %s redo regenerated actual apple\n",label);
 				check(project_save(scope),"native ownership save failed");
 				if (generatedMode)
@@ -11562,11 +11579,73 @@ static bool RunNativeFilledFrameTest()
 					auto* item=live(generatedItem);
 					check(item->generated_attachment_owner==generatedOwner && SceneryAttachment::Owner(item)==painting() &&
 						live(authoredItem)->generated_attachment_owner.isEmpty(),"generated ownership roundtrip differs");
+					{
+						const auto oldIds=Object::GetAll(ID_obj_timeline);
+						const auto sceneId=sid(scene());
+						const auto activeHistory=global::_app->history_amount-global::_app->history_pos;
+						QString copiedSceneId,copiedFrameId,copiedItemId;
+						auto verifyCopy=[&] {
+							obj_timeline *copyScene=nullptr,*copyFrame=nullptr,*copyItem=nullptr;
+							for (IntType id:Object::GetAll(ID_obj_timeline))
+								if (!oldIds.contains(id))
+									if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY)
+									{
+										check(!copyScene,"more than one scenery duplicate");
+										copyScene=t;
+									}
+							check(copyScene && copyScene->temp==live(sceneId)->temp,"duplicate scenery template mismatch");
+							for (IntType id:Object::GetAll(ID_obj_timeline))
+								if (!oldIds.contains(id))
+									if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SPECIAL_BLOCK &&
+										t->model_name==StringType("item_frame") && t->part_of==copyScene->id)
+									{
+										check(!copyFrame,"more than one duplicate frame");
+										copyFrame=t;
+									}
+							check(copyFrame && sid(copyFrame)!=generatedOwner,"duplicate frame owner ID not remapped");
+							for (IntType id:Object::GetAll(ID_obj_timeline))
+								if (!oldIds.contains(id))
+									if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_ITEM && SceneryAttachment::Owner(t)==copyFrame)
+									{
+										check(!copyItem,"more than one generated duplicate item");
+										copyItem=t;
+									}
+							check(copyItem && copyItem->temp==tpl(generatedTemplate)->id && copyItem->generated_attachment_owner==sid(copyFrame) &&
+								copyItem->part_of==null_ && copyItem->value_default.Value(e_value_ROT_Y)==-135 &&
+								tpl(generatedTemplate)->count==2 && SceneryAttachment::Owner(live(generatedItem))==live(generatedOwner),
+								"whole scenery duplicate did not remap actual generated ownership");
+							if (copiedSceneId.isEmpty())
+							{
+								copiedSceneId=sid(copyScene);
+								copiedFrameId=sid(copyFrame);
+								copiedItemId=sid(copyItem);
+							}
+							else
+								check(copiedSceneId==sid(copyScene) && copiedFrameId==sid(copyFrame) && copiedItemId==sid(copyItem),
+									"whole scenery duplicate redo changed save ids");
+						};
+						tl_deselect_all();
+						tl_select(ScopeAny(scene()->id));
+						global::list_item_value=null_;
+						action_tl_duplicate(scope);
+						check(global::_app->history_amount==activeHistory+1,"whole scenery duplicate history differs");
+						verifyCopy();
+						action_toolbar_undo(scope);
+						check(!live(copiedSceneId) && !live(copiedFrameId) && !live(copiedItemId) &&
+							Object::GetAll(ID_obj_timeline).size()==oldIds.size() && tpl(generatedTemplate)->count==1,
+							"whole scenery duplicate undo leaked generated ownership");
+						action_toolbar_redo(scope);
+						verifyCopy();
+						action_toolbar_undo(scope);
+						check(!live(copiedSceneId) && !live(copiedFrameId) && !live(copiedItemId) &&
+							SceneryAttachment::Owner(live(generatedItem))==painting(),"whole scenery duplicate replay changed the original");
+						std::fprintf(stderr,"native filled frame %s whole scenery duplicate remaps generated ownership and exact undo redo IDs\n",label);
+					}
 					makeApple("authored attached apple",part->id,attachedTemplate,attachedItem);
 					check(live(attachedItem)->generated_attachment_owner.isEmpty() && !SceneryAttachment::Owner(live(attachedItem)),
 						"ordinary authored attachment acquired provenance");
 					const auto before=Object::GetAll(ID_obj_timeline);
-					const IntType duplicateHistory=global::_app->history_amount;
+					const IntType duplicateHistory=global::_app->history_amount-global::_app->history_pos;
 					const auto duplicate=[&]() -> obj_timeline* {
 						obj_timeline* found=nullptr;
 						for (IntType id:Object::GetAll(ID_obj_timeline))
@@ -11702,20 +11781,106 @@ static bool RunNativeFilledFrameTest()
 					std::fprintf(stderr,"native ownership %s filter undo redo re-extract and save/reopen preserves ordinary detached child\n",label);
 				}
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
-				if (layout==0)
+				originalSceneId=sid(scene());
+				rigPath=QDir(QFileInfo(file).absolutePath()).filePath("generated-frame.miobject");
+				check(!QFileInfo::exists(rigPath),"owned rig output unexpectedly exists");
+				global::save_folder=filename_dir(StringType(rigPath));
+				global::load_folder=global::_app->project_folder;
+				project_save_start(StringType(rigPath),false);
+				tl_save(ScopeAny(scene()->id));
+				project_save_objects(scope);
+				project_save_done();
+				rigBytes=bytes(rigPath);
+				const auto rig=QJsonDocument::fromJson(rigBytes).object();
+				int owners=0,links=0;
+				for (const auto& entry:rig["timelines"].toArray())
 				{
-					layout=1;
-					phase=0;
+					const auto row=entry.toObject();
+					if (row["id"].toString()==generatedItem && row["generated_attachment_owner"].toString()==generatedOwner)
+						++owners;
+				}
+				for (const auto& entry:rig["templates"].toArray())
+					if (entry.toObject()["generated_apple_template"].toString()==generatedTemplate)
+						++links;
+				check(owners==1 && links==1,"native selected-object export omitted generated provenance or linked template");
+				rigBeforeHistory=global::_app->history_amount-global::_app->history_pos;
+				rigBeforeTimelines=Object::GetAll(ID_obj_timeline).size();
+				rigBeforeTemplates=Object::GetAll(ID_obj_template).size();
+				check(asset_load(scope,StringType(rigPath)) && global::_app->history_amount==rigBeforeHistory+1,
+					"native selected-object import failed");
+				phase=9;
+			}
+			else if (phase==9 || phase==10)
+			{
+				update();
+				obj_timeline *copyScene=nullptr,*copyFrame=nullptr,*copyItem=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY && sid(t)!=originalSceneId)
+					{
+						check(!copyScene,"more than one imported duplicate scenery");
+						copyScene=t;
+					}
+				check(copyScene && live(originalSceneId),"native selected-object scenery roots missing");
+				auto* owner=ObjTypeOpt(obj_template,copyScene->temp.ToInt());
+				auto* copyTemplate=SceneryAttachment::LinkedApple(owner);
+				check(owner && copyTemplate && sid(copyTemplate)!=generatedTemplate && copyTemplate->item_slot==slot &&
+					copyTemplate->item_vbuffer!=null_ && copyTemplate->count==1,"native loaded template ID did not remap");
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SPECIAL_BLOCK &&
+						t->model_name==StringType("item_frame") && t->part_of==copyScene->id)
+					{
+						check(!copyFrame,"more than one remapped frame");
+						copyFrame=t;
+					}
+				check(copyFrame && sid(copyFrame)!=generatedOwner,"native loaded frame ID did not remap");
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_ITEM && SceneryAttachment::Owner(t)==copyFrame)
+					{
+						check(!copyItem,"more than one remapped generated apple");
+						copyItem=t;
+					}
+				check(copyItem && sid(copyItem)!=generatedItem && copyItem->temp==copyTemplate->id &&
+					copyItem->generated_attachment_owner==sid(copyFrame) && copyItem->value_default.Value(e_value_ROT_Y)==-135 &&
+					SceneryAttachment::Owner(live(generatedItem))==live(generatedOwner) && tpl(generatedTemplate)->count==1,
+					"native remapped apple points to original or loses provenance");
+				if (phase==9)
+				{
+					remappedSceneId=sid(copyScene); remappedFrameId=sid(copyFrame);
+					remappedItemId=sid(copyItem); remappedTemplateId=sid(copyTemplate);
+				}
+				else
+					check(remappedSceneId==sid(copyScene) && remappedFrameId==sid(copyFrame) &&
+						remappedItemId==sid(copyItem) && remappedTemplateId==sid(copyTemplate),
+						"native selected-object redo changed remapped IDs");
+				action_toolbar_undo(scope);
+				check(!live(remappedSceneId) && !live(remappedFrameId) && !live(remappedItemId) && !tpl(remappedTemplateId) &&
+					Object::GetAll(ID_obj_timeline).size()==rigBeforeTimelines &&
+					Object::GetAll(ID_obj_template).size()==rigBeforeTemplates &&
+					bytes(rigPath)==rigBytes && bytes(source)==sourceBytes &&
+					SceneryAttachment::Owner(live(generatedItem))==live(generatedOwner),"native selected-object undo changed original or leaked copied objects");
+				if (phase==9)
+				{
+					action_toolbar_redo(scope);
+					phase=10;
 				}
 				else
 				{
-					if (generatedMode)
-						std::fprintf(stderr,"native filled frame actual import redo, filter, re-extract and reopen passed\n");
+					std::fprintf(stderr,"native filled frame %s selected-object collision remaps both save IDs and preserves original through undo redo\n",label);
+					if (layout==0)
+					{
+						layout=1;
+						phase=0;
+					}
 					else
-						std::fprintf(stderr,"native scenery item ownership boundaries proven; explicit replay and generated-child ownership required\n");
-					project_reset(scope);
-					phase=-1;
-					qApp->exit(0);
+					{
+						if (generatedMode)
+							std::fprintf(stderr,"native filled frame actual import redo, filter, re-extract and reopen passed\n");
+						else
+							std::fprintf(stderr,"native scenery item ownership boundaries proven; explicit replay and generated-child ownership required\n");
+						project_reset(scope);
+						phase=-1;
+						qApp->exit(0);
+					}
 				}
 			}
 			std::fflush(stderr);

@@ -1041,12 +1041,21 @@ namespace CppProject
 		
 	}
 	
+	static void smoke_authored_value(VarType& field, const VarType& value)
+	{
+		if (field != value)
+		{
+			field = value;
+			global::_app->project_changed = true;
+		}
+	}
+
 	void action_tl_frame_smoke_buoyancy(ScopeAny self, RealType value, VarType add)
 	{
 		RealType v = value / 100.0;
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
-				self->smoke_sim_buoyancy = clamp(self->smoke_sim_buoyancy * add + v, -IntType(2), IntType(5));
+				smoke_authored_value(self->smoke_sim_buoyancy, clamp(self->smoke_sim_buoyancy * add + v, -IntType(2), IntType(5)));
 		
 	}
 	
@@ -1055,7 +1064,7 @@ namespace CppProject
 		RealType v = value / 100.0;
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
-				self->smoke_sim_density = clamp(self->smoke_sim_density * add + v, IntType(0), IntType(5));
+				smoke_authored_value(self->smoke_sim_density, clamp(self->smoke_sim_density * add + v, IntType(0), IntType(5)));
 		
 	}
 	
@@ -1064,7 +1073,7 @@ namespace CppProject
 		RealType v = value / 100.0;
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
-				self->smoke_sim_dissipation = clamp(self->smoke_sim_dissipation * add + v, 0.5, IntType(1));
+				smoke_authored_value(self->smoke_sim_dissipation, clamp(self->smoke_sim_dissipation * add + v, 0.5, IntType(1)));
 		
 	}
 	
@@ -1073,7 +1082,7 @@ namespace CppProject
 		RealType v = (RealType)value / 100.0;
 		withAll (obj_timeline, noone)
 			if (self->selected > 0)
-				self->smoke_sim_emission_strength = clamp(self->smoke_sim_emission_strength * add + v, IntType(0), IntType(10));
+				smoke_authored_value(self->smoke_sim_emission_strength, clamp(self->smoke_sim_emission_strength * add + v, IntType(0), IntType(10)));
 		
 	}
 	
@@ -1081,7 +1090,7 @@ namespace CppProject
 	{
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
-				self->smoke_sim_emit = enable;
+				smoke_authored_value(self->smoke_sim_emit, enable);
 		
 	}
 	
@@ -1090,7 +1099,7 @@ namespace CppProject
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
 			{
-				self->smoke_sim_enabled = enable;
+				smoke_authored_value(self->smoke_sim_enabled, enable);
 				if (enable > 0)
 					smoke_simulation_reset(self->id, self->smoke_sim_resolution, self->smoke_sim_resolution, self->smoke_sim_resolution);
 				else
@@ -1104,7 +1113,7 @@ namespace CppProject
 	{
 		withAll (obj_timeline, self->id)
 			if (self->selected > 0)
-				self->smoke_sim_live_preview = enable;
+				smoke_authored_value(self->smoke_sim_live_preview, enable);
 		
 	}
 	

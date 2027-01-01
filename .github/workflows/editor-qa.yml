@@ -438,6 +438,11 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/smoke-shapes.log" 2>&1
             grep -F 'native smoke shape atlas ' "$smoke/smoke-shapes.log"
             grep -F 'native smoke shapes preserve authored controls and exact first-step density atlas on reopen' "$smoke/smoke-shapes.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SMOKE_DIRTY_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-dirty-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/smoke-dirty.log" 2>&1
+            grep -F 'native smoke dirty after density edit dirty=1 value=2.25 marker=7.00' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke dirty open result=0 modal=1 expected=1' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke controls mark only authored edits dirty; open cancel preserves edit, explicit save and reopen preserve unrelated rows' "$smoke/smoke-dirty.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-bake-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/smoke-bake.log" 2>&1
             grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/smoke-bake.log"

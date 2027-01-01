@@ -10,6 +10,8 @@
 
 namespace CppProject
 {
+	inline constexpr int AnimationLayerRepeatProjectFormat = 43;
+	inline constexpr int AnimationLayerFadeProjectFormat = 44;
 	struct NamedAnimationClip
 	{
 		QString name;
@@ -139,15 +141,43 @@ namespace CppProject
 			return true;
 		}
 
+		inline QString FadeCurveName(Animation::TransitionCurve curve)
+		{
+			switch (curve)
+			{
+			case Animation::TransitionCurve::Linear: return "linear";
+			case Animation::TransitionCurve::EaseInOutCubic: return "ease_in_out_cubic";
+			default: return "smoothstep";
+			}
+		}
+
+		inline bool DecodeFadeCurve(const QJsonValue& value, Animation::TransitionCurve& curve)
+		{
+			if (!value.isString())
+				return false;
+			const auto name = value.toString();
+			if (name == "linear") curve = Animation::TransitionCurve::Linear;
+			else if (name == "smoothstep") curve = Animation::TransitionCurve::Smoothstep;
+			else if (name == "ease_in_out_cubic") curve = Animation::TransitionCurve::EaseInOutCubic;
+			else return false;
+			return true;
+		}
+
 		inline bool DecodeLayer(const QJsonValue& value, const AnimationClipCatalog& clips,
-			double projectTempo, StoredAnimationLayer& output)
+			double projectTempo, StoredAnimationLayer& output, int version = 1)
 		{
 			if (!value.isObject())
 				return false;
 			const QJsonObject obj = value.toObject();
 			StoredAnimationLayer layer;
-			double mask;
-			if (!Fields(obj, {"id", "clip", "start", "speed", "weight", "mask", "enabled"}) ||
+			double mask, cycles = 1;
+			const bool fields = version == 1 ? Fields(obj, {"id", "clip", "start", "speed", "weight", "mask", "enabled"}) :
+				(version == 2 ? Fields(obj, {"id", "clip", "start", "speed", "weight", "mask", "enabled", "cycles"}) :
+				version == 3 && Fields(obj, {"id", "clip", "start", "speed", "weight", "mask", "enabled", "cycles", "fade_in", "fade_out", "fade_curve"}) &&
+					Number(obj.value("fade_in"), layer.sample.fadeIn) && Number(obj.value("fade_out"), layer.sample.fadeOut) &&
+					DecodeFadeCurve(obj.value("fade_curve"), layer.sample.fadeCurve)) &&
+				Number(obj.value("cycles"), cycles) && cycles >= 1 && cycles <= 256 && std::floor(cycles) == cycles;
+			if (!fields ||
 				!Id(obj.value("id"), layer.id) || !Id(obj.value("clip"), layer.clipId) ||
 				!Number(obj.value("start"), layer.sample.start) || !Number(obj.value("speed"), layer.sample.speed) ||
 				!Number(obj.value("weight"), layer.sample.weight) || !Number(obj.value("mask"), mask) ||
@@ -158,12 +188,11 @@ namespace CppProject
 				return false;
 			layer.sample.clip = clip.value().clip;
 			layer.sample.mask = uint16_t(mask);
+			layer.sample.cycles = uint16_t(cycles);
 			layer.sample.enabled = obj.value("enabled").toBool();
 			if (!ValidateAnimationClipInstance(layer.sample))
 				return false;
-			const double end = layer.sample.start + (layer.sample.clip->keys.back().frame * projectTempo /
-				layer.sample.clip->tempo) / layer.sample.speed;
-			if (!std::isfinite(end) || end > 1000000)
+			if (!AnimationClipEnd(layer.sample, projectTempo))
 				return false;
 			output = std::move(layer);
 			return true;
@@ -174,7 +203,7 @@ namespace CppProject
 		{
 			double version;
 			if (!Fields(obj, {"version", "clips", "tracks"}) || !Number(obj.value("version"), version) ||
-				version != 1 || !obj.value("clips").isArray() || !obj.value("tracks").isArray() ||
+				(version != 1 && version != 2 && version != 3) || !obj.value("clips").isArray() || !obj.value("tracks").isArray() ||
 				!std::isfinite(projectTempo) || projectTempo <= 0)
 				return false;
 			const QJsonArray clips = obj.value("clips").toArray(), tracks = obj.value("tracks").toArray();
@@ -215,7 +244,7 @@ namespace CppProject
 				for (const QJsonValue& layerValue : layers)
 				{
 					StoredAnimationLayer layer;
-					if (!DecodeLayer(layerValue, document.clips, projectTempo, layer) || ids.contains(layer.id))
+					if (!DecodeLayer(layerValue, document.clips, projectTempo, layer, int(version)) || ids.contains(layer.id))
 						return false;
 					ids.insert(layer.id);
 					decoded.push_back(std::move(layer));
@@ -226,11 +255,32 @@ namespace CppProject
 			return true;
 		}
 
+		inline bool HasRepeatedLayers(const AnimationLayerDocument& document)
+		{
+			for (const auto& track : document.tracks)
+				for (const auto& layer : *track)
+					if (layer.sample.cycles > 1)
+						return true;
+			return false;
+		}
+
+		inline bool HasFadedLayers(const AnimationLayerDocument& document)
+		{
+			for (const auto& track : document.tracks)
+				for (const auto& layer : *track)
+					if (HasAnimationClipFade(layer.sample))
+						return true;
+			return false;
+		}
+
 		inline bool DecodeProject(const QJsonObject& root, AnimationLayerDocument& output)
 		{
 			double format, tempo;
-			if (!Number(root.value("format"), format) || format != 39 ||
-				!root.value("animation_layers").isObject() || !root.value("project").isObject() ||
+			if (!Number(root.value("format"), format) ||
+				(format != 39 && format != AnimationLayerRepeatProjectFormat && format != AnimationLayerFadeProjectFormat) ||
+				!root.value("animation_layers").isObject() ||
+				root.value("animation_layers").toObject().value("version") != QJsonValue(format == AnimationLayerFadeProjectFormat ? 3 : format == AnimationLayerRepeatProjectFormat ? 2 : 1) ||
+				!root.value("project").isObject() ||
 				!Number(root.value("project").toObject().value("tempo"), tempo))
 				return false;
 			QMap<QString, int> counts;
@@ -262,12 +312,20 @@ namespace CppProject
 					it = targets.erase(it);
 				else
 					++it;
-			return Decode(root.value("animation_layers").toObject(), targets, tempo, output);
+			AnimationLayerDocument decoded;
+			if (!Decode(root.value("animation_layers").toObject(), targets, tempo, decoded) ||
+				(format == AnimationLayerRepeatProjectFormat && !HasRepeatedLayers(decoded)) ||
+				(format == AnimationLayerFadeProjectFormat && !HasFadedLayers(decoded)))
+				return false;
+			output = std::move(decoded);
+			return true;
 		}
 
 		inline QJsonObject Encode(const AnimationLayerDocument& document)
 		{
 			QJsonArray clips, tracks;
+			const bool repeated = HasRepeatedLayers(document);
+			const bool faded = HasFadedLayers(document);
 			for (auto it = document.clips.constBegin(); it != document.clips.constEnd(); ++it)
 			{
 				QJsonArray keys;
@@ -288,13 +346,22 @@ namespace CppProject
 				for (const auto& layer : *it.value())
 				{
 					const auto& sample = layer.sample;
-					layers.append(QJsonObject{{"id", layer.id}, {"clip", layer.clipId},
+					QJsonObject value{{"id", layer.id}, {"clip", layer.clipId},
 						{"start", sample.start}, {"speed", sample.speed}, {"weight", sample.weight},
-						{"mask", int(sample.mask)}, {"enabled", sample.enabled}});
+						{"mask", int(sample.mask)}, {"enabled", sample.enabled}};
+					if (repeated || faded)
+						value["cycles"] = int(sample.cycles);
+					if (faded)
+					{
+						value["fade_in"] = sample.fadeIn;
+						value["fade_out"] = sample.fadeOut;
+						value["fade_curve"] = FadeCurveName(sample.fadeCurve);
+					}
+					layers.append(value);
 				}
 				tracks.append(QJsonObject{{"target", it.key()}, {"layers", layers}});
 			}
-			return {{"version", 1}, {"clips", clips}, {"tracks", tracks}};
+			return {{"version", faded ? 3 : repeated ? 2 : 1}, {"clips", clips}, {"tracks", tracks}};
 		}
 	}
 }

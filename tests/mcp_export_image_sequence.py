@@ -3,13 +3,16 @@ import base64
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import time
 import urllib.request
+from mcp_save_diagnostics import report_save_failure as report_failure
 
 
 parser = argparse.ArgumentParser(description="native PNG sequence regression for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--save-failure-root", type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -56,6 +59,11 @@ def png(path):
     assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(bytes.fromhex("0000000049454e44ae426082"))
     assert struct.unpack(">II", data[16:24]) == (97, 65), path
     return data
+
+
+def report_save_failure(result, before, after, read_error=None):
+    report_failure(result, before, after, read_error, evidence_root=opts.save_failure_root,
+                   prefix="png-save-failure-", label="native PNG save failure")
 
 
 with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
@@ -135,15 +143,92 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
     assert [png(target / name) for name in names] == actual
     print("native PNG sequence exact interval, dimensions, alpha, camera and individual frame bytes verified", flush=True)
 
+    resumed = root / "resume-valid"
+    resumed.mkdir()
+    (resumed / names[0]).write_bytes(actual[0])
+    (resumed / names[2]).write_bytes(actual[2])
+    done = terminal(call("export_image_sequence", output_directory=str(resumed), resume_existing=True, **base)["job_id"])
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["skipped_frames"] == 2, done
+    assert [png(resumed / name) for name in names] == actual
+    restored()
+
+    wrong = call("render_camera_frame", raw=True, camera_save_id=camera, renderer="quick",
+                 width=96, height=65, frame=2, remove_background=True)
+    wrong_size = base64.b64decode(wrong["content"][1]["data"], validate=True)
+    assert struct.unpack(">II",wrong_size[16:24]) == (96,65)
+    broken = bytearray(actual[0])
+    offset = 8
+    while offset + 12 <= len(broken):
+        length = int.from_bytes(broken[offset:offset+4], "big")
+        if broken[offset+4:offset+8] == b"IDAT" and length:
+            broken[offset+8] ^= 0xff
+            break
+        offset += 12 + length
+    else:
+        raise AssertionError("native PNG lacks IDAT")
+    assert bytes(broken[:8]) == actual[0][:8] and bytes(broken[-12:]) == actual[0][-12:]
+    for label, content in (("wrong-size",wrong_size),("bad-idat",bytes(broken))):
+        rejected = root / label
+        rejected.mkdir()
+        occupied = rejected / names[0]
+        occupied.write_bytes(content)
+        done = terminal(call("export_image_sequence", output_directory=str(rejected), resume_existing=True, **base)["job_id"])
+        assert done["state"] == "failed" and done["frames_done"] == 0 and done["skipped_frames"] == 0, done
+        assert sorted(p.name for p in rejected.iterdir()) == [names[0]]
+        assert occupied.read_bytes() == content
+        restored()
+    print("native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite", flush=True)
+
+    for invalid in (-1, 10, 1.5, "3", True, None):
+        rejected = root / "invalid-compression"
+        call("export_image_sequence", output_directory=str(rejected), png_compression=invalid, error=True, **base)
+        assert not rejected.exists()
+    video_compression = root / "invalid-video-compression" / "out.mp4"
+    call("export_video", output_path=str(video_compression), png_compression=0, error=True)
+    assert not video_compression.parent.exists()
+
+    def rgba(path):
+        data = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1",
+                               "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
+                              check=True, capture_output=True, timeout=60).stdout
+        assert len(data) == 97 * 65 * 4
+        return data
+
+    expected_pixels = [rgba(target / name) for name in names]
+    assert any(0 in pixels[3::4] and 255 in pixels[3::4] for pixels in expected_pixels)
+    sizes = {}
+    encoded = {}
+    for level in (0, 1, 9):
+        destination = root / f"compression-{level}"
+        job = call("export_image_sequence", output_directory=str(destination), png_compression=level, **base)
+        assert job["png_compression"] == job["plan"]["png_compression"] == level and job["total_frames"] == 3
+        done = terminal(job["job_id"])
+        assert done["state"] == "succeeded" and done["frames_done"] == 3 and done["png_compression"] == done["plan"]["png_compression"] == level
+        assert sorted(p.name for p in destination.iterdir()) == names
+        assert [rgba(destination / name) for name in names] == expected_pixels
+        encoded[level] = [png(destination / name) for name in names]
+        sizes[level] = sum(len(content) for content in encoded[level])
+        restored()
+    assert sizes[0] > sizes[9] and encoded[0] != encoded[9], sizes
+    default = root / "compression-default"
+    job = call("export_image_sequence", output_directory=str(default), **base)
+    assert "png_compression" not in job and job["plan"]["png_compression"] is None
+    done = terminal(job["job_id"])
+    assert done["state"] == "succeeded" and done["frames_done"] == 3 and "png_compression" not in done and done["plan"]["png_compression"] is None
+    assert [png(default / name) for name in names] == references
+    restored()
+    print("lossless PNG compression levels 0, 1 and 9 preserved every decoded RGBA pixel; default bytes exact", sizes, flush=True)
+
     cancel = root / "cancelled"
-    long = call("export_image_sequence", output_directory=str(cancel), **dict(base, start_frame=0, end_frame=1000))
+    long = call("export_image_sequence", output_directory=str(cancel), png_compression=1, **dict(base, start_frame=0, end_frame=1000))
+    assert long["png_compression"] == long["plan"]["png_compression"] == 1
     job = long["job_id"]
     running = wait(lambda: (q if (q := export_status(job))["state"] == "running" and q["frames_done"] >= 1 else None))
     first = cancel / "frame_0001.png"
     first_bytes = png(first)
     call("cancel_export", job_id=job)
     status = terminal(job)
-    assert status["state"] == "cancelled" and 1 <= status["frames_done"] < status["total_frames"], status
+    assert status["state"] == "cancelled" and status["png_compression"] == status["plan"]["png_compression"] == 1 and 1 <= status["frames_done"] < status["total_frames"], status
     files = sorted(p for p in cancel.iterdir() if p.is_file())
     assert len(files) == status["frames_done"] and png(first) == first_bytes
     assert all(png(path) for path in files)
@@ -205,7 +290,23 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
         restored()
         assert call("get_app_state")["project_render_samples"] == before["project_render_samples"]
     assert realistic_reference() == (default_samples, default_image)
-    assert call("project_action", action="save")["saved"] and project.read_bytes() == source
+    save_result = call("project_action", action="save")
+    resaved = None
+    try:
+        if save_result["saved"]:
+            resaved = project.read_bytes()
+    except OSError as exc:
+        report_save_failure(save_result, source, None, repr(exc))
+        raise
+    if not save_result["saved"] or resaved != source:
+        read_error = None
+        if not save_result["saved"]:
+            try:
+                resaved = project.read_bytes()
+            except OSError as exc:
+                read_error = repr(exc)
+        report_save_failure(save_result, source, resaved, read_error)
+    assert save_result["saved"] and resaved == source
     print("Realistic PNG sequence sample overrides matched exact native preview bytes and did not mutate preset or project", flush=True)
 
     target = root / "quality-retry.mp4"

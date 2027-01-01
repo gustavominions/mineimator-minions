@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -968,6 +969,19 @@ namespace CppProject
 				draw_dragger(self, prefix + /*"frames_per_second"*/ STR(2941), sVar(dx), sVar(dy), dragger_width, idVar(sInt(popup_current), framespersecond), IntType(1), IntType(1), IntType(120), IntType(30), IntType(1), idInt(sInt(popup_current), tbx_framespersecond), ID_action_toolbar_exportmovie_framespersecond);
 				tab_next(self);
 			}
+			const auto range = ReadNativeMovieRange(idVar(sInt(popup_current), framespersecond).ToReal());
+			tab_control(self, IntType(18));
+			draw_label(self, text_get({ StringType(range.selected ? "export_movie/range_selected" : "export_movie/range_full"),
+				StringType(QString::number(range.start, 'g', 12)), StringType(QString::number(range.end, 'g', 12)) }),
+				sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+			tab_next(self);
+			tab_control(self, IntType(18));
+			const auto summary = range.frames ? text_get({ StringType("export_movie/range_frames"),
+				StringType(QString::number(qulonglong(range.frames))),
+				StringType(QString::number(double(range.frames) / range.fps, 'f', 2)) }) :
+				text_get({ StringType("export_movie/range_invalid") });
+			draw_label(self, summary, sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+			tab_next(self);
 		}
 		if (!movie || idVar(sInt(popup_current), format) == /*"png"*/ STR(112))
 		{

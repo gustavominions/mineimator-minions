@@ -3,6 +3,8 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/SpatialAudio.hpp"
+#include "Library/AudioClipTiming.hpp"
+#include "Library/AudioTrackMeter.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Asset/Sprite.hpp"
 #include "Asset/Video.hpp"
@@ -11,6 +13,7 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <unordered_map>
 
@@ -151,7 +154,7 @@ namespace CppProject
 				sprite->useTexturePage = false;
 				timeline->video_texture = sprite->id;
 			}
-			else
+			else if (!sprite->frames[0]->ReplaceStandaloneImage(video.image))
 			{
 				delete sprite->frames[0];
 				sprite->frames[0] = new Sprite::Frame(video.image, false);
@@ -379,6 +382,82 @@ namespace CppProject
 			for (const auto& entry : list->vec)
 				if (obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt()))
 					count(key->value.Value(e_value_MODIFIER_AUDIO_SOURCE));
+	}
+
+	bool MeasureAudioTrack(int64_t id, double frame, int count, AudioTrackMeter& result)
+	{
+		obj_timeline* track = ObjTypeOpt(obj_timeline, IntType(id));
+		const double tempo = global::_app->project_tempo.ToReal();
+		AudioTrackMeter meter{};
+		if (!track || track->type != e_tl_type_AUDIO_TRACK || count < 1 || count > 4096 ||
+			!(tempo > 0) || !std::isfinite(tempo) || !(frame >= 0) ||
+			!AudioClipSampleTime(frame / tempo, sample_rate_, meter.firstSample) ||
+			meter.firstSample > std::numeric_limits<int64_t>::max() - count)
+			return false;
+		if (track->hide || !track->animated)
+		{
+			result = meter;
+			return true;
+		}
+		QVector<float> mixed(count * 2, 0.f);
+		if (List* keys = FindList(track->keyframe_list))
+		{
+			for (const auto& entry : keys->vec)
+			{
+				obj_keyframe* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+				if (!key)
+					continue;
+				const double volume = key->value.Value(e_value_SOUND_VOLUME).ToReal();
+				const VarType sourceId = key->value.Value(e_value_SOUND_OBJ);
+				if (!(volume > 0) || sourceId == null_)
+					continue;
+				AudioClipTiming timing;
+				if (!MakeAudioClipTiming(key->position.ToReal() / tempo,
+					key->value.Value(e_value_SOUND_START).ToReal(), key->value.Value(e_value_SOUND_END).ToReal(),
+					key->value.Value(e_value_SOUND_PITCH).ToReal(), sample_rate_, timing))
+					continue;
+				if (timing.first >= meter.firstSample + count)
+					break;
+				obj_resource* source = ObjTypeOpt(obj_resource, sourceId.ToInt());
+				Sound* sound = source && source->type == e_res_type_SOUND && source->ready ? FindSound(source->sound_index) : nullptr;
+				if (!sound || !sound->IsReady() || sound->samples <= 0 ||
+					sound->samples > sound->pcm.size() / (2 * IntType(sizeof(int16_t))))
+				{
+					++meter.unresolvedClips;
+					continue;
+				}
+				const auto window = GetAudioClipWindow(timing, sound->samples, meter.firstSample, count);
+				if (window.first >= window.last)
+					continue;
+				if (++meter.activeClips > 128)
+					return false;
+				const int16_t* data = reinterpret_cast<const int16_t*>(sound->pcm.constData());
+				for (int64_t i = window.first; i < window.last; ++i)
+				{
+					const int64_t sample = window.SourceSample(i);
+					if (sample < 0 || sample >= sound->samples)
+						continue;
+					for (int channel = 0; channel < 2; ++channel)
+					{
+						float& target = mixed[int(2 * i + channel)];
+						const float next = target + (float(data[2 * sample + channel]) / sample_max) * float(volume);
+						meter.clippingEvents += next < -1.f || next > 1.f;
+						target = std::clamp(next, -1.f, 1.f);
+					}
+				}
+			}
+		}
+		for (int i = 0; i < count; ++i)
+			for (int channel = 0; channel < 2; ++channel)
+			{
+				const double value = mixed[i * 2 + channel];
+				meter.peak[channel] = std::max(meter.peak[channel], std::abs(value));
+				meter.rms[channel] += value * value;
+			}
+		for (int channel = 0; channel < 2; ++channel)
+			meter.rms[channel] = std::sqrt(meter.rms[channel] / count);
+		result = meter;
+		return true;
 	}
 
 	RealType audio_reactive_sample(IntType index, RealType timeSec, IntType mode, RealType freqMin, RealType freqMax)

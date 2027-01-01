@@ -1,0 +1,32 @@
+{
+  "fog_off": {
+    "quick": "ae876a82749abad6b45f86f6df7250124cbad52a3a3159dd7e87c438a5375a1c",
+    "realistic": "a644739f29791f1ecd5b21b6eb3a49362259b5274c6ed2b7b5e5fcb133a2ef59",
+    "standard": "344dd19c9c38ac6330c65eaec80af004249c49e4932025054484f94112d5d87c"
+  },
+  "fog_rectangle": {
+    "quick": "5e71a879899ca23424c2cc99ebe25fed958f61f91a0f3515e362de1f3ed69318",
+    "realistic": "e99a25f047129b5421dca2f932c61beb673b72f5ff941a7dc156e0403fe92f66",
+    "standard": "8c2a7efa22f5f8e3e812ecf63a90cc5f7982e8cf53001b97c2bf966e55160b2f"
+  },
+  "gobo_translucent": {
+    "quick": "59c51be049b5c41e1705eb8a337a2e7361ccabc888eae53dd6ccf08c6d56d63d",
+    "realistic": "28ab06f645ee4425f258c516d23fa4033580f5d44a45179b4246553f109f59dc",
+    "standard": "d2890b33e050bc89d5e4fff33d3d566faef5b27455e61f27930797db848b0304"
+  },
+  "off": {
+    "quick": "6b8df160ac9f8f029a29fa5fad36091acda16d02f52ddb5e5722e0da1935bd82",
+    "realistic": "af3a6fbe51f2470c2365f531e791a45bf102740d85be5e8d0160371d1da0453b",
+    "standard": "f333e7e29fe72df04936eb69db555df89d3937f260eb37c9bb546facba396886"
+  },
+  "rectangle": {
+    "quick": "8d5d9cb0f5f62abad04e1070818cd0fae2103c5337ad75db7d3fe47425985b82",
+    "realistic": "20e30ac7f9662f9d16ee229bf57ee169f89806e8c3f155593718cd5fba04570f",
+    "standard": "e781349026fe7039a35b5aaff91065533c94e94d3a49dc2a537893e76c483190"
+  },
+  "square": {
+    "quick": "8d5d9cb0f5f62abad04e1070818cd0fae2103c5337ad75db7d3fe47425985b82",
+    "realistic": "64d16216e07b33027ec353bc55592c8cfb6e145206a10042246a69415e77e5f7",
+    "standard": "9c5ded1308a01658060d64b763931e7e6d5e2ea65d3ca393a469eacd34b8ece5"
+  }
+}

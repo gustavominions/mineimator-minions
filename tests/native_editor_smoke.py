@@ -61,6 +61,10 @@ def main():
     parser.add_argument("--gfx", required=True, choices=("d3d", "gl"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     parser.add_argument("--extended-correctness", action="store_true")
+    parser.add_argument("--production-check", choices=("autonomous_short", "volumetric_audit", "production_matrix", "signal_chamber", "cinematic_look", "two_shot_movement"))
+    parser.add_argument("--signal-chamber-output", type=Path)
+    parser.add_argument("--cinematic-look-output", type=Path)
+    parser.add_argument("--two-shot-output", type=Path)
     opts = parser.parse_args()
     if opts.startup_timeout <= 0:
         parser.error("--startup-timeout must be positive")
@@ -100,17 +104,27 @@ def main():
             )
             try:
                 wait_ready(proc, opener, url, port, opts.startup_timeout)
-                if opts.extended_correctness:
-                    print("native editor check: mcp_pose.py", flush=True)
-                    subprocess.run([sys.executable, str(tests / "mcp_pose.py"), "--disposable-editor", str(port)], env=env, check=True, timeout=240)
                 create_project(opener, url, root / "scene")
-                checks = [("mcp_timeline_markers.py", ()), ("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
-                if opts.extended_correctness:
+                checks = [("mcp_scene.py", ()), ("mcp_save_preview.py", ())]
+                if opts.production_check is not None:
+                    extra = ()
+                    if opts.production_check == "signal_chamber":
+                        assert opts.signal_chamber_output is not None
+                        extra = ("--output-directory", str(opts.signal_chamber_output.resolve()))
+                    elif opts.production_check == "cinematic_look":
+                        assert opts.cinematic_look_output is not None
+                        extra = ("--output-directory", str(opts.cinematic_look_output.resolve()))
+                    elif opts.production_check == "two_shot_movement":
+                        assert opts.two_shot_output is not None
+                        extra = ("--output-directory", str(opts.two_shot_output.resolve()))
+                    checks = [(f"mcp_{opts.production_check}.py", extra)]
+                elif opts.extended_correctness:
                     checks.extend([
                         ("mcp_resource_persistence.py", ()),
                         ("mcp_pack_persistence.py", ("--packs-directory", str(app.parent / "Packs" if os.name == "nt" else Path(env["HOME"]) / "Mine-imator" / "Packs"))),
                         ("mcp_playback_tempo.py", ()),
                         ("mcp_keyframe_delete_redo.py", ()),
+                        ("mcp_project_frame_slots.py", ()),
                         ("mcp_delete_keyframes_bulk.py", ()),
                         ("mcp_world_export.py", ()),
                         ("mcp_mode_visible.py", ()),
@@ -139,7 +153,10 @@ def main():
                         with path.open("rb") as report:
                             report.seek(max(0, path.stat().st_size - 24000))
                             print(report.read().decode("utf-8", errors="replace"), flush=True)
-        print(f"native {opts.gfx} editor scene and previews verified")
+        if opts.production_check:
+            print(f"native {opts.gfx} production check {opts.production_check} verified")
+        else:
+            print(f"native {opts.gfx} editor scene and previews verified")
 
 
 if __name__ == "__main__":

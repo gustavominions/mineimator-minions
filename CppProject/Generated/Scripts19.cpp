@@ -7,11 +7,56 @@
 */
 
 #include "Scripts.hpp"
+#include <QHash>
 
 namespace CppProject
 {
+	struct KeyframeStartIndex
+	{
+		struct Entry
+		{
+			QHash<IntType, IntType> positions;
+			int queries = 0;
+			bool ready = false;
+			bool compatible = true;
+		};
+
+		IntType Find(IntType listId, IntType keyframe)
+		{
+			const List* list = FindList(listId);
+			if (!list || list->vec.size() < 128 || keyframe < -(IntType(1) << 53) || keyframe > (IntType(1) << 53))
+				return ds_list_find_index(listId, keyframe);
+			Entry& entry = lists[listId];
+			if (!entry.ready && entry.compatible && ++entry.queries >= 64)
+			{
+				entry.positions.reserve(list->vec.size());
+				for (IntType i = 0; i < list->vec.size(); ++i)
+				{
+					const VarType& value = list->vec[i].value;
+					if (!value.IsInt() || value.IsVariantRef() ||
+						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
+					{
+						entry.positions.clear();
+						entry.compatible = false;
+						break;
+					}
+					const IntType id = value.Int();
+					if (!entry.positions.contains(id))
+						entry.positions.insert(id, i);
+				}
+				entry.ready = entry.compatible;
+			}
+			if (!entry.ready)
+				return ds_list_find_index(listId, keyframe);
+			return entry.positions.value(keyframe, -IntType(1));
+		}
+
+		QHash<IntType, Entry> lists;
+	};
+
 	void action_tl_keyframes_move_start(ScopeAny self, IntType keyframe)
 	{
+		KeyframeStartIndex index;
 		IntType selamount;
 		VarType selmin, selmax;
 		selamount = IntType(0);
@@ -21,7 +66,7 @@ namespace CppProject
 		{
 			if (!(self->selected > 0))
 				continue;
-			self->move_index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+			self->move_index = index.Find(idInt(self->timeline, keyframe_list), self->id);
 			self->move_pos = self->position;
 			selamount++;
 			selmin = min({ selmin, self->position });
@@ -251,6 +296,7 @@ namespace CppProject
 	
 	RealType action_tl_keyframes_scale_start(ScopeAny self)
 	{
+		KeyframeStartIndex index;
 		IntType selamount;
 		VarType selmin, selmax;
 		RealType pivot;
@@ -261,7 +307,7 @@ namespace CppProject
 		{
 			if (!(self->selected > 0))
 				continue;
-			self->move_index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+			self->move_index = index.Find(idInt(self->timeline, keyframe_list), self->id);
 			self->move_pos = self->position;
 			selamount++;
 			selmin = min({ selmin, self->position });
@@ -372,52 +418,65 @@ namespace CppProject
 		withAll (obj_timeline, self->id)
 			self->update_values = false;
 		
+		QVector<IntType> replayFrames;
 		if (global::history_undo)
 		{
 			withOne (Object, global::history_data, self->id)
 			{
+				ArrType newindex = array_copy_1d(sArr(kf_resize_new_index));
 				for (IntType k = IntType(0); k < sInt(kf_resize_amount); k++)
 				{
-					withOne (obj_keyframe, DsList(idInt(save_id_find(sArr(kf_resize_tl_save_id).Value(k)), keyframe_list)).Value(sArr(kf_resize_new_index).IntValue(k)), self->id)
+					withOne (obj_keyframe, DsList(idInt(save_id_find(sArr(kf_resize_tl_save_id).Value(k)), keyframe_list)).Value(newindex.IntValue(k)), self->id)
 					{
 						self->new_position = idArr(self.otherId, kf_resize_old_pos).ValueRef(k);
+						const VarType start = idArr(self.otherId, kf_resize_old_start).ValueRef(k);
+						if (self->value.Value(e_value_SOUND_START) != start)
+						{
+							self->value[e_value_SOUND_START] = start;
+							idBool(self->timeline, update_values) = true;
+						}
 						if (self->position == self->new_position)
 							continue;
-						self->value[e_value_SOUND_START] = idArr(self.otherId, kf_resize_old_start).ValueRef(k);
-						for (IntType a = IntType(0); a < idInt(self.otherId, kf_resize_amount); a++)
-							if (save_id_find(idArr(self.otherId, kf_resize_tl_save_id).Value(a)) == self->timeline && idArr(self.otherId, kf_resize_new_index).IntValue(a) > ds_list_find_index(idInt(self->timeline, keyframe_list), self->id))
-								idArr(self.otherId, kf_resize_new_index)[a]--;
+						const IntType index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+						replayFrames.append(self->id);
 						ds_list_delete_value(idInt(self->timeline, keyframe_list), self->id);
+						for (IntType a = IntType(0); a < idInt(self.otherId, kf_resize_amount); a++)
+							if (save_id_find(idArr(self.otherId, kf_resize_tl_save_id).Value(a)) == self->timeline && newindex.IntValue(a) > index)
+								newindex[a]--;
 						idBool(self->timeline, update_values) = true;
 					}
-					
 				}
 			}
-			
 		}
 		else
 			if (global::history_redo)
 			{
 				withOne (Object, global::history_data, self->id)
 				{
+					ArrType oldindex = array_copy_1d(sArr(kf_resize_old_index));
 					for (IntType k = IntType(0); k < sInt(kf_resize_amount); k++)
 					{
-						withOne (obj_keyframe, DsList(idInt(save_id_find(sArr(kf_resize_tl_save_id).Value(k)), keyframe_list)).Value(sArr(kf_resize_old_index).Value(k)), self->id)
+						withOne (obj_keyframe, DsList(idInt(save_id_find(sArr(kf_resize_tl_save_id).Value(k)), keyframe_list)).Value(oldindex.IntValue(k)), self->id)
 						{
 							self->new_position = idArr(self.otherId, kf_resize_new_pos).ValueRef(k);
+							const VarType start = idArr(self.otherId, kf_resize_new_start).ValueRef(k);
+							if (self->value.Value(e_value_SOUND_START) != start)
+							{
+								self->value[e_value_SOUND_START] = start;
+								idBool(self->timeline, update_values) = true;
+							}
 							if (self->position == self->new_position)
 								continue;
-							self->value[e_value_SOUND_START] = idArr(self.otherId, kf_resize_new_start).ValueRef(k);
-							for (IntType a = IntType(0); a < idInt(self.otherId, kf_resize_amount); a++)
-								if (save_id_find(idArr(self.otherId, kf_resize_tl_save_id).Value(a)) == self->timeline && idArr(self.otherId, kf_resize_old_index).Value(a) > ds_list_find_index(idInt(self->timeline, keyframe_list), self->id))
-									idArr(self.otherId, kf_resize_old_index)[a]--;
+							const IntType index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+							replayFrames.append(self->id);
 							ds_list_delete_value(idInt(self->timeline, keyframe_list), self->id);
+							for (IntType a = IntType(0); a < idInt(self.otherId, kf_resize_amount); a++)
+								if (save_id_find(idArr(self.otherId, kf_resize_tl_save_id).Value(a)) == self->timeline && oldindex.IntValue(a) > index)
+									oldindex[a]--;
 							idBool(self->timeline, update_values) = true;
 						}
-						
 					}
 				}
-				
 			}
 			else
 			{
@@ -446,17 +505,10 @@ namespace CppProject
 		
 		
 		if (global::history_undo || global::history_redo)
-		{
-			withAll (obj_keyframe, self->id)
-			{
-				if (!(self->selected > 0) || self->position == self->new_position)
-					continue;
-				withOne (Object, self->timeline, self->id)
-					tl_keyframe_add(self, static_cast<obj_keyframe*>(Obj(self.otherId))->new_position, self.otherId);
-				
-			}
-			
-		}
+			for (IntType keyframe : replayFrames)
+				withOne (obj_keyframe, keyframe, self->id)
+					withOne (Object, self->timeline, self->id)
+						tl_keyframe_add(self, static_cast<obj_keyframe*>(Obj(self.otherId))->new_position, self.otherId);
 		tl_update_length();
 		withAll (obj_timeline, self->id)
 			if (self->update_values)
@@ -723,7 +775,7 @@ namespace CppProject
 				VarType hobj = history_save_var_start(self, ID_action_tl_lock_select, false);
 				withAll (obj_timeline, self->id)
 				{
-					if (!(self->selected > 0))
+					if (!(self->selected > 0) || self->parent_is_selected)
 						continue;
 					action_tl_lock_tree(self->id, lock, hobj);
 				}

@@ -83,7 +83,21 @@ namespace CppProject
 									{
 										RealType width = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_X) }) * 0.5;
 										RealType depth_c = max({ IntType(0), static_cast<obj_timeline*>(Obj(tl))->value.Value(e_value_LIGHT_AREA_SIZE_Z) }) * 0.5;
-										view_shape_draw(ArrType::From({ point3D(-width, -0.05, -depth_c), point3D(-width, -0.05, depth_c), point3D(width, -0.05, -depth_c), point3D(width, -0.05, depth_c), point3D(-width, 0.05, -depth_c), point3D(-width, 0.05, depth_c), point3D(width, 0.05, -depth_c), point3D(width, 0.05, depth_c) }), static_cast<obj_timeline*>(Obj(tl))->matrix);
+										if (static_cast<obj_timeline*>(Obj(tl))->area_disk > 0)
+										{
+											MatrixType mat = matrix_copy(static_cast<obj_timeline*>(Obj(tl))->matrix);
+											matrix_remove_scale(VarType::CreateRef(mat));
+											VecType last = point3D_mul_matrix(point3D(width, IntType(0), IntType(0)), mat);
+											for (IntType i = 1; i <= 32; ++i)
+											{
+												RealType a = 2.0 * pi_ * i / 32.0;
+												VecType next = point3D_mul_matrix(point3D(width * cos(a), IntType(0), width * sin(a)), mat);
+												view_shape_line(last, next);
+												last = next;
+											}
+										}
+										else
+											view_shape_draw(ArrType::From({ point3D(-width, -0.05, -depth_c), point3D(-width, -0.05, depth_c), point3D(width, -0.05, -depth_c), point3D(width, -0.05, depth_c), point3D(-width, 0.05, -depth_c), point3D(-width, 0.05, depth_c), point3D(width, 0.05, -depth_c), point3D(width, 0.05, depth_c) }), static_cast<obj_timeline*>(Obj(tl))->matrix);
 									}
 									else
 										if (static_cast<obj_timeline*>(Obj(tl))->type == e_tl_type_CAMERA && tl != cam)
@@ -396,9 +410,9 @@ namespace CppProject
 		return clamp(round(val), IntType(0), IntType(5));
 	}
 	
-	StringType volume_simulation_bake_cache_directory(Scope<obj_timeline> self, IntType tl)
+	StringType volume_simulation_bake_cache_directory(Scope<obj_timeline>, IntType tl)
 	{
-		StringType base = (self->project_folder != /*""*/ STR(0) ? StringType(self->project_folder) : StringType(file_directory_get()));
+		StringType base = (global::_app && global::_app->project_folder != /*""*/ STR(0) ? StringType(global::_app->project_folder) : StringType(file_directory_get()));
 		return base + /*"/.mine-imator-volume-cache/"*/ STR(5775) + static_cast<obj_timeline*>(Obj(tl))->save_id;
 	}
 	

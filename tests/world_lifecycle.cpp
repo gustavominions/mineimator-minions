@@ -7226,7 +7226,7 @@ namespace CppProject
 			auto cleanState = [&](const QByteArray& expected, bool wantedBaked, RealType hCount, RealType hPos, const QString& label) {
 				auto* cameraObject = ObjTypeOpt(obj_timeline,save_id_find(StringType(sourceCamera)).ToInt());
 				check(global::_app->project_file==StringType(source) &&
-					QDir::cleanPath(global::_app->project_folder.ToStr().QStr())==sourceFolder &&
+					QDir::cleanPath(global::_app->project_folder.QStr())==sourceFolder &&
 					!global::_app->project_changed && cube->selected>0 && cameraObject && !(cameraObject->selected>0) &&
 					global::_app->timeline_marker==1 && global::_app->history_amount==hCount &&
 					global::_app->history_pos==hPos && (cube->smoke_sim_baked>0)==wantedBaked &&

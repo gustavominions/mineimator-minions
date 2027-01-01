@@ -1,4 +1,4 @@
-name: editor qa smoke dirty baseline
+name: editor qa smoke dirty product
 
 on:
   push:
@@ -129,9 +129,9 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_SMOKE_DIRTY_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native smoke dirty after density edit dirty=0 value=2.25 marker=7.00' "$smoke/editor.log"
-          grep -F 'native smoke dirty open result=1 modal=0 expected=0' "$smoke/editor.log"
-          grep -F 'native smoke density edit silently bypasses save prompt and loses unsaved value; explicit save preserves authored rows' "$smoke/editor.log"
+          grep -F 'native smoke dirty after density edit dirty=1 value=2.25 marker=7.00' "$smoke/editor.log"
+          grep -F 'native smoke dirty open result=0 modal=1 expected=1' "$smoke/editor.log"
+          grep -F 'native smoke controls mark only authored edits dirty; open cancel preserves edit, explicit save and reopen preserve unrelated rows' "$smoke/editor.log"
 
       - name: save native smoke dirty evidence
         if: always()

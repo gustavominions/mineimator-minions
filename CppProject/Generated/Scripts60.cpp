@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include <cstdio>
 #include "World/SceneryAttachmentOwnership.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
@@ -148,6 +149,15 @@ namespace CppProject
 		}
 		
 		project_load_find_save_ids(self, true);
+		if (qEnvironmentVariableIsSet("MINEIMATOR_NATIVE_FILLED_FRAME_ROOT"))
+			for (IntType id:Object::GetAll(ID_obj_timeline))
+				if (const auto* t=ObjTypeOpt(obj_timeline,id);t && !t->generated_attachment_owner.isEmpty())
+				{
+					std::fprintf(stderr,"native generated loaded before project_load_update object=%lld save_id=%s load_id=%s owner=%s loaded=%d\n",
+						static_cast<long long>(id),qPrintable(t->save_id.ToStr().QStr()),qPrintable(t->load_id.ToStr().QStr()),
+						qPrintable(t->generated_attachment_owner),int(t->loaded));
+					std::fflush(stderr);
+				}
 		if (hasLayers && !InstallLoadedAnimationLayers(animationLayers))
 		{
 			log({ StringType("Could not resolve animation layer targets"), fn });
@@ -406,12 +416,41 @@ namespace CppProject
 			{
 				if (DsMap(global::save_id_map).Value(key) != /*"root"*/ STR(3102) && DsMap(global::save_id_map).Value(key) != /*"default"*/ STR(1527))
 				{
-					if (DsMap(global::save_id_map).Value(key) != project_pack_res && (is_real(DsMap(global::save_id_map).Value(key)) || collisionIds.find(DsMap(global::save_id_map).Value(key)) != null_))
+					const VarType mapped=DsMap(global::save_id_map).Value(key);
+					VarType incumbent=null_;
+					const bool collision=mapped!=project_pack_res &&
+						(is_real(mapped) || (incumbent=collisionIds.find(mapped))!=null_);
+					if (collision)
 					{
 						StringType sid;
 						do
 							sid = save_id_create();
 						while (!(is_undefined(ds_map_find_value(global::save_id_map, sid))));
+						if (qEnvironmentVariableIsSet("MINEIMATOR_NATIVE_FILLED_FRAME_ROOT"))
+						{
+							const auto old=mapped.ToStr().QStr();
+							const auto incoming=key.ToStr().QStr();
+							const auto next=sid.QStr();
+							int loaded=-1;
+							QString loadId;
+							IntType subAsset=-1;
+							if (incumbent!=null_)
+							{
+								const auto id=incumbent.ToInt();
+								const auto read=[&](const auto* t) {
+									if (!t) return false;
+									loaded=int(t->loaded); loadId=t->load_id.ToStr().QStr(); return true;
+								};
+								subAsset=Obj(id)->subAssetId;
+								if (!read(ObjTypeOpt(obj_template,id)) && !read(ObjTypeOpt(obj_timeline,id)) &&
+									!read(ObjTypeOpt(obj_resource,id)) && !read(ObjTypeOpt(obj_particle_type,id)))
+									read(ObjTypeOpt(obj_marker,id));
+							}
+							std::fprintf(stderr,"native load collision project=%d incoming=%s previous=%s result=%s real=%d incumbent=%lld type=%lld loaded=%d incumbent_load_id=%s\n",
+								int(isproject),qPrintable(incoming),qPrintable(old),qPrintable(next),int(is_real(mapped)),
+								static_cast<long long>(incumbent.ToInt()),static_cast<long long>(subAsset),loaded,qPrintable(loadId));
+							std::fflush(stderr);
+						}
 						DsMap(global::save_id_map)[key] = sid;
 					}
 				}

@@ -3,7 +3,7 @@ name: native shot meter qa
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [render-integration]
     paths:
       - '.github/workflows/native-shot-meter.yml'
       - 'tools/review_shot.py'
@@ -35,7 +35,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 652bdafa52abc53c3175fd4ee6083a3b89e76a36
           persist-credentials: false
+
+      - name: verify clean source
+        run: |
+          test "$(git rev-parse HEAD)" = 652bdafa52abc53c3175fd4ee6083a3b89e76a36
+          test "$(git rev-parse HEAD:tools/review_shot.py)" = eadfa3e705863d478e4cf1da4c0c6c150b998f16
+          test "$(git rev-parse HEAD:tools/compare_shots.py)" = 2d0da33df3853bc4c6be5e1f15a4041e480299b0
+          test "$(git rev-parse HEAD:tests/test_compare_shots.py)" = f1c3e4d655964ff79ea171dadaf32bc55dc799b3
+          test "$(git rev-parse HEAD:tests/mcp_review_meter.py)" = 287cee63e555f47b74beca20e81f9cd255612eb6
 
       - name: install build dependencies
         run: |

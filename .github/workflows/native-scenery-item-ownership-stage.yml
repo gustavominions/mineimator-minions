@@ -41,7 +41,9 @@ jobs:
             libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
             libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
-            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils gdb
+          command -v gdb
+          gdb --version
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
@@ -161,12 +163,16 @@ jobs:
           touch "$root/crash-start"
           app="$PWD/Mine-imator"
           command=("$app" --gfx gl --no-mcp --verbose-logs)
-          if command -v gdb >/dev/null 2>&1; then
-            export DEBUGINFOD_URLS=
-            cat > "$root/fatal.gdb" <<'GDB'
+          command -v gdb
+          gdb --version
+          export DEBUGINFOD_URLS=
+          cat > "$root/fatal.gdb" <<'GDB'
           set pagination off
           set confirm off
           set auto-load off
+          set startup-with-shell off
+          set disable-randomization off
+          set breakpoint pending off
           set print frame-arguments scalars
           set print elements 32
           break CppProject::Printer::Fatal
@@ -179,10 +185,7 @@ jobs:
           end
           run
           GDB
-            command=(gdb --nx --nh --batch -x "$root/fatal.gdb" --args "${command[@]}")
-          else
-            echo "stock gdb unavailable; capturing native crash report only"
-          fi
+          command=(gdb --nx --nh --batch -x "$root/fatal.gdb" --args "${command[@]}")
           status=0
           MINEIMATOR_NATIVE_SCENERY_ITEM_OWNERSHIP_ROOT="$root" MINEIMATOR_NATIVE_SCENERY_GENERATED_PROVENANCE=1 timeout 240 xvfb-run -a -e "$root/xvfb.log" \
             -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "${command[@]}" > "$root/bench.log" 2>&1 || status=$?

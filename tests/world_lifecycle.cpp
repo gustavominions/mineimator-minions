@@ -9964,10 +9964,49 @@ namespace CppProject
 		try
 		{
 			check(deadline.elapsed()<180000,"native scenery ownership timeout");
-			if (!global::_app || !Region::loader || load_active() || global::_app->window_state!="" ||
-				global::mc_res==null_ || !World::preview) return true;
+			if (!global::_app || !Region::loader || global::mc_res==null_ || !World::preview) return true;
 			const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
 			if (!mcRes || !mcRes->ready) return true;
+			auto* app=global::_app;
+			const auto* currentPopup=ObjTypeOpt(obj_popup,app->popup_current);
+			const auto* loadPopup=ObjTypeOpt(obj_popup,app->popup_loading);
+			const bool loading=load_active();
+			const IntType queued=ds_priority_size(global::load_queue);
+			const bool blocked=currentPopup && currentPopup->block>0;
+			if (loading || queued>0 || app->popup_current==app->popup_loading || blocked ||
+				app->window_state!="" || app->window_busy!="")
+			{
+				const obj_resource* res=nullptr;
+				if (phase>0)
+					for (IntType id:Object::GetAll(ID_obj_timeline))
+						if (const auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY)
+						{
+							const auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());
+							if (owner && owner->type==e_temp_type_SCENERY)
+								res=ObjTypeOpt(obj_resource,owner->scenery.ToInt());
+							break;
+						}
+				if (res && !res->ready && (phase==1 || phase==2))
+					check(res->scenery_import_hobj==importHistory,"pending native import lost its exact owning history");
+				static int busyLayout=-1,busyPhase=-1;
+				static qint64 lastBusy=-5000;
+				const auto elapsed=deadline.elapsed();
+				if (busyLayout!=layout || busyPhase!=phase || elapsed-lastBusy>=5000)
+				{
+					std::fprintf(stderr,"native ownership idle gate layout=%d phase=%d elapsed_ms=%lld ready=%d owner=%lld stage=%s active=%d queued=%lld popup=%lld blocked=%d popup_ani=%.6f popup_type=%s state=%s busy=%s load_object=%lld load_script=%lld\n",
+						layout,phase,static_cast<long long>(elapsed),res?int(res->ready):-1,
+						static_cast<long long>(res?res->scenery_import_hobj.ToInt():null_),res?qPrintable(res->load_stage.QStr()):"-",
+						int(loading),static_cast<long long>(queued),static_cast<long long>(app->popup_current),int(blocked),
+						VarType(app->popup_ani).ToReal(),qPrintable(app->popup_ani_type.QStr()),qPrintable(app->window_state.QStr()),
+						qPrintable(app->window_busy.ToStr().QStr()),static_cast<long long>(loadPopup?loadPopup->load_object:null_),
+						static_cast<long long>(loadPopup?loadPopup->load_script:null_));
+					std::fflush(stderr);
+					busyLayout=layout;
+					busyPhase=phase;
+					lastBusy=elapsed;
+				}
+				return true;
+			}
 			ScopeAny scope(global::_app->id);
 			auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
 			check(assets,"native item assets missing");

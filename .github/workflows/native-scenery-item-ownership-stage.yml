@@ -160,10 +160,13 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           status=0
           MINEIMATOR_NATIVE_SCENERY_ITEM_OWNERSHIP_ROOT="$root" MINEIMATOR_NATIVE_SCENERY_GENERATED_PROVENANCE=1 timeout 240 xvfb-run -a -e "$root/xvfb.log" \
-            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp --verbose-logs > "$root/bench.log" 2>&1 || status=$?
           cat "$root/bench.log"
           if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
-          test "$status" = 0 || exit "$status"
+          if [ "$status" != 0 ]; then
+            if [ -f "$root/native-diagnostics.log" ]; then tail -120 "$root/native-diagnostics.log"; fi
+            exit "$status"
+          fi
           for layout in sync async; do
             grep -F "native ownership $layout explicit template append one undo restores exact object counts" "$root/bench.log"
             grep -F "native ownership $layout existing redo restores base only; explicit generation hook required" "$root/bench.log"

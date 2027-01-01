@@ -22,6 +22,7 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "Render/TexturePage.hpp"
 #include <cmath>
 #include <array>
 #include "Compress.hpp"
@@ -3536,6 +3537,146 @@ namespace CppProject
 		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativePathFollowerFanout(scope);project_reset(scope);qApp->exit(0);}
 		catch(const QString& error){std::fprintf(stderr,"native path follower failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
 		catch(const std::exception& error){std::fprintf(stderr,"native path follower failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+	static void CheckNativeSquareTexturePadding()
+	{
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		QTemporaryDir directory;
+		check(directory.isValid(),"cannot create native square texture fixture");
+		auto raw=[](IntType id)->QImage {
+			auto* sprite=FindSprite(id);
+			if(!sprite||sprite->frames.size()!=1)return {};
+			auto* frame=sprite->frames[0];
+			if(frame->pageLoc)
+			{
+				if(!frame->pageLoc->page)return {};
+				return frame->pageLoc->page->image.copy(frame->pageLoc->rect);
+			}
+			return frame->image;
+		};
+		auto bytes=[](const QImage& image){
+			QByteArray out;
+			if(image.format()!=QImage::Format_RGBA8888)return out;
+			for(int y=0;y<image.height();++y)
+				out.append(reinterpret_cast<const char*>(image.constScanLine(y)),image.width()*4);
+			return out;
+		};
+		auto state=[](){
+			return QString("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14")
+				.arg(int(GFX->blend)).arg(GFX->blendSrcFactor).arg(GFX->blendDstFactor)
+				.arg(GFX->blendAlphaSrcFactor).arg(GFX->blendAlphaDstFactor)
+				.arg(int(GFX->depthTest)).arg(int(GFX->depthMask)).arg(int(GFX->culling))
+				.arg(GFX->colorWriteMask).arg(int(GFX->texFilter)).arg(int(GFX->texRepeat))
+				.arg(int(GFX->mipMap)).arg(int(GFX->surface!=nullptr)).arg(int(GFX->shader!=nullptr));
+		};
+		const std::array<QSize,7> sizes={QSize(64,32),QSize(32,64),QSize(127,63),QSize(63,127),
+			QSize(16,16),QSize(256,128),QSize(128,256)};
+		const int alphas[]={0,1,17,63,127,128,191,254,255};
+		bool allExact=true;
+		for(const QSize& size:sizes)
+		{
+			QImage source(size,QImage::Format_RGBA8888);
+			check(!source.isNull(),"native source allocation failed");
+			for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x)
+			{
+				auto* p=source.scanLine(y)+x*4;
+				p[0]=uchar((x*29+y*11+5)%256);p[1]=uchar((x*7+y*31+101)%256);
+				p[2]=uchar((x*17+y*3+199)%256);p[3]=uchar(alphas[(x+3*y)%9]);
+			}
+			const QString path=directory.filePath(QString("%1x%2.png").arg(size.width()).arg(size.height()));
+			check(source.save(path,"PNG"),"cannot save RGBA source fixture");
+			QFile input(path);check(input.open(QIODevice::ReadOnly),"cannot open PNG fixture");
+			const QByteArray png=input.readAll();input.close();
+			const IntType decoded=texture_create(StringType(path),true,false);
+			check(sprite_exists(decoded)&&bytes(raw(decoded))==bytes(source),"native file decode changed RGBA fixture");
+			texture_free(decoded);
+			const int side=std::max(size.width(),size.height());
+			QImage expected(side,side,QImage::Format_RGBA8888);expected.fill(Qt::transparent);
+			for(int y=0;y<size.height();++y)
+				memcpy(expected.scanLine(y),source.constScanLine(y),size.width()*4);
+			const QByteArray oracle=bytes(expected);
+			check(oracle.size()==side*side*4,"invalid CPU oracle");
+			std::array<qint64,4> oldNs{},cpuNs{};
+			for(int rep=0;rep<4;++rep)
+			{
+				gpu_set_blendmode(bm_normal);
+				const QString before=state();
+				QElapsedTimer timer;timer.start();
+				const IntType id=texture_create_square(StringType(path));
+				GFX->SubmitBatch();
+				oldNs[rep]=timer.nsecsElapsed();
+				check(sprite_exists(id),"native square texture doesn't exist");
+				const QImage actual=raw(id);
+				check(actual.size()==expected.size()&&actual.format()==QImage::Format_RGBA8888,"native square dimensions or format wrong");
+				check(ds_map_exists(global::texture_res_map,id),"native square registration missing");
+				const QByteArray result=bytes(actual);
+				check(result.size()==oracle.size(),"native result byte count wrong");
+				int changed=0,hidden=0,alpha=0,padding=0,first=-1;
+				for(int i=0;i<result.size();i+=4)
+				{
+					if(memcmp(result.constData()+i,oracle.constData()+i,4)==0)continue;
+					++changed;if(first<0)first=i;
+					if(oracle[i+3]==0)++hidden;
+					if(result[i+3]!=oracle[i+3])++alpha;
+					const int pixel=i/4;
+					if(pixel%side>=size.width()||pixel/side>=size.height())++padding;
+				}
+				std::fprintf(stderr,"SQUARE_PAD_RGBA %dx%d rep=%d changed=%d hidden=%d alpha=%d padding=%d first=%d old=%s oracle=%s state_before=%s state_after=%s\n",
+					size.width(),size.height(),rep,changed,hidden,alpha,padding,first,
+					first<0?"-":result.mid(first,4).toHex().constData(),
+					first<0?"-":oracle.mid(first,4).toHex().constData(),qPrintable(before),qPrintable(state()));
+				allExact=allExact&&changed==0;
+				texture_free(id);
+				timer.restart();
+				const IntType inputId=texture_create(StringType(path),true,false);
+				check(sprite_exists(inputId),"CPU oracle input missing");
+				const QImage in=raw(inputId);
+				check(in.size()==size&&in.format()==QImage::Format_RGBA8888,"CPU oracle input format wrong");
+				QImage padded(side,side,QImage::Format_RGBA8888);padded.fill(Qt::transparent);
+				for(int y=0;y<in.height();++y)memcpy(padded.scanLine(y),in.constScanLine(y),in.width()*4);
+				const auto* output=new Sprite(padded,QPoint(0,0));
+				const IntType cpuId=texture_page_add_res(output->id);
+				texture_free(inputId);
+				GFX->SubmitBatch();
+				cpuNs[rep]=timer.nsecsElapsed();
+				check(bytes(raw(cpuId))==oracle&&ds_map_exists(global::texture_res_map,cpuId),"CPU oracle registration or raw pixels changed");
+				texture_free(cpuId);
+			}
+			for(int rep=0;rep<4;++rep)
+				std::fprintf(stderr,"SQUARE_PAD_TIMING %dx%d rep=%d native_ms=%.6f oracle_ms=%.6f\n",size.width(),size.height(),rep,
+					double(oldNs[rep])/1000000.0,double(cpuNs[rep])/1000000.0);
+			check(input.open(QIODevice::ReadOnly)&&input.readAll()==png,"native PNG source mutated");input.close();
+			if(size.width()!=size.height())
+			{
+				gpu_set_blendmode_ext(bm_one,bm_one);
+				const QString nonnormal=state();
+				const IntType id=texture_create_square(StringType(path));
+				check(sprite_exists(id),"native nonnormal blend control missing");
+				std::fprintf(stderr,"SQUARE_PAD_BLEND %dx%d before=%s after=%s rgba_exact=%d\n",
+					size.width(),size.height(),qPrintable(nonnormal),qPrintable(state()),int(bytes(raw(id))==oracle));
+				texture_free(id);gpu_set_blendmode(bm_normal);
+			}
+		}
+		std::fprintf(stderr,"SQUARE_PAD_RAW_EXACT %d\n",int(allExact));std::fflush(stderr);
+		check(allExact,"native GPU square texture differs from exact CPU RGBA padding");
+	}
+
+	static bool RunNativeSquareTexturePaddingTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SQUARE_TEXTURE_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native square texture startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeSquareTexturePadding();project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native square texture failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native square texture failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
 	}
 
@@ -14401,6 +14542,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeCustomDepthSortTest())
 			return;
 		if (RunNativePathFollowerFanoutTest())
+			return;
+		if (RunNativeSquareTexturePaddingTest())
 			return;
 		if (RunNativeModelTreeReloadTest())
 			return;

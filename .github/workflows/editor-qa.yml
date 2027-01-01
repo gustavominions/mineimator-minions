@@ -1,4 +1,4 @@
-name: editor qa viewport and pose destination
+name: editor qa viewport pose and smoke persistence
 
 on:
   workflow_dispatch:
@@ -465,6 +465,10 @@ jobs:
             grep -F 'native smoke bake dirty free open=0 modal=1 expected=1' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty reset explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty free explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked settings saved and reopened' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked free flag=0 dirty=1 retained frames=3' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled-free open=0 modal=1 expected=1' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked free explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty disabled free stayed clean' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged' "$smoke/smoke-bake-dirty.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-bake-xvfb.log" -s "$display_args" \

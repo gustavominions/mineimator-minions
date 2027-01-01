@@ -276,7 +276,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_ik_convergence.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
-          grep -F 'native two-link IK near-extension convergence failure and exact legacy controls verified' "$run/review.log"
+          grep -F 'native two-link IK near-extension converges with exact legacy controls and reopen' "$run/review.log"
 
       - name: save native review evidence
         if: always()
@@ -287,5 +287,5 @@ jobs:
             ${{ runner.temp }}/ik-convergence.*/*.log
             ${{ runner.temp }}/ik-convergence.*/health.json
             ${{ runner.temp }}/ik-convergence.*/evidence/**/*.png
-            ${{ runner.temp }}/ik-convergence.*/evidence/solver-convergence-baseline.json
+            ${{ runner.temp }}/ik-convergence.*/evidence/solver-convergence-product.json
           if-no-files-found: warn

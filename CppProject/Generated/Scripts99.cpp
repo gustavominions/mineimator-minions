@@ -10,6 +10,8 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PosePartIndex.hpp"
 #include <optional>
+#include <algorithm>
+#include <cmath>
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
 #include <functional>
@@ -201,6 +203,54 @@ namespace CppProject
 					for (IntType i = IntType(1); i < array_length(VarType::CreateRef(jointpos)); i++)
 						jointpos[i] = point3D_add(jointpos.ValueRef(i - IntType(1)), vec3_mul(vec3_direction(jointpos.Value(i - IntType(1)), jointpos.Value(i)), jointlength.Value(i - IntType(1))));
 					dis = point3D_distance(jointpos.ValueRef(IntType(0)), endpos);
+				}
+				if (haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1))
+				{
+					const VecType origin = jointpos.ValueRef(IntType(0));
+					const VecType target = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET), world_pos));
+					const double d = point3D_distance(origin, target);
+					const double l0 = jointlength.Value(IntType(0)).ToReal();
+					const double l1 = jointlength.Value(IntType(1)).ToReal();
+					const double error = point3D_distance(jointpos.ValueRef(IntType(2)), target);
+					if (std::isfinite(d) && std::isfinite(l0) && std::isfinite(l1) && std::isfinite(error) &&
+						l0 > 0.0 && l1 > 0.0 && d > std::abs(l0 - l1) && d > 0.0 && d < l0 + l1 && error > 0.01)
+					{
+						const VecType bx = vec3(mat.Real(0), mat.Real(1), mat.Real(2));
+						const VecType by = vec3(mat.Real(4), mat.Real(5), mat.Real(6));
+						const VecType bz = vec3(mat.Real(8), mat.Real(9), mat.Real(10));
+						const double xx = vec3_dot(bx, bx), yy = vec3_dot(by, by), zz = vec3_dot(bz, bz);
+						const double scale = std::max({xx, yy, zz});
+						const double tolerance = scale * 1e-10;
+						if (std::isfinite(xx) && std::isfinite(yy) && std::isfinite(zz) && scale > 0.0 &&
+							std::abs(xx - yy) <= tolerance && std::abs(xx - zz) <= tolerance &&
+							std::abs(vec3_dot(bx, by)) <= tolerance && std::abs(vec3_dot(bx, bz)) <= tolerance &&
+							std::abs(vec3_dot(by, bz)) <= tolerance && vec3_dot(vec3_cross(bx, by), bz) > 0.0)
+						{
+							const VecType axis = vec3_div(point3D_sub(target, origin), d);
+							const VecType rawPole = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos));
+							const VecType poleDelta = point3D_sub(rawPole, origin);
+							const VecType radial = point3D_sub(poleDelta, vec3_mul(axis, vec3_dot(poleDelta, axis)));
+							const double radialLength = vec3_length(radial);
+							const double poleLength = vec3_length(poleDelta);
+							const double along = (l0 * l0 - l1 * l1 + d * d) / (2.0 * d);
+							const double heightSquared = l0 * l0 - along * along;
+							if (std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
+								std::isfinite(heightSquared) && radialLength > 1e-8 * std::max(d, poleLength) && heightSquared > 0.0)
+							{
+								const VecType knee = point3D_add(origin, point3D_add(vec3_mul(axis, along),
+									vec3_mul(radial, std::sqrt(heightSquared) / radialLength)));
+								const double first = point3D_distance(origin, knee);
+								const double second = point3D_distance(knee, target);
+								const double lengthTolerance = 1e-8 * std::max(l0, l1);
+								if (std::isfinite(first) && std::isfinite(second) &&
+									std::abs(first - l0) <= lengthTolerance && std::abs(second - l1) <= lengthTolerance)
+								{
+									jointpos[IntType(1)] = knee;
+									jointpos[IntType(2)] = target;
+								}
+							}
+						}
+					}
 				}
 				nobend = false;
 			}

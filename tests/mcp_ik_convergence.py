@@ -371,9 +371,10 @@ cases=[
     {"frame":40,"name":"near_extension_yaw","root_z":-.25,"target_offset":[0,0,-11.75],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":90},
     {"frame":45,"name":"near_extension_angle","root_z":-.25,"target_offset":[0,0,-11.75],"pole_offset":[.1,6,-6],"blend":1,"angle":90,"yaw":0},
     {"frame":50,"name":"converged_angle","root_z":-2,"target_offset":[0,0,-10],"pole_offset":[.1,6,-4],"blend":1,"angle":90,"yaw":0},
+    {"frame":55,"name":"nonuniform_guard","root_z":-.25,"target_offset":[0,0,-11.75],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0,"scale_x":1.5},
 ]
 for c in cases:
-    key(actor,c["frame"],{"POS_Z":c["root_z"],"ROT_Z":c["yaw"]})
+    key(actor,c["frame"],{"POS_Z":c["root_z"],"ROT_Z":c["yaw"],"SCA_X":c.get("scale_x",1)})
 target_ids=[controller("native endpoint target "+str(i),p) for i,p in enumerate(neutral)]
 pole=controller("native pole",[neutral[0][0]+.1,6,6])
 for c in cases:
@@ -444,22 +445,62 @@ def sample(c):
 
 records=[sample(c) for c in cases]
 by_name={r["name"]:r for r in records}
-for name in ("near_extension","near_extension_reverse_pole","near_extension_yaw","near_extension_angle"):
+legacy=json.loads("""{"near_extension":{"frame":0,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2.0000036200871865,0.0002636453858862498,5.750000005793499],[2,0.00009288367191875196,-0.24999999177544474]],"sole":[1.999999999999971,0.0000928836701569813,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":1.7620109969687618e-12},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.0002636755514182596,5.750000005793733],[-2,0.00009288367191875196,-0.24999999177544474]],"sole":[-2,0.00009288365175810651,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.0160645470814085e-11}],"rgb_sha256":"bd1d3effc80a783f8b3a6694718b7da074c4d7ca9db8de2d8e8decd0bbc037c1"},"near_extension_reverse_pole":{"frame":5,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2.1,-6,5.75],"joints":[[2,0,11.75],[2.000003620031161,-0.0001707617149012506,5.750000002431056],[2,0.00009288367191875196,-0.24999999177544474]],"sole":[1.9999999999999707,0.00009288367368052254,-0.24999999177544385],"endpoint_error":0.25000000903019776,"sole_endpoint_error":1.7620145952354224e-12},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.0002636755514182596,5.750000005793733],[-2,0.00009288367191875196,-0.24999999177544474]],"sole":[-2,0.00009288365175810651,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.0160645470814085e-11}],"rgb_sha256":"d20c7ec1c13d3c56a0f80635d5d3cf880f7c2feda3bb73fc7e9f410f671dfee9"},"converged_deeper":{"frame":10,"root":[0,0,-2],"legs":[{"target":[2,0,0],"pole":[2.1,6,6],"joints":[[2,0,10],[2.05526977242547,3.3162142372850067,5.000033161641545],[2,0.00009999999923682168,-1.1510792319313623e-12]],"sole":[2,0.00009999999923859804,-1.1519674103510624e-12],"endpoint_error":0.00009999999923682168,"sole_endpoint_error":1.9860273225978185e-15},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,10],[-2,3.3166747898114295,5.00003316624707],[-2,0.00009999999923682168,-1.1510792319313623e-12]],"sole":[-2,0.00009999999923682168,-1.1510792319313623e-12],"endpoint_error":0.00009999999923682168,"sole_endpoint_error":0}],"rgb_sha256":"07cb6d2f704f30ad502bcf2f25e1904d10f3872a4e6583861d20c43836820d1b"},"unreachable":{"frame":15,"root":[0,0,-0.25],"legs":[{"target":[2,4,0],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2,1.9335827868258257,6.070100563699136],[2,3.8671655736516515,0.3902011273982726]],"sole":[2,3.8671655736516515,0.3902011273982726],"endpoint_error":0.41219158730641,"sole_endpoint_error":0},{"target":[-2,4,0],"pole":null,"joints":[[-2,0,11.75],[-2,1.9335827868258257,6.070100563699136],[-2,3.8671655736516515,0.3902011273982726]],"sole":[-2,3.8671655736516515,0.3902011273982726],"endpoint_error":0.41219158730641,"sole_endpoint_error":0}],"rgb_sha256":"adb12f79149e92fb1fb21c40c89ed09dc97bdcd8ebada034b31086c6076880de"},"exact_extension":{"frame":20,"root":[0,0,-0.25],"legs":[{"target":[2,0,-0.25],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2.0000002777415182,0.00006666435221622172,5.750000000370351],[2,0.00009999999999742799,-0.249999999537037]],"sole":[1.9999999999999745,0.00009999999846392901,-0.249999999537037],"endpoint_error":0.00009999999999849967,"sole_endpoint_error":1.5337115665162256e-12},{"target":[-2,0,-0.25],"pole":null,"joints":[[-2,0,11.75],[-2,0.00006666666658744906,5.75000000037037],[-2,0.00009999999999742799,-0.249999999537037]],"sole":[-2,0.00009999999846371603,-0.249999999537037],"endpoint_error":0.00009999999999849967,"sole_endpoint_error":1.5337119595171256e-12}],"rgb_sha256":"a5c437da299e28e6a9ad55a89a7562b2cef13b7ca85870eb1f9f569b6040d11f"},"partial_blend":{"frame":25,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2.0000009891679085,0.00010925107749561972,5.750000000994732],[2,0.00009980299319187441,-0.2499999989977475]],"sole":[2.0000009891672907,0.00015915253702815434,-0.24999999879775547],"endpoint_error":0.2500000189190217,"sole_endpoint_error":0.00005935778639356076},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.00010925932005771189,5.750000000994801],[-2,0.00009980299319187441,-0.2499999989977475]],"sole":[-2,0.00015916081325211427,-0.24999999879768708],"endpoint_error":0.2500000189190217,"sole_endpoint_error":0.000059357820060577}],"rgb_sha256":"a5c437da299e28e6a9ad55a89a7562b2cef13b7ca85870eb1f9f569b6040d11f"},"zero_blend":{"frame":30,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2.0000002777415182,0.00006666435221622172,5.750000000370351],[2,0.00009999999999742799,-0.249999999537037]],"sole":[2.0000005554830365,0.00013332870443244344,-0.24999999925929828],"endpoint_error":0.2500000195370362,"sole_endpoint_error":0.0000333333331786299},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.00006666666658744906,5.75000000037037],[-2,0.00009999999999742799,-0.249999999537037]],"sole":[-2,0.00013333333317489812,-0.2499999992592592],"endpoint_error":0.2500000195370362,"sole_endpoint_error":0.00003333333317862753}],"rgb_sha256":"5d69779e59fd987360df5b7140be879a53566537539f7d05db1556f38116d075"},"collinear_pole":{"frame":35,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2,0,5.75],"joints":[[2,0,11.75],[2,0.0002636755514182596,5.750000005793733],[2,0.00009288367191875196,-0.24999999177544474]],"sole":[2,0.00009288365175810651,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.0160645470814085e-11},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.0002636755514182596,5.750000005793733],[-2,0.00009288367191875196,-0.24999999177544474]],"sole":[-2,0.00009288365175810651,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.0160645470814085e-11}],"rgb_sha256":"dea42faf3742fcf3bc4841c2c38355daaa03455265923f5d85c9212341314156"},"near_extension_yaw":{"frame":40,"root":[0,0,-0.25],"legs":[{"target":[0,-2,0],"pole":[0.1,4,5.75],"joints":[[1.2246467991473532e-16,-2,11.75],[-2.0044474524188597e-16,-2,5.75],[8.714988923560257e-18,-2,-0.25]],"sole":[-5.233541703985072e-16,-2,-0.25],"endpoint_error":0.25,"sole_endpoint_error":5.320691593220675e-16},{"target":[0,2,0],"pole":null,"joints":[[-1.2246467991473532e-16,2,11.75],[2.0044474524188597e-16,2,5.75],[-8.714988923560257e-18,2,-0.25]],"sole":[5.233541703985072e-16,2,-0.25],"endpoint_error":0.25,"sole_endpoint_error":5.320691593220675e-16}],"rgb_sha256":"0c1c1ac8a4f15fd29f3dfae7cfc0f88f26aa1fe1bc27b3c3b6f72e33277e5096"},"near_extension_angle":{"frame":45,"root":[0,0,-0.25],"legs":[{"target":[2,0,0],"pole":[2.1,6,5.75],"joints":[[2,0,11.75],[2.0002172035499335,0.000042821748773236653,5.750000004084257],[2,0.00009288367191875196,-0.24999999177544474]],"sole":[1.9999999999798423,0.00009288367225471867,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.016045292063045e-11},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,11.75],[-2,0.0002636755514182596,5.750000005793733],[-2,0.00009288367191875196,-0.24999999177544474]],"sole":[-2,0.00009288365175810651,-0.24999999177544563],"endpoint_error":0.25000000903019776,"sole_endpoint_error":2.0160645470814085e-11}],"rgb_sha256":"70daadbecfe64deda1ac560e764205b90e93559b14f3545a28ce72148191be40"},"converged_angle":{"frame":50,"root":[0,0,-2],"legs":[{"target":[2,0,0],"pole":[2.1,6,6],"joints":[[2,0,10],[5.316164237451196,-0.05521977242308755,4.999999447301705],[2,0.00009999999923682168,-1.1510792319313623e-12]],"sole":[2.0000000000000018,0.00009999999923680086,-1.1519674103510624e-12],"endpoint_error":0.00009999999923682168,"sole_endpoint_error":1.9861364153407353e-15},{"target":[-2,0,0],"pole":null,"joints":[[-2,0,10],[-2,3.3166747898114295,5.00003316624707],[-2,0.00009999999923682168,-1.1510792319313623e-12]],"sole":[-2,0.00009999999923682168,-1.1510792319313623e-12],"endpoint_error":0.00009999999923682168,"sole_endpoint_error":0}],"rgb_sha256":"cce3070b6c0a645e48958f8ee2778b598d6d902e1b50d14941758d05b569fac4"}}""")
+improved={"near_extension","near_extension_reverse_pole","near_extension_yaw","near_extension_angle"}
+
+
+def cross(a,b):
+    return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+
+
+def radial(v,axis):
+    return sub(v,[component*dot(v,axis) for component in axis])
+
+
+def compare_legacy(name,row):
+    old=legacy[name]
+    assert row["root"]==old["root"],(name,row,old)
+    for i,n in enumerate(row["native"]):
+        prev=old["legs"][i]
+        assert n["target"]==prev["target"] and n["pole"]==prev["pole"],(name,i,n,prev)
+        if not (name in improved and i==0):
+            assert n["info"]["ik_solved_joints_world"]==prev["joints"] and row["soles"][i]==prev["sole"],(name,i,n,prev,row["soles"][i])
+            assert n["endpoint_error"]==prev["endpoint_error"] and n["sole_endpoint_error"]==prev["sole_endpoint_error"],(name,i,n,prev)
+
+
+for name,row in by_name.items():
+    if name in legacy:
+        compare_legacy(name,row)
+for name in improved:
     row=by_name[name]
     n=row["native"][0]
-    assert 11.7<n["hip_target_distance"]<12 and .2<n["endpoint_error"]<.3,(name,n)
+    prev=legacy[name]["legs"][0]
+    assert 11.7<n["hip_target_distance"]<12 and prev["endpoint_error"]>.2 and n["endpoint_error"]<1e-8,(name,n,prev)
+    p0,p1,p2=n["info"]["ik_solved_joints_world"]
+    axis=unit(sub(p2,p0))
+    knee=unit(radial(sub(p1,p0),axis))
+    pole_direction=unit(radial(sub(n["pole"],p0),axis))
+    angle=math.radians(n["info"]["ik_angle_offset"])
+    expected=add([v*math.cos(angle) for v in pole_direction],[v*math.sin(angle) for v in cross(axis,pole_direction)])
+    assert dot(knee,expected)>.999,(name,knee,expected,n)
+    assert math.dist(p1,prev["joints"][1])>.5,(name,p1,prev)
 for name in ("converged_deeper","converged_angle"):
     assert by_name[name]["native"][0]["endpoint_error"]<.005,(name,by_name[name])
 for n in by_name["unreachable"]["native"]:
     assert n["hip_target_distance"]>12 and abs(n["endpoint_error"]-(n["hip_target_distance"]-12))<1e-5,n
 for n in by_name["exact_extension"]["native"]:
     assert abs(n["hip_target_distance"]-12)<1e-5 and n["endpoint_error"]<.005,n
+for n in by_name["nonuniform_guard"]["native"]:
+    assert 11.7<n["hip_target_distance"]<12 and .2<n["endpoint_error"]<.3,n
 
 frames=[c["frame"] for c in cases]
 images,framing=take_frames(camera,frames,"solver",eye,feet)
 for c in cases:
     row=by_name[c["name"]]
-    print("native IK convergence baseline "+json.dumps({"case":c["name"],"frame":c["frame"],
+    if c["name"] in legacy:
+        prior=legacy[c["name"]]["rgb_sha256"]
+        assert (digest(images[c["frame"]])!=prior)==(c["name"] in improved),(c,prior,digest(images[c["frame"]]))
+    print("native IK convergence product "+json.dumps({"case":c["name"],"frame":c["frame"],
         "endpoint_errors":[n["endpoint_error"] for n in row["native"]],
         "sole_endpoint_errors":[n["sole_endpoint_error"] for n in row["native"]],
         "hip_target_distance":[n["hip_target_distance"] for n in row["native"]],
@@ -473,6 +514,7 @@ make_sheet(images,[0,5,10,15,20,25,30,35,40],"solver-baseline-contact-sheet")
 report={"method":"actual native human leg solver world joints/real attached model-base sole pivots; not physical mesh contact",
         "canonical_fields":numeric,"source_sha256":digest(source),"cases":cases,"records":records,"native_framing":framing,
         "rgb_sha256":{f:digest(images[f]) for f in frames},
-        "note":"near reachable collinear targets reproduce convergence failure; other legacy controls retained for exact product comparisons"}
-(root/"solver-convergence-baseline.json").write_text(json.dumps(report,indent=2)+"\n")
-print("native two-link IK near-extension convergence failure and exact legacy controls verified",flush=True)
+        "note":"actual baseline artifact coordinates/RGB pinned for legacy controls, full-blend reachable explicit-pole correction verified; no-pole and nonuniform remain legacy",
+        "legacy_baseline":legacy}
+(root/"solver-convergence-product.json").write_text(json.dumps(report,indent=2)+"\n")
+print("native two-link IK near-extension converges with exact legacy controls and reopen",flush=True)

@@ -451,6 +451,66 @@ jobs:
           grep -F 'native smoke bake changed-density retry exact after reopen and unrelated file preserved' "$root/bench.log"
           grep -F 'native smoke bake write failure leaves unbaked authored state and recovery exact' "$root/bench.log"
 
+      - name: native camera lens raw roundtrip
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/camera-lens-roundtrip-native"
+          mkdir "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT
+          export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+          run_phase() (
+            set -euo pipefail
+            phase="$1"
+            smoke="$root/$phase"
+            mkdir -p "$smoke"/{home,config,cache,data,runtime,tmp}
+            chmod 700 "$smoke/runtime"
+            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+            export XDG_RUNTIME_DIR="$smoke/runtime" TMPDIR="$smoke/tmp"
+            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$smoke/editor.pid" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else kill "$wrapper" 2>/dev/null || true; fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
+            }
+            trap cleanup EXIT
+            ready=0
+            started=$SECONDS
+            while ((SECONDS - started < 240)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1 || exit 1
+            python3 -u "$GITHUB_WORKSPACE/tests/mcp_camera_lens_roundtrip.py" --disposable-editor "$port" \
+              --output-directory "$smoke/evidence" | tee "$smoke/bench.log" || exit 1
+          )
+          status=0
+          run_phase lens || status=$?
+          test "$status" = 0 || exit "$status"
+          grep -F 'native camera locked lens read allowed and both mutations rejected atomically' "$root/lens/bench.log"
+          grep -F 'native raw lens single controls ' "$root/lens/bench.log"
+          grep -F 'native raw lens batch controls ' "$root/lens/bench.log"
+          grep -F 'native raw lens mixed controls ' "$root/lens/bench.log"
+          grep -F 'native lens raw single and batch read apply identity, boundaries, history, render and mixed persistence exact' "$root/lens/bench.log"
+
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -945,6 +1005,10 @@ jobs:
             ${{ runner.temp }}/editor-smoke/ordinary-reference/*.log
             ${{ runner.temp }}/editor-smoke/ordinary-reference/*.txt
             ${{ runner.temp }}/editor-smoke/smoke-bake-failure/*.log
+            ${{ runner.temp }}/camera-lens-roundtrip-native/*/*.log
+            ${{ runner.temp }}/camera-lens-roundtrip-native/*/health.json
+            ${{ runner.temp }}/camera-lens-roundtrip-native/*/evidence/lens-*/**/*.miproject
+            ${{ runner.temp }}/camera-lens-roundtrip-native/*/evidence/lens-*/**/*.json
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -1255,6 +1319,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$RUNNER_TEMP/editor-smoke/filled-frame-history/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reopen/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reference/"*.log "$RUNNER_TEMP/editor-smoke/smoke-bake-failure/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$RUNNER_TEMP/editor-smoke/filled-frame-history/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reopen/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reference/"*.log "$RUNNER_TEMP/editor-smoke/smoke-bake-failure/"*.log "$RUNNER_TEMP/camera-lens-roundtrip-native/"*/*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

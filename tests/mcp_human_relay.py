@@ -251,8 +251,8 @@ call("project_action",action="new",name="relay checkpoint",folder=str(root/"proj
 call("set_playback",tempo=30,marker=0,playing=False)
 call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#8492A2",
      sky_color="#172536",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
-actors=[create("character","courier",{"POS_X":-9,"ROT_Z":90,"RGB_MUL":"#F2D1A8"}),
-        create("character","receiver",{"POS_X":9,"ROT_Z":-90,"RGB_MUL":"#C0D9F0"})]
+actors=[create("character","courier",{"POS_X":-9,"ROT_Z":90,"RGB_MUL":"#FFE3B5"}),
+        create("character","receiver",{"POS_X":9,"ROT_Z":-90,"RGB_MUL":"#85A0C4"})]
 rigs=[part_ids(actor) for actor in actors]
 heads=[parts["head"] for _,parts in rigs]
 eye_origins=[controller(f"head eye-line origin {i}",[0,0,5],head) for i,head in enumerate(heads)]
@@ -294,12 +294,12 @@ for x in (-36,36):
 for x in (-20,0,20):
     block("floor seam",(x,0,ground+.03),(.035,7,.006),"#63788B")
 keylight=create("area_light","soft overhead practical",{"POS_X":-16,"POS_Y":-20,"POS_Z":ground+58,"ROT_X":90,
-    "LIGHT_RANGE":140,"LIGHT_STRENGTH":.42,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
+    "LIGHT_RANGE":140,"LIGHT_STRENGTH":.27,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
     "LIGHT_AREA_SIZE_X":32,"LIGHT_AREA_SIZE_Z":32})
 call("set_area_light_shape",save_id=keylight,shape="disk")
-for name,p,col,power in (("warm key",[-24,-32,ground+34],"#FFD4AD",1.15),
-                         ("cool fill",[26,-36,ground+28],"#9DBDFF",.65),
-                         ("warm rim",[8,18,ground+42],"#F4C38D",.8)):
+for name,p,col,power in (("warm key",[-26,-24,ground+38],"#FFD4AD",1.4),
+                         ("cool fill",[24,-36,ground+28],"#9DBDFF",.42),
+                         ("warm rim",[10,18,ground+42],"#F4C38D",1.0)):
     create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
 pose(0)
 origins=[world(sid) for sid in limbs]
@@ -335,8 +335,10 @@ for i,limb in enumerate(limbs):
             target_p=add(target_p,[0,-3,0])
         rows.append((f,target_p))
     path(target,rows)
-    for f,angle in ((0,0),(6,-6),(12,-12),(18,-9),(24,-4),(30,0)):
-        key(free[i],f,{"ROT_X":angle if i==0 else -angle})
+    accents=(((0,0),(3,-3),(9,-12),(12,-10),(18,-7),(21,-4),(27,0),(30,0)),
+             ((0,0),(6,0),(9,4),(12,8),(15,12),(18,9),(24,4),(30,0)))
+    for f,angle in accents[i]:
+        key(free[i],f,{"ROT_X":angle})
 
 head_review=[]
 for i,(original,_) in enumerate(rigs):
@@ -351,9 +353,12 @@ for i,(original,_) in enumerate(rigs):
             alignment=dot(unit(sub(world(fronts[i]),world(eye_origins[i]))),unit(sub(transfer,world(eye_origins[i]))))
             candidates.append((alignment,pitch,yaw,angles))
     baseline=candidates[0][0]
-    best=max(candidates,key=lambda row:row[0])
+    shallow=[entry for entry in candidates if abs(entry[1])<=24 and entry[0]>baseline+.025 and entry[0]>.55]
+    best=max(shallow or candidates,key=lambda row:row[0])
     assert best[0]>baseline+.025 and best[0]>.55,(i,baseline,best)
-    for f,weight in ((0,0),(6,.3),(12,1),(18,1),(24,.4),(30,0)):
+    weights=(((0,0),(3,.15),(9,.75),(12,1),(15,1),(18,.8),(24,.3),(27,0),(30,0)),
+             ((0,0),(6,.1),(9,.45),(12,1),(15,1),(18,1),(24,.65),(27,.2),(30,0)))
+    for f,weight in weights[i]:
         angles=[neutral[j]+weight*(best[3][j]-neutral[j]) for j in range(3)]
         key(heads[i],f,dict(zip(("ROT_X","ROT_Y","ROT_Z"),angles)))
     head_review.append({"neutral_alignment":baseline,"transfer_alignment":best[0],"authored_rotation":best[3],
@@ -364,6 +369,9 @@ medium=create("camera","relay hands",{"CAM_FOV":42})
 for f in (0,15,30):
     aim(wide,f,[0,-68,ground+24],[0,-2,ground+16])
     aim(medium,f,[14,-49,ground+23],[0,-4,ground+19.5])
+insert=create("camera","relay grip insert",{"CAM_FOV":32})
+for f in (0,15,30):
+    aim(insert,f,[4,-31,ground+22],[0,-7,ground+18])
 opposite=create("camera","axis negative control",{"CAM_FOV":42})
 aim(opposite,0,[0,92,ground+26],[0,0,ground+17])
 negative_continuity=call("check_shot_continuity",subject_a_save_id=actors[0],subject_b_save_id=actors[1],camera_a_save_id=wide,camera_b_save_id=opposite)
@@ -376,6 +384,9 @@ call("select_timelines",save_ids=[actors[0]])
 pose(12)
 continuity=call("check_shot_continuity",subject_a_save_id=actors[0],subject_b_save_id=actors[1],camera_a_save_id=wide,camera_b_save_id=medium)
 assert not continuity["crossed_180_axis"] and continuity["camera_angle_change_deg"]<90,continuity
+insert_continuity={camera:call("check_shot_continuity",subject_a_save_id=actors[0],subject_b_save_id=actors[1],
+                   camera_a_save_id=camera,camera_b_save_id=insert) for camera in (wide,medium)}
+assert all(not row["crossed_180_axis"] and row["camera_angle_change_deg"]<90 for row in insert_continuity.values()),insert_continuity
 clearance=call("analyze_motion_clearance",save_ids=[actors[0]],obstacle_save_ids=[actors[1]],
                start_frame=0,end_frame=30,step=3,half_extent=4)
 assert clearance["clear"] and clearance["collision_count"]==0,clearance
@@ -451,6 +462,18 @@ for f in (0,5,10,12,15,18,20,25,30):
     assert call("get_app_state")["active_camera_save_id"]==camera
     images[f],reviews[f]=preview(camera,f,f"shot-{f:02d}")
 assert images[0]!=images[12]!=images[30]
+insert_images={}
+insert_reviews={}
+insert_framing={}
+for f in (12,18):
+    pose(f)
+    before=state()
+    report=call("get_camera_framing",camera_save_id=insert,target_save_ids=[case]+targets,width=width,height=height)
+    assert all(row["status"]=="in_frame" and row["safe90"] for row in report["targets"]),(f,report)
+    assert state()==before
+    insert_framing[f]=report
+    insert_images[f],insert_reviews[f]=preview(insert,f,f"insert-{f:02d}")
+    assert insert_images[f]!=images[f],("insert camera did not change framing",f)
 visibility={}
 for f,camera,targets_to_hide in ((12,wide,actors+[case]),(18,medium,actors+[case])):
     pose(f)
@@ -469,6 +492,22 @@ for f,camera,targets_to_hide in ((12,wide,actors+[case]),(18,medium,actors+[case
         count=changed(reference,hidden)
         assert count>(12 if sid==case else 96),("rendered participant not visible",f,sid,count)
         visibility[f"{f}:{sid}"]=count
+    assert call("project_action",action="save")["saved"]
+insert_visibility={}
+for f in (12,18):
+    pose(f)
+    for sid in (case,latch):
+        call("set_timeline_flags",save_id=sid,hide=True)
+    pose(f)
+    hidden,_=preview(insert,f,f"insert-hidden-case-{f:02d}")
+    for sid in (case,latch):
+        call("set_timeline_flags",save_id=sid,hide=False)
+    pose(f)
+    restored,_=preview(insert,f,f"insert-restored-case-{f:02d}")
+    assert restored==insert_images[f],("insert restored render changed",f)
+    count=changed(insert_images[f],hidden)
+    assert count>12,("case is not visible in grip insert",f,count)
+    insert_visibility[f]=count
     assert call("project_action",action="save")["saved"]
 project=Path(call("get_app_state")["project_file"])
 source=project.read_bytes()
@@ -504,8 +543,8 @@ def scene_snapshot(f):
     assert sorted(rows)==ids
     return {"app":app,"timeline_ids":ids,"timelines":rows,"render":call("get_render_capabilities"),
             "environment":call("get_environment"),"grading":call("get_color_grading"),
-            "camera_lenses":{sid:call("get_camera_lens",camera_save_id=sid) for sid in (wide,medium)},
-            "camera_effects":{sid:call("list_camera_effects",camera_save_id=sid) for sid in (wide,medium)},
+            "camera_lenses":{sid:call("get_camera_lens",camera_save_id=sid) for sid in (wide,medium,insert)},
+            "camera_effects":{sid:call("list_camera_effects",camera_save_id=sid) for sid in (wide,medium,insert)},
             "resources":call("list_resources"),"assets":call("get_asset_diagnostics"),
             "poses":{sid:call("capture_pose",save_id=sid)["pose"] for sid in actors},
             "ik":{sid:call("configure_ik",save_id=sid) for sid in limbs},
@@ -596,6 +635,12 @@ for f in selected:
     except AssertionError as error:
         failures.append(("reopened contact differs",f,str(error)))
         print(f"native relay reopened contact mismatch frame={f}: {error}",flush=True)
+for f in (12,18):
+    pose(f)
+    image,_=preview(insert,f,f"insert-reopened-{f:02d}")
+    repeat,_=preview(insert,f,f"insert-reopened-repeat-{f:02d}")
+    if image!=insert_images[f] or repeat!=image:
+        failures.append(("reopened insert differs",f))
 assert project.read_bytes()==source
 if failures:
     (root/"reopen-diagnostics.json").write_text(json.dumps({"failures":failures,"source_sha256":digest(source),
@@ -619,6 +664,8 @@ report={"method":"native IK joint endpoints to explicit centered case side-grip 
         "head_forward_proxy":head_review,"correction":{"before":bad,"after":fixed,"changed_pixels":changed(bad_img,fixed_img)},
         "contacts":records,"foot_motion":foot,"root_clearance_proxy":clearance,"shot_continuity":continuity,"negative_axis_control":negative_continuity,
         "rendered_visibility_controls":visibility,"shot_reviews":reviews,"contact_sheet_frames":sheet_frames,"exports":exports,
+        "insert_continuity":insert_continuity,"insert_framing":insert_framing,"insert_reviews":insert_reviews,
+        "insert_case_visibility":insert_visibility,
         "aesthetic_review":"contact sheet requires visual inspection; no automatic aesthetic pass claim"}
 (root/"relay-review.json").write_text(json.dumps(report,indent=2)+"\n")
 print("native two human relay corrects a missed grip, preserves planted feet, exact shot exports and reopen",flush=True)

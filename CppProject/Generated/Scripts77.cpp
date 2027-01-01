@@ -896,7 +896,7 @@ namespace CppProject
 					if (entitytype == /*""*/ STR(0))
 						continue;
 					const auto entity=static_cast<obj_builder*>(Obj(global::mc_builder))->sch_entities.Value(i);
-					if (entity.Size()>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
+					if (array_length(entity)>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
 						static_cast<obj_resource*>(Obj(self->id))->has_source_apple_frames=true;
 					DsMap(sVar(scenery_tl_types_count_map))[entitytype] = value_get_real(DsMap(sVar(scenery_tl_types_count_map)).Value(entitytype), IntType(0)) + IntType(1);
 					static_cast<obj_builder*>(Obj(global::mc_builder))->sch_timeline_amount++;
@@ -1018,7 +1018,7 @@ namespace CppProject
 						{
 							self->model_name = entity.Value(IntType(0));
 							self->model_state = entity.Value(IntType(1));
-							if (entity.Size()>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
+							if (array_length(entity)>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
 								self->frame_apple_rotation=entity.Value(IntType(6)).ToInt();
 							self->animated = false;
 							self->animated_parts = ArrType::From({});

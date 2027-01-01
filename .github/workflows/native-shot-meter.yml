@@ -7,7 +7,9 @@ on:
     paths:
       - '.github/workflows/native-shot-meter.yml'
       - 'tools/review_shot.py'
+      - 'tools/compare_shots.py'
       - 'tests/mcp_review_meter.py'
+      - 'tests/test_compare_shots.py'
       - 'CppProject/Mcp/McpServer.cpp'
       - 'CppProject/Mcp/McpServer.hpp'
       - 'CppProject/Generated/Scripts67.cpp'
@@ -203,6 +205,7 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/meter-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_review_meter.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
+          grep -F 'native offline shot comparison exact repeat, mismatch refusal and original inputs verified' "$run/review.log"
           grep -F 'native fixed-region display metering exact scope, light isolation, alpha and reopen verified' "$run/review.log"
 
       - name: save native review evidence

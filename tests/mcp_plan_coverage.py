@@ -272,7 +272,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     feet=[]
     for i,x in enumerate((-12,12)):
         facing=[axis[j]*(1 if i==0 else -1) for j in range(3)]
-        yaw=math.degrees(math.atan2(-facing[0],facing[1]))
+        yaw=math.degrees(math.atan2(facing[0],facing[1]))
         actor=create("character","courier" if i==0 else "recipient",
                      canonical(xyz(at(x,0,0))|{"ROT_Z":yaw,"RGB_MUL":"#FFE3B5" if i==0 else "#85A0C4"}))
         _,parts=part_ids(actor)
@@ -298,7 +298,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         singles.append([top,*sides,*shoulders,chest])
     block("slate platform",at(0,0,-2),(15,15,.25),"#3E4C5A")
     wall=block("distant rear wall",at(0,-160,30),(20,.4,4),"#304255")
-    key(wall,0,{"ROT_Z":math.degrees(math.atan2(axis[1],axis[0]))})
+    key(wall,0,{"ROT_Z":-math.degrees(math.atan2(axis[1],axis[0]))})
     for x in (-36,36):
         block("rear pillar",at(x,-28,24),(.8,.6,3),"#43576A")
     prop=block("conversation case",at(0,-4,5),(.25,.22,.25),"#D9AC64")
@@ -315,10 +315,13 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     aim(reference,frame,at(-12,28,16),at(-12,0,16))
     pose(frame)
     assert all(abs(world(sid)[2]-origin[2])<1e-5 for sid in feet)
+    face_evidence=[]
     for i in range(2):
         desired=unit(sub(world(actors[1-i]),world(actors[i])))
         actual=unit(sub(world(forwards[i]),world(eyes[i])))
         assert dot(actual,desired)>.95,(desired,actual)
+        face_evidence.append({"desired":desired,"native_forward":actual,"dot":dot(actual,desired)})
+    print("native dialogue inward face proxies "+json.dumps({"label":label,"actors":face_evidence}),flush=True
     coincident=controller("degenerate line control",world(actors[0]))
     call("select_timelines",save_ids=actors)
     pose(frame)

@@ -744,6 +744,100 @@ namespace CppProject
 				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
 				"Native shot jump to start changed authored state");
 			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
+			auto* previewCut=shotDialog->findChild<QPushButton*>("cameraShotListPreviewCut");
+			check(previewCut && previewCut->isVisible() && previewCut->isEnabled() &&
+				global::_app->timeline_camera == firstCamera->id, "Native authored cut preview fixture missing");
+			struct ShotKey { IntType id; double frame; ArrType values; };
+			auto shotKeys=[&] {
+				std::vector<ShotKey> keys;
+				for (const auto* cam : {camera,other,subject})
+					if (const auto* list=FindList(cam->keyframe_list))
+						for (const auto& item : list->vec)
+							if (const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt()))
+								keys.push_back({key->id,key->position.ToReal(),key->value.Arr()});
+				return keys;
+			};
+			auto sameShotKeys=[&](const std::vector<ShotKey>& expected) {
+				const auto actual=shotKeys();
+				if (actual.size()!=expected.size()) return false;
+				for (size_t i=0; i<actual.size(); ++i)
+				{
+					if (actual[i].id!=expected[i].id || actual[i].frame!=expected[i].frame ||
+						!(actual[i].values==expected[i].values)) return false;
+					for (IntType v=0; v<actual[i].values.Size(); ++v)
+						if (actual[i].values.ValueRef(v).GetType()!=expected[i].values.ValueRef(v).GetType()) return false;
+				}
+				return true;
+			};
+			auto allSelectionCleared=[] {
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (const auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->selected) return false;
+				for (IntType id : Object::GetAll(ID_obj_keyframe))
+					if (const auto* key=ObjTypeOpt(obj_keyframe,id); key && key->selected) return false;
+				return global::tl_edit_amount == 0;
+			};
+			const auto originalShotKeys=shotKeys();
+			check(sameShotKeys(originalShotKeys), "Native shot key snapshot is not exact");
+			QJsonObject staleCut;
+			check(CameraLens::ApplyCut(firstCamera,0,staleCut,error) && staleCut["authored_camera_save_id"].toString()==firstId,
+				"Native stale exclusive cut fixture failed");
+			const auto staleKeys=shotKeys();
+			const auto staleHistory=global::_app->history_amount;
+			const auto staleCursor=global::_app->history_pos;
+			const auto staleDirty=global::_app->project_changed;
+			const auto staleMarker=global::_app->timeline_marker;
+			previewCut->click();
+			check(sameShotKeys(staleKeys) && global::_app->history_amount==staleHistory &&
+				global::_app->history_pos==staleCursor && global::_app->project_changed==staleDirty &&
+				global::_app->timeline_marker==staleMarker && firstCamera->selected && !lastCamera->selected &&
+				shotStatus->text().contains("Authored cut changed"), "Stale authored cut preview changed editor state");
+			action_toolbar_undo(scope);
+			check(sameShotKeys(originalShotKeys), "Native stale cut undo lost authored keys");
+			tl_deselect_all();
+			obj_keyframe* firstShotKey=nullptr;
+			if (const auto* keys=FindList(firstCamera->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt()); key && key->position.ToReal()==0)
+						firstShotKey=key;
+			check(firstShotKey, "Native cut preview selected key missing");
+			tl_keyframe_select(firstShotKey->id);
+			app_update_tl_edit(scope);
+			app_update_animate(scope,false,null_,true);
+			shotRefresh->click();
+			shotNext->click();
+			rows->selectRow(0);
+			const auto previewHistory=global::_app->history_amount;
+			const auto previewCursor=global::_app->history_pos;
+			const auto previewDirty=global::_app->project_changed;
+			const auto previewMarker=global::_app->timeline_marker;
+			check(rows->item(0,1)->text()=="unaligned" && !previewCut->isEnabled() && go->isEnabled(),
+				"Unaligned row allows authored preview");
+			previewCut->click();
+			check(global::_app->timeline_marker==previewMarker && firstShotKey->selected && firstCamera->selected &&
+				global::_app->history_amount==previewHistory && global::_app->history_pos==previewCursor &&
+				global::_app->project_changed==previewDirty && sameShotKeys(originalShotKeys),
+				"Disabled unaligned preview changed state");
+			go->click();
+			check(global::_app->timeline_marker!=0 && firstShotKey->selected && firstCamera->selected &&
+				global::_app->timeline_camera==firstCamera->id, "Native preview override did not survive ordinary Go");
+			shotPrevious->click();
+			rows->selectRow(0);
+			check(previewCut->isEnabled() && rows->item(0,3)->text().contains("selection override"),
+				"Native exclusive override row missing");
+			previewCut->click();
+			QJsonObject previewedCut;
+			check(global::_app->timeline_marker==0 && !global::_app->timeline_playing && allSelectionCleared() &&
+				global::_app->timeline_camera==lastCamera->id && sameShotKeys(originalShotKeys) &&
+				global::_app->history_amount==previewHistory && global::_app->history_pos==previewCursor &&
+				global::_app->project_changed==previewDirty && CameraLens::ReadCut(0,previewedCut,error) &&
+				previewedCut["authored_camera_save_id"].toString()==lastId && !previewedCut["selection_override"].toBool() &&
+				previewedCut["native_camera_with_current_selection"].toString()==lastId &&
+				rows->currentRow()==0 && !rows->item(0,3)->text().contains("selection override"),
+				"Authored cut preview did not resolve the native override without authoring");
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			app_update_animate(scope,false,null_,true);
+			shotRefresh->click();
 			QJsonObject unlockedSheet, unlockedCut;
 			check(CameraLens::ReadCutSheet(0,8,unlockedSheet,error) && CameraLens::ReadCut(0,unlockedCut,error),
 				"Native unlocked cut control missing");
@@ -779,6 +873,19 @@ namespace CppProject
 			check(global::_app->history_amount==lockedHistory && global::_app->timeline_marker==lockedDestination &&
 				lastCamera->lock && cutStatus->text().contains("unlocked"), "Locked cut authoring was not rejected");
 			std::fprintf(stderr,"native locked camera cut sheet refresh and marker jump preserve lock and history\n");
+			const auto lockedShotKeys=shotKeys();
+			const auto lockedCursor=global::_app->history_pos;
+			shotPrevious->click();
+			rows->selectRow(0);
+			check(previewCut->isEnabled() && firstCamera->selected && global::_app->timeline_camera==firstCamera->id,
+				"Native locked authored preview fixture unavailable");
+			previewCut->click();
+			check(global::_app->timeline_marker==0 && !global::_app->timeline_playing && lastCamera->lock &&
+				global::_app->timeline_camera==lastCamera->id && allSelectionCleared() && sameShotKeys(lockedShotKeys) &&
+				global::_app->history_amount==lockedHistory && global::_app->history_pos==lockedCursor &&
+				global::_app->project_changed==lockedChanged && shotStatus->text().contains("Authored cut preview"),
+				"Native locked authored cut preview changed state or failed to resolve camera");
+			std::fprintf(stderr,"native authored cut preview resolves actual camera override without authored changes, stale and locked controls passed\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

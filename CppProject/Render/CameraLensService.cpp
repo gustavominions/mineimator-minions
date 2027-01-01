@@ -590,7 +590,7 @@ namespace CppProject::CameraLens
 				QJsonObject exposureReading;
 				QString exposureError;
 				if (ReadExposure(camera, frame, exposureReading, exposureError) && exposureReading["stops"].isDouble())
-					exposure->setText(QString::number(exposureReading["stops"].toDouble(), 'g', 10));
+					exposure->setText(QString::number(exposureReading["stops"].toDouble(), 'g', 17));
 				auto* exposureForm = new QFormLayout;
 				exposureForm->addRow("Exposure (stops)", exposure);
 				layout->addLayout(exposureForm);

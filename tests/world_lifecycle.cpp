@@ -779,30 +779,113 @@ namespace CppProject
 					dirty();
 					tl_update_matrix(scope);
 				};
+				auto digest = [](const QByteArray& b) {
+					return QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex();
+				};
+				auto imageDigest = [](const QImage& image) {
+					QCryptographicHash hash(QCryptographicHash::Sha256);
+					for (int y = 0; y < image.height(); ++y)
+						hash.addData(reinterpret_cast<const char*>(image.constScanLine(y)), image.width() * 4);
+					return hash.result().toHex();
+				};
+				auto compareImage = [&](const QString& label, const QImage& a, const QImage& b) {
+					check(a.size() == b.size() && a.format() == b.format(), label + ": image shape/format changed");
+					int differing = 0, firstX = -1, firstY = -1;
+					QRgb firstA = 0, firstB = 0;
+					for (int y = 0; y < a.height(); ++y)
+						for (int x = 0; x < a.width(); ++x)
+							if (a.pixel(x, y) != b.pixel(x, y))
+							{
+								++differing;
+								if (firstX < 0)
+								{
+									firstX = x;
+									firstY = y;
+									firstA = a.pixel(x, y);
+									firstB = b.pixel(x, y);
+								}
+							}
+					std::fprintf(stderr, "MATRIX_RENDER_STAGE %s differing=%d first=(%d,%d) pixel=%08x/%08x sha=%s/%s\n",
+						qPrintable(label), differing, firstX, firstY, unsigned(firstA), unsigned(firstB),
+						imageDigest(a).constData(), imageDigest(b).constData());
+					std::fflush(stderr);
+					return a == b && differing == 0;
+				};
+				auto compareBytes = [&](const QString& label, const QByteArray& a, const QByteArray& b) {
+					int first = 0;
+					while (first < std::min(a.size(), b.size()) && a[first] == b[first])
+						++first;
+					check(a == b, label + QString(": bytes differ at %1, sizes %2/%3 hashes %4/%5")
+						.arg(first).arg(a.size()).arg(b.size())
+						.arg(QString::fromLatin1(digest(a))).arg(QString::fromLatin1(digest(b))));
+				};
+				auto verifyCube = [&](const QString& label) {
+					check(cube != nullptr, label + ": missing constrained cube");
+					const RealType x = cube->world_pos.Value(X_).ToReal();
+					check(x == 7, label + QString(": constrained world x expected 7 got %1").arg(x, 0, 'g', 17));
+				};
+
 				MatrixOrderStageCandidate = 0;
 				update();
-				check(cube->world_pos.Value(X_).ToReal() == 7, "native cube constraint did not propagate");
+				verifyCube("baseline before render");
+				const auto traceA = trace(global::_app->project_matrix_order_cache);
+				const auto transformsA = snapshot();
 				const auto imageA = draw("a");
+				const auto imageRepeat = draw("a-repeat");
+				verifyCube("baseline after repeat render");
+				compareBytes("baseline after repeat render transforms", transformsA, snapshot());
+				const bool repeatExact = compareImage("legacy-render-repeat", imageA, imageRepeat);
 				check(project_save(scope), "baseline native matrix project save failed");
 				const auto bytesA = read();
-				MatrixOrderStageCandidate = 1;
 				update();
-				check(cube->world_pos.Value(X_).ToReal() == 7 && draw("b") == imageA,
-					"native dependency order changed cube transform or rendered pixels");
-				check(project_save(scope) && read() == bytesA, "candidate native matrix project changed saved bytes");
+				verifyCube("baseline after save and cold transform");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "baseline after save changed dependency order");
+				compareBytes("baseline after save and cold transform", transformsA, snapshot());
+				const auto imageAfterSave = draw("a-after-save");
+				const bool saveExact = compareImage("legacy-render-after-save", imageA, imageAfterSave);
+
+				MatrixOrderStageCandidate = 1;
+				MatrixOrderStageAttempted = MatrixOrderStageAccepted = 0;
+				update();
+				verifyCube("candidate after cold transform");
+				check(MatrixOrderStageAttempted == 1 && MatrixOrderStageAccepted == 1,
+					"visible native cube graph did not execute scheduler");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "candidate visible cube dependency order changed");
+				compareBytes("candidate actual native transforms", transformsA, snapshot());
+				const auto imageB = draw("b");
+				const bool candidateExact = compareImage("candidate-vs-original", imageA, imageB);
+				const bool candidateAfterSaveExact = compareImage("candidate-vs-legacy-after-save", imageAfterSave, imageB);
+				check(project_save(scope), "candidate native matrix project save failed");
+				compareBytes("candidate native matrix save", bytesA, read());
+
+				MatrixOrderStageCandidate = 0;
+				update();
+				verifyCube("legacy return after candidate save");
+				check(trace(global::_app->project_matrix_order_cache) == traceA, "return legacy dependency order changed");
+				compareBytes("return legacy actual native transforms", transformsA, snapshot());
+				const auto imageReturn = draw("a-return");
+				const bool returnExact = compareImage("legacy-return", imageA, imageReturn);
+				check(repeatExact, "baseline repeated native renderer changed pixels without edits");
+				check(saveExact, "baseline native renderer changed pixels after save/cold transform");
+				check(returnExact, "baseline return native renderer changed pixels");
+				check(candidateExact && candidateAfterSaveExact, "candidate native renderer pixels changed with exact dependency order and transforms");
+
+				MatrixOrderStageCandidate = 1;
 				cube->hide = true;
 				render_world_changed();
-				check(draw("hidden") != imageA, "native cube render control did not show the constrained cube");
+				check(!compareImage("hidden-cube-control", imageA, draw("hidden")),
+					"native cube render control did not show the constrained cube");
 				cube->hide = false;
 				render_world_changed();
 				check(project_load(scope, StringType(filename), true), "native matrix project reopen failed");
 				tl_modifier_update_values();
 				update();
 				cube = ObjTypeOpt(obj_timeline, save_id_find(cubeSave).ToInt());
-				check(cube && cube->world_pos.Value(X_).ToReal() == 7 && draw("reopened") == imageA,
-					"native reopened graph lost constraint or rendered pixels");
-				check(project_save(scope) && read() == bytesA,
-					"native reopened graph changed saved bytes");
+				verifyCube("reopened native graph");
+				check(compareImage("reopened-native-graph", imageA, draw("reopened")),
+					"native reopened graph rendered pixels changed");
+				check(project_save(scope), "native reopened matrix project save failed");
+				compareBytes("native reopened matrix project saved bytes", bytesA, read());
 				std::fprintf(stderr, "native matrix order exact render save and reopen passed\n");
 				std::fflush(stderr);
 				MatrixOrderStageCandidate = 0;

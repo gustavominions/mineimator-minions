@@ -3,7 +3,7 @@ name: native shot meter qa
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [windows-map-pixel-oracle-stage]
     paths:
       - '.github/workflows/native-shot-meter.yml'
       - 'tools/review_shot.py'
@@ -33,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 6414d05c5a3b0a41c8c2924c0f2756c8b8ed1c5a
           persist-credentials: false
 
       - name: install build dependencies

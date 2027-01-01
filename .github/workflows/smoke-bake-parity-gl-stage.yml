@@ -2,7 +2,7 @@ name: smoke bake native parity gl stage
 
 on:
   push:
-    branches: [cumulative-windows-integration]
+    branches: [render-integration]
     paths:
       - '.github/workflows/smoke-bake-parity-gl-stage.yml'
       - 'tests/world_lifecycle.cpp'
@@ -213,6 +213,9 @@ jobs:
           test "$status" = 0 || exit "$status"
           grep -F 'native smoke bake collision writer=0 frames=0 baked=0 dirty=0 update=0' "$root/bench.log"
           grep -F 'native smoke bake collision persisted=0 reopened=0 frames=0' "$root/bench.log"
+          grep -F 'native smoke bake cache root symlink rejected exact target and frames' "$root/bench.log"
+          grep -F 'native smoke bake cache directory symlink rejected exact target and frames' "$root/bench.log"
+          grep -F 'native smoke bake cache frame symlink rejected exact target and frames' "$root/bench.log"
           grep -F 'native smoke bake root directory and frame symlinks rejected without target mutation' "$root/bench.log"
           grep -F 'native smoke bake partial frame collision leaves zero frames and runtime exact' "$root/bench.log"
           grep -F 'native smoke bake collision recovery frames=3 exact atlas and reopen' "$root/bench.log"

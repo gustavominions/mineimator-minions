@@ -11179,11 +11179,31 @@ namespace CppProject
 					sentinel.write(obstacleBytes)==obstacleBytes.size(),"cannot create owned bake link marker");
 				sentinel.close();
 				auto rejectLink = [&](const QString& path,const QString& targetPath,const char* label) {
+					checkPaths();
+					check(path==cacheRoot || path==cacheDir || path==paths[1],"unexpected native bake symlink path");
 					check(!QFileInfo(path).exists() && !QFileInfo(path).isSymLink() &&
 						QFile::link(targetPath,path) && QFileInfo(path).isSymLink(),"cannot create owned bake symlink");
+					auto linkPaths = [&] {
+						check(QDir::cleanPath(volume_simulation_bake_cache_directory(
+							Scope<obj_timeline>(cube->id),cube->id).QStr())==cacheDir &&
+							QFileInfo(path).isSymLink() && QFileInfo(path).symLinkTarget()==targetPath,
+							"native deliberate bake symlink path changed");
+						for (int frame=0;frame<3;++frame)
+						{
+							const QString actual=QDir::cleanPath(volume_simulation_bake_cache_path(
+								Scope<obj_timeline>(cube->id),cube->id,frame).QStr());
+							const QFileInfo info(actual);
+							check(actual==paths[frame] && info.isSymLink()==(actual==path) &&
+								((actual==path && info.symLinkTarget()==targetPath) || (actual!=path && !info.exists())),
+								"native deliberate bake frame symlink or absent frame changed");
+						}
+					};
+					linkPaths();
 					const auto before=smoke_simulation_info(cube->id);
 					const auto count=global::_app->history_amount,pos=global::_app->history_pos;
-					bake();
+					global::_app->timeline_length=IntType(2);
+					action_tl_frame_smoke_bake();
+					linkPaths();
 					runtimeExact(before);
 					checkState(failedSave,false,count,pos,false,QString(label));
 					check(QFileInfo(path).isSymLink() && QFileInfo(path).symLinkTarget()==targetPath &&
@@ -11191,6 +11211,8 @@ namespace CppProject
 						QDir(linkedTarget).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)==QStringList{"keep"},
 						"native bake followed or changed owned symlink target");
 					check(QFile::remove(path) && !QFileInfo(path).isSymLink(),"cannot remove owned bake symlink");
+					checkPaths();
+					std::fprintf(stderr,"native smoke bake %s rejected exact target and frames\n",label);
 				};
 				check(QDir().rmdir(cacheDir) && QDir().rmdir(cacheRoot),"cannot remove empty owned partial cache");
 				rejectLink(cacheRoot,linkedTarget,"cache root symlink");

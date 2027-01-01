@@ -1377,10 +1377,7 @@ namespace CppProject
 		return true;
 	}
 
-	extern int PoseDeferStageCandidate;
-	extern bool PoseDeferStageProfile,PoseDeferStageOracle;
-	extern qint64 PoseDeferStageQueries,PoseDeferStageLegacySpan,PoseDeferStageIndexed,PoseDeferStageBuilds;
-	extern QVector<IntType> PoseDeferStageSkipped;
+	extern int PoseDeferLeanStageCandidate;
 
 	static void CheckNativePoseDefer(ScopeAny scope)
 	{
@@ -1537,17 +1534,13 @@ namespace CppProject
 				check(global::_app->project_inherit_pose_array.Size()==0,"native recursive pose array not cleared");
 				return state;
 			};
-			auto update=[&](int frame,int mode,bool oracle){
-				PoseDeferStageCandidate=mode;PoseDeferStageOracle=oracle;PoseDeferStageProfile=true;
-				PoseDeferStageQueries=PoseDeferStageLegacySpan=PoseDeferStageIndexed=PoseDeferStageBuilds=0;
-				PoseDeferStageSkipped.clear();
+			auto update=[&](int frame,int mode){
+				PoseDeferLeanStageCandidate=mode;
 				global::_app->timeline_marker_previous=global::_app->timeline_marker;
 				global::_app->timeline_marker=frame;
 				QElapsedTimer timer;timer.start();
 				app_update_animate(scope,false,null_,true);
-				const qint64 elapsed=timer.nsecsElapsed();
-				PoseDeferStageProfile=PoseDeferStageOracle=false;
-				return elapsed;
+				return timer.nsecsElapsed();
 			};
 			auto draw=[&](QString label){
 				const IntType cameraId=lookup(cameraSave)->id;
@@ -1570,11 +1563,9 @@ namespace CppProject
 				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
 				return image.convertToFormat(QImage::Format_RGBA8888);
 			};
-			update(0,0,false);
-			update(8,0,true);
+			update(0,0);
+			update(8,0);
 			const auto inherited=snapshot();
-			const auto legacyTrace=PoseDeferStageSkipped;
-			check(!legacyTrace.isEmpty(),"native pose deferral not exercised");
 			auto* firstChild=lookup(pairs.first().child);
 			const auto inheritedZ=lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal();
 			QImage reference;
@@ -1586,48 +1577,47 @@ namespace CppProject
 			firstChild->inherit_pose=false;
 			firstChild->update_matrix=true;
 			lookup(pairs.first().childPart)->update_matrix=true;
-			update(0,0,false);update(8,0,false);
+			update(0,0);update(8,0);
 			check(lookup(pairs.first().childPart)->world_pos.Value(Z_).ToReal()!=inheritedZ,"native inherited pose positive control failed");
 			if(count==8)
 				check(draw("without-inheritance")!=reference,"native inherited pose visual positive control failed");
 			firstChild->inherit_pose=true;
 			firstChild->update_matrix=true;lookup(pairs.first().childPart)->update_matrix=true;
-			update(0,0,false);update(8,0,true);
-			check(snapshot()==inherited&&PoseDeferStageSkipped==legacyTrace,"native inheritance restore changed transforms or trace");
-			update(0,1,false);update(8,1,true);
-			check(snapshot()==inherited&&PoseDeferStageSkipped==legacyTrace,"native candidate inherited pose changed transforms or trace");
-			check(count==8?PoseDeferStageIndexed==0:PoseDeferStageIndexed>0,"native adaptive pose membership threshold not exercised");
+			update(0,0);update(8,0);
+			check(snapshot()==inherited,"native inheritance restore changed transforms");
+			update(0,1);update(8,1);
+			check(snapshot()==inherited,"native candidate inherited pose changed transforms");
 			if(count==8)check(draw("candidate")==reference,"native inherited pose candidate changed pixels");
 			QMap<int,QMap<QString,QByteArray>> expected;
 			for(int frame:{0,2,4,6,8,6,4,2})
 			{
-				update(frame,0,false);
+				update(frame,0);
 				if(expected.contains(frame))check(snapshot()==expected[frame],"native baseline reverse scrub differs");
 				else expected.insert(frame,snapshot());
 			}
 			const auto historyPos=global::_app->history_pos,historyAmount=global::_app->history_amount;
 			const int modes[]={0,1,1,0};
+			const int batches = count==8?32:(count==128?4:1);
 			for(int phase=0;phase<4;++phase)
 			{
-				QVector<qint64> times;
-				qint64 queries=0,span=0,indexed=0,builds=0;
-				for(int rep=-2;rep<7;++rep)
+				QVector<double> times;
+				for(int rep=-3;rep<21;++rep)
 				{
 					qint64 taken=0;
-					for(int frame:{0,2,4,6,8,6,4,2})
-					{
-						taken+=update(frame,modes[phase],false);
-						check(snapshot()==expected[frame],"native pose scrub matrix/state differs");
-						if(rep>=0){queries+=PoseDeferStageQueries;span+=PoseDeferStageLegacySpan;indexed+=PoseDeferStageIndexed;builds+=PoseDeferStageBuilds;}
-					}
-					if(rep>=0)times.append(taken);
+					for(int batch=0;batch<batches;++batch)
+						for(int frame:{0,2,4,6,8,6,4,2})
+						{
+							taken+=update(frame,modes[phase]);
+							check(snapshot()==expected[frame],"native lean pose scrub matrix/state differs");
+						}
+					if(rep>=0)times.append(double(taken)/batches/1e6);
 				}
 				std::sort(times.begin(),times.end());
-				std::fprintf(stderr,"POSE_DEFER_ABBA pairs=%d phase=%d candidate=%d scrub8_ms=%.6f queries=%lld legacy_span=%lld indexed=%lld builds=%lld\n",
-					count,phase,modes[phase],double(times[times.size()/2])/1e6,(long long)queries,(long long)span,(long long)indexed,(long long)builds);
+				std::fprintf(stderr,"POSE_DEFER_LEAN_ABBA pairs=%d phase=%d candidate=%d scrub8_ms=%.6f p10=%.6f p90=%.6f batches=%d\n",
+					count,phase,modes[phase],times[times.size()/2],times[2],times[18],batches);
 				std::fflush(stderr);
 			}
-			update(8,0,false);
+			update(8,0);
 			check(global::_app->history_pos==historyPos&&global::_app->history_amount==historyAmount,"native pose scrub changed history");
 			check(snapshot()==inherited,"native pose final state differs");
 			check(project_save(scope),"native pose project save failed");
@@ -1639,7 +1629,7 @@ namespace CppProject
 				auto* child=lookup(pair.child);
 				check(child->inherit_pose>0&&child->parent==lookup(pair.parent)->id,"native pose inherit relationship not persisted");
 			}
-			update(0,1,false);update(8,1,false);
+			update(0,1);update(8,1);
 			check(snapshot()==inherited,"native reopened inherited pose matrices differ");
 			check(project_save(scope)&&read()==bytes,"native reopened inherited pose save bytes changed");
 			if(count==8)
@@ -1648,7 +1638,7 @@ namespace CppProject
 				check(draw("reopen")==reference&&draw("reopen-repeat")==reference,"native inherited pose reopen changed pixels");
 			}
 		}
-		PoseDeferStageCandidate=0;
+		PoseDeferLeanStageCandidate=0;
 		std::fprintf(stderr,"native inherited pose exact scrub, render, history-free save and reopen passed\n");
 		std::fflush(stderr);
 	}

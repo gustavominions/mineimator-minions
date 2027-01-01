@@ -490,6 +490,7 @@ for i,leg in enumerate(legs):
         key(target,f,xyz([p[0],p[1]+dy,z]))
     for f,pos in root_path:
         key(pole,f,xyz([p[0]+pos[0]+.1,pos[1]+6,6]))
+    key(leg,0,{"ROT_X":45})
     pose(0)
     result=call("configure_ik",save_id=leg,frame=0,ik_target_save_id=target,
                 ik_pole_save_id=pole,ik_blend=1,ik_angle_offset=0)
@@ -619,7 +620,7 @@ report={"method":"explicit world IK targets, real native attached base sole and 
         "reference_source_sha256":digest(source),"reference_support_windows":windows,
         "duration":{"reference_frames":20,"approach_frames":36,"tempo":24,"note":"different authored pace; same forward distance16; compare visually at approximate path positions"},
         "reference_comparison_frames":frames,"approach_comparison_frames":comparison_frames,
-        "canonical_fields":numeric3,"source_sha256":digest(source3),"samples":approach,"support_windows":support,
+        "canonical_fields":numeric3,"pre_ik_leg_seed_pitch":45,"source_sha256":digest(source3),"samples":approach,"support_windows":support,
         "native_motion":motion3,"framing":framing3,"quarter_framing":quarter_framing,"camera_continuity":continuity,
         "export_status":status,"export_frames":export_frames,
         "rgb_sha256":{f:digest(images3[f]) for f in frames3},

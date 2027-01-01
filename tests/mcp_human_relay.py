@@ -795,7 +795,14 @@ assert project.read_bytes()==old_source and copy.read_bytes()==base_copy
 
 pose(0)
 row=call("get_timeline",save_id=fill)
-assert not row["animated"] and row["values"]["LIGHT_RANGE"]==120 and row["values"]["LIGHT_STRENGTH"]==.42
+print("native relay lighting baseline fill "+json.dumps(row,sort_keys=True),flush=True)
+assert row["values"]["LIGHT_RANGE"]==120 and row["values"]["LIGHT_STRENGTH"]==.42,row
+if row["animated"]:
+    assert len(row["keyframes"])==1 and row["keyframes"][0]["frame"]==0,row
+    assert row["keyframes"][0]["values"]==row["values"],row
+baseline_fill=states[0]["rows"][fill]
+for before in states.values():
+    assert before["rows"][fill]==baseline_fill,("fill is not constant",before["rows"][fill],baseline_fill)
 edits=canonical(xyz([0,-18,ground+30])|{"LIGHT_RANGE":40,"LIGHT_STRENGTH":.65,"LIGHT_COLOR":"#C7D8F2"})
 applied=call("set_timeline_values",save_id=fill,values=edits)
 assert applied["save_id"]==fill and set(applied["applied"])==set(edits),applied
@@ -813,13 +820,25 @@ def compare_lighting_state(before,after):
         if sid!=fill:
             assert a==b,(sid,differences(a,b))
         else:
-            assert not b["animated"] and b["keyframes"]==a["keyframes"]
-            assert {k:v for k,v in b.items() if k!="values"}=={k:v for k,v in a.items() if k!="values"}
-            expected=dict(a["values"])
-            expected.update(edits)
-            expected.pop("POS_X",None)
-            expected["LIGHT_COLOR"]=int("F2D8C7",16)
-            assert b["values"]==expected,(differences(expected,b["values"]))
+            assert b["animated"]==a["animated"]
+            assert {k:v for k,v in b.items() if k not in ("values","keyframes")}=={k:v for k,v in a.items() if k not in ("values","keyframes")}
+            def revised(values):
+                expected=dict(values)
+                expected.update(edits)
+                expected.pop("POS_X",None)
+                expected["LIGHT_COLOR"]=int("F2D8C7",16)
+                return expected
+            expected=revised(a["values"])
+            assert b["values"]==expected,differences(expected,b["values"])
+            if a["animated"]:
+                assert len(a["keyframes"])==len(b["keyframes"])==1
+                old_key=a["keyframes"][0]
+                new_key=b["keyframes"][0]
+                assert old_key["frame"]==new_key["frame"]==0
+                assert {k:v for k,v in old_key.items() if k!="values"}=={k:v for k,v in new_key.items() if k!="values"}
+                assert new_key["values"]==revised(old_key["values"]),differences(revised(old_key["values"]),new_key["values"])
+            else:
+                assert b["keyframes"]==a["keyframes"]
     assert {k:v for k,v in before["positions"].items() if k!=fill}=={k:v for k,v in after["positions"].items() if k!=fill}
     assert {k:v for k,v in before.items() if k not in ("rows","positions")}=={k:v for k,v in after.items() if k not in ("rows","positions")}
     assert after["positions"][fill]==[0,-18,ground+30]

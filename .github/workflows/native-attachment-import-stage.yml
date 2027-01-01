@@ -181,4 +181,5 @@ jobs:
             ${{ runner.temp }}/attachment-import-native/*/*.log
             ${{ runner.temp }}/attachment-import-native/*/*.txt
             ${{ runner.temp }}/attachment-import-native/*/evidence/*.png
+            ${{ runner.temp }}/attachment-import-native/*/evidence/*-generated-scene.json
           if-no-files-found: error

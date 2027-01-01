@@ -165,16 +165,13 @@ def ready(filename):
     raise AssertionError(("attachment import not ready",filename,matches,app))
 
 def model_rows(document):
-    templates={t["id"]:t for t in document["templates"]}
+    ids={row["id"] for row in document["timelines"]}
     found={"painting":[],"item_frame":[]}
     for row in document["timelines"]:
-        if row.get("part_of"):
-            continue
         model=row.get("model")
-        if not model and row.get("temp") in templates:
-            model=templates[row["temp"]].get("model")
         if not model or model.get("name") not in found:
             continue
+        assert row.get("part_of") in ids,(row,"expected actual extracted scenery model")
         found[model["name"]].append((row["id"],model.get("state",{})))
     return found
 
@@ -239,7 +236,14 @@ def exercise(base,modern):
     call("set_environment",sunlight_strength=0,ambient_color="#FFFFFF",sky_color="#101010",
          ground_show=False,sky_clouds_show=False,fog_show=False)
     project=Path(call("project_action",action="save")["path"])
-    doc=json.loads(project.read_bytes())
+    initial_bytes=project.read_bytes()
+    doc=json.loads(initial_bytes)
+    (opts.output_directory/(label+"-generated-scene.json")).write_bytes(initial_bytes)
+    print("native attachment import scene "+json.dumps({"layout":label,"imported":imported,
+        "timelines":[{k:r[k] for k in ("id","type","name","part_of","model","temp") if k in r}
+                     for r in doc["timelines"]],
+        "resources":[{k:r[k] for k in ("filename","type","scenery_tl_all_types","scenery_tl_types","scenery_tl_types_count_map") if k in r}
+                     for r in doc["resources"]]},sort_keys=True),flush=True)
     rows=model_rows(doc)
     assert len(rows["painting"])==1 and rows["painting"][0][1]["variant"]=="painting_kebab",rows
     positive=painting_pixels(rows["painting"][0][0],label)

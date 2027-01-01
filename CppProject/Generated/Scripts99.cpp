@@ -687,15 +687,18 @@ namespace CppProject
 					matrixorderadded = true;
 				}
 			}
-			if (MatrixOrderStageCandidate && !remainingAttempted && matrixorderadded && tlamount - matrixordercount >= 128)
+			if (!remainingAttempted)
 			{
 				remainingAttempted = true;
-				++MatrixOrderStageAttempted;
-				if (tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
-					matrix_ordered, matrixordercount, matrix_order))
+				if (MatrixOrderStageCandidate && matrixorderadded && tlamount - matrixordercount >= 128)
 				{
-					++MatrixOrderStageAccepted;
-					break;
+					++MatrixOrderStageAttempted;
+					if (tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
+						matrix_ordered, matrixordercount, matrix_order))
+					{
+						++MatrixOrderStageAccepted;
+						break;
+					}
 				}
 			}
 			if (!matrixorderadded)

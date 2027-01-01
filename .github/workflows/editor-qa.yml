@@ -271,6 +271,16 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
+      - name: native empty frame import with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 5
+        env:
+          ASSET_TESTS: true
+          RENDER_BENCH: false
+          RENDER_TESTS: true
+          NATIVE_ATLAS_OPTIN: false
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" attachments
+
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -719,6 +729,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
+            ${{ runner.temp }}/editor-smoke/attachments/*.log
+            ${{ runner.temp }}/editor-smoke/attachments/evidence/*.png
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -771,6 +783,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

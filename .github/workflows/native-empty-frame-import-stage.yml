@@ -137,7 +137,7 @@ jobs:
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime"
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
-              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+              sh "$smoke/editor.pid" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!
             cleanup() {
               if kill -0 "$wrapper" 2>/dev/null; then
@@ -171,8 +171,8 @@ jobs:
           grep -F 'native empty attachment import ' "$root/attachments/bench.log" || true
           test "$status" = 0 || exit "$status"
           grep -F 'native empty normal/glow frames all six directions, filled/invisible absent, raw NBT, undo redo regeneration and painting exact' "$root/attachments/bench.log"
-          grep -F 'skipped filled item frames (unsupported)' "$root/attachments/"*log
-          grep -F 'skipped invisible item frames' "$root/attachments/"*log
+          grep -F 'skipped filled item frames (unsupported): 1' "$root/attachments/"*log
+          grep -F 'skipped invisible item frames: 1' "$root/attachments/"*log
 
       - name: save isolated native contract evidence
         if: always()

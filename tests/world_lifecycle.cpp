@@ -10874,8 +10874,303 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeOrdinaryIdReferenceTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_ORDINARY_REFERENCE_ROOT");
+		static QElapsedTimer deadline;
+		static int phase=0;
+		static QString file,rigPath,packId,aId,bId,markerId;
+		static QByteArray packBytes,aBytes,bBytes,rigBytes;
+		static QMap<QString,QString> original,copied;
+		static IntType historyBefore=0,resourceCount=0,templateCount=0,timelineCount=0,particleCount=0,markerCount=0;
+		if (root.isEmpty()) return false;
+		if (phase<0) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		auto bytes=[](const QString& path) {
+			QFile f(path);
+			if (!f.open(QIODevice::ReadOnly)) throw QString("cannot read owned reference fixture: ")+path;
+			return f.readAll();
+		};
+		auto sid=[](const auto* obj) { return obj->save_id.ToStr().QStr(); };
+		auto live=[](const QString& id) { return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt()); };
+		auto resource=[](const QString& id) { return ObjTypeOpt(obj_resource,save_id_find(StringType(id)).ToInt()); };
+		try
+		{
+			check(deadline.elapsed()<180000,"native reference fixture timeout");
+			if (!global::_app || !Region::loader || global::mc_res==null_ || !World::preview) return true;
+			auto* app=global::_app;
+			const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready) return true;
+			const auto* popup=ObjTypeOpt(obj_popup,app->popup_current);
+			if (load_active() || ds_priority_size(global::load_queue)>0 || app->popup_current==app->popup_loading ||
+				(popup && popup->block>0) || app->window_state!="" || app->window_busy!="")
+				return true;
+			ScopeAny scope(app->id);
+			auto update=[&] {
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				app_update_animate(scope,false,null_,true);
+			};
+			auto ready=[&](const QString& id,IntType type) {
+				const auto* r=resource(id);
+				return r && r->type==type && r->ready;
+			};
+			auto checkSource=[&] {
+				check(bytes(QDir(root).filePath("reference-pack.zip"))==packBytes &&
+					bytes(QDir(root).filePath("reference-a.png"))==aBytes &&
+					bytes(QDir(root).filePath("reference-b.png"))==bBytes,"native reference source bytes changed");
+			};
+			auto checkTexture=[&](const obj_resource* r,const QByteArray& expected) {
+				check(r && r->type==e_res_type_TEXTURE && r->ready && r->texture!=null_,"native texture reference missing");
+				const QString filename=r->filename.ToStr().QStr();
+				check(QFileInfo(filename).fileName()==filename &&
+					bytes(QDir(app->project_folder.QStr()).filePath(filename))==expected,"native selected texture bytes differ");
+			};
+			auto checkProjectRefs=[&] {
+				const auto* pack=resource(packId);
+				const auto* ra=resource(aId);
+				const auto* rb=resource(bId);
+				check(pack && pack->ready && pack->type==e_res_type_PACK && app->project_pack==pack->id &&
+					ra && rb && app->env_background_image==ra->id && app->env_sky_sun_tex==rb->id,
+					"native project pack or environment texture reference misrouted");
+				checkTexture(ra,aBytes); checkTexture(rb,bBytes);
+				const auto* marker=ObjTypeOpt(obj_marker,save_id_find(StringType(markerId)).ToInt());
+				check(marker && marker->name==StringType("reference marker") && marker->pos==9 &&
+					ds_list_find_index(app->timeline_marker_list,marker->id)>=0,"native marker identity or list reference changed");
+				checkSource();
+			};
+			auto capture=[&](obj_timeline* folder) {
+				check(folder && folder->type==e_tl_type_FOLDER && folder->name==StringType("reference folder"),"native reference root missing");
+				obj_timeline *owner=nullptr,*target=nullptr,*item=nullptr,*emitter=nullptr,*modifier=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->parent==folder->id)
+					{
+						if (t->type==e_tl_type_CAMERA && t->name==StringType("reference owner")) owner=t;
+						if (t->type==e_tl_type_CAMERA && t->name==StringType("reference target")) target=t;
+						if (t->type==e_tl_type_ITEM) item=t;
+						if (t->type==e_tl_type_PARTICLE_SPAWNER) emitter=t;
+					}
+				check(owner && target && item && emitter,"native reference folder children missing");
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->parent==owner->id && t->type==e_tl_type_MODIFIER)
+					{
+						check(!modifier,"unexpected duplicate copy position modifier");
+						modifier=t;
+					}
+				check(modifier && modifier->modifier_parent==owner->id && modifier->modifier_type==e_modifier_COPY_POS &&
+					ds_list_size(modifier->keyframe_list)==2,"native modifier/keyframe relationship changed");
+				for (IntType i=0;i<2;++i)
+				{
+					const auto* key=ObjTypeOpt(obj_keyframe,DsList(modifier->keyframe_list).Value(i).ToInt());
+					check(key && key->position==i*8 && key->timeline==modifier->id &&
+						key->value.Value(e_value_POS_TARGET)==target->id,"native keyed target misrouted");
+				}
+				const auto* it=ObjTypeOpt(obj_template,item->temp.ToInt());
+				const auto* pt=ObjTypeOpt(obj_template,emitter->temp.ToInt());
+				check(it && it->type==e_temp_type_ITEM && it->item_vbuffer!=null_ && pt && pt->type==e_temp_type_PARTICLE_SPAWNER &&
+					ds_list_size(pt->pc_type_list)==1,"native item/particle templates changed");
+				const auto* ra=ObjTypeOpt(obj_resource,it->item_tex.ToInt());
+				const auto* rb=ObjTypeOpt(obj_resource,it->item_tex_material.ToInt());
+				check(ra && rb && ra!=rb && it->item_tex_normal==ra->id,"native template textures misrouted");
+				checkTexture(ra,aBytes); checkTexture(rb,bBytes);
+				const auto* particle=ObjTypeOpt(obj_particle_type,DsList(pt->pc_type_list).Value(0).ToInt());
+				check(particle && particle->creator==pt->id && particle->temp==it->id &&
+					particle->sprite_tex==ra->id && particle->sprite_template_tex==rb->id,"native particle references misrouted");
+				return QMap<QString,QString>{{"folder",sid(folder)},{"owner",sid(owner)},{"target",sid(target)},{"modifier",sid(modifier)},
+					{"item",sid(item)},{"itemTemplate",sid(it)},{"emitter",sid(emitter)},{"particleTemplate",sid(pt)},
+					{"particleType",sid(particle)},{"textureA",sid(ra)},{"textureB",sid(rb)}};
+			};
+			auto rootFolders=[] {
+				QVector<obj_timeline*> found;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_FOLDER && t->name==StringType("reference folder"))
+						found.append(t);
+				return found;
+			};
+			auto checkDisk=[&](const QString& path,const QMap<QString,QString>& ids,bool project) {
+				const auto doc=QJsonDocument::fromJson(bytes(path)).object();
+				auto row=[&](const QString& list,const QString& id) {
+					QJsonObject found;
+					for (const auto& entry:doc[list].toArray())
+						if (entry.toObject()["id"].toString()==id)
+						{
+							check(found.isEmpty(),"duplicate native serialized reference ID");
+							found=entry.toObject();
+						}
+					check(!found.isEmpty(),"missing native serialized reference ID: "+id);
+					return found;
+				};
+				const auto item=row("templates",ids["itemTemplate"])["item"].toObject();
+				check(item["tex"].toString()==ids["textureA"] && item["tex_material"].toString()==ids["textureB"] &&
+					item["tex_normal"].toString()==ids["textureA"],"native serialized item texture references differ");
+				const auto particleRows=row("templates",ids["particleTemplate"])["particles"].toObject()["types"].toArray();
+				check(particleRows.size()==1,"native serialized particle type missing");
+				const auto p=particleRows[0].toObject();
+				check(p["id"].toString()==ids["particleType"] && p["temp"].toString()==ids["itemTemplate"] &&
+					p["sprite_tex"].toString()==ids["textureA"] && p["sprite_template_tex"].toString()==ids["textureB"],
+					"native serialized particle references differ");
+				const auto m=row("timelines",ids["modifier"]);
+				const QString targetName=DsList(global::value_name_list).Value(e_value_POS_TARGET).ToStr().QStr();
+				check(m["parent"].toString()==ids["owner"] && m["keyframes"].toObject()["0"].toObject()[targetName].toString()==ids["target"] &&
+					m["keyframes"].toObject()["8"].toObject()[targetName].toString()==ids["target"],"native serialized modifier target differs");
+				row("resources",ids["textureA"]); row("resources",ids["textureB"]);
+				if (project)
+				{
+					check(doc["project"].toObject()["pack"].toString()==packId &&
+						doc["environment"].toObject()["image"].toString()==aId &&
+						doc["environment"].toObject()["sky_sun_tex"].toString()==bId,"native serialized project pack/environment refs differ");
+					row("resources",packId); row("markers",markerId);
+				}
+			};
+			if (phase==0)
+			{
+				popup_close(scope);
+				project_reset(scope);
+				const QString folder=QDir(root).filePath("project");
+				check(QDir().mkpath(folder),"cannot create owned native reference project");
+				file=QDir(folder).filePath("references.miproject");
+				app->project_folder=StringType(folder); app->project_file=StringType(file); app->project_name=StringType("references");
+				const QString pa=QDir(root).filePath("reference-a.png"),pb=QDir(root).filePath("reference-b.png"),pack=QDir(root).filePath("reference-pack.zip");
+				aBytes=bytes(pa); bBytes=bytes(pb); packBytes=bytes(pack);
+				auto create=[&](const QString& path,IntType type) {
+					const IntType id=new_res(scope,StringType(path),type);
+					auto* r=ObjTypeOpt(obj_resource,id);
+					check(r && !r->replaced,"native reference resource creation failed");
+					r->loaded=true;
+					res_load(ScopeAny(id));
+					return sid(r);
+				};
+				aId=create(pa,e_res_type_TEXTURE); bId=create(pb,e_res_type_TEXTURE); packId=create(pack,e_res_type_PACK);
+				phase=1;
+			}
+			else if (phase==1)
+			{
+				if (!ready(aId,e_res_type_TEXTURE) || !ready(bId,e_res_type_TEXTURE) || !ready(packId,e_res_type_PACK)) return true;
+				action_project_pack(scope,resource(packId)->id,false);
+				phase=2;
+			}
+			else if (phase==2)
+			{
+				const auto* ra=resource(aId); const auto* rb=resource(bId);
+				check(ra && rb && resource(packId) && app->project_pack==resource(packId)->id,"native reference initial pack binding missing");
+				app->env_background_image=ra->id; app->env_background_image_show=true; app->env_sky_sun_tex=rb->id;
+				auto* folder=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_FOLDER));
+				auto* owner=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+				auto* target=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
+				check(folder && owner && target,"native reference timeline creation failed");
+				folder->name=StringType("reference folder"); owner->name=StringType("reference owner"); target->name=StringType("reference target");
+				tl_set_parent(ScopeAny(owner->id),folder->id); tl_set_parent(ScopeAny(target->id),folder->id);
+				auto* modifier=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_MODIFIER));
+				check(modifier,"native reference modifier creation failed");
+				modifier->modifier_type=e_modifier_COPY_POS; modifier->modifier_parent=owner->id;
+				tl_update(ScopeAny(modifier->id)); tl_set_parent(ScopeAny(modifier->id),owner->id);
+				modifier->value[e_value_POS_TARGET]=target->id;
+				for (IntType frame:{IntType(0),IntType(8)})
+				{
+					auto* key=ObjTypeOpt(obj_keyframe,tl_keyframe_add(ScopeAny(modifier->id),frame));
+					check(key,"native reference key creation failed");
+					key->value[e_value_POS_TARGET]=target->id;
+				}
+				modifier->value_default[e_value_POS_TARGET]=null_; modifier->keyframe_value_cache_valid=false;
+				auto* it=new obj_template;
+				it->creator=app->id; it->type=e_temp_type_ITEM; it->name=StringType("reference item");
+				it->item_tex=ra->id; it->item_tex_material=rb->id; it->item_tex_normal=ra->id; it->item_slot=0; it->item_3d=true;
+				temp_update(ScopeAny(it->id));
+				auto* item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(it->id)));
+				check(item && it->item_vbuffer!=null_,"native reference item geometry missing");
+				temp_add_lists(ScopeAny(it->id)); tl_set_parent(ScopeAny(item->id),folder->id);
+				auto* pt=new obj_template;
+				pt->creator=app->id; pt->type=e_temp_type_PARTICLE_SPAWNER; pt->name=StringType("reference particles");
+				temp_particles_init(ScopeAny(pt->id)); pt->pc_spawn_amount=0;
+				auto* particle=ObjTypeOpt(obj_particle_type,temp_particles_type_add(ScopeAny(pt->id)));
+				check(particle,"native reference particle type creation failed");
+				particle->temp=it->id; particle->sprite_tex=ra->id; particle->sprite_template_tex=rb->id;
+				ptype_update_sprite_vbuffers(ScopeAny(particle->id));
+				temp_update(ScopeAny(pt->id));
+				auto* emitter=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(pt->id)));
+				check(emitter,"native reference particle emitter creation failed");
+				temp_add_lists(ScopeAny(pt->id)); tl_set_parent(ScopeAny(emitter->id),folder->id);
+				auto* marker=new obj_marker;
+				marker->name=StringType("reference marker"); marker->pos=9;
+				ds_list_add({app->timeline_marker_list,marker->id}); marker_list_sort(scope); markerId=sid(marker);
+				project_reset_loaded(scope); update();
+				original=capture(folder);
+				checkProjectRefs();
+				check(project_save(scope),"native reference initial save failed");
+				checkDisk(file,original,true);
+				std::fprintf(stderr,"native five-type reference graph and project pack/environment serialized exact\n");
+				check(project_load(scope,StringType(file),true),"native reference full reopen failed");
+				phase=3;
+			}
+			else if (phase==3)
+			{
+				check(ready(aId,e_res_type_TEXTURE) && ready(bId,e_res_type_TEXTURE) && ready(packId,e_res_type_PACK),
+					"native reopened resource identities or readiness differ");
+				update();
+				check(rootFolders().size()==1 && capture(live(original["folder"]))==original,"native canonical reference graph IDs or links changed on full reopen");
+				checkProjectRefs(); checkDisk(file,original,true);
+				std::fprintf(stderr,"native five-type reference graph and project pack/environment full reopen exact\n");
+				rigPath=QDir(QFileInfo(file).absolutePath()).filePath("reference-collision.miobject");
+				check(!QFileInfo::exists(rigPath),"owned native reference object output exists");
+				global::save_folder=filename_dir(StringType(rigPath)); global::load_folder=app->project_folder;
+				project_save_start(StringType(rigPath),false); tl_save(ScopeAny(live(original["folder"])->id)); project_save_objects(scope); project_save_done();
+				rigBytes=bytes(rigPath); checkDisk(rigPath,original,false);
+				historyBefore=app->history_amount-app->history_pos;
+				resourceCount=Object::GetAll(ID_obj_resource).size(); templateCount=Object::GetAll(ID_obj_template).size();
+				timelineCount=Object::GetAll(ID_obj_timeline).size(); particleCount=Object::GetAll(ID_obj_particle_type).size();
+				markerCount=Object::GetAll(ID_obj_marker).size();
+				check(asset_load(scope,StringType(rigPath)) && app->history_amount==historyBefore+1,"native reference object collision import failed");
+				phase=4;
+			}
+			else if (phase==4 || phase==5)
+			{
+				const auto roots=rootFolders();
+				check(roots.size()==2 && live(original["folder"]),"native reference collision root missing");
+				update();
+				check(capture(live(original["folder"]))==original,"native selected-object import changed original references");
+				checkProjectRefs();
+				auto* other=roots[0]==live(original["folder"])?roots[1]:roots[0];
+				const auto current=capture(other);
+				for (auto it=original.cbegin();it!=original.cend();++it)
+					check(current.value(it.key())!=it.value(),"native incoming collision not remapped: "+it.key());
+				if (phase==4) copied=current;
+				else check(copied==current,"native incoming reference redo remap changed IDs");
+				action_toolbar_undo(scope);
+				check(rootFolders().size()==1 && capture(live(original["folder"]))==original &&
+					Object::GetAll(ID_obj_resource).size()==resourceCount && Object::GetAll(ID_obj_template).size()==templateCount &&
+					Object::GetAll(ID_obj_timeline).size()==timelineCount && Object::GetAll(ID_obj_particle_type).size()==particleCount &&
+					Object::GetAll(ID_obj_marker).size()==markerCount && bytes(rigPath)==rigBytes,
+					"native reference collision undo leaked or changed original objects");
+				checkProjectRefs();
+				if (phase==4)
+				{
+					action_toolbar_redo(scope); phase=5;
+				}
+				else
+				{
+					std::fprintf(stderr,"native canonical resource template timeline particle collision remaps, marker and project references exact through undo redo\n");
+					project_reset(scope); phase=-1; qApp->exit(0);
+				}
+			}
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native ordinary references phase=%d failed: %s\n",phase,qPrintable(error)); std::fflush(stderr); phase=-1; qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native ordinary references phase=%d failed: %s\n",phase,error.what()); std::fflush(stderr); phase=-1; qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeOrdinaryIdReferenceTest())
+			return;
 		if (RunNativeOrdinaryReopenIdsTest())
 			return;
 		RunNativeTrimPaletteProbe();

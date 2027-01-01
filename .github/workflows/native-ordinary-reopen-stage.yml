@@ -1,4 +1,4 @@
-name: native ordinary reopen ids
+name: native ordinary reference graph
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
       - 'CppProject/Generated/Scripts*.cpp'
       - 'CppProject/Generated/Scripts.hpp'
       - 'CppProject/World/SceneryAttachmentOwnership.hpp'
-      - 'tests/native_ordinary_reopen_fixture.py'
+      - 'tests/native_ordinary_reference_fixture.py'
 
 permissions:
   contents: read
@@ -119,11 +119,11 @@ jobs:
             exit 1
           fi
 
-      - name: native ordinary full reopen ids
+      - name: native ordinary reference graph
         timeout-minutes: 8
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/ordinary-reopen-native/fixture"
+          root="$RUNNER_TEMP/ordinary-reference-native/fixture"
           mkdir -p "$root"/{home,config,cache,data,runtime,temp}
           chmod 700 "$root/runtime"
           export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
@@ -132,25 +132,24 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-          python3 "$GITHUB_WORKSPACE/tests/native_ordinary_reopen_fixture.py" "$root"
+          python3 "$GITHUB_WORKSPACE/tests/native_ordinary_reference_fixture.py" "$root"
           cd "$GITHUB_WORKSPACE/build-editor"
           status=0
-          MINEIMATOR_NATIVE_ORDINARY_REOPEN_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
+          MINEIMATOR_NATIVE_ORDINARY_REFERENCE_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
             -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
           cat "$root/bench.log"
           if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
           test "$status" = 0 || exit "$status"
-          for layout in sync async; do
-            grep -F "native ordinary reopen $layout genuine selected-object collision remap and undo redo exact" "$root/bench.log"
-          done
-          grep -F 'native ordinary full reopen IDs and genuine object collision controls passed' "$root/bench.log"
+          grep -F 'native five-type reference graph and project pack/environment serialized exact' "$root/bench.log"
+          grep -F 'native five-type reference graph and project pack/environment full reopen exact' "$root/bench.log"
+          grep -F 'native canonical resource template timeline particle collision remaps, marker and project references exact through undo redo' "$root/bench.log"
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-ordinary-reopen
+          name: native-ordinary-reference
           path: |
-            ${{ runner.temp }}/ordinary-reopen-native/*/*.log
-            ${{ runner.temp }}/ordinary-reopen-native/*/*.txt
+            ${{ runner.temp }}/ordinary-reference-native/*/*.log
+            ${{ runner.temp }}/ordinary-reference-native/*/*.txt
           if-no-files-found: error

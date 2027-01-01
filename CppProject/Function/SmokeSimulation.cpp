@@ -435,7 +435,7 @@ namespace CppProject
 	}
 
 	IntType smoke_simulation_bake_cache(IntType domainId, StringType cacheDirectory, IntType frames,
-		IntType resolution, RealType dt, RealType emit, RealType buoyancy, RealType dissipation)
+		IntType resolution, RealType dt, RealType emitStrength, RealType buoyancy, RealType dissipation)
 	{
 		if (frames < 1 || frames > 300)
 			return 0;
@@ -486,7 +486,7 @@ namespace CppProject
 		{
 			std::fill(candidate.solid.begin(),candidate.solid.end(),0);
 			candidate.frame=int(f);
-			candidate.Step(float(dt),float(emit),float(buoyancy),float(dissipation));
+			candidate.Step(float(dt),float(emitStrength),float(buoyancy),float(dissipation));
 			if (!SaveSmokeDomain(candidate,paths[size_t(f)].incoming,f))
 				return 0;
 		}

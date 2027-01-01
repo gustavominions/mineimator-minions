@@ -1057,9 +1057,9 @@ namespace CppProject
 		{
 			if (self->selected > 0 && self->smoke_sim_enabled > 0)
 			{
-				const RealType emit = self->smoke_sim_emit > 0 ? self->smoke_sim_density.ToReal() : 0.0;
+				const RealType emitStrength = self->smoke_sim_emit > 0 ? self->smoke_sim_density.ToReal() : 0.0;
 				const IntType result=smoke_simulation_bake_cache(self->id,volume_simulation_bake_cache_directory(self,self->id),
-					total_frames,self->smoke_sim_resolution,dt,emit,self->smoke_sim_buoyancy,self->smoke_sim_dissipation);
+					total_frames,self->smoke_sim_resolution,dt,emitStrength,self->smoke_sim_buoyancy,self->smoke_sim_dissipation);
 				if (result>0)
 					smoke_baked_value(self,true);
 				else

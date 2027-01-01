@@ -412,6 +412,8 @@ namespace CppProject
 				if (self->sprite_template_tex == /*"default"*/ STR(1527))
 					self->sprite_template_tex = project_pack_res;
 				self->sprite_template = value_get_string(DsMap(ptypemap).Value(/*"sprite_template"*/ STR(3197)), self->sprite_template);
+				if (self->temp == particle_template && !ds_map_exists(global::particle_template_map, self->sprite_template))
+					self->sprite_template = /*"generic"*/ STR(3548);
 				self->sprite_template_still_frame = value_get_real(DsMap(ptypemap).Value(/*"sprite_template_still_frame"*/ STR(3198)), self->sprite_template_still_frame);
 				self->sprite_template_random_frame = value_get_real(DsMap(ptypemap).Value(/*"sprite_template_random_frame"*/ STR(3199)), self->sprite_template_random_frame);
 				self->sprite_template_reverse = value_get_real(DsMap(ptypemap).Value(/*"sprite_template_reverse"*/ STR(3200)), self->sprite_template_reverse);

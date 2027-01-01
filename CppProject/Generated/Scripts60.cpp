@@ -663,6 +663,9 @@ namespace CppProject
 				self->parent = referenceIds.find(DsMap(global::save_id_map).Value(self->parent));
 				if (self->parent == null_ || self->parent == project_pack_res)
 					self->parent = global::_app->id;
+				if (self->type == e_tl_type_MODIFIER)
+					self->modifier_parent = self->parent != self->id &&
+						instance_exists(self->parent) && Obj(self->parent)->subAssetId == ID_obj_timeline ? self->parent : VarType(null_);
 				if (!is_array(idVar(self->parent, tree_array)))
 					idVar(self->parent, tree_array) = ArrType::From({});
 				if (self->parent_tree_index < IntType(0))

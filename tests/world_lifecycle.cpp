@@ -22,6 +22,10 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "Render/TexturePage.hpp"
+#include <QBuffer>
+#define ZIP_STATIC
+#include <zip.h>
 #include <cmath>
 #include <array>
 #include "Compress.hpp"
@@ -3536,6 +3540,172 @@ namespace CppProject
 		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativePathFollowerFanout(scope);project_reset(scope);qApp->exit(0);}
 		catch(const QString& error){std::fprintf(stderr,"native path follower failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
 		catch(const std::exception& error){std::fprintf(stderr,"native path follower failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+	extern bool SquarePackStageProbe;
+	extern QSet<QString> SquarePackStageNames;
+	extern QHash<QString,int> SquarePackStageSeen;
+	extern int SquarePackStageEligible,SquarePackStageExact;
+
+	static bool RunNativeSquareTexturePackTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SQUARE_PACK_TEST")==1;
+		if(!enabled)return false;
+		static int phase=0,index=0;
+		static QElapsedTimer deadline,loadTimer;
+		static QTemporaryDir owned;
+		static QString project,packPath,packFilename;
+		static VarType saveId;
+		static QByteArray sourceBytes,baseline;
+		static QMap<QString,QImage> expected;
+		static int requestedRectangular=0;
+		if(phase<0)return true;
+		if(!deadline.isValid())deadline.start();
+		auto check=[](bool ok,const QString& why){if(!ok)throw why;};
+		auto read=[&](const QString& path){QFile file(path);check(file.open(QIODevice::ReadOnly),"cannot read native pack bytes: "+path);return file.readAll();};
+		auto exact=[&](const QImage& a,const QImage& b){
+			if(a.isNull()||a.size()!=b.size()||a.format()!=QImage::Format_RGBA8888||b.format()!=QImage::Format_RGBA8888)return false;
+			for(int y=0;y<a.height();++y)if(memcmp(a.constScanLine(y),b.constScanLine(y),a.width()*4)!=0)return false;
+			return true;
+		};
+		auto resetProbe=[&](){
+			SquarePackStageSeen.clear();SquarePackStageNames.clear();
+			for(auto it=expected.cbegin();it!=expected.cend();++it)SquarePackStageNames.insert(it.key());
+			SquarePackStageEligible=SquarePackStageExact=0;SquarePackStageProbe=true;
+		};
+		auto verifyProbe=[&](const char* label){
+			SquarePackStageProbe=false;
+			check(SquarePackStageSeen.size()==expected.size(),"native model texture override call inventory changed");
+			for(auto it=expected.cbegin();it!=expected.cend();++it)
+				check(SquarePackStageSeen.value(it.key())==1,"native model texture override call multiplicity changed: "+it.key());
+			std::fprintf(stderr,"SQUARE_PACK_COVERAGE case=%d phase=%s expected=%d rectangular=%d eligible=%d raw_exact=%d diagnostic_ms=%.3f\n",
+				index,label,int(expected.size()),requestedRectangular,SquarePackStageEligible,SquarePackStageExact,double(loadTimer.nsecsElapsed())/1e6);
+			std::fflush(stderr);
+			check(SquarePackStageExact==expected.size(),"native original GPU differs from exact CPU oracle on real pack");
+			check(SquarePackStageEligible==requestedRectangular,"native real pack state guard excludes rectangular override");
+		};
+		auto resource=[&]()->obj_resource* {
+			auto* result=ObjTypeOpt(obj_resource,save_id_find(saveId).ToInt());
+			return result&&result->type==e_res_type_PACK&&result->filename==StringType(packFilename)?result:nullptr;
+		};
+		auto verifyMap=[&](obj_resource* res){
+			check(res&&res->ready&&res->model_texture_map!=null_,"native model texture map unavailable");
+			for(auto it=expected.cbegin();it!=expected.cend();++it)
+			{
+				const IntType id=DsMap(res->model_texture_map).Value(StringType(it.key())).ToInt();
+				const auto* sprite=FindSprite(id);check(sprite&&sprite->frames.size()==1,"native model texture sprite missing: "+it.key());
+				const auto* frame=sprite->frames[0];
+				const QImage actual=frame->pageLoc?
+					(frame->pageLoc->page?frame->pageLoc->page->image.copy(frame->pageLoc->rect):QImage()):frame->image;
+				check(exact(actual,it.value()),"native model pack pixel map differs: "+it.key());
+			}
+			check(read(packPath)==sourceBytes,"native source pack bytes changed");
+		};
+		try
+		{
+			check(deadline.elapsed()<1500000,"native square model pack timeout");
+			if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+			ScopeAny scope(global::_app->id);
+			if(phase==0)
+			{
+				popup_close(scope);project_reset(scope);check(owned.isValid(),"native square pack fixture directory invalid");
+				const QString root=owned.filePath(QString("case-%1").arg(index));
+				check(QDir().mkpath(root+"/project"),"native square pack fixture directory create failed");
+				project=root+"/project/scene.miproject";packPath=root+QString("/square-model-pack-%1.zip").arg(index);
+				global::_app->project_folder=StringType(root+"/project");
+				global::_app->project_file=StringType(project);global::_app->project_name=StringType("scene");
+				auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+				check(assets&&assets->model_texture_list!=null_,"native model texture inventory missing");
+				QStringList names;
+				const IntType list=assets->model_texture_list;
+				for(IntType i=0;i<ds_list_size(list);++i)
+				{
+					const QString key=DsList(list).Value(i).ToStr().QStr();
+					if(key.startsWith("entity/")&&!key.startsWith("entity/steve")&&!key.contains("..")&&!key.contains(':')&&!key.contains('\\')&&QDir::cleanPath(key)==key)
+						names.append(key);
+				}
+				names.removeDuplicates();names.sort(Qt::CaseSensitive);
+				const int counts[]={1,32,8};const int count=counts[index];
+				check(names.size()>=count,"native registered model texture inventory too small");
+				expected.clear();requestedRectangular=index==2?0:count;
+				QVector<QPair<QByteArray,QByteArray>> entries;entries.reserve(count+1);
+				entries.append({QByteArray("pack.mcmeta"),QByteArray("{\"pack\":{\"pack_format\":89,\"description\":\"native square model load\"}}")});
+				for(int j=0;j<count;++j)
+				{
+					const int w=(index==2||j%2==0)?64:32,h=(index==2||j%2!=0)?64:32;
+					QImage source(w,h,QImage::Format_RGBA8888);
+					const int alpha[]={0,1,17,63,127,128,191,254,255};
+					for(int y=0;y<h;++y)for(int x=0;x<w;++x)
+					{
+						auto* p=source.scanLine(y)+4*x;
+						p[0]=uchar((x*29+y*11+j*17+5)%256);p[1]=uchar((x*7+y*31+j*13+101)%256);
+						p[2]=uchar((x*17+y*3+j*19+199)%256);p[3]=uchar(alpha[(x+3*y+j)%9]);
+					}
+					const int side=std::max(w,h);QImage padded(side,side,QImage::Format_RGBA8888);padded.fill(Qt::transparent);
+					for(int y=0;y<h;++y)memcpy(padded.scanLine(y),source.constScanLine(y),w*4);
+					const QString key=names[j];expected.insert(key,padded);
+					QByteArray png;QBuffer buffer(&png);
+					check(buffer.open(QIODevice::WriteOnly)&&source.save(&buffer,"PNG"),"native model fixture PNG encode failed");
+					buffer.close();entries.append({("assets/minecraft/textures/"+key+".png").toUtf8(),png});
+				}
+				int err=0;
+				zip_t* archive=zip_open(packPath.toUtf8().constData(),ZIP_CREATE|ZIP_EXCL,&err);
+				check(archive,"native square pack ZIP create failed");
+				for(const auto& entry:entries)
+				{
+					zip_source_t* data=zip_source_buffer(archive,entry.second.constData(),zip_uint64_t(entry.second.size()),0);
+					if(!data||zip_file_add(archive,entry.first.constData(),data,ZIP_FL_ENC_UTF_8)<0)
+					{
+						if(data)zip_source_free(data);zip_discard(archive);
+						throw QString("native square pack ZIP entry write failed");
+					}
+				}
+				if(zip_close(archive)!=0){zip_discard(archive);throw QString("native square pack ZIP close failed");}
+				sourceBytes=read(packPath);
+				check(!sourceBytes.isEmpty(),"native square pack source missing");
+				const IntType resId=new_res(scope,StringType(packPath),e_res_type_PACK);
+				auto* res=ObjTypeOpt(obj_resource,resId);check(res,"native pack resource creation failed");
+				saveId=res->save_id;packFilename=res->filename.ToStr().QStr();
+				res->loaded=true;resetProbe();loadTimer.start();res_load(ScopeAny(resId));phase=1;
+				return true;
+			}
+			auto* res=resource();if(!res||!res->ready)return true;
+			if(phase==1)
+			{
+				verifyProbe("import");verifyMap(res);
+				check(project_save(scope),"native square pack baseline save failed");baseline=read(project);
+				history_clear(scope);global::res_edit=res->id;
+				resetProbe();loadTimer.restart();action_res_reload(scope);phase=2;return true;
+			}
+			if(phase==2)
+			{
+				verifyProbe("reload");verifyMap(res);
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native pack reload history missing");
+				const auto entry=global::_app->history.Value(0);
+				const auto* history=ObjTypeOpt(obj_history,entry.ToInt());
+				check(history&&history->script==ID_action_res_reload&&history->save_res_edit==saveId,"native pack reload history action mismatch");
+				action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry,"native pack reload undo missing");
+				verifyMap(res);
+				action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry,"native pack reload redo missing");
+				verifyMap(res);
+				check(project_save(scope)&&read(project)==baseline,"native same pack reload changed project bytes");
+				check(project_load(scope,StringType(project),true),"native square pack reopen failed");phase=3;return true;
+			}
+			if(phase==3)
+			{
+				verifyMap(res);
+				check(project_save(scope)&&read(project)==baseline,"native same pack reopen changed project bytes");
+				std::fprintf(stderr,"native square model pack case=%d exact source map history and reopen\n",index);std::fflush(stderr);
+				project_reset(scope);
+				if(++index<3){phase=0;return true;}
+				phase=-1;
+				std::fprintf(stderr,"native square model pack exact guard coverage and reload oracle passed\n");std::fflush(stderr);qApp->exit(0);
+			}
+		}
+		catch(const QString& error){SquarePackStageProbe=false;phase=-1;std::fprintf(stderr,"native square model pack failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){SquarePackStageProbe=false;phase=-1;std::fprintf(stderr,"native square model pack failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
 	}
 
@@ -14401,6 +14571,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeCustomDepthSortTest())
 			return;
 		if (RunNativePathFollowerFanoutTest())
+			return;
+		if (RunNativeSquareTexturePackTest())
 			return;
 		if (RunNativeModelTreeReloadTest())
 			return;

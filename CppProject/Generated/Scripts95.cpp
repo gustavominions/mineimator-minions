@@ -10,6 +10,16 @@
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include "Asset/Sprite.hpp"
+#include "Asset/Surface.hpp"
+#include "Render/TexturePage.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <QSet>
+#include <QHash>
+#include <cstring>
+#include <cstdio>
+#endif
 
 namespace CppProject
 {
@@ -157,6 +167,83 @@ namespace CppProject
 		return newtex;
 	}
 	
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+	bool SquarePackStageProbe=false;
+	QSet<QString> SquarePackStageNames;
+	QHash<QString,int> SquarePackStageSeen;
+	int SquarePackStageEligible=0,SquarePackStageExact=0;
+
+	static QImage SquarePackStageImage(IntType id)
+	{
+		auto* spr=FindSprite(id);
+		if(!spr||spr->frames.size()!=1)return {};
+		auto* frame=spr->frames[0];
+		if(!frame->pageLoc)return frame->image;
+		return frame->pageLoc->page?frame->pageLoc->page->image.copy(frame->pageLoc->rect):QImage();
+	}
+
+	static QString SquarePackStageKey(const StringType& fn)
+	{
+		if(!SquarePackStageProbe)return {};
+		QString path=fn.QStr();path.replace('\\','/');
+		for(const QString& key:SquarePackStageNames)
+			if(path.endsWith("/textures/"+key+".png"))return key;
+		return {};
+	}
+
+	static unsigned SquarePackStageGuard(IntType tex,const QImage& image)
+	{
+		auto* spr=FindSprite(tex);
+		unsigned bits=0;
+		if(spr&&spr->frames.size()==1)
+		{
+			auto* row=spr->frames[0];
+			if(!row->pageLoc&&!row->texture&&!row->freeCpuData&&!row->uploadPending&&
+				!image.isNull()&&image.format()==QImage::Format_RGBA8888&&image.size()==spr->size)bits|=1;
+		}
+		if(!image.isNull()&&image.width()<=GFX->GetMaxSize()&&image.height()<=GFX->GetMaxSize())bits|=2;
+		if(draw_get_alpha()==1.0&&!global::shader_mask&&!global::shader_texture_surface)bits|=4;
+		if(!global::shader_texture_filter_linear&&!global::shader_texture_filter_mipmap)bits|=8;
+		if(GFX->matrixM==Matrix::Identity()&&GFX->matrixV==Matrix::Identity())bits|=16;
+		if(GFX->surface&&!GFX->depthTest&&GFX->colorWriteMask==15&&!GFX->maskBlend&&!GFX->sunBlendEnabled&&
+			GFX->targetAlphaBlendMask==0&&GFX->targetWriteDisableMask==0&&!GFX->cullFront)bits|=32;
+		bool aliasSafe=!ds_map_exists(global::texture_res_map,tex);
+		if(global::render_pack_current!=null_)
+		{
+			auto* pack=ObjTypeOpt(obj_resource,global::render_pack_current.ToInt());
+			aliasSafe=aliasSafe&&pack&&(pack->pack_sprite_texture_map==null_||
+				!ds_map_exists(pack->pack_sprite_texture_map,tex));
+		}
+		if(aliasSafe)bits|=64;
+		return bits;
+	}
+
+	static void SquarePackStageObserve(const QString& key,const QImage& input,IntType id,unsigned guard,bool targetOk)
+	{
+		if(key.isEmpty())return;
+		++SquarePackStageSeen[key];
+		const int side=std::max(input.width(),input.height());
+		QImage expected(side,side,QImage::Format_RGBA8888);
+		bool exact=!input.isNull()&&!expected.isNull()&&input.format()==QImage::Format_RGBA8888;
+		if(exact)
+		{
+			expected.fill(Qt::transparent);
+			for(int y=0;y<input.height();++y)memcpy(expected.scanLine(y),input.constScanLine(y),input.width()*4);
+			const QImage actual=SquarePackStageImage(id);
+			exact=actual.size()==expected.size()&&actual.format()==QImage::Format_RGBA8888;
+			for(int y=0;exact&&y<side;++y)
+				exact=memcmp(actual.constScanLine(y),expected.constScanLine(y),side*4)==0;
+		}
+		const bool rectangular=input.width()!=input.height();
+		const bool eligible=rectangular&&guard==127&&targetOk;
+		SquarePackStageEligible+=eligible;SquarePackStageExact+=exact;
+		std::fprintf(stderr,"SQUARE_PACK_CALL key=%s size=%dx%d guard=%u target=%d eligible=%d raw=%d blend=%d,%lld,%lld,%lld,%lld mip=%d depth=%d,%d mask=%d shader_obj=%lld\n",
+			qPrintable(key),input.width(),input.height(),guard,int(targetOk),int(eligible),int(exact),int(GFX->blend),
+			(long long)GFX->blendSrcFactor,(long long)GFX->blendDstFactor,(long long)GFX->blendAlphaSrcFactor,(long long)GFX->blendAlphaDstFactor,
+			int(GFX->mipMap),int(GFX->depthTest),int(GFX->depthMask),int(GFX->colorWriteMask),(long long)global::render_shader_obj.ToInt());
+	}
+#endif
+
 	IntType texture_create_square(StringType fn)
 	{
 		IntType tex = texture_create(fn, true, false);
@@ -165,10 +252,21 @@ namespace CppProject
 		RealType ww, hh;
 		ww = texture_width(tex);
 		hh = texture_height(tex);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+		const QString squarePackKey=SquarePackStageKey(fn);
+		const QImage squarePackInput=squarePackKey.isEmpty()?QImage():SquarePackStageImage(tex);
+		const unsigned squarePackGuard=squarePackKey.isEmpty()?0:SquarePackStageGuard(tex,squarePackInput);
+#endif
 		if (ww == hh)
 		{
 			sprite_set_texture_page(tex, true);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+			const IntType squarePackResult=texture_page_add_res(tex);
+			SquarePackStageObserve(squarePackKey,squarePackInput,squarePackResult,squarePackGuard,false);
+			return squarePackResult;
+#else
 			return texture_page_add_res(tex);
+#endif
 		}
 		RealType size;
 		IntType surf, newtex;
@@ -183,6 +281,15 @@ namespace CppProject
 	}
 		surface_reset_target();
 		newtex = texture_surface(surf);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+		if(!squarePackKey.isEmpty())
+		{
+			const auto* squarePackSurface=FindSurface(surf);
+			const bool targetOk=squarePackSurface&&squarePackSurface->frameBuffer&&!squarePackSurface->frameBuffer->depthOnly&&
+				squarePackSurface->frameBuffer->format==surface_rgba8unorm&&squarePackSurface->size==QSize(int(size),int(size));
+			SquarePackStageObserve(squarePackKey,squarePackInput,newtex,squarePackGuard,targetOk);
+		}
+#endif
 		surface_free(surf);
 		texture_free(tex);
 		return newtex;

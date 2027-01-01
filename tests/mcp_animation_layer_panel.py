@@ -423,6 +423,52 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("history_action", action="redo")
     assert tracks(target) == [repeat]
     layer = repeat
+    time.sleep(.75)
+    assert tracks(target)==[layer] and call("get_app_state")["timeline_length"]==36
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[layer],tracks(target)
+    state=call("set_playback",tempo=30,marker=0,playing=False)
+    assert state["project_tempo"]==30,state
+    print("native retimed project timeline length",call("get_app_state")["timeline_length"],flush=True)
+    assert tracks(target)==[layer]
+    time.sleep(.75)
+    capture(dialog,opts.screenshot.with_name("animation-layer-panel-tempo-end.png"))
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    observed=tracks(target)
+    unchanged=observed==[layer]
+    print("native untouched end after tempo edit",json.dumps({"before":layer,"after":observed,"expected_end":21,"unchanged":unchanged},sort_keys=True),flush=True)
+    if not unchanged:
+        assert observed==[dict(layer,speed=1)],observed
+        call("history_action",action="undo")
+        assert tracks(target)==[layer]
+    call("set_playback",tempo=60,marker=0,playing=False)
+    time.sleep(.75)
+    set_text(dialog,"layerEndFrame","16")
+    call("set_playback",tempo=30,marker=0,playing=False)
+    time.sleep(.75)
+    assert tracks(target)==[layer]
+    offset=opts.trace.stat().st_size
+    click_control(dialog,"layerFitEnd")
+    trace(r"(ANIM_LAYER_WIDGET_ACTION set_animation_layer ok=1)",offset)
+    assert tracks(target)==[dict(layer,speed=3)],tracks(target)
+    capture(dialog,opts.screenshot.with_name("animation-layer-panel-explicit-end.png"))
+    fitted_path=Path(call("project_action",action="save")["path"])
+    fitted_doc=json.loads(fitted_path.read_bytes())
+    persisted_track=next(row for row in fitted_doc["animation_layers"]["tracks"] if row["target"]==target)
+    assert persisted_track["layers"]==tracks(target)
+    call("history_action",action="undo")
+    assert tracks(target)==[layer]
+    call("history_action",action="redo")
+    assert tracks(target)==[dict(layer,speed=3)]
+    call("history_action",action="undo")
+    assert tracks(target)==[layer]
+    call("set_playback",tempo=60,marker=0,playing=False)
+    assert call("get_app_state")["timeline_length"]==36
+    print("native explicit end draft survives tempo change with exact history",flush=True)
     clip_file=Path(call("get_app_state")["project_folder"])/"clipasset.miclip"
     source_clip=next(item for item in call("list_animation_layers",include_keys=True)["clips"] if item["id"]==clip)
     content={k:v for k,v in source_clip.items() if k!="id"}
@@ -533,5 +579,13 @@ with tempfile.TemporaryDirectory(prefix="minions-animation-layer-panel-") as tmp
     call("set_playback", marker=11, playing=False)
     expected_at_11 = base + 7.5 * ((5/7.5)**2 * (3-2*(5/7.5)))
     assert abs(call("get_timeline", save_id=target)["world_pos"][0] - expected_at_11) < 1e-6
-    call("project_action", action="new", name="layer-panel-finished", folder=tmp)
+    release=Path(tempfile.mkdtemp(prefix=".layer-panel-release-",dir=opts.screenshot.resolve().parent))
+    assert not release.is_relative_to(Path(tmp).resolve())
+    call("project_action", action="new", name="layer-panel-finished", folder=str(release))
+    wait_editor_idle()
+    wait_for(lambda: Path(call("get_app_state")["project_folder"]).resolve()==release.resolve()
+             and not call("get_asset_diagnostics")["project_loading"],"native layer panel released owned temporary project")
+assert not Path(tmp).exists(),tmp
 print("native animation layer panel physical controls, history, persistence and reset passed")
+assert unchanged,"untouched fit-end field retained an obsolete endpoint after tempo changed"
+print("native untouched layer endpoint follows tempo, preserving explicit draft and history",flush=True)

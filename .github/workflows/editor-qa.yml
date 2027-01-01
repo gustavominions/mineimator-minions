@@ -271,6 +271,51 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
+      - name: native empty frame import with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 5
+        env:
+          ASSET_TESTS: true
+          RENDER_BENCH: false
+          RENDER_TESTS: true
+          NATIVE_ATLAS_OPTIN: false
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" attachments
+
+      - name: native scenery selection lifecycle with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/editor-smoke/scenery-selection"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          python3 "$GITHUB_WORKSPACE/tests/native_scenery_selection_fixture.py" "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          touch "$root/crash-start"
+          status=0
+          MINEIMATOR_NATIVE_SCENERY_SELECTION_ROOT="$root" timeout 180 xvfb-run -a -e "$root/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+          cat "$root/bench.log"
+          if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          if [ "$status" != 0 ]; then
+            if [ -d "$PWD/crash reports" ]; then
+              find "$PWD/crash reports" -maxdepth 1 -type f -name 'crash-*.txt' -newer "$root/crash-start" -exec cp -- '{}' "$root/" \;
+            fi
+            exit "$status"
+          fi
+          for layout in sync-selected async-unrelated async-selected; do
+            grep -F "native scenery selection $layout actual initial draw selected transform panel" "$root/bench.log"
+            grep -F "native scenery selection $layout undo restored selected identity and actual open transform panel before redo" "$root/bench.log"
+            grep -F "native scenery selection $layout actual post-redo draw and exact source/history passed" "$root/bench.log"
+          done
+          grep -F 'native ordinary scenery selection sync and async redo lifecycle passed' "$root/bench.log"
+
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -396,6 +441,11 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
+            grep -F 'native inherited pose exact scrub, render, history-free save and reopen passed' "$smoke/model-rebind.log"
+            grep -F 'native inherited pose part index exact transforms scrub render save reopen passed' "$smoke/model-rebind.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
+            grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -465,6 +515,10 @@ jobs:
             grep -F 'native smoke bake dirty free open=0 modal=1 expected=1' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty reset explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty free explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked settings saved and reopened' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked free flag=0 dirty=1 retained frames=3' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled-free open=0 modal=1 expected=1' "$smoke/smoke-bake-dirty.log"
+            grep -F 'native smoke bake dirty disabled baked free explicit clear saved and reopened' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake dirty disabled free stayed clean' "$smoke/smoke-bake-dirty.log"
             grep -F 'native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged' "$smoke/smoke-bake-dirty.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-bake-xvfb.log" -s "$display_args" \
@@ -496,6 +550,16 @@ jobs:
               env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_MCP_TOKEN -u MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST=1 timeout 240 xvfb-run -a -e "$smoke/viewport-export-state-xvfb.log" -s "$display_args" \
                 "$app" --gfx gl --no-mcp > "$smoke/viewport-export-state.log" 2>&1 || { tail -160 "$smoke/viewport-export-state.log"; exit 1; }
               grep -F 'native restore viewport preview only after terminal export and preserve user toggle' "$smoke/viewport-export-state.log"
+            )
+            (
+              still="$smoke/camera-motion-blur"
+              mkdir -p "$still"/{home,config,cache,data,runtime}
+              chmod 700 "$still/runtime"
+              export HOME="$still/home" XDG_CONFIG_HOME="$still/config" XDG_CACHE_HOME="$still/cache"
+              export XDG_DATA_HOME="$still/data" XDG_RUNTIME_DIR="$still/runtime"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -u MINEIMATOR_MCP_TOKEN MINEIMATOR_NATIVE_MOTION_BLUR_STILL_ROOT="$still" timeout 150 xvfb-run -a -e "$smoke/motion-blur-still-xvfb.log" -s "$display_args" \
+                "$app" --gfx gl --no-mcp > "$smoke/motion-blur-still.log" 2>&1 || { tail -160 "$smoke/motion-blur-still.log"; exit 1; }
+              grep -F 'native direct still preserves authored active camera cut and exact sharp image' "$smoke/motion-blur-still.log"
             )
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
@@ -711,6 +775,10 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
+            ${{ runner.temp }}/editor-smoke/attachments/*.log
+            ${{ runner.temp }}/editor-smoke/attachments/evidence/*.png
+            ${{ runner.temp }}/editor-smoke/scenery-selection/*.log
+            ${{ runner.temp }}/editor-smoke/scenery-selection/*.txt
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -763,6 +831,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

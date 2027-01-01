@@ -804,7 +804,12 @@ namespace CppProject
 						ds_list_add({ self->special_block_list, model });
 						entity = DsMap(DsList(spblocklist).Value(i)).Value(/*"entity"*/ STR(2653));
 						if (is_string(entity))
+						{
 							DsMap(self->entity_model_map)[string_lower(string_replace(entity, /*"minecraft:"*/ STR(1138), /*""*/ STR(0)))] = model;
+							const VarType alias = DsMap(DsList(spblocklist).Value(i)).Value(StringType("entity_alias"));
+							if (is_string(alias))
+								DsMap(self->entity_model_map)[string_lower(string_replace(alias, /*"minecraft:"*/ STR(1138), /*""*/ STR(0)))] = model;
+						}
 					}
 					debug_timer_stop(/*"Load special blocks"*/ STR(2654));
 					debug_timer_start();

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/PosePartIndex.hpp"
 
 namespace CppProject
 {
@@ -708,6 +709,11 @@ namespace CppProject
 	
 	VecType tl_update_transform(ScopeAny self, BoolType usepaths, BoolType updatepose, BoolType hasik)
 	{
+		return tl_update_transform_indexed(self, usepaths, updatepose, hasik, nullptr);
+	}
+
+	VecType tl_update_transform_indexed(ScopeAny self, BoolType usepaths, BoolType updatepose, BoolType hasik, PosePartIndex* poseParts)
+	{
 		if (sVar(parent) != global::_app->id)
 		{
 			sMat(matrix_parent_rotation) = matrix_copy(idMat(sVar(parent), matrix_rotation));
@@ -857,7 +863,8 @@ namespace CppProject
 		if (updatepose && sVar(part_of) != null_ && idVar(sVar(part_of), inherit_pose) > 0 && idVar(sVar(part_of), parent) != global::_app->id)
 		{
 			withOne (Object, idVar(sVar(part_of), parent), self->id)
-				posetl = tl_part_find(self, idVar(self.otherId, model_part_name));
+				posetl = poseParts ? poseParts->Find(self, idVar(self.otherId, model_part_name))
+					: tl_part_find(self, idVar(self.otherId, model_part_name));
 			
 			if (posetl != null_)
 			{

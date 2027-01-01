@@ -262,6 +262,21 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
         assert equal_pose(reopened,full)
         print("native look-at coincident history and authored reopen exact "+label,flush=True)
 
+        edit(1,angular_offset=[0,0,90])
+        assert call("configure_look_at",save_id=owner)["angular_offset"]==[0,0,90]
+        undefined_offset=snapshot("coincident-offset")
+        coincident(undefined_offset)
+        offset_exact=equal_pose(undefined_offset,zero)
+        print("native look-at coincident angular offset result",label,json.dumps({"exact":offset_exact,
+            "pixels":positive(undefined_offset,zero)}),flush=True)
+        assert call("history_action",action="undo")["ok"]
+        assert call("configure_look_at",save_id=owner)["angular_offset"]==[0,0,0]
+        assert equal_pose(snapshot("coincident-offset-undo"),reopened)
+        assert call("history_action",action="redo")["ok"]
+        assert call("configure_look_at",save_id=owner)["angular_offset"]==[0,0,90]
+        assert equal_pose(snapshot("coincident-offset-redo"),undefined_offset)
+        edit(1,angular_offset=[0,0,0])
+
         call("set_timeline_values",save_id=target,frame=0,values={"POS_X":24})
         distinct=snapshot("distinct")
         assert distinct[1][0]>distinct[0][0] and distinct[1][1:]==distinct[0][1:]
@@ -310,7 +325,7 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
         limited=snapshot("limit-coincident",10)
         coincident(limited)
         limit_exact=equal_pose(limited,clamped)
-        cases.append({"layout":label,"coincident":coincident_exact,"crossing":crossing_exact,"limit":limit_exact})
+        cases.append({"layout":label,"coincident":coincident_exact,"offset":offset_exact,"crossing":crossing_exact,"limit":limit_exact})
         print("native look-at coincident constrained result",label,json.dumps({"exact":limit_exact,
             "pixels":positive(limited,clamped)}),flush=True)
         saved=call("project_action",action="save")
@@ -327,5 +342,5 @@ with tempfile.TemporaryDirectory(prefix="minions-look-at-coincident-") as tmp:
     release(base)
 assert not base.exists()
 print("native look-at coincident controls "+json.dumps(cases,sort_keys=True),flush=True)
-assert all(all(row["coincident"]) and row["crossing"] and row["limit"] for row in cases),"native undefined look-at direction altered effective authored transform"
+assert all(all(row["coincident"]) and row["offset"] and row["crossing"] and row["limit"] for row in cases),"native undefined look-at direction altered effective authored transform"
 print("native exact coincident look-at preserves effective authored orientation, crossing, limits, render and history",flush=True)

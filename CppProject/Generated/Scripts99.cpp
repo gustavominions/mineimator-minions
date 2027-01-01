@@ -1177,23 +1177,27 @@ namespace CppProject
 								sVar(matrix)[MAT_X + axis] = (abs(posbasisdet) > 0.000001 ? RealType(constrainedposmat.RealValue(MAT_X + axis)) : RealType(copyposbefore.RealValue(axis)));
 						}
 					}
-					const bool lookatApplied = sBool(modifier_values_applied) &&
+					bool lookatApplied = sBool(modifier_values_applied) &&
 						sVar(value).Value(e_value_LOOK_AT_TARGET) != null_ &&
 						sVar(value).Value(e_value_LOOK_AT_BLEND) != IntType(0);
 					if (lookatApplied)
 					{
-						MatrixType lookmat;
-						ArrType lookrot;
-						VecType lookpos;
-						lookmat = matrix_copy(sMat(matrix_rotation));
-						lookpos = matrix_position(idVar(sVar(value).Value(e_value_LOOK_AT_TARGET), matrix));
-						lookrot = point_direction_3d(matrix_position(sVar(matrix)), lookpos);
-						lookrot = vec3_add(lookrot, vec3(sVar(value).Value(e_value_LOOK_AT_OFFSET_X), sVar(value).Value(e_value_LOOK_AT_OFFSET_Y), sVar(value).Value(e_value_LOOK_AT_OFFSET_Z)));
-						lookrot = tl_constraint_blend_rotation(lookmat, matrix_create(vec3(IntType(0)), lookrot, vec3(IntType(1))), sVar(value).Value(e_value_LOOK_AT_BLEND));
-						lookrot = matrix_create(vec3(IntType(0)), lookrot, vec3(IntType(1)));
-						matrix_remove_rotation(VarType::CreateRef(sVar(matrix)));
-						sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
-						sMat(matrix_rotation) = lookrot;
+						const VecType lookfrom = matrix_position(sVar(matrix));
+						const VecType lookpos = matrix_position(idVar(sVar(value).Value(e_value_LOOK_AT_TARGET), matrix));
+						lookatApplied = lookfrom.x != lookpos.x || lookfrom.y != lookpos.y || lookfrom.z != lookpos.z;
+						if (lookatApplied)
+						{
+							MatrixType lookmat;
+							ArrType lookrot;
+							lookmat = matrix_copy(sMat(matrix_rotation));
+							lookrot = point_direction_3d(lookfrom, lookpos);
+							lookrot = vec3_add(lookrot, vec3(sVar(value).Value(e_value_LOOK_AT_OFFSET_X), sVar(value).Value(e_value_LOOK_AT_OFFSET_Y), sVar(value).Value(e_value_LOOK_AT_OFFSET_Z)));
+							lookrot = tl_constraint_blend_rotation(lookmat, matrix_create(vec3(IntType(0)), lookrot, vec3(IntType(1))), sVar(value).Value(e_value_LOOK_AT_BLEND));
+							lookrot = matrix_create(vec3(IntType(0)), lookrot, vec3(IntType(1)));
+							matrix_remove_rotation(VarType::CreateRef(sVar(matrix)));
+							sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
+							sMat(matrix_rotation) = lookrot;
+						}
 					}
 					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_)) || lookatApplied || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
 					{

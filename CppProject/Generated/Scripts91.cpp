@@ -778,13 +778,17 @@ namespace CppProject
 								ds_list_add({ self->part_list, tl_new_part(ScopeAny(self), part) });
 						}
 						QElapsedTimer flatTimer;
-						if(FlatModelStageProfile)flatTimer.start();
-						if (!FlatModelStageCandidate || !tl_update_flat_new_model_parts(ScopeAny(self), idVar(self->temp, model_file), self->id))
-						{
-							if(FlatModelStageProfile)++FlatModelStageFallbacks;
+						if (FlatModelStageProfile) flatTimer.start();
+						const bool fast = FlatModelStageCandidate && ds_list_size(self->part_list) >= 128 &&
+							tl_update_flat_new_model_parts(ScopeAny(self), idVar(self->temp, model_file), self->id);
+						if (!fast)
 							tl_update_part_list(ScopeAny(self), idVar(self->temp, model_file), self->id);
+						if (FlatModelStageProfile)
+						{
+							FlatModelStageBindNs += flatTimer.nsecsElapsed();
+							if (fast) ++FlatModelStageHits;
+							else ++FlatModelStageFallbacks;
 						}
-						if(FlatModelStageProfile)FlatModelStageBindNs+=flatTimer.nsecsElapsed();
 					}
 					break;
 				}

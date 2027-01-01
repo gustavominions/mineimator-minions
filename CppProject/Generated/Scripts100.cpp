@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Asset/DataStructure.hpp"
 #include <QSet>
+#include "Animation/PosePartIndex.hpp"
 
 namespace CppProject
 {
@@ -164,34 +165,34 @@ namespace CppProject
 
 	bool tl_update_flat_new_model_parts(ScopeAny self, VarType part, VarType par)
 	{
-		const auto* root=ObjTypeOpt(obj_timeline,self->id);
-		const auto* model=ObjTypeOpt(obj_model_file,part.ToInt());
-		if(!root||root->type!=e_tl_type_MODEL||!model||par!=root->id||root->temp==null_||
+		const auto* root = ObjTypeOpt(obj_timeline,self->id);
+		const auto* model = ObjTypeOpt(obj_model_file,part.ToInt());
+		if (!root||root->type!=e_tl_type_MODEL||!model||par!=root->id||root->temp==null_||
 			idVar(root->temp,model_file)!=part)
 			return false;
-		const List* modelParts=FindList(model->part_list);
-		const List* modelFileParts=FindList(model->file_part_list);
-		const List* parts=FindList(root->part_list);
-		const List* tree=FindList(root->tree_list);
-		if(!modelParts||!modelFileParts||!parts||!tree||modelParts->vec.size()<128||
+		const List* modelParts = FindList(model->part_list);
+		const List* modelFileParts = FindList(model->file_part_list);
+		const List* parts = FindList(root->part_list);
+		const List* tree = FindList(root->tree_list);
+		if (!modelParts||!modelFileParts||!parts||!tree||modelParts->vec.size()<128||
 			modelParts->vec.size()!=modelFileParts->vec.size()||modelParts->vec.size()!=parts->vec.size()||
 			parts->vec.size()!=tree->vec.size())
 			return false;
 		QSet<IntType> names;
 		names.reserve(parts->vec.size());
-		for(IntType i=0;i<parts->vec.size();++i)
+		for (IntType i = 0; i < parts->vec.size(); ++i)
 		{
-			const VarType& modelId=modelParts->vec[i].value;
-			const VarType& timelineId=parts->vec[i].value;
-			if(!modelId.IsInt()||modelId.IsVariantRef()||!timelineId.IsInt()||timelineId.IsVariantRef()||
+			const VarType& modelId = modelParts->vec[i].value;
+			const VarType& timelineId = parts->vec[i].value;
+			if (!modelId.IsInt()||modelId.IsVariantRef()||!timelineId.IsInt()||timelineId.IsVariantRef()||
 				!modelFileParts->vec[i].value.IsInt()||modelFileParts->vec[i].value.IsVariantRef()||
 				modelFileParts->vec[i].value.Int()!=modelId.Int()||
 				!tree->vec[i].value.IsInt()||tree->vec[i].value.IsVariantRef()||
 				tree->vec[i].value.Int()!=timelineId.Int())
 				return false;
-			const auto* m=ObjTypeOpt(obj_model_part,modelId.Int());
-			const auto* row=ObjTypeOpt(obj_timeline,timelineId.Int());
-			if(!m||!row||row->type!=e_tl_type_MODEL_PART||row->temp!=root->temp||
+			const auto* m = ObjTypeOpt(obj_model_part,modelId.Int());
+			const auto* row = ObjTypeOpt(obj_timeline,timelineId.Int());
+			if (!m||!row||row->type!=e_tl_type_MODEL_PART||row->temp!=root->temp||
 				!row->parent.IsInt()||row->parent.IsVariantRef()||row->parent.Int()!=root->id||
 				row->part_of!=root->id||row->model_part!=modelId||
 				(m->part_list!=null_&&ds_list_size(m->part_list)>0)||
@@ -200,23 +201,23 @@ namespace CppProject
 				!row->model_part_name.IsString()||row->model_part_name.IsVariantRef()||
 				m->name!=row->model_part_name)
 				return false;
-			const IntType name=m->name.Str().GetId();
-			if(names.contains(name)||tl_get_parent_action(ScopeAny(row->id),par)!=null_)
+			const IntType name = m->name.Str().GetId();
+			if (names.contains(name)||tl_get_parent_action(ScopeAny(row->id),par)!=null_)
 				return false;
 			names.insert(name);
 		}
-		for(IntType i=0;i<parts->vec.size();++i)
+		for (IntType i = 0; i < parts->vec.size(); ++i)
 		{
-			const VarType mpart=modelParts->vec[i].value;
-			withOne (Object,parts->vec[i].value,self->id)
+			const VarType mpart = modelParts->vec[i].value;
+			withOne (Object, parts->vec[i].value, self->id)
 			{
-				sVar(model_part)=mpart;
-				sVar(lock_bend)=idVar(mpart,lock_bend);
-				sBool(part_mixing_shapes)=idBool(mpart,part_mixing_shapes);
-				sVar(bend_model_part_last)=null_;
+				sVar(model_part) = mpart;
+				sVar(lock_bend) = idVar(mpart, lock_bend);
+				sBool(part_mixing_shapes) = idBool(mpart, part_mixing_shapes);
+				sVar(bend_model_part_last) = null_;
 				tl_modifier_mark_values_applied(par);
 				tl_modifier_mark_values_applied(par);
-				sBool(update_matrix)=true;
+				sBool(update_matrix) = true;
 				tl_update_depth(self);
 				tl_update_value_types(self);
 				tl_update_type_name(self);
@@ -224,7 +225,6 @@ namespace CppProject
 				tl_update_model_shape(self);
 			}
 		}
-		if(FlatModelStageProfile)++FlatModelStageHits;
 		return true;
 	}
 
@@ -780,6 +780,11 @@ namespace CppProject
 	
 	VecType tl_update_transform(ScopeAny self, BoolType usepaths, BoolType updatepose, BoolType hasik)
 	{
+		return tl_update_transform_indexed(self, usepaths, updatepose, hasik, nullptr);
+	}
+
+	VecType tl_update_transform_indexed(ScopeAny self, BoolType usepaths, BoolType updatepose, BoolType hasik, PosePartIndex* poseParts)
+	{
 		if (sVar(parent) != global::_app->id)
 		{
 			sMat(matrix_parent_rotation) = matrix_copy(idMat(sVar(parent), matrix_rotation));
@@ -929,7 +934,8 @@ namespace CppProject
 		if (updatepose && sVar(part_of) != null_ && idVar(sVar(part_of), inherit_pose) > 0 && idVar(sVar(part_of), parent) != global::_app->id)
 		{
 			withOne (Object, idVar(sVar(part_of), parent), self->id)
-				posetl = tl_part_find(self, idVar(self.otherId, model_part_name));
+				posetl = poseParts ? poseParts->Find(self, idVar(self.otherId, model_part_name))
+					: tl_part_find(self, idVar(self.otherId, model_part_name));
 			
 			if (posetl != null_)
 			{

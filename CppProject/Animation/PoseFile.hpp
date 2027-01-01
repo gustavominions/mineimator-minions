@@ -43,8 +43,11 @@ namespace CppProject::PoseFile
 			error = "Could not open pose file.";
 			return false;
 		}
-		const auto bytes = file.read(MaxBytes + 1);
-		if (file.error() != QFileDevice::NoError || bytes.isEmpty() || bytes.size() > MaxBytes ||
+		auto bytes = file.read(MaxBytes + 1);
+		const bool validLength = !bytes.isEmpty() && bytes.size() <= MaxBytes;
+		if (bytes.startsWith("\xef\xbb\xbf"))
+			bytes.remove(0, 3);
+		if (file.error() != QFileDevice::NoError || !validLength || bytes.isEmpty() ||
 			QString::fromUtf8(bytes).toUtf8() != bytes)
 		{
 			error = "Pose file must be UTF-8 and at most 1 MiB.";

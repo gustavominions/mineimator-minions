@@ -320,9 +320,59 @@ namespace CppProject
 			action_toolbar_undo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov,
 				"Lens native undo failed");
+			auto* focal = dialog->findChild<QLineEdit*>("cameraLensFocal");
+			check(focal && original.verticalFov != 37.84929 && focal->text() == "35",
+				"Native stale lens fixture invalid");
+			auto reopenLens = [&](double expectedFov) {
+				const auto amount = global::_app->history_amount;
+				const auto position = global::_app->history_pos;
+				const auto dirty = global::_app->project_changed;
+				const auto marker = global::_app->timeline_marker;
+				const auto cameraSelected = camera->selected, otherSelected = other->selected;
+				const auto cameraKeys = camera->keyframe_select_amount, otherKeys = other->keyframe_select_amount;
+				const auto editing = global::tl_edit;
+				check(CameraLens::OpenEditor(camera, 0) == dialog.data(), "Reopening replaced the pinned lens panel");
+				check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == expectedFov &&
+					CameraLens::Read(other, 24, 0.0, otherNow, error) && otherNow.verticalFov == unrelated.verticalFov &&
+					global::_app->history_amount == amount && global::_app->history_pos == position &&
+					global::_app->project_changed == dirty && global::_app->timeline_marker == marker &&
+					camera->selected == cameraSelected && other->selected == otherSelected &&
+					camera->keyframe_select_amount == cameraKeys && other->keyframe_select_amount == otherKeys &&
+					global::tl_edit == editing, "Reopening lens mutated authored state");
+			};
+			reopenLens(original.verticalFov);
+			check(focal->text().toDouble() == original.focal && preset->currentData().toInt() == 0 &&
+				preview->text().contains(QString::number(original.verticalFov, 'f', 5)),
+				"Lens reopen did not refresh the committed focal after undo");
+			const auto noOpAmount = global::_app->history_amount;
+			const auto noOpPosition = global::_app->history_pos;
+			const auto noOpDirty = global::_app->project_changed;
+			apply->click();
+			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == original.verticalFov &&
+				global::_app->history_amount == noOpAmount && global::_app->history_pos == noOpPosition &&
+				global::_app->project_changed == noOpDirty, "Applying refreshed lens was not a no-op");
+			const QString committedText = focal->text();
+			focal->setText("83.125");
 			action_toolbar_redo(scope);
 			check(CameraLens::Read(camera, 24, 0.0, reading, error) && reading.verticalFov == 37.84929,
 				"Lens native redo failed");
+			reopenLens(37.84929);
+			check(focal->text() == "83.125" && sensor->text() == "24", "Reopening discarded a focal draft");
+			focal->setText(committedText);
+			sensor->setText("36");
+			reopenLens(37.84929);
+			check(focal->text() == committedText && sensor->text() == "36", "Reopening discarded a sensor draft");
+			sensor->setText("24");
+			preset->setCurrentIndex(preset->findData(85));
+			reopenLens(37.84929);
+			check(focal->text() == "85" && sensor->text() == "24" && preset->currentData().toInt() == 85,
+				"Reopening discarded a preset draft");
+			preset->setCurrentIndex(0);
+			focal->setText(committedText);
+			reopenLens(37.84929);
+			check(focal->text().toDouble() == reading.focal,
+				"Restoring committed input did not resume lens refresh");
+			std::fprintf(stderr, "native lens reopen refreshed committed focal and preserved all drafts\n");
 			action_tl_keyframe_create(scope, camera->id, IntType(10));
 			CameraLens::Reading beforeBatch0, beforeBatch10;
 			check(CameraLens::Read(camera, 24, 0.0, beforeBatch0, error) &&
@@ -409,6 +459,103 @@ namespace CppProject
 			check(CameraLens::ReadExposure(camera, 0, resultExposure, error) &&
 				resultExposure["multiplier"].toDouble() == 2.0, "Native exposure redo failed");
 			std::fprintf(stderr, "native camera exposure stops panel and undo history passed\n");
+			auto* exposureApplyKeys = dialog->findChild<QPushButton*>("cameraExposureApplyKeys");
+			check(exposureApplyKeys && exposureApplyKeys->isEnabled(), "Selected exposure key control missing");
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(10));
+			action_tl_keyframe_create(scope, exposureEffect->id, IntType(20));
+			check(CameraLens::ApplyExposures({{camera,10,0},{camera,20,-1}}, resultExposure, error),
+				"Native distinct exposure fixture failed");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope, e_cam_fx_LIGHT_MANAGEMENT), "Native unrelated exposure creation failed");
+			obj_timeline* otherExposure = nullptr;
+			if (const auto* children = FindList(other->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
+						child && child->parent == other->id && child->type == e_tl_type_CAMERA_EFFECT &&
+						child->camera_effect_type == e_cam_fx_LIGHT_MANAGEMENT)
+						otherExposure = child;
+			check(otherExposure, "Native unrelated direct exposure missing");
+			action_tl_keyframe_create(scope, otherExposure->id, IntType(0));
+			check(CameraLens::ApplyExposures({{other,0,2}}, resultExposure, error), "Native unrelated exposure fixture failed");
+			auto findExposureKey = [](obj_timeline* timeline, double frame) -> obj_keyframe* {
+				if (const auto* keys = FindList(timeline->keyframe_list))
+					for (const auto& item : keys->vec)
+						if (auto* key = ObjTypeOpt(obj_keyframe, item.value.ToInt());
+							key && key->timeline == timeline->id && key->position.ToReal() == frame)
+							return key;
+				return nullptr;
+			};
+			auto* exposure0 = findExposureKey(exposureEffect,0);
+			auto* exposure10 = findExposureKey(exposureEffect,10);
+			auto* exposure20 = findExposureKey(exposureEffect,20);
+			auto* unrelatedExposure0 = findExposureKey(otherExposure,0);
+			auto* root0 = findExposureKey(camera,0);
+			check(exposure0 && exposure10 && exposure20 && unrelatedExposure0 && root0, "Native exposure keys missing");
+			const auto rootFov = root0->value.Value(e_value_CAM_FOV).ToReal();
+			auto exposureValues = [&] {
+				const std::array<CameraLens::ExposureTarget,4> rows{{{camera,0,0},{camera,10,0},{camera,20,0},{other,0,0}}};
+				std::array<double,4> values{};
+				for (int i=0; i<4; ++i)
+				{
+					QJsonObject read;
+					check(CameraLens::ReadExposure(rows[i].camera, rows[i].frame, read, error), "Native exposure read failed");
+					values[i] = read["multiplier"].toDouble();
+				}
+				check(root0->value.Value(e_value_CAM_FOV).ToReal() == rootFov, "Exposure batch changed camera FOV");
+				return values;
+			};
+			const std::array<double,4> initialExposure{2,1,0.5,4}, changedExposure{0.25,0.25,0.5,4};
+			check(exposureValues() == initialExposure, "Native distinguishable exposure controls missing");
+			tl_deselect_all();
+			tl_keyframe_select(root0->id);
+			tl_keyframe_select(unrelatedExposure0->id);
+			app_update_tl_edit(scope);
+			auto exposureState = [&] {
+				return std::array<double,4>{global::_app->history_amount, global::_app->history_pos,
+					global::_app->project_changed ? 1.0 : 0.0, global::_app->timeline_marker.ToReal()};
+			};
+			const auto emptyState = exposureState();
+			const auto emptyEditing = global::tl_edit;
+			exposure->setText("-2");
+			exposureApplyKeys->click();
+			check(exposureValues() == initialExposure && exposureState() == emptyState && global::tl_edit == emptyEditing &&
+				exposureStatus->text().contains("1 to 256") && root0->selected && unrelatedExposure0->selected,
+				"Exposure batch accepted only unrelated selected keys");
+			tl_keyframe_select(exposure0->id);
+			tl_keyframe_select(exposure10->id);
+			app_update_tl_edit(scope);
+			auto exposureSelection = [&] {
+				return exposure0->selected && exposure10->selected && !exposure20->selected &&
+					root0->selected && unrelatedExposure0->selected && exposureEffect->keyframe_select_amount == 2 &&
+					otherExposure->keyframe_select_amount == 1 && camera->keyframe_select_amount == 1;
+			};
+			check(exposureSelection(), "Native selected exposure and unrelated keys missing");
+			const auto exposureBatchBefore = exposureState();
+			const auto exposureBatchEditing = global::tl_edit;
+			check(exposureBatchBefore[1] == 0, "Native exposure fixture contains pending redo");
+			exposure->setText("9");
+			exposureApplyKeys->click();
+			check(exposureValues() == initialExposure && exposureState() == exposureBatchBefore && exposureSelection() &&
+				global::tl_edit == exposureBatchEditing && exposureStatus->text().contains("-8 to +8"), "Invalid exposure batch changed native state");
+			exposure->setText("-2");
+			exposureApplyKeys->click();
+			const auto exposureBatchAfter = exposureState();
+			check(exposureValues() == changedExposure && exposureSelection() && exposureStatus->text().contains("2 changed") &&
+				exposureBatchAfter[0] == exposureBatchBefore[0]+1 && exposureBatchAfter[1] == 0 &&
+				exposureBatchAfter[3] == exposureBatchBefore[3] && global::tl_edit == exposureBatchEditing,
+				"Native selected exposure batch did not isolate two keys in one history event");
+			exposureApplyKeys->click();
+			check(exposureValues() == changedExposure && exposureState() == exposureBatchAfter && exposureSelection() &&
+				global::tl_edit == exposureBatchEditing && exposureStatus->text().contains("0 changed"), "Repeated exposure batch changed state");
+			action_toolbar_undo(scope);
+			check(exposureValues() == initialExposure && exposureState()[0] == exposureBatchAfter[0] && exposureState()[1] == 1,
+				"Native selected exposure batch undo did not restore every key");
+			action_toolbar_redo(scope);
+			check(exposureValues() == changedExposure && exposureState()[0] == exposureBatchAfter[0] && exposureState()[1] == 0,
+				"Native selected exposure batch redo did not restore every key");
+			std::fprintf(stderr, "native camera selected effect exposure keys grouped history and isolation passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			auto* subject = createCamera();
@@ -597,6 +744,148 @@ namespace CppProject
 				global::_app->project_changed==shotChanged && firstCamera->selected && !lastCamera->selected,
 				"Native shot jump to start changed authored state");
 			std::fprintf(stderr,"native camera cut sheet navigation moves paused marker without changing authored keys or selection\n");
+			auto* previewCut=shotDialog->findChild<QPushButton*>("cameraShotListPreviewCut");
+			check(previewCut && previewCut->isVisible() && previewCut->isEnabled() &&
+				global::_app->timeline_camera == firstCamera->id, "Native authored cut preview fixture missing");
+			struct ShotKey { IntType id; double frame; ArrType values; };
+			auto shotKeys=[&] {
+				std::vector<ShotKey> keys;
+				for (const auto* cam : {camera,other,subject})
+					if (const auto* list=FindList(cam->keyframe_list))
+						for (const auto& item : list->vec)
+							if (const auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt()))
+								keys.push_back({key->id,key->position.ToReal(),key->value.Arr()});
+				return keys;
+			};
+			auto sameShotKeys=[&](const std::vector<ShotKey>& expected) {
+				const auto actual=shotKeys();
+				if (actual.size()!=expected.size()) return false;
+				for (size_t i=0; i<actual.size(); ++i)
+				{
+					if (actual[i].id!=expected[i].id || actual[i].frame!=expected[i].frame ||
+						!(actual[i].values==expected[i].values)) return false;
+					for (IntType v=0; v<actual[i].values.Size(); ++v)
+						if (actual[i].values.ValueRef(v).GetType()!=expected[i].values.ValueRef(v).GetType()) return false;
+				}
+				return true;
+			};
+			auto allSelectionCleared=[] {
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (const auto* tl=ObjTypeOpt(obj_timeline,id); tl && tl->selected) return false;
+				for (IntType id : Object::GetAll(ID_obj_keyframe))
+					if (const auto* key=ObjTypeOpt(obj_keyframe,id); key && key->selected) return false;
+				return global::tl_edit_amount == 0;
+			};
+			const auto originalShotKeys=shotKeys();
+			check(sameShotKeys(originalShotKeys), "Native shot key snapshot is not exact");
+			QJsonObject staleCut;
+			check(CameraLens::ApplyCut(firstCamera,0,staleCut,error) && staleCut["authored_camera_save_id"].toString()==firstId,
+				"Native stale exclusive cut fixture failed");
+			const auto staleKeys=shotKeys();
+			const auto staleHistory=global::_app->history_amount;
+			const auto staleCursor=global::_app->history_pos;
+			const auto staleDirty=global::_app->project_changed;
+			const auto staleMarker=global::_app->timeline_marker;
+			previewCut->click();
+			check(sameShotKeys(staleKeys) && global::_app->history_amount==staleHistory &&
+				global::_app->history_pos==staleCursor && global::_app->project_changed==staleDirty &&
+				global::_app->timeline_marker==staleMarker && firstCamera->selected && !lastCamera->selected &&
+				shotStatus->text().contains("Authored cut changed"), "Stale authored cut preview changed editor state");
+			action_toolbar_undo(scope);
+			check(sameShotKeys(originalShotKeys), "Native stale cut undo lost authored keys");
+			tl_deselect_all();
+			obj_keyframe* firstShotKey=nullptr;
+			if (const auto* keys=FindList(firstCamera->keyframe_list))
+				for (const auto& item : keys->vec)
+					if (auto* key=ObjTypeOpt(obj_keyframe,item.value.ToInt()); key && key->position.ToReal()==0)
+						firstShotKey=key;
+			check(firstShotKey, "Native cut preview selected key missing");
+			tl_keyframe_select(firstShotKey->id);
+			app_update_tl_edit(scope);
+			app_update_animate(scope,false,null_,true);
+			shotRefresh->click();
+			shotNext->click();
+			rows->selectRow(0);
+			const auto previewHistory=global::_app->history_amount;
+			const auto previewCursor=global::_app->history_pos;
+			const auto previewDirty=global::_app->project_changed;
+			const auto previewMarker=global::_app->timeline_marker;
+			check(rows->item(0,1)->text()=="unaligned" && !previewCut->isEnabled() && go->isEnabled(),
+				"Unaligned row allows authored preview");
+			previewCut->click();
+			check(global::_app->timeline_marker==previewMarker && firstShotKey->selected && firstCamera->selected &&
+				global::_app->history_amount==previewHistory && global::_app->history_pos==previewCursor &&
+				global::_app->project_changed==previewDirty && sameShotKeys(originalShotKeys),
+				"Disabled unaligned preview changed state");
+			go->click();
+			check(global::_app->timeline_marker!=0 && firstShotKey->selected && firstCamera->selected &&
+				global::_app->timeline_camera==firstCamera->id, "Native preview override did not survive ordinary Go");
+			shotPrevious->click();
+			rows->selectRow(0);
+			check(previewCut->isEnabled() && rows->item(0,3)->text().contains("selection override"),
+				"Native exclusive override row missing");
+			previewCut->click();
+			QJsonObject previewedCut;
+			check(global::_app->timeline_marker==0 && !global::_app->timeline_playing && allSelectionCleared() &&
+				global::_app->timeline_camera==lastCamera->id && sameShotKeys(originalShotKeys) &&
+				global::_app->history_amount==previewHistory && global::_app->history_pos==previewCursor &&
+				global::_app->project_changed==previewDirty && CameraLens::ReadCut(0,previewedCut,error) &&
+				previewedCut["authored_camera_save_id"].toString()==lastId && !previewedCut["selection_override"].toBool() &&
+				previewedCut["native_camera_with_current_selection"].toString()==lastId &&
+				rows->currentRow()==0 && !rows->item(0,3)->text().contains("selection override"),
+				"Authored cut preview did not resolve the native override without authoring");
+			tl_select(ScopeAny(firstCamera->id));
+			app_update_tl_edit(scope);
+			app_update_animate(scope,false,null_,true);
+			shotRefresh->click();
+			QJsonObject unlockedSheet, unlockedCut;
+			check(CameraLens::ReadCutSheet(0,8,unlockedSheet,error) && CameraLens::ReadCut(0,unlockedCut,error),
+				"Native unlocked cut control missing");
+			check(!lastCamera->lock && lastCamera != firstCamera, "Native lock fixture not distinct");
+			action_tl_lock(scope,lastCamera->id);
+			check(lastCamera->lock && firstCamera->selected && !lastCamera->selected, "Native camera lock did not apply");
+			const auto lockedHistory=global::_app->history_amount;
+			const auto lockedChanged=global::_app->project_changed;
+			const auto lockedMarker=global::_app->timeline_marker;
+			QJsonObject lockedSheet, lockedCut;
+			check(CameraLens::ReadCutSheet(0,8,lockedSheet,error) && lockedSheet==unlockedSheet &&
+				CameraLens::ReadCut(0,lockedCut,error) && lockedCut==unlockedCut, "Native locked inspection changed cut data");
+			shotRefresh->click();
+			const auto lockedFrames=lockedSheet["frames"].toArray();
+			check(rows->rowCount()==lockedFrames.size() && shotNext->isEnabled(), "Native locked cut sheet did not refresh");
+			for (int i=0; i<lockedFrames.size(); ++i)
+			{
+				const auto row=lockedFrames[i].toObject();
+				check(rows->item(i,0)->text().toDouble()==row["frame"].toDouble() &&
+					rows->item(i,1)->text()==row["status"].toString(), "Native locked cut sheet row changed");
+			}
+			check(global::_app->history_amount==lockedHistory && global::_app->project_changed==lockedChanged &&
+				global::_app->timeline_marker==lockedMarker, "Native locked inspection mutated scene");
+			shotNext->click();
+			rows->selectRow(0);
+			const double lockedDestination=rows->item(0,0)->text().toDouble();
+			check(go->isEnabled() && lockedDestination!=lockedMarker, "Locked cut sheet jump fixture missing");
+			go->click();
+			check(global::_app->timeline_marker==lockedDestination && global::_app->history_amount==lockedHistory &&
+				global::_app->project_changed==lockedChanged && lastCamera->lock && firstCamera->selected && !lastCamera->selected,
+				"Native locked cut sheet jump changed authored state");
+			cutApply->click();
+			check(global::_app->history_amount==lockedHistory && global::_app->timeline_marker==lockedDestination &&
+				lastCamera->lock && cutStatus->text().contains("unlocked"), "Locked cut authoring was not rejected");
+			std::fprintf(stderr,"native locked camera cut sheet refresh and marker jump preserve lock and history\n");
+			const auto lockedShotKeys=shotKeys();
+			const auto lockedCursor=global::_app->history_pos;
+			shotPrevious->click();
+			rows->selectRow(0);
+			check(previewCut->isEnabled() && firstCamera->selected && global::_app->timeline_camera==firstCamera->id,
+				"Native locked authored preview fixture unavailable");
+			previewCut->click();
+			check(global::_app->timeline_marker==0 && !global::_app->timeline_playing && lastCamera->lock &&
+				global::_app->timeline_camera==lastCamera->id && allSelectionCleared() && sameShotKeys(lockedShotKeys) &&
+				global::_app->history_amount==lockedHistory && global::_app->history_pos==lockedCursor &&
+				global::_app->project_changed==lockedChanged && shotStatus->text().contains("Authored cut preview"),
+				"Native locked authored cut preview changed state or failed to resolve camera");
+			std::fprintf(stderr,"native authored cut preview resolves actual camera override without authored changes, stale and locked controls passed\n");
 			project_reset(scope);
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

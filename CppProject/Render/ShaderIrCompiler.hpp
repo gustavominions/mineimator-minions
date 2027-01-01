@@ -41,7 +41,7 @@ namespace CppProject::MaterialGraph
 			if (compiled.checker && compiled.checker->spatial)
 			{
 				const auto& c = *compiled.checker;
-				os << "    " << vec2Type << " cell = floor(vUv * " << float(c.cells) << ");\n";
+				os << "    " << vec2Type << " cell = floor(" << fractFn << "(vUv) * " << float(c.cells) << ");\n";
 				os << "    float chk = " << fractFn << "((cell.x + cell.y) * 0.5) * 2.0;\n";
 				os << "    outTint = " << mixFn << "(" << vec3Type << "("
 				   << c.tint[0][0] / 255.0 << ", " << c.tint[0][1] / 255.0 << ", " << c.tint[0][2] / 255.0 << "), "
@@ -52,14 +52,26 @@ namespace CppProject::MaterialGraph
 			{
 				const auto& g = *compiled.gradient;
 				const char* coord = g.axis == GradientAxis::U ? "vUv.x" : "vUv.y";
+				os << "    float local = " << fractFn << "(" << coord << ");\n";
 				if (g.pattern == GradientPattern::Stripes)
-					os << "    float pat = step(0.5, " << fractFn << "(" << coord << " * " << float(g.steps) << "));\n";
+				{
+					const float bands = float(g.steps * 2);
+					os << "    float bin = min(" << bands - 1.0f << ", floor(local * " << bands << "));\n";
+					os << "    float pat = " << fractFn << "(bin * 0.5) * 2.0;\n";
+					os << "    outTint = " << mixFn << "(" << vec3Type << "("
+					   << g.tint[0][0] / 255.0 << ", " << g.tint[0][1] / 255.0 << ", " << g.tint[0][2] / 255.0 << "), "
+					   << vec3Type << "("
+					   << g.tint[1][0] / 255.0 << ", " << g.tint[1][1] / 255.0 << ", " << g.tint[1][2] / 255.0 << "), pat);\n";
+				}
 				else
-					os << "    float pat = floor(clamp(" << coord << ", 0.0, 0.999999) * " << float(g.steps) << ") / " << float(g.steps - 1) << ";\n";
-				os << "    outTint = " << mixFn << "(" << vec3Type << "("
-				   << g.tint[0][0] / 255.0 << ", " << g.tint[0][1] / 255.0 << ", " << g.tint[0][2] / 255.0 << "), "
-				   << vec3Type << "("
-				   << g.tint[1][0] / 255.0 << ", " << g.tint[1][1] / 255.0 << ", " << g.tint[1][2] / 255.0 << "), pat);\n";
+				{
+					const float denominator = float(g.steps - 1);
+					os << "    float bin = min(" << denominator << ", floor(local * " << float(g.steps) << "));\n";
+					os << "    " << vec3Type << " numerator = " << vec3Type << "("
+					   << float(g.tint[0][0]) << ", " << float(g.tint[0][1]) << ", " << float(g.tint[0][2]) << ") * (" << denominator << " - bin) + "
+					   << vec3Type << "(" << float(g.tint[1][0]) << ", " << float(g.tint[1][1]) << ", " << float(g.tint[1][2]) << ") * bin;\n";
+					os << "    outTint = floor((numerator + " << float((g.steps - 1) / 2) << ") / " << denominator << ") / 255.0;\n";
+				}
 			}
 			else
 				os << "    outTint = " << vec3Type << "(" << d[0] << ", " << d[1] << ", " << d[2] << ");\n";

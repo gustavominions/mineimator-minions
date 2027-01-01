@@ -91,6 +91,9 @@ namespace CppProject::Render
 		else
 			probes = {{c, {target.min.x, c.y, target.min.z}, {target.max.x, c.y, target.min.z},
 				{target.min.x, c.y, target.max.z}, {target.max.x, c.y, target.max.z}}};
+		const bool cameraInside = camPos.x >= target.min.x && camPos.x <= target.max.x &&
+			camPos.y >= target.min.y && camPos.y <= target.max.y &&
+			camPos.z >= target.min.z && camPos.z <= target.max.z;
 		int visibleCount = 0;
 		OcclusionResult res;
 		for (const auto& pt : probes)
@@ -99,12 +102,19 @@ namespace CppProject::Render
 			const double dist = Length(delta);
 			if (dist < 1e-6) { ++visibleCount; continue; }
 			const Vec3d dir = delta * (1.0 / dist);
+			double maxT = dist;
+			if (!cameraInside)
+			{
+				double entry = 0;
+				if (RayIntersectsBox(camPos, dir, std::numeric_limits<double>::infinity(), target, entry))
+					maxT = std::min(dist, entry);
+			}
 			bool blocked = false;
 			for (const auto& b : blockers)
 			{
 				if (b.id == target.id) continue;
 				double hitT = 0;
-				if (RayIntersectsBox(camPos, dir, dist, b, hitT))
+				if (RayIntersectsBox(camPos, dir, maxT, b, hitT))
 				{
 					blocked = true;
 					if (std::find(res.occluderIds.begin(), res.occluderIds.end(), b.id) == res.occluderIds.end())
@@ -134,7 +144,15 @@ namespace CppProject::Render
 		const double midX = 0.5 * (charA.x + charB.x), midY = 0.5 * (charA.y + charB.y);
 		out.sideShotA = ax * (camShotA.y - charA.y) - ay * (camShotA.x - charA.x);
 		out.sideShotB = ax * (camShotB.y - charA.y) - ay * (camShotB.x - charA.x);
-		out.crossed180Axis = (out.sideShotA * out.sideShotB) < -1e-6;
+		const double axisLength = std::hypot(ax, ay);
+		if (axisLength > 0.0)
+		{
+			const double sideA = out.sideShotA / axisLength;
+			const double sideB = out.sideShotB / axisLength;
+			constexpr double epsilon = 1e-6;
+			out.crossed180Axis = (sideA < -epsilon && sideB > epsilon) ||
+				(sideB < -epsilon && sideA > epsilon);
+		}
 		const Vec3d vA = Normalize({camShotA.x - midX, camShotA.y - midY, 0.0});
 		const Vec3d vB = Normalize({camShotB.x - midX, camShotB.y - midY, 0.0});
 		const double cosAng = std::clamp(Dot(vA, vB), -1.0, 1.0);

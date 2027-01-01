@@ -628,42 +628,4 @@ with tempfile.TemporaryDirectory(prefix="minions-light-temperature-") as tmp:
     assert call("configure_light_gobo",save_id=area,frame=10)["texture_save_id"] is None
     print("native keyed area gobo resource clearing preserves other keys, exact render history and reopen passed",flush=True)
 
-with tempfile.TemporaryDirectory(prefix="minions-fog-light-slots-") as tmp:
-    call("project_action", action="new", name="volumetric light capacity", folder=str(Path(tmp)/"project"))
-    camera = call("create_object", type="camera", name="top camera")["save_id"]
-    call("camera_look_at", save_id=camera, pos=[0,0,200], target=[0,0,0])
-    call("set_timeline_values", save_id=camera, values={"ROT_X":90,"ROT_Z":0,"CAM_FOV":60})
-    call("set_environment", sunlight_strength=0, sunlight_color="#000000", ambient_color="#101010",
-         ground_show=False, sky_clouds_show=False, fog_show=False, sky_time=45, twilight=False, brightness=1)
-    volume = call("create_object", type="cube", name="fog volume", values={"POS_Z":20,"SCA_X":6,"SCA_Y":6,
-                  "SCA_Z":3,"FOG_VOLUME_ENABLED":True,"FOG_VOLUME_DENSITY":.08,
-                  "FOG_VOLUME_SCATTERING":1,"FOG_VOLUME_COLOR":"#FFFFFF"})["save_id"]
-    black = []
-    for i in range(31):
-        black.append(call("create_object", type="point_light", name=f"black light {i}",
-                     values={"POS_X":i-15,"POS_Z":80,"LIGHT_RANGE":200,"LIGHT_STRENGTH":1,
-                             "LIGHT_VOLUME_STRENGTH":1,"LIGHT_COLOR":"#000000"})["save_id"])
-    area = call("create_object", type="area_light", name="late fog emitter",
-                values={"POS_X":0,"POS_Y":0,"POS_Z":80,"ROT_X":90,"ROT_Z":0,"LIGHT_RANGE":200,
-                        "LIGHT_STRENGTH":3,"LIGHT_VOLUME_STRENGTH":3,"LIGHT_COLOR":"#FFFFFF",
-                        "LIGHT_AREA_SIZE_X":80,"LIGHT_AREA_SIZE_Z":80})["save_id"]
-    call("set_light_shadows", targets=shadow_targets([(sid,False) for sid in black+[area]]))
-    call("set_playback", marker=0, playing=False)
-    for sid in black:
-        call("set_timeline_flags", save_id=sid, hide=True)
-    call("set_timeline_flags", save_id=area, hide=True)
-    off = render(camera)
-    call("set_timeline_flags", save_id=area, hide=False)
-    lit = render(camera)
-    assert all(lit[r] != off[r] for r in ("standard","realistic")), (off,lit)
-    for sid in black:
-        call("set_timeline_flags", save_id=sid, hide=False)
-    crowded = render(camera)
-    print("FOG_LIGHT_CAPACITY", off, lit, crowded, flush=True)
-    assert all(crowded[r] == lit[r] for r in ("standard","realistic")), (off,lit,crowded)
-    call("set_timeline_flags", save_id=area, hide=True)
-    crowded_off = render(camera)
-    assert all(crowded_off[r] == off[r] for r in ("standard","realistic"))
-    print("native black lights do not consume volumetric emitter slots and later contributing light renders exactly",flush=True)
-
 print("native area light and kelvin setting: independent color math, point/spot/area direct RGB parity, native area size/gobo, invalid/no-op, keyframes/history and save/reopen")

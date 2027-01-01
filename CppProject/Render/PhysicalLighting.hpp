@@ -55,30 +55,41 @@ namespace CppProject::Render
 		int maxSteps = 64)
 	{
 		VolumeRayResult res;
-		if (!(maxDist > 0.0) || maxSteps <= 0)
+		if (!(maxDist > 0.0) || !std::isfinite(maxDist) || maxSteps <= 0)
 			return res;
-		const double sigmaT = std::max(0.0, vol.sigmaA) + std::max(0.0, vol.sigmaS);
+		const double sigmaS = std::max(0.0, vol.sigmaS);
+		const double sigmaT = std::max(0.0, vol.sigmaA) + sigmaS;
 		if (sigmaT <= 0.0 && vol.emission[0] == 0.0 && vol.emission[1] == 0.0 && vol.emission[2] == 0.0)
 			return res;
-		const double ds = maxDist / double(maxSteps);
-		const double cosTheta = dirUnit[0] * lightDirUnit[0] + dirUnit[1] * lightDirUnit[1] + dirUnit[2] * lightDirUnit[2];
-		const double phase = HenyeyGreenstein(cosTheta, vol.anisotropyG);
 
-		for (int i = 0; i < maxSteps; ++i)
+		double entry = 0.0, exit = maxDist;
+		for (int axis = 0; axis < 3; ++axis)
 		{
-			const double t = (double(i) + 0.5) * ds;
-			const std::array<double, 3> p{origin[0] + dirUnit[0] * t, origin[1] + dirUnit[1] * t, origin[2] + dirUnit[2] * t};
-			++res.stepsTaken;
-			if (!vol.Contains(p))
+			if (vol.min[axis] > vol.max[axis])
+				return res;
+			if (dirUnit[axis] == 0.0)
+			{
+				if (origin[axis] < vol.min[axis] || origin[axis] > vol.max[axis])
+					return res;
 				continue;
-			const double stepTrans = std::exp(-sigmaT * ds);
-			const double scatterFactor = vol.sigmaS * phase * ds;
-			for (int c = 0; c < 3; ++c)
-				res.inScattered[c] += res.transmittance * (vol.emission[c] * ds + scatterFactor * vol.scatterAlbedo[c] * lightRadiance[c]);
-			res.transmittance *= stepTrans;
-			if (res.transmittance < 1e-4)
-				break; // early exit
+			}
+			const double a = (vol.min[axis] - origin[axis]) / dirUnit[axis];
+			const double b = (vol.max[axis] - origin[axis]) / dirUnit[axis];
+			entry = std::max(entry, std::min(a, b));
+			exit = std::min(exit, std::max(a, b));
+			if (!(exit > entry))
+				return res;
 		}
+
+		const double length = exit - entry;
+		const double tau = sigmaT * length;
+		res.transmittance = std::exp(-tau);
+		const double integral = sigmaT > 0.0 ? -std::expm1(-tau) / sigmaT : length;
+		const double cosTheta = dirUnit[0] * lightDirUnit[0] + dirUnit[1] * lightDirUnit[1] + dirUnit[2] * lightDirUnit[2];
+		const double scatter = sigmaS * integral * HenyeyGreenstein(cosTheta, vol.anisotropyG);
+		for (int c = 0; c < 3; ++c)
+			res.inScattered[c] = vol.emission[c] * integral + scatter * vol.scatterAlbedo[c] * lightRadiance[c];
+		res.stepsTaken = 1;
 		return res;
 	}
 
@@ -112,19 +123,22 @@ namespace CppProject::Render
 			return {0.0, 0.0, 0.0};
 		std::array<double, 3> accum{0.0, 0.0, 0.0};
 		double weightSum = 0.0;
-		const int stepY = std::max(1, height / 16);
-		const int stepX = std::max(1, width / 32);
-		for (int y = 0; y < height; y += stepY)
+		std::vector<std::array<double, 2>> longitude(static_cast<std::size_t>(width));
+		for (int x = 0; x < width; ++x)
+		{
+			const double u = (double(x) + 0.5) / double(width);
+			const double phi = u * 2.0 * Pi + rotationRad;
+			longitude[x] = {std::cos(phi), std::sin(phi)};
+		}
+		for (int y = 0; y < height; ++y)
 		{
 			const double v = (double(y) + 0.5) / double(height);
 			const double theta = v * Pi; // [0, pi] from +Z pole to -Z pole
 			const double sinT = std::sin(theta);
 			const double cosT = std::cos(theta);
-			for (int x = 0; x < width; x += stepX)
+			for (int x = 0; x < width; ++x)
 			{
-				const double u = (double(x) + 0.5) / double(width);
-				const double phi = u * 2.0 * Pi + rotationRad;
-				const std::array<double, 3> dir{sinT * std::cos(phi), sinT * std::sin(phi), cosT};
+				const std::array<double, 3> dir{sinT * longitude[x][0], sinT * longitude[x][1], cosT};
 				const double ndotl = dir[0] * normalUnit[0] + dir[1] * normalUnit[1] + dir[2] * normalUnit[2];
 				if (ndotl <= 0.0) continue;
 				const double w = ndotl * sinT;

@@ -27,6 +27,7 @@ namespace CppProject
 		uint64_t total = 0;
 		uint64_t skippedFrames = 0;
 		bool resumeExisting = false;
+		bool resumeReplayFrame = false;
 		uint64_t completedSamples = 0;
 		int lastFrameSamples = 0;
 		int sampleOverride = 0;
@@ -53,7 +54,9 @@ namespace CppProject
 				!std::isfinite(start) || !std::isfinite(end))
 				return 0;
 
-			double count = std::ceil((end - start) / tempo * fps);
+			const double span = end - start;
+			const double scaled = span * fps;
+			double count = std::ceil(std::isfinite(scaled) ? scaled / tempo : span / tempo * fps);
 			if (!std::isfinite(count) || count >= 0x1p53)
 				return 0;
 			return count > 1 ? uint64_t(count) : 1;
@@ -81,6 +84,7 @@ namespace CppProject
 			total = count;
 			skippedFrames = 0;
 			resumeExisting = false;
+			resumeReplayFrame = false;
 			completedSamples = 0;
 			lastFrameSamples = 0;
 			sampleOverride = 0;
@@ -161,6 +165,7 @@ namespace CppProject
 			if (phase == ExportPhase::Running)
 			{
 				++frames;
+				resumeReplayFrame = false;
 				lastFrameIterations = currentFrameIterations;
 				currentFrameIterations = 0;
 				if (sampleOverride && samples > 0)

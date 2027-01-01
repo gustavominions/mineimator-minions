@@ -32,14 +32,18 @@ def call(name, /, *, error=False, **args):
     return result if error else json.loads(result["content"][0]["text"])
 
 
-def tone(path, count, frequency):
-    samples = [(round(12000 * math.sin(2 * math.pi * frequency * i / rate)),
-                round(-8000 * math.sin(2 * math.pi * frequency * i / rate))) for i in range(count)]
+def write_pcm(path, samples):
     with wave.open(str(path), "wb") as output:
         output.setnchannels(2)
         output.setsampwidth(2)
         output.setframerate(rate)
         output.writeframes(b"".join(struct.pack("<hh", *pair) for pair in samples))
+
+
+def tone(path, count, frequency):
+    samples = [(round(12000 * math.sin(2 * math.pi * frequency * i / rate)),
+                round(-8000 * math.sin(2 * math.pi * frequency * i / rate))) for i in range(count)]
+    write_pcm(path, samples)
     return samples
 
 
@@ -110,6 +114,22 @@ with tempfile.TemporaryDirectory(prefix="minions-audio-controls-") as tmp:
     b = ready(second["filename"])
     waveform(a, first_samples, first["filename"])
     waveform(b, second_samples, second["filename"])
+    mixed_samples = []
+    for i in range(441 * 7 + 17):
+        group, j = divmod(i, 441)
+        left = (97 * j + 101 * group) % 30001
+        right = (79 * j + 59 * group) % 30001
+        signs = group % 4
+        mixed_samples.append(((-left, -right), (left, right), (0, 0), (left, -right))[signs])
+    mixed_samples[440] = (-32768, -1)
+    mixed_samples[441] = (1, 32767)
+    mixed_samples[2047] = (-32768, 0)
+    mixed_samples[2048] = (0, -32767)
+    mixed_samples[-1] = (-32768, 32767)
+    write_pcm(root / "mixed-peaks.wav", mixed_samples)
+    mixed = call("import_asset", path=str(root / "mixed-peaks.wav"), type="sound")
+    waveform(ready(mixed["filename"]), mixed_samples, mixed["filename"])
+    print("native waveform signed extrema, crossed packet buckets and partial tail verified")
     call("get_audio_waveform", resource_save_id="minecraft", error=True)
     audio = call("create_object", type="audio_track", name="typed-audio")["save_id"]
     other = call("create_object", type="cube", name="unrelated")["save_id"]

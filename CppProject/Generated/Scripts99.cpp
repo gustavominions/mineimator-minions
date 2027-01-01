@@ -10,6 +10,11 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
+#include <functional>
+#include <queue>
+#include <QSet>
+#include <utility>
+#include <vector>
 
 namespace CppProject
 {
@@ -527,6 +532,51 @@ namespace CppProject
 		return false;
 	}
 	
+	static bool tl_update_matrix_order_remaining(IntType tlamount, IntType indexmap,
+		const ArrType& dependencies, const ArrType& ordered, IntType count, ArrType& result)
+	{
+		using Entry = std::pair<IntType, IntType>;
+		std::vector<IntType> pending(size_t(tlamount), 0);
+		std::vector<std::vector<IntType>> following(static_cast<size_t>(tlamount));
+		for (IntType v = 0; v < tlamount; ++v)
+		{
+			if (ordered.BoolValue(v))
+				continue;
+			const auto& deps = dependencies.ValueRef(v).Arr();
+			for (IntType j = 0; j < deps.Size(); ++j)
+			{
+				const IntType u = DsMap(indexmap).Value(deps.ValueRef(j));
+				if (u < 0 || u >= tlamount)
+					return false;
+				if (!ordered.BoolValue(u))
+				{
+					++pending[size_t(v)];
+					following[size_t(u)].push_back(v);
+				}
+			}
+		}
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> ready;
+		for (IntType v = 0; v < tlamount; ++v)
+			if (!ordered.BoolValue(v) && pending[size_t(v)] == 0)
+				ready.emplace(0, v);
+		std::vector<IntType> sequence;
+		sequence.reserve(size_t(tlamount - count));
+		while (!ready.empty())
+		{
+			const auto [pass, u] = ready.top();
+			ready.pop();
+			sequence.push_back(u);
+			for (IntType v : following[size_t(u)])
+				if (--pending[size_t(v)] == 0)
+					ready.emplace(pass + (v <= u), v);
+		}
+		if (sequence.size() != size_t(tlamount - count))
+			return false;
+		for (IntType v : sequence)
+			result.Append(DsList(global::_app->project_timeline_list).Value(v));
+		return true;
+	}
+
 	VarType tl_update_matrix_order(IntType tlamount)
 	{
 		BoolType hasmatrixtarget;
@@ -606,6 +656,7 @@ namespace CppProject
 			matrix_dependencies[i] = dependencies;
 		}
 		matrixordercount = IntType(0);
+		bool remainingChecked = false;
 		while (matrixordercount < tlamount)
 		{
 			BoolType matrixorderadded;
@@ -632,6 +683,14 @@ namespace CppProject
 					matrixordercount++;
 					matrixorderadded = true;
 				}
+			}
+			if (!remainingChecked)
+			{
+				remainingChecked = true;
+				if (matrixorderadded && tlamount - matrixordercount >= 128 &&
+					tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
+						matrix_ordered, matrixordercount, matrix_order))
+					break;
 			}
 			if (!matrixorderadded)
 			{
@@ -687,8 +746,65 @@ namespace CppProject
 		return matrix_order;
 	}
 	
+	int PoseDeferStageCandidate=0;
+	bool PoseDeferStageProfile=false,PoseDeferStageOracle=false;
+	qint64 PoseDeferStageQueries=0,PoseDeferStageLegacySpan=0,PoseDeferStageIndexed=0,PoseDeferStageBuilds=0;
+	QVector<IntType> PoseDeferStageSkipped;
+
+	struct PoseDeferStageLookup
+	{
+		static bool compatible(const VarType& v)
+		{
+			return v.IsInt()&&!v.IsVariantRef()&&v.Int()>=-(IntType(1)<<53)&&v.Int()<=(IntType(1)<<53);
+		}
+		void Append(const VarType& value)
+		{
+			if(!ready)return;
+			if(!compatible(value)){ready=false;valid=false;ids.clear();return;}
+			ids.insert(value.Int());
+			++indexedSize;
+		}
+		bool Contains(VarType value)
+		{
+			const auto& values=global::_app->project_inherit_pose_array;
+			if(PoseDeferStageProfile)++PoseDeferStageQueries;
+			if(PoseDeferStageCandidate&&compatible(value)&&values.Size()>=64&&valid)
+			{
+				if(ready&&indexedSize!=values.Size()){ready=false;ids.clear();valid=false;}
+				if(!ready&&valid&&++queries>=64)
+				{
+					ids.reserve(values.Size());
+					for(IntType i=0;i<values.Size();++i)
+					{
+						const VarType& v=values.ValueRef(i);
+						if(!compatible(v)){valid=false;ids.clear();break;}
+						ids.insert(v.Int());
+					}
+					ready=valid;
+					indexedSize=values.Size();
+					if(PoseDeferStageProfile&&ready)++PoseDeferStageBuilds;
+				}
+				if(ready)
+				{
+					if(PoseDeferStageProfile)++PoseDeferStageIndexed;
+					const bool found=ids.contains(value.Int());
+					if(PoseDeferStageOracle&&found!=bool(array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array),VarType::CreateRef(value))))
+						qFatal("native pose deferral indexed membership changed");
+					return found;
+				}
+			}
+			if(PoseDeferStageProfile)PoseDeferStageLegacySpan+=values.Size();
+			return array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array),VarType::CreateRef(value));
+		}
+		QSet<IntType> ids;
+		IntType indexedSize=0;
+		int queries=0;
+		bool ready=false,valid=true;
+	};
+
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
+		PoseDeferStageLookup poseDeferred;
 		IntType tlamount, start;
 		BoolType matrixchanged, viewupdate, worldupdate;
 		VarType matrix_order;
@@ -747,7 +863,11 @@ namespace CppProject
 			if (updateik && !updatepose && (idVar(curtl, type) == e_tl_type_CHARACTER || idVar(curtl, type) == e_tl_type_EQUIPMENT || idVar(curtl, type) == e_tl_type_SPECIAL_BLOCK || idVar(curtl, type) == e_tl_type_MODEL))
 				for (IntType t = IntType(0); t < ds_list_size(idInt(curtl, tree_list)); t++)
 					if (idVar(DsList(idInt(curtl, tree_list)).Value(t), inherit_pose) > 0)
-						global::_app->project_inherit_pose_array.Append(DsList(idInt(curtl, tree_list)).Value(t));
+					{
+						const VarType child=DsList(idInt(curtl, tree_list)).Value(t);
+						global::_app->project_inherit_pose_array.Append(child);
+						poseDeferred.Append(child);
+					}
 			if (idVar(curtl, value).Value(e_value_MODIFIER_SHAKE) > 0 && idBool(curtl, modifier_shake_update))
 			{
 				idBool(curtl, update_matrix) = true;
@@ -760,8 +880,9 @@ namespace CppProject
 				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
-			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl)))
+			if (updateik && !updatepose && (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) && poseDeferred.Contains(curtl))
 			{
+				if(PoseDeferStageOracle)PoseDeferStageSkipped.append(curtl.ToInt());
 				idBool(curtl, update_matrix) = false;
 				continue;
 			}
@@ -970,7 +1091,10 @@ namespace CppProject
 								sVar(matrix)[MAT_X + axis] = (abs(posbasisdet) > 0.000001 ? RealType(constrainedposmat.RealValue(MAT_X + axis)) : RealType(copyposbefore.RealValue(axis)));
 						}
 					}
-					if (sBool(modifier_values_applied) && sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)
+					const bool lookatApplied = sBool(modifier_values_applied) &&
+						sVar(value).Value(e_value_LOOK_AT_TARGET) != null_ &&
+						sVar(value).Value(e_value_LOOK_AT_BLEND) != IntType(0);
+					if (lookatApplied)
 					{
 						MatrixType lookmat;
 						ArrType lookrot;
@@ -985,7 +1109,7 @@ namespace CppProject
 						sVar(matrix) = matrix_multiply(lookrot, sVar(matrix));
 						sMat(matrix_rotation) = lookrot;
 					}
-					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_ || sVar(value).Value(e_value_LOOK_AT_TARGET) != null_)) || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
+					if ((sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_)) || lookatApplied || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied)
 					{
 						sVar(world_pos) = matrix_position(sVar(matrix));
 						if (!copyrotation)
@@ -994,22 +1118,6 @@ namespace CppProject
 							matrix_remove_scale(VarType::CreateRef(sMat(matrix_rotation)));
 						}
 						sMat(matrix_render) = matrix_multiply(matrix_create(point3D_mul(sVar(rot_point_render), -IntType(1)), vec3(IntType(0)), vec3(IntType(1))), sVar(matrix));
-					}
-					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_)
-					{
-						ArrType targetrot, bendik;
-						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
-						targetrot[MAT_X] = IntType(0);
-						targetrot[MAT_Y] = IntType(0);
-						targetrot[MAT_Z] = IntType(0);
-						matrix_remove_scale(VarType::CreateRef(targetrot));
-						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
-						for (IntType axis = X_; axis <= Z_; axis++)
-						{
-							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
-							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
-						}
-						updateflags = (IntType)updateflags | (IntType)e_tl_update_BEND;
 					}
 					if (sVec(bend_pose_inherit).Real(X_) != posebend.Real(X_) || sVec(bend_pose_inherit).Real(Y_) != posebend.Real(Y_) || sVec(bend_pose_inherit).Real(Z_) != posebend.Real(Z_))
 					{
@@ -1077,6 +1185,22 @@ namespace CppProject
 					sArr(value_inherit)[e_value_BEND_ANGLE_X] = sVar(value).Value(e_value_BEND_ANGLE_X) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Y] = sVar(value).Value(e_value_BEND_ANGLE_Y) * (IntType(1) - ikblend);
 					sArr(value_inherit)[e_value_BEND_ANGLE_Z] = sVar(value).Value(e_value_BEND_ANGLE_Z) * (IntType(1) - ikblend);
+					if (sBool(modifier_values_applied) && sVar(type) == e_tl_type_MODEL_PART && sVar(model_part) != null_ && sVar(value).Value(e_value_BEND_IK_TARGET) != null_ &&
+						sVar(value).Value(e_value_BEND_IK_INFLUENCE) != IntType(0))
+					{
+						ArrType targetrot, bendik;
+						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
+						targetrot[MAT_X] = IntType(0);
+						targetrot[MAT_Y] = IntType(0);
+						targetrot[MAT_Z] = IntType(0);
+						matrix_remove_scale(VarType::CreateRef(targetrot));
+						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
+						for (IntType axis = X_; axis <= Z_; axis++)
+						{
+							RealType bendangle = bendik.RealValue(axis) * ((idArr(sVar(model_part), bend_invert).RealValue(axis) > 0) ? RealType(-IntType(1)) : RealType(IntType(1))) * sVar(value).Value(e_value_BEND_IK_INFLUENCE);
+							sArr(value_inherit)[e_value_BEND_ANGLE_X + axis] = bendangle;
+						}
+					}
 					if (sVar(type) == e_tl_type_MODEL_PART && sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_BEND) > 0)
 					{
 						VarType bendshakeoffset, bendshakestrength;

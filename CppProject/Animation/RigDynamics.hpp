@@ -50,6 +50,12 @@ namespace CppProject::Animation
 
 		const double siny = 2.0 * (q.w * q.z + q.x * q.y);
 		const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+		if (std::hypot(siny, cosy) <= 1e-12)
+		{
+			const double yaw = std::atan2(2.0 * (q.w * q.z - q.x * q.y),
+				1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+			return {0.0, std::copysign(90.0, sinp), yaw * R2D};
+		}
 		const double rz = std::atan2(siny, cosy);
 		return {rx * R2D, ry * R2D, rz * R2D};
 	}
@@ -118,8 +124,17 @@ namespace CppProject::Animation
 				for (int k = 0; k < 3; ++k)
 				{
 					const double tgt = prevT[k] + (nextT[k] - prevT[k]) * alpha;
-					const double acc = cfg.stiffness * (tgt - pos[k]) - cfg.damping * vel[k] + (k == 2 ? cfg.gravity * 0.05 : 0.0);
-					vel[k] += acc * h;
+					const double gravity = k == 2 ? cfg.gravity * 0.05 : 0.0;
+					if (h * (2.0 * cfg.damping + h * cfg.stiffness) >= 4.0)
+					{
+						vel[k] = (vel[k] + h * (cfg.stiffness * (tgt - pos[k]) + gravity)) /
+							(1.0 + h * (cfg.damping + h * cfg.stiffness));
+					}
+					else
+					{
+						const double acc = cfg.stiffness * (tgt - pos[k]) - cfg.damping * vel[k] + gravity;
+						vel[k] += acc * h;
+					}
 					pos[k] += vel[k] * h;
 				}
 			}

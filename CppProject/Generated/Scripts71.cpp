@@ -128,7 +128,7 @@ namespace CppProject
 		BoolType has_smoke = false;
 		withAll (obj_timeline, noone)
 		{
-			if (self->smoke_sim_enabled > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
+			if (self->smoke_sim_enabled > 0 && self->render_visible > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
 			{
 				has_smoke = true;
 				break;
@@ -139,7 +139,7 @@ namespace CppProject
 			return finalsurf;
 		RealType volw = max({ IntType(32), floor(global::render_width * 0.5) });
 		RealType volh = max({ IntType(32), floor(global::render_height * 0.5) });
-		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, true);
+		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, surface_rgba16float);
 		surface_set_target((IntType)(global::render_surface_smoke_vol));
 	{
 		draw_clear_alpha(c_black, 0.0);
@@ -149,7 +149,7 @@ namespace CppProject
 		gpu_set_blendmode(bm_normal);
 		withAll (obj_timeline, noone)
 		{
-			if (!(self->smoke_sim_enabled > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
+			if (!(self->smoke_sim_enabled > 0) || !(self->render_visible > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
 				continue;
 			if (self->temp == null_ || idVar(self->temp, shape_vbuffer) == null_)
 				continue;
@@ -158,7 +158,7 @@ namespace CppProject
 				shader_use(self);
 			
 			matrix_set(matrix_world, self->matrix_render);
-			render_set_texture(null_, sprite_get_texture(self->smoke_sim_surface, IntType(0)));
+			render_set_texture(null_, self->smoke_sim_surface);
 			vbuffer_render(idVar(self->temp, shape_vbuffer));
 			withOne (Object, global::render_shader_obj, self->id)
 				shader_clear();
@@ -170,7 +170,8 @@ namespace CppProject
 		render_world_done();
 	}
 		surface_reset_target();
-		VarType resultsurf = render_high_get_apply_surface();
+		global::render_fx_index = (finalsurf == global::render_surface_hdr.ValueRef(IntType(0)));
+		VarType resultsurf = render_high_get_apply_surface(true);
 		gpu_set_texrepeat(false);
 		surface_set_target((IntType)(resultsurf));
 	{

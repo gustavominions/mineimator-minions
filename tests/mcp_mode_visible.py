@@ -17,7 +17,7 @@ def main():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     rid = 0
 
-    def request(calls, batch=False):
+    def request(calls, batch=False, expected_error=False):
         nonlocal rid
         payload = []
         for name, args in calls:
@@ -39,7 +39,7 @@ def main():
             reply = by_id[entry["id"]]
             assert "error" not in reply, reply
             result = reply["result"]
-            assert not result.get("isError", False), result
+            assert bool(result.get("isError", False)) == expected_error, result
             results.append(result)
         return results
 
@@ -106,6 +106,72 @@ def main():
             assert actual == expected, (renderer, actual, expected)
             selective[renderer] = actual
         print(json.dumps({"shown": shown, "hidden": hidden, "selective": selective}, indent=2))
+        assert call("project_action",action="open",path=str(root/"shown.miproject"))["loaded"]
+        other=call("create_object",type="cube",name="hidden extra")["save_id"]
+        call("set_timeline_flags",save_id=other,hide=True)
+        call("select_timelines",save_ids=[camera])
+        call("project_action",action="save")
+        def current_render():
+            calls=[("render_camera_frame",dict(camera_save_id=camera,renderer=r,width=320,height=180,
+                    samples=2,frame=0,remove_background=True)) for r in renderers]
+            return dict(zip(renderers,map(digest,request(calls))))
+        def mask(sid):
+            return call("get_timeline",save_id=sid)["renderer_visibility"]
+        def set_mask(renderer, values):
+            return call("set_renderer_visibility",renderer=renderer,targets=[
+                {"save_id":sid,"visible":visible} for sid,visible in values])
+        all_visible=dict.fromkeys(renderers,True)
+        assert mask(cube)==mask(other)==all_visible
+        assert current_render()==shown
+        before=call("get_app_state")
+        before_values=[call("get_timeline",save_id=sid) for sid in (camera,cube,other)]
+        for renderer,targets in [
+            ("standard",[]),
+            ("standard",[{"save_id":cube,"visible":False},{"save_id":"missing","visible":False}]),
+            ("standard",[{"save_id":cube,"visible":False},{"save_id":cube,"visible":True}]),
+            ("standard",[{"save_id":cube,"visible":0}]),
+            ("avex",[{"save_id":cube,"visible":False}]),
+        ]:
+            request([("set_renderer_visibility",{"renderer":renderer,"targets":targets})],expected_error=True)
+            assert call("get_app_state")==before
+            assert [call("get_timeline",save_id=sid) for sid in (camera,cube,other)]==before_values
+        call("set_timeline_flags",save_id=other,lock=True)
+        call("project_action",action="save")
+        locked=call("get_app_state")
+        request([("set_renderer_visibility",{"renderer":"standard","targets":[{"save_id":cube,"visible":False},{"save_id":other,"visible":False}]})],expected_error=True)
+        assert call("get_app_state")==locked and mask(cube)==mask(other)==all_visible
+        call("set_timeline_flags",save_id=other,lock=False)
+        call("project_action",action="save")
+        before=call("get_app_state")
+        applied=set_mask("standard",[(cube,False),(other,False)])
+        assert applied["changed"]==2
+        standard_off=dict(all_visible,standard=False)
+        assert mask(cube)==mask(other)==standard_off
+        assert current_render()==dict(shown,standard=hidden["standard"])
+        assert set_mask("quick",[(cube,False)])["changed"]==1
+        assert mask(cube)==dict(standard_off,quick=False) and mask(other)==standard_off
+        assert current_render()==selective["realistic"]
+        state=call("get_app_state")
+        assert state["timeline_marker"]==before["timeline_marker"] and state["selected_save_ids"]==before["selected_save_ids"]
+        call("project_action",action="save")
+        clean=call("get_app_state")
+        assert set_mask("quick",[(cube,False)])["changed"]==0 and call("get_app_state")==clean
+        call("history_action",action="undo")
+        assert mask(cube)==mask(other)==standard_off and current_render()==dict(shown,standard=hidden["standard"])
+        call("history_action",action="undo")
+        assert mask(cube)==mask(other)==all_visible and current_render()==shown
+        call("history_action",action="redo")
+        assert mask(cube)==mask(other)==standard_off
+        call("history_action",action="redo")
+        assert mask(cube)==dict(standard_off,quick=False) and current_render()==selective["realistic"]
+        saved=call("project_action",action="save")
+        doc=json.loads(Path(saved["path"]).read_text(encoding="utf-8"))
+        saved_masks={t["id"]:[bool(v) for v in t["mode_visible"]] for t in doc["timelines"] if t["id"] in (cube,other)}
+        assert saved_masks=={cube:[False,False,True],other:[True,False,True]}
+        assert call("project_action",action="open",path=saved["path"])["loaded"]
+        assert mask(cube)==dict(standard_off,quick=False) and mask(other)==standard_off and current_render()==selective["realistic"]
+        print("native renderer visibility grouped explicit masks, independent renderer undo, exact direct-file render parity and reopen passed",flush=True)
+
 
 
 if __name__ == "__main__":

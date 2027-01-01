@@ -7,15 +7,39 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
-	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	static bool project_save_scalar_direct(const VarType& value)
 	{
+		return !value.IsContainer() && !value.IsRealRef() && !value.IsVariantRef();
+	}
+
+	static bool project_save_scalar_changed(const VarType& arr, const ArrType* fields, const ArrType& defarr, IntType v)
+	{
+		const VarType* value = fields ? &fields->ValueRef(v) : nullptr;
+		if (value && project_save_scalar_direct(*value))
+			return *value != defarr.ValueRef(v);
+		return arr.Value(v) != defarr.ValueRef(v);
+	}
+
+	template<bool DirectScalar = false>
+	static void project_save_values_impl(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		const ArrType* fields = nullptr;
+		if constexpr (DirectScalar)
+			if (arr.IsArray())
+				fields = &arr.Arr();
 		json_save_object_start(name);
 		for (IntType v = IntType(0); v < e_value_amount; v++)
 		{
-			if (arr.Value(v) != defarr.ValueRef(v))
+			bool changed;
+			if constexpr (DirectScalar)
+				changed = project_save_scalar_changed(arr, fields, defarr, v);
+			else
+				changed = arr.Value(v) != defarr.ValueRef(v);
+			if (changed)
 			{
 				if (tl_value_is_bool(v))
 					json_save_var_bool(DsList(global::value_name_list).Value(v), arr.Value(v));
@@ -35,6 +59,16 @@ namespace CppProject
 		json_save_object_done();
 	}
 	
+	void project_save_values(StringType name, VarType arr, ArrType defarr)
+	{
+		project_save_values_impl(name, arr, defarr);
+	}
+
+	void project_save_keyframe_values(StringType name, const VarType& arr, const ArrType& defarr)
+	{
+		project_save_values_impl<true>(name, arr, defarr);
+	}
+
 	void project_startup(ScopeAny self)
 	{
 		global::load_queue = ds_priority_create();
@@ -67,6 +101,15 @@ namespace CppProject
 		sInt(project_path_update_id) = null_;
 	}
 	
+	static void project_count_resource(VarType ref, IntType channel = e_texture_channel_DIFFUSE)
+	{
+		if (ref == null_)
+			return;
+		VarType res = res_eval(ref, channel);
+		if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
+			idVar(res, count)++;
+	}
+
 	void project_update_counts()
 	{
 		withAll (obj_template, noone)
@@ -80,34 +123,23 @@ namespace CppProject
 		{
 			if (self->creator == global::_app->bench_settings)
 				continue;
-			ArrType refs = ArrType::From({ self->model, self->model_tex, self->item_tex, self->block_tex, self->scenery, self->shape_tex, self->text_font });
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
+			project_count_resource(self->model);
+			project_count_resource(self->model_tex);
+			project_count_resource(self->item_tex);
+			project_count_resource(self->block_tex);
+			project_count_resource(self->scenery);
+			project_count_resource(self->shape_tex);
+			project_count_resource(self->text_font);
 			if (global::_app->project_render_material_maps > IntType(0))
 			{
-				array_add(VarType::CreateRef(refs), self->model_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->model_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->item_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->item_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->block_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->block_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-				array_add(VarType::CreateRef(refs), self->shape_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->shape_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
+				project_count_resource(self->model_tex_material, e_texture_channel_MATERIAL);
+				project_count_resource(self->model_tex_normal, e_texture_channel_NORMAL);
+				project_count_resource(self->item_tex_material, e_texture_channel_MATERIAL);
+				project_count_resource(self->item_tex_normal, e_texture_channel_NORMAL);
+				project_count_resource(self->block_tex_material, e_texture_channel_MATERIAL);
+				project_count_resource(self->block_tex_normal, e_texture_channel_NORMAL);
+				project_count_resource(self->shape_tex_material, e_texture_channel_MATERIAL);
+				project_count_resource(self->shape_tex_normal, e_texture_channel_NORMAL);
 			}
 		}
 		
@@ -117,105 +149,62 @@ namespace CppProject
 				continue;
 			if (self->temp > IntType(0) && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template)
 				idVar(self->temp, count)++;
-			ArrType refs = ArrType::From({ self->sprite_tex, self->sprite_template_tex });
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
-			}
+			project_count_resource(self->sprite_tex);
+			project_count_resource(self->sprite_template_tex);
 		}
 		
 		withAll (obj_timeline, noone)
 		{
+			if (self->type == e_tl_type_MODIFIER && self->modifier_type == e_modifier_AUDIO_REACTIVE)
+				CountAudioReactiveSoundReferences(self->id);
 			if (self->temp != null_ && instance_exists(self->temp) && Obj(self->temp)->subAssetId == ID_obj_template && self->part_of == null_)
 				idVar(self->temp, count)++;
-			ArrType refs = ArrType::From({ self->glint_tex });
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
+			project_count_resource(self->glint_tex);
 			if (self->has_block_tex && self->part_of == null_)
 			{
-				array_add(VarType::CreateRef(refs), self->block_tex);
-				refchannels.Append(e_texture_channel_DIFFUSE);
+				project_count_resource(self->block_tex);
 				if (global::_app->project_render_material_maps > IntType(0))
 				{
-					array_add(VarType::CreateRef(refs), self->block_tex_material);
-					refchannels.Append(e_texture_channel_MATERIAL);
-					array_add(VarType::CreateRef(refs), self->block_tex_normal);
-					refchannels.Append(e_texture_channel_NORMAL);
+					project_count_resource(self->block_tex_material, e_texture_channel_MATERIAL);
+					project_count_resource(self->block_tex_normal, e_texture_channel_NORMAL);
 				}
 			}
-			else
-				if (self->has_model_tex && self->part_of == null_)
-				{
-					array_add(VarType::CreateRef(refs), self->model_tex);
-					refchannels.Append(e_texture_channel_DIFFUSE);
-					if (global::_app->project_render_material_maps > IntType(0))
-					{
-						array_add(VarType::CreateRef(refs), self->model_tex_material);
-						refchannels.Append(e_texture_channel_MATERIAL);
-						array_add(VarType::CreateRef(refs), self->model_tex_normal);
-						refchannels.Append(e_texture_channel_NORMAL);
-					}
-				}
-				else
-					if (self->type == e_tl_type_TEXT && self->part_of == null_ && !(self->has_temp > 0))
-					{
-						array_add(VarType::CreateRef(refs), self->text_font);
-						refchannels.Append(e_texture_channel_DIFFUSE);
-					}
-			
-			
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
+			else if (self->has_model_tex && self->part_of == null_)
 			{
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
+				project_count_resource(self->model_tex);
+				if (global::_app->project_render_material_maps > IntType(0))
+				{
+					project_count_resource(self->model_tex_material, e_texture_channel_MATERIAL);
+					project_count_resource(self->model_tex_normal, e_texture_channel_NORMAL);
+				}
 			}
+			else if (self->type == e_tl_type_TEXT && self->part_of == null_ && !(self->has_temp > 0))
+				project_count_resource(self->text_font);
 		}
 		
 		withAll (obj_keyframe, noone)
 		{
-			ArrType refs = ArrType::From({ self->value.Value(e_value_TEXTURE_OBJ), self->value.Value(e_value_SOUND_OBJ), self->value.Value(e_value_TEXT_FONT) });
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
+			project_count_resource(self->value.Value(e_value_TEXTURE_OBJ));
+			project_count_resource(self->value.Value(e_value_SOUND_OBJ));
+			project_count_resource(self->value.Value(e_value_TEXT_FONT));
 			if (global::_app->project_render_material_maps > IntType(0))
 			{
-				array_add(VarType::CreateRef(refs), self->value.Value(e_value_TEXTURE_MATERIAL_OBJ));
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), self->value.Value(e_value_TEXTURE_NORMAL_OBJ));
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
+				project_count_resource(self->value.Value(e_value_TEXTURE_MATERIAL_OBJ), e_texture_channel_MATERIAL);
+				project_count_resource(self->value.Value(e_value_TEXTURE_NORMAL_OBJ), e_texture_channel_NORMAL);
 			}
 		}
 		
 		withOne (app, global::_app->id, noone)
 		{
-			ArrType refs = ArrType::From({ global::_app->env_background_image, global::_app->env_sky_sun_tex, global::_app->env_sky_moon_tex, global::_app->env_sky_clouds_tex, global::_app->env_ground_tex });
-			ArrType refchannels = array_create({ array_length(VarType::CreateRef(refs)), e_texture_channel_DIFFUSE });
+			project_count_resource(global::_app->env_background_image);
+			project_count_resource(global::_app->env_sky_sun_tex);
+			project_count_resource(global::_app->env_sky_moon_tex);
+			project_count_resource(global::_app->env_sky_clouds_tex);
+			project_count_resource(global::_app->env_ground_tex);
 			if (global::_app->project_render_material_maps > IntType(0))
 			{
-				array_add(VarType::CreateRef(refs), global::_app->env_ground_tex_material);
-				refchannels.Append(e_texture_channel_MATERIAL);
-				array_add(VarType::CreateRef(refs), global::_app->env_ground_tex_normal);
-				refchannels.Append(e_texture_channel_NORMAL);
-			}
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(refs)); i++)
-			{
-				if (refs.ValueRef(i) == null_)
-					continue;
-				VarType res = res_eval(refs.Value(i), refchannels.IntValue(i));
-				if (instance_exists(res) && Obj(res)->subAssetId == ID_obj_resource)
-					idVar(res, count)++;
+				project_count_resource(global::_app->env_ground_tex_material, e_texture_channel_MATERIAL);
+				project_count_resource(global::_app->env_ground_tex_normal, e_texture_channel_NORMAL);
 			}
 		}
 		

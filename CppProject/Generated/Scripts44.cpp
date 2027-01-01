@@ -9,8 +9,94 @@
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QTemporaryDir>
+
 namespace CppProject
 {
+	RealType surface_save_lib_png_compression(VarType surf, VarType fn, BoolType straightalpha, int level);
+
+	static bool mcp_sequence_frame_valid_on_disk()
+	{
+		const int digits = QString::number(qulonglong(lastExport.total)).size();
+		const QString directory = QString::fromStdString(lastExport.path);
+		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
+		const QString target = QDir(directory).filePath(filename);
+		QFileInfo info(target);
+		if (!info.isFile() || info.isSymLink() || info.size() < 33)
+			return false;
+		QFile file(target);
+		if (!file.open(QIODevice::ReadOnly))
+			return false;
+		const QByteArray head = file.read(8);
+		if (head != QByteArray::fromHex("89504e470d0a1a0a"))
+			return false;
+		if (!file.seek(info.size() - 12))
+			return false;
+		const QByteArray tail = file.read(12);
+		if (tail != QByteArray::fromHex("0000000049454e44ae426082") || !lastExport.plan || !file.seek(0))
+			return false;
+		const QSize expected(int(lastExport.plan->width), int(lastExport.plan->height));
+		QImageReader reader(&file, "png");
+		if (reader.size() != expected)
+			return false;
+		const QImage image = reader.read();
+		return !image.isNull() && image.size() == expected;
+	}
+
+	static bool save_sequence_frame_at(VarType surf, BoolType straightAlpha, const QString& target, QString& failure)
+	{
+		QFileInfo info(target);
+		const QString directory = info.absolutePath();
+		if (!QFileInfo(directory).isDir() || info.exists() || info.isSymLink())
+		{
+			failure = "PNG sequence destination is unavailable or occupied: " + target;
+			return false;
+		}
+		QTemporaryDir stage(QDir(directory).filePath(".frame-XXXXXX"));
+		if (!stage.isValid())
+		{
+			failure = "could not reserve temporary PNG frame";
+			return false;
+		}
+		const QString temp = stage.filePath("frame.png");
+		const bool saved = lastExport.pngCompression >= 0 ?
+			surface_save_lib_png_compression(surf, StringType(temp), straightAlpha, lastExport.pngCompression) :
+			surface_save_lib(surf, StringType(temp), straightAlpha);
+		if (!saved || !QFile::rename(temp, target))
+		{
+			stage.setAutoRemove(false);
+			failure = "could not publish PNG frame; temporary frame directory retained: " + stage.path();
+			return false;
+		}
+		return true;
+	}
+
+	static bool save_mcp_sequence_frame(VarType surf, BoolType straightAlpha, QString& failure)
+	{
+		const int digits = QString::number(qulonglong(lastExport.total)).size();
+		const QString directory = QString::fromStdString(lastExport.path);
+		const QString filename = QString("frame_%1.png").arg(qulonglong(lastExport.frames + 1), digits, 10, QLatin1Char('0'));
+		const QString target = QDir(directory).filePath(filename);
+		if (!QFileInfo(directory).isDir() || QFileInfo(directory).canonicalFilePath() != directory)
+		{
+			failure = "PNG sequence destination is unavailable or occupied: " + target;
+			return false;
+		}
+		return save_sequence_frame_at(surf, straightAlpha, target, failure);
+	}
+
+	static StringType native_sequence_frame_path(VarType filename, RealType frame, RealType totalframes)
+	{
+		const IntType totallen = string_length(string(totalframes));
+		StringType numstr = string(frame);
+		numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
+		return filename_new_ext(filename, /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15);
+	}
+
 	VarType eval_solve(VarType a, VarType b, VarType op)
 	{
 		if (is_undefined(a) && !is_undefined(b) && op == /*"-"*/ STR(1815))
@@ -108,8 +194,10 @@ namespace CppProject
 		}
 		view_changed();
 		VarType fn;
-		if (sVar(exportmovie_format) == /*"png"*/ STR(112))
-			fn = filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_1.png"*/ STR(1843);
+		if (lastExport.mcpStarted && lastExport.type == "image_sequence")
+			fn = StringType(QString::fromStdString(lastExport.path));
+		else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
+			fn = native_sequence_frame_path(sStr(export_filename), RealType(1), RealType(lastExport.total));
 		else
 			fn = sStr(export_filename);
 		
@@ -129,13 +217,44 @@ namespace CppProject
 		}
 		if (finalizeFailed)
 			error(/*"error/export_movie"*/ STR(119));
-		if (lastExport.phase != ExportPhase::Succeeded)
+		if (lastExport.phase != ExportPhase::Succeeded || lastExport.queueStarted)
 			return;
 		toast_new(self, e_toast_POSITIVE, text_get({ /*"alert/export_movie"*/ STR(1846) }));
 		toast_add_action(self, /*"alert/export_movie_view"*/ STR(1847), ID_open_url, fn);
 		idReal(sVar(toast_last), dismiss_time) = IntType(10);
 	}
 	
+	static IntType exportRestoreViewport = null_;
+	static IntType exportRestoreMain = null_;
+	static IntType exportRestoreSecond = null_;
+
+	void DiscardExportViewportRestore()
+	{
+		exportRestoreViewport = exportRestoreMain = exportRestoreSecond = null_;
+	}
+
+	void RestoreExportViewportRenderers()
+	{
+		if (exportRestoreViewport == null_)
+			return;
+		const IntType restore = exportRestoreViewport;
+		const IntType mainId = exportRestoreMain, secondId = exportRestoreSecond;
+		DiscardExportViewportRestore();
+		if (!global::_app || global::_app->view_main != mainId || global::_app->view_second != secondId)
+			return;
+		auto* main = ObjTypeOpt(obj_view, mainId);
+		auto* second = ObjTypeOpt(obj_view, secondId);
+		if (!main || !second)
+			return;
+		auto* view = restore == mainId ? main : restore == secondId ? second : nullptr;
+		auto* other = view == main ? second : main;
+		if (view && view->renderer == e_renderer_STANDARD && other->renderer != e_renderer_REALISTIC)
+		{
+			view->renderer = e_renderer_REALISTIC;
+			view_changed();
+		}
+	}
+
 	void export_start(ScopeAny self, StringType state)
 	{
 		if (state == /*"export_image"*/ STR(108))
@@ -153,16 +272,37 @@ namespace CppProject
 		sInt(export_sample_rate_count) = IntType(0);
 		sReal(export_samples_per_second) = IntType(0);
 		global::render_samples = -IntType(1);
-		if (static_cast<obj_view*>(Obj(sInt(view_main)))->renderer == e_renderer_REALISTIC)
-			static_cast<obj_view*>(Obj(sInt(view_main)))->renderer = e_renderer_STANDARD;
-		if (static_cast<obj_view*>(Obj(sInt(view_second)))->renderer == e_renderer_REALISTIC)
-			static_cast<obj_view*>(Obj(sInt(view_second)))->renderer = e_renderer_STANDARD;
+		auto* main = static_cast<obj_view*>(Obj(sInt(view_main)));
+		auto* second = static_cast<obj_view*>(Obj(sInt(view_second)));
+		const bool mainRealistic = main->renderer == e_renderer_REALISTIC;
+		const bool secondRealistic = second->renderer == e_renderer_REALISTIC;
+		if (mainRealistic || secondRealistic)
+		{
+			exportRestoreMain = main->id;
+			exportRestoreSecond = second->id;
+			exportRestoreViewport = secondRealistic && (!mainRealistic || second->show > 0) ? second->id : main->id;
+			if (mainRealistic)
+				main->renderer = e_renderer_STANDARD;
+			if (secondRealistic)
+				second->renderer = e_renderer_STANDARD;
+		}
 		global::benchmark_animate_total_time = IntType(0);
 		global::benchmark_render_total_time = IntType(0);
 		global::benchmark_surface_total_time = IntType(0);
 		global::benchmark_export_total_time = IntType(0);
 	}
 	
+	static bool mcp_sequence_needs_smoke_replay()
+	{
+		if (global::renderer_current != e_renderer_STANDARD && global::renderer_current != e_renderer_REALISTIC)
+			return false;
+		withAll (obj_timeline, global::_app->id)
+			if (self->smoke_sim_enabled > 0 && !(self->hide > 0) &&
+				(self->smoke_sim_live_preview > 0 || self->smoke_sim_baked > 0))
+				return true;
+		return false;
+	}
+
 	BoolType export_update(ScopeAny self)
 	{
 		if (sStr(window_state) == /*"export_movie"*/ STR(101) && lastExport.phase == ExportPhase::Failed)
@@ -210,10 +350,36 @@ namespace CppProject
 		IntType starttime = current_time();
 		while (current_time() - starttime < 1000.0 / game_get_speed(gamespeed_fps))
 		{
+			if (sStr(window_state) == /*"export_movie"*/ STR(101) && sVar(exportmovie_format) == /*"png"*/ STR(112) &&
+				lastExport.mcpStarted && lastExport.type == "image_sequence" && lastExport.resumeExisting &&
+				!lastExport.resumeReplayFrame && global::render_samples == -IntType(1) &&
+				mcp_sequence_frame_valid_on_disk())
+			{
+				if (mcp_sequence_needs_smoke_replay())
+					lastExport.resumeReplayFrame = true;
+				else
+				{
+					sReal(exportmovie_frame)++;
+					lastExport.skippedFrames++;
+					lastExport.Frame(0);
+					sVar(exportmovie_frame_last_time) = get_timer();
+					global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
+					sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+					if (lastExport.frames >= lastExport.total)
+					{
+						export_done_movie(self);
+						window_flash();
+						window_beep();
+						return false;
+					}
+					app_update_animate(self);
+					continue;
+				}
+			}
 			if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			{
 				global::render_active = /*"movie"*/ STR(1849);
-				if (sVar(exportmovie_format) == /*"png"*/ STR(112))
+				if (sVar(exportmovie_format) == /*"png"*/ STR(112) && !(lastExport.mcpStarted && lastExport.type == "image_sequence"))
 					render_start(self, sVar(export_surface), sVar(timeline_camera), global::render_active);
 				else
 					render_start(self, sVar(export_surface), sVar(timeline_camera), global::render_active, sReal(exportmovie_width), sReal(exportmovie_height));
@@ -241,6 +407,7 @@ namespace CppProject
 				return false;
 			}
 			sReal(export_sample)++;
+			lastExport.ObserveRenderIterations(uint64_t(sReal(export_sample)));
 			if (global::renderer_current == e_renderer_REALISTIC)
 			{
 				sInt(export_sample_rate_count)++;
@@ -252,26 +419,46 @@ namespace CppProject
 					sInt(export_sample_rate_count) = IntType(0);
 				}
 			}
-			if (global::renderer_current == e_renderer_STANDARD || (global::renderer_current == e_renderer_REALISTIC && global::render_samples == global::_app->project_render_samples))
+			if (global::renderer_current == e_renderer_STANDARD || (global::renderer_current == e_renderer_REALISTIC && global::render_samples == lastExport.EffectiveSamples(global::_app->project_render_samples)))
 				global::render_samples_done = true;
 			if (!global::render_samples_done)
 				continue;
+			const int completedSamples = int(global::render_samples);
 			global::render_active = null_;
 			global::render_samples = -IntType(1);
 			if (sStr(window_state) == /*"export_movie"*/ STR(101))
 			{
-				if (sVar(exportmovie_format) == /*"png"*/ STR(112))
+				if (sVar(exportmovie_format) == /*"png"*/ STR(112) && lastExport.mcpStarted && lastExport.type == "image_sequence")
 				{
-					RealType totalframes;
-					IntType totallen;
-					StringType numstr;
-					totalframes = RealType(lastExport.total);
-					totallen = string_length(string(totalframes));
-					numstr = string(sReal(exportmovie_frame) + IntType(1));
-					numstr = string_repeat(/*"0"*/ STR(1096), (IntType)((totallen - string_length(numstr)))) + numstr;
-					if (!surface_save_lib(sVar(export_surface), filename_new_ext(sStr(export_filename), /*""*/ STR(0)) + /*"_"*/ STR(22) + numstr + /*".png"*/ STR(15), !global::render_background))
+					QString failure;
+					bool saved;
+					if (lastExport.resumeReplayFrame)
 					{
-						lastExport.Fail("frame image save failed");
+						saved = mcp_sequence_frame_valid_on_disk();
+						if (!saved)
+							failure = "resumed PNG invalid or missing after smoke replay";
+						else
+							lastExport.skippedFrames++;
+					}
+					else
+						saved = save_mcp_sequence_frame(sVar(export_surface), !global::render_background, failure);
+					if (!saved)
+					{
+						lastExport.Fail(failure.toStdString());
+						export_done_movie(self);
+						toast_new(self, e_toast_WARNING, text_get({ /*"error/export_movie"*/ STR(119) }));
+						return false;
+					}
+				}
+				else if (sVar(exportmovie_format) == /*"png"*/ STR(112))
+				{
+					const StringType targetPath = native_sequence_frame_path(sStr(export_filename),
+						sReal(exportmovie_frame) + IntType(1), RealType(lastExport.total));
+					const QString target = targetPath.QStr();
+					QString failure;
+					if (!save_sequence_frame_at(sVar(export_surface), !global::render_background, target, failure))
+					{
+						lastExport.Fail(failure.toStdString());
 						export_done_movie(self);
 						error(/*"error/export_movie"*/ STR(119));
 						return false;
@@ -320,7 +507,7 @@ namespace CppProject
 					sVar(export_surface) = prevsurf;
 				}
 				sReal(exportmovie_frame)++;
-				lastExport.Frame();
+				lastExport.Frame(completedSamples);
 				sVar(exportmovie_frame_last_time) = get_timer();
 				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
 				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
@@ -830,12 +1017,10 @@ namespace CppProject
 	
 	IntType font_add_lib(StringType fn, RealType size, BoolType bold, BoolType italic, BoolType aa)
 	{
-		StringType tmpfile = file_directory_get() + /*"tmp.ttf"*/ STR(1936);
-		file_copy_lib(fn, tmpfile);
-		if (file_exists_lib(tmpfile))
+		if (file_exists_lib(fn))
 		{
 			font_add_enable_aa(aa);
-			IntType fnt = font_add(tmpfile, size, bold, italic, IntType(32), IntType(1024));
+			IntType fnt = font_add(fn, size, bold, italic, IntType(32), IntType(1024));
 			font_add_enable_aa(true);
 			if (font_exists(fnt))
 				return fnt;

@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QDirIterator>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace CppProject
 {
@@ -292,7 +293,7 @@ namespace CppProject
 						if (self->block_current != null_)
 						{
 							self->block_state_id_current = builder_get_state_id(self, blockEntity.pos.x, blockEntity.pos.z, blockEntity.pos.y);
-							script_execute(self, { blockEntity.script->id, blockEntity.map->id });
+							script_execute(self, { blockEntity.script->id, blockEntity.map->id, chunk->dataVersion });
 						}
 						
 						delete blockEntity.map;
@@ -319,6 +320,60 @@ namespace CppProject
 		}
 	}
 
+	static bool ReadSingleplayerReference(QByteArray& data, QByteArray& uuid)
+	{
+		NbtStream stream(data);
+		stream.depth = 1;
+		bool present = false;
+		for (;;)
+		{
+			int8_t type = 0;
+			stream.ds >> type;
+			if (stream.ds.status() != QDataStream::Ok)
+				throw QString("Truncated NBT compound");
+			if (!type)
+				return present;
+			if (stream.ReadStringBytes() != "Data" || type != TAG_COMPOUND)
+			{
+				stream.SkipTag(static_cast<NbtType>(type));
+				continue;
+			}
+			present = false;
+			uuid.clear();
+			stream.depth = 2;
+			for (;;)
+			{
+				stream.ds >> type;
+				if (stream.ds.status() != QDataStream::Ok)
+					throw QString("Truncated NBT compound");
+				if (!type)
+					break;
+				if (stream.ReadStringBytes() != "singleplayer_uuid")
+				{
+					stream.SkipTag(static_cast<NbtType>(type));
+					continue;
+				}
+				present = true;
+				uuid.clear();
+				if (type != TAG_INT_ARRAY)
+				{
+					stream.SkipTag(static_cast<NbtType>(type));
+					continue;
+				}
+				const int32_t size = stream.ReadLength(4);
+				if (size != 4)
+				{
+					stream.SkipBytes(qint64(size) * 4);
+					continue;
+				}
+				uuid.resize(16);
+				if (stream.ds.readRawData(uuid.data(), 16) != 16)
+					throw QString("Truncated player UUID");
+			}
+			stream.depth = 1;
+		}
+	}
+
 	BoolType World::ReadSave(QString dir, SaveInfo& info, BoolType readPlayer)
 	{
 		StringType levelsDat = dir + "/level.dat";
@@ -335,7 +390,7 @@ namespace CppProject
 		{
 			NbtStream stream(bytesRaw, QHash<NbtType, QVector<StringType>>({
 				{ TAG_INT, { "version", "DataVersion", "Id", "SpawnX", "SpawnY", "SpawnZ", "Dimension" }},
-				{ TAG_STRING, { "LevelName", "Dimension" }},
+				{ TAG_STRING, { "LevelName", "Dimension", "dimension" }},
 				{ TAG_LIST, { "Pos", "Rotation" }},
 				{ TAG_COMPOUND, { "Data", "Player", "spawn" }},
 				{ TAG_INT_ARRAY, { "pos" }}
@@ -375,6 +430,8 @@ namespace CppProject
 				if (spawnPos.Size() != 3)
 					throw QString("Invalid world spawn position");
 				info.spawnPos = { (RealType)spawnPos[0], (RealType)spawnPos[1], (RealType)spawnPos[2] };
+				if (spawn->GetType("dimension") == TAG_STRING)
+					info.spawnDim = spawn->String("dimension").Replaced("minecraft:", "");
 			}
 			else if ((data->GetType("SpawnX") == TAG_INT))
 				info.spawnPos = { (RealType)data->Int("SpawnX"), (RealType)data->Int("SpawnY"), (RealType)data->Int("SpawnZ") };
@@ -419,9 +476,57 @@ namespace CppProject
 				info.hasPlayer = true;
 			};
 
+			auto loadPlayerFile = [&](const QString& filename)
+			{
+				QByteArray playerBytesRaw;
+				if (!Gzip::Decompress(filename, playerBytesRaw))
+					throw QString("Could not decompress player data");
+
+				NbtStream playerStream(playerBytesRaw, QHash<NbtType, QVector<StringType>>({
+					{ TAG_INT, { "Dimension" }},
+					{ TAG_STRING, { "Dimension" }},
+					{ TAG_LIST, { "Pos", "Rotation" }},
+				}));
+				NbtCompound playerData(playerStream);
+				loadPlayerData(&playerData);
+			};
+
+			QByteArray uuid;
+			const bool referenced = readPlayer && !data->HasKey("Player") &&
+				bytesRaw.contains("singleplayer_uuid") && ReadSingleplayerReference(bytesRaw, uuid);
+
 			// Load player
 			if (readPlayer && data->HasKey("Player"))
 				loadPlayerData(data->Compound("Player"));
+			else if (referenced)
+			{
+				if (uuid.size() == 16)
+				{
+					const QString name = QUuid::fromRfc4122(uuid).toString(QUuid::WithoutBraces) + ".dat";
+					const QFileInfo players(dir + "/players");
+					const QFileInfo storage(dir + "/players/data");
+					const QFileInfo file(QDir(storage.absoluteFilePath()).filePath(name));
+					const QString worldPath = QDir(dir).canonicalPath();
+					const QString storagePath = storage.canonicalFilePath();
+					const QString filePath = file.canonicalFilePath();
+					if (players.isDir() && !players.isSymLink() && storage.isDir() && !storage.isSymLink() &&
+						file.isFile() && file.isReadable() && !file.isSymLink() && !worldPath.isEmpty() &&
+						storagePath == QDir(worldPath).filePath("players/data") &&
+						filePath == QDir(storagePath).filePath(name))
+					{
+						const SaveInfo spawnOnly = info;
+						try
+						{
+							loadPlayerFile(filePath);
+						}
+						catch (const QString& str)
+						{
+							info = spawnOnly;
+							WARNING("Error loading referenced player in " + levelsDat.QStr() + ": " + str);
+						}
+					}
+				}
+			}
 			else if (readPlayer)
 			{
 				// Get player from newest <UUID>.dat file
@@ -432,24 +537,11 @@ namespace CppProject
 				QFileInfoList playerFiles = playerDir.entryInfoList(
 					{ "*.dat" },
 					QDir::Files | QDir::NoSymLinks | QDir::Readable,
-					QDir::Time | QDir::Reversed // Newest first
+					QDir::Time // Newest first
 				);
 
 				if (!playerFiles.isEmpty())
-				{
-					QByteArray playerBytesRaw;
-					if (!Gzip::Decompress(playerFiles.first().absoluteFilePath(), playerBytesRaw))
-						throw QString("Could not decompress player data");
-
-					NbtStream playerStream(playerBytesRaw, QHash<NbtType, QVector<StringType>>({
-						{ TAG_INT, { "Dimension" }},
-						{ TAG_STRING, { "Dimension" }},
-						{ TAG_LIST, { "Pos", "Rotation" }},
-					}));
-
-					NbtCompound playerData(playerStream);
-					loadPlayerData(&playerData);
-				}
+					loadPlayerFile(playerFiles.first().absoluteFilePath());
 			}
 		}
 		catch (const QString& str)

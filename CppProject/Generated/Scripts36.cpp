@@ -399,6 +399,14 @@ namespace CppProject
 				mcid = DsMap(state).Value(/*"Name"*/ STR(1543));
 				if (!is_string(mcid))
 					mcid = DsMap(state).Value(/*"name"*/ STR(1383));
+				if (!is_string(mcid))
+					mcid = DsMap(state).Value(/*"id"*/ STR(137));
+				if (!is_string(mcid))
+				{
+					VarType wrapped = DsMap(state).Value(/*""*/ STR(0));
+					if (is_string(wrapped))
+						return builder_read_block_state(wrapped);
+				}
 				prop = DsMap(state).Value(/*"Properties"*/ STR(1539));
 				if (!ds_map_valid(prop))
 					prop = DsMap(state).Value(/*"properties"*/ STR(1533));
@@ -442,10 +450,66 @@ namespace CppProject
 		return ArrType::From({ block, block_get_state_id(block, vars), waterlogged != /*"false"*/ STR(38) && (idVar(block, waterlogged) > 0 || waterlogged == /*"true"*/ STR(30)) });
 	}
 	
+	static VarType block_entity_empty_frame(VarType data, VecType pos, VarType modelId, const VarType& variant)
+	{
+		const auto* model = ObjTypeOpt(obj_model, modelId.ToInt());
+		if (!model || model->name != StringType("item_frame") || !ds_map_valid(model->states_map))
+			return null_;
+		const auto* file = ObjTypeOpt(obj_model_file, model->file.ToInt());
+		if (!file)
+			return null_;
+		const auto baseState = [&](const StringType& key, const VarType& value) {
+			const auto* state = ObjTypeOpt(obj_model_state, DsMap(model->states_map).Value(key).ToInt());
+			if (!state)
+				return false;
+			for (IntType n = 0; n < state->value_amount; ++n)
+				if (state->value_name.Value(n) == value)
+					return state->value_file.Value(n) == null_ || state->value_file.Value(n) == model->file;
+			return false;
+		};
+		if (!baseState(StringType("variant"), variant) || !baseState(StringType("type"), StringType("normal")))
+			return null_;
+
+		const VarType facing = DsMap(data).Value(StringType("Facing"));
+		if (!is_real(facing) || facing < 0 || facing > 5 || facing.ToReal() != floor(facing.ToReal()))
+			return null_;
+		const VecType directions[]{{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+		const VecType mc = directions[facing.ToInt()];
+		if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
+			return null_;
+		const VecType anchor(floor(pos.x)+0.5, floor(pos.y)+0.5, floor(pos.z)+0.5);
+		if ((pos-(anchor-mc*0.46875)).GetLength() > 0.001)
+			return null_;
+		const VecType face = anchor-mc*0.5;
+		const VecType n(mc.z,-mc.x,mc.y);
+		const VecType lo = file->bounds_parts_start, hi = file->bounds_parts_end;
+		const VecType size = hi-lo;
+		if (!std::isfinite(lo.x) || !std::isfinite(lo.y) || !std::isfinite(lo.z) ||
+			!std::isfinite(hi.x) || !std::isfinite(hi.y) || !std::isfinite(hi.z) ||
+			!(size.x>0 && size.y>0 && size.z>0) || size.GetLength()>64)
+			return null_;
+		VecType back((lo.x+hi.x)/2,lo.y,(lo.z+hi.z)/2);
+		const VecType blocks=vec3_snap(vec3_div(size,block_size_),0.001);
+		if (blocks.x>0 && mod(blocks.x,IntType(2))==IntType(0)) back.x-=block_half_size;
+		if (blocks.z>0 && mod(blocks.z,IntType(2))==IntType(0)) back.z-=block_half_size;
+		VecType rotation(0,0,0);
+		if (n.z!=0)
+			rotation.x=-n.z*90;
+		else
+			rotation.z=90+point_direction(0.0,0.0,n.x,n.y);
+		const MatrixType mount=matrix_create(vec3(IntType(0)),rotation,vec3(IntType(1)));
+		const VecType correction=vec3_mul_matrix(back,mount);
+		rotation.z-=90;
+		return ArrType::From({model->name, ArrType::From({StringType("variant"),variant,StringType("type"),StringType("normal")}),
+			vec3(face.x+correction.y/block_size_,face.z-correction.x/block_size_,face.y-correction.z/block_size_),
+			rotation, point3D(IntType(0))});
+	}
+
 	RealType builder_read_entities(Scope<obj_builder> self, VarType entities, VarType offset)
 	{
 		if (!ds_list_valid(entities))
 			return IntType(0);
+		IntType skippedFilled = 0, skippedInvisible = 0;
 		for (IntType i = IntType(0); i < ds_list_size((IntType)(entities)); i++)
 		{
 			VarType entity, data, entityid, model, pos, entityx, entityy, entityz, scr, part;
@@ -486,16 +550,40 @@ namespace CppProject
 			}
 			if (!is_real(entityx) || !is_real(entityy) || !is_real(entityz) || entityx < IntType(0) || entityy < IntType(0) || entityz < IntType(0) || entityx >= self->build_size.IntValue(X_) || entityy >= self->build_size.IntValue(Z_) || entityz >= self->build_size.IntValue(Y_))
 				continue;
-			scr = asset_get_index(/*"block_entity_"*/ STR(1552) + entityid);
-			if (scr < IntType(0))
-				continue;
-			part = script_execute(ScopeAny(self), { scr, data, vec3(entityx, entityy, entityz), model });
+			if (entityid == StringType("item_frame") || entityid == StringType("glow_item_frame"))
+			{
+				const auto emptyStack = [](const VarType& stack) {
+					return is_undefined(stack) || (ds_map_valid(stack) && ds_map_empty(stack.ToInt()));
+				};
+				if (!emptyStack(DsMap(data).Value(StringType("Item"))) || !emptyStack(DsMap(data).Value(StringType("item"))))
+				{
+					++skippedFilled;
+					continue;
+				}
+				if (value_get_real(DsMap(data).Value(StringType("Invisible")),IntType(0)) > 0)
+				{
+					++skippedInvisible;
+					continue;
+				}
+				part = block_entity_empty_frame(data,vec3(entityx,entityy,entityz),model,entityid);
+			}
+			else
+			{
+				scr = asset_get_index(/*"block_entity_"*/ STR(1552) + entityid);
+				if (scr < IntType(0))
+					continue;
+				part = script_execute(ScopeAny(self), { scr, data, vec3(entityx, entityy, entityz), model });
+			}
 			if (is_array(part))
 			{
 				part[scenery_entity_tl_type_index] = idVar(model, entity_tl_type);
 				self->sch_entities.Append(part);
 			}
 		}
+		if (skippedFilled > 0)
+			log({StringType("skipped filled item frames (unsupported)"),skippedFilled});
+		if (skippedInvisible > 0)
+			log({StringType("skipped invisible item frames"),skippedInvisible});
 		return 0.0;
 	}
 	
@@ -733,7 +821,7 @@ namespace CppProject
 						if (self->block_current == null_)
 							continue;
 						self->block_state_id_current = builder_get_state_id(self, self->build_pos.IntValue(X_), self->build_pos.IntValue(Y_), self->build_pos.IntValue(Z_));
-						script_execute(ScopeAny(self), { scr, data });
+						script_execute(ScopeAny(self), { scr, data, DsMap(map).Value(StringType("MinecraftDataVersion")) });
 					}
 				}
 			}
@@ -924,7 +1012,7 @@ namespace CppProject
 					self->block_state_id_current = builder_get_state_id(self, self->build_pos.IntValue(X_), self->build_pos.IntValue(Y_), self->build_pos.IntValue(Z_));
 					VarType scr = asset_get_index(/*"block_tile_entity_"*/ STR(1571) + string_replace(string_lower(entity), /*"minecraft:"*/ STR(1138), /*""*/ STR(0)));
 					if (scr > -IntType(1))
-						script_execute(ScopeAny(self), { scr, blocknbt });
+						script_execute(ScopeAny(self), { scr, blocknbt, DsMap(structuremap).Value(StringType("DataVersion")) });
 				}
 			}
 			

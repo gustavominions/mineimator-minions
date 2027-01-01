@@ -7,6 +7,9 @@
 */
 
 #include "Scripts.hpp"
+#include <utility>
+#include "Asset/DataStructure.hpp"
+#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -84,9 +87,13 @@ namespace CppProject
 			{
 				VarType areasizex = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_X) });
 				VarType areasizez = max({ IntType(0), idVar(light, value).Value(e_value_LIGHT_AREA_SIZE_Z) });
+				if (idVar(light, area_disk) > 0)
+					areasizez = areasizex;
 				if (areasizex > IntType(0) && areasizez > IntType(0))
 				{
 					lightkey = /*"area:"*/ STR(3567) + idVar(light, save_id) + /*":"*/ STR(1187) + string(areasizex) + /*":"*/ STR(1187) + string(areasizez);
+					if (idVar(light, area_disk) > 0)
+						lightkey += StringType(":disk");
 					DsMap(activekeys)[lightkey] = true;
 				}
 			}
@@ -121,7 +128,7 @@ namespace CppProject
 		BoolType has_smoke = false;
 		withAll (obj_timeline, noone)
 		{
-			if (self->smoke_sim_enabled > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
+			if (self->smoke_sim_enabled > 0 && self->render_visible > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
 			{
 				has_smoke = true;
 				break;
@@ -132,7 +139,7 @@ namespace CppProject
 			return finalsurf;
 		RealType volw = max({ IntType(32), floor(global::render_width * 0.5) });
 		RealType volh = max({ IntType(32), floor(global::render_height * 0.5) });
-		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, true);
+		global::render_surface_smoke_vol = surface_require(global::render_surface_smoke_vol, volw, volh, false, surface_rgba16float);
 		surface_set_target((IntType)(global::render_surface_smoke_vol));
 	{
 		draw_clear_alpha(c_black, 0.0);
@@ -142,7 +149,7 @@ namespace CppProject
 		gpu_set_blendmode(bm_normal);
 		withAll (obj_timeline, noone)
 		{
-			if (!(self->smoke_sim_enabled > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
+			if (!(self->smoke_sim_enabled > 0) || !(self->render_visible > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
 				continue;
 			if (self->temp == null_ || idVar(self->temp, shape_vbuffer) == null_)
 				continue;
@@ -151,7 +158,7 @@ namespace CppProject
 				shader_use(self);
 			
 			matrix_set(matrix_world, self->matrix_render);
-			render_set_texture(null_, sprite_get_texture(self->smoke_sim_surface, IntType(0)));
+			render_set_texture(null_, self->smoke_sim_surface);
 			vbuffer_render(idVar(self->temp, shape_vbuffer));
 			withOne (Object, global::render_shader_obj, self->id)
 				shader_clear();
@@ -163,7 +170,8 @@ namespace CppProject
 		render_world_done();
 	}
 		surface_reset_target();
-		VarType resultsurf = render_high_get_apply_surface();
+		global::render_fx_index = (finalsurf == global::render_surface_hdr.ValueRef(IntType(0)));
+		VarType resultsurf = render_high_get_apply_surface(true);
 		gpu_set_texrepeat(false);
 		surface_set_target((IntType)(resultsurf));
 	{
@@ -822,6 +830,56 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	static obj_render_surface_pool* render_view_shadow_donor(VarType owner, VarType width, VarType height)
+	{
+		if ((owner != global::_app->view_main && owner != global::_app->view_second) ||
+			global::renderer_current != e_renderer_REALISTIC || !(global::_app->project_render_shadows > 0) ||
+			global::_app->project_render_shadows_transparent > 0 || global::_app->project_render_shadows_jittered > 0)
+			return nullptr;
+		const auto* view = ObjTypeOpt(obj_view, owner.ToInt());
+		if (!view || !view->show || view->surface_renderer != e_renderer_REALISTIC ||
+			(view->surface_width == width && view->surface_height == height))
+			return nullptr;
+		const auto* preset = ObjTypeOpt(obj_render_preset, DsMap(global::render_preset_map).Value(
+			global::_app->project_render_preset.Value(e_renderer_REALISTIC)).ToInt());
+		if (!preset || !render_high_get_realistic_optimizations(preset->renderer.Value(e_renderer_REALISTIC)).BoolValue(0))
+			return nullptr;
+		const auto* list = FindList(global::render_surface_pool_list);
+		if (!list)
+			return nullptr;
+		for (const auto& entry : list->vec)
+		{
+			auto* candidate = ObjTypeOpt(obj_render_surface_pool, entry.value.ToInt());
+			if (candidate && !candidate->used && candidate->owner == owner &&
+				candidate->width == view->surface_width && candidate->height == view->surface_height &&
+				ds_map_valid(candidate->shadow_cache) && ds_map_size(candidate->shadow_cache) > 0 &&
+				ds_map_valid(candidate->shadow_cache_ready))
+				return candidate;
+		}
+		return nullptr;
+	}
+
+	static void render_view_shadow_transfer(obj_render_surface_pool* from, obj_render_surface_pool* to)
+	{
+		VarType key = ds_map_find_first(from->shadow_cache);
+		while (!is_undefined(key))
+		{
+			const VarType cache = DsMap(from->shadow_cache).Value(key);
+			for (IntType i = 0; i < from->surface_sun_buffer.Size(); ++i)
+				if (from->surface_sun_buffer.Value(i) == cache)
+					from->surface_sun_buffer[i] = null_;
+			if (from->surface_spot_buffer == cache)
+				from->surface_spot_buffer = null_;
+			if (from->surface_point_atlas_buffer == cache)
+				from->surface_point_atlas_buffer = null_;
+			if (from->surface_point_buffer == cache)
+				from->surface_point_buffer = null_;
+			key = ds_map_find_next(from->shadow_cache, key);
+		}
+		std::swap(from->shadow_cache, to->shadow_cache);
+		ds_map_clear(from->shadow_cache_ready);
+	}
+
 	void render_surface_pool_set(VarType owner, VarType width, VarType height)
 	{
 		render_surface_pool_save();
@@ -837,7 +895,10 @@ namespace CppProject
 		}
 		if (pool == null_)
 		{
+			auto* donor = render_view_shadow_donor(owner, width, height);
 			pool = (new obj_render_surface_pool)->id;
+			if (donor)
+				render_view_shadow_transfer(donor, static_cast<obj_render_surface_pool*>(Obj(pool)));
 			idVar(pool, owner) = owner;
 			if (is_string(owner))
 				idVar(pool, owner_label) = owner;
@@ -885,7 +946,9 @@ namespace CppProject
 		BoolType isviewport;
 		RealType phase;
 		isviewport = (owner == sInt(view_main) || owner == sInt(view_second));
-		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / sVar(project_render_samples));
+		const VarType targetSamples = owner == /*"movie"*/ STR(1849) ?
+			lastExport.EffectiveSamples(sVar(project_render_samples)) : sVar(project_render_samples);
+		phase = isviewport ? RealType(frac(halton(sample + IntType(1), IntType(5)) + 0.3)) : RealType((sample + 0.5) / targetSamples);
 		return render_time_sample_begin(self, owner, timespan * (phase - 0.5));
 	}
 	

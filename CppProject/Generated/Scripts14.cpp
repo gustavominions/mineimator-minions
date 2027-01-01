@@ -64,6 +64,9 @@ namespace CppProject
 	{
 		if (global::history_undo)
 		{
+			withOne (Object, global::history_data, self->id)
+				history_restore_tl_select_new(self);
+
 			withAll (obj_timeline, self->id)
 				if (self->selected > 0 && self->part_of == null_)
 					tl_remove_clean(ScopeAny(self));
@@ -111,6 +114,9 @@ namespace CppProject
 			}
 			else
 			{
+				withOne (Object, global::history_data, self->id)
+					history_restore_tl_select(self);
+
 				contexttl = save_id_find(idVar(global::history_data, tl_context_save_id));
 				contextselected = idVar(global::history_data, tl_context_selected);
 			}
@@ -156,6 +162,8 @@ namespace CppProject
 				
 			}
 			
+			withOne (obj_history, global::history_redo ? global::history_data.ToInt() : sArr(history).Value(IntType(0)).ToInt(), self->id)
+				history_save_tl_select_new(ScopeAny(self));
 		}
 		
 		tl_update_list(self);
@@ -314,7 +322,7 @@ namespace CppProject
 				action_tl_fog_tree(DsList(idInt(tl, tree_list)).Value(i), nval, hobj);
 	}
 	
-	void action_tl_folder(ScopeAny self)
+	void action_tl_folder(ScopeAny self, VarType explicitParent, VarType explicitName)
 	{
 		if (global::history_undo)
 		{
@@ -348,15 +356,36 @@ namespace CppProject
 				withOne (Object, hobj, self->id)
 				{
 					history_save_tl_select(self);
-					sReal(folder_parented) = global::tl_edit_amount > IntType(0);
-					sBool(folder_shift) = keyboard_check(vk_shift);
+					auto* history = static_cast<obj_history*>(Obj(self->id));
+					history->folder_explicit = explicitParent != null_;
+					if (history->folder_explicit)
+					{
+						history->new_parent = save_id_get(explicitParent);
+						history->name = explicitName;
+					}
+					sReal(folder_parented) = !history->folder_explicit && global::tl_edit_amount > IntType(0);
+					sBool(folder_shift) = !history->folder_explicit && keyboard_check(vk_shift);
 					sInt(extend_amount) = IntType(0);
 				}
 				
 			}
 			
+			auto* history = static_cast<obj_history*>(Obj(hobj));
+			const VarType parent = history->folder_explicit ? save_id_find(history->new_parent) : VarType(null_);
+			if (history->folder_explicit && parent == null_)
+				return;
 			tl = new_tl(e_tl_type_FOLDER);
-			if (global::tl_edit != null_)
+			if (history->folder_explicit)
+			{
+				withOne (obj_timeline, tl, self->id)
+				{
+					tl_set_parent(ScopeAny(self), parent);
+					if (history->name != null_)
+						self->name = history->name;
+					tl_update_display_name(ScopeAny(self));
+				}
+			}
+			else if (global::tl_edit != null_)
 				withOne (obj_timeline, tl, self->id)
 					tl_set_parent(ScopeAny(self), idVar(global::tl_edit, parent), ds_list_find_index(idInt(idVar(global::tl_edit, parent), tree_list), global::tl_edit));
 			
@@ -656,7 +685,7 @@ namespace CppProject
 	
 	void action_tl_frame_cam_fx_distort_zoom_amount(ScopeAny self, RealType value, VarType add)
 	{
-		tl_value_set_start(self, ID_action_tl_frame_cam_fx_distort_amount, true);
+		tl_value_set_start(self, ID_action_tl_frame_cam_fx_distort_zoom_amount, true);
 		tl_value_set(self, e_value_CAM_FX_DISTORT_ZOOM_AMOUNT, value / 100.0, add);
 		tl_value_set_done();
 	}

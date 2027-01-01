@@ -9,6 +9,7 @@
 #include "Asset/Surface.hpp"
 #include "Diagnostics.hpp"
 #include "ErrorDialog.hpp"
+#include "ExportJob.hpp"
 #include "Generated/Scripts.hpp"
 #include "Render/GLWidget.hpp"
 #include "Render/GraphicsApiHandler.hpp"
@@ -591,10 +592,12 @@ namespace CppProject
 		if (!qApp)
 			return 0;
 
-		if (mcpEnabled)
+		if (mcpEnabled || !headless)
 		{
 			mcpServer = new McpServer();
-			mcpServer->Start(mcpPort);
+			mcpServer->InitializeRenderQueuePersistence();
+			if (mcpEnabled)
+				mcpServer->Start(mcpPort);
 		}
 
 		int result = qApp->exec();
@@ -795,6 +798,15 @@ namespace CppProject
 				
 				if (drawFrame)
 				{
+					if (win == mainWindow)
+					{
+						if (mcpServer)
+							mcpServer->PumpRenderQueue();
+						if (!lastExport.Active() && (!mcpServer || !mcpServer->RenderQueueBusy()) &&
+							global::_app->window_state == "" && global::_app->window_busy == "" &&
+							global::_app->popup_current == null_ && !global::_app->timeline_playing && !load_active())
+							RestoreExportViewportRenderers();
+					}
 					app_event_step(global::_app->id);
 					app_event_draw(global::_app->id);
 				#if defined(MINEIMATOR_WORLD_LIFECYCLE_TEST)

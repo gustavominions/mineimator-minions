@@ -1,0 +1,187 @@
+name: windows look-at coincident stage
+
+on:
+  push:
+    branches: [windows-map-pixel-oracle-stage]
+    paths:
+      - '.github/workflows/windows-look-at-coincident-stage.yml'
+      - 'tests/mcp_look_at_coincident.py'
+      - 'CppProject/Generated/Scripts99.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-look-at-coincident-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d raw look-at coincident
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root="$env:RUNNER_TEMP\native-d3d-look-at-coincident"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install="$env:RUNNER_TEMP\editor-install"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile=Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          $env:NO_PROXY="127.0.0.1,localhost"
+          foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS","MINEIMATOR_SMOKE_BAKE_OWNED_ROOT")) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          $stdout=Join-Path $root "editor-out.log"
+          $stderr=Join-Path $root "editor-error.log"
+          $proof=Join-Path $root "fixture.log"
+          $evidence=Join-Path $root "evidence"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port",$port,"--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $ready=$false
+            $deadline=[DateTime]::UtcNow.AddSeconds(420)
+            while ([DateTime]::UtcNow -lt $deadline) {
+              if ($proc.HasExited) { throw "editor exited: $($proc.ExitCode)" }
+              try {
+                $health=Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -NoProxy -TimeoutSec 2
+                if ($health.ok -eq $true -and $health.app -eq "Mine-imator" -and $health.port -eq $port -and $health.assets_ready -eq $true -and $health.window_state -eq "") { $ready=$true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw "editor not ready" }
+            $native=Join-Path $install "logs\latest.log"
+            $startup=Get-Content -Raw -LiteralPath $native
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            $health | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $root "health.json")
+            python -u tests/mcp_look_at_coincident.py --disposable-editor $port --output-directory $evidence | Tee-Object -FilePath $proof
+            if ($LASTEXITCODE -ne 0) { throw "native look-at fixture failed" }
+            $result=Get-Content -Raw -LiteralPath $proof
+            foreach ($marker in @(
+                'native look-at coincident controls ',
+                'native look-at coincident history and authored reopen exact uniform',
+                'native look-at coincident history and authored reopen exact nonuniform',
+                'native look-at distinct near and angular-offset controls exact uniform',
+                'native look-at distinct near and angular-offset controls exact nonuniform',
+                'native exact coincident look-at preserves effective authored orientation, crossing, limits, render and history')) {
+              if (!$result.Contains($marker)) { throw "missing native look-at result: $marker" }
+            }
+          } finally {
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            Get-Content -LiteralPath $stderr -Tail 80 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+          }
+      - name: save native d3d look-at evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-look-at-coincident
+          path: |
+            ${{ runner.temp }}/native-d3d-look-at-coincident/*.log
+            ${{ runner.temp }}/native-d3d-look-at-coincident/health.json
+            ${{ runner.temp }}/native-d3d-look-at-coincident/evidence/*.png
+            ${{ runner.temp }}/native-d3d-look-at-coincident/evidence/*.json
+          if-no-files-found: warn

@@ -18,7 +18,6 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <cstring>
-#include <cstdio>
 
 namespace CppProject
 {
@@ -257,17 +256,10 @@ namespace CppProject
 	static bool project_copy_smoke_bakes(ScopeAny self, const StringType& oldFolder,
 		const StringType& newFolder, ProjectSmokeCopy& copy)
 	{
-		const bool diagnose = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST") == 1;
-		if (diagnose)
-			std::fprintf(stderr,"native smoke copy entry old=%s new=%s string_equal=%d scope=%lld\n",
-				qPrintable(oldFolder.QStr()),qPrintable(newFolder.QStr()),int(oldFolder == newFolder),static_cast<long long>(self->id));
 		if (oldFolder == newFolder)
 			return true;
 		const QString srcProject = QFileInfo(oldFolder.QStr()).canonicalFilePath();
 		const QString dstProject = QFileInfo(newFolder.QStr()).canonicalFilePath();
-		if (diagnose)
-			std::fprintf(stderr,"native smoke copy canonical old=%s new=%s equal=%d\n",
-				qPrintable(srcProject),qPrintable(dstProject),int(srcProject == dstProject));
 		if (!srcProject.isEmpty() && srcProject == dstProject)
 			return true;
 
@@ -277,11 +269,7 @@ namespace CppProject
 		const QString dstRoot = QDir(dstProject).filePath(".mine-imator-volume-cache");
 		withAll (obj_timeline, self->id)
 		{
-			if (diagnose)
-				std::fprintf(stderr,"native smoke copy gate id=%s save=%d baked=%d enabled=%d\n",
-					qPrintable(self->save_id.ToStr().QStr()),int(self->save > 0),
-					int(self->smoke_sim_baked > 0),int(self->smoke_sim_enabled > 0));
-			if (!self->save || !(self->smoke_sim_baked > 0))
+			if (!(self->smoke_sim_baked > 0))
 				continue;
 			if (srcProject.isEmpty() || dstProject.isEmpty() || !project_smoke_owned_directory(srcProject) ||
 				!project_smoke_owned_directory(dstProject))
@@ -295,10 +283,6 @@ namespace CppProject
 
 			const QString src = QDir(srcRoot).filePath(sid);
 			const QString dst = QDir(dstRoot).filePath(sid);
-			if (diagnose)
-				std::fprintf(stderr,"native smoke copy paths src=%s present=%d canonical=%s dst=%s present=%d\n",
-					qPrintable(src),int(project_smoke_path_present(src)),qPrintable(QFileInfo(src).canonicalFilePath()),
-					qPrintable(dst),int(project_smoke_path_present(dst)));
 			if (project_smoke_path_present(dst))
 				return false;
 			if (!project_smoke_path_present(src))
@@ -312,9 +296,6 @@ namespace CppProject
 				frames.next();
 				const QFileInfo info = frames.fileInfo();
 				const auto match = framePattern.match(info.fileName());
-				if (diagnose)
-					std::fprintf(stderr,"native smoke copy frame name=%s matched=%d file=%d link=%d\n",
-						qPrintable(info.fileName()),int(match.hasMatch()),int(info.isFile()),int(info.isSymLink()));
 				if (!match.hasMatch())
 					continue;
 				bool indexOk = false;
@@ -352,8 +333,6 @@ namespace CppProject
 				copy.files.append(target);
 				if (output.write(bytes) != bytes.size() || !output.flush())
 					return false;
-				if (diagnose)
-					std::fprintf(stderr,"native smoke copy wrote %s bytes=%d\n",qPrintable(target),bytes.size());
 			}
 		}
 		return true;
@@ -414,9 +393,6 @@ namespace CppProject
 					resourcesSaved = saveResource(self);
 		}
 		ProjectSmokeCopy smokeCopy;
-		if (qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST") == 1)
-			std::fprintf(stderr,"native smoke copy call resources=%d old=%s new=%s appfolder=%s\n",
-				int(resourcesSaved > 0),qPrintable(oldFolder.QStr()),qPrintable(dirname.QStr()),qPrintable(sStr(project_folder).QStr()));
 		if (!resourcesSaved || !project_copy_smoke_bakes(self, oldFolder, dirname, smokeCopy) || !project_save(self))
 		{
 			smokeCopy.rollback();

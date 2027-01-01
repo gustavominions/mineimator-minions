@@ -252,7 +252,7 @@ def wait(job):
 assert call("get_app_state")["assets_ready"]
 
 
-def scene(name):
+def scene(name,origin,distance):
     call("project_action",action="new",name=name,folder=str(root/name))
     call("set_playback",tempo=24,marker=0,playing=False)
     call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#8492A2",
@@ -269,27 +269,33 @@ def scene(name):
     assert all(abs(pos[2])<1e-5 for pos in neutral),neutral
     assert math.dist(neutral[0],neutral[1])>3,neutral
     assert dot(unit(sub(world(front),world(eye))),[0,1,0])>.95,(world(front),world(eye))
-    block("slate walkway",(0,8,-2),(6,8,.25),"#3E4C5A")
+    def at(p):
+        return [a+b for a,b in zip(origin,p)]
+    floor=block("slate walkway",at((0,8,-2)),(6,8,.25),"#3E4C5A")
+    floor_top=[controller("walkway top corner "+str(i),[x,y,8],floor)
+               for i,(x,y) in enumerate(((-8,-8),(8,-8),(-8,8),(8,8)))]
+    floor_bottom=controller("walkway underside",[0,0,-8],floor)
     for x in (-12,12):
-        block("walkway seam",(x,8,.03),(.035,6,.006),"#63788B")
-    block("destination marker",(0,24,.25),(.55,.025,.03),"#D9AC64")
-    block("back wall",(30,8,24),(.4,9,4),"#304255")
+        block("walkway seam",at((x,8,.03)),(.035,6,.006),"#63788B")
+    destination=block("destination marker",at((0,distance+8,.25)),(.55,.025,.03),"#D9AC64")
+    destination_base=controller("destination lower face",[0,0,-8],destination)
+    block("back wall",at((30,8,24)),(.4,9,4),"#304255")
     for y in (-22,36):
-        block("checkpoint pillar",(23,y,18),(.7,.7,2.25),"#43576A")
-    lamp=create("area_light","soft overhead practical",{"POS_X":-16,"POS_Y":-8,"POS_Z":58,"ROT_X":90,
+        block("checkpoint pillar",at((23,y,18)),(.7,.7,2.25),"#43576A")
+    lamp=create("area_light","soft overhead practical",xyz(at((-16,-8,58)))|{"ROT_X":90,
         "LIGHT_RANGE":140,"LIGHT_STRENGTH":.27,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
         "LIGHT_AREA_SIZE_X":32,"LIGHT_AREA_SIZE_Z":32})
     call("set_area_light_shape",save_id=lamp,shape="disk")
     for name,p,col,power in (("warm key",[-26,-18,38],"#FFD4AD",1.4),
                              ("cool fill",[-24,30,28],"#9DBDFF",.55),
                              ("warm rim",[12,18,42],"#F4C38D",1.0)):
-        create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
+        create("point_light",name,xyz(at(p))|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
     camera=create("camera","walk profile",{"CAM_FOV":42})
     for f in (0,20,36):
         aim(camera,f,[-62,-4,23],[0,8,16])
     call("select_timelines",save_ids=[actor])
     pose(0)
-    return actor,parts,legs,feet,eye,camera,neutral
+    return actor,parts,legs,feet,eye,camera,neutral,floor_top,floor_bottom,destination,destination_base
 
 
 def frame_record(f,actor,legs,feet):
@@ -360,7 +366,7 @@ def verify_reopen(path,source,actor,camera,frames,images,legs,feet,records,label
 
 
 def planned_scene(label,origin,start,step,distance):
-    actor,parts,legs,feet,eye,camera,neutral=scene(label)
+    actor,parts,legs,feet,eye,camera,neutral,floor_top,floor_bottom,destination_marker,destination_base=scene(label,origin,distance)
     ground=origin[2]
     key(actor,0,xyz([origin[0],origin[1],ground-.25]))
     axes=[controller("root unit axis "+str(i),[int(j==i) for j in range(3)],actor) for i in range(3)]
@@ -382,6 +388,21 @@ def planned_scene(label,origin,start,step,distance):
             [origin[0],origin[1]+distance/2,ground+16])
     call("select_timelines",save_ids=[actor])
     pose(start)
+    def floor_geometry():
+        points=[world(sid) for sid in floor_top]
+        expected=[[origin[0]+x,origin[1]+8+y,ground] for x,y in ((-48,-64),(48,-64),(-48,64),(48,64))]
+        assert all(math.dist(a,b)<1e-5 for a,b in zip(points,expected)),("native walkway upper cube vertices",points,expected)
+        bottom=world(floor_bottom)
+        assert math.dist(bottom,[origin[0],origin[1]+8,ground-4])<1e-5,("native walkway underside",bottom)
+        marker=world(destination_marker)
+        bottom_marker=world(destination_base)
+        assert math.dist(marker,[origin[0],origin[1]+distance+8,ground+.25])<1e-5,(marker,origin,distance)
+        assert math.dist(bottom_marker,[origin[0],origin[1]+distance+8,ground+.01])<1e-5,(bottom_marker,marker)
+        return {"top_corners":points,"underside":bottom,"destination_center":marker,"destination_lower_face":bottom_marker,
+                "top_z":ground,"xmin":origin[0]-48,"xmax":origin[0]+48,"ymin":origin[1]+8-64,"ymax":origin[1]+8+64}
+
+    pose(start)
+    floor_evidence=floor_geometry()
     original,count=save()
     original_bytes=original.read_bytes()
     ids=[actor,parts["body"],parts["left_arm"],parts["right_arm"],*legs,*feet,*targets,*poles,*axes]
@@ -433,6 +454,7 @@ def planned_scene(label,origin,start,step,distance):
     copy=Path(call("get_app_state")["project_file"])
     assert copy.parent.resolve()==destination.resolve() and copy!=original and original.read_bytes()==original_bytes
     pose(start)
+    assert floor_geometry()==floor_evidence
     applied_plan=run_plan(root/(label+"-plan-copy.json"))
     for key_name in ("keyframe_tracks","predicted_integer_samples","support_windows","leg_lengths"):
         assert plan[key_name]==applied_plan[key_name],(key_name,plan[key_name],applied_plan[key_name])
@@ -491,7 +513,8 @@ def planned_scene(label,origin,start,step,distance):
         row["arm_pitch"]=[call("get_timeline",save_id=parts[n])["values"].get("ROT_X",0) for n in ("left_arm","right_arm")]
         body=call("get_timeline",save_id=parts["body"])["values"]
         row["body_pitch_roll"]=[body.get("ROT_X",0),body.get("ROT_Z",0)]
-        assert any(abs(p[2]-ground)<.005 for p in row["soles"]) and all(p[2]>ground-.005 for p in row["soles"]),row
+        assert any(abs(p[2]-floor_evidence["top_z"])<.005 for p in row["soles"]) and all(p[2]>floor_evidence["top_z"]-.005 for p in row["soles"]),row
+        assert all(floor_evidence["xmin"]<p[0]<floor_evidence["xmax"] and floor_evidence["ymin"]<p[1]<floor_evidence["ymax"] for p in row["soles"]),("sole outside actual native walkway",row)
         return row
 
     records=[record(f) for f in range(start,planned_end+1)]
@@ -522,8 +545,20 @@ def planned_scene(label,origin,start,step,distance):
             start+2*step+step//2,approach_end,approach_end+3,planned_end]
     images,framing=take_frames(camera,frames,label+"-planned",eye,feet)
     assert len({digest(images[f]) for f in frames[:7]})==7 and images[approach_end]==images[approach_end+3]==images[planned_end]
+    if label=="reference-approach":
+        expected_rgb={"0":"7f4354b3ae1c1eae5a0bd83ec0c9df8e4c013d87ed285aa08a673dd9424927f3","5":"1f3c85a59fb7941683c1c0676c89182e3b9ea104764cdc6afb8b4cb10141292e","10":"852d149e2d129656ca3c495b7e6e0d7b6c423a3115ca09fe3daa5650bc44de11","15":"51cb44efdf18983792c02de86d0dab589d3d2d1565a3a35500b5835595cb8938","20":"ba5e1feba9ed8df5280e70ebb020054e68801d6d98db6df329e57c96767720c9","25":"bbcf8f3a7e5597cc2ae608105c725c025efa35ec34cfa7f74652d01b37e6ff10","30":"5d8b6204d084821a5cb41a46cccec47577ecc9bfd6b44db10b57a8f2c5e7e10a","33":"5d8b6204d084821a5cb41a46cccec47577ecc9bfd6b44db10b57a8f2c5e7e10a","36":"5d8b6204d084821a5cb41a46cccec47577ecc9bfd6b44db10b57a8f2c5e7e10a"}
+        assert {str(f):digest(images[f]) for f in frames}==expected_rgb,"reference PNG changed"
+    marker_framing={}
+    for f in (start,approach_end,planned_end):
+        pose(f)
+        before=state()
+        framing_result=call("get_camera_framing",camera_save_id=camera,target_save_ids=[destination_marker],width=width,height=height)
+        assert len(framing_result["targets"])==1 and framing_result["targets"][0]["status"]=="in_frame" and framing_result["targets"][0]["safe90"],framing_result
+        assert state()==before
+        marker_framing[f]=framing_result
     make_sheet(images,frames,label+"-planned-contact-sheet")
     verify_reopen(rendered_path,rendered_bytes,actor,camera,frames,images,legs,feet,records,label+"-planned")
+    assert floor_geometry()==floor_evidence
     for f in range(start,planned_end+1):
         actual=record(f)
         prior=records[f-start]
@@ -534,7 +569,8 @@ def planned_scene(label,origin,start,step,distance):
     assert original.read_bytes()==original_bytes and rendered_path.read_bytes()==rendered_bytes
     report={"label":label,"original_sha256":digest(original_bytes),"copy_sha256":digest(rendered_bytes),
             "canonical_fields":numeric,"rejections":errors,"samples":records,"support_windows":measured,
-            "motion":motion,"framing":framing,"rgb_sha256":{f:digest(images[f]) for f in frames}}
+            "motion":motion,"framing":framing,"native_floor_geometry":floor_evidence,"destination_framing":marker_framing,
+            "rgb_sha256":{f:digest(images[f]) for f in frames}}
     (root/(label+"-planner-review.json")).write_text(json.dumps(report,indent=2)+"\n")
     print("native plan "+json.dumps({"label":label,"sample_count":len(records),"support_windows":measured}),flush=True)
 

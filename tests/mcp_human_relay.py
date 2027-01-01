@@ -297,10 +297,11 @@ keylight=create("area_light","soft overhead practical",{"POS_X":-16,"POS_Y":-20,
     "LIGHT_RANGE":140,"LIGHT_STRENGTH":.27,"LIGHT_VOLUME_STRENGTH":0,"LIGHT_COLOR":"#FFD5A8",
     "LIGHT_AREA_SIZE_X":32,"LIGHT_AREA_SIZE_Z":32})
 call("set_area_light_shape",save_id=keylight,shape="disk")
+relay_lights={}
 for name,p,col,power in (("warm key",[-26,-24,ground+38],"#FFD4AD",1.4),
                          ("cool fill",[24,-36,ground+28],"#9DBDFF",.42),
                          ("warm rim",[10,18,ground+42],"#F4C38D",1.0)):
-    create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
+    relay_lights[name]=create("point_light",name,xyz(p)|{"LIGHT_RANGE":120,"LIGHT_COLOR":col,"LIGHT_STRENGTH":power,"LIGHT_VOLUME_STRENGTH":0})
 pose(0)
 origins=[world(sid) for sid in limbs]
 transfer=[round(x,4) for x in ((origins[0][0]+origins[1][0])/2,min(p[1] for p in origins)-1.0,min(p[2] for p in origins)-4.0)]
@@ -669,3 +670,223 @@ report={"method":"native IK joint endpoints to explicit centered case side-grip 
         "aesthetic_review":"contact sheet requires visual inspection; no automatic aesthetic pass claim"}
 (root/"relay-review.json").write_text(json.dumps(report,indent=2)+"\n")
 print("native two human relay corrects a missed grip, preserves planted feet, exact shot exports and reopen",flush=True)
+
+import subprocess
+import sys
+
+fill=relay_lights["cool fill"]
+meter_cli=Path(__file__).resolve().parents[1]/"tools"/"review_shot.py"
+lighting_frames=[("shot",f,wide if f<15 else medium) for f in sheet_frames]+[("insert",f,insert) for f in (12,18)]
+old_source=project.read_bytes()
+assert old_source==source
+destination=root/"lighting-revision"
+saved=call("project_action",action="save_as",name="lighting-revision",folder=str(destination))
+assert saved["saved"],saved
+copy=Path(call("get_app_state")["project_file"])
+assert copy.parent.resolve()==destination.resolve() and copy!=project and project.read_bytes()==old_source
+stable_target=poles[0]
+
+def select_focus():
+    call("select_timelines",save_ids=[stable_target])
+    assert call("get_app_state")["selected_save_ids"]==[stable_target]
+
+select_focus()
+pose(0)
+assert call("project_action",action="save")["saved"]
+base_copy=copy.read_bytes()
+
+def capture_state(f):
+    snapshot=scene_snapshot(f)
+    rows=authored_rows(snapshot)
+    positions={sid:row["world_pos"] for sid,row in snapshot["timelines"].items()}
+    geometry=contact(f)
+    cam=wide if f<15 else medium
+    framing_now=call("get_camera_framing",camera_save_id=cam,target_save_ids=eye_origins+[case]+feet,
+                     width=width,height=height)
+    continuity_now=call("check_shot_continuity",subject_a_save_id=actors[0],subject_b_save_id=actors[1],
+                        camera_a_save_id=wide,camera_b_save_id=medium)
+    app_keys=("timeline_length","timeline_marker","project_tempo","timeline_playing","active_camera_save_id",
+              "selected_save_ids","project_video_width","project_video_height","project_render_samples",
+              "project_render_shadows","project_render_planar_mirrors","project_render_smoke_simulation")
+    return {"rows":rows,"positions":positions,"contact":geometry,"framing":framing_now,"continuity":continuity_now,
+            "app":{key:snapshot["app"].get(key) for key in app_keys},
+            **{key:snapshot[key] for key in ("render","environment","grading","camera_lenses","camera_effects","resources","assets","poses","ik")}}
+
+def pixel(img,x,y):
+    i=(y*width+x)*3
+    return img[i:i+3]
+
+def region_near(img,hidden,uv,name):
+    x,y=int(uv[0]*width),int(uv[1]*height)
+    offsets=sorted(((dx,dy) for dx in range(-6,7) for dy in range(-6,7)),
+                   key=lambda p:(p[0]*p[0]+p[1]*p[1],p[1],p[0]))
+    for dx,dy in offsets:
+        xx,yy=x+dx,y+dy
+        if 1<=xx<width-1 and 1<=yy<height-1:
+            rect=[xx-1,yy-1,xx+2,yy+2]
+            visible=sum(pixel(img,i,j)!=pixel(hidden,i,j)
+                        for j in range(rect[1],rect[3]) for i in range(rect[0],rect[2]))
+            if visible==9:
+                return {"name":name,"rect":rect,"seed_uv":uv,"baseline_hide_changed_pixels":visible}
+    return None
+
+def meter(camera,f,name,regions,reference):
+    out=root/name
+    args=[sys.executable,str(meter_cli),"--port",str(opts.disposable_editor),"--camera",camera,
+          "--frame",str(f),"--width",str(width),"--height",str(height),"--renderer","realistic",
+          "--samples","4","--output",str(out)]
+    for region in regions:
+        args.extend(["--meter-region",region["name"],*map(str,region["rect"])])
+    before=state()
+    result=subprocess.run(args,capture_output=True,text=True,timeout=180)
+    assert result.returncode==0,(result.stdout,result.stderr)
+    assert state()==before
+    manifest=json.loads((out/"manifest.json").read_text())
+    frame=manifest["frames"][0]
+    assert decode((out/frame["file"]).read_bytes())==reference
+    actual=frame["meter_regions"]
+    assert len(actual)==len(regions)
+    assert actual[0]["tone_histogram"]==frame["native"]["tone_histogram"]
+    assert [r["name"] for r in actual]==[r["name"] for r in regions]
+    return {r["name"]:r for r in actual}
+
+base={}
+candidate={}
+states={}
+regions_by_shot={}
+for kind,f,cam in lighting_frames:
+    label=f"{kind}-{f:02d}"
+    pose(f)
+    before=state()
+    direct,_=preview(cam,f,"lighting-before-"+label)
+    expected=images[f] if kind=="shot" else insert_images[f]
+    assert direct==expected,("owned baseline differs",label)
+    assert state()==before and project.read_bytes()==old_source and copy.read_bytes()==base_copy
+    base[label]={"pixels":direct}
+    if f not in states:
+        states[f]=capture_state(f)
+    if kind=="shot" and f in (12,18):
+        pose(f)
+        native=call("get_camera_framing",camera_save_id=cam,target_save_ids=eye_origins+[case],width=width,height=height)
+        chosen=[{"name":"full","rect":[0,0,width,height]}]
+        for i,sid in enumerate(actors+[case]):
+            hidden=decode((root/f"visibility-{f}-{sid}.png").read_bytes())
+            region=region_near(direct,hidden,native["targets"][i]["uv"],
+                               ("courier-face-proxy","receiver-face-proxy","case-proxy")[i])
+            if region is None:
+                assert i==2,("no baseline face proxy ROI with native hide contribution",label,i)
+            else:
+                chosen.append(region)
+        chosen.append({"name":"far-frame-reference","rect":[8,8,16,16]})
+        regions_by_shot[label]=chosen
+    elif kind=="insert":
+        native=call("get_camera_framing",camera_save_id=cam,target_save_ids=[case],width=width,height=height)
+        hidden=decode((root/f"insert-hidden-case-{f:02d}.png").read_bytes())
+        region=region_near(direct,hidden,native["targets"][0]["uv"],"case-proxy")
+        assert region is not None,("no visible insert case-proxy ROI",label)
+        regions_by_shot[label]=[{"name":"full","rect":[0,0,width,height]},region]
+    if label in regions_by_shot:
+        base[label]["meter"]=meter(cam,f,"lighting-meter-before-"+label,regions_by_shot[label],direct)
+assert project.read_bytes()==old_source and copy.read_bytes()==base_copy
+
+pose(0)
+row=call("get_timeline",save_id=fill)
+assert not row["animated"] and row["values"]["LIGHT_RANGE"]==120 and row["values"]["LIGHT_STRENGTH"]==.42
+edits=canonical(xyz([0,-18,ground+30])|{"LIGHT_RANGE":40,"LIGHT_STRENGTH":.65,"LIGHT_COLOR":"#C7D8F2"})
+applied=call("set_timeline_values",save_id=fill,values=edits)
+assert applied["save_id"]==fill and set(applied["applied"])==set(edits),applied
+select_focus()
+pose(0)
+assert check_authored_precision()>0
+assert call("project_action",action="save")["saved"]
+candidate_source=copy.read_bytes()
+assert candidate_source!=base_copy and project.read_bytes()==old_source
+candidate_states={}
+def compare_lighting_state(before,after):
+    assert before["rows"].keys()==after["rows"].keys()
+    for sid in before["rows"]:
+        a,b=before["rows"][sid],after["rows"][sid]
+        if sid!=fill:
+            assert a==b,(sid,differences(a,b))
+        else:
+            assert not b["animated"] and b["keyframes"]==a["keyframes"]
+            assert {k:v for k,v in b.items() if k!="values"}=={k:v for k,v in a.items() if k!="values"}
+            expected=dict(a["values"])
+            expected.update(edits)
+            expected.pop("POS_X",None)
+            expected["LIGHT_COLOR"]=int("F2D8C7",16)
+            assert b["values"]==expected,(differences(expected,b["values"]))
+    assert {k:v for k,v in before["positions"].items() if k!=fill}=={k:v for k,v in after["positions"].items() if k!=fill}
+    assert {k:v for k,v in before.items() if k not in ("rows","positions")}=={k:v for k,v in after.items() if k not in ("rows","positions")}
+    assert after["positions"][fill]==[0,-18,ground+30]
+
+for kind,f,cam in lighting_frames:
+    label=f"{kind}-{f:02d}"
+    pose(f)
+    direct,_=preview(cam,f,"lighting-after-"+label)
+    repeat,_=preview(cam,f,"lighting-after-repeat-"+label)
+    assert direct==repeat and changed(base[label]["pixels"],direct)>0,(label,"lighting revision had no visible response")
+    if f not in candidate_states:
+        actual=capture_state(f)
+        compare_lighting_state(states[f],actual)
+        candidate_states[f]=actual
+    candidate[label]={"pixels":direct}
+    if label in regions_by_shot:
+        candidate[label]["meter"]=meter(cam,f,"lighting-meter-after-"+label,regions_by_shot[label],direct)
+    assert copy.read_bytes()==candidate_source and project.read_bytes()==old_source
+
+assert call("project_action",action="open",path=str(copy))["loaded"]
+select_focus()
+for kind,f,cam in lighting_frames:
+    label=f"{kind}-{f:02d}"
+    pose(f)
+    actual,_=preview(cam,f,"lighting-after-reopened-"+label)
+    assert actual==candidate[label]["pixels"]
+    assert capture_state(f)==candidate_states[f]
+    assert copy.read_bytes()==candidate_source and project.read_bytes()==old_source
+
+comparisons={}
+for label,regions in regions_by_shot.items():
+    comparisons[label]={}
+    for region in regions:
+        name=region["name"]
+        before=base[label]["meter"][name]
+        after=candidate[label]["meter"][name]
+        comparisons[label][name]={"region":region,"before":{"mean":before["mean_luma_rec709_code"],
+            "percentile":before["luma_percentile_code"],"clipped":before["tone_histogram"]["any_channel_255_pixels"]},
+            "after":{"mean":after["mean_luma_rec709_code"],"percentile":after["luma_percentile_code"],
+            "clipped":after["tone_histogram"]["any_channel_255_pixels"]}}
+screen_checks={}
+for label in ("shot-12","shot-18"):
+    meter_rows=comparisons[label]
+    receiver=meter_rows["receiver-face-proxy"]
+    courier=meter_rows["courier-face-proxy"]
+    far=meter_rows["far-frame-reference"]
+    screen_checks[label]={"receiver_plus_six":receiver["after"]["mean"]-receiver["before"]["mean"]>=6,
+        "receiver_no_new_clipping":receiver["after"]["clipped"]<=receiver["before"]["clipped"],
+        "courier_not_darker":courier["after"]["mean"]-courier["before"]["mean"]>=-3,
+        "courier_no_new_clipping":courier["after"]["clipped"]<=courier["before"]["clipped"],
+        "far_patch_within_three":abs(far["after"]["mean"]-far["before"]["mean"])<=3}
+    if "case-proxy" in meter_rows:
+        prop=meter_rows["case-proxy"]
+        screen_checks[label]["case_relative_contrast_not_degraded"]=(prop["after"]["mean"]-far["after"]["mean"])>=(prop["before"]["mean"]-far["before"]["mean"])-3
+    else:
+        screen_checks[label]["case_proxy_unmeasurable"]=True
+for label in ("insert-12","insert-18"):
+    prop=comparisons[label]["case-proxy"]
+    screen_checks[label]={"case_mean_not_darker":prop["after"]["mean"]-prop["before"]["mean"]>=-3,
+                           "case_no_new_clipping":prop["after"]["clipped"]<=prop["before"]["clipped"]}
+rows=[]
+for kind,f,_ in lighting_frames:
+    label=f"{kind}-{f:02d}"
+    for y in range(height):
+        rows.append(base[label]["pixels"][y*width*3:(y+1)*width*3]+candidate[label]["pixels"][y*width*3:(y+1)*width*3])
+write_png(root/"lighting-before-after-sheet.png",width*2,height*len(lighting_frames),rows)
+result={"method":"fixed display-space regions near native projections, nine baseline pixels changed under native subject hide; not segmentation, film exposure or physical photometry",
+        "screen_side":"receiver is screen-left in original wide and medium; original stage contact geometry held fixed",
+        "revision":edits,"original_source":digest(old_source),"candidate_source":digest(candidate_source),
+        "comparisons":comparisons,"screening_checks":screen_checks,"changed_pixels":{label:changed(base[label]["pixels"],entry["pixels"]) for label,entry in candidate.items()},
+        "visual_review":"candidate only; inspect actual before/after images before any improvement claim"}
+(root/"lighting-review.json").write_text(json.dumps(result,indent=2)+"\n")
+print("native relay lighting diagnostic "+json.dumps(result),flush=True)
+print("native relay lighting revision exact authored state, fixed ROI and reopen verified",flush=True)

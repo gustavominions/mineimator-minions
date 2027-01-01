@@ -3077,6 +3077,303 @@ namespace CppProject
 		return true;
 	}
 
+	static void CheckNativeLitematicEntityOrigin(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		const int width=16,height=26,length=16;
+		const QVector<int> masks{-1,0,1,2,4,7};
+		QByteArray referenceState,referenceGeometry;
+		QVector<QImage> referenceImages;
+		bool allExact=true;
+		for(int mask:masks)
+		{
+			project_reset(scope);
+			QTemporaryDir directory(QDir::tempPath()+QString("/litematic-entity-origin-%1-XXXXXX").arg(mask));
+			check(directory.isValid(),"native litematic directory missing");
+			if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_LITEMATIC_ENTITY_ORIGIN")==1)directory.setAutoRemove(false);
+			const bool sponge=mask<0;
+			const QString source=directory.filePath(sponge?"fixture.schem":"fixture.litematic"),project=directory.filePath("fixture.miproject");
+			global::_app->project_folder=StringType(directory.path());global::_app->project_file=StringType(project);
+			global::_app->project_name=StringType("litematic entity origin");
+			QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& v){out<<quint16(v.size());if(!v.isEmpty())out.writeRawData(v.constData(),v.size());};
+			auto tag=[&](quint8 t,const QByteArray& n){out<<t;name(n);};
+			auto integer=[&](const QByteArray& n,int v){tag(3,n);out<<qint32(v);};
+			auto string=[&](const QByteArray& n,const QByteArray& v){tag(8,n);name(v);};
+			auto vec=[&](const QByteArray& n,int x,int y,int z){tag(10,n);integer("x",x);integer("y",y);integer("z",z);out<<quint8(0);};
+			const int signedMask=sponge?0:mask;
+			const int sx=(signedMask&1)?width-1:0,sy=(signedMask&2)?height-1:0,sz=(signedMask&4)?length-1:0;
+			const int cells=width*height*length;
+			auto entity=[&](double x,double y,double z){
+				if(sponge)string("Id","minecraft:painting");
+				tag(9,"Pos");out<<quint8(6)<<qint32(3)<<double(x-sx)<<double(y-sy)<<double(z-sz);
+				if(sponge)tag(10,"Data");
+				string("id","minecraft:painting");string("variant","minecraft:kebab");tag(1,"Facing");out<<qint8(0);
+				integer("TileX",int(std::floor(x))-sx);integer("TileY",int(std::floor(y))-sy);integer("TileZ",int(std::floor(z))-sz);
+				if(sponge)out<<quint8(0);
+				out<<quint8(0);
+			};
+			if(sponge)
+			{
+				tag(10,"");tag(10,"Schematic");integer("Version",3);integer("DataVersion",3700);
+				tag(2,"Width");out<<qint16(width);tag(2,"Height");out<<qint16(height);tag(2,"Length");out<<qint16(length);
+				tag(11,"Offset");out<<qint32(3)<<qint32(0)<<qint32(0)<<qint32(0);
+				tag(10,"Blocks");tag(10,"Palette");integer("minecraft:air",0);integer("minecraft:stone",1);out<<quint8(0);
+				const QByteArray blocks=QByteArray(width*length,char(1))+QByteArray(cells-width*length,char(0));
+				tag(7,"Data");out<<qint32(blocks.size());check(out.writeRawData(blocks.constData(),blocks.size())==blocks.size(),"native Sponge block data write failed");
+				tag(9,"BlockEntities");out<<quint8(10)<<qint32(0);out<<quint8(0);
+				tag(9,"Entities");out<<quint8(10)<<qint32(2);entity(11.5,16.5,10.5);entity(15.5,25.5,15.5);
+				out<<quint8(0)<<quint8(0);
+			}
+			else
+			{
+				tag(10,"");integer("Version",6);integer("MinecraftDataVersion",3700);
+				tag(10,"Metadata");string("Name","native entity origin");integer("RegionCount",1);
+				vec("EnclosingSize",width,height,length);out<<quint8(0);
+				tag(10,"Regions");tag(10,"test");
+				vec("Position",-13+sx,4+sy,27+sz);
+				vec("Size",(signedMask&1)?-width:width,(signedMask&2)?-height:height,(signedMask&4)?-length:length);
+				tag(9,"BlockStatePalette");out<<quint8(10)<<qint32(2);
+				string("Name","minecraft:air");out<<quint8(0);string("Name","minecraft:stone");out<<quint8(0);
+				QVector<quint64> packed((cells*2+63)/64,0);
+				for(int y=0;y<height;++y)for(int z=0;z<length;++z)for(int x=0;x<width;++x)
+				{
+					const int p=x+z*width+y*width*length;
+					if(y==0)packed[p/32]|=quint64(1)<<(2*(p%32));
+				}
+				tag(12,"BlockStates");out<<qint32(packed.size());for(quint64 word:packed)out<<word;
+				tag(9,"TileEntities");out<<quint8(10)<<qint32(0);
+				tag(9,"Entities");out<<quint8(10)<<qint32(2);entity(11.5,16.5,10.5);entity(15.5,25.5,15.5);
+				out<<quint8(0)<<quint8(0)<<quint8(0);
+			}
+			check(out.status()==QDataStream::Ok&&Gzip::Compress(bytes,source)&&QFileInfo(source).size()<50*1024,"native litematic source creation failed");
+			auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native litematic file read failed");return f.readAll();};
+			auto write=[&](const QString& path,const QByteArray& data){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(data)==data.size(),"native litematic evidence write failed");};
+			auto document=[&](const QByteArray& data){QJsonParseError e;const auto d=QJsonDocument::fromJson(data,&e);check(e.error==QJsonParseError::NoError&&d.isObject(),"native litematic project JSON invalid");return d.object();};
+			const QByteArray sourceBytes=read(source);
+			auto* res=ObjTypeOpt(obj_resource,new_res(scope,StringType(source),e_res_type_SCHEMATIC));
+			check(res,"native litematic resource missing");const VarType resSave=res->save_id;
+			res->loaded=true;res->scenery_tl_set=true;res->scenery_tl_all_types=true;
+			res_load(ScopeAny(res->id));project_reset_loaded(scope);
+			check(res->ready&&res->block_meshes.Size()>0,"native litematic resource not loaded");
+			check(res->scenery_size.Value(X_)==width&&res->scenery_size.Value(Y_)==length&&res->scenery_size.Value(Z_)==height,"native litematic region size changed");
+			auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);check(bench,"native litematic bench missing");
+			const VarType tab=global::_app->bench_tab,place=global::_app->setting_place_new,old=bench->scenery,replace=global::_app->setting_scenery_replace_ground;
+			const auto before=Object::GetAll(ID_obj_timeline);
+			bench->scenery=res->id;global::_app->bench_tab=e_bench_tab_SCHEMATIC;global::_app->setting_place_new=false;global::_app->setting_scenery_replace_ground=false;
+			action_bench_create(scope,e_bench_button_CREATE,false);
+			global::_app->bench_tab=tab;global::_app->setting_place_new=place;bench->scenery=old;global::_app->setting_scenery_replace_ground=replace;
+			obj_timeline* root=nullptr;
+			for(IntType id:Object::GetAll(ID_obj_timeline))if(!before.contains(id))
+				if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY)root=row;
+			check(root,"native litematic root missing");const VarType rootSave=root->save_id;
+			auto lookup=[&](const VarType& save){auto* row=ObjTypeOpt(obj_timeline,save_id_find(save).ToInt());check(row,"native litematic stable timeline missing");return row;};
+			auto resource=[&]{auto* row=ObjTypeOpt(obj_resource,save_id_find(resSave).ToInt());check(row&&row->ready,"native litematic resource not ready");return row;};
+			auto paintings=[&]{
+				QVector<obj_timeline*> rows;const auto* owner=lookup(rootSave);
+				for(IntType i=0;i<ds_list_size(owner->part_list);++i)
+				{
+					auto* row=ObjTypeOpt(obj_timeline,DsList(owner->part_list).Value(i).ToInt());
+					check(row&&row->part_of==owner->id&&row->parent==owner->id&&row->part_root==owner->id&&row->type==e_tl_type_SPECIAL_BLOCK&&row->model_name==StringType("painting"),
+						"native litematic painting type or owner changed");
+					check(state_vars_get_value(row->model_state,StringType("variant"))==StringType("painting_kebab")&&ds_list_size(row->part_list)==1,"native litematic painting model state missing");
+					auto* part=ObjTypeOpt(obj_timeline,DsList(row->part_list).Value(0).ToInt());
+					check(part&&part->type==e_tl_type_MODEL_PART&&part->parent==row->id&&part->part_of==row->id&&part->part_root==owner->id,"native painting actual model part missing");
+					rows.append(row);
+				}
+				std::sort(rows.begin(),rows.end(),[](const auto* a,const auto* b){return a->value_default.ValueRef(e_value_POS_Z).ToReal()<b->value_default.ValueRef(e_value_POS_Z).ToReal();});
+				return rows;
+			};
+			
+			global::_app->project_render_distance=4096;
+			auto update=[&]{tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;tl_update_matrix(scope);app_update_animate(scope,false,null_,true);};
+			auto state=[&](bool stable){
+				QByteArray data;QDataStream stream(&data,QIODevice::WriteOnly);const auto rows=paintings();stream<<qint64(rows.size());
+				for(auto* row:rows)
+				{
+					auto* child=ObjTypeOpt(obj_timeline,DsList(row->part_list).Value(0).ToInt());
+					for(auto* p:{row,child})
+					{
+						if(stable)stream<<p->save_id.ToStr().QStr();
+						stream<<p->name.ToStr().QStr()<<p->model_name.ToStr().QStr()<<qint64(p->type.ToInt());
+						for(IntType v=e_value_POS_X;v<=e_value_POS_Z;++v)stream<<double(p->value_default.ValueRef(v).ToReal());
+						for(int v=0;v<16;++v)stream<<double(p->matrix_render.Real(v));
+					}
+				}
+				return data;
+			};
+			auto meshSnapshot=[&]{
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);
+				auto vertexKey=[](const Vertex& v){
+					static_assert(sizeof(Vertex)==32,"unexpected native scenery vertex layout");
+					QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+					for(float value:{v.x,v.y,v.z,v.u,v.v}){quint32 bits;std::memcpy(&bits,&value,sizeof(bits));stream<<bits;}
+					stream<<quint32(v.data1)<<quint32(v.data2)<<quint32(v.tangent);return key;
+				};
+				const auto* res=resource();qint64 vertices=0,indices=0;
+				out<<qint64(res->block_meshes.Size());
+				for(IntType m=0;m<res->block_meshes.Size();++m)
+				{
+					const auto* mesh=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(m).ToInt());
+					out<<quint8(mesh!=nullptr);if(!mesh)continue;
+					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
+					{
+						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
+						const auto* vb=FindVertexBuffer(mesh->block_vbuffer.Value(index).ToInt());
+						check(vb&&vb->valid&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&vb->numIndices%3==0&&
+							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
+							"native scenery actual vertex buffer missing");
+						out<<qint64(index)<<qint64(vb->numVertices)<<qint64(vb->numIndices);
+						QVector<QByteArray> ordered,triangles,vertexKeys;
+						ordered.reserve(vb->numVertices);triangles.reserve(vb->numIndices/3);
+						for(IntType j=0;j<vb->numVertices;++j)ordered.append(vertexKey(vb->vertexData.Value(j)));
+						vertexKeys=ordered;
+						for(IntType j=0;j<vb->numIndices;j+=3)
+						{
+							QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+							const auto block=vb->GetTriangleBlockPos(j/3);
+							stream<<quint8(block.IsValid());
+							if(block.IsValid())stream<<qint32(block.x)<<qint32(block.y)<<qint32(block.z)<<quint8(block.doubleBlock);
+							for(IntType c=0;c<3;++c)
+							{
+								const IntType v=vb->indexData.Value(j+c);check(v>=0&&v<vb->numVertices,"native scenery mesh index invalid");
+								stream.writeRawData(ordered[v].constData(),32);
+							}
+							triangles.append(key);
+						}
+						std::sort(vertexKeys.begin(),vertexKeys.end());std::sort(triangles.begin(),triangles.end());
+						for(const auto& key:vertexKeys)out<<key;
+						for(const auto& key:triangles)out<<key;
+						vertices+=vb->numVertices;indices+=vb->numIndices;
+					}
+				}
+				check(vertices>0&&indices>0,"native scenery floor geometry missing");
+				return result;
+			};
+			auto draw=[&](const QString& label){
+				QVector<QImage> images;
+				const VarType oldFrom=global::_app->cam_work_from,oldXY=global::_app->cam_work_angle_look_xy,oldZ=global::_app->cam_work_angle_look_z,
+					oldRoll=global::_app->cam_work_roll,oldFov=global::_app->setting_work_camera_fov;
+				const VecType center=point3D_mul_matrix(point3D(208,40,328),lookup(rootSave)->matrix);
+				const QVector<VecType> directions{VecType(0,1,0),VecType(0,-1,0),VecType(1,0,0),VecType(-1,0,0)};
+				for(int view=0;view<directions.size();++view)
+				{
+					VecType dir=directions[view],from=center-dir*400;
+					int angle=-1;for(int test:{0,90,180,270})
+						if(std::abs(lengthdir_x(1.0,test+180)-dir.Real(X_))<.001&&std::abs(lengthdir_y(1.0,test+180)-dir.Real(Y_))<.001)angle=test;
+					check(angle>=0,"native cardinal work camera direction missing");
+					global::_app->cam_work_from=point3D(from.Real(X_),from.Real(Y_),from.Real(Z_));
+					global::_app->cam_work_angle_look_xy=angle;global::_app->cam_work_angle_look_z=0;global::_app->cam_work_roll=0;global::_app->setting_work_camera_fov=45;
+					const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;const IntType oldView=global::render_view_current;
+					global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");global::render_view_current=null_;
+					global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;global::render_effects=false;global::render_background=true;
+					global::render_watermark=false;global::render_hidden=false;app_update_cameras(e_renderer_STANDARD,false);
+					const IntType surf=surface_require(null_,320,180);render_start(scope,surf,null_,StringType("image"),320,180);
+					const VecType actualFrom=point3D(global::cam_from.Value(X_),global::cam_from.Value(Y_),global::cam_from.Value(Z_));
+					const VecType actualTo=point3D(global::cam_to.Value(X_),global::cam_to.Value(Y_),global::cam_to.Value(Z_));
+					check((actualFrom-from).GetLength()<.001&&(actualTo-actualFrom-dir).GetLength()<.001,"native actual work camera origin/direction mismatch");
+					render_high(scope);const IntType rendered=render_done();
+					const QString png=directory.filePath(QString("%1-%2.png").arg(label).arg(view));check(surface_save(rendered,StringType(png)),"native litematic render save failed");surface_free(rendered);
+					QImage image(png);check(image.size()==QSize(320,180),"native litematic render size wrong");images.append(image.convertToFormat(QImage::Format_RGBA8888));
+					global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+				}
+				global::_app->cam_work_from=oldFrom;global::_app->cam_work_angle_look_xy=oldXY;global::_app->cam_work_angle_look_z=oldZ;global::_app->cam_work_roll=oldRoll;global::_app->setting_work_camera_fov=oldFov;
+				return images;
+			};
+			update();auto rows=paintings();const int count=rows.size();const auto geom=meshSnapshot(),liveState=state(false);
+			auto* loaded=resource();
+			const int sourceCount=ds_list_valid(loaded->scenery_tl_list)?int(ds_list_size(loaded->scenery_tl_list)):0;
+			std::fprintf(stderr,"LITEMATIC_ENTITY_INVENTORY mask=%d source=%d timelines=%d\n",mask,sourceCount,count);
+			for(auto* row:rows)
+			{
+				auto* child=ObjTypeOpt(obj_timeline,DsList(row->part_list).Value(0).ToInt());
+				std::fprintf(stderr,"LITEMATIC_ENTITY_POSITION mask=%d id=%s local=%.6f,%.6f,%.6f world=%.6f,%.6f,%.6f rotation=%.6f hide=%d child_hide=%d\n",
+					mask,qPrintable(row->save_id.ToStr().QStr()),row->value_default.Value(e_value_POS_X).ToReal(),row->value_default.Value(e_value_POS_Y).ToReal(),
+					row->value_default.Value(e_value_POS_Z).ToReal(),row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal(),
+					row->value_default.Value(e_value_ROT_Z).ToReal(),int(row->hide>0),int(child->hide>0));
+			}
+			std::fflush(stderr);
+			check(sourceCount==count,"native source/timeline painting inventory differs");
+			{
+				check(count==2,"native painting inventory does not match fixture");
+				for(int n=0;n<2;++n)
+				{
+					const auto* row=rows[n];
+					const double x=n?247.5:167.5,y=n?8:72,z=n?400:256;
+					check(std::abs(row->value_default.Value(e_value_POS_X).ToReal()-x)<.01&&std::abs(row->value_default.Value(e_value_POS_Y).ToReal()-y)<.01&&
+						std::abs(row->value_default.Value(e_value_POS_Z).ToReal()-z)<.01&&row->value_default.Value(e_value_ROT_Z)==90,
+						"native painting local transform not authoritative");
+				}
+			}
+			draw("warm");const auto images=draw("reference");
+			check(draw("reference-repeat")==images,"native litematic repeated render unstable");
+			for(auto* row:rows)action_tl_hide(scope,row->id);
+			update();
+			for(auto* row:rows)check(row->hide>0&&ObjTypeOpt(obj_timeline,DsList(row->part_list).Value(0).ToInt())->hide>0,"native painting hide did not reach model part");
+			const auto hidden=draw("hidden");
+			for(auto* row:rows)action_tl_hide(scope,row->id);
+			update();
+			for(auto* row:rows)check(!(row->hide>0)&&!(ObjTypeOpt(obj_timeline,DsList(row->part_list).Value(0).ToInt())->hide>0),"native painting visibility did not restore");
+			check(draw("restored")==images,"native litematic hide restore pixels changed");
+			std::fprintf(stderr,"LITEMATIC_ENTITY_VISIBILITY mask=%d painting_changed=%d camera_views=4\n",mask,int(hidden!=images));std::fflush(stderr);
+			check(hidden!=images,"native painting visibility control failed");
+			if(mask<0)
+			{
+				std::fprintf(stderr,"LITEMATIC_SPONGE_CONTROL source=2 timelines=2 positions=1 painting_changed=1 camera_views=4\n");std::fflush(stderr);
+				continue;
+			}
+			if(mask==0)
+			{
+				referenceState=liveState;referenceGeometry=geom;referenceImages=images;
+			}
+			check(geom==referenceGeometry,"native signed extent changed ordinary block geometry");
+			const bool exact=count==2&&liveState==referenceState&&images==referenceImages;
+			std::fprintf(stderr,"LITEMATIC_ENTITY_ORIGIN mask=%d count=%d state=%d pixels=%d geometry=1\n",mask,count,int(liveState==referenceState),int(images==referenceImages));std::fflush(stderr);
+			if(mask==0)check(exact,"native positive-size origin control failed");
+			allExact=allExact&&exact;
+			history_clear(scope);update();const auto stable=state(true);
+			check(project_save(scope),"native litematic initial save failed");const auto initial=read(project);write(directory.filePath("initial-project.json"),initial);
+			check(project_load(scope,StringType(project),true),"native litematic first reopen failed");update();draw("reopen-warm");
+			check(state(true)==stable&&meshSnapshot()==geom&&draw("reopen")==images&&read(source)==sourceBytes&&project_save(scope),
+				"native litematic first reopen changed state, geometry, pixels or source");
+			const auto canonical=read(project);write(directory.filePath("canonical-project.json"),canonical);
+			check(document(initial)==document(canonical),"native litematic first reopen changed full project JSON");
+			auto* r=resource();global::res_edit=r->id;history_clear(scope);
+			action_res_block_settings(scope,r->scenery_tl_all_types,r->scenery_tl_types,r->scenery_integrity,r->scenery_palette,r->scenery_randomize,
+				r->scenery_filter_enabled,r->scenery_filter_mode,array_copy_1d(r->scenery_filter_array));
+			check(resource()==r&&!load_active()&&global::_app->history_pos==0&&global::_app->history_amount==1&&state(true)==stable&&meshSnapshot()==geom&&draw("reload")==images,
+				"native litematic source reload changed state, history or pixels");
+			const VarType entry=global::_app->history.Value(0);
+			action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&state(true)==stable&&meshSnapshot()==geom,"native litematic reload undo changed state");
+			action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&state(true)==stable&&meshSnapshot()==geom&&draw("redo")==images,"native litematic reload redo changed state");
+			check(project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,"native litematic reload changed project or source bytes");
+			check(project_load(scope,StringType(project),true),"native litematic second reopen failed");update();draw("second-warm");
+			check(state(true)==stable&&meshSnapshot()==geom&&draw("second")==images&&project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,
+				"native litematic second reopen changed project bytes, state, geometry or pixels");
+			std::fprintf(stderr,"LITEMATIC_ENTITY_LIFECYCLE mask=%d full_json=1 second_bytes=1 source=1 geometry=1 pixels=1 history=1\n",mask);std::fflush(stderr);
+		}
+		std::fprintf(stderr,"LITEMATIC_ENTITY_ORIGIN_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
+		check(allExact,"native litematic signed region entity origin differs from positive control");
+		std::fprintf(stderr,"native litematic signed region entity origin exact render history reopen passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativeLitematicEntityOriginTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_LITEMATIC_ENTITY_ORIGIN_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native litematic entity origin startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeLitematicEntityOrigin(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native litematic entity origin failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native litematic entity origin failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
 	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -15176,6 +15473,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeSceneryPartRootTest())
 			return;
 		if (RunNativeSceneryRebindTest())
+			return;
+		if (RunNativeLitematicEntityOriginTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

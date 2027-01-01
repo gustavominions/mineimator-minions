@@ -1,4 +1,4 @@
-name: editor qa viewport pose and smoke persistence
+name: editor qa inherited part and motion integration
 
 on:
   workflow_dispatch:
@@ -271,6 +271,16 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
+      - name: native empty frame import with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 5
+        env:
+          ASSET_TESTS: true
+          RENDER_BENCH: false
+          RENDER_TESTS: true
+          NATIVE_ATLAS_OPTIN: false
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" attachments
+
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -396,6 +406,11 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
+            grep -F 'native inherited pose exact scrub, render, history-free save and reopen passed' "$smoke/model-rebind.log"
+            grep -F 'native inherited pose part index exact transforms scrub render save reopen passed' "$smoke/model-rebind.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
+            grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -500,6 +515,16 @@ jobs:
               env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_MCP_TOKEN -u MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST=1 timeout 240 xvfb-run -a -e "$smoke/viewport-export-state-xvfb.log" -s "$display_args" \
                 "$app" --gfx gl --no-mcp > "$smoke/viewport-export-state.log" 2>&1 || { tail -160 "$smoke/viewport-export-state.log"; exit 1; }
               grep -F 'native restore viewport preview only after terminal export and preserve user toggle' "$smoke/viewport-export-state.log"
+            )
+            (
+              still="$smoke/camera-motion-blur"
+              mkdir -p "$still"/{home,config,cache,data,runtime}
+              chmod 700 "$still/runtime"
+              export HOME="$still/home" XDG_CONFIG_HOME="$still/config" XDG_CACHE_HOME="$still/cache"
+              export XDG_DATA_HOME="$still/data" XDG_RUNTIME_DIR="$still/runtime"
+              env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS -u MINEIMATOR_MCP_TOKEN MINEIMATOR_NATIVE_MOTION_BLUR_STILL_ROOT="$still" timeout 150 xvfb-run -a -e "$smoke/motion-blur-still-xvfb.log" -s "$display_args" \
+                "$app" --gfx gl --no-mcp > "$smoke/motion-blur-still.log" 2>&1 || { tail -160 "$smoke/motion-blur-still.log"; exit 1; }
+              grep -F 'native direct still preserves authored active camera cut and exact sharp image' "$smoke/motion-blur-still.log"
             )
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_IMAGE_SEQUENCE_UI_TEST=1 timeout 180 xvfb-run -a -e "$smoke/png-sequence-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/png-sequence-ui.log" 2>&1
@@ -715,6 +740,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
+            ${{ runner.temp }}/editor-smoke/attachments/*.log
+            ${{ runner.temp }}/editor-smoke/attachments/evidence/*.png
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -767,6 +794,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

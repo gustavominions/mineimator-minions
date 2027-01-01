@@ -1523,6 +1523,9 @@
 		},
 		{
 			"name": "item_frame",
+			"entity": "item_frame",
+			"entity_alias": "glow_item_frame",
+			"timeline": { "type": "item_frame" },
 			"file": "item_frame.mimodel",
 			"states": {
 				"variant": [

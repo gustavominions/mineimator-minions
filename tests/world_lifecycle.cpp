@@ -1,5 +1,6 @@
 #include "World/World.hpp"
 #include "World/Schematic.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
@@ -9941,10 +9942,12 @@ namespace CppProject
 	static bool RunNativeSceneryItemOwnershipTest()
 	{
 		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_SCENERY_ITEM_OWNERSHIP_ROOT");
+		static const bool generatedMode=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_SCENERY_GENERATED_PROVENANCE")==1;
 		static QElapsedTimer deadline;
 		static int phase=0, layout=0, historyBefore=0;
 		static IntType importHistory=null_, templateCount=0, timelineCount=0, resourceCount=0;
 		static QString file, source, authoredTemplate, authoredItem, generatedTemplate, generatedItem, generatedParent;
+		static QString generatedOwner, attachedTemplate, attachedItem;
 		static QByteArray sourceBytes;
 		if (root.isEmpty()) return false;
 		if (phase<0) return true;
@@ -10178,7 +10181,30 @@ namespace CppProject
 				makeApple("generated probe apple",part->id,generatedTemplate,generatedItem);
 				registerTemplate();
 				generatedParent=sid(part);
-				check(project_save(scope) && project_load(scope,StringType(file),true),"native ownership save/reopen failed");
+				if (generatedMode)
+				{
+					generatedOwner=sid(painting());
+					live(generatedItem)->generated_attachment_owner=generatedOwner;
+					check(SceneryAttachment::Owner(live(generatedItem))==painting(),"explicit generated ownership did not validate");
+				}
+				check(project_save(scope),"native ownership save failed");
+				if (generatedMode)
+				{
+					const auto rows=QJsonDocument::fromJson(bytes(file)).object()["timelines"].toArray();
+					int owners=0;
+					for (const auto& entry:rows)
+					{
+						const auto row=entry.toObject();
+						if (row.contains("generated_attachment_owner"))
+						{
+							check(row["id"].toString()==generatedItem && row["generated_attachment_owner"].toString()==generatedOwner,
+								"unexpected serialized generated ownership");
+							++owners;
+						}
+					}
+					check(owners==1,"missing exact generated ownership serialization");
+				}
+				check(project_load(scope,StringType(file),true),"native ownership reopen failed");
 				phase=3;
 			}
 			else if (phase==3)
@@ -10188,8 +10214,50 @@ namespace CppProject
 				auto* part=modelPart();
 				check(sid(part)==generatedParent,"native saved parent identity changed");
 				verifyApple(generatedTemplate,generatedItem,part->id);
+				if (generatedMode)
+				{
+					auto* item=live(generatedItem);
+					check(item->generated_attachment_owner==generatedOwner && SceneryAttachment::Owner(item)==painting() &&
+						live(authoredItem)->generated_attachment_owner.isEmpty(),"generated ownership roundtrip differs");
+					makeApple("authored attached apple",part->id,attachedTemplate,attachedItem);
+					check(live(attachedItem)->generated_attachment_owner.isEmpty() && !SceneryAttachment::Owner(live(attachedItem)),
+						"ordinary authored attachment acquired provenance");
+					const auto before=Object::GetAll(ID_obj_timeline);
+					const IntType duplicateHistory=global::_app->history_amount;
+					const auto duplicate=[&]() -> obj_timeline* {
+						obj_timeline* found=nullptr;
+						for (IntType id:Object::GetAll(ID_obj_timeline))
+							if (!before.contains(id))
+								if (auto* other=ObjTypeOpt(obj_timeline,id);other && other->type==e_tl_type_ITEM)
+								{
+									check(!found,"native duplicate produced multiple items");
+									found=other;
+								}
+						return found;
+					};
+					auto checkDuplicate=[&] {
+						auto* copy=duplicate();
+						check(copy && copy->temp==tpl(generatedTemplate)->id && copy->parent==part->id &&
+							copy->generated_attachment_owner.isEmpty() && !SceneryAttachment::Owner(copy) &&
+							live(generatedItem)->generated_attachment_owner==generatedOwner && tpl(generatedTemplate)->count==2,
+							"ordinary duplicate copied generated ownership");
+					};
+					tl_deselect_all();
+					tl_select(ScopeAny(item->id));
+					global::list_item_value=null_;
+					action_tl_duplicate(scope);
+					check(global::_app->history_amount==duplicateHistory+1,"native duplicate history differs");
+					checkDuplicate();
+					action_toolbar_undo(scope);
+					check(!duplicate() && tpl(generatedTemplate)->count==1,"native duplicate undo differs");
+					action_toolbar_redo(scope);
+					checkDuplicate();
+					action_toolbar_undo(scope);
+					check(!duplicate() && SceneryAttachment::Owner(live(generatedItem))==painting(),"native original ownership changed by duplicate history");
+					std::fprintf(stderr,"native generated ownership %s serialized/reopened exact and ordinary duplicate undo redo clears provenance\n",label);
+				}
 				check(sceneryResource()->scenery_tl_all_types>0,"native source extraction control not enabled");
-				historyBefore=global::_app->history_amount;
+				historyBefore=global::_app->history_amount-global::_app->history_pos;
 				filter(false);
 				phase=4;
 			}
@@ -10197,9 +10265,20 @@ namespace CppProject
 			{
 				update();
 				check(!painting() && global::_app->history_amount==historyBefore+1,"native filter did not remove painting");
-				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				if (generatedMode)
+				{
+					check(!live(generatedItem) && tpl(generatedTemplate) && tpl(generatedTemplate)->count==0,
+						"native generated attachment was detached or deleted its reusable template");
+					verifyApple(attachedTemplate,attachedItem,scene()->id);
+					check(!SceneryAttachment::Owner(live(attachedItem)),"authored attachment became generated");
+					std::fprintf(stderr,"native generated ownership %s filter removes generated child and preserves authored child\n",label);
+				}
+				else
+				{
+					verifyApple(generatedTemplate,generatedItem,scene()->id);
+					std::fprintf(stderr,"native ownership %s filter preserves ordinary child at scenery root (not attachment ownership)\n",label);
+				}
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
-				std::fprintf(stderr,"native ownership %s filter preserves ordinary child at scenery root (not attachment ownership)\n",label);
 				action_toolbar_undo(scope);
 				phase=5;
 			}
@@ -10208,6 +10287,12 @@ namespace CppProject
 				update();
 				check(global::_app->history_pos==1 && sid(modelPart())==generatedParent,"native filter undo did not restore original part");
 				verifyApple(generatedTemplate,generatedItem,modelPart()->id);
+				if (generatedMode)
+				{
+					check(live(generatedItem)->generated_attachment_owner==generatedOwner && SceneryAttachment::Owner(live(generatedItem))==painting(),
+						"native filter undo lost generated ownership or identity");
+					verifyApple(attachedTemplate,attachedItem,modelPart()->id);
+				}
 				action_toolbar_redo(scope);
 				phase=6;
 			}
@@ -10215,7 +10300,15 @@ namespace CppProject
 			{
 				update();
 				check(!painting() && global::_app->history_pos==0,"native filter redo differs");
-				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				if (generatedMode)
+				{
+					check(!live(generatedItem) && tpl(generatedTemplate) && tpl(generatedTemplate)->count==0,
+						"native generated filter redo differs");
+					verifyApple(attachedTemplate,attachedItem,scene()->id);
+					std::fprintf(stderr,"native generated ownership %s filter undo restores exact provenance and redo removes generated child only\n",label);
+				}
+				else
+					verifyApple(generatedTemplate,generatedItem,scene()->id);
 				filter(true);
 				phase=7;
 			}
@@ -10223,7 +10316,14 @@ namespace CppProject
 			{
 				update();
 				check(modelPart() && global::_app->history_pos==0,"native re-extract failed");
-				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				if (generatedMode)
+				{
+					check(!live(generatedItem) && tpl(generatedTemplate) && tpl(generatedTemplate)->count==0,
+						"generated replay occurred without a generation hook");
+					verifyApple(attachedTemplate,attachedItem,scene()->id);
+				}
+				else
+					verifyApple(generatedTemplate,generatedItem,scene()->id);
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
 				check(project_save(scope) && project_load(scope,StringType(file),true),"native detached child save/reopen failed");
 				phase=8;
@@ -10232,9 +10332,20 @@ namespace CppProject
 			{
 				update();
 				check(modelPart() && bytes(source)==sourceBytes,"native re-extracted source changed");
-				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				if (generatedMode)
+				{
+					check(!live(generatedItem) && tpl(generatedTemplate) && tpl(generatedTemplate)->count==0,
+						"native generated replay/save boundary differs");
+					verifyApple(attachedTemplate,attachedItem,scene()->id);
+					check(live(attachedItem)->generated_attachment_owner.isEmpty(),"authored provenance appeared after reopen");
+					std::fprintf(stderr,"native generated ownership %s re-extract base only, authored child and unused template preserved after reopen\n",label);
+				}
+				else
+				{
+					verifyApple(generatedTemplate,generatedItem,scene()->id);
+					std::fprintf(stderr,"native ownership %s filter undo redo re-extract and save/reopen preserves ordinary detached child\n",label);
+				}
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
-				std::fprintf(stderr,"native ownership %s filter undo redo re-extract and save/reopen preserves ordinary detached child\n",label);
 				if (layout==0)
 				{
 					layout=1;
@@ -10242,7 +10353,10 @@ namespace CppProject
 				}
 				else
 				{
-					std::fprintf(stderr,"native scenery item ownership boundaries proven; explicit replay and generated-child ownership required\n");
+					if (generatedMode)
+						std::fprintf(stderr,"native generated scenery ownership provenance, history and authored controls passed; replay still requires generation hook\n");
+					else
+						std::fprintf(stderr,"native scenery item ownership boundaries proven; explicit replay and generated-child ownership required\n");
 					project_reset(scope);
 					phase=-1;
 					qApp->exit(0);

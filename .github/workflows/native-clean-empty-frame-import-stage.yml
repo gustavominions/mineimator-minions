@@ -261,6 +261,26 @@ jobs:
           cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: install frame fixture codecs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -c "import sys, struct; assert sys.version_info[:2] == (3, 12) and struct.calcsize('P') == 8"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $venv = Join-Path $env:RUNNER_TEMP "frame-fixture-python"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixturePython = Join-Path $venv "Scripts\python.exe"
+          $requirements = Join-Path $env:RUNNER_TEMP "frame-fixture-requirements.txt"
+          @(
+            "lz4==4.4.4 --hash=sha256:d21d1a2892a2dcc193163dd13eaadabb2c1b803807a5117d8f8588b22eaf9f12"
+            "xxhash==3.6.0 --hash=sha256:c0f2ab8c715630565ab8991b536ecded9416d615538be8ecddce43ccf26cbc7c"
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          & $fixturePython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps --no-cache-dir -r $requirements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $fixturePython -c "import lz4.block, xxhash; from importlib.metadata import version; assert version('lz4') == '4.4.4' and version('xxhash') == '3.6.0'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: native d3d empty frame import
         timeout-minutes: 20
         shell: pwsh
@@ -312,7 +332,7 @@ jobs:
             $native=Join-Path $install "logs\latest.log"
             $startup=Get-Content -Raw -LiteralPath $native
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
-            python tests/mcp_empty_frame_import.py --disposable-editor $port --output-directory $evidence | Tee-Object -FilePath $proof
+            & "$env:RUNNER_TEMP\frame-fixture-python\Scripts\python.exe" tests/mcp_empty_frame_import.py --disposable-editor $port --output-directory $evidence | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native frame fixture failed" }
             $result=Get-Content -Raw -LiteralPath $proof
             if (!$result.Contains('native empty normal/glow frames all six directions, filled/invisible absent, raw NBT, undo redo regeneration and painting exact')) { throw "missing frame native result" }

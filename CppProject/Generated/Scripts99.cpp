@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
+#include "Animation/PosePartIndex.hpp"
+#include <optional>
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
 #include <functional>
@@ -811,6 +813,9 @@ namespace CppProject
 
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
+		std::optional<PosePartIndex> poseParts;
+		if (updatepose)
+			poseParts.emplace();
 		PoseDeferredIndex poseDeferred;
 		const ArrType& poseDeferredArray = global::_app->project_inherit_pose_array;
 		IntType tlamount, start;
@@ -936,7 +941,8 @@ namespace CppProject
 				posebend = sVec(bend_pose_inherit);
 				if (transformupdate)
 				{
-					posebend = tl_update_transform(self, usepaths, updatepose, hasik);
+					posebend = poseParts ? tl_update_transform_indexed(self, usepaths, updatepose, hasik, &*poseParts)
+						: tl_update_transform(self, usepaths, updatepose, hasik);
 					BoolType audioReactiveApplied = false;
 					if (sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_INTENSITY) != IntType(0))
 					{

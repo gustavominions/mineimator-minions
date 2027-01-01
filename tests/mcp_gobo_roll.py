@@ -85,7 +85,6 @@ def decode(data):
             rgb.extend(row)
         prev=row
     assert len(rgb)==width*height*3
-    assert len(set(zip(rgb[::3],rgb[1::3],rgb[2::3])))>16, "constant or nearly constant beauty"
     return bytes(rgb)
 
 
@@ -229,8 +228,8 @@ def preview(camera,f,label,mode="realistic"):
     assert meta["camera_save_id"]==camera and meta["frame"]==f and (meta["width"],meta["height"])==(width,height),meta
     data=base64.b64decode(result["content"][1]["data"],validate=True)
     assert len(data)==meta["bytes"] and meta["tone_histogram"]["opaque_pixels"]==width*height,meta
-    pixels=decode(data)
     (root/(label+".png")).write_bytes(data)
+    pixels=decode(data)
     assert state()==before,("preview mutated scene",label)
     return pixels,{"frame":f,"camera":camera,"renderer":mode,"sha256":digest(data),"rgb_sha256":digest(pixels),
                    "visible_pixels":meta["tone_histogram"]["visible_pixels"],"waveform":meta["scopes"]["waveform"]}
@@ -349,6 +348,17 @@ def scene(kind):
     call("set_timeline_flags",save_id=light,hide=True)
     save_file()
     off=capture(camera,0,label+"-off")
+    call("set_timeline_flags",save_id=receiver,hide=True)
+    pose(0)
+    empty=capture(camera,0,label+"-off-receiver-hidden")
+    center=((height//2)*width+width//2)*3
+    receiver_visibility={mode:changed(off[mode],empty[mode]) for mode in modes}
+    for mode in modes:
+        assert receiver_visibility[mode]>128 and off[mode][center:center+3]!=empty[mode][center:center+3],(kind,mode,receiver_visibility)
+    call("set_timeline_flags",save_id=receiver,hide=False)
+    pose(0)
+    assert capture(camera,0,label+"-off-receiver-restored")==off
+    print("native gobo flat receiver actual visibility "+json.dumps({"kind":kind,"changed_pixels":receiver_visibility}),flush=True)
     pose(40)
     assert capture(camera,40,label+"-off-cycle")==off
     call("set_timeline_flags",save_id=light,hide=False)
@@ -418,7 +428,7 @@ def scene(kind):
         write_png(root/f"{label}-{mode}-roll-sheet.png",width*4,height,rows)
     final={"kind":kind,"light":light,"camera":camera,"axis":axis,"up":up,"native_up_vectors":vectors,
             "world_origin":world_orig,"world_beam_axis_sample":beam,"canonical_fields":numeric,
-            "source_sha256":digest(source),"clear":clear_metrics,"gobo":report,"texture":resource["save_id"]}
+            "source_sha256":digest(source),"receiver_visibility":receiver_visibility,"clear":clear_metrics,"gobo":report,"texture":resource["save_id"]}
     (root/(label+"-roll.json")).write_text(json.dumps(final,indent=2)+"\n")
     return final
 

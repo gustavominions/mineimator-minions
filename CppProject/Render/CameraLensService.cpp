@@ -1138,8 +1138,9 @@ namespace CppProject::CameraLens
 				return false;
 			}
 			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
-			const double value = std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			const double previous = key->value.Value(e_value_CAM_FX_EXPOSURE).ToReal();
+			const double value = previous > 0 && input.stops == std::log2(previous) ?
+				previous : std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			if (index < 0 || !std::isfinite(previous) || previous < 0 ||
 				tl_value_clamp_constraint(ScopeAny(effect->id), e_value_CAM_FX_EXPOSURE,
 					tl_value_clamp(e_value_CAM_FX_EXPOSURE, RealType(value))).ToReal() != value)

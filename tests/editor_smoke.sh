@@ -32,6 +32,12 @@ if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
   mkdir -p "$HOME/Mine-imator"
   printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
 fi
+unset MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT
+if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ] && [ "$phase" = core ]; then
+  test ! -e "$run/trim-palette"
+  mkdir "$run/trim-palette"
+  export MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT="$run/trim-palette"
+fi
 port=47321
 display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
@@ -178,6 +184,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_structure_palette.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$run/pot-export"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_trim_palette.py" --disposable-editor "$port" --trim-output "$run/trim-palette"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
@@ -185,10 +192,12 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_curve.py" --disposable-editor "$port" | tee "$smoke/keyframe-curve.log"
   grep -F 'native keyframe retiming, collision checks, exact curves, render and history passed' "$smoke/keyframe-curve.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_lens.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_camera_exposure_roundtrip.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_camera_occlusion_surface.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" | tee "$smoke/pose-recipe.log"
   grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$smoke/pose-recipe.log"
@@ -203,6 +212,10 @@ fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_repeat.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_constraints_render.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_crossed_modifier_limits.py" --disposable-editor "$port" | tee "$run/crossed-limits.log"
+  grep -F 'native crossed limit serial edits use destination rotation limits, exact undo redo and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed limit batch uses each destination rotation limit, native history and persistence verified' "$run/crossed-limits.log"
+  grep -F 'native crossed position limit edits preserve independent rotation and modifier keys, history and persistence verified' "$run/crossed-limits.log"
 fi
 ;;
 authoring)
@@ -264,17 +277,22 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" --report "$smoke/fog-black-light.json"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" --report "$smoke/fog-depth-order.json"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sun_depth.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_value_save.py" --disposable-editor "$port"
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-  python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" --save-failure-root "$smoke"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" --output-directory "$smoke/smoke-visibility" | tee "$smoke/smoke-visibility.log"
+  grep -F 'native standard smoke renders locally evolving density with exact outside scene' "$smoke/smoke-visibility.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
   if [ "$SOURCE_MEDIA_KIT" = true ]; then

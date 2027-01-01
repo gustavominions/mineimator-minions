@@ -7,11 +7,56 @@
 */
 
 #include "Scripts.hpp"
+#include <QHash>
 
 namespace CppProject
 {
+	struct KeyframeStartIndex
+	{
+		struct Entry
+		{
+			QHash<IntType, IntType> positions;
+			int queries = 0;
+			bool ready = false;
+			bool compatible = true;
+		};
+
+		IntType Find(IntType listId, IntType keyframe)
+		{
+			const List* list = FindList(listId);
+			if (!list || list->vec.size() < 128 || keyframe < -(IntType(1) << 53) || keyframe > (IntType(1) << 53))
+				return ds_list_find_index(listId, keyframe);
+			Entry& entry = lists[listId];
+			if (!entry.ready && entry.compatible && ++entry.queries >= 64)
+			{
+				entry.positions.reserve(list->vec.size());
+				for (IntType i = 0; i < list->vec.size(); ++i)
+				{
+					const VarType& value = list->vec[i].value;
+					if (!value.IsInt() || value.IsVariantRef() ||
+						value.Int() < -(IntType(1) << 53) || value.Int() > (IntType(1) << 53))
+					{
+						entry.positions.clear();
+						entry.compatible = false;
+						break;
+					}
+					const IntType id = value.Int();
+					if (!entry.positions.contains(id))
+						entry.positions.insert(id, i);
+				}
+				entry.ready = entry.compatible;
+			}
+			if (!entry.ready)
+				return ds_list_find_index(listId, keyframe);
+			return entry.positions.value(keyframe, -IntType(1));
+		}
+
+		QHash<IntType, Entry> lists;
+	};
+
 	void action_tl_keyframes_move_start(ScopeAny self, IntType keyframe)
 	{
+		KeyframeStartIndex index;
 		IntType selamount;
 		VarType selmin, selmax;
 		selamount = IntType(0);
@@ -21,7 +66,7 @@ namespace CppProject
 		{
 			if (!(self->selected > 0))
 				continue;
-			self->move_index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+			self->move_index = index.Find(idInt(self->timeline, keyframe_list), self->id);
 			self->move_pos = self->position;
 			selamount++;
 			selmin = min({ selmin, self->position });
@@ -251,6 +296,7 @@ namespace CppProject
 	
 	RealType action_tl_keyframes_scale_start(ScopeAny self)
 	{
+		KeyframeStartIndex index;
 		IntType selamount;
 		VarType selmin, selmax;
 		RealType pivot;
@@ -261,7 +307,7 @@ namespace CppProject
 		{
 			if (!(self->selected > 0))
 				continue;
-			self->move_index = ds_list_find_index(idInt(self->timeline, keyframe_list), self->id);
+			self->move_index = index.Find(idInt(self->timeline, keyframe_list), self->id);
 			self->move_pos = self->position;
 			selamount++;
 			selmin = min({ selmin, self->position });

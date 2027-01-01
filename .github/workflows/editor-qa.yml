@@ -1,4 +1,4 @@
-name: editor qa smoke dirty product
+name: editor qa smoke bake dirty baseline
 
 on:
   push:
@@ -113,11 +113,11 @@ jobs:
             exit 1
           fi
 
-      - name: native smoke dirty
+      - name: native smoke bake dirty
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/smoke-dirty-baseline"
+          smoke="$RUNNER_TEMP/smoke-bake-dirty-baseline"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -127,16 +127,23 @@ jobs:
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
           unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_SMOKE_DIRTY_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
+          MINEIMATOR_NATIVE_SMOKE_BAKE_DIRTY_TEST=1 timeout -k 5s 180s xvfb-run -a -e "$smoke/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
-          grep -F 'native smoke dirty after density edit dirty=1 value=2.25 marker=7.00' "$smoke/editor.log"
-          grep -F 'native smoke dirty open result=0 modal=1 expected=1' "$smoke/editor.log"
-          grep -F 'native smoke controls mark only authored edits dirty; open cancel preserves edit, explicit save and reopen preserve unrelated rows' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset unbaked runtime reset no authored change' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free unbaked runtime reset no authored change' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty bake flag=1 dirty=0 frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty bake open=1 modal=0 expected=0' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty already-baked runtime refresh stayed clean' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset flag=0 dirty=0 retained frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset open=1 modal=0 expected=0' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free flag=0 dirty=0 retained frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free open=1 modal=0 expected=0' "$smoke/editor.log"
+          grep -F 'native smoke bake/reset/free silently lose authored flag; explicit saves persist flag, owned cache unchanged' "$smoke/editor.log"
 
-      - name: save native smoke dirty evidence
+      - name: save native smoke bake dirty evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-smoke-dirty-baseline
-          path: ${{ runner.temp }}/smoke-dirty-baseline/*.log
+          name: native-smoke-bake-dirty-baseline
+          path: ${{ runner.temp }}/smoke-bake-dirty-baseline/*.log
           if-no-files-found: error

@@ -258,6 +258,7 @@ def wait(job):
 assert call("get_app_state")["assets_ready"]
 specs=(("standard","standard",None),("realistic1","realistic",1),("realistic4","realistic",4))
 reports={}
+failures=[]
 
 
 def save_file():
@@ -413,10 +414,8 @@ def case(label,kind="spot_light",shape="cube",tilt=0):
     result=compare(shadowless,shadowed,off)
     print("native shadow receiver A/B "+json.dumps({"case":label,"normal":normal,
           "metrics":{n:{k:v for k,v in m.items() if k not in ("loss_rows","loss_columns")} for n,m in result.items()}}),flush=True)
-    if label=="cube-perpendicular":
-        for name in result:
-            m=result[name]
-            assert math.hypot(*m["shadowless"]["centroid"])<3 and math.hypot(*m["shadowed"]["centroid"])>8 and m["lost_fraction"]>.12,(name,m)
+    if kind=="spot_light" and shadowed!=shadowless:
+        failures.append({"case":label,"reason":"self-shadow remains","metrics":{name:{"lost_fraction":m["lost_fraction"],"changed_rgb":m["changed_rgb"],"shadow_pass_changed":m["shadow_pass_changed"]} for name,m in result.items()}})
     if kind=="area_light":
         assert shadowless==shadowed,(label,result)
     assert path.read_bytes()==source
@@ -467,6 +466,53 @@ case("surface-tilted-left",shape="surface",tilt=-10)
 case("surface-tilted-right",shape="surface",tilt=10)
 case("area-perpendicular",kind="area_light")
 
+def close_blocker_cases():
+    receiver,light,camera,normal=create_scene("close-contact",shape="surface")
+    aim(camera,0,[-70,-180,30],[0,0,0])
+    light_shadows(light,True)
+    pose(0)
+    path,source=save_file()
+    variant,variant_bytes=document_variant(path,source,{receiver:False},"close-contact-receiver-noncasting")
+    blocker=block("thin blocker",(20,-2.4,0),(.4,.05,.4),"#808080")
+    selected=(specs[0],specs[2])
+    result={}
+    for gap in (0,.01,.1,1,4):
+        key(blocker,0,{"POS_Y":-2.4-gap})
+        pose(0)
+        assert abs(world(blocker)[1]+2.4+gap)<1e-5
+        label="close-contact-gap-"+str(gap)
+        light_shadows(light,True)
+        pose(0)
+        native_path,native_bytes=save_file()
+        shadowed=picture(camera,label+"-shadowed",selected=selected)
+        light_shadows(light,False)
+        pose(0)
+        clear=picture(camera,label+"-shadowless",selected=selected)
+        assert_geometry(shadowed,clear,label)
+        light_shadows(light,True)
+        pose(0)
+        restored=picture(camera,label+"-shadow-restored",selected=selected)
+        assert restored==shadowed
+        native_path,native_bytes=save_file()
+        test_path,test_bytes=document_variant(native_path,native_bytes,{blocker:False},label+"-noncasting")
+        pose(0)
+        noncasting=picture(camera,label+"-noncasting",selected=selected)
+        assert noncasting==clear,("visible noncasting close blocker changed native image",label)
+        assert native_path.read_bytes()==native_bytes and test_path.read_bytes()==test_bytes
+        result[str(gap)]={name:{"beauty_changed":changed(shadowed[name]["combined"],clear[name]["combined"]),
+                                  "shadow_pass_changed":changed(shadowed[name]["shadows"],clear[name]["shadows"])} for name in shadowed}
+        if any(m["beauty_changed"]<=8 or m["shadow_pass_changed"]<=8 for m in result[str(gap)].values()):
+            failures.append({"case":label,"reason":"no independently visible close blocker shadow", "metrics":result[str(gap)]})
+        print("native close blocker "+json.dumps({"gap":gap,"metrics":result[str(gap)]}),flush=True)
+        call("project_action",action="open",path=str(native_path))
+        pose(0)
+        assert world(blocker)[1]==persisted_number(-2.4-gap)
+    assert path.read_bytes()==source and variant.read_bytes()==variant_bytes
+    return result
+
+
+reports["close-contact"]=close_blocker_cases()
+
 receiver,light,camera,normal=create_scene("settings-controls")
 pose(0)
 initial=call("get_render_capabilities")
@@ -496,9 +542,13 @@ for preset in ("performance.mirender","extreme.mirender"):
         assert_geometry(shadowless,shadowed,label)
         result=compare(shadowless,shadowed,off)
         configuration.append({"preset":preset,"actual_settings":actual["stored_settings"],"light_size":size,"light_range":light_range,"metrics":result})
+        if shadowed!=shadowless:
+            failures.append({"case":label,"reason":"self-shadow remains","changed_rgb":result["standard"]["changed_rgb"],"lost_fraction":result["standard"]["lost_fraction"]})
         print("native spotlight settings shadow "+json.dumps({"preset":preset,"size":size,"range":light_range,
             "lost_fraction":result["standard"]["lost_fraction"],"changed":result["standard"]["changed_rgb"]}),flush=True)
 assert configuration[0]["actual_settings"]["shadows_spot_buffer_size"]!=configuration[-1]["actual_settings"]["shadows_spot_buffer_size"]
 (root/"shadow-receiver-review.json").write_text(json.dumps({"method":"actual native receiver-only cast flag in disposable copy; camera depth/normal are geometry controls, shadows pass is accumulated light not raw shadow map",
     "cases":reports,"settings_controls":configuration,"initial_presets":initial["selected_presets"]},indent=2)+"\n")
+print("native spotlight projection candidate failures "+json.dumps(failures),flush=True)
+assert not failures,failures
 print("native spotlight self-shadow receiver-only isolation, actual foreground shadow and settings controls verified",flush=True)

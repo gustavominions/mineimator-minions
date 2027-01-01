@@ -65,6 +65,7 @@ struct ShadowReceiver
 	float radiusScale;
 	float nearDepth;
 	bool perspective;
+	float clipDepthOffset;
 
 	vec2 coord;
 	vec2 depthSlope;
@@ -75,15 +76,50 @@ float getShadowMapDepth(ShadowReceiver receiver, vec2 texelCoord)
 	return getSpotDepth(texelCoord);
 }
 
-#pragma shady: inline(common_pcss.PCSS_PROJECTED_LIB)
+float getSpotPlaneDepth(vec2 coord, float fragDepth, vec2 sampleCoord, vec2 depthSlope, float clipDepthOffset)
+{
+	if (clipDepthOffset == 0.0)
+		return getShadowPerspectiveDepth(coord, fragDepth, sampleCoord, depthSlope);
+
+	float viewDepthScaled = fragDepth - clipDepthOffset;
+	float depthChange = dot(sampleCoord - coord, depthSlope) / max(viewDepthScaled, 0.0001);
+	float denom = 1.0 - depthChange;
+	return denom > 0.0001 ? fragDepth + viewDepthScaled * depthChange / denom : fragDepth;
+}
+
+float getShadowReceiverDepth(ShadowReceiver receiver, vec2 sampleCoord)
+{
+	if (receiver.perspective)
+		return getSpotPlaneDepth(receiver.coord, receiver.depth, sampleCoord, receiver.depthSlope, receiver.clipDepthOffset);
+
+	return getPCSSReceiverDepth(receiver.coord, receiver.depth, sampleCoord, receiver.depthSlope);
+}
+
+float getShadowSampleDepth(ShadowReceiver receiver, vec2 offset, out float surfaceDepth)
+{
+	vec2 texelCoord = getShadowTexelCoord(receiver.coord + offset, vec2(uDepthBufferSize), vec2(0.0), vec2(1.0));
+	surfaceDepth = getShadowReceiverDepth(receiver, texelCoord);
+	return getShadowMapDepth(receiver, texelCoord);
+}
+
+vec2 getSpotClipDepthSlope(mat4 mat, vec4 pos, vec3 normal, float clipScale)
+{
+	vec3 xAxis, yAxis, zAxis;
+	getPCSSProjectionAxes(mat, xAxis, yAxis, zAxis);
+	vec3 wAxis = zAxis / clipScale;
+
+	xAxis = (xAxis - wAxis * (pos.x / pos.w)) * (0.5 / pos.w);
+	yAxis = (yAxis - wAxis * (pos.y / pos.w)) * (-0.5 / pos.w);
+	return getPCSSDepthSlope(xAxis, yAxis, zAxis, normal);
+}
 #pragma shady: inline(common_pcss.PCSS_FILTER_LIB)
 
-float getSpotShadow(vec2 coord, float fragDepth, vec2 depthSlope, float bias, out float centerDepth)
+float getSpotShadow(vec2 coord, float fragDepth, vec2 depthSlope, float bias, float clipDepthOffset, out float centerDepth)
 {
 	bool perspective = uLightSpotSharpness >= 0.0;
 	vec2 centerCoord = getShadowTexelCoord(coord, vec2(uDepthBufferSize), vec2(0.0), vec2(1.0));
 	centerDepth = getSpotDepth(centerCoord);
-	float surfaceDepth = perspective ? getShadowPerspectiveDepth(coord, fragDepth, centerCoord, depthSlope) : getPCSSReceiverDepth(coord, fragDepth, centerCoord, depthSlope);
+	float surfaceDepth = perspective ? getSpotPlaneDepth(coord, fragDepth, centerCoord, depthSlope, clipDepthOffset) : getPCSSReceiverDepth(coord, fragDepth, centerCoord, depthSlope);
 	if (uShadowBlurQuality <= 0 || uShadowRadius <= 0.0)
 		return getPCSSVisibility(surfaceDepth, centerDepth, bias);
 
@@ -102,6 +138,7 @@ float getSpotShadow(vec2 coord, float fragDepth, vec2 depthSlope, float bias, ou
 	receiver.radiusScale = perspective ? 1.0 / max(fragDepth, uLightNear) : 1.0;
 	receiver.nearDepth = uLightNear;
 	receiver.perspective = perspective;
+	receiver.clipDepthOffset = clipDepthOffset;
 	receiver.coord = coord;
 	receiver.depthSlope = depthSlope;
 
@@ -129,10 +166,18 @@ void main()
 	float shadowFragDepth = min(vShadowCoord.z, uLightFar);
 	vec2 shadowFragCoord = areaLight ? (vec2(vShadowCoord.x, -vShadowCoord.y) + 1.0) * 0.5 : (vec2(vShadowCoord.x, -vShadowCoord.y) / max(vShadowCoord.z, 0.0001) + 1.0) * 0.5;
 	vec2 depthSlope;
+	float clipDepthOffset = 0.0;
 	if (areaLight)
 	{
 		vec2 areaSlope = getPCSSOrthoSlope(uShadowMatrix, normalize(vNormal));
 		depthSlope = vec2(areaSlope.x, -areaSlope.y) * 2.0;
+	}
+	else if (vShadowCoord.w > 0.0001 && vShadowCoord.z <= uLightFar && uLightFar > uLightNear && uLightNear > 0.0)
+	{
+		float clipScale = uLightFar / (uLightFar - uLightNear);
+		clipDepthOffset = -uLightNear * clipScale;
+		shadowFragCoord = (vec2(vShadowCoord.x, -vShadowCoord.y) / vShadowCoord.w + 1.0) * 0.5;
+		depthSlope = getSpotClipDepthSlope(uShadowMatrix, vShadowCoord, normalize(vNormal), clipScale);
 	}
 	else
 		depthSlope = getPCSSSpotSlope(uShadowMatrix, vShadowCoord.xyz, normalize(vNormal));
@@ -211,7 +256,7 @@ void main()
 					
 					// Shadow
 					float sampleDepth;
-					shadow = getSpotShadow(fragCoord, fragDepth, depthSlope, bias, sampleDepth);
+					shadow = getSpotShadow(fragCoord, fragDepth, depthSlope, bias, clipDepthOffset, sampleDepth);
 					
 					// Subsurface translucency
 					if (sss > 0.0 && dif == 0.0)

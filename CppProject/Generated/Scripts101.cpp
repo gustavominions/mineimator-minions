@@ -205,6 +205,8 @@ namespace CppProject
 				sample(e_value_LIGHT_SPOT_GOBO_H_REPEAT, true);
 				sample(e_value_LIGHT_SPOT_GOBO_V_REPEAT, true);
 			}
+			if (sVar(type) == e_tl_type_SPOT_LIGHT)
+				sample(e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL, true);
 			if (sVar(type) == e_tl_type_AREA_LIGHT)
 				for (IntType vid = e_value_LIGHT_AREA_SIZE_X; vid <= e_value_LIGHT_AREA_SIZE_Z; vid++)
 					sample(vid, true);
@@ -436,6 +438,8 @@ namespace CppProject
 	
 	VarType tl_value_clamp(VarType vid, VarType val)
 	{
+		if (vid == e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL)
+			return BoolType(val > 0);
 		if (tl_value_is_texture(vid))
 			return val;
 		if (tl_value_is_string(vid) || tl_value_is_bool(vid) || tl_value_is_obj(vid))
@@ -1021,6 +1025,10 @@ namespace CppProject
 			case e_value_LIGHT_SPOT_SHARPNESS:
 			{
 				return 0.5;
+			}
+			case e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL:
+			{
+				return false;
 			}
 			case e_value_LIGHT_SPOT_GOBO_H_OFFSET:
 			case e_value_LIGHT_SPOT_GOBO_V_OFFSET:

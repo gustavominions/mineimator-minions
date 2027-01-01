@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -352,7 +353,27 @@ namespace CppProject
 			}
 			else
 			{
-				render_set_projection(global::render_light_from, global::render_light_to, lightup, global::render_light_fov, IntType(1), global::render_light_near, global::render_light_far);
+				VecType spotup = lightup;
+				const auto* light = static_cast<obj_timeline*>(Obj(tl));
+				if (global::render_light_gobo_enabled && light->value.Value(e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL) > 0)
+				{
+					const auto* resource = ObjTypeOpt(obj_resource, light->value.Value(e_value_TEXTURE_OBJ).ToInt());
+					if (resource && resource->type == e_res_type_TEXTURE && resource->ready &&
+						resource->texture > 0 && sprite_exists(resource->texture.ToInt()))
+					{
+						const VecType local = vec3(light->matrix.Value(IntType(8)), light->matrix.Value(IntType(9)), light->matrix.Value(IntType(10)));
+						const VecType forward = point3D_sub(global::render_light_to, global::render_light_from);
+						const double localLength = vec3_length(local);
+						const double forwardLength = vec3_length(forward);
+						if (std::isfinite(localLength) && std::isfinite(forwardLength) && localLength > 0.0 && forwardLength > 0.0)
+						{
+							const double crossLength = vec3_length(vec3_cross(vec3_div(local, localLength), vec3_div(forward, forwardLength)));
+							if (std::isfinite(crossLength) && crossLength > 1e-8)
+								spotup = local;
+						}
+					}
+				}
+				render_set_projection(global::render_light_from, global::render_light_to, spotup, global::render_light_fov, IntType(1), global::render_light_near, global::render_light_far);
 				global::spot_proj_matrix = matrix_get(matrix_projection);
 				global::spot_view_matrix = matrix_get(matrix_view);
 				global::spot_view_proj_matrix = matrix_multiply(global::spot_view_matrix, global::spot_proj_matrix);

@@ -526,6 +526,28 @@ namespace CppProject
 		return true;
 	}
 
+	BoolType ApplyLightGoboLocalRoll(obj_timeline* light, BoolType enabled)
+	{
+		auto* key = SelectedLightTemperatureKey(light);
+		if (!key || light->type != e_tl_type_SPOT_LIGHT ||
+			load_active() || global::_app->window_state != "" || global::_app->window_busy != "" ||
+			global::_app->timeline_playing || global::frame_inline_target != null_ ||
+			global::history_undo || global::history_redo)
+			return false;
+		auto* resource = ObjTypeOpt(obj_resource, key->value.Value(e_value_TEXTURE_OBJ).ToInt());
+		if (!resource || resource->type != e_res_type_TEXTURE || !resource->ready ||
+			resource->texture <= 0 || !sprite_exists(resource->texture.ToInt()) ||
+			(key->value.Value(e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL) > 0) == enabled)
+			return false;
+		ScopeAny app(global::_app->id);
+		tl_value_set_start(app, null_, false);
+		tl_value_set(app, e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL, enabled, false);
+		QScopedValueRollback<decltype(global::_app->timeline_record_keyframes)>
+			record(global::_app->timeline_record_keyframes, false);
+		tl_value_set_done();
+		return true;
+	}
+
 	BoolType ApplyLightGoboCenterCrop(obj_timeline* light)
 	{
 		auto* key = SelectedLightTemperatureKey(light);

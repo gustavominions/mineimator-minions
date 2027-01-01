@@ -3,7 +3,7 @@ name: native dialogue coverage qa
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [camera-preflight-integration]
     paths:
       - '.github/workflows/native-dialogue-coverage.yml'
       - 'tools/plan_coverage.py'
@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 7289f0a70e1537caa575df5e98b0b6388238eecc
           persist-credentials: false
 
       - name: install build dependencies

@@ -8,6 +8,8 @@ uniform float uGradeGain;
 uniform vec4 uGradeLiftColor;
 uniform vec4 uGradeGammaColor;
 uniform vec4 uGradeGainColor;
+uniform float uGradeContrast;
+uniform float uGradePivot;
 
 #pragma shady: inline(common_effect.EFFECT_COLOR_CORRECTION_LIB)
 
@@ -45,6 +47,12 @@ void main()
 		vec3 gain = exp2(gradeChroma(uGradeGainColor.rgb));
 		vec3 lifted = max(vec3(0.0), straight + lift * (vec3(1.0) - straight));
 		color.rgb = clamp(pow(lifted, vec3(1.0) / gamma) * gain, vec3(0.0), vec3(1.0)) * color.a;
+	}
+	if (uGradeContrast != 1.0 && color.a > 0.0)
+	{
+		vec3 pivot = vec3(uGradePivot);
+		vec3 graded = (color.rgb / color.a - pivot) * uGradeContrast + pivot;
+		color.rgb = clamp(graded, vec3(0.0), vec3(1.0)) * color.a;
 	}
 	if (uGradeCamera != 0)
 		color = applyColorCorrection(color);

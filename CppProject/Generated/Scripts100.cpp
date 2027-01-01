@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/DataStructure.hpp"
+#include <QSet>
 
 namespace CppProject
 {
@@ -156,6 +158,76 @@ namespace CppProject
 		
 	}
 	
+	int FlatModelStageCandidate=0;
+	bool FlatModelStageProfile=false;
+	qint64 FlatModelStageBindNs=0,FlatModelStageHits=0,FlatModelStageFallbacks=0;
+
+	bool tl_update_flat_new_model_parts(ScopeAny self, VarType part, VarType par)
+	{
+		const auto* root=ObjTypeOpt(obj_timeline,self->id);
+		const auto* model=ObjTypeOpt(obj_model_file,part.ToInt());
+		if(!root||root->type!=e_tl_type_MODEL||!model||par!=root->id||root->temp==null_||
+			idVar(root->temp,model_file)!=part)
+			return false;
+		const List* modelParts=FindList(model->part_list);
+		const List* modelFileParts=FindList(model->file_part_list);
+		const List* parts=FindList(root->part_list);
+		const List* tree=FindList(root->tree_list);
+		if(!modelParts||!modelFileParts||!parts||!tree||modelParts->vec.size()<128||
+			modelParts->vec.size()!=modelFileParts->vec.size()||modelParts->vec.size()!=parts->vec.size()||
+			parts->vec.size()!=tree->vec.size())
+			return false;
+		QSet<IntType> names;
+		names.reserve(parts->vec.size());
+		for(IntType i=0;i<parts->vec.size();++i)
+		{
+			const VarType& modelId=modelParts->vec[i].value;
+			const VarType& timelineId=parts->vec[i].value;
+			if(!modelId.IsInt()||modelId.IsVariantRef()||!timelineId.IsInt()||timelineId.IsVariantRef()||
+				!modelFileParts->vec[i].value.IsInt()||modelFileParts->vec[i].value.IsVariantRef()||
+				modelFileParts->vec[i].value.Int()!=modelId.Int()||
+				!tree->vec[i].value.IsInt()||tree->vec[i].value.IsVariantRef()||
+				tree->vec[i].value.Int()!=timelineId.Int())
+				return false;
+			const auto* m=ObjTypeOpt(obj_model_part,modelId.Int());
+			const auto* row=ObjTypeOpt(obj_timeline,timelineId.Int());
+			if(!m||!row||row->type!=e_tl_type_MODEL_PART||row->temp!=root->temp||
+				!row->parent.IsInt()||row->parent.IsVariantRef()||row->parent.Int()!=root->id||
+				row->part_of!=root->id||row->model_part!=modelId||
+				(m->part_list!=null_&&ds_list_size(m->part_list)>0)||
+				(row->part_list!=null_&&ds_list_size(row->part_list)>0)||ds_list_size(row->tree_list)>0||
+				!m->name.IsString()||m->name.IsVariantRef()||
+				!row->model_part_name.IsString()||row->model_part_name.IsVariantRef()||
+				m->name!=row->model_part_name)
+				return false;
+			const IntType name=m->name.Str().GetId();
+			if(names.contains(name)||tl_get_parent_action(ScopeAny(row->id),par)!=null_)
+				return false;
+			names.insert(name);
+		}
+		for(IntType i=0;i<parts->vec.size();++i)
+		{
+			const VarType mpart=modelParts->vec[i].value;
+			withOne (Object,parts->vec[i].value,self->id)
+			{
+				sVar(model_part)=mpart;
+				sVar(lock_bend)=idVar(mpart,lock_bend);
+				sBool(part_mixing_shapes)=idBool(mpart,part_mixing_shapes);
+				sVar(bend_model_part_last)=null_;
+				tl_modifier_mark_values_applied(par);
+				tl_modifier_mark_values_applied(par);
+				sBool(update_matrix)=true;
+				tl_update_depth(self);
+				tl_update_value_types(self);
+				tl_update_type_name(self);
+				tl_update_display_name(self);
+				tl_update_model_shape(self);
+			}
+		}
+		if(FlatModelStageProfile)++FlatModelStageHits;
+		return true;
+	}
+
 	void tl_update_part_list(ScopeAny self, VarType part, VarType par)
 	{
 		for (IntType mp = IntType(0); mp < ds_list_size(idInt(part, part_list)); mp++)

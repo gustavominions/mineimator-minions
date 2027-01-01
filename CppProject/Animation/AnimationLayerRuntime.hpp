@@ -161,8 +161,7 @@ namespace CppProject
 			for (const auto& stored : *track)
 			{
 				const auto& layer = stored.sample;
-				const double end = layer.start + (layer.clip->keys.back().frame * tempo / layer.clip->tempo) / layer.speed;
-				if (!std::isfinite(end) || end > 1000000)
+				if (!AnimationClipEnd(layer, tempo))
 					return false;
 			}
 		}

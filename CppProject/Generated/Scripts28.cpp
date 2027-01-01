@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 #include "Mcp/RigPackage.hpp"
 
 namespace CppProject
@@ -339,22 +340,29 @@ namespace CppProject
 			}
 		}
 		IntType hobj = null_;
-		if (!global::history_redo)
-			hobj = history_set(self, ID_asset_load);
+		const VarType previousFormat = global::load_format;
 		IntType rootmap;
 		if (!legacy)
 		{
 			log({ /*"Opening asset"*/ STR(1132), fn });
 			rootmap = project_load_start(fn);
 			if (rootmap == null_)
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
 		}
 		else
 		{
 			log({ /*"Opening legacy asset"*/ STR(1133), fn });
 			if (!project_load_legacy_start(fn))
+			{
+				global::load_format = previousFormat;
 				return false;
+			}
 		}
+		if (!global::history_redo)
+			hobj = history_set(self, ID_asset_load);
 		
 		project_reset_loaded(self);
 		project_update_counts();
@@ -731,42 +739,41 @@ namespace CppProject
 	
 	BoolType audio_reactive_source_valid(VarType src)
 	{
-		if (src == null_ || !instance_exists(src))
+		if (src == null_ || src.IsString() || !AudioReactiveReferenceType(src.ToInt()))
 			return false;
-		if (Obj(src)->subAssetId == ID_obj_timeline)
-			return (idVar(src, type) == e_tl_type_AUDIO_TRACK);
 		if (Obj(src)->subAssetId == ID_obj_resource)
-			return (idVar(src, type) == e_res_type_SOUND && idBool(src, ready) && idInt(src, sound_index) != null_);
-		return false;
+			return idBool(src, ready) && idInt(src, sound_index) != null_;
+		return true;
 	}
-	
+
 	RealType audio_reactive_timeline_sample(VarType tl, VarType marker, RealType mode, VarType freq_min, VarType freq_max)
 	{
-		if (tl == null_ || !instance_exists(tl) || idVar(tl, type) != e_tl_type_AUDIO_TRACK || idVar(tl, hide) > 0)
-			return IntType(0);
-		VarType tempo = max({ IntType(1), global::_app->project_tempo });
-		RealType peak = IntType(0);
-		for (IntType i = IntType(0); i < ds_list_size(idInt(tl, keyframe_list)); i++)
+		if (!audio_reactive_source_valid(tl) || !(global::_app->project_tempo > 0))
+			return 0;
+		const RealType tempo = global::_app->project_tempo.ToReal();
+		if (Obj(tl)->subAssetId == ID_obj_resource)
+			return audio_reactive_resource_sample(tl, marker.ToReal() / tempo, mode, freq_min, freq_max);
+		if (idVar(tl, hide) > 0)
+			return 0;
+		RealType peak = 0;
+		for (IntType i = 0; i < ds_list_size(idInt(tl, keyframe_list)); ++i)
 		{
-			VarType kf = DsList(idInt(tl, keyframe_list)).Value(i);
-			VarType res = idVar(kf, value).Value(e_value_SOUND_OBJ);
-			if (res == null_ || !instance_exists(res) || !idBool(res, ready) || idInt(res, sound_index) == null_)
+			const IntType kf = DsList(idInt(tl, keyframe_list)).Value(i).ToInt();
+			if (marker < idVar(kf, position))
+				break;
+			const RealType position = AudioClipSourcePosition(kf, marker.ToReal());
+			if (position < 0)
 				continue;
-			VarType kf_start = idVar(kf, position);
-			RealType kf_len = idVar(kf, value).Value(e_value_SOUND_END) - idVar(kf, value).Value(e_value_SOUND_START);
-			if (kf_len <= IntType(0))
-				kf_len = (idReal(res, sound_samples) / sample_rate_) * tempo;
-			if (marker >= kf_start && marker <= kf_start + kf_len)
-			{
-				RealType local_sec = ((marker - kf_start) / tempo) + ((RealType)idVar(kf, value).Value(e_value_SOUND_START) / tempo);
-				VarType vol = idVar(kf, value).Value(e_value_SOUND_VOLUME);
-				RealType s = audio_reactive_resource_sample(res, local_sec, mode, freq_min, freq_max) * vol;
-				peak = max({ peak, s });
-			}
+			const VarType res = idVar(kf, value).Value(e_value_SOUND_OBJ);
+			const RealType pitch = idVar(kf, value).Value(e_value_SOUND_PITCH).ToReal();
+			const RealType vol = idVar(kf, value).Value(e_value_SOUND_VOLUME).ToReal();
+			const RealType amp = audio_reactive_resource_sample(res, position, mode, freq_min / pitch, freq_max / pitch) * vol;
+			peak = std::max(peak, amp);
 		}
-		return clamp(peak, IntType(0), IntType(1));
+		return std::clamp(peak, 0.0, 1.0);
 	}
-	
+
+
 	void bench_audio_track_update()
 	{
 		withOne (Object, global::_app->bench_settings, noone)

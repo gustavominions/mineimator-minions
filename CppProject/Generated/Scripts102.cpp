@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
 {
@@ -14,6 +15,11 @@ namespace CppProject
 	{
 		if (tl_value_is_texture(vid) && newval == /*"none"*/ STR(1356))
 			return IntType(0);
+		if (vid == e_value_MODIFIER_AUDIO_SOURCE)
+		{
+			const VarType source = newval.IsString() ? save_id_find(newval) : VarType(null_);
+			return source != null_ && AudioReactiveReferenceType(source.ToInt()) ? source : VarType(null_);
+		}
 		if (tl_value_is_obj(vid))
 			return save_id_find(newval);
 		return newval;
@@ -23,6 +29,8 @@ namespace CppProject
 	{
 		if (tl_value_is_texture(vid) && val == IntType(0))
 			return /*"none"*/ STR(1356);
+		if (vid == e_value_MODIFIER_AUDIO_SOURCE)
+			return val != null_ && !val.IsString() && AudioReactiveReferenceType(val.ToInt()) ? save_id_get(val) : VarType(null_);
 		if (tl_value_is_obj(vid))
 			return save_id_get(val);
 		return val;
@@ -163,6 +171,10 @@ namespace CppProject
 			case e_value_MODIFIER_SHAKE_BEND:
 			case e_value_MODIFIER_SHAKE_OFFSET_AUTOMATIC:
 			case e_value_MODIFIER_FRAMESKIP:
+			case e_value_MODIFIER_AUDIO_REACTIVE:
+			case e_value_MODIFIER_AUDIO_SOURCE:
+			case e_value_MODIFIER_AUDIO_MODE:
+			case e_value_MODIFIER_AUDIO_RESPONSE_MODE:
 			case e_value_ATTRACTOR:
 			case e_value_CAM_SIZE_USE_PROJECT:
 			case e_value_CAM_SIZE_KEEP_ASPECT_RATIO:
@@ -206,6 +218,7 @@ namespace CppProject
 			case e_value_EASE_IN_Y:
 			case e_value_EASE_OUT_X:
 			case e_value_EASE_OUT_Y:
+			case e_value_CHANNEL_CURVES:
 			{
 				return valuestart;
 			}
@@ -216,7 +229,7 @@ namespace CppProject
 	
 	BoolType tl_value_is_bool(VarType vid)
 	{
-		return (vid == e_value_SPAWN || vid == e_value_FREEZE || vid == e_value_CLEAR || vid == e_value_CUSTOM_SEED || vid == e_value_ENV_IMAGE_SHOW || vid == e_value_ENV_SKY_CLOUDS_SHOW || vid == e_value_ENV_GROUND_SHOW || vid == e_value_ENV_FOG_SHOW || vid == e_value_ENV_GODRAY_SHOW || vid == e_value_ENV_WIND || vid == e_value_CAM_SIZE_USE_PROJECT || vid == e_value_CAM_SIZE_KEEP_ASPECT_RATIO || vid == e_value_CAM_ROTATE || vid == e_value_CAM_FX_DOF_FRINGE || vid == e_value_CAM_FX_LENS_DIRT_BLOOM || vid == e_value_CAM_FX_LENS_DIRT_GLOW || vid == e_value_CAM_FX_CA_DISTORT_CHANNELS || vid == e_value_CAM_FX_DISTORT_REPEAT || vid == e_value_TEXT_CUSTOM_ALIGNMENT || vid == e_value_TEXT_OUTLINE || vid == e_value_TEXT_CUSTOM_OUTLINE || vid == e_value_MODIFIER_SHAKE || vid == e_value_MODIFIER_SHAKE_POSITION || vid == e_value_MODIFIER_SHAKE_ROTATION || vid == e_value_MODIFIER_SHAKE_BEND || vid == e_value_MODIFIER_SHAKE_OFFSET_AUTOMATIC || vid == e_value_MODIFIER_FRAMESKIP || vid == e_value_FOG_VOLUME_ENABLED || vid == e_value_FOG_COLOR_RAMP_ENABLED || vid == e_value_FOG_WIND_ENABLED || vid == e_value_COPY_POS_X || vid == e_value_COPY_POS_Y || vid == e_value_COPY_POS_Z || vid == e_value_COPY_POS_CHILD || vid == e_value_COPY_POS_BEND || vid == e_value_COPY_ROT_X || vid == e_value_COPY_ROT_Y || vid == e_value_COPY_ROT_Z || vid == e_value_COPY_ROT_BEND || vid == e_value_COPY_SCALE_X || vid == e_value_COPY_SCALE_Y || vid == e_value_COPY_SCALE_Z || vid == e_value_COPY_BEND_X || vid == e_value_COPY_BEND_Y || vid == e_value_COPY_BEND_Z || (vid >= e_value_LIMIT_POS_MIN_ENABLED_X && vid <= e_value_LIMIT_POS_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_POS_MAX_ENABLED_X && vid <= e_value_LIMIT_POS_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_ROT_MIN_ENABLED_X && vid <= e_value_LIMIT_ROT_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_ROT_MAX_ENABLED_X && vid <= e_value_LIMIT_ROT_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_BEND_MIN_ENABLED_X && vid <= e_value_LIMIT_BEND_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_BEND_MAX_ENABLED_X && vid <= e_value_LIMIT_BEND_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_SCALE_MIN_ENABLED_X && vid <= e_value_LIMIT_SCALE_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_SCALE_MAX_ENABLED_X && vid <= e_value_LIMIT_SCALE_MAX_ENABLED_Z) || vid == e_value_VISIBLE);
+		return (vid == e_value_SPAWN || vid == e_value_FREEZE || vid == e_value_CLEAR || vid == e_value_CUSTOM_SEED || vid == e_value_ENV_IMAGE_SHOW || vid == e_value_ENV_SKY_CLOUDS_SHOW || vid == e_value_ENV_GROUND_SHOW || vid == e_value_ENV_FOG_SHOW || vid == e_value_ENV_GODRAY_SHOW || vid == e_value_ENV_WIND || vid == e_value_CAM_SIZE_USE_PROJECT || vid == e_value_CAM_SIZE_KEEP_ASPECT_RATIO || vid == e_value_CAM_ROTATE || vid == e_value_CAM_FX_DOF_FRINGE || vid == e_value_CAM_FX_LENS_DIRT_BLOOM || vid == e_value_CAM_FX_LENS_DIRT_GLOW || vid == e_value_CAM_FX_CA_DISTORT_CHANNELS || vid == e_value_CAM_FX_DISTORT_REPEAT || vid == e_value_TEXT_CUSTOM_ALIGNMENT || vid == e_value_TEXT_OUTLINE || vid == e_value_TEXT_CUSTOM_OUTLINE || vid == e_value_MODIFIER_SHAKE || vid == e_value_MODIFIER_SHAKE_POSITION || vid == e_value_MODIFIER_SHAKE_ROTATION || vid == e_value_MODIFIER_SHAKE_BEND || vid == e_value_MODIFIER_SHAKE_OFFSET_AUTOMATIC || vid == e_value_MODIFIER_FRAMESKIP || vid == e_value_MODIFIER_AUDIO_REACTIVE || vid == e_value_FOG_VOLUME_ENABLED || vid == e_value_FOG_COLOR_RAMP_ENABLED || vid == e_value_FOG_WIND_ENABLED || vid == e_value_COPY_POS_X || vid == e_value_COPY_POS_Y || vid == e_value_COPY_POS_Z || vid == e_value_COPY_POS_CHILD || vid == e_value_COPY_POS_BEND || vid == e_value_COPY_ROT_X || vid == e_value_COPY_ROT_Y || vid == e_value_COPY_ROT_Z || vid == e_value_COPY_ROT_BEND || vid == e_value_COPY_SCALE_X || vid == e_value_COPY_SCALE_Y || vid == e_value_COPY_SCALE_Z || vid == e_value_COPY_BEND_X || vid == e_value_COPY_BEND_Y || vid == e_value_COPY_BEND_Z || (vid >= e_value_LIMIT_POS_MIN_ENABLED_X && vid <= e_value_LIMIT_POS_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_POS_MAX_ENABLED_X && vid <= e_value_LIMIT_POS_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_ROT_MIN_ENABLED_X && vid <= e_value_LIMIT_ROT_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_ROT_MAX_ENABLED_X && vid <= e_value_LIMIT_ROT_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_BEND_MIN_ENABLED_X && vid <= e_value_LIMIT_BEND_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_BEND_MAX_ENABLED_X && vid <= e_value_LIMIT_BEND_MAX_ENABLED_Z) || (vid >= e_value_LIMIT_SCALE_MIN_ENABLED_X && vid <= e_value_LIMIT_SCALE_MIN_ENABLED_Z) || (vid >= e_value_LIMIT_SCALE_MAX_ENABLED_X && vid <= e_value_LIMIT_SCALE_MAX_ENABLED_Z) || vid == e_value_VISIBLE);
 	}
 	
 	BoolType tl_value_is_color(VarType vid)
@@ -226,12 +239,12 @@ namespace CppProject
 	
 	BoolType tl_value_is_obj(VarType vid)
 	{
-		return (vid == e_value_TEXT_FONT || vid == e_value_SOUND_OBJ || vid == e_value_PATH_OBJ || vid == e_value_FOG_DENSITY_PATH || vid == e_value_ATTRACTOR || vid == e_value_IK_TARGET || vid == e_value_IK_TARGET_ANGLE || vid == e_value_BEND_IK_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || vid == e_value_POS_TARGET || vid == e_value_SCALE_TARGET || vid == e_value_COPY_BEND_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || tl_value_is_texture(vid));
+		return (vid == e_value_TEXT_FONT || vid == e_value_SOUND_OBJ || vid == e_value_MODIFIER_AUDIO_SOURCE || vid == e_value_PATH_OBJ || vid == e_value_FOG_DENSITY_PATH || vid == e_value_ATTRACTOR || vid == e_value_IK_TARGET || vid == e_value_IK_TARGET_ANGLE || vid == e_value_BEND_IK_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || vid == e_value_POS_TARGET || vid == e_value_SCALE_TARGET || vid == e_value_COPY_BEND_TARGET || vid == e_value_LOOK_AT_TARGET || vid == e_value_ROT_TARGET || tl_value_is_texture(vid));
 	}
 	
 	BoolType tl_value_is_string(VarType vid)
 	{
-		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP);
+		return (vid == e_value_TEXT || vid == e_value_TEXT_HALIGN || vid == e_value_TEXT_VALIGN || vid == e_value_TRANSITION || vid == e_value_ENV_BIOME || vid == e_value_FOG_COLOR_RAMP || vid == e_value_FOG_DENSITY_RAMP || vid == e_value_CHANNEL_CURVES || vid == e_value_MODIFIER_AUDIO_MODE || vid == e_value_MODIFIER_AUDIO_RESPONSE_MODE);
 	}
 	
 	BoolType tl_value_is_texture(VarType vid)

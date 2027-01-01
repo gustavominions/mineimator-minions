@@ -7,8 +7,11 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurves.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include <cmath>
+#include <limits>
+#include <QSet>
 
 namespace CppProject
 {
@@ -631,6 +634,10 @@ namespace CppProject
 		if (is_string(gain_color))
 			project_grade_parse_color(gain_color.ToStr(), gain_parsed);
 		sInt(project_grade_gain_color) = gain_parsed;
+		const RealType contrast = value_get_real(DsMap(map).Value(StringType("grade_contrast")), 1.0).ToReal();
+		sReal(project_grade_contrast) = std::isfinite(contrast) ? clamp(contrast, 0.0, 4.0) : 1.0;
+		const RealType pivot = value_get_real(DsMap(map).Value(StringType("grade_pivot")), 0.5).ToReal();
+		sReal(project_grade_pivot) = std::isfinite(pivot) ? clamp(pivot, 0.0, 1.0) : 0.5;
 		sVar(project_render_godray_step) = clamp(round(value_get_real(DsMap(map).Value(/*"render_godray_step"*/ STR(3331)), sVar(project_render_godray_step))), IntType(8), IntType(128));
 		IntType custom = DsMap(global::render_preset_map).Value(/*"custom"*/ STR(52));
 		withOne (obj_render_preset, global::render_default_settings, self->id)
@@ -810,6 +817,134 @@ namespace CppProject
 		}
 	}
 	
+	static bool project_canonical_frame_key(const VarType& key)
+	{
+		if (!key.IsString())
+			return false;
+		const QString name = key.ToStr().QStr();
+		if (name.isEmpty() || name.size() > 15 || (name.size() > 1 && name.at(0) == QLatin1Char('0')))
+			return false;
+		for (const QChar c : name)
+			if (c < QLatin1Char('0') || c > QLatin1Char('9'))
+				return false;
+		return true;
+	}
+
+	static bool project_validate_frame_slots(IntType frames, const VarType& timeline)
+	{
+		QSet<IntType> occupied;
+		for (VarType key = ds_map_find_first(frames); !is_undefined(key); key = ds_map_find_next(frames, key))
+		{
+			const VarType position = string_get_real(key);
+			if (!is_real(position))
+			{
+				log({ StringType("Invalid project keyframe position"), DsMap(timeline).Value(STR(137)), key });
+				return false;
+			}
+			if (position.IsReal())
+			{
+				const RealType value = position.ToReal();
+				if (!std::isfinite(value) || value <= -1.0 ||
+					value >= std::ldexp(1.0, std::numeric_limits<IntType>::digits))
+				{
+					log({ StringType("Invalid project keyframe position"), DsMap(timeline).Value(STR(137)), key });
+					return false;
+				}
+			}
+			const IntType slot = position.ToInt();
+			if (slot < 0)
+			{
+				log({ StringType("Invalid project keyframe position"), DsMap(timeline).Value(STR(137)), key });
+				return false;
+			}
+			if (occupied.contains(slot))
+			{
+				log({ StringType("Duplicate project keyframe slot"), DsMap(timeline).Value(STR(137)), key, slot });
+				return false;
+			}
+			occupied.insert(slot);
+		}
+		return true;
+	}
+
+	static bool project_validate_channel_curves(IntType map, bool allowCurves, bool requireCurves, bool allowDisk, bool requireDisk)
+	{
+		const StringType field(ChannelCurves::StorageName), diskField("area_disk");
+		if (ds_map_exists(map, diskField))
+			return false;
+		bool found = false, foundDisk = false;
+		const VarType timelines = DsMap(map).Value(STR(3112));
+		const auto* timelineList = ds_list_valid(timelines) ? FindList(timelines.ToInt()) : nullptr;
+		if (allowDisk)
+		{
+			const auto* root = FindSubAssetOpt(StringHashMap, Map, map);
+			if (!root || root->hash.value(STR(3112)).dsType != ds_type_list || !timelineList)
+				return false;
+		}
+		if (timelineList)
+			for (IntType i = 0; i < timelineList->vec.size(); ++i)
+			{
+				if (allowDisk && timelineList->vec[i].dsType != ds_type_map)
+					return false;
+				const VarType timeline = timelineList->vec[i].value;
+				if (!ds_map_valid(timeline))
+					continue;
+				if (ds_map_exists(timeline, diskField))
+				{
+					const VarType disk = DsMap(timeline).Value(diskField);
+					const VarType type = DsMap(timeline).Value(STR(32));
+					if (!allowDisk || !disk.IsBool() || !BoolType(disk) || !type.IsString() ||
+						type != DsList(global::tl_type_name_list).Value(e_tl_type_AREA_LIGHT))
+						return false;
+					foundDisk = true;
+				}
+				for (const auto name : { STR(3455), STR(3456) })
+				{
+					const VarType values = DsMap(timeline).Value(name);
+					if (ds_map_valid(values) && (ds_map_exists(values, field) || ds_map_exists(values, diskField)))
+						return false;
+				}
+				const VarType frames = DsMap(timeline).Value(STR(88));
+				if (!ds_map_valid(frames))
+					continue;
+				bool canonical = true;
+				VarType key = ds_map_find_first((IntType)frames);
+				while (!is_undefined(key))
+				{
+					canonical = canonical && project_canonical_frame_key(key);
+					const VarType values = DsMap(frames).Value(key);
+					if (ds_map_valid(values) && ds_map_exists(values, diskField))
+						return false;
+					if (ds_map_valid(values) && ds_map_exists(values, field))
+					{
+						if (!allowCurves)
+							return false;
+						const VarType encoded = DsMap(values).Value(field);
+						ChannelCurves::Set curves{};
+						if (!encoded.IsString() || encoded == STR(0) ||
+							!ChannelCurves::Decode(value_get_string(encoded).ToStr().QStr(), curves))
+							return false;
+						found = true;
+					}
+					key = ds_map_find_next((IntType)frames, key);
+				}
+				if (!canonical && !project_validate_frame_slots(frames.ToInt(), timeline))
+					return false;
+			}
+		const VarType exported = DsMap(map).Value(STR(88));
+		if (ds_list_valid(exported))
+			for (IntType i = 0; i < ds_list_size((IntType)exported); ++i)
+			{
+				const VarType frame = DsList(exported).Value(i);
+				if (!ds_map_valid(frame))
+					continue;
+				const VarType values = DsMap(frame).Value(STR(92));
+				if (ds_map_exists(frame, diskField) || (ds_map_valid(values) && (ds_map_exists(values, field) || ds_map_exists(values, diskField))))
+					return false;
+			}
+		return (!requireCurves || found) && (!requireDisk || foundDisk);
+	}
+
 	IntType project_load_start(VarType fn, BoolType allowlayers, BoolType quiet)
 	{
 		IntType map = json_load({ fn });
@@ -829,7 +964,13 @@ namespace CppProject
 			return null_;
 		}
 		global::load_format = DsMap(map).Value(/*"format"*/ STR(143));
-		if (global::load_format > project_format && !(allowlayers && global::load_format == IntType(AnimationLayerProjectFormat)))
+		const bool channelCurves = global::load_format == IntType(ChannelCurves::ProjectFormat);
+		const bool poseLibrary = global::load_format == IntType(PoseLibraryProjectFormat);
+		const bool diskProject = global::load_format == IntType(AreaDiskProjectFormat);
+		const bool repeatProject = global::load_format == IntType(AnimationLayerRepeatProjectFormat) ||
+			global::load_format == IntType(AnimationLayerFadeProjectFormat);
+		if (global::load_format > project_format && !(allowlayers &&
+			(global::load_format == IntType(AnimationLayerProjectFormat) || channelCurves || poseLibrary || diskProject || repeatProject)))
 		{
 			log({ /*"Too new project, format"*/ STR(3359), global::load_format });
 			if (!quiet)
@@ -847,7 +988,11 @@ namespace CppProject
 				return null_;
 			}
 		
-		if (global::load_format != IntType(AnimationLayerProjectFormat) && ds_map_exists(map, StringType("animation_layers")))
+		if ((global::load_format != IntType(AnimationLayerProjectFormat) && !channelCurves && !poseLibrary && !diskProject && !repeatProject &&
+			ds_map_exists(map, StringType("animation_layers"))) ||
+			(!poseLibrary && !diskProject && !repeatProject && ds_map_exists(map, StringType("pose_library"))) ||
+			!project_validate_channel_curves(map, channelCurves || poseLibrary || diskProject || repeatProject,
+				channelCurves, diskProject || repeatProject, diskProject))
 		{
 			if (!quiet)
 				error(/*"error/file_corrupted"*/ STR(3158));

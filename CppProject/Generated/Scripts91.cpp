@@ -7,9 +7,14 @@
 */
 
 #include "Scripts.hpp"
+#include <QElapsedTimer>
 
 namespace CppProject
 {
+	bool tl_update_flat_new_model_parts(ScopeAny self, VarType part, VarType par);
+	extern int FlatModelStageCandidate;
+	extern bool FlatModelStageProfile;
+	extern qint64 FlatModelStageBindNs,FlatModelStageHits,FlatModelStageFallbacks;
 	void tab_timeline_list(ScopeAny self, VarType listx, VarType listy, VarType listw, RealType listh, VarType tlx, VarType tly, RealType tlw, RealType tlh, VarType bary, RealType barh, RealType headerh, RealType itemh, BoolType mouseinnames, VarType mousetl)
 	{
 		RealType buttonsize, buttonpad, searchwid, itemmaxw, tlmaxw, indent;
@@ -772,7 +777,14 @@ namespace CppProject
 							if (idInt(self->temp, model_hide_list) == null_ || ds_list_find_index(idInt(self->temp, model_hide_list), idVar(part, name)) == -IntType(1))
 								ds_list_add({ self->part_list, tl_new_part(ScopeAny(self), part) });
 						}
-						tl_update_part_list(ScopeAny(self), idVar(self->temp, model_file), self->id);
+						QElapsedTimer flatTimer;
+						if(FlatModelStageProfile)flatTimer.start();
+						if (!FlatModelStageCandidate || !tl_update_flat_new_model_parts(ScopeAny(self), idVar(self->temp, model_file), self->id))
+						{
+							if(FlatModelStageProfile)++FlatModelStageFallbacks;
+							tl_update_part_list(ScopeAny(self), idVar(self->temp, model_file), self->id);
+						}
+						if(FlatModelStageProfile)FlatModelStageBindNs+=flatTimer.nsecsElapsed();
 					}
 					break;
 				}

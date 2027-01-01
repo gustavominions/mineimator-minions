@@ -414,9 +414,33 @@ uniform vec3 uGraphTintHigh; // static
 
 vec4 graphTint(vec2 uv, vec4 color)
 {
-	if (uGraphCheckerCells <= 0)
+	if (uGraphCheckerCells == 0)
 		return color;
 	vec2 localUV = uv - floor(uv);
+	if (uGraphCheckerCells < 0)
+	{
+		int rampMode = -uGraphCheckerCells;
+		if (rampMode > 512)
+		{
+			int stripeMode = rampMode - 512;
+			bool stripeVertical = stripeMode > 64;
+			int cells = stripeVertical ? stripeMode - 64 : stripeMode;
+			float axis = stripeVertical ? localUV.y : localUV.x;
+			float bands = float(cells * 2);
+			float bin = min(bands - 1.0, floor(axis * bands));
+			float parity = bin - 2.0 * floor(bin * 0.5);
+			color.rgb *= (parity >= 1.0 ? uGraphTintHigh : uGraphTintLow) / 255.0;
+			return color;
+		}
+		bool vertical = rampMode > 256;
+		int steps = vertical ? rampMode - 256 : rampMode;
+		float denominator = float(steps - 1);
+		float axis = vertical ? localUV.y : localUV.x;
+		float bin = min(denominator, floor(axis * float(steps)));
+		vec3 numerator = uGraphTintLow * (denominator - bin) + uGraphTintHigh * bin;
+		color.rgb *= floor((numerator + floor(denominator * 0.5)) / denominator) / 255.0;
+		return color;
+	}
 	float cell = floor(localUV.x * float(uGraphCheckerCells)) + floor(localUV.y * float(uGraphCheckerCells));
 	float parity = cell - 2.0 * floor(cell * 0.5);
 	color.rgb *= parity >= 1.0 ? uGraphTintHigh : uGraphTintLow;

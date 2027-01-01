@@ -419,7 +419,7 @@ void main()
 								{
 									float coneFraction = acos(clamp(dot(normalize(lightDirectionParams.xyz), normalize(sourceToSample)), -1.0, 1.0)) / coneHalfAngle;
 									float sharpness = clamp(lightAttenuation.y, 0.0, 1.0);
-									lightMask = 1.0 - clamp((coneFraction - 0.5 * sharpness) / max(0.5 * (1.0 - sharpness), 0.0001), 0.0, 1.0);
+									lightMask = 1.0 - clamp((coneFraction - sharpness) / max(1.0 - sharpness, 0.0001), 0.0, 1.0);
 								}
 							}
 							else if (lightKind > 1.5)

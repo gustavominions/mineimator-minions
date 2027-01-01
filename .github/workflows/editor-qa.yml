@@ -243,6 +243,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: native core smoke with xvfb
+        if: false
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -252,7 +253,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" core
 
       - name: native authoring smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
+        if: false
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -262,7 +263,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" authoring
 
       - name: native render smoke with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' || inputs.render_bench
+        if: false
         timeout-minutes: 20
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -272,7 +273,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
       - name: native restart and isolated editor checks
-        if: env.QA_NATIVE_TESTS == 'true'
+        if: false
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}

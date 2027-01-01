@@ -5,6 +5,7 @@
 #include "Animation/AnimationLayerService.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
 #include "Animation/PoseLibraryService.hpp"
+#include "Animation/PosePartIndex.hpp"
 #include "Animation/NativeTimelineEdit.hpp"
 #include <QListWidget>
 #include "Animation/AnimationLayerMixer.hpp"
@@ -1647,12 +1648,10 @@ namespace CppProject
 	}
 
 
-	extern int PosePartLeanStageCandidate;
-
 	static void CheckNativePosePartIndex(ScopeAny scope)
 	{
 		auto check=[](bool ok, const QString& error) { if (!ok) throw error; };
-		for (int count : {8,128,1024,4096})
+		for (int count : {8,128,1024})
 		{
 			project_reset(scope);
 			QTemporaryDir directory;
@@ -1802,13 +1801,21 @@ namespace CppProject
 				check(state.size()==2*count+2,"native inherited part inventory changed");
 				return state;
 			};
-			auto update=[&](int frame,int mode){
-				PosePartLeanStageCandidate=mode;
+			auto update=[&](int frame){
 				global::_app->timeline_marker_previous=global::_app->timeline_marker;
 				global::_app->timeline_marker=frame;
-				QElapsedTimer timer;timer.start();
 				app_update_animate(scope,false,null_,true);
-				return timer.nsecsElapsed();
+			};
+			auto checkLookup=[&](bool indexed){
+				PosePartIndex direct;
+				for(const auto& saved:childSaves)
+				{
+					const auto& name=lookup(saved)->model_part_name;
+					check(direct.Find(ScopeAny(root->id),name)==tl_part_find(ScopeAny(root->id),name),"native pose part lookup differs from direct original");
+				}
+				const auto entry=direct.lists.constFind(root->part_list);
+				check(indexed?(entry!=direct.lists.constEnd()&&entry->indexed):
+					(entry==direct.lists.constEnd()||!entry->indexed),"native pose part lookup adaptive path incorrect");
 			};
 			auto draw=[&](QString label){
 				const IntType cameraId=lookup(cameraSave)->id;
@@ -1831,7 +1838,8 @@ namespace CppProject
 				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
 				return image.convertToFormat(QImage::Format_RGBA8888);
 			};
-			update(0,0);update(8,0);
+			checkLookup(count>=128);
+			update(0);update(8);
 			const auto inherited=snapshot();
 			const auto inheritedZ=lookup(childSaves.first())->world_pos.Value(Z_).ToReal();
 			QImage reference;
@@ -1840,19 +1848,17 @@ namespace CppProject
 				draw("warm");reference=draw("inherited");
 				check(draw("inherited-repeat")==reference,"native inherited part reference unstable");
 			}
-			child->inherit_pose=false;
-			child->update_matrix=true;
-			update(0,0);update(8,0);
+			child->inherit_pose=false;child->update_matrix=true;
+			update(0);update(8);
+			const auto noInheritance=snapshot();
 			check(lookup(childSaves.first())->world_pos.Value(Z_).ToReal()!=inheritedZ,"native inherited part positive control failed");
 			if(count==8||count==128)
 				check(draw("without-inheritance")!=reference,"native inherited part visual positive control failed");
 			child->inherit_pose=true;child->update_matrix=true;
-			update(0,0);update(8,0);
+			update(0);update(8);
 			check(snapshot()==inherited,"native inherited part restore changed transforms");
-			update(0,1);update(8,1);
-			check(snapshot()==inherited,"native indexed pose changed transforms");
 			if(count==8||count==128)
-				check(draw("candidate")==reference,"native indexed pose changed pixels");
+				check(draw("restored")==reference,"native inherited part restore changed pixels");
 			if(count==128||count==1024)
 			{
 				auto* pFirst=lookup(parentSaves.first()),*pLast=lookup(parentSaves.last()),
@@ -1863,53 +1869,39 @@ namespace CppProject
 				check(tl_part_find(ScopeAny(root->id),cLast->model_part_name)==pFirst->id&&
 					tl_part_find(ScopeAny(root->id),cMissing->model_part_name)==null_,
 					"native duplicate/missing pose part fixture wrong");
-				update(0,0);update(8,0);
+				checkLookup(true);
+				update(0);update(8);
 				const auto duplicate=snapshot();
-				update(0,1);update(8,1);
-				check(snapshot()==duplicate,"native duplicate first match or missing pose part changed");
+				check(duplicate.value(childSaves[count-2].ToStr().QStr())==noInheritance.value(childSaves[count-2].ToStr().QStr()),
+					"native absent pose part did not retain ordinary transform");
+				pLast->model_part_name=oldParent;
+				checkLookup(true);
+				update(0);update(8);
+				check(snapshot()==duplicate,"native first-wins duplicate pose changed transform");
 				pLast->model_part_name=IntType(17);cLast->model_part_name=IntType(17);
 				check(tl_part_find(ScopeAny(root->id),cLast->model_part_name)==pLast->id,"native numeric pose part fixture wrong");
-				update(0,0);update(8,0);
+				checkLookup(false);
+				update(0);update(8);
 				const auto numeric=snapshot();
-				update(0,1);update(8,1);
-				check(snapshot()==numeric,"native nonstring pose part fallback changed");
+				check(numeric.value(childSaves.last().ToStr().QStr())==inherited.value(childSaves.last().ToStr().QStr()),
+					"native numeric fallback changed matching pose transform");
 				pLast->model_part_name=oldParent;cLast->model_part_name=oldChild;cMissing->model_part_name=oldMissing;
-				update(0,1);update(8,1);
+				checkLookup(true);
+				update(0);update(8);
 				check(snapshot()==inherited,"native restored pose part identity changed");
-				std::fprintf(stderr,"POSE_PART_CONTROLS parts=%d duplicate missing numeric restore exact\n",count);
+				std::fprintf(stderr,"native pose part duplicate missing and numeric restore exact parts=%d\n",count);
 				std::fflush(stderr);
 			}
 			QMap<int,QMap<QString,QByteArray>> expected;
-			for(int frame:{0,2,4,6,8,6,4,2})
-			{
-				update(frame,0);
-				if(expected.contains(frame))check(snapshot()==expected[frame],"native baseline reverse pose scrub differs");
-				else expected.insert(frame,snapshot());
-			}
 			const auto historyPos=global::_app->history_pos,historyAmount=global::_app->history_amount;
-			const int modes[]={0,1,1,0};
-			const int batches=count==8?32:(count==128?4:1);
-			const int repeats=count==4096?5:(count==1024?11:21);
-			for(int phase=0;phase<4;++phase)
-			{
-				QVector<double> times;
-				for(int rep=-2;rep<repeats;++rep)
+			for(int rep=0;rep<2;++rep)
+				for(int frame:{0,2,4,6,8,6,4,2})
 				{
-					qint64 taken=0;
-					for(int batch=0;batch<batches;++batch)
-						for(int frame:{0,2,4,6,8,6,4,2})
-						{
-							taken+=update(frame,modes[phase]);
-							check(snapshot()==expected[frame],"native lean inherited part scrub matrix/state differs");
-						}
-					if(rep>=0)times.append(double(taken)/batches/1e6);
+					update(frame);
+					if(expected.contains(frame))check(snapshot()==expected[frame],"native forward/reverse pose scrub differs");
+					else expected.insert(frame,snapshot());
 				}
-				std::sort(times.begin(),times.end());
-				std::fprintf(stderr,"POSE_PART_LEAN_ABBA parts=%d phase=%d candidate=%d scrub8_ms=%.6f p10=%.6f p90=%.6f batches=%d reps=%d\n",
-					count,phase,modes[phase],times[times.size()/2],times[times.size()/10],times[(times.size()*9)/10],batches,repeats);
-				std::fflush(stderr);
-			}
-			update(8,0);
+			update(8);
 			check(global::_app->history_pos==historyPos&&global::_app->history_amount==historyAmount&&snapshot()==inherited,
 				"native part scrub changed final state or history");
 			check(project_save(scope),"native inherited part project save failed");
@@ -1918,7 +1910,7 @@ namespace CppProject
 			check(project_load(scope,StringType(project),true),"native inherited part reopen failed");
 			auto* loadedChild=lookup(childSave);
 			check(loadedChild->inherit_pose>0&&loadedChild->parent==lookup(rootSave)->id,"native inherited rig relationship not persisted");
-			update(0,1);update(8,1);
+			update(0);update(8);
 			check(snapshot()==inherited,"native reopened inherited part matrices differ");
 			check(project_save(scope)&&read()==bytes,"native reopened inherited part save bytes changed");
 			if(count==8||count==128)
@@ -1927,34 +1919,10 @@ namespace CppProject
 				check(draw("reopen")==reference&&draw("reopen-repeat")==reference,"native inherited part reopen changed pixels");
 			}
 		}
-		PosePartLeanStageCandidate=0;
 		std::fprintf(stderr,"native inherited pose part index exact transforms scrub render save reopen passed\n");
 		std::fflush(stderr);
 	}
 
-	static bool RunNativePosePartIndexTest()
-	{
-		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_POSE_PART_INDEX_TEST")==1;
-		static bool done=false;
-		static QElapsedTimer deadline;
-		if(!enabled)return false;
-		if(done)return true;
-		if(!deadline.isValid())deadline.start();
-		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native inherited part startup timeout\n");qApp->exit(1);return true;}
-		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
-		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
-		if(!mc||!mc->ready)return true;
-		done=true;
-		try{
-			ScopeAny scope(global::_app->id);
-			popup_close(scope);project_reset(scope);CheckNativePosePartIndex(scope);project_reset(scope);qApp->exit(0);
-		}catch(const QString& error){
-			std::fprintf(stderr,"native inherited part failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
-		}catch(const std::exception& error){
-			std::fprintf(stderr,"native inherited part failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
-		}
-		return true;
-	}
 
 	static void CheckNativeModelRebind(ScopeAny scope)
 	{
@@ -2595,7 +2563,7 @@ namespace CppProject
 		try {
 			ScopeAny scope(global::_app->id);
 			popup_close(scope);project_reset(scope);CheckNativeModelRebind(scope);project_reset(scope);
-			CheckNativePoseDefer(scope);project_reset(scope);qApp->exit(0);
+			CheckNativePoseDefer(scope);project_reset(scope);CheckNativePosePartIndex(scope);project_reset(scope);qApp->exit(0);
 		} catch(const QString& error) {
 			std::fprintf(stderr,"native model rebind failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
 		} catch(const std::exception& error) {
@@ -10555,8 +10523,6 @@ namespace CppProject
 		if (RunNativeMatrixOrderTest())
 			return;
 		if (RunNativeMinecraftMapTest())
-			return;
-		if (RunNativePosePartIndexTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

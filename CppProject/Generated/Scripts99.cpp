@@ -811,12 +811,10 @@ namespace CppProject
 		bool disabled = false;
 	};
 
-	int PosePartLeanStageCandidate=0;
-
 	RealType tl_update_matrix(ScopeAny self, BoolType usepaths, BoolType updateik, BoolType updatepose)
 	{
 		std::optional<PosePartIndex> poseParts;
-		if (updatepose && PosePartLeanStageCandidate)
+		if (updatepose)
 			poseParts.emplace();
 		PoseDeferredIndex poseDeferred;
 		const ArrType& poseDeferredArray = global::_app->project_inherit_pose_array;

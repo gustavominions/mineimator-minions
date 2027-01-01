@@ -1579,6 +1579,7 @@ namespace CppProject
 					global::render_effects=false;
 					global::render_background=true;
 					global::render_watermark=false;
+					global::render_hidden=false;
 					app_update_cameras(e_renderer_QUICK,false);
 					render_start(scope,surf,null_,StringType("image"),IntType(128),IntType(128));
 					render_low(scope);
@@ -1599,14 +1600,58 @@ namespace CppProject
 				QImage image;
 				if(count==128)
 				{
+					auto visibility=[&](bool hidden){
+						check(bool(root->hide>0)==hidden && bool(second->hide>0)==hidden,
+							"native model root visibility action did not apply");
+						int shapes=0, vertices=0;
+						for(int i=0;i<rows.size();++i)
+						{
+							const auto* row=rows[i];
+							check(bool(row->hide>0)==hidden,"native model child visibility action did not apply");
+							if(i>=6)continue;
+							const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+							check(part&&part->shape_list!=null_&&ds_list_size(part->shape_list)==1,
+								"native imported visible model part lacks shape");
+							const IntType shape=DsList(part->shape_list).Value(0).ToInt();
+							const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+							check(vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0,
+								"native imported visible part vertex buffer missing");
+							++shapes;vertices+=vb->numVertices;
+							check(bool(tl_get_render_visible(ScopeAny(row->id))>0)!=hidden,
+								"native model part render visibility did not follow authored child hide");
+							std::fprintf(stderr,"MODEL_REBIND_VIS part=%s hidden=%d vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
+								qPrintable(row->model_part_name.ToStr().QStr()),int(hidden),
+								(long long)vb->numVertices,(long long)vb->numIndices,
+								row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal());
+						}
+						check(shapes==6&&vertices>0,"native model visible geometry missing");
+						std::fflush(stderr);
+					};
+					auto difference=[&](const QImage& a,const QImage& b,const char* phase){
+						int pixels=0;
+						for(int y=0;y<a.height();++y)
+							for(int x=0;x<a.width();++x)
+								if(a.pixel(x,y)!=b.pixel(x,y))++pixels;
+						std::fprintf(stderr,"MODEL_REBIND_VIS %s differing_pixels=%d\n",phase,pixels);
+						std::fflush(stderr);
+						return pixels;
+					};
 					draw("warm");
 					image=draw("before");
 					check(draw("repeat")==image,"native model baseline render unstable");
-					root->hide=true;second->hide=true;render_world_changed();
+					visibility(false);
+					action_tl_hide(scope,root->id);
+					action_tl_hide(scope,second->id);
+					visibility(true);
 					const auto hidden=draw("hidden");
-					check(hidden!=image,"native imported model not visible");
-					root->hide=false;second->hide=false;render_world_changed();
-					check(draw("restored")==image,"native model visibility restore changed pixels");
+					check(draw("hidden-repeat")==hidden,"native hidden model render unstable");
+					check(difference(image,hidden,"hidden-control")>0&&hidden!=image,"native imported model not visible");
+					action_tl_hide(scope,root->id);
+					action_tl_hide(scope,second->id);
+					visibility(false);
+					const auto restored=draw("restored");
+					check(difference(image,restored,"restored-control")==0&&restored==image,
+						"native model visibility restore changed pixels");
 				}
 				ModelRebindStageCandidate=1;poison();rebind();update();
 				check(state()==originalState,"native candidate changed actual model transforms");

@@ -381,3 +381,54 @@ assert mismatch.returncode!=0 and not mismatch.stdout and "render settings" in m
 assert all(path.read_bytes()==data for path,data in comparison_inputs.items()) and snapshot()==original
 print("native offline shot comparison exact repeat, mismatch refusal and original inputs verified",flush=True)
 print("native fixed-region display metering exact scope, light isolation, alpha and reopen verified",flush=True)
+
+sheet_cli=cli.with_name("contact_sheet.py")
+sheet_tests=sheet_cli.parents[1]/"tests"/"test_contact_sheet.py"
+units=subprocess.run([sys.executable,str(sheet_tests)],capture_output=True,text=True,timeout=90)
+assert units.returncode==0,(units.stdout,units.stderr)
+for renderer,columns,measured in (("standard",2,measured_standard),("realistic",1,measured_realistic)):
+    directory=root/(renderer+"-meter")
+    manifest=directory/"manifest.json"
+    sheets=[root/(renderer+"-contact-sheet.png"),root/(renderer+"-contact-sheet-repeat.png")]
+    for output in sheets:
+        result=subprocess.run([sys.executable,str(sheet_cli),str(manifest),"--output",str(output),"--columns",str(columns)],
+                              capture_output=True,text=True,timeout=90)
+        assert result.returncode==0 and not result.stderr,(result.stdout,result.stderr)
+    assert sheets[0].read_bytes()==sheets[1].read_bytes()
+    with Image.open(sheets[0]) as sheet:
+        layout=json.loads(sheet.info["review_contact_sheet"])
+        assert sheet.mode=="RGB" and sheet.format=="PNG"
+        assert layout["camera_save_id"]==camera and layout["render"]==measured["render"]
+        assert json.dumps(layout["requested_frames"],allow_nan=False)==json.dumps(measured["requested_frames"],allow_nan=False)
+        assert layout["columns"]==columns and layout["rows"]==(len(frames)+columns-1)//columns
+        assert layout["native_samples"]==measured["frames"][0]["native"]["samples"]
+        for tile,row,frame in zip(layout["tiles"],measured["frames"],measured["requested_frames"]):
+            assert json.dumps(tile["frame"],allow_nan=False)==json.dumps(frame,allow_nan=False)
+            assert tile["label"]=="frame "+json.dumps(frame,allow_nan=False)
+            x0,y0,x1,y1=tile["rect"]
+            x,y,right,bottom=tile["image_rect"]
+            assert (x1-x0,y1-y0)==(320,180) and (right-x,bottom-y)==(width,height)
+            assert (x-x0,y-y0)==((320-width)//2,(180-height)//2)
+            with Image.open(directory/row["file"]) as original_image:
+                rgba=original_image.convert("RGBA")
+                expected=Image.alpha_composite(Image.new("RGBA",rgba.size,(24,24,24,255)),rgba).convert("RGB")
+                assert sheet.crop((x,y,right,bottom)).tobytes()==expected.tobytes()
+            assert sheet.getpixel((x0,y0))==(24,24,24)
+    original_sheet=sheets[0].read_bytes()
+    refusal=subprocess.run([sys.executable,str(sheet_cli),str(manifest),"--output",str(sheets[0])],
+                           capture_output=True,text=True,timeout=90)
+    assert refusal.returncode!=0 and not refusal.stdout and sheets[0].read_bytes()==original_sheet
+mixed=root/"mixed-contact-input"
+mixed.mkdir()
+mixed_report=json.loads(json.dumps(measured_standard))
+mixed_report["frames"][1]=measured_realistic["frames"][1]
+assert mixed_report["frames"][0]["native"]["samples"]!=mixed_report["frames"][1]["native"]["samples"]
+(mixed/"manifest.json").write_text(json.dumps(mixed_report),encoding="utf-8")
+(mixed/"frame-01.png").write_bytes((root/"standard-meter"/"frame-01.png").read_bytes())
+(mixed/"frame-02.png").write_bytes((root/"realistic-meter"/"frame-02.png").read_bytes())
+mixed_output=root/"mixed-contact-sheet.png"
+refusal=subprocess.run([sys.executable,str(sheet_cli),str(mixed/"manifest.json"),"--output",str(mixed_output)],
+                       capture_output=True,text=True,timeout=90)
+assert refusal.returncode!=0 and not refusal.stdout and not mixed_output.exists() and "sample counts" in refusal.stderr,refusal
+assert all(path.read_bytes()==data for path,data in comparison_inputs.items()) and snapshot()==original
+print("native offline contact sheets exact unscaled tiles, labels, repeated bytes, mixed refusal and original state verified",flush=True)

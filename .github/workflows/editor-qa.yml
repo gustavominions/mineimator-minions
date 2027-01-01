@@ -1,4 +1,4 @@
-name: editor qa integrated motion review
+name: editor qa
 
 on:
   workflow_dispatch:
@@ -54,8 +54,8 @@ jobs:
     timeout-minutes: 75
     env:
       JOBS: "4"
-      QA_SCOPE: full
-      QA_NATIVE_TESTS: 'true'
+      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
+      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -252,7 +252,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" core
 
       - name: native authoring smoke with xvfb
-        if: false
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -262,7 +262,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" authoring
 
       - name: native render smoke with xvfb
-        if: false
+        if: env.QA_NATIVE_TESTS == 'true' || inputs.render_bench
         timeout-minutes: 20
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -272,7 +272,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
       - name: native restart and isolated editor checks
-        if: false
+        if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -393,6 +393,9 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/matrix-order.log" 2>&1
             grep -F 'native matrix order exact traces and actual transforms passed' "$smoke/matrix-order.log"
             grep -F 'native matrix order exact render save and reopen passed' "$smoke/matrix-order.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MODEL_REBIND_TEST=1 timeout 180 xvfb-run -a -e "$smoke/model-rebind-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
+            grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -699,7 +702,7 @@ jobs:
           if-no-files-found: warn
 
       - name: independent native production suites
-        if: false
+        if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'production'
         timeout-minutes: 15
         run: |
           set -uo pipefail

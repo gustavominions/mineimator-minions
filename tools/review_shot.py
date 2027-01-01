@@ -68,7 +68,7 @@ def verify_frame(meta, png, camera, frame, width, height):
             "invalid native vectorscope coverage")
 
 
-def verify_motion(report, targets, frames, speed, jerk):
+def verify_motion(report, targets, frames, speed, jerk, foot_threshold=None):
     require(report["frame_count"] == len(frames) and math.isfinite(report["fps"]) and report["fps"] > 0,
             "invalid native motion timing")
     timelines = report["timelines"]
@@ -85,7 +85,12 @@ def verify_motion(report, targets, frames, speed, jerk):
             require(all(item["frame"] in frames and item["threshold"] == threshold and
                         math.isfinite(item["value"]) and item["value"] > threshold for item in row[name]),
                     "invalid native motion anomaly")
-        require(not row["foot_slides"], "unexpected native foot-slide analysis")
+        if foot_threshold is None:
+            require(not row["foot_slides"], "unexpected native foot-slide analysis")
+        else:
+            require(all(item["frame"] in frames[1:] and item["threshold"] == foot_threshold and
+                        math.isfinite(item["value"]) and item["value"] > foot_threshold for item in row["foot_slides"]),
+                    "invalid native foot pivot drift")
 
 
 def review(opts):
@@ -108,6 +113,18 @@ def review(opts):
     speed = 200.0 if opts.speed_spike_threshold is None else opts.speed_spike_threshold
     jerk = 5000.0 if opts.jerk_spike_threshold is None else opts.jerk_spike_threshold
     require(all(math.isfinite(n) and n >= 0 for n in (speed, jerk)), "motion thresholds must be finite and nonnegative")
+
+    feet = opts.foot_target
+    require(len(feet) <= 32 and len(set(feet)) == len(feet) and
+            all(0 < len(sid) <= 256 and sid.strip() == sid for sid in feet),
+            "choose up to 32 distinct nonempty foot target ids")
+    foot_settings = (opts.foot_reference_z, opts.foot_contact_tolerance, opts.foot_slide_threshold)
+    require(bool(feet) == all(n is not None for n in foot_settings) and
+            (feet or all(n is None for n in foot_settings)), "foot targets require all three explicit pivot drift settings")
+    if feet:
+        reference, tolerance, displacement = foot_settings
+        require(all(math.isfinite(n) and abs(n) < 2**53 for n in foot_settings) and
+                tolerance >= 0 and displacement >= 0, "invalid foot pivot drift settings")
 
     rid = 0
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -160,20 +177,33 @@ def review(opts):
 
     before = snapshot()
     require(frames[-1] <= before[0]["timeline_length"], "review frame is beyond the timeline")
-    motion = None
-    if targets:
-        def motion_state():
-            rows = get("get_timelines", save_ids=targets, include_keyframes=False, include_children=False)
-            require([row["save_id"] for row in rows["timelines"]] == targets, "unexpected motion target ids")
-            return rows
+    def motion_state(ids):
+        rows = get("get_timelines", save_ids=ids, include_keyframes=False, include_children=False)
+        require([row["save_id"] for row in rows["timelines"]] == ids, "unexpected motion target ids")
+        return rows
 
-        target_before = motion_state()
+    motion = None
+    foot_drift = None
+    if targets:
+        target_before = motion_state(targets)
         native = get("sample_timeline_motion", save_ids=targets, frames=frames,
                      speed_spike_threshold=speed, jerk_spike_threshold=jerk)
         verify_motion(native, targets, frames, speed, jerk)
-        require(snapshot() == before and motion_state() == target_before, "native editor changed during motion review")
+        require(snapshot() == before and motion_state(targets) == target_before, "native editor changed during motion review")
         motion = {"targets": targets, "speed_spike_threshold": speed, "jerk_spike_threshold": jerk,
                   "native": native}
+    if feet:
+        foot_before = motion_state(feet)
+        native = get("sample_timeline_motion", save_ids=feet, frames=frames, check_foot_slide=True,
+                     ground_z=reference, contact_tolerance=tolerance, foot_slide_threshold=displacement,
+                     speed_spike_threshold=0, jerk_spike_threshold=0)
+        verify_motion(native, feet, frames, 0, 0, displacement)
+        require(snapshot() == before and motion_state(feet) == foot_before, "native editor changed during foot pivot review")
+        foot_drift = {"targets": feet, "reference_pivot_z": reference, "contact_tolerance": tolerance,
+                      "displacement_threshold": displacement,
+                      "units": "world units; horizontal displacement per sampled interval",
+                      "method": "both sampled world-z pivots within reference band; not physical contact or support-relative motion",
+                      "native": native}
     images = []
     rows = []
     for i, frame in enumerate(frames):
@@ -194,8 +224,11 @@ def review(opts):
               "render": {"width": opts.width, "height": opts.height, "renderer": opts.renderer, "samples": opts.samples},
               "shot_context": before[1], "frames": rows}
     if motion is not None:
-        require(motion_state() == target_before, "native motion targets changed during shot review")
+        require(motion_state(targets) == target_before, "native motion targets changed during shot review")
         report["motion"] = motion
+    if foot_drift is not None:
+        require(motion_state(feet) == foot_before, "native foot targets changed during shot review")
+        report["foot_pivot_drift"] = foot_drift
     manifest = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
     out.mkdir(mode=0o700)
     for name, png in images:
@@ -219,6 +252,11 @@ def main():
                         help="include native world motion samples for this timeline; repeat for multiple targets")
     parser.add_argument("--speed-spike-threshold", type=float, help="world units per second; 0 disables detection")
     parser.add_argument("--jerk-spike-threshold", type=float, help="world units per second cubed; 0 disables detection")
+    parser.add_argument("--foot-target", action="append", default=[], metavar="SAVE_ID",
+                        help="explicit foot pivot id for world-space drift checks; repeat for multiple targets")
+    parser.add_argument("--foot-reference-z", type=float, help="expected world-z pivot height, not a ground surface")
+    parser.add_argument("--foot-contact-tolerance", type=float, help="inclusive height band in world units")
+    parser.add_argument("--foot-slide-threshold", type=float, help="horizontal world-unit displacement per sampled interval; 0 flags any drift")
     parser.add_argument("--output", type=Path, required=True, help="fresh directory for previews and manifest")
     try:
         print(review(parser.parse_args()))

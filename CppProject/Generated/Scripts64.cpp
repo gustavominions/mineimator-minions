@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Animation/PoseLibraryRuntime.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
@@ -1016,6 +1017,8 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::temp_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
+		if (const auto* linked=SceneryAttachment::LinkedApple(ObjTypeOpt(obj_template,self->id));linked && linked->save)
+			json_save_var(StringType("generated_apple_template"),linked->save_id);
 		if (sVar(type) == e_temp_type_CHARACTER || sVar(type) == e_temp_type_EQUIPMENT || sVar(type) == e_temp_type_SPECIAL_BLOCK || sVar(type) == e_temp_type_MODEL_PART)
 		{
 			json_save_var_save_id(/*"model_tex"*/ STR(3361), sVar(model_tex));
@@ -1193,7 +1196,10 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::tl_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
-		MaterialGraph::Save(static_cast<obj_timeline*>(Obj(self->id)));
+		auto* timeline=static_cast<obj_timeline*>(Obj(self->id));
+		MaterialGraph::Save(timeline);
+		if (const auto* owner=SceneryAttachment::Owner(timeline);owner && owner->save)
+			json_save_var(StringType("generated_attachment_owner"),StringType(timeline->generated_attachment_owner));
 		if (sVar(type) == e_tl_type_AREA_LIGHT && sVar(area_disk) > 0)
 			json_save_var_bool(StringType("area_disk"), true);
 		if (sVar(type) == e_tl_type_MODIFIER)

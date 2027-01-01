@@ -934,6 +934,14 @@ namespace CppProject
 	
 	void tl_copy(ScopeAny self, IntType to)
 	{
+		if (self->subAssetId==ID_obj_timeline && Obj(to)->subAssetId==ID_obj_history_save)
+			static_cast<obj_history_save*>(Obj(to))->generated_attachment_owner=static_cast<obj_timeline*>(Obj(self->id))->generated_attachment_owner;
+		else if (Obj(to)->subAssetId==ID_obj_timeline)
+		{
+			auto* target=static_cast<obj_timeline*>(Obj(to));
+			target->generated_attachment_owner=self->subAssetId==ID_obj_history_save?
+				static_cast<obj_history_save*>(Obj(self->id))->generated_attachment_owner:QString();
+		}
 		std::shared_ptr<const StoredAnimationTrack> animationTrack;
 		if (self->subAssetId == ID_obj_timeline)
 			animationTrack = AnimationTrackOf(static_cast<obj_timeline*>(Obj(self->id)));

@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include "Library/AudioPlaybackPhase.hpp"
 
 namespace CppProject
@@ -310,6 +311,7 @@ namespace CppProject
 	void tl_scenery_animate(ScopeAny self, BoolType removeparts)
 	{
 		IntType list, hobj;
+		IntType skippedApple=0;
 		list = idInt(idVar(sVar(temp), scenery), scenery_tl_list);
 		hobj = sInt(scenery_part_history);
 		if (ds_list_valid(list))
@@ -397,12 +399,24 @@ namespace CppProject
 						if (!(filtered > 0) && (static_cast<obj_history*>(Obj(hobj))->old_tl_all_types > 0 || array_contains(VarType::CreateRef(static_cast<obj_history*>(Obj(hobj))->old_tl_types), VarType::CreateRef(tltype))))
 							continue;
 					}
+					const auto* source=ObjTypeOpt(obj_block_tl,DsList(list).Value(i).ToInt());
+					const bool apple=source && source->frame_apple_rotation>=0;
+					if (apple && !SceneryAttachment::AppleForGeneration(ObjTypeOpt(obj_timeline,self->id)))
+					{
+						++skippedApple;
+						continue;
+					}
+					const IntType before=ds_list_size(sInt(part_list));
 					withOne (Object, DsList(list).Value(i), self->id)
 						block_animate(self, self.otherId);
+					if (apple && ds_list_size(sInt(part_list))==before)
+						++skippedApple;
 					
 				}
 			}
 		}
+		if (skippedApple>0)
+			log({StringType("skipped filled item frames (unsupported attachment ownership or model)"),skippedApple});
 		if (sBool(placed))
 			tl_mark_placed(self, true);
 		sBool(scenery_animate) = false;

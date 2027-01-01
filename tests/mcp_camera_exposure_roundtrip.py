@@ -6,9 +6,11 @@ import math
 from pathlib import Path
 import tempfile
 import urllib.request
+from mcp_save_diagnostics import report_save_failure as report_failure
 
 parser = argparse.ArgumentParser(description="native camera exposure roundtrip regression")
 parser.add_argument("--disposable-editor", required=True, type=int)
+parser.add_argument("--save-failure-root", type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -26,6 +28,31 @@ def call(name, /, *, error=False, raw=False, **args):
     result = reply["result"]
     assert bool(result.get("isError", False)) == error, (name, args, result)
     return result if raw or error else json.loads(result["content"][0]["text"])
+
+
+def report_save_failure(result, before, after, read_error=None):
+    report_failure(result, before, after, read_error, evidence_root=opts.save_failure_root,
+                   prefix="exposure-save-failure-", label="native exposure save failure")
+
+
+def assert_exact_save(path, expected):
+    save_result = call("project_action", action="save")
+    resaved = None
+    try:
+        if save_result["saved"]:
+            resaved = path.read_bytes()
+    except OSError as exc:
+        report_save_failure(save_result, expected, None, repr(exc))
+        raise
+    if not save_result["saved"] or resaved != expected:
+        read_error = None
+        if not save_result["saved"]:
+            try:
+                resaved = path.read_bytes()
+            except OSError as exc:
+                read_error = repr(exc)
+        report_save_failure(save_result, expected, resaved, read_error)
+    assert save_result["saved"] and resaved == expected
 
 
 with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder:
@@ -101,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     assert exposure_snapshot()==before and multipliers()==raw
     call("set_playback", marker=state["timeline_marker"], playing=False)
     call("select_timelines", save_ids=[control_cube])
-    assert call("project_action", action="save")["saved"] and path.read_bytes()==source
+    assert_exact_save(path, source)
     clean=call("get_app_state")
     assert not clean["project_changed"] and clean["timeline_marker"]==5 and clean["selected_save_ids"]==[control_cube]
 
@@ -136,9 +163,15 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     call("select_timelines", save_ids=[control_cube])
     assert multipliers()==raw and exposure_snapshot()==before
     resaved=call("project_action", action="save")
-    restored=path.read_bytes()
+    try:
+        restored=path.read_bytes()
+    except OSError as exc:
+        report_save_failure(resaved,source,None,repr(exc))
+        raise
     print("native exposure restored source",hashlib.sha256(source).hexdigest(),
           hashlib.sha256(restored).hexdigest(),flush=True)
+    if not resaved["saved"] or restored!=source:
+        report_save_failure(resaved,source,restored)
     assert resaved["saved"] and restored==source
     assert not call("get_app_state")["project_changed"] and multipliers()==raw
     call("history_action", action="redo")
@@ -158,5 +191,5 @@ with tempfile.TemporaryDirectory(prefix="minions-exposure-roundtrip-") as folder
     assert path.read_bytes()==committed
     call("set_playback", marker=state["timeline_marker"], playing=False)
     call("select_timelines", save_ids=[control_cube])
-    assert call("project_action", action="save")["saved"] and path.read_bytes()==committed
+    assert_exact_save(path, committed)
     print("native exposure exact no-op preserves raw authored values and history; mixed edit and canonical project roundtrip passed",flush=True)

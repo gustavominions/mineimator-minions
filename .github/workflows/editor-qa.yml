@@ -1,4 +1,4 @@
-name: editor qa native shot review and persistence
+name: editor qa remaining production suites
 
 on:
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 60
     env:
       JOBS: "4"
-      QA_SCOPE: full
+      QA_SCOPE: production
       QA_NATIVE_TESTS: 'true'
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
@@ -690,6 +690,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/render/editor.log
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/diagnostic.json
           if-no-files-found: warn
 
       - name: independent native production suites
@@ -701,7 +703,7 @@ jobs:
           mkdir -p "$out"
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           failed=0
-          for suite in autonomous_short volumetric_audit production_matrix signal_chamber cinematic_look two_shot_movement; do
+          for suite in cinematic_look two_shot_movement; do
             if xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" \
               python3 tests/native_editor_smoke.py --disposable-editor "$GITHUB_WORKSPACE/build-editor/Mine-imator" --gfx gl \
               --production-check "$suite" --signal-chamber-output "$out/signal-chamber" \

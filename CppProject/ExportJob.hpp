@@ -219,6 +219,8 @@ namespace CppProject
 	};
 
 	NativeMovieRange ReadNativeMovieRange(double fps);
+	void RestoreExportViewportRenderers();
+	void DiscardExportViewportRestore();
 
 	inline ExportJob lastExport;
 }

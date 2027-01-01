@@ -747,8 +747,6 @@ namespace CppProject
 		return matrix_order;
 	}
 	
-	int PoseDeferLeanStageCandidate = 0;
-
 	struct PoseDeferredIndex
 	{
 		static bool Compatible(const VarType& value)
@@ -890,14 +888,10 @@ namespace CppProject
 				idInt(curtl, update_value_flags) = (IntType)idInt(curtl, update_value_flags) | (IntType)e_tl_update_TRANSFORM;
 			if (!idBool(curtl, update_matrix) && idInt(curtl, update_value_flags) == IntType(0))
 				continue;
-			if (updateik && !updatepose &&
-				(!PoseDeferLeanStageCandidate
-					? (array_length(VarType::CreateRef(global::_app->project_inherit_pose_array)) > IntType(0)) &&
-						array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl))
-					: poseDeferredArray.Size() > 0 &&
-						(poseDeferredArray.Size() < 64
-							? array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl))
-							: poseDeferred.Contains(curtl, poseDeferredArray))))
+			if (updateik && !updatepose && poseDeferredArray.Size() > 0 &&
+				(poseDeferredArray.Size() < 64
+					? array_contains(VarType::CreateRef(global::_app->project_inherit_pose_array), VarType::CreateRef(curtl))
+					: poseDeferred.Contains(curtl, poseDeferredArray)))
 			{
 				idBool(curtl, update_matrix) = false;
 				continue;

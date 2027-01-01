@@ -306,6 +306,10 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
     python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --renderer "$smoke_renderer" --output-directory "$smoke/smoke-resume-$smoke_renderer" | tee "$smoke/smoke-resume-$smoke_renderer.log"
     grep -F "native $smoke_renderer smoke resume preserves all frame bytes and actual replay work" "$smoke/smoke-resume-$smoke_renderer.log"
   done
+  for smoke_renderer in standard realistic; do
+    python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_save_as.py" --disposable-editor "$port" --renderer "$smoke_renderer" --output-directory "$smoke/smoke-save-as-$smoke_renderer" | tee "$smoke/smoke-save-as-$smoke_renderer.log"
+    grep -F "native $smoke_renderer baked smoke Save As preserves cache bytes and actual frames" "$smoke/smoke-save-as-$smoke_renderer.log"
+  done
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
   if [ "$SOURCE_MEDIA_KIT" = true ]; then

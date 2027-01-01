@@ -3984,10 +3984,11 @@ namespace CppProject
 		visible(filled,true);
 		const auto before=Object::GetAll(ID_obj_timeline);
 		const int creationHistory=global::_app->history_amount;
-		const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new;
+		const VarType oldTab=global::_app->bench_tab, oldPlace=global::_app->setting_place_new, oldType=bench->type;
 		const VarType oldSlot=bench->item_slot, oldBounce=bench->item_bounce, oldSpin=bench->item_spin,
 			oldFace=bench->item_face_camera, old3d=bench->item_3d, oldTex=bench->item_tex,
 			oldMat=bench->item_tex_material, oldNormal=bench->item_tex_normal;
+		bench->type=e_temp_type_ITEM;
 		bench->item_tex=project_pack_res;
 		bench->item_tex_material=project_pack_res;
 		bench->item_tex_normal=project_pack_res;
@@ -4001,6 +4002,7 @@ namespace CppProject
 		action_bench_create(scope,e_bench_button_CREATE,false);
 		global::_app->bench_tab=oldTab;
 		global::_app->setting_place_new=oldPlace;
+		bench->type=oldType;
 		bench->item_slot=oldSlot;
 		bench->item_bounce=oldBounce;
 		bench->item_spin=oldSpin;
@@ -4023,7 +4025,22 @@ namespace CppProject
 		auto* item=createdItem();
 		check(item && item->has_temp && item->animated &&
 			global::_app->history_amount==creationHistory+1,"native actual apple item creation history missing");
-		const QString createdTempId=idVar(item->temp,save_id).ToStr().QStr();
+		auto verifyApple=[&](obj_timeline* current,const char* phase) {
+			const auto* tpl=ObjTypeOpt(obj_template,current->temp.ToInt());
+			check(tpl,"native apple template missing during capability probe");
+			std::fprintf(stderr,"native apple template phase=%s type=%lld slot=%lld expected_slot=%lld tex=%s expected_tex=%s pack_match=%d 3d=%d bounce=%d spin=%d face=%d animated=%d\n",
+				phase,static_cast<long long>(tpl->type.ToInt()),static_cast<long long>(tpl->item_slot.ToInt()),
+				static_cast<long long>(slot),qPrintable(tpl->item_tex.ToStr().QStr()),qPrintable(VarType(project_pack_res).ToStr().QStr()),
+				int(tpl->item_tex==project_pack_res),int(tpl->item_3d>0),int(tpl->item_bounce>0),
+				int(tpl->item_spin>0),int(tpl->item_face_camera>0),int(current->animated>0));
+			std::fflush(stderr);
+			check(tpl->type==e_temp_type_ITEM && tpl->item_slot==slot &&
+				tpl->item_tex==project_pack_res && tpl->item_3d>0 &&
+				!(tpl->item_bounce>0) && !(tpl->item_spin>0) && !(tpl->item_face_camera>0),
+				"native authored item texture/template settings differ");
+			return tpl;
+		};
+		const QString createdTempId=verifyApple(item,"created")->save_id.ToStr().QStr();
 		action_toolbar_undo(scope);
 		check(!createdItem() && save_id_find(StringType(createdTempId))==null_ &&
 			global::_app->history_pos==1,"native apple item creation undo left template or instance");
@@ -4031,13 +4048,9 @@ namespace CppProject
 		item=createdItem();
 		check(item && item->has_temp && global::_app->history_pos==0,
 			"native actual apple item template redo missing");
-		std::fprintf(stderr,"native apple template creation undo redo passed\n");
 		const QString itemId=item->save_id.ToStr().QStr();
-		const auto* temp=ObjTypeOpt(obj_template,item->temp.ToInt());
-		check(temp && temp->type==e_temp_type_ITEM && temp->item_slot==slot &&
-			temp->item_tex==project_pack_res && temp->item_3d>0 &&
-			!(temp->item_bounce>0) && !(temp->item_spin>0) && !(temp->item_face_camera>0),
-			"native authored item texture/template settings differ");
+		const auto* temp=verifyApple(item,"redone");
+		std::fprintf(stderr,"native apple template creation undo redo passed\n");
 		const QString tempId=temp->save_id.ToStr().QStr();
 		auto* part=locate(filled.part);
 		const VarType action=tl_get_parent_action(ScopeAny(item->id),part->id);

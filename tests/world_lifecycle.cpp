@@ -9192,7 +9192,7 @@ namespace CppProject
 						const auto& origin = World::preview->worldOriginPos;
 						std::fprintf(stderr, "native modern singleplayer reference metadata dimension=%s pos=%.2f,%.2f,%.2f rotation=%.2f,%.2f selected=%s preview=%d origin=%lld,%lld,%lld path=%s\n",
 							qPrintable(info.playerDim), double(info.playerPos.x), double(info.playerPos.y), double(info.playerPos.z),
-							double(info.playerRot.x), double(info.playerRot.y), qPrintable(global::_app->world_import_dimension.QStr()),
+							double(info.playerRot.x), double(info.playerRot.y), qPrintable(global::_app->world_import_dimension.Str().QStr()),
 							int(World::preview->hasPlayer), static_cast<long long>(origin.x), static_cast<long long>(origin.y), static_cast<long long>(origin.z),
 							qPrintable(World::currentRegionsDir.absolutePath()));
 						std::fflush(stderr);

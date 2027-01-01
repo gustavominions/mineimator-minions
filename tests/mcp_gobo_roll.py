@@ -1,0 +1,427 @@
+import argparse
+import base64
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+import time
+import urllib.request
+import zlib
+
+parser=argparse.ArgumentParser(description="native gobo roll projection baseline")
+parser.add_argument("--disposable-editor",required=True,type=int)
+parser.add_argument("--output-directory",required=True,type=Path)
+opts=parser.parse_args()
+root=opts.output_directory.resolve()
+root.mkdir(parents=True,exist_ok=False)
+url=f"http://127.0.0.1:{opts.disposable_editor}/mcp"
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+width,height=256,256
+rid=0
+
+
+def call(name,/,*,raw=False,**args):
+    global rid
+    rid+=1
+    req=urllib.request.Request(url,json.dumps({"jsonrpc":"2.0","id":rid,"method":"tools/call",
+        "params":{"name":name,"arguments":args}}).encode(),headers={"Content-Type":"application/json","Accept":"application/json"})
+    with opener.open(req,timeout=180) as response:
+        reply=json.load(response)
+    assert reply.get("id")==rid and "error" not in reply,reply
+    result=reply["result"]
+    assert not result.get("isError"),(name,args,result)
+    return result if raw else json.loads(result["content"][0]["text"])
+
+
+def decode(data):
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a"))
+    offset = 8
+    payload = bytearray()
+    while offset < len(data):
+        n, kind = struct.unpack(">I4s", data[offset:offset+8])
+        chunk = data[offset+8:offset+8+n]
+        assert zlib.crc32(kind+chunk) & 0xffffffff == int.from_bytes(data[offset+8+n:offset+12+n],"big")
+        offset += n+12
+        if kind == b"IHDR":
+            w,h,depth,color,compression,filtering,interlace=struct.unpack(">IIBBBBB",chunk)
+            assert (w,h,depth,compression,filtering,interlace)==(width,height,8,0,0,0) and color in (2,6)
+        elif kind==b"IDAT":
+            payload.extend(chunk)
+        elif kind==b"IEND":
+            break
+    c=4 if color==6 else 3
+    stride=width*c
+    raw=zlib.decompress(payload)
+    assert len(raw)==height*(stride+1)
+    prev=bytearray(stride)
+    rgb=bytearray()
+    for y in range(height):
+        method=raw[y*(stride+1)]
+        assert method<=4
+        row=bytearray(raw[y*(stride+1)+1:(y+1)*(stride+1)])
+        for x in range(stride):
+            if method==0:
+                break
+            a=row[x-c] if x>=c else 0
+            b=prev[x]
+            d=prev[x-c] if x>=c else 0
+            if method==1:
+                value=a
+            elif method==2:
+                value=b
+            elif method==3:
+                value=(a+b)//2
+            else:
+                p=a+b-d
+                pa,pb,pd=abs(p-a),abs(p-b),abs(p-d)
+                value=a if pa<=pb and pa<=pd else b if pb<=pd else d
+            row[x]=(row[x]+value)&255
+        if c==4:
+            assert all(x==255 for x in row[3::4]), ("nonopaque beauty",y)
+            for x in range(0,stride,4):
+                rgb.extend(row[x:x+3])
+        else:
+            rgb.extend(row)
+        prev=row
+    assert len(rgb)==width*height*3
+    assert len(set(zip(rgb[::3],rgb[1::3],rgb[2::3])))>16, "constant or nearly constant beauty"
+    return bytes(rgb)
+
+
+
+def write_png(path,w,h,rows):
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+    path.write_bytes(bytes.fromhex("89504e470d0a1a0a")+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+
+                     chunk(b"IDAT",zlib.compress(b"".join(b"\0"+row for row in rows)))+chunk(b"IEND",b""))
+
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def changed(a,b):
+    assert len(a)==len(b)==width*height*3
+    return sum(a[i:i+3]!=b[i:i+3] for i in range(0,len(a),3))
+
+
+def xyz(v):
+    return dict(zip(("POS_X","POS_Y","POS_Z"),v))
+
+
+def add(a,b):
+    return [x+y for x,y in zip(a,b)]
+
+
+def sub(a,b):
+    return [x-y for x,y in zip(a,b)]
+
+
+def dot(a,b):
+    return sum(x*y for x,y in zip(a,b))
+
+
+def unit(v):
+    n=math.sqrt(dot(v,v))
+    assert n>1e-5,v
+    return [x/n for x in v]
+
+
+def persisted_number(value):
+    if type(value) is not float:
+        return value
+    rounded=float(f"{value:.5f}")
+    return 0.0 if rounded==0 else rounded
+
+
+def canonical(values):
+    return {key:persisted_number(value) for key,value in values.items()}
+
+
+def create(kind,name,values,parent=None):
+    args={"type":kind,"name":name,"values":canonical(values)}
+    if parent is not None:
+        args["parent_save_id"]=parent
+    return call("create_object",**args)["save_id"]
+
+
+def block(name,pos,scale,color,parent=None):
+    sid=create("cube",name,xyz(pos)|dict(zip(("SCA_X","SCA_Y","SCA_Z"),scale))|{"RGB_MUL":color,"ROUGHNESS":.72},parent)
+    pivot=call("set_rotation_pivot",save_id=sid,position=[0,0,0],enabled=True)
+    assert pivot["enabled"] and pivot["effective_position"]==[0,0,0],(name,pivot)
+    return sid
+
+
+def controller(name,pos,parent=None):
+    return create("controller",name,xyz(pos),parent)
+
+
+def pose(f):
+    call("set_playback",marker=f,playing=False)
+
+
+def world(sid):
+    return call("get_timeline",save_id=sid)["world_pos"]
+
+
+def key(sid,f,values):
+    call("set_timeline_values",save_id=sid,frame=f,values=canonical(values)|{"TRANSITION":"linear"})
+
+
+def aim(camera,f,pos,target):
+    call("camera_look_at",save_id=camera,frame=f,pos=[persisted_number(x) for x in pos],
+         target=[persisted_number(x) for x in target])
+    row=next(k for k in call("get_timeline",save_id=camera)["keyframes"] if k["frame"]==f)
+    rotation={k:v for k,v in row["values"].items() if k in ("ROT_X","ROT_Y","ROT_Z")}
+    rounded=canonical(rotation)
+    if rounded!=rotation:
+        key(camera,f,rounded)
+    actual=next(k for k in call("get_timeline",save_id=camera)["keyframes"] if k["frame"]==f)
+    assert {k:v for k,v in actual["values"].items() if k in ("ROT_X","ROT_Y","ROT_Z")}==rounded,(camera,f,actual,rounded)
+
+
+def check_authored_precision():
+    rows=call("list_timelines")["timelines"]
+    ids=[row["save_id"] for row in rows]
+    count=0
+    for start in range(0,len(ids),32):
+        details=call("get_timelines",save_ids=ids[start:start+32],include_keyframes=True,include_children=False)["timelines"]
+        for row in details:
+            values=[(keyframe["frame"],keyframe["values"]) for keyframe in row["keyframes"]]
+            if not row["animated"]:
+                values.append(("static",row["values"]))
+            for frame,fields in values:
+                for name,value in fields.items():
+                    if type(value) is float:
+                        assert value==persisted_number(value),("noncanonical authored value",row["save_id"],frame,name,value)
+                        count+=1
+    print(f"native relay authored numeric precision verified {count} finite decimal fields",flush=True)
+    return count
+
+
+def path(sid,rows):
+    for f,p in rows:
+        key(sid,f,xyz(p))
+
+
+def part_ids(rig):
+    original=call("capture_pose",save_id=rig)["pose"]
+    assert original["model"]=="human" and all(name in original["parts"] for name in ("head","body","left_arm","right_arm","left_leg","right_leg")),original
+    ids=call("mirror_pose",save_id=rig,pose=original)["part_save_ids"]
+    return original,ids
+
+
+def state():
+    app=call("get_app_state")
+    return app,call("list_timelines"),Path(app["project_file"]).read_bytes()
+
+
+def preview(camera,f,label,mode="realistic"):
+    before=state()
+    args={"camera_save_id":camera,"frame":f,"renderer":mode,"width":width,"height":height,
+          "tone_histogram":True,"scopes":True}
+    if mode=="realistic":
+        args["samples"]=4
+    result=call("render_camera_frame",raw=True,**args)
+    meta=json.loads(result["content"][0]["text"])
+    assert meta["camera_save_id"]==camera and meta["frame"]==f and (meta["width"],meta["height"])==(width,height),meta
+    data=base64.b64decode(result["content"][1]["data"],validate=True)
+    assert len(data)==meta["bytes"] and meta["tone_histogram"]["opaque_pixels"]==width*height,meta
+    pixels=decode(data)
+    (root/(label+".png")).write_bytes(data)
+    assert state()==before,("preview mutated scene",label)
+    return pixels,{"frame":f,"camera":camera,"renderer":mode,"sha256":digest(data),"rgb_sha256":digest(pixels),
+                   "visible_pixels":meta["tone_histogram"]["visible_pixels"],"waveform":meta["scopes"]["waveform"]}
+
+
+def wait(job):
+    deadline=time.monotonic()+180
+    while time.monotonic()<deadline:
+        status=call("get_export_status",job_id=job)
+        if status["state"] not in ("starting","running"):
+            return status
+        time.sleep(.1)
+    raise AssertionError(("export timeout",job))
+
+
+
+assert call("get_app_state")["assets_ready"]
+angles=[0,90,180,270,360]
+frames=[0,10,20,30,40]
+modes=("standard","realistic")
+
+
+def mask_png(path):
+    size=32
+    rows=[]
+    for y in range(size):
+        rows.append(b"".join(bytes((255,255,255) if x<16 and y<16 else (0,0,0)) for x in range(size)))
+    write_png(path,size,size,rows)
+
+
+def metrics(pixels,off):
+    assert len(pixels)==len(off)==width*height*3
+    energy=[0,0,0,0]
+    cx=cy=0
+    points=[]
+    for y in range(height):
+        for x in range(width):
+            i=(y*width+x)*3
+            e=max(0,sum(pixels[i:i+3])-sum(off[i:i+3]))
+            if e:
+                energy[(2 if y>=height//2 else 0)+(1 if x>=width//2 else 0)]+=e
+                cx+=(x+.5)*e
+                cy+=(y+.5)*e
+                points.append((x,y))
+    total=sum(energy)
+    assert total>0 and len(points)>128,(energy,total,len(points))
+    center=[cx/total-width/2,cy/total-height/2]
+    return {"quadrant_energy":energy,"total_energy":total,"centroid_offset":center,
+            "dominant_quadrant":max(range(4),key=lambda i:energy[i]),
+            "dominant_fraction":max(energy)/total,
+            "bbox":[min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points)],
+            "nonzero_pixels":len(points)}
+
+
+def capture(camera,f,label):
+    output={}
+    for mode in modes:
+        pixels,_=preview(camera,f,label+"-"+mode,mode)
+        repeat,_=preview(camera,f,label+"-"+mode+"-repeat",mode)
+        assert pixels==repeat,("native repeat changed",label,mode)
+        output[mode]=pixels
+    return output
+
+
+def save_file():
+    count=check_authored_precision()
+    assert count>0
+    assert call("project_action",action="save")["saved"]
+    project=Path(call("get_app_state")["project_file"])
+    return project,project.read_bytes(),count
+
+
+def scene(kind):
+    label="spot" if kind=="spot_light" else "area"
+    call("project_action",action="new",name=label+" gobo roll",folder=str(root/label))
+    call("set_playback",tempo=24,marker=0,playing=False)
+    call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#101010",
+         sky_color="#172536",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
+    receiver=block("flat receiver",(0,0,0),(10,.25,10),"#808080")
+    camera=create("camera","perpendicular receiver camera",{"CAM_FOV":60})
+    aim(camera,0,[0,-180,0],[0,0,0])
+    values={"POS_X":0,"POS_Y":-80,"POS_Z":0,"ROT_X":0,"ROT_Y":0,"ROT_Z":0,"LIGHT_RANGE":200,
+            "LIGHT_STRENGTH":3,"LIGHT_COLOR":"#FFFFFF","LIGHT_SIZE":0,"LIGHT_VOLUME_STRENGTH":0}
+    if kind=="spot_light":
+        values.update({"LIGHT_SPOT_RADIUS":60,"LIGHT_SPOT_SHARPNESS":.75})
+    else:
+        values.update({"LIGHT_AREA_SIZE_X":80,"LIGHT_AREA_SIZE_Z":80})
+    light=create(kind,"projector",values)
+    if kind=="area_light":
+        call("set_area_light_shape",save_id=light,shape="rectangle")
+    axis=controller("native local beam axis",[0,10,0],light)
+    up=controller("native local up",[0,0,10],light)
+    for f,angle in zip(frames,angles):
+        key(light,f,{"ROT_Y":angle%360,"ROT_X":0,"ROT_Z":0})
+    call("select_timelines",save_ids=[receiver])
+    pose(0)
+    world_orig=world(light)
+    beam=world(axis)
+    assert math.dist(world_orig,[0,-80,0])<1e-5 and math.dist(beam,[0,-70,0])<1e-5,(kind,world_orig,beam)
+    vectors=[]
+    for f,angle in zip(frames,angles):
+        pose(f)
+        row=call("get_timeline",save_id=light)["values"]
+        assert row.get("ROT_X",0)==0 and row.get("ROT_Z",0)==0 and row.get("ROT_Y",0)==angle%360,(kind,f,row)
+        assert math.dist(world(light),world_orig)<1e-5 and math.dist(world(axis),beam)<1e-5,(kind,f,world(light),world(axis))
+        vector=sub(world(up),world_orig)
+        assert abs(math.sqrt(dot(vector,vector))-10)<1e-5 and abs(dot(vector,[0,1,0]))<1e-5,(f,vector)
+        vectors.append(vector)
+    assert all(abs(dot(vectors[i],vectors[i+1]))<1e-4 for i in range(4)),vectors
+    assert math.dist(vectors[0],vectors[4])<1e-5 and math.dist(vectors[0],[-v for v in vectors[2]])<1e-5,vectors
+    source_texture=root/(label+"-quadrant-mask.png")
+    mask_png(source_texture)
+    resource=call("import_asset",path=str(source_texture),type="texture")
+    assert resource["ready"],resource
+    pose(0)
+    call("set_timeline_flags",save_id=light,hide=True)
+    save_file()
+    off=capture(camera,0,label+"-off")
+    pose(40)
+    assert capture(camera,40,label+"-off-cycle")==off
+    call("set_timeline_flags",save_id=light,hide=False)
+    pose(0)
+    save_file()
+    clear={}
+    clear_metrics={}
+    for f,angle in zip(frames,angles):
+        pose(f)
+        read=call("configure_light_gobo",save_id=light,frame=f)
+        assert read["texture_save_id"] is None,read
+        clear[angle]=capture(camera,f,f"{label}-clear-{angle:03d}")
+        clear_metrics[angle]={mode:metrics(clear[angle][mode],off[mode]) for mode in modes}
+        for mode in modes:
+            assert math.hypot(*clear_metrics[angle][mode]["centroid_offset"])<3,(kind,angle,mode,clear_metrics[angle])
+    if kind=="spot_light":
+        assert all(clear[a]==clear[0] for a in angles),("untextured spotlight roll changed native image",clear_metrics)
+    else:
+        for mode in modes:
+            assert all(math.dist(clear_metrics[a][mode]["centroid_offset"],clear_metrics[0][mode]["centroid_offset"])<2 for a in angles),clear_metrics
+    for f in frames:
+        pose(f)
+        call("configure_light_gobo",save_id=light,frame=f,texture_save_id=resource["save_id"],offset=[0,0],repeat=[1,1])
+        read=call("configure_light_gobo",save_id=light,frame=f)
+        assert read["texture_save_id"]==resource["save_id"],read
+    call("select_timelines",save_ids=[receiver])
+    pose(0)
+    project,source,numeric=save_file()
+    rendered={}
+    report={}
+    for f,angle in zip(frames,angles):
+        pose(f)
+        rendered[angle]=capture(camera,f,f"{label}-gobo-{angle:03d}")
+        report[angle]={}
+        for mode in modes:
+            assert rendered[angle][mode]!=clear[angle][mode] and rendered[angle][mode]!=off[mode],(kind,mode,angle)
+            m=metrics(rendered[angle][mode],off[mode])
+            m["rgb_sha256"]=digest(rendered[angle][mode])
+            m["clear_rgb_sha256"]=digest(clear[angle][mode])
+            assert m["dominant_fraction"]>.65 and math.hypot(*m["centroid_offset"])>8,(kind,mode,angle,m)
+            report[angle][mode]=m
+    print("native gobo roll actual metrics "+json.dumps({"kind":kind,"axes":vectors,"clear":clear_metrics,"gobo":report}),flush=True)
+    if kind=="spot_light":
+        assert all(rendered[a]==rendered[0] for a in angles),("spotlight roll unexpectedly rotates gobo",kind,report)
+    else:
+        for mode in modes:
+            rows=[report[a][mode] for a in angles]
+            assert len({row["dominant_quadrant"] for row in rows[:4]})==4,(kind,mode,rows)
+            assert rows[0]["dominant_quadrant"]==rows[4]["dominant_quadrant"],(kind,mode,rows)
+            directions=[unit(row["centroid_offset"]) for row in rows]
+            assert all(abs(dot(directions[i],directions[i+1]))<.3 for i in range(4)),(kind,mode,rows)
+            assert dot(directions[0],directions[2])<-.9,(kind,mode,rows)
+    assert project.read_bytes()==source
+    assert call("project_action",action="open",path=str(project))["loaded"]
+    call("select_timelines",save_ids=[receiver])
+    for f,angle in zip(frames,angles):
+        pose(f)
+        assert math.dist(world(axis),beam)<1e-5 and math.dist(sub(world(up),world_orig),vectors[angles.index(angle)])<1e-5
+        actual=capture(camera,f,f"{label}-gobo-reopened-{angle:03d}")
+        assert actual==rendered[angle],("reopened gobo changed",kind,angle)
+        assert call("configure_light_gobo",save_id=light,frame=f)["texture_save_id"]==resource["save_id"]
+    assert project.read_bytes()==source
+    for mode in modes:
+        rows=[]
+        for y in range(height):
+            rows.append(b"".join(rendered[a][mode][y*width*3:(y+1)*width*3] for a in angles[:4]))
+        write_png(root/f"{label}-{mode}-roll-sheet.png",width*4,height,rows)
+    final={"kind":kind,"light":light,"camera":camera,"axis":axis,"up":up,"native_up_vectors":vectors,
+            "world_origin":world_orig,"world_beam_axis_sample":beam,"canonical_fields":numeric,
+            "source_sha256":digest(source),"clear":clear_metrics,"gobo":report,"texture":resource["save_id"]}
+    (root/(label+"-roll.json")).write_text(json.dumps(final,indent=2)+"\n")
+    return final
+
+spot=scene("spot_light")
+area=scene("area_light")
+print("native spot gobo ignores authored beam-axis roll while native area rotates; exact receiver and reopen controls verified",flush=True)

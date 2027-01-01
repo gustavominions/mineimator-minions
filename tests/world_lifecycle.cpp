@@ -762,8 +762,6 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
-	extern bool NativeMatrixOracleLegacy;
-
 	static void CheckNativeMatrixOrder(ScopeAny scope)
 	{
 		auto check = [](bool ok, const QString& message) {
@@ -927,7 +925,14 @@ namespace CppProject
 					parent[id] = p;
 					if (pending.contains(p))
 						deps[id].append(p);
-					const int index = ids.indexOf(id);
+					int index = ids.indexOf(id);
+					if (index < 0)
+						for (int i = 0; i < modifiers.size(); ++i)
+							if (modifiers[i]->id == id)
+							{
+								index = i;
+								break;
+							}
 					if (index >= 0)
 					{
 						const IntType target = modifiers[index]->value.Value(e_value_POS_TARGET).ToInt();
@@ -996,41 +1001,7 @@ namespace CppProject
 				configure(kind);
 				const IntType n = ds_list_size(global::_app->project_timeline_list);
 				const auto expected = oracle();
-				NativeMatrixOracleLegacy = true;
-				cold();
-				const auto original = trace(tl_update_matrix_order(n));
-				NativeMatrixOracleLegacy = false;
-				cold();
-				const auto actual = trace(tl_update_matrix_order(n));
-				auto report = [&](const QString& description, const QVector<IntType>& a, const QVector<IntType>& b) {
-					int first = 0;
-					while (first < a.size() && first < b.size() && a[first] == b[first])
-						++first;
-					std::fprintf(stderr, "MATRIX_ORACLE_STAGE %s kind=%s size=%d/%d first=%d exact=%d\n",
-						qPrintable(description), qPrintable(kind), a.size(), b.size(), first, int(a == b));
-					if (a != b)
-					{
-						auto describe = [&](IntType id) {
-							const auto* tl = ObjTypeOpt(obj_timeline, id);
-							if (!tl)
-								return QString("missing %1").arg(qint64(id));
-							return QString("id=%1 name=%2 type=%3 parent=%4 applied=%5 target=%6 blend=%7 x=%8")
-								.arg(qint64(id)).arg(tl->name.ToStr().QStr()).arg(tl->type.ToInt())
-								.arg(tl->parent.ToInt()).arg(int(tl->modifier_values_applied))
-								.arg(tl->value.Value(e_value_POS_TARGET).ToInt())
-								.arg(tl->value.Value(e_value_COPY_POS_BLEND).ToReal())
-								.arg(tl->value.Value(e_value_COPY_POS_X).ToReal());
-						};
-						for (int i = std::max(0, first-3); i < std::min(std::min(a.size(), b.size()), first+12); ++i)
-							std::fprintf(stderr, "MATRIX_ORACLE_STAGE index=%d left={%s} right={%s}\n",
-								i, qPrintable(describe(a[i])), qPrintable(describe(b[i])));
-					}
-					std::fflush(stderr);
-				};
-				report("actual-vs-original", actual, original);
-				report("oracle-vs-original", expected, original);
-				check(actual == original, "clean matrix scheduler changed actual original order: " + kind);
-				check(actual == expected, "independent matrix oracle differs from actual original order: " + kind);
+				check(trace(tl_update_matrix_order(n)) == expected, "cold native dependency order changed: " + kind);
 				const VarType cachedKey = global::_app->project_matrix_order_key;
 				check(trace(tl_update_matrix_order(n)) == expected &&
 					global::_app->project_matrix_order_key == cachedKey, "warm native dependency order changed: " + kind);

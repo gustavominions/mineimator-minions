@@ -68,6 +68,15 @@ if sys.platform == "win32":
     user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    user32.GetClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.restype = wintypes.UINT
@@ -101,6 +110,16 @@ if sys.platform == "win32":
         return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
 
 
+    def cursor_state():
+        position = wintypes.POINT()
+        assert user32.GetCursorPos(ctypes.byref(position))
+        clip = wintypes.RECT()
+        assert user32.GetClipCursor(ctypes.byref(clip))
+        hit = user32.WindowFromPoint(position)
+        root = user32.GetAncestor(hit, 2) if hit else None
+        return (position.x, position.y), int(root or 0), (clip.left, clip.top, clip.right, clip.bottom)
+
+
     def move(window, x, y, *, client=False):
         hwnd = owned(window)
         focus(hwnd)
@@ -109,8 +128,12 @@ if sys.platform == "win32":
         if client:
             x, y = x + ox, y + oy
         assert ox <= x < ox + width and oy <= y < oy + height, (x, y, ox, oy, width, height)
+        vx, vy, vw, vh = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+        assert vx <= x < vx + vw and vy <= y < vy + vh, (x, y, vx, vy, vw, vh)
         assert user32.SetCursorPos(x, y)
         time.sleep(0.15)
+        actual, root, clip = cursor_state()
+        assert actual == (x, y) and root == hwnd, ("physical cursor did not hit owned window", (x,y), actual, root, hwnd, clip)
         assert user32.GetForegroundWindow() == hwnd
 
 
@@ -125,9 +148,41 @@ if sys.platform == "win32":
 
 
     def click_toolbar(window, x, y):
+        hwnd = owned(window)
+        user32.ShowWindow(hwnd, 3)
+        wait_for(lambda: user32.IsWindowVisible(hwnd) and user32.IsZoomed(hwnd), "owned main window maximized")
+        focus(hwnd)
+        wait_editor_idle()
         offset = opts.trace.stat().st_size
-        move(window, x, y, client=True)
-        trace(r"(ANIM_LAYER_BUTTON_HOVER)", offset)
+        def settled_toolbar():
+            with opts.trace.open("rb") as stream:
+                stream.seek(offset)
+                rows = [row for row in re.findall(r"ANIM_LAYER_BUTTON wid=(\d+) x=(\d+) y=(\d+)",
+                                                    stream.read().decode(errors="replace"))
+                        if int(row[0]) == hwnd]
+            return rows[-1] if len(rows) >= 2 and rows[-1] == rows[-2] else None
+        row = wait_for(settled_toolbar,"fresh maximized native toolbar position")
+        x, y = map(int, row[1:])
+        try:
+            move(hwnd, x-1, y, client=True)
+            offset = opts.trace.stat().st_size
+            move(hwnd, x, y, client=True)
+            print("native Windows toolbar cursor", json.dumps({"client":bounds(hwnd),"target":[x,y],
+                 "cursor":cursor_state(),"foreground":int(user32.GetForegroundWindow() or 0)}),flush=True)
+            trace(r"(ANIM_LAYER_BUTTON_HOVER)", offset)
+        except Exception:
+            try:
+                print("native Windows toolbar failure", json.dumps({"client":bounds(hwnd),"target":[x,y],
+                     "cursor":cursor_state(),"foreground":int(user32.GetForegroundWindow() or 0)}),flush=True)
+            except Exception as exc:
+                print("native Windows toolbar pointer diagnostics failed",repr(exc),flush=True)
+            try:
+                ox, oy, width, height = bounds(hwnd)
+                ImageGrab.grab(bbox=(ox,oy,ox+width,oy+height),all_screens=True).convert("RGB").save(
+                    opts.screenshot.with_name("animation-layer-panel-toolbar-failure.png"))
+            except Exception as exc:
+                print("native Windows toolbar diagnostic image failed",repr(exc),flush=True)
+            raise
         offset = opts.trace.stat().st_size
         user32.mouse_event(2, 0, 0, 0, 0)
         try:

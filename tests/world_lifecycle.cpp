@@ -1828,18 +1828,80 @@ namespace CppProject
 				global::render_active=StringType("image");global::render_view_current=null_;
 				global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;
 				global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+				const IntType authoredSkin=save_id_find(skinSave).ToInt();
+				const auto* loadedSkin=ObjTypeOpt(obj_resource,authoredSkin);
+				check(loadedSkin&&loadedSkin->ready&&loadedSkin->model_texture!=null_&&sprite_exists(loadedSkin->model_texture),
+					"native flat model authored skin missing");
+				int shapes=0,visible=0;
+				qint64 vertices=0,indices=0;
+				QVector<IntType> rows;
+				for(IntType tlId:Object::GetAll(ID_obj_timeline))
+				{
+					auto* row=ObjTypeOpt(obj_timeline,tlId);
+					if(!row||row->type!=e_tl_type_MODEL_PART)continue;
+					const auto* part=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+					if(!part||part->shape_list==null_||ds_list_size(part->shape_list)==0)continue;
+					const IntType previous=row->model_part_shape_tex.Size();
+					tl_update_render_res(ScopeAny(tlId));
+					const IntType current=row->model_part_shape_tex.Size();
+					const IntType tex=row->model_part_shape_tex.Value(0).ToInt();
+					const IntType shape=DsList(part->shape_list).Value(0).ToInt();
+					const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+					const bool hidden=row->hide>0, renderVisible=tl_get_render_visible(ScopeAny(tlId))>0;
+					std::fprintf(stderr,"FLAT_MODEL_RENDER_PART %s name=%s hidden=%d visible=%d textures=%lld/%lld tex=%lld diffuse=%lld vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
+						qPrintable(label),qPrintable(row->model_part_name.ToStr().QStr()),int(hidden),int(renderVisible),
+						(long long)previous,(long long)current,(long long)tex,(long long)row->render_res_diffuse.ToInt(),
+						(long long)(vb?vb->numVertices:0),(long long)(vb?vb->numIndices:0),
+						row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal());
+					std::fflush(stderr);
+					check(row->render_res_diffuse==authoredSkin&&current==ds_list_size(part->shape_list)&&
+						tex==loadedSkin->model_texture&&sprite_exists(tex)&&vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0,
+						"native flat model actual shape texture/geometry missing");
+					check(renderVisible!=hidden,"native flat model shape visibility did not follow native hide");
+					++shapes;if(renderVisible)++visible;vertices+=vb->numVertices;indices+=vb->numIndices;
+					rows.append(tlId);
+				}
+				const int expectedShapes=3+(count-1)/16;
+				check(shapes>=expectedShapes&&vertices>0&&indices>0,"native flat model shape inventory missing");
 				app_update_cameras(e_renderer_STANDARD,false);
 				const IntType surf=surface_require(null_,320,180);
 				render_start(scope,surf,id,StringType("image"),320,180);
 				render_high(scope);
 				const IntType rendered=render_done();
+				check(global::cam_from.RealValue(X_)==7&&global::cam_from.RealValue(Y_)==-80&&
+					global::cam_from.RealValue(Z_)==4&&global::cam_to.RealValue(Y_)>global::cam_from.RealValue(Y_),
+					"native flat model framing camera transform invalid");
+				const auto center=point3D_project(point3D(IntType(7),IntType(4),IntType(4)),
+					global::view_proj_matrix,IntType(320),IntType(180));
+				check(!global::point3D_project_error&&center.RealValue(X_)>0&&center.RealValue(X_)<320&&
+					center.RealValue(Y_)>0&&center.RealValue(Y_)<180,"native flat model center outside framing camera");
+				int nativeVisible=0;
+				for(IntType tlId:rows)
+				{
+					const auto* row=ObjTypeOpt(obj_timeline,tlId);
+					check(row&&bool(row->render_visible>0)==!(row->hide>0),"native flat model actual render visibility mismatch");
+					if(row->render_visible>0)++nativeVisible;
+				}
+				check(nativeVisible==visible,"native flat model visible shape count changed during render");
 				const QString path=directory.filePath(label+".png");
 				check(surface_save(rendered,StringType(path)),"native new flat model PNG save failed");
 				surface_free(rendered);
 				QImage image(path);
 				check(image.size()==QSize(320,180),"native new flat model image size invalid");
+				const auto rgba=image.convertToFormat(QImage::Format_RGBA8888);
+				QCryptographicHash hash(QCryptographicHash::Sha256);
+				QSet<QRgb> colors;
+				for(int y=0;y<rgba.height();++y)
+				{
+					hash.addData(reinterpret_cast<const char*>(rgba.constScanLine(y)),rgba.width()*4);
+					for(int x=0;x<rgba.width();++x)colors.insert(rgba.pixel(x,y));
+				}
+				std::fprintf(stderr,"FLAT_MODEL_RENDER %s shapes=%d visible=%d vertices=%lld indices=%lld center=(%.6f %.6f) colors=%d center_pixel=%08x sha=%s\n",
+					qPrintable(label),shapes,nativeVisible,(long long)vertices,(long long)indices,center.RealValue(X_),center.RealValue(Y_),
+					colors.size(),unsigned(rgba.pixel(160,90)),hash.result().toHex().constData());
+				std::fflush(stderr);
 				global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
-				return image.convertToFormat(QImage::Format_RGBA8888);
+				return rgba;
 			};
 			update();
 			const QByteArray baselineMatrix=state(root,true),baselinePersisted=state(root,true,false);
@@ -1850,10 +1912,23 @@ namespace CppProject
 				check(draw("reference-repeat")==reference,"native initial model reference unstable");
 			}
 			tl_deselect_all();action_tl_hide(scope,root->id);
+			check(root->hide>0,"native flat model root hide action failed");
+			for(IntType i=0;i<count;++i)
+			{
+				const auto* row=ObjTypeOpt(obj_timeline,DsList(root->part_list).Value(i).ToInt());
+				check(row&&row->hide>0,"native flat model recursive child hide action failed");
+			}
 			if(count==128&&!hierarchy)
 			{
 				const auto hidden=draw("hidden");
-				check(draw("hidden-repeat")==hidden&&hidden!=reference,"native flat model visible positive control failed");
+				check(draw("hidden-repeat")==hidden,"native flat model hidden reference unstable");
+				int differing=0;
+				for(int y=0;y<hidden.height();++y)
+					for(int x=0;x<hidden.width();++x)
+						if(hidden.pixel(x,y)!=reference.pixel(x,y))++differing;
+				std::fprintf(stderr,"FLAT_MODEL_POSITIVE differing_pixels=%d\n",differing);
+				std::fflush(stderr);
+				check(differing>0&&hidden!=reference,"native flat model visible positive control failed");
 			}
 			const QVector<IntType> initialTimelines=Object::GetAll(ID_obj_timeline);
 			const QVector<IntType> initialTemplates=Object::GetAll(ID_obj_template);

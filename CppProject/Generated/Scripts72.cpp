@@ -12,7 +12,6 @@
 #include <cmath>
 #include <limits>
 #include <vector>
-#include <QElapsedTimer>
 
 namespace CppProject
 {
@@ -874,27 +873,10 @@ namespace CppProject
 		return 0.0;
 	}
 	
-	int WorldRestoreStageCandidate=0,WorldRestoreStageProbe=0;
-	bool WorldRestoreStageProfile=false;
-	qint64 WorldRestoreStageNs=0;
-	IntType WorldRestoreStageCalls=0,WorldRestoreStageEligible=0,WorldRestoreStageSkipped=0,
-		WorldRestoreStageRestored=0,WorldRestoreStageWater=0,WorldRestoreStageEmpty=0,
-		WorldRestoreStageInvalid=0,WorldRestoreStageEntrySetters=0,WorldRestoreStageFinalSetters=0;
-
 	RealType render_world_block_meshes(VarType obj, VarType resdif, VarType resnorm, VarType resmat, RealType meshoffset, VarType meshcount)
 	{
 		if (array_length(VarType::CreateRef(idArr(obj, block_meshes))) == IntType(0))
 			return IntType(0);
-		QElapsedTimer stageTimer;
-		if(WorldRestoreStageProfile){stageTimer.start();++WorldRestoreStageCalls;}
-		const VarType priorRoughness=global::shader_uniform_roughness;
-		const bool sentinelProbe=WorldRestoreStageProfile&&WorldRestoreStageProbe==2&&!global::render_fast_pass;
-		if(sentinelProbe)global::shader_uniform_roughness=null_;
-		const VarType initialAlpha=global::shader_blend_alpha,initialShader=global::render_shader_obj;
-		bool wroteDefaults=false,waterSeen=false,invalidSeen=false;
-		auto validDefault=[](const VarType& v){
-			return v.IsAnyReal()&&!v.IsVariantRef()&&v!=null_&&std::isfinite(v.ToReal());
-		};
 		resdif = res_eval(resdif);
 		render_apply_res(resdif);
 		VarType colorres = (idVar(resdif, type) == e_res_type_PACK ? VarType(resdif) : VarType(global::mc_res));
@@ -929,7 +911,6 @@ namespace CppProject
 		meshend = array_length(VarType::CreateRef(idArr(obj, block_meshes)));
 		if (meshcount != null_)
 			meshend = min({ meshend, meshoffset + meshcount });
-		if(WorldRestoreStageProfile&&WorldRestoreStageProbe==1)meshend=meshoffset;
 		if (Obj(obj)->subAssetId == ID_obj_timeline)
 			mesheditcount = array_length(VarType::CreateRef(idArr(obj, block_meshes_edit)));
 		else
@@ -1010,7 +991,6 @@ namespace CppProject
 						BoolType water;
 						index = sArr(block_vbuffer_render_order).RealValue(i);
 						vb = mod(index, e_block_vbuffer_amount);
-						if(WorldRestoreStageProfile&&WorldRestoreStageProbe==3)vb=-1;
 						water = (vb == e_block_vbuffer_WATER);
 						if (water && global::render_fast_pass && global::render_depth_pass && global::render_mode != e_render_mode_DEPTH)
 							continue;
@@ -1063,13 +1043,6 @@ namespace CppProject
 							
 							if (!global::render_fast_pass)
 							{
-								const bool known=vb==e_block_vbuffer_STATIC16||vb==e_block_vbuffer_STATIC32||
-									vb==e_block_vbuffer_STATIC64||vb==e_block_vbuffer_ANIMATED||water;
-								waterSeen=waterSeen||water;
-								invalidSeen=invalidSeen||!known;
-								if(vbufprev==null_&&!water&&known)
-									wroteDefaults=validDefault(col)&&validDefault(initialAlpha)&&validDefault(roughness)&&
-										validDefault(metallic)&&validDefault(emissive)&&validDefault(normalstrength);
 								if (water)
 								{
 									col = color_multiply(col, idVar(resdif, color_list).Value(e_biome_color_WATER));
@@ -1105,37 +1078,31 @@ namespace CppProject
 								if (colorlast != col)
 								{
 									render_set_uniform_color(e_uniform_BLEND_COLOR, col, global::shader_blend_alpha);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									colorlast = col;
 								}
 								if (waterlast != waterreflections)
 								{
 									render_set_uniform_int(e_uniform_IS_WATER, waterreflections);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									waterlast = waterreflections;
 								}
 								if (roughlast != roughness)
 								{
 									render_set_uniform(e_uniform_ROUGHNESS, roughness);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									roughlast = roughness;
 								}
 								if (metallast != metallic)
 								{
 									render_set_uniform(e_uniform_METALLIC, metallic);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									metallast = metallic;
 								}
 								if (emissivelast != emissive)
 								{
 									render_set_uniform(e_uniform_EMISSIVE, emissive);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									emissivelast = emissive;
 								}
 								if (normstrlast != normalstrength)
 								{
 									render_set_uniform(e_uniform_NORMAL_STRENGTH, normalstrength);
-									if(WorldRestoreStageProfile)++WorldRestoreStageEntrySetters;
 									normstrlast = normalstrength;
 								}
 							}
@@ -1159,41 +1126,15 @@ namespace CppProject
 		}
 		if (!global::render_fast_pass)
 		{
-			const bool eligible=wroteDefaults&&!waterSeen&&!invalidSeen&&vbufprev!=null_&&
-				colorlast==global::shader_blend_color&&waterlast==false&&
-				roughlast==global::shader_uniform_roughness&&metallast==global::shader_uniform_metallic&&
-				emissivelast==global::shader_uniform_emissive&&normstrlast==global::shader_uniform_normal_strength&&
-				initialAlpha==global::shader_blend_alpha&&initialShader==global::render_shader_obj;
-			if(WorldRestoreStageProfile)
-			{
-				WorldRestoreStageEligible+=eligible;
-				WorldRestoreStageWater+=waterSeen;
-				WorldRestoreStageEmpty+=(vbufprev==null_);
-				WorldRestoreStageInvalid+=invalidSeen||(!wroteDefaults&&!waterSeen&&vbufprev!=null_);
-			}
-			if(WorldRestoreStageCandidate&&eligible)
-			{
-				if(WorldRestoreStageProfile)++WorldRestoreStageSkipped;
-			}
-			else
-			{
-				render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
-				render_set_uniform_int(e_uniform_IS_WATER, IntType(0));
-				render_set_uniform(e_uniform_ROUGHNESS, global::shader_uniform_roughness);
-				render_set_uniform(e_uniform_METALLIC, global::shader_uniform_metallic);
-				render_set_uniform(e_uniform_EMISSIVE, global::shader_uniform_emissive);
-				render_set_uniform(e_uniform_NORMAL_STRENGTH, global::shader_uniform_normal_strength);
-				if(WorldRestoreStageProfile){++WorldRestoreStageRestored;WorldRestoreStageFinalSetters+=6;}
-			}
+			render_set_uniform_color(e_uniform_BLEND_COLOR, global::shader_blend_color, global::shader_blend_alpha);
+			render_set_uniform_int(e_uniform_IS_WATER, IntType(0));
+			render_set_uniform(e_uniform_ROUGHNESS, global::shader_uniform_roughness);
+			render_set_uniform(e_uniform_METALLIC, global::shader_uniform_metallic);
+			render_set_uniform(e_uniform_EMISSIVE, global::shader_uniform_emissive);
+			render_set_uniform(e_uniform_NORMAL_STRENGTH, global::shader_uniform_normal_strength);
 		}
 		if (filterprev != null_)
 			gpu_set_tex_mip_bias(filterprev);
-		if(sentinelProbe)
-		{
-			global::shader_uniform_roughness=priorRoughness;
-			render_set_uniform(e_uniform_ROUGHNESS,priorRoughness);
-		}
-		if(WorldRestoreStageProfile)WorldRestoreStageNs+=stageTimer.nsecsElapsed();
 		return 0.0;
 	}
 	

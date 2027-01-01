@@ -1,4 +1,5 @@
 #include "Render/CameraLensService.hpp"
+#include "Animation/NativeTimelineEdit.hpp"
 #include "Asset/Surface.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include <QApplication>
@@ -558,6 +559,91 @@ namespace CppProject
 			std::fprintf(stderr, "native camera selected effect exposure keys grouped history and isolation passed\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
+			const double rawMultiplier = 1.0 / 3.0;
+			QList<QPair<IntType, VarType>> rawExposureEdits;
+			rawExposureEdits.append(qMakePair(IntType(e_value_CAM_FX_EXPOSURE), VarType(rawMultiplier)));
+			check(NativeTimelineEdit::ApplyTimelineEdits(exposureEffect, 0, true, rawExposureEdits), "Native raw exposure edit failed");
+			QJsonObject rawReading;
+			check(CameraLens::ReadExposure(camera,0,rawReading,error) && rawReading["multiplier"].toDouble()==rawMultiplier,
+				"Native raw precision fixture was quantized before opening the panel");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			const auto rawState=exposureState();
+			const auto rawValues=exposureValues();
+			dialog=CameraLens::OpenEditor(camera,0);
+			check(dialog && dialog->isVisible(),"Native raw exposure dialog missing");
+			auto* rawInput=dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* rawApply=dialog->findChild<QPushButton*>("cameraExposureApply");
+			auto* rawStatus=dialog->findChild<QLabel*>("cameraExposureStatus");
+			check(rawInput && rawApply && rawStatus,"Native raw exposure controls missing");
+			bool rawTextOk=false;
+			const double displayedStops=rawInput->text().toDouble(&rawTextOk);
+			check(rawTextOk,"Native raw exposure display is not numeric");
+			rawApply->click();
+			QJsonObject rawAfter;
+			check(CameraLens::ReadExposure(camera,0,rawAfter,error) && other->selected && !camera->selected,
+				"Native raw exposure apply changed selection or key access");
+			const auto rawAfterValues=exposureValues();
+			const auto rawAfterState=exposureState();
+			const bool rawIdentity=rawAfter==rawReading && rawAfterValues==rawValues && rawAfterState==rawState &&
+				rawStatus->text().contains("unchanged");
+			std::fprintf(stderr,"native untouched exposure panel raw multiplier before %.17g displayed stops %.17g after %.17g exact %d\n",
+				rawMultiplier, displayedStops, rawAfter["multiplier"].toDouble(), int(rawIdentity));
+			if (!rawIdentity)
+			{
+				check(rawAfterValues==std::array<double,4>{0.33333,rawValues[1],rawValues[2],rawValues[3]} &&
+					rawAfterState[0]==rawState[0]+1,"Unexpected native raw exposure baseline failure");
+				action_toolbar_undo(scope);
+				check(exposureValues()==rawValues,"Native raw exposure undo failed");
+			}
+			auto* rawApplyKeys=dialog->findChild<QPushButton*>("cameraExposureApplyKeys");
+			check(rawApplyKeys,"Native raw exposure selected keys apply missing");
+			tl_deselect_all();
+			tl_keyframe_select(root0->id);
+			tl_keyframe_select(unrelatedExposure0->id);
+			tl_keyframe_select(exposure0->id);
+			tl_keyframe_select(exposure10->id);
+			app_update_tl_edit(scope);
+			check(exposureSelection(),"Native raw exposure selected and unrelated keys missing");
+			const auto rawMixedBefore=exposureState();
+			const auto rawMixedEditing=global::tl_edit;
+			rawApplyKeys->click();
+			const std::array<double,4> rawMixed{rawMultiplier,0.33333,rawValues[2],rawValues[3]};
+			const auto rawMixedAfter=exposureState();
+			check(exposureValues()==rawMixed && exposureSelection() && global::tl_edit==rawMixedEditing &&
+				rawMixedAfter[0]==rawMixedBefore[0]+1 && rawMixedAfter[1]==0 &&
+				rawMixedAfter[3]==rawMixedBefore[3] && rawStatus->text().contains("1 changed"),
+				"Native raw mixed selected exposure apply changed the representative or unrelated keys");
+			rawApplyKeys->click();
+			check(exposureValues()==rawMixed && exposureState()==rawMixedAfter && exposureSelection() &&
+				global::tl_edit==rawMixedEditing && rawStatus->text().contains("0 changed"),
+				"Native raw mixed selected exposure reapply added history");
+			action_toolbar_undo(scope);
+			check(exposureValues()==rawValues && exposureState()[1]==1,"Native raw mixed selected exposure undo failed");
+			action_toolbar_redo(scope);
+			check(exposureValues()==rawMixed && exposureState()[1]==0,"Native raw mixed selected exposure redo failed");
+			action_toolbar_undo(scope);
+			check(exposureValues()==rawValues,"Native raw mixed selected exposure restoration failed");
+			std::fprintf(stderr,"native raw representative exposure exact, mixed selected key apply and history passed\n");
+			tl_deselect_all();
+			tl_select(ScopeAny(other->id));
+			app_update_tl_edit(scope);
+			rawInput->setText("0.5");
+			rawApply->click();
+			check(exposureValues()==std::array<double,4>{1.41421,rawValues[1],rawValues[2],rawValues[3]},
+				"Native explicit fractional exposure edit failed");
+			action_toolbar_undo(scope);
+			check(exposureValues()==rawValues,"Native explicit fractional exposure undo failed");
+			action_toolbar_redo(scope);
+			check(exposureValues()[0]==1.41421,"Native explicit fractional exposure redo failed");
+			action_toolbar_undo(scope);
+			check(exposureValues()==rawValues,"Native explicit fractional exposure second undo failed");
+			action_toolbar_undo(scope);
+			check(exposureValues()==changedExposure,"Native raw fixture restoration failed");
+			std::fprintf(stderr,"native explicit fractional exposure panel history and unchanged adjacent keys passed\n");
+			CameraLens::CloseEditor();
+			qApp->processEvents();
 			auto* subject = createCamera();
 			const VecType origin = point3D_copy(camera->world_pos);
 			const VecType ahead = point3D_mul_matrix(point3D(IntType(0), IntType(1), IntType(0)), camera->matrix);
@@ -890,6 +976,8 @@ namespace CppProject
 			qApp->processEvents();
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 			check((!dialog || !dialog->isVisible()) && (!shotDialog || !shotDialog->isVisible()), "Project reset did not close camera dialogs");
+			std::fprintf(stderr, "native existing camera lens panel controls and project reset passed\n");
+			check(rawIdentity, "Untouched exposure panel changed raw native multiplier or history");
 			std::fprintf(stderr, "native camera lens UI checks passed\n");
 			std::fflush(stderr);
 			qApp->exit(0);

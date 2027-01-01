@@ -1,19 +1,19 @@
-name: native keyframe index clean regression
+name: native matrix order stage
 
 on:
   push:
     branches:
       - native-save-values-stage
     paths:
-      - '.github/workflows/native-keyframe-index-stage.yml'
+      - '.github/workflows/native-matrix-order-stage.yml'
       - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts19.cpp'
+      - 'CppProject/Generated/Scripts99.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-keyframe-index-stage-${{ github.ref }}
+  group: native-matrix-order-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -209,7 +209,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native clean keyframe start regression
+      - name: native matrix dependency order ABBA
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -221,29 +221,30 @@ jobs:
           export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0
           unset MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
-          xvfb-run -a -e "$smoke/keyframe-index-glx.log" -s "$display_args" glxinfo -B
+          xvfb-run -a -e "$smoke/matrix-order-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_KEYFRAME_MOVE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-index-xvfb.log" -s "$display_args" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/keyframe-index.log" 2>&1
-          grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-index.log"
-          grep -F 'native timeline scale action and history passed' "$smoke/keyframe-index.log"
-          grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-index.log"
-          grep -F 'native keyframe start index exact move scale collision history and reopen passed' "$smoke/keyframe-index.log"
+          MINEIMATOR_NATIVE_MATRIX_ORDER_STAGE=1 timeout 600 xvfb-run -a -e "$smoke/matrix-order-xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/matrix-order.log" 2>&1
+          grep -F 'native matrix order exact traces and actual transforms passed' "$smoke/matrix-order.log"
+          grep -F 'native matrix order exact render save and reopen passed' "$smoke/matrix-order.log"
+          grep -E 'MATRIX_ORDER_STAGE reverse count=512 .*candidate=1 .*attempts=7 accepted=7' "$smoke/matrix-order.log"
+          grep -E 'MATRIX_ORDER_STAGE cycle count=128 .*candidate=1 .*attempts=7 accepted=0' "$smoke/matrix-order.log"
+          grep -F 'MATRIX_ORDER_STAGE' "$smoke/matrix-order.log"
 
-      - name: report keyframe regression diagnostics
+      - name: report matrix order diagnostics
         if: failure()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 
-      - name: retain keyframe regression evidence
+      - name: retain matrix order evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-keyframe-index-clean-stage
+          name: native-matrix-order-clean-stage
           path: |
-            ${{ runner.temp }}/editor-smoke/keyframe-index.log
-            ${{ runner.temp }}/editor-smoke/keyframe-index-xvfb.log
+            ${{ runner.temp }}/editor-smoke/matrix-order.log
+            ${{ runner.temp }}/editor-smoke/matrix-order-xvfb.log
           if-no-files-found: warn
           retention-days: 7

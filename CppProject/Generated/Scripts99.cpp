@@ -10,6 +10,10 @@
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
 
 namespace CppProject
 {
@@ -527,6 +531,55 @@ namespace CppProject
 		return false;
 	}
 	
+	int MatrixOrderStageCandidate = 0;
+	IntType MatrixOrderStageAttempted = 0;
+	IntType MatrixOrderStageAccepted = 0;
+
+	static bool tl_update_matrix_order_remaining(IntType tlamount, IntType indexmap,
+		const ArrType& dependencies, const ArrType& ordered, IntType count, ArrType& result)
+	{
+		using Entry = std::pair<IntType, IntType>;
+		std::vector<IntType> pending(size_t(tlamount), 0);
+		std::vector<std::vector<IntType>> following(static_cast<size_t>(tlamount));
+		for (IntType v = 0; v < tlamount; ++v)
+		{
+			if (ordered.BoolValue(v))
+				continue;
+			const auto& deps = dependencies.ValueRef(v).Arr();
+			for (IntType j = 0; j < deps.Size(); ++j)
+			{
+				const IntType u = DsMap(indexmap).Value(deps.ValueRef(j));
+				if (u < 0 || u >= tlamount)
+					return false;
+				if (!ordered.BoolValue(u))
+				{
+					++pending[size_t(v)];
+					following[size_t(u)].push_back(v);
+				}
+			}
+		}
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> ready;
+		for (IntType v = 0; v < tlamount; ++v)
+			if (!ordered.BoolValue(v) && pending[size_t(v)] == 0)
+				ready.emplace(0, v);
+		std::vector<IntType> sequence;
+		sequence.reserve(size_t(tlamount - count));
+		while (!ready.empty())
+		{
+			const auto [pass, u] = ready.top();
+			ready.pop();
+			sequence.push_back(u);
+			for (IntType v : following[size_t(u)])
+				if (--pending[size_t(v)] == 0)
+					ready.emplace(pass + (v <= u), v);
+		}
+		if (sequence.size() != size_t(tlamount - count))
+			return false;
+		for (IntType v : sequence)
+			result.Append(DsList(global::_app->project_timeline_list).Value(v));
+		return true;
+	}
+
 	VarType tl_update_matrix_order(IntType tlamount)
 	{
 		BoolType hasmatrixtarget;
@@ -606,6 +659,7 @@ namespace CppProject
 			matrix_dependencies[i] = dependencies;
 		}
 		matrixordercount = IntType(0);
+		bool remainingAttempted = false;
 		while (matrixordercount < tlamount)
 		{
 			BoolType matrixorderadded;
@@ -631,6 +685,17 @@ namespace CppProject
 					matrix_ordered[orderindex] = true;
 					matrixordercount++;
 					matrixorderadded = true;
+				}
+			}
+			if (MatrixOrderStageCandidate && !remainingAttempted && matrixorderadded && tlamount - matrixordercount >= 128)
+			{
+				remainingAttempted = true;
+				++MatrixOrderStageAttempted;
+				if (tl_update_matrix_order_remaining(tlamount, matrix_order_index, matrix_dependencies,
+					matrix_ordered, matrixordercount, matrix_order))
+				{
+					++MatrixOrderStageAccepted;
+					break;
 				}
 			}
 			if (!matrixorderadded)

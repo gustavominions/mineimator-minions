@@ -10,6 +10,7 @@
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "AppHandler.hpp"
 #include "Asset/Sprite.hpp"
 #include "Asset/Surface.hpp"
 #include "Asset/Shader.hpp"

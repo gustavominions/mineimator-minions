@@ -32,8 +32,8 @@ jobs:
 
       - name: verify exact source
         run: |
-          test "$(git hash-object tests/world_lifecycle.cpp)" = e80c3103f055fd247dbb8efcbfaf04ab9d627051
-          test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = 1bfa2c72fdaf2254a60564a7545e825209588bf9
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 0779386c3d447cf979a743573381ad37d58de36e
+          test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = 78ff877487496cb6dd4812016fd95014cbde0a8f
           test "$(git hash-object CppProject/Asset/Sprite.cpp)" = 3ade4c99250e3066b4b414908491c35e45bff8f4
           test "$(git hash-object CppProject/Asset/Surface.cpp)" = 5dbf0e041b868e26fbdab499a61ff22e2eb02e8f
           test "$(git hash-object CppProject/Render/PrimitiveRenderer.cpp)" = 1397316fdb71acef7a7bc43b95c9840082ce26b0
@@ -299,8 +299,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if ((git hash-object tests/world_lifecycle.cpp) -ne 'e80c3103f055fd247dbb8efcbfaf04ab9d627051') { throw "wrong native fixture" }
-          if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne '1bfa2c72fdaf2254a60564a7545e825209588bf9') { throw "wrong texture source" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '0779386c3d447cf979a743573381ad37d58de36e') { throw "wrong native fixture" }
+          if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne '78ff877487496cb6dd4812016fd95014cbde0a8f') { throw "wrong texture source" }
           if ((git hash-object CppProject/Asset/Sprite.cpp) -ne '3ade4c99250e3066b4b414908491c35e45bff8f4') { throw "wrong sprite source" }
           if ((git hash-object CppProject/Asset/Surface.cpp) -ne '5dbf0e041b868e26fbdab499a61ff22e2eb02e8f') { throw "wrong surface source" }
           if ((git hash-object CppProject/Render/PrimitiveRenderer.cpp) -ne '1397316fdb71acef7a7bc43b95c9840082ce26b0') { throw "wrong primitive ortho source: CppProject/Render/PrimitiveRenderer.cpp" }

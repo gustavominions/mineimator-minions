@@ -3678,8 +3678,8 @@ namespace CppProject
 				entries.append({QByteArray("pack.mcmeta"),QByteArray("{\"pack\":{\"pack_format\":89,\"description\":\"native square model load\"}}")});
 				for(int j=0;j<count;++j)
 				{
-					const int large=index==1?256:64,small=index==1?128:32;
-					const int w=(index==2||j%2==0)?large:small,h=(index==2||j%2!=0)?large:small;
+					const int large=index==1?256:64,shortSide=index==1?128:32;
+					const int w=(index==2||j%2==0)?large:shortSide,h=(index==2||j%2!=0)?large:shortSide;
 					QImage source(w,h,QImage::Format_RGBA8888);
 					const int alpha[]={0,1,17,63,127,128,191,254,255};
 					for(int y=0;y<h;++y)for(int x=0;x<w;++x)

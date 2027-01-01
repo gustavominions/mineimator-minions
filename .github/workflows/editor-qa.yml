@@ -690,6 +690,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/render/editor.log
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/diagnostic.json
           if-no-files-found: warn
 
       - name: independent native production suites

@@ -1006,7 +1006,7 @@ namespace CppProject
 			{
 				for (IntType i = IntType(0); i < ds_list_size(sInt(project_timeline_list)); i++)
 				{
-					VarType tl = DsList(sInt(project_timeline_list)).ValueRef(i);
+					VarType tl = DsList(sInt(project_timeline_list)).Value(i);
 					if (idVar(tl, type) == e_tl_type_CAMERA && (idVar(tl, selected) > 0 ||
 						(idArr(tl, value_inherit).ValueRef(e_value_VISIBLE) && !(idVar(tl, hide) > 0))))
 					{

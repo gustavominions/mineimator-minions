@@ -1855,14 +1855,48 @@ namespace CppProject
 				const auto hidden=draw("hidden");
 				check(draw("hidden-repeat")==hidden&&hidden!=reference,"native flat model visible positive control failed");
 			}
-			const int initialTimelines=Object::GetAll(ID_obj_timeline).size();
+			const QVector<IntType> initialTimelines=Object::GetAll(ID_obj_timeline);
+			const QVector<IntType> initialTemplates=Object::GetAll(ID_obj_template);
+			const QVector<IntType> initialResources=Object::GetAll(ID_obj_resource);
 			auto remove=[&](obj_timeline* row){
-				tl_remove_clean(ScopeAny(row->id));
-				for(IntType id:Object::GetAll(ID_obj_timeline))
+				const IntType rootId=row->id;
+				const auto hp=global::_app->history_pos,ha=global::_app->history_amount;
+				const QVector<IntType> live=Object::GetAll(ID_obj_timeline);
+				QVector<IntType> owned;
+				for(IntType id:live)
+					if(!initialTimelines.contains(id))owned.append(id);
+				check(owned.size()==count+1&&owned.contains(rootId),"native trial model owned inventory changed before cleanup");
+				tl_remove_clean(ScopeAny(rootId));
+				int marked=0,unrelated=0,destroyed=0;
+				for(IntType id:live)
 					if(auto* dead=ObjTypeOpt(obj_timeline,id);dead&&dead->delete_ready)
-						instance_destroy(ScopeAny(id));
+					{
+						if(owned.contains(id))++marked;
+						else ++unrelated;
+					}
+				std::fprintf(stderr,"FLAT_MODEL_CLEANUP parts=%d initial=%d live=%d owned=%d marked=%d unrelated=%d\n",
+					count,initialTimelines.size(),live.size(),owned.size(),marked,unrelated);
+				std::fflush(stderr);
+				check(marked==owned.size()&&!unrelated,"native trial model removal did not mark exactly owned timelines");
+				for(IntType id:owned)
+				{
+					auto* dead=ObjTypeOpt(obj_timeline,id);
+					check(dead&&dead->delete_ready,"native trial model marked timeline disappeared");
+					instance_destroy(ScopeAny(id));
+					check(!ObjTypeOpt(obj_timeline,id),"native trial model timeline not destroyed");
+					++destroyed;
+				}
 				tl_update_list(scope);project_update_counts();
-				check(Object::GetAll(ID_obj_timeline).size()==initialTimelines,"native trial model cleanup changed inventory");
+				std::fprintf(stderr,"FLAT_MODEL_CLEANUP_DONE parts=%d destroyed=%d remaining=%d templates=%d/%d resources=%d/%d history=%d\n",
+					count,destroyed,Object::GetAll(ID_obj_timeline).size(),
+					Object::GetAll(ID_obj_template).size(),initialTemplates.size(),
+					Object::GetAll(ID_obj_resource).size(),initialResources.size(),
+					int(global::_app->history_pos==hp&&global::_app->history_amount==ha));
+				std::fflush(stderr);
+				check(destroyed==owned.size()&&Object::GetAll(ID_obj_timeline)==initialTimelines&&
+					Object::GetAll(ID_obj_template)==initialTemplates&&Object::GetAll(ID_obj_resource)==initialResources&&
+					global::_app->history_pos==hp&&global::_app->history_amount==ha,
+					"native trial model cleanup changed exact live inventory or history");
 			};
 			auto verifyFlat=[&](obj_timeline* row){
 				if(!hierarchy)

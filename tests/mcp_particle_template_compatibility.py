@@ -160,7 +160,8 @@ with tempfile.TemporaryDirectory(prefix="minions-particle-template-") as tmp:
     print("native particle template import complete",opts.case,json.dumps(result,sort_keys=True),flush=True)
     assert result["ok"] and result["created_count"]==1,result
     sid=result["created_timelines"][0]["save_id"]
-    call("set_playback",marker=0,playing=False)
+    playback=call("set_playback",marker=0,tempo=30,playing=False)
+    assert playback["project_tempo"]==30,playback
     settings=call("configure_particles",save_id=sid)
     assert settings["spawn_constant"] and settings["spawn_amount"]==15000
     settings=call("configure_particles",save_id=sid,spawn_constant=False,spawn_amount=40,
@@ -193,7 +194,13 @@ with tempfile.TemporaryDirectory(prefix="minions-particle-template-") as tmp:
 
     def render(name,frame):
         state=call("set_playback",marker=frame,playing=False)
-        assert state["timeline_marker"]==frame and not state["timeline_playing"],state
+        assert state["timeline_marker"]==frame and not state["timeline_playing"] and state["project_tempo"]==30,state
+        row=call("get_timeline",save_id=sid)
+        values=row["values"]
+        assert row["world_pos"]==[0,0,24] and values["CUSTOM_SEED"] and values["SEED"]==1729,row
+        assert values.get("SPAWN",True)==(frame==10),row
+        print("native particle seeded scrub",opts.case,name,json.dumps({"frame":frame,
+            "tempo":state["project_tempo"],"world_pos":row["world_pos"],"values":values},sort_keys=True),flush=True)
         time.sleep(.25)
         images={}
         for mode in modes:
@@ -205,19 +212,22 @@ with tempfile.TemporaryDirectory(prefix="minions-particle-template-") as tmp:
         return images
 
     blank=render("blank",0)
+    preburst=render("preburst",9)
+    assert preburst==blank
     live=render("live",10)
-    counts={mode:changed_pixels(blank[mode],live[mode]) for mode in modes}
+    counts={mode:changed_pixels(preburst[mode],live[mode]) for mode in modes}
     print("native particle seeded emission pixels",opts.case,counts,flush=True)
     assert all(count>0 for count in counts.values()),counts
     rewind=render("rewind",0)
-    assert rewind==blank
+    assert rewind==blank and render("replay-preburst",9)==blank
     replay=render("replay",10)
     assert replay==live
     assert call("project_action",action="open",path=str(scene))["loaded"]
     call("select_timelines",save_ids=[camera])
     reopened_blank=render("reopened-blank",0)
+    assert reopened_blank==blank and render("reopened-preburst",9)==blank
     reopened_live=render("reopened-live",10)
-    assert reopened_blank==blank and reopened_live==live
+    assert reopened_live==live
     (opts.output_directory/"result.json").write_text(json.dumps({"case":opts.case,"sprite":ptype["sprite_template"],
         "seed":1729,"pixels":counts},sort_keys=True))
     for mode in modes:

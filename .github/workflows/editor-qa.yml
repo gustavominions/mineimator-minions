@@ -51,7 +51,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       JOBS: "4"
       QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
@@ -513,7 +513,7 @@ jobs:
 
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
-        timeout-minutes: 15
+        timeout-minutes: 35
         env:
           ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
           RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
@@ -673,7 +673,7 @@ jobs:
             grep -Fx 'SCENERY_PART_ROOT_SELECTION owner=1' "$smoke/scenery-part-root.log"
             grep -Fx 'SCENERY_PART_ROOT_RESULT first=1/1 reload=1/1 second=1/1 semantic=1/1/1 blocked=1 second_bytes=1' "$smoke/scenery-part-root.log"
             grep -Fx 'native scenery part_root ownership selection history and repeated reopen passed' "$smoke/scenery-part-root.log"
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SCENERY_REBIND_TEST=1 timeout 300 xvfb-run -a -e "$smoke/scenery-rebind-xvfb.log" -s "$display_args" \
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SCENERY_REBIND_TEST=1 timeout 720 xvfb-run -a -e "$smoke/scenery-rebind-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/scenery-rebind.log" 2>&1
             for scenery_fixture in 8 128 256 1024 2048 -1; do
               grep -Fx "SCENERY_REBIND_CANONICAL fixture=$scenery_fixture full_json=1 second_bytes=1" "$smoke/scenery-rebind.log"

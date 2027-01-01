@@ -1,19 +1,18 @@
-name: native unbaked smoke resume
+name: native neutral copy rotation
 
 on:
   push:
     branches: [preview-render-integration]
     paths:
-      - '.github/workflows/native-smoke-resume-stage.yml'
-      - 'tests/mcp_smoke_resume.py'
-      - 'CppProject/Generated/Scripts44.cpp'
-      - 'CppProject/ExportJob.hpp'
+      - '.github/workflows/native-copy-rotation-stage.yml'
+      - 'tests/mcp_copy_rotation_neutral.py'
+      - 'CppProject/Generated/Scripts99.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-smoke-resume-${{ github.ref }}
+  group: native-copy-rotation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +42,7 @@ jobs:
             libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
             libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
-            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils ffmpeg
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
 
@@ -200,11 +199,11 @@ jobs:
             exit 1
           fi
 
-      - name: native unbaked smoke resume
+      - name: native neutral copy rotation
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          run=$(mktemp -d "$RUNNER_TEMP/smoke-resume.XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/copy-rotation.XXXXXX")
           mkdir -p "$run"/{home,config,cache,data,runtime}
           chmod 700 "$run/runtime"
           export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
@@ -277,21 +276,16 @@ jobs:
             tail -120 "$run/editor.log"
             exit 1
           fi
-          for renderer in standard realistic; do
-            python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --renderer "$renderer" --output-directory "$run/evidence/$renderer" 2>&1 | tee "$run/smoke-resume-$renderer.log"
-            grep -F "native $renderer smoke resume preserves all frame bytes and actual replay work" "$run/smoke-resume-$renderer.log"
-          done
-          python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" 2>&1 | tee "$run/sequence-regression.log"
-          grep -F 'native PNG sequence cancellation and late occupied frame retained all prior outputs without overwriting' "$run/sequence-regression.log"
-          grep -F 'native PNG resume skipped exact matching frames and rejected wrong dimensions and corrupt IDAT without overwrite' "$run/sequence-regression.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_copy_rotation_neutral.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/copy-rotation.log"
+          grep -F 'native neutral copy rotation deforms inherited nonuniform basis despite uniform and limit controls' "$run/copy-rotation.log"
 
-      - name: save native smoke resume evidence
+      - name: save native copy rotation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-smoke-resume
+          name: native-copy-rotation
           path: |
-            ${{ runner.temp }}/smoke-resume.*/*.log
-            ${{ runner.temp }}/smoke-resume.*/health.json
-            ${{ runner.temp }}/smoke-resume.*/evidence/**/*.png
+            ${{ runner.temp }}/copy-rotation.*/*.log
+            ${{ runner.temp }}/copy-rotation.*/health.json
+            ${{ runner.temp }}/copy-rotation.*/evidence/*.png
           if-no-files-found: warn

@@ -10596,8 +10596,288 @@ namespace CppProject
 		}
 	}
 
+	static bool RunNativeOrdinaryReopenIdsTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_ORDINARY_REOPEN_ROOT");
+		static QElapsedTimer deadline;
+		static int phase=0,mode=0,historyBefore=0;
+		static IntType importHistory=null_, laterHistory=null_, laterSeed=0,baseTimelines=0,baseTemplates=0,baseResources=0;
+		static IntType rigHistory=0,rigTimelines=0,rigTemplates=0;
+		static QString file,source,authoredItem,authoredTemplate,authoredName,rigPath;
+		static QByteArray sourceBytes,rigBytes;
+		static QMap<QString,QString> serialized,reopened,copied;
+		static bool allExact=true;
+		if (root.isEmpty()) return false;
+		if (phase<0) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		auto bytes=[](const QString& path) {
+			QFile f(path);
+			if (!f.open(QIODevice::ReadOnly)) throw QString("cannot read owned ordinary fixture: ")+path;
+			return f.readAll();
+		};
+		auto sid=[](const auto* obj) { return obj->save_id.ToStr().QStr(); };
+		auto live=[](const QString& id) { return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt()); };
+		try
+		{
+			check(deadline.elapsed()<180000,"native ordinary reopen timeout");
+			if (!global::_app || !Region::loader || global::mc_res==null_ || !World::preview) return true;
+			auto* app=global::_app;
+			const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready) return true;
+			const auto* popup=ObjTypeOpt(obj_popup,app->popup_current);
+			if (load_active() || ds_priority_size(global::load_queue)>0 || app->popup_current==app->popup_loading ||
+				(popup && popup->block>0) || app->window_state!="" || app->window_busy!="")
+				return true;
+			ScopeAny scope(app->id);
+			const bool async=mode!=0;
+			const char* label=async?"async":"sync";
+			auto scenes=[] {
+				QVector<obj_timeline*> rows;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY)
+						rows.append(t);
+				return rows;
+			};
+			auto scene=[&]() -> obj_timeline* {
+				const auto rows=scenes();
+				check(rows.size()<=1,"unexpected additional ordinary scenery root");
+				return rows.empty()?nullptr:rows.front();
+			};
+			auto resFor=[&](obj_timeline* t) -> obj_resource* {
+				check(t && t->type==e_tl_type_SCENERY,"ordinary scenery root absent");
+				const auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());
+				check(owner && owner->type==e_temp_type_SCENERY,"ordinary native scenery template absent");
+				auto* res=ObjTypeOpt(obj_resource,owner->scenery.ToInt());
+				check(res && res->type==e_res_type_SCHEMATIC,"ordinary native scenery resource absent");
+				return res;
+			};
+			auto paintFor=[&](obj_timeline* t) -> obj_timeline* {
+				obj_timeline* paint=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* p=ObjTypeOpt(obj_timeline,id);p && p->part_of==t->id &&
+						p->type==e_tl_type_SPECIAL_BLOCK && p->model_name==StringType("painting"))
+					{
+						check(!paint && p->parent==t->id && state_vars_get_value(p->model_state,StringType("variant"))==StringType("painting_kebab"),"ordinary painting model differs");
+						paint=p;
+					}
+				check(paint && ds_list_size(paint->part_list)==1,"ordinary painting geometry absent");
+				return paint;
+			};
+			auto partFor=[&](obj_timeline* p) {
+				auto* part=ObjTypeOpt(obj_timeline,DsList(p->part_list).Value(0).ToInt());
+				check(part && part->type==e_tl_type_MODEL_PART && part->part_of==p->id && part->parent==p->id,"ordinary painting part relationship lost");
+				return part;
+			};
+			auto capture=[&](obj_timeline* t) {
+				auto* p=paintFor(t);
+				const auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());
+				check(owner && resFor(t)->ready,"ordinary scenery resource not ready");
+				return QMap<QString,QString>{{"scene",sid(t)},{"template",sid(owner)},{"resource",sid(resFor(t))},
+					{"painting",sid(p)},{"part",sid(partFor(p))}};
+			};
+			auto verifyAuthored=[&](const QString& name) {
+				auto* item=live(authoredItem);
+				const auto* t=ObjTypeOpt(obj_template,save_id_find(StringType(authoredTemplate)).ToInt());
+				check(item && t && item->temp==t->id && item->parent==app->id && item->name==StringType(name) &&
+					item->part_of==null_ && t->type==e_temp_type_ITEM && t->count==1 && t->item_vbuffer!=null_,
+					"independent ordinary authored item changed");
+			};
+			auto update=[&] {
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				app_update_animate(scope,false,null_,true);
+			};
+			auto verifySaved=[&](const QString& path,const QMap<QString,QString>& ids) {
+				const auto doc=QJsonDocument::fromJson(bytes(path)).object();
+				for (const QString& role:{QString("scene"),QString("painting"),QString("part"),QString("template"),QString("resource")})
+				{
+					const QString key=role=="template"?"templates":role=="resource"?"resources":"timelines";
+					int count=0;
+					for (const auto& entry:doc[key].toArray())
+						if (entry.toObject()["id"].toString()==ids[role]) ++count;
+					check(count==1,QString("ordinary saved ID missing or duplicate: ")+role);
+				}
+			};
+			if (phase==0)
+			{
+				popup_close(scope);
+				project_reset(scope);
+				const QString folder=QDir(root).filePath(QString("project-")+label);
+				check(QDir().mkpath(folder),"cannot create owned ordinary project");
+				file=QDir(folder).filePath("ordinary-reopen.miproject");
+				source=QDir(root).filePath(QString(label)+".schem");
+				sourceBytes=bytes(source);
+				check((sourceBytes.size()>50*1024)==async,"ordinary source size class differs");
+				app->project_folder=StringType(folder); app->project_file=StringType(file);
+				app->project_name=StringType("ordinary reopen");
+				const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+				check(assets,"ordinary native item assets absent");
+				const auto slot=minecraft_assets_texture_picker_slot_find(StringType("item/apple"),assets->item_texture_list);
+				check(slot>=0,"ordinary apple fixture slot absent");
+				auto* t=new obj_template;
+				t->creator=app->id; t->type=e_temp_type_ITEM; t->name=StringType("authored apple");
+				t->item_tex=project_pack_res; t->item_tex_material=project_pack_res; t->item_tex_normal=project_pack_res;
+				t->item_slot=slot; t->item_3d=true; t->item_bounce=false; t->item_spin=false; t->item_face_camera=false;
+				temp_update(ScopeAny(t->id));
+				auto* item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(t->id)));
+				check(item && item->temp==t->id && t->item_vbuffer!=null_,"ordinary authored item creation failed");
+				temp_add_lists(ScopeAny(t->id));
+				authoredTemplate=sid(t); authoredItem=sid(item); authoredName=item->name.ToStr().QStr();
+				update();
+				project_reset_loaded(scope);
+				verifyAuthored(authoredName);
+				baseTimelines=Object::GetAll(ID_obj_timeline).size();
+				baseTemplates=Object::GetAll(ID_obj_template).size();
+				baseResources=Object::GetAll(ID_obj_resource).size();
+				historyBefore=app->history_amount;
+				check(asset_load(scope,StringType(source)) && app->history_amount==historyBefore+1 &&
+					bool(resFor(scene())->ready)==!async,"ordinary real native import differs");
+				importHistory=app->history.Value(0).ToInt();
+				phase=1;
+			}
+			else if (phase==1)
+			{
+				auto* t=scene();
+				if (!t || !resFor(t)->ready) return true;
+				const auto prior=capture(t);
+				verifyAuthored(authoredName);
+				tl_deselect_all();
+				tl_select(ScopeAny(live(authoredItem)->id));
+				const auto seedBeforeRename=global::save_id_seed;
+				action_tl_name(scope,StringType("later ordinary rename"));
+				check(app->history_amount==historyBefore+2 && app->history_pos==0,"ordinary later action not added");
+				laterHistory=app->history.Value(0).ToInt();
+				const auto* history=ObjTypeOpt(obj_history,laterHistory);
+				check(history && history->script==ID_action_tl_name,"ordinary later history action differs");
+				laterSeed=history->save_save_id_seed;
+				check(laterSeed==seedBeforeRename,"ordinary later action seed differs");
+				action_toolbar_undo(scope);
+				verifyAuthored(authoredName);
+				check(app->history_pos==1 && capture(scene())==prior,"ordinary later undo changed original import");
+				action_toolbar_undo(scope);
+				check(app->history_pos==2 && !scene() &&
+					Object::GetAll(ID_obj_timeline).size()==baseTimelines && Object::GetAll(ID_obj_template).size()==baseTemplates &&
+					Object::GetAll(ID_obj_resource).size()==baseResources,"ordinary import undo leaked or removed objects");
+				verifyAuthored(authoredName);
+				action_toolbar_redo(scope);
+				phase=2;
+			}
+			else if (phase==2)
+			{
+				auto* t=scene();
+				if (!t || !resFor(t)->ready) return true;
+				check(app->history_pos==1 && app->history.Value(1)==importHistory,"ordinary older import redo history differs");
+				serialized=capture(t);
+				verifyAuthored(authoredName);
+				const auto seedAfterImport=global::save_id_seed;
+				action_toolbar_redo(scope);
+				verifyAuthored("later ordinary rename");
+				check(app->history_pos==0 && app->history.Value(0)==laterHistory && capture(scene())==serialized,
+					"ordinary later redo changed older import before save");
+				std::fprintf(stderr,"native ordinary reopen %s later history replay seed after import=%lld later_recorded=%lld replayed=%lld\n",
+					label,static_cast<long long>(seedAfterImport),static_cast<long long>(laterSeed),static_cast<long long>(global::save_id_seed));
+				check(project_save(scope),"ordinary native project save failed");
+				verifySaved(file,serialized);
+				std::fprintf(stderr,"native ordinary reopen %s exact saved IDs scene=%s template=%s resource=%s painting=%s part=%s\n",label,
+					qPrintable(serialized["scene"]),qPrintable(serialized["template"]),qPrintable(serialized["resource"]),
+					qPrintable(serialized["painting"]),qPrintable(serialized["part"]));
+				check(project_load(scope,StringType(file),true),"ordinary native project reopen failed");
+				phase=3;
+			}
+			else if (phase==3)
+			{
+				auto* t=scene();
+				if (!t || !resFor(t)->ready) return true;
+				update();
+				reopened=capture(t);
+				verifyAuthored("later ordinary rename");
+				verifySaved(file,serialized);
+				for (auto it=serialized.cbegin();it!=serialized.cend();++it)
+					std::fprintf(stderr,"native ordinary reopen %s role=%s disk=%s live=%s exact=%d\n",label,qPrintable(it.key()),
+						qPrintable(it.value()),qPrintable(reopened.value(it.key())),int(it.value()==reopened.value(it.key())));
+				allExact=allExact && reopened==serialized;
+				rigPath=QDir(QFileInfo(file).absolutePath()).filePath("ordinary-collision.miobject");
+				check(!QFileInfo::exists(rigPath),"owned ordinary object export unexpectedly exists");
+				global::save_folder=filename_dir(StringType(rigPath));
+				global::load_folder=app->project_folder;
+				project_save_start(StringType(rigPath),false);
+				tl_save(ScopeAny(t->id));
+				project_save_objects(scope);
+				project_save_done();
+				rigBytes=bytes(rigPath);
+				verifySaved(rigPath,reopened);
+				rigHistory=app->history_amount-app->history_pos;
+				rigTimelines=Object::GetAll(ID_obj_timeline).size();
+				rigTemplates=Object::GetAll(ID_obj_template).size();
+				check(asset_load(scope,StringType(rigPath)) && app->history_amount==rigHistory+1,"real ordinary selected-object collision import failed");
+				phase=4;
+			}
+			else if (phase==4 || phase==5)
+			{
+				const auto rows=scenes();
+				check(rows.size()==2,"real ordinary selected-object import did not create two scenery roots");
+				for (auto* row:rows)
+					if (!resFor(row)->ready) return true;
+				update();
+				auto* original=live(reopened["scene"]);
+				check(original && capture(original)==reopened,"real ordinary collision remapped original object IDs");
+				auto* copiedScene=rows[0]==original?rows[1]:rows[0];
+				const auto current=capture(copiedScene);
+				for (const QString& role:{QString("scene"),QString("template"),QString("painting"),QString("part")})
+					check(current[role]!=reopened[role],QString("real ordinary incoming ID collision not remapped: ")+role);
+				if (phase==4)
+					copied=current;
+				else
+					check(copied==current,"real ordinary selected-object replay remap differs");
+				verifyAuthored("later ordinary rename");
+				action_toolbar_undo(scope);
+				check(scenes().size()==1 && capture(scene())==reopened &&
+					Object::GetAll(ID_obj_timeline).size()==rigTimelines && Object::GetAll(ID_obj_template).size()==rigTemplates &&
+					bytes(rigPath)==rigBytes && bytes(source)==sourceBytes,"ordinary selected-object undo changed original or leaked objects");
+				if (phase==4)
+				{
+					action_toolbar_redo(scope);
+					phase=5;
+				}
+				else
+				{
+					std::fprintf(stderr,"native ordinary reopen %s genuine selected-object collision remap and undo redo exact\n",label);
+					if (++mode<2) phase=0;
+					else
+					{
+						check(allExact,"ordinary full project reopen remapped persisted IDs after real older history replay");
+						std::fprintf(stderr,"native ordinary full reopen IDs and genuine object collision controls passed\n");
+						project_reset(scope);
+						phase=-1;
+						qApp->exit(0);
+					}
+				}
+			}
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native ordinary reopen mode=%d phase=%d failed: %s\n",mode,phase,qPrintable(error));
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native ordinary reopen mode=%d phase=%d failed: %s\n",mode,phase,error.what());
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeOrdinaryReopenIdsTest())
+			return;
 		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakeDirtyTest())

@@ -292,7 +292,7 @@ namespace CppProject
 						if (self->block_current != null_)
 						{
 							self->block_state_id_current = builder_get_state_id(self, blockEntity.pos.x, blockEntity.pos.z, blockEntity.pos.y);
-							script_execute(self, { blockEntity.script->id, blockEntity.map->id });
+							script_execute(self, { blockEntity.script->id, blockEntity.map->id, chunk->dataVersion });
 						}
 						
 						delete blockEntity.map;

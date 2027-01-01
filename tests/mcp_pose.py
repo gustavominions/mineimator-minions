@@ -118,6 +118,9 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     assert native_keys()==before_keys and capture(target)==actual
     serial=call("apply_pose",save_id=target,pose=different,frame=12)
     assert not serial["undo_grouped"] and capture(target)==different
+    expected_rotations={part: row["rotation"] for part,row in different["parts"].items()}
+    assert serial["requested_rotations"]==expected_rotations and serial["applied_rotations"]==expected_rotations
+    assert serial["clamped_parts"]==[]
     assert native_keys()==grouped_keys
     call("apply_pose",save_id=target,pose=actual,frame=12)
     assert native_keys()==before_keys and capture(target)==actual
@@ -284,7 +287,11 @@ with tempfile.TemporaryDirectory(prefix="minions-pose-") as directory:
     transfer=call("pose_library",action="import_file",path=str(bom_file))
     assert transfer["id"]!=pose_id and transfer["name"]==entry["name"] and transfer["pose"]==actual
     assert capture(fresh)==initial
-    call("pose_library",action="apply",pose_id=transfer["id"],save_id=fresh,frame=10)
+    applied=call("pose_library",action="apply",pose_id=transfer["id"],save_id=fresh,frame=10)
+    expected_rotations={part: row["rotation"] for part,row in actual["parts"].items()}
+    assert applied["requested_rotations"]==expected_rotations and applied["applied_rotations"]==expected_rotations
+    assert applied["clamped_parts"]==[]
+    print("native pose MCP authored rotation feedback passed",flush=True)
     call("set_playback",marker=10,playing=False)
     assert capture(fresh)==actual
     after_root=call("get_timeline",save_id=fresh)["values"]

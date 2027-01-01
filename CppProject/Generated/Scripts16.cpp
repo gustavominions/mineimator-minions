@@ -1019,8 +1019,8 @@ namespace CppProject
 
 	static void smoke_baked_value(Scope<obj_timeline> self, bool value)
 	{
-		if (self->smoke_sim_enabled > 0 && (self->type == e_tl_type_SURFACE || self->type == e_tl_type_CUBE ||
-			self->type == e_tl_type_SPHERE || self->type == e_tl_type_CYLINDER || self->type == e_tl_type_CONE))
+		if (self->type == e_tl_type_SURFACE || self->type == e_tl_type_CUBE ||
+			self->type == e_tl_type_SPHERE || self->type == e_tl_type_CYLINDER || self->type == e_tl_type_CONE)
 			smoke_authored_value(self->smoke_sim_baked, value);
 		else
 			self->smoke_sim_baked = value;

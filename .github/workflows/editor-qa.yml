@@ -471,6 +471,11 @@ jobs:
             grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/smoke-bake.log"
             grep -F 'native smoke bake isolated same-id projects and retained legacy fixture=0' "$smoke/smoke-bake.log"
             grep -F 'native smoke bake stores project-owned cache and rebakes copied project independently' "$smoke/smoke-bake.log"
+            grep -F 'native smoke Save As atlas strict=0 copied=3 cache_exact=1 active=1 atlas_equal=1' "$smoke/smoke-bake.log"
+            grep -F 'native smoke Save As atlas strict=1 copied=3 cache_exact=1 active=1 atlas_equal=1' "$smoke/smoke-bake.log"
+            grep -F 'native latent bake save, reenable, reset and free controls passed' "$smoke/smoke-bake.log"
+            grep -F 'native smoke Save As failure rollback, partial cache and same-folder controls passed' "$smoke/smoke-bake.log"
+            grep -F 'native smoke Save As preserves actual baked atlas in both modes' "$smoke/smoke-bake.log"
           fi
           if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_RESET_TEMPLATE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/reset-template-xvfb.log" -s "$display_args" \

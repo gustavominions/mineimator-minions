@@ -1164,6 +1164,8 @@ namespace CppProject
 					}
 				}
 				
+				const auto previousTimelineEdit=global::tl_edit;
+				const auto previousTimelineEditAmount=global::tl_edit_amount;
 				withAll (obj_timeline, self->id)
 				{
 					if (self->type != e_tl_type_SCENERY || self->temp == null_ || idVar(self->temp, scenery) != self.otherId)
@@ -1180,6 +1182,8 @@ namespace CppProject
 				{
 					tl_update_list(ScopeAny(self));
 					tl_update_matrix(ScopeAny(self));
+					if (global::tl_edit!=previousTimelineEdit || global::tl_edit_amount!=previousTimelineEditAmount)
+						app_update_tl_edit(ScopeAny(self));
 					project_update_counts();
 					static_cast<obj_preview*>(Obj(global::_app->lib_preview))->update = true;
 					static_cast<obj_preview*>(Obj(global::_app->res_preview))->update = true;

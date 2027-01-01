@@ -1,10 +1,10 @@
-name: native lean flat model benchmark
+name: native clean flat model creation
 
 on:
   push:
     branches: [model-sidecar-integration]
     paths:
-      - '.github/workflows/native-flat-model-lean-stage.yml'
+      - '.github/workflows/native-clean-flat-model-creation-stage.yml'
       - 'tests/world_lifecycle.cpp'
       - 'CppProject/Generated/Scripts91.cpp'
 
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-flat-model-lean-${{ github.ref }}
+  group: native-clean-flat-model-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -203,7 +203,7 @@ jobs:
         timeout-minutes: 35
         run: |
           set -euo pipefail
-          run=$(mktemp -d "$RUNNER_TEMP/flat-model-lean.XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/clean-flat-model.XXXXXX")
           mkdir -p "$run"/{home,config,cache,data,runtime}
           chmod 700 "$run/runtime"
           export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
@@ -217,18 +217,16 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_FLAT_MODEL_CREATION_TEST=1 timeout 1800 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -160 "$run/editor.log"; exit 1; }
-          grep -F 'FLAT_MODEL_LEAN_ABBA' "$run/editor.log"
-          test "$(grep -Fc 'FLAT_MODEL_LEAN_ABBA' "$run/editor.log")" = 20
-          grep -F 'native flat model creation exact hierarchy transforms render fallback and reopen passed' "$run/editor.log"
+                    grep -F 'native flat model creation exact hierarchy transforms render fallback and reopen passed' "$run/editor.log"
 
       - name: save native viewport export evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-flat-model-lean
+          name: native-clean-flat-model
           path: |
-            ${{ runner.temp }}/flat-model-lean.*/*.log
-            ${{ runner.temp }}/flat-model-lean.*/queue.json
+            ${{ runner.temp }}/clean-flat-model.*/*.log
+            ${{ runner.temp }}/clean-flat-model.*/queue.json
           if-no-files-found: warn
 
   windows:
@@ -311,7 +309,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "$env:RUNNER_TEMP\native-flat-model-lean"
+          $root = "$env:RUNNER_TEMP\native-clean-flat-model"
           if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
           New-Item -ItemType Directory -Path $root | Out-Null
           $install = "$env:RUNNER_TEMP\editor-install"
@@ -343,7 +341,7 @@ jobs:
             if (!$proc.WaitForExit(1800000)) { throw "native pose benchmark timed out" }
             if ($proc.ExitCode -ne 0) { throw "native pose benchmark failed: $($proc.ExitCode)" }
             $result=Get-Content -Raw -LiteralPath $stderr
-            if ([regex]::Matches($result,'FLAT_MODEL_LEAN_ABBA').Count -ne 20 -or !$result.Contains('native flat model creation exact hierarchy transforms render fallback and reopen passed')) { throw "missing native benchmark evidence" }
+            if (!$result.Contains('native flat model creation exact hierarchy transforms render fallback and reopen passed')) { throw "missing native benchmark evidence" }
             $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
           } finally {
@@ -358,6 +356,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-d3d-flat-model-lean
-          path: ${{ runner.temp }}/native-flat-model-lean/*.log
+          name: native-d3d-clean-flat-model
+          path: ${{ runner.temp }}/native-clean-flat-model/*.log
           if-no-files-found: warn

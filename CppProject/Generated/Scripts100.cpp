@@ -159,10 +159,6 @@ namespace CppProject
 		
 	}
 	
-	int FlatModelStageCandidate=0;
-	bool FlatModelStageProfile=false;
-	qint64 FlatModelStageBindNs=0,FlatModelStageHits=0,FlatModelStageFallbacks=0;
-
 	bool tl_update_flat_new_model_parts(ScopeAny self, VarType part, VarType par)
 	{
 		const auto* root = ObjTypeOpt(obj_timeline,self->id);

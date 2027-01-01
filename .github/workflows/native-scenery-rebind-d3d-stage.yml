@@ -143,41 +143,52 @@ jobs:
                 if (!(Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "missing PNG witness $label" }
               }
             }
-            $rows=[regex]::Matches($result,'SCENERY_REBIND_ABBA fixture=(-?\d+) phase=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)')
-            if ($rows.Count -ne 24) { throw "wrong ABBA inventory: $($rows.Count)" }
-            $seen=@{}
-            foreach($m in $rows) {
-              $n=[int]$m.Groups[1].Value;$phase=[int]$m.Groups[2].Value;$candidate=[int]$m.Groups[3].Value
-              $key="$n/$phase"
-              if ($seen.ContainsKey($key) -or $n -notin @(8,128,256,1024,2048,-1) -or $phase -notin @(0,1,2,3)) { throw "unexpected ABBA row $key" }
-              $expected=if ($phase -in @(1,2)) {1} else {0}
-              if ($candidate -ne $expected) { throw "wrong candidate order $key" }
-              $numbers=@(4..6 | ForEach-Object {[double]::Parse($m.Groups[$_].Value,[Globalization.CultureInfo]::InvariantCulture)})
-              if ($numbers[0] -le 0 -or $numbers[1] -lt 0 -or $numbers[2] -lt $numbers[0]) { throw "invalid native timing $key" }
-              $probes=[long]$m.Groups[7].Value;$indexed=[long]$m.Groups[8].Value;$matched=[long]$m.Groups[9].Value
-              if ($matched -ne ([Math]::Max($n,0)*3)) { throw "wrong match multiplicity $key" }
-              if ($n -gt 0) {
-                if ($probes -le 0 -or $numbers[1] -le 0) { throw "missing actual match probes $key" }
-              } elseif ($probes -ne 0) { throw "unexpected static match probes $key" }
-              if ($candidate -and $n -ge 256) {
-                if ($indexed -le 0) { throw "missing actual indexed match $key" }
-              } elseif ($indexed -ne 0) { throw "unexpected indexed match $key" }
-              $seen[$key]=@{reload=$numbers[0];match=$numbers[1];capture=$numbers[2];matched=$matched}
-              Write-Output $m.Value
-            }
-            $summary=foreach($n in @(8,128,256,1024,2048,-1)) {
-              $r0=$seen["$n/0"];$r1=$seen["$n/1"];$r2=$seen["$n/2"];$r3=$seen["$n/3"]
-              foreach ($metric in @('reload','match','capture')) {
-                $a=($r0[$metric]+$r3[$metric])/2
-                $b=($r1[$metric]+$r2[$metric])/2
-                if ($metric -ne 'match' -and $b -gt ($a+[Math]::Max(1.0,.05*$a))) { throw "native $metric regression fixture=$n $a -> $b" }
-                if ($n -eq 2048 -and $metric -eq 'reload' -and ($b -gt .95*$a -or [Math]::Max($r1[$metric],$r2[$metric]) -ge [Math]::Min($r0[$metric],$r3[$metric]))) { throw "no repeatable whole reload gain $a -> $b" }
-                $change=if($a -gt 0){(($b/$a)-1)*100}else{0}
-                "SCENERY_REBIND_SUMMARY fixture=$n metric=$metric a_ms=$a b_ms=$b change_pct=$change"
-              }
-            }
-            $summary | Tee-Object -FilePath (Join-Path $root "performance.log")
-            Write-Output 'SCENERY_REBIND_PERFORMANCE_GATE passed'
+            $script=@'
+          import re,sys,statistics,math
+          pat=r'SCENERY_REBIND_PAIR fixture=(-?\d+) pair=(\d+) order=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)'
+          rows={}
+          for line in open(sys.argv[1],encoding='utf-8-sig',errors='replace'):
+              m=re.search(pat,line)
+              if m:
+                  n,p,o,c,u,f,r,probes,idx,matched=m.groups()
+                  key=(int(n),int(p),int(o))
+                  assert key not in rows,key
+                  rows[key]=(int(c),float(u),float(f),float(r),int(probes),int(idx),int(matched))
+          fixtures=(8,128,256,1024,2048,-1)
+          first=(0,1,1,0,0,1)
+          assert set(rows)=={(n,p,o) for n in fixtures for p in range(6) for o in (0,1)},rows
+          for n in fixtures:
+              groups={0:[],1:[]}
+              ordergroups={(c,o):[] for c in (0,1) for o in (0,1)}
+              pairs=[]
+              for p in range(6):
+                  group=[rows[n,p,o] for o in (0,1)]
+                  assert [x[0] for x in group]==[first[p],1-first[p]],group
+                  for o,(c,u,f,r,probes,idx,matched) in enumerate(group):
+                      assert all(math.isfinite(v) and v>=0 for v in (u,f,r)) and r>=u>0
+                      assert matched==max(n,0),('actual match count mismatch',n,matched)
+                      assert (probes>0 and f>0) if n>0 else (probes==0 and matched==0)
+                      assert (idx>0) if c and n>=256 else idx==0
+                      groups[c].append(group[o])
+                      ordergroups[c,o].append(group[o])
+                  a,b=sorted(group,key=lambda x:x[0])
+                  if n<256:
+                      assert a[4:]==b[4:],('inactive path counts differ',n,p,a,b)
+                  pairs.append((a,b))
+              for j,metric in ((1,'reload'),(2,'matching'),(3,'capture')):
+                  a,b=(statistics.median(x[j] for x in groups[c]) for c in (0,1))
+                  delta=statistics.median(b1[j]-a1[j] for a1,b1 in pairs)
+                  med=[statistics.median(x[j] for x in ordergroups[c,o]) for c in (0,1) for o in (0,1)]
+                  print(f'SCENERY_REBIND_SUMMARY fixture={n} metric={metric} a_ms={a:.6f} b_ms={b:.6f} paired_delta_ms={delta:.6f} order_medians={med}')
+                  if metric!='matching':
+                      tol=max(1.0,.05*a)
+                      assert b<=a+tol and delta<=tol,('native reload/capture regression',n,metric,a,b,delta,tol)
+                  if n==2048 and metric=='reload':
+                      assert b<=.95*a and max(med[2:])<min(med[:2]) and all(b1[j]<a1[j] for a1,b1 in pairs),('no repeatable whole reload gain',a,b,med)
+          print('SCENERY_REBIND_PERFORMANCE_GATE passed')
+          '@
+            python -c $script $stderr | Tee-Object -FilePath (Join-Path $root "performance.log")
+            if ($LASTEXITCODE -ne 0) { throw "native paired performance gate failed: $LASTEXITCODE" }
             $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
           } finally {

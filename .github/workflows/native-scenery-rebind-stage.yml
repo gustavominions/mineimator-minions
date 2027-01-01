@@ -224,7 +224,7 @@ jobs:
           grep -F 'SCENERY_REBIND_CHANGED retained key attachment IDs reduced extraction undo redo render reopen exact' "$run/editor.log"
           grep -F 'native scenery rebind exact ordering geometry history render and reopen passed' "$run/editor.log"
           ! grep -F 'native scenery rebind failed:' "$run/editor.log"
-          grep -F 'SCENERY_REBIND_ABBA' "$run/editor.log"
+          grep -F 'SCENERY_REBIND_PAIR' "$run/editor.log"
           for dir in "$run"/fixtures/scenery-rebind-256-*; do
             for label in reference reference-repeat hidden restored phase-0 phase-1 phase-2 phase-3; do
               test -s "$dir/$label.png"
@@ -237,31 +237,46 @@ jobs:
           done
           python3 - "$run/editor.log" <<'PY' | tee "$run/performance.log"
           import re,sys,statistics,math
-          pat=r'SCENERY_REBIND_ABBA fixture=(-?\d+) phase=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)'
+          pat=r'SCENERY_REBIND_PAIR fixture=(-?\d+) pair=(\d+) order=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)'
           rows={}
-          for line in open(sys.argv[1]):
+          for line in open(sys.argv[1],encoding='utf-8-sig',errors='replace'):
               m=re.search(pat,line)
               if m:
-                  n,p,c,u,f,r,probes,idx,matched=m.groups()
-                  key=(int(n),int(p))
+                  n,p,o,c,u,f,r,probes,idx,matched=m.groups()
+                  key=(int(n),int(p),int(o))
                   assert key not in rows,key
                   rows[key]=(int(c),float(u),float(f),float(r),int(probes),int(idx),int(matched))
-          assert set(rows)=={(n,p) for n in (8,128,256,1024,2048,-1) for p in range(4)},rows
-          for n in (8,128,256,1024,2048,-1):
-              group=[rows[n,p] for p in range(4)]
-              assert [x[0] for x in group]==[0,1,1,0],group
-              for c,u,f,r,probes,idx,matched in group:
-                  assert all(math.isfinite(v) and v>=0 for v in (u,f,r)) and r>=u>0
-                  assert matched==max(n,0)*3,('real native match count mismatch',n,matched)
-                  assert (probes>0 and f>0) if n>0 else (probes==0 and matched==0)
-                  assert idx>0 if c and n>=256 else idx==0
-              means=[(statistics.mean(group[p][j] for p in (0,3)),statistics.mean(group[p][j] for p in (1,2))) for j in (1,2,3)]
-              print(f'SCENERY_REBIND_SUMMARY fixture={n} reload={means[0]} matching={means[1]} capture={means[2]}')
-              for a,b in (means[0],means[2]):
-                  assert b<=a+max(1.0,.05*a),('native reload/capture regression',n,a,b)
-              if n==2048:
-                  a,b=means[0]
-                  assert b<=.95*a and max(group[p][1] for p in (1,2))<min(group[p][1] for p in (0,3)),('no repeatable whole reload gain',a,b)
+          fixtures=(8,128,256,1024,2048,-1)
+          first=(0,1,1,0,0,1)
+          assert set(rows)=={(n,p,o) for n in fixtures for p in range(6) for o in (0,1)},rows
+          for n in fixtures:
+              groups={0:[],1:[]}
+              ordergroups={(c,o):[] for c in (0,1) for o in (0,1)}
+              pairs=[]
+              for p in range(6):
+                  group=[rows[n,p,o] for o in (0,1)]
+                  assert [x[0] for x in group]==[first[p],1-first[p]],group
+                  for o,(c,u,f,r,probes,idx,matched) in enumerate(group):
+                      assert all(math.isfinite(v) and v>=0 for v in (u,f,r)) and r>=u>0
+                      assert matched==max(n,0),('actual match count mismatch',n,matched)
+                      assert (probes>0 and f>0) if n>0 else (probes==0 and matched==0)
+                      assert (idx>0) if c and n>=256 else idx==0
+                      groups[c].append(group[o])
+                      ordergroups[c,o].append(group[o])
+                  a,b=sorted(group,key=lambda x:x[0])
+                  if n<256:
+                      assert a[4:]==b[4:],('inactive path counts differ',n,p,a,b)
+                  pairs.append((a,b))
+              for j,metric in ((1,'reload'),(2,'matching'),(3,'capture')):
+                  a,b=(statistics.median(x[j] for x in groups[c]) for c in (0,1))
+                  delta=statistics.median(b1[j]-a1[j] for a1,b1 in pairs)
+                  med=[statistics.median(x[j] for x in ordergroups[c,o]) for c in (0,1) for o in (0,1)]
+                  print(f'SCENERY_REBIND_SUMMARY fixture={n} metric={metric} a_ms={a:.6f} b_ms={b:.6f} paired_delta_ms={delta:.6f} order_medians={med}')
+                  if metric!='matching':
+                      tol=max(1.0,.05*a)
+                      assert b<=a+tol and delta<=tol,('native reload/capture regression',n,metric,a,b,delta,tol)
+                  if n==2048 and metric=='reload':
+                      assert b<=.95*a and max(med[2:])<min(med[:2]) and all(b1[j]<a1[j] for a1,b1 in pairs),('no repeatable whole reload gain',a,b,med)
           print('SCENERY_REBIND_PERFORMANCE_GATE passed')
           PY
 

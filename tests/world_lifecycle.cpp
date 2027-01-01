@@ -2601,37 +2601,47 @@ namespace CppProject
 					"native scenery incorrect reload history");
 				return elapsed;
 			};
+			auto measuredReload=[&](int candidate,const QString& label){
+				history_clear(scope);const auto elapsed=reload(candidate,false);
+				check(srcCount()==count&&rootCount()==count&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery reload changed IDs/geometry state");
+				check(count==SceneryRebindStageMatched,"native unchanged scenery actual match count changed");
+				check((candidate&&count>=256)?SceneryRebindStageIndexed>0:SceneryRebindStageIndexed==0,"native scenery indexed/fallback path not exercised");
+				QElapsedTimer render;render.start();
+				check(draw(label)==referenceImage,"native scenery reload rendered pixels changed");
+				return elapsed+render.nsecsElapsed();
+			};
+			// Warm and verify undo/redo for both paths before timing adjacent pairs.
 			for(int phase=0;phase<4;++phase)
 			{
 				const int candidate=(phase==1||phase==2)?1:0;
-				QVector<qint64> totals,matches,captures;qint64 indexed=0,probes=0,matched=0;
-				for(int rep=-1;rep<3;++rep)
+				measuredReload(candidate,QString("phase-%1").arg(phase));
+				const VarType entry=global::_app->history.Value(0);
+				action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery undo state changed");
+				action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
+					"native unchanged scenery redo state changed");
+				check(project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
+					"native unchanged scenery reload changed authored files");
+			}
+			const int firstMode[]={0,1,1,0,0,1};
+			for(int pair=0;pair<6;++pair)
+			{
+				for(int order=0;order<2;++order)
 				{
+					const int candidate=order?1-firstMode[pair]:firstMode[pair];
 					history_clear(scope);const auto elapsed=reload(candidate,false);
 					check(srcCount()==count&&rootCount()==count&&snapshot(true)==state&&meshSnapshot()==geometry,
 						"native unchanged scenery reload changed IDs/geometry state");
 					check(count==SceneryRebindStageMatched,"native unchanged scenery actual match count changed");
 					check((candidate&&count>=256)?SceneryRebindStageIndexed>0:SceneryRebindStageIndexed==0,"native scenery indexed/fallback path not exercised");
 					QElapsedTimer render;render.start();
-					check(draw(QString("phase-%1").arg(phase))==referenceImage,"native scenery reload rendered pixels changed");
+					check(draw(QString("measure-%1").arg(order))==referenceImage,"native scenery reload rendered pixels changed");
 					const auto capture=elapsed+render.nsecsElapsed();
-					if(rep>=0){totals.append(elapsed);matches.append(SceneryRebindStageNs);captures.append(capture);
-						indexed+=SceneryRebindStageIndexed;probes+=SceneryRebindStageProbes;matched+=SceneryRebindStageMatched;}
-					if(rep==0)
-					{
-						const VarType entry=global::_app->history.Value(0);
-						action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
-							"native unchanged scenery undo state changed");
-						action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&snapshot(true)==state&&meshSnapshot()==geometry,
-							"native unchanged scenery redo state changed");
-						check(project_save(scope)&&read(project)==baseline&&read(source)==sourceBytes,
-							"native unchanged scenery reload changed authored files");
-					}
+					std::fprintf(stderr,"SCENERY_REBIND_PAIR fixture=%d pair=%d order=%d candidate=%d reload_ms=%.6f match_ms=%.6f capture_ms=%.6f probes=%lld indexed=%lld matched=%lld\n",
+						fixture,pair,order,candidate,elapsed/1e6,SceneryRebindStageNs/1e6,capture/1e6,
+						(long long)SceneryRebindStageProbes,(long long)SceneryRebindStageIndexed,(long long)SceneryRebindStageMatched);std::fflush(stderr);
 				}
-				std::sort(totals.begin(),totals.end());std::sort(matches.begin(),matches.end());std::sort(captures.begin(),captures.end());
-				std::fprintf(stderr,"SCENERY_REBIND_ABBA fixture=%d phase=%d candidate=%d reload_ms=%.6f match_ms=%.6f capture_ms=%.6f probes=%lld indexed=%lld matched=%lld\n",
-					fixture,phase,candidate,totals[1]/1e6,matches[1]/1e6,captures[1]/1e6,
-					(long long)probes,(long long)indexed,(long long)matched);std::fflush(stderr);
 			}
 			if(count==1024)
 			{

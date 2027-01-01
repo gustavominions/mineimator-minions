@@ -32,7 +32,7 @@ jobs:
 
       - name: verify exact source
         run: |
-          test "$(git hash-object tests/world_lifecycle.cpp)" = 0779386c3d447cf979a743573381ad37d58de36e
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 87b82e86f7ced3d6e15314eb09c53bbdeeacad0a
           test "$(git hash-object CppProject/Generated/Scripts95.cpp)" = 78ff877487496cb6dd4812016fd95014cbde0a8f
           test "$(git hash-object CppProject/Asset/Sprite.cpp)" = 3ade4c99250e3066b4b414908491c35e45bff8f4
           test "$(git hash-object CppProject/Asset/Surface.cpp)" = 5dbf0e041b868e26fbdab499a61ff22e2eb02e8f
@@ -231,6 +231,8 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           MINEIMATOR_NATIVE_SQUARE_READBACK_BENCHMARK=1 timeout 2100 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
+          test "$(grep -c '^SQUARE_READBACK_AA ' "$run/editor.log")" = 3
+          test "$(grep -c '^SQUARE_READBACK_WARM ' "$run/editor.log")" = 6
           test "$(grep -c '^SQUARE_READBACK_SCENE ' "$run/editor.log")" = 3
           test "$(grep -c '^SQUARE_READBACK_CLEAN ' "$run/editor.log")" = 3
           grep -Fx 'SQUARE_READBACK_FALLBACK nonneutral alpha exact legacy pixels' "$run/editor.log"
@@ -281,6 +283,8 @@ jobs:
           path: |
             ${{ runner.temp }}/square-readback.*/*.log
             ${{ runner.temp }}/square-readback.*/fixtures/*/case-*/project/*.png
+            ${{ runner.temp }}/square-readback.*/fixtures/*/case-*/project/*.rgba
+            ${{ runner.temp }}/square-readback.*/fixtures/*/case-*/project/*.bin
             ${{ runner.temp }}/square-readback.*/fixtures/*/case-*/project/*.miproject
             ${{ runner.temp }}/editor-ctest-inventory.log
           if-no-files-found: warn
@@ -299,7 +303,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if ((git hash-object tests/world_lifecycle.cpp) -ne '0779386c3d447cf979a743573381ad37d58de36e') { throw "wrong native fixture" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '87b82e86f7ced3d6e15314eb09c53bbdeeacad0a') { throw "wrong native fixture" }
           if ((git hash-object CppProject/Generated/Scripts95.cpp) -ne '78ff877487496cb6dd4812016fd95014cbde0a8f') { throw "wrong texture source" }
           if ((git hash-object CppProject/Asset/Sprite.cpp) -ne '3ade4c99250e3066b4b414908491c35e45bff8f4') { throw "wrong sprite source" }
           if ((git hash-object CppProject/Asset/Surface.cpp) -ne '5dbf0e041b868e26fbdab499a61ff22e2eb02e8f') { throw "wrong surface source" }
@@ -413,7 +417,7 @@ jobs:
             if (!$proc.WaitForExit(2100000)) { throw "native square readback benchmark timed out" }
             if ($proc.ExitCode -ne 0) { throw "native square readback benchmark failed: $($proc.ExitCode)" }
             $result=Get-Content -Raw -LiteralPath $stderr
-            foreach ($entry in @(@('^SQUARE_READBACK_SCENE ',3),@('^SQUARE_READBACK_CLEAN ',3),@('^SQUARE_READBACK_FALLBACK nonneutral alpha exact legacy pixels',1))) {
+            foreach ($entry in @(@('^SQUARE_READBACK_AA ',3),@('^SQUARE_READBACK_WARM ',6),@('^SQUARE_READBACK_SCENE ',3),@('^SQUARE_READBACK_CLEAN ',3),@('^SQUARE_READBACK_FALLBACK nonneutral alpha exact legacy pixels',1))) {
               $count = [regex]::Matches($result, "(?m)$($entry[0])").Count
               if ($count -ne $entry[1]) { throw "wrong native inventory $($entry[0]): $count" }
             }
@@ -475,6 +479,8 @@ jobs:
           path: |
             ${{ runner.temp }}/native-square-readback/*.log
             ${{ runner.temp }}/native-square-readback/profile/temp/*/case-*/project/*.png
+            ${{ runner.temp }}/native-square-readback/profile/temp/*/case-*/project/*.rgba
+            ${{ runner.temp }}/native-square-readback/profile/temp/*/case-*/project/*.bin
             ${{ runner.temp }}/native-square-readback/profile/temp/*/case-*/project/*.miproject
             ${{ runner.temp }}/editor-ctest-inventory.log
           if-no-files-found: warn

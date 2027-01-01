@@ -10061,6 +10061,24 @@ namespace CppProject
 				project_update_counts();
 				app_update_animate(scope,false,null_,true);
 			};
+			auto checkUiSelection=[&](obj_timeline* expected) {
+				const auto* frameEditor=ObjTypeOpt(obj_tab,global::_app->frame_editor);
+				const auto* timelineEditor=ObjTypeOpt(obj_tab,global::_app->timeline_editor);
+				const auto* transform=frameEditor?ObjTypeOpt(obj_category,frameEditor->transform):nullptr;
+				check(frameEditor && timelineEditor && transform,"native frame/timeline editor state absent");
+				int selected=0;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (const auto* t=ObjTypeOpt(obj_timeline,id);t && t->selected>0)
+						++selected;
+				if (expected)
+					check(selected==1 && expected->selected>0 && global::tl_edit==expected->id &&
+						global::tl_edit_amount==1 && frameEditor->show>0 && timelineEditor->show>0 &&
+						transform->enabled>0 && transform->show>0,"selected generated item frame editor not actually open");
+				else
+					check(selected==0 && global::tl_edit==null_ && global::tl_edit_amount==0 && global::tl_focus==null_ &&
+						!(frameEditor->show>0) && !(timelineEditor->show>0) &&
+						!(transform->enabled>0) && !(transform->show>0),"removed generated selection left stale frame editor state");
+			};
 			auto makeApple=[&](const QString& name,IntType parent,QString& templateId,QString& itemId) {
 				auto* t=new obj_template;
 				t->creator=global::_app->id;
@@ -10293,6 +10311,7 @@ namespace CppProject
 					checkDuplicate();
 					action_toolbar_undo(scope);
 					check(!duplicate() && SceneryAttachment::Owner(live(generatedItem))==painting(),"native original ownership changed by duplicate history");
+					checkUiSelection(live(generatedItem));
 					std::fprintf(stderr,"native generated ownership %s serialized/reopened exact and ordinary duplicate undo redo clears provenance\n",label);
 				}
 				check(sceneryResource()->scenery_tl_all_types>0,"native source extraction control not enabled");
@@ -10308,6 +10327,7 @@ namespace CppProject
 				{
 					check(!live(generatedItem) && tpl(generatedTemplate) && tpl(generatedTemplate)->count==0,
 						"native generated attachment was detached or deleted its reusable template");
+					checkUiSelection(nullptr);
 					verifyApple(attachedTemplate,attachedItem,scene()->id);
 					check(!SceneryAttachment::Owner(live(attachedItem)),"authored attachment became generated");
 					std::fprintf(stderr,"native generated ownership %s filter removes generated child and preserves authored child\n",label);
@@ -10331,12 +10351,19 @@ namespace CppProject
 					check(live(generatedItem)->generated_attachment_owner==generatedOwner && SceneryAttachment::Owner(live(generatedItem))==painting(),
 						"native filter undo lost generated ownership or identity");
 					verifyApple(attachedTemplate,attachedItem,modelPart()->id);
+					checkUiSelection(live(generatedItem));
+					std::fprintf(stderr,"native generated ownership %s redo precondition selected generated item and open transform panel\n",label);
 				}
 				action_toolbar_redo(scope);
 				phase=6;
 			}
 			else if (phase==6)
 			{
+				if (generatedMode)
+				{
+					checkUiSelection(nullptr);
+					std::fprintf(stderr,"native generated ownership %s actual post-redo draw has cleared selection and closed transform panel\n",label);
+				}
 				update();
 				check(!painting() && global::_app->history_pos==0,"native filter redo differs");
 				if (generatedMode)

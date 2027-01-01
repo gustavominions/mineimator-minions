@@ -203,6 +203,8 @@ jobs:
             grep -F "native ownership $layout existing redo restores base only; explicit generation hook required" "$root/bench.log"
             grep -F "native generated ownership $layout serialized/reopened exact and ordinary duplicate undo redo clears provenance" "$root/bench.log"
             grep -F "native generated ownership $layout filter removes generated child and preserves authored child" "$root/bench.log"
+            grep -F "native generated ownership $layout redo precondition selected generated item and open transform panel" "$root/bench.log"
+            grep -F "native generated ownership $layout actual post-redo draw has cleared selection and closed transform panel" "$root/bench.log"
             grep -F "native generated ownership $layout filter undo restores exact provenance and redo removes generated child only" "$root/bench.log"
             grep -F "native generated ownership $layout re-extract base only, authored child and unused template preserved after reopen" "$root/bench.log"
           done

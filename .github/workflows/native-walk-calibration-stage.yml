@@ -199,7 +199,7 @@ jobs:
           fi
 
       - name: native walk calibration
-        timeout-minutes: 12
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           run=$(mktemp -d "$RUNNER_TEMP/walk-calibration.XXXXXX")
@@ -277,6 +277,7 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_walk_calibration.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
           grep -F 'native walking preset actual integer sole motion and independent leg IK calibration verified' "$run/review.log"
+          grep -F 'native grounded approach and stop exact native motion, rendered export and reopen verified' "$run/review.log"
 
       - name: save native review evidence
         if: always()
@@ -289,4 +290,5 @@ jobs:
             ${{ runner.temp }}/walk-calibration.*/evidence/**/*.png
             ${{ runner.temp }}/walk-calibration.*/evidence/walk-reference.json
             ${{ runner.temp }}/walk-calibration.*/evidence/walk-ik-calibration.json
+            ${{ runner.temp }}/walk-calibration.*/evidence/walk-grounded-approach.json
           if-no-files-found: warn

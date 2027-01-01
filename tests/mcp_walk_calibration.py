@@ -458,3 +458,172 @@ else:
 assert path.read_bytes()==source
 (root/"walk-ik-calibration.json").write_text(json.dumps(calibration,indent=2)+"\n")
 print("native walking preset actual integer sole motion and independent leg IK calibration verified",flush=True)
+
+actor,parts,legs,feet,eye,camera,neutral=scene("walk-grounded-approach")
+assert all(call("configure_ik",save_id=sid)["ik_supported"] for sid in legs)
+root_path=[
+    (0,(0,0,-.25)),(2,(-.15,.3,-.4)),(5,(-.5,1.6,-.8)),(10,(0,4,-.95)),
+    (15,(.5,8,-.85)),(20,(0,12,-.95)),(25,(-.4,14.6,-.75)),(30,(0,16,-.25)),(36,(0,16,-.25))
+]
+for f,p in root_path:
+    key(actor,f,xyz(p))
+for f,left,pitch,roll in ((0,0,0,0),(5,-12,3,-2),(10,-4,4,0),(15,12,4,2),
+                          (20,6,3,0),(25,-8,2,-2),(30,0,0,0),(36,0,0,0)):
+    key(parts["left_arm"],f,{"ROT_X":left})
+    key(parts["right_arm"],f,{"ROT_X":-left})
+    key(parts["body"],f,{"ROT_X":pitch,"ROT_Z":roll})
+
+foot_paths=[
+    [(0,0,0),(2,0,0),(5,3.5,2),(8,6.5,1),(10,8,0),(20,8,0),
+     (22,9.5,.8),(25,12,2),(28,15,1),(30,16,0),(36,16,0)],
+    [(0,0,0),(10,0,0),(12,3,1),(15,8,2),(18,13,1),(20,16,0),(36,16,0)]
+]
+targets3=[]
+poles3=[]
+for i,leg in enumerate(legs):
+    p=neutral[i]
+    target=controller("grounded step target "+str(i),p)
+    pole=controller("forward knee pole "+str(i),[p[0]+.1,6,6])
+    targets3.append(target)
+    poles3.append(pole)
+    for f,dy,z in foot_paths[i]:
+        key(target,f,xyz([p[0],p[1]+dy,z]))
+    for f,pos in root_path:
+        key(pole,f,xyz([p[0]+pos[0]+.1,pos[1]+6,6]))
+    pose(0)
+    result=call("configure_ik",save_id=leg,frame=0,ik_target_save_id=target,
+                ik_pole_save_id=pole,ik_blend=1,ik_angle_offset=0)
+    assert result["ik_supported"] and result["ik_modifier_save_id"],result
+
+threequarter=create("camera","approach three quarter",{"CAM_FOV":42})
+for f in (0,20,36):
+    aim(threequarter,f,[-52,-32,29],[0,8,16])
+axis_start=controller("walk axis start",[0,0,0])
+axis_end=controller("walk axis destination",[0,16,0])
+pose(15)
+continuity=call("check_shot_continuity",subject_a_save_id=axis_start,subject_b_save_id=axis_end,
+                camera_a_save_id=camera,camera_b_save_id=threequarter)
+assert not continuity["crossed_180_axis"] and continuity["camera_angle_change_deg"]<90,continuity
+call("select_timelines",save_ids=[actor])
+pose(0)
+path3,numeric3=save()
+source3=path3.read_bytes()
+
+
+def approach_record(f):
+    row=frame_record(f,actor,legs,feet)
+    row["legs"]=[]
+    for i,leg in enumerate(legs):
+        info=call("configure_ik",save_id=leg)
+        joints=info["ik_solved_joints_world"]
+        assert info["ik_target_save_id"]==targets3[i] and info["ik_pole_save_id"]==poles3[i] and len(joints)==3,info
+        target=world(targets3[i])
+        distance=math.dist(joints[2],target)
+        residual=math.dist(row["soles"][i],joints[2])
+        assert distance<.005 and residual<1e-5,("native leg endpoint or attached sole mismatch",f,i,distance,residual,joints,target,row)
+        assert math.dist(joints[0],target)<12,("unreachable leg geometry",f,i,joints,target)
+        row["legs"].append({"target":target,"joints":joints,"endpoint_target_distance":distance,
+                            "attached_sole_endpoint_distance":residual})
+    row["arm_pitch"]=[call("get_timeline",save_id=parts[name])["values"].get("ROT_X",0) for name in ("left_arm","right_arm")]
+    body=call("get_timeline",save_id=parts["body"])["values"]
+    row["body_pitch_roll"]=[body.get("ROT_X",0),body.get("ROT_Z",0)]
+    return row
+
+
+approach=[approach_record(f) for f in range(37)]
+support=[]
+for foot,start,end,forward in ((1,0,10,0),(0,10,20,8),(1,20,36,16),(0,30,36,16)):
+    points=[approach[f]["soles"][foot] for f in range(start,end+1)]
+    target=[neutral[foot][0],neutral[foot][1]+forward,0]
+    max_abs_z=max(abs(p[2]) for p in points)
+    max_drift=max(math.dist(p[:2],points[0][:2]) for p in points)
+    max_target_distance=max(math.dist(p,target) for p in points)
+    assert max_abs_z<.005 and max_drift<.005 and max_target_distance<.005,(foot,start,end,points,target)
+    support.append({"foot":foot,"start":start,"end":end,"target":target,"max_abs_z":max_abs_z,
+                    "max_xy_drift_from_first":max_drift,"max_target_distance":max_target_distance})
+for row in approach:
+    assert any(abs(p[2])<.005 for p in row["soles"]),("no sampled nominal support",row)
+    assert all(p[2]>-.005 for p in row["soles"]),("sampled sole below nominal floor",row)
+for i,f,z in ((0,5,2),(1,15,2),(0,25,2)):
+    assert abs(approach[f]["soles"][i][2]-z)<.005,(i,f,approach[f])
+assert all(approach[f+1]["root"][1]>=approach[f]["root"][1] for f in range(36)),approach
+assert approach[0]["root"]==[0,0,-.25] and approach[30]["root"]==[0,16,-.25],approach
+assert all(row["root"]==approach[30]["root"] and row["arm_pitch"]==approach[30]["arm_pitch"] and
+           row["body_pitch_roll"]==approach[30]["body_pitch_roll"] for row in approach[30:]),approach[30:]
+assert approach[5]["root"][0]<0<approach[15]["root"][0] and approach[25]["root"][0]<0
+assert approach[5]["arm_pitch"]==[-12,12] and approach[15]["arm_pitch"]==[12,-12],approach
+assert approach[5]["body_pitch_roll"]==[3,-2] and approach[15]["body_pitch_roll"]==[4,2],approach
+pose(0)
+before=state()
+motion3=call("sample_timeline_motion",save_ids=feet,frames=list(range(37)),check_foot_slide=True,
+             ground_z=0,contact_tolerance=.01,foot_slide_threshold=.01,speed_spike_threshold=0,jerk_spike_threshold=0)
+assert state()==before
+assert motion3["frame_count"]==37 and motion3["fps"]==24,motion3
+for i,report in enumerate(motion3["timelines"]):
+    assert report["save_id"]==feet[i] and len(report["samples"])==37 and not report["foot_slides"],report
+    for f,sample in enumerate(report["samples"]):
+        assert sample["frame"]==f and math.dist(sample["world_pos"],approach[f]["soles"][i])<1e-5,(f,sample,approach[f])
+
+sheet_frames3=[0,5,10,15,20,25,30,33,36]
+comparison_frames=[0,8,13,17,22,30]
+export_frames=list(range(0,37,4))
+frames3=sorted(set(sheet_frames3+comparison_frames+export_frames))
+images3,framing3=take_frames(camera,frames3,"approach",eye,feet)
+assert len({digest(images3[f]) for f in (0,5,10,15,20,25,30)})==7
+assert images3[30]==images3[33]==images3[36],("stop pose still changed")
+quarter_frames=[5,15,25]
+quarter_images,quarter_framing=take_frames(threequarter,quarter_frames,"approach-quarter",eye,feet)
+assert all(quarter_images[f]!=images3[f] for f in quarter_frames)
+make_sheet(images3,sheet_frames3,"approach-contact-sheet")
+make_sheet(quarter_images,quarter_frames,"approach-quarter-sheet")
+
+comparison_rows=[]
+for seq,selected in ((images,frames),(images3,comparison_frames)):
+    for start in range(0,len(selected),3):
+        for y in range(height):
+            comparison_rows.append(b"".join(seq[f][y*width*3:(y+1)*width*3] for f in selected[start:start+3]))
+write_png(root/"walk-reference-approach-comparison.png",width*3,height*4,comparison_rows)
+
+pose(0)
+before=state()
+sequence=root/"approach-sequence"
+job=call("export_image_sequence",camera_save_id=camera,output_directory=str(sequence),start_frame=0,end_frame=37,
+         width=width,height=height,fps=6,renderer="realistic",samples=4)
+status=wait(job["job_id"])
+assert status["state"]=="succeeded" and status["camera_save_id"]==camera and status["frames_done"]==len(export_frames),status
+files=sorted(sequence.glob("*.png"),key=lambda p:int(p.stem.rsplit("_",1)[-1]))
+assert len(files)==len(export_frames),files
+for f,file in zip(export_frames,files):
+    assert decode(file.read_bytes())==images3[f],("native approach export differs",f,file)
+after=state()
+assert after[0]["export"]==status
+assert ({k:v for k,v in after[0].items() if k!="export"},*after[1:])==({k:v for k,v in before[0].items() if k!="export"},*before[1:])
+assert path3.read_bytes()==source3
+
+verify_reopen(path3,source3,actor,camera,sheet_frames3,images3,legs,feet,approach,"approach")
+for f in range(37):
+    reopened=approach_record(f)
+    expected=approach[f]
+    assert reopened["arm_pitch"]==expected["arm_pitch"] and reopened["body_pitch_roll"]==expected["body_pitch_roll"],(f,reopened,expected)
+    assert math.dist(reopened["root"],expected["root"])<1e-5,(f,reopened,expected)
+    assert all(math.dist(a,b)<1e-5 for channel in ("hips","soles") for a,b in zip(reopened[channel],expected[channel])),(f,reopened,expected)
+    for actual,prior in zip(reopened["legs"],expected["legs"]):
+        assert math.dist(actual["target"],prior["target"])<1e-5 and all(math.dist(a,b)<1e-5 for a,b in zip(actual["joints"],prior["joints"])),(f,actual,prior)
+for f in quarter_frames:
+    pose(f)
+    actual,_=preview(threequarter,f,f"approach-quarter-reopened-{f:02d}")
+    repeat,_=preview(threequarter,f,f"approach-quarter-reopened-repeat-{f:02d}")
+    assert actual==quarter_images[f] and repeat==actual,("reopened second camera differs",f)
+assert path3.read_bytes()==source3 and path.read_bytes()==source and path2.read_bytes()==source2
+report={"method":"explicit world IK targets, real native attached base sole and solved endpoint agreement at sampled integer frames; not continuous, collision or mesh contact proof",
+        "reference_source_sha256":digest(source),"reference_support_windows":windows,
+        "duration":{"reference_frames":20,"approach_frames":36,"tempo":24,"note":"different authored pace; same forward distance16; compare visually at approximate path positions"},
+        "reference_comparison_frames":frames,"approach_comparison_frames":comparison_frames,
+        "canonical_fields":numeric3,"source_sha256":digest(source3),"samples":approach,"support_windows":support,
+        "native_motion":motion3,"framing":framing3,"quarter_framing":quarter_framing,"camera_continuity":continuity,
+        "export_status":status,"export_frames":export_frames,
+        "rgb_sha256":{f:digest(images3[f]) for f in frames3},
+        "visual_review":"actual renders require human or agent critique; no numeric aesthetic score"}
+(root/"walk-grounded-approach.json").write_text(json.dumps(report,indent=2)+"\n")
+print("native grounded approach actual sole support "+json.dumps(support),flush=True)
+print("native grounded approach and stop exact native motion, rendered export and reopen verified",flush=True)

@@ -1,18 +1,18 @@
-name: native camera occlusion surface
+name: native locked camera focus
 
 on:
   push:
     branches: [preview-render-integration]
     paths:
-      - '.github/workflows/native-occlusion-surface-stage.yml'
-      - 'tests/mcp_camera_occlusion_surface.py'
-      - 'CppProject/Render/CameraContinuity.hpp'
+      - '.github/workflows/native-locked-camera-focus-stage.yml'
+      - 'tests/mcp_locked_camera_focus.py'
+      - 'CppProject/Render/CameraLensService.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-occlusion-surface-${{ github.ref }}
+  group: native-locked-camera-focus-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -199,11 +199,11 @@ jobs:
             exit 1
           fi
 
-      - name: native camera occlusion surface
+      - name: native locked camera focus
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          run=$(mktemp -d "$RUNNER_TEMP/occlusion-surface.XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/locked-camera-focus.XXXXXX")
           mkdir -p "$run"/{home,config,cache,data,runtime}
           chmod 700 "$run/runtime"
           export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
@@ -276,16 +276,16 @@ jobs:
             tail -120 "$run/editor.log"
             exit 1
           fi
-          python3 "$GITHUB_WORKSPACE/tests/mcp_camera_occlusion_surface.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/occlusion.log"
-          grep -F 'native camera occlusion clips external proxy rays at the subject surface with exact baseline PNGs' "$run/occlusion.log"
+          python3 "$GITHUB_WORKSPACE/tests/mcp_locked_camera_focus.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/focus.log"
+          grep -F 'native locked camera focus baseline refuses read but leaves exact previews and authored scene unchanged' "$run/focus.log"
 
       - name: save native occlusion evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-occlusion-surface
+          name: native-locked-camera-focus
           path: |
-            ${{ runner.temp }}/occlusion-surface.*/*.log
-            ${{ runner.temp }}/occlusion-surface.*/health.json
-            ${{ runner.temp }}/occlusion-surface.*/evidence/*.png
+            ${{ runner.temp }}/locked-camera-focus.*/*.log
+            ${{ runner.temp }}/locked-camera-focus.*/health.json
+            ${{ runner.temp }}/locked-camera-focus.*/evidence/*.png
           if-no-files-found: warn

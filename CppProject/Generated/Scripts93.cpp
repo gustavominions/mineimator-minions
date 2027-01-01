@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Asset/DataStructure.hpp"
+#include <QElapsedTimer>
+#include <QSet>
 
 namespace CppProject
 {
@@ -305,8 +307,120 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	int ModelTreeReloadStageCandidate=0;
+	bool ModelTreeReloadStageProfile=false;
+	qint64 ModelTreeReloadStageNs=0,ModelTreeReloadStageLookupNs=0,ModelTreeReloadStageFileHits=0,ModelTreeReloadStageOwnerHits=0;
+
+	static bool tree_reload_plain_name(const VarType& name)
+	{
+		return name.IsString()&&!name.IsVariantRef();
+	}
+
+	struct TreeReloadFileLookup
+	{
+		explicit TreeReloadFileLookup(bool enabled):enabled(enabled){}
+		bool Contains(IntType listId,const VarType& name)
+		{
+			QElapsedTimer timer;
+			if(ModelTreeReloadStageProfile)timer.start();
+			auto done=[&](bool result,bool hit=false){
+				if(ModelTreeReloadStageProfile){ModelTreeReloadStageLookupNs+=timer.nsecsElapsed();ModelTreeReloadStageFileHits+=hit;}
+				return result;
+			};
+			if(enabled&&tree_reload_plain_name(name))
+			{
+				if(!checked&&++queries>=64)
+				{
+					checked=true;
+					const List* list=FindList(listId);
+					if(list&&list->vec.size()>=128)
+					{
+						bound=listId;indexed=true;names.reserve(list->vec.size());
+						for(const auto& entry:list->vec)
+						{
+							const auto* part=ObjTypeOpt(obj_model_part,entry.value.ToInt());
+							if(!part||!tree_reload_plain_name(part->name)){indexed=false;names.clear();break;}
+							names.insert(part->name.Str().GetId());
+						}
+					}
+				}
+				if(indexed&&bound==listId)return done(names.contains(name.Str().GetId()),true);
+			}
+			for(IntType mp=0;mp<ds_list_size(listId);++mp)
+				if(static_cast<obj_model_part*>(Obj(DsList(listId).Value(mp)))->name==name)
+					return done(true);
+			return done(false);
+		}
+		bool enabled=false,checked=false,indexed=false;
+		IntType queries=0,bound=null_;
+		QSet<IntType> names;
+	};
+
+	struct TreeReloadOwnerLookup
+	{
+		TreeReloadOwnerLookup(bool enabled,IntType owner,IntType fileCount):
+			enabled(enabled&&fileCount>=128),owner(owner){}
+		IntType Find(const VarType& name)
+		{
+			QElapsedTimer timer;
+			if(ModelTreeReloadStageProfile)timer.start();
+			auto done=[&](IntType id,bool hit=false){
+				if(ModelTreeReloadStageProfile){ModelTreeReloadStageLookupNs+=timer.nsecsElapsed();ModelTreeReloadStageOwnerHits+=hit;}
+				return id;
+			};
+			if(enabled&&tree_reload_plain_name(name))
+			{
+				if(!checked&&++queries>=64)
+				{
+					checked=true;indexed=true;
+					const auto& inventory=Object::GetAll(ID_obj_timeline);
+					for(Scope<obj_timeline> row(inventory,owner);row.IsValid();row.NextObject())
+					{
+						if(row->part_of!=owner)continue;
+						if(!tree_reload_plain_name(row->model_part_name)){indexed=false;parts.clear();break;}
+						const IntType key=row->model_part_name.Str().GetId();
+						if(!parts.contains(key))parts.insert(key,row->id);
+					}
+				}
+				if(indexed)return done(parts.value(name.Str().GetId(),null_),true);
+			}
+			for(Scope<obj_timeline> row(Object::GetAll(ID_obj_timeline),owner);row.IsValid();row.NextObject())
+				if(row->part_of==owner&&row->model_part_name==name)return done(row->id);
+			return done(null_);
+		}
+		void Add(IntType id,const VarType& name)
+		{
+			if(!indexed)return;
+			const Scope<obj_timeline> row(id,owner);
+			if(!row.IsValid()||row.object->part_of!=owner||!tree_reload_plain_name(name)||
+				!tree_reload_plain_name(row.object->model_part_name)||row.object->model_part_name!=name)
+			{
+				indexed=false;enabled=false;parts.clear();return;
+			}
+			const IntType key=name.Str().GetId();
+			if(!parts.contains(key))parts.insert(key,id);
+		}
+		bool enabled=false,checked=false,indexed=false;
+		IntType owner,queries=0;
+		QHash<IntType,IntType> parts;
+	};
+	
+	bool ModelTreeReloadStageLookupControl(IntType fileList,IntType owner,const QVector<VarType>& names,bool expectIndexed)
+	{
+		TreeReloadFileLookup originalFile(false),candidateFile(true);
+		TreeReloadOwnerLookup originalOwner(false,owner,ds_list_size(fileList)),
+			candidateOwner(true,owner,ds_list_size(fileList));
+		for(int pass=0;pass<2;++pass)
+			for(const auto& name:names)
+				if(originalFile.Contains(fileList,name)!=candidateFile.Contains(fileList,name)||
+					originalOwner.Find(name)!=candidateOwner.Find(name))return false;
+		return candidateFile.indexed==expectIndexed&&candidateOwner.indexed==expectIndexed;
+	}
+	
 	void temp_update_model_timeline_tree(ScopeAny self, VarType hobj)
 	{
+		QElapsedTimer totalTimer;
+		if(ModelTreeReloadStageProfile)totalTimer.start();
 		if (global::history_undo)
 		{
 			VarType tempsaveid = save_id_get(self->id);
@@ -321,6 +435,7 @@ namespace CppProject
 		{
 			if (self->temp != self.otherId || self->part_list == null_)
 				continue;
+			TreeReloadFileLookup fileLookup(ModelTreeReloadStageCandidate>0);
 			if (hobj != null_ && !global::history_undo)
 			{
 				for (IntType p = IntType(0); p < ds_list_size(self->part_list); p++)
@@ -382,14 +497,8 @@ namespace CppProject
 							}
 						if (idVar(sVar(temp), model_file) != null_ && ds_list_find_index(idInt(sVar(temp), model_hide_list), sVar(model_part_name)) == -IntType(1))
 						{
-							for (IntType mp = IntType(0); mp < ds_list_size(idInt(idVar(sVar(temp), model_file), file_part_list)); mp++)
-							{
-								if (static_cast<obj_model_part*>(Obj(DsList(idInt(idVar(sVar(temp), model_file), file_part_list)).Value(mp)))->name == sVar(model_part_name))
-								{
-									unused = false;
-									break;
-								}
-							}
+							if(fileLookup.Contains(idInt(idVar(sVar(temp),model_file),file_part_list),sVar(model_part_name)))
+								unused=false;
 						}
 						if (unused)
 						{
@@ -442,28 +551,30 @@ namespace CppProject
 			if (idVar(self->temp, model_file) != null_)
 			{
 				ds_list_clear(self->part_list);
+				const IntType modelList=idInt(idVar(self->temp,model_file),file_part_list);
+				TreeReloadOwnerLookup ownerLookup(ModelTreeReloadStageCandidate>0,self->id,ds_list_size(modelList));
 				for (IntType mp = IntType(0); mp < ds_list_size(idInt(idVar(self->temp, model_file), file_part_list)); mp++)
 				{
-					VarType part;
-					BoolType tlexists;
-					part = DsList(idInt(idVar(self->temp, model_file), file_part_list)).Value(mp);
-					tlexists = false;
-					if (ds_list_find_index(idInt(self->temp, model_hide_list), idVar(part, name)) > -IntType(1))
+					VarType part=DsList(idInt(idVar(self->temp,model_file),file_part_list)).Value(mp);
+					const VarType& name=idVar(part,name);
+					if(ds_list_find_index(idInt(self->temp,model_hide_list),name)>-IntType(1))
 						continue;
-					withAll (obj_timeline, self->id)
+					const IntType existing=ownerLookup.Find(name);
+					if(existing!=null_)
 					{
-						if (self->part_of == self.otherId && self->model_part_name == idVar(part, name))
+						withOne (Object,existing,self->id)
 						{
-							ds_list_add({ static_cast<obj_timeline*>(Obj(self.otherId))->part_list, self->id });
-							self->lock_bend = idVar(part, lock_bend);
-							self->part_mixing_shapes = idBool(part, part_mixing_shapes);
-							tlexists = true;
-							break;
+							ds_list_add({static_cast<obj_timeline*>(Obj(self.otherId))->part_list,self->id});
+							sVar(lock_bend)=idVar(part,lock_bend);
+							sBool(part_mixing_shapes)=idBool(part,part_mixing_shapes);
 						}
 					}
-					
-					if (!tlexists)
-						ds_list_add({ self->part_list, tl_new_part(ScopeAny(self), part) });
+					else
+					{
+						const IntType created=tl_new_part(ScopeAny(self),part);
+						ds_list_add({self->part_list,created});
+						ownerLookup.Add(created,name);
+					}
 				}
 				tl_update_part_list(ScopeAny(self), idVar(self->temp, model_file), self->id);
 			}
@@ -474,6 +585,7 @@ namespace CppProject
 			self->update_matrix = true;
 		}
 		
+		if(ModelTreeReloadStageProfile)ModelTreeReloadStageNs+=totalTimer.nsecsElapsed();
 	}
 	
 	void temp_update_rot_point(ScopeAny self)

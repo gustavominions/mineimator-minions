@@ -397,6 +397,9 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
             grep -F 'native inherited pose exact scrub, render, history-free save and reopen passed' "$smoke/model-rebind.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
+            grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"

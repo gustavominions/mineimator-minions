@@ -277,7 +277,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_camera_occlusion_surface.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/occlusion.log"
-          grep -F 'native camera occlusion baseline reports enclosed prop despite exact opaque PNG on front and side' "$run/occlusion.log"
+          grep -F 'native camera occlusion clips external proxy rays at the subject surface with exact baseline PNGs' "$run/occlusion.log"
 
       - name: save native occlusion evidence
         if: always()

@@ -176,5 +176,12 @@ with tempfile.TemporaryDirectory(prefix="minions-occlusion-surface-") as folder:
     assert front_delta > 0 and side_delta > 0, (front_delta,side_delta)
     print("native foreground pixel differences",front_delta,side_delta,flush=True)
     for row in (enclosed,side_enclosed):
-        assert_visibility(row,0.8,[blocker])
-    print("native camera occlusion baseline reports enclosed prop despite exact opaque PNG on front and side",flush=True)
+        assert_visibility(row,1.0,[])
+    assert front_delta == 264 and side_delta == 264
+    reference_clear = "26a400d7eb580c0e009ee5484106bf2de7af9aa12bc424849e4c7f1af1f67006"
+    reference_foreground = "19e2280cce521517cf81547252676d1590a808c4f78dd4c781a12c25a0c0b156"
+    for image in (clear_png,enclosed_png,behind_png,side_clear_png,side_enclosed_png):
+        assert hashlib.sha256(image).hexdigest() == reference_clear
+    for image in (foreground_png,side_foreground_png):
+        assert hashlib.sha256(image).hexdigest() == reference_foreground
+    print("native camera occlusion clips external proxy rays at the subject surface with exact baseline PNGs",flush=True)

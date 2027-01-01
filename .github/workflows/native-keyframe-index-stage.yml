@@ -1,4 +1,4 @@
-name: native keyframe index benchmark
+name: native keyframe index clean regression
 
 on:
   push:
@@ -209,7 +209,7 @@ jobs:
         if: env.QA_SCOPE == 'full' || env.QA_SCOPE == 'render-export'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: native keyframe start exact abba
+      - name: native clean keyframe start regression
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -229,21 +229,19 @@ jobs:
           grep -F 'native timeline scale action and history passed' "$smoke/keyframe-index.log"
           grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-index.log"
           grep -F 'native keyframe start index exact move scale collision history and reopen passed' "$smoke/keyframe-index.log"
-          grep -F 'KEYFRAME_START_ABBA ' "$smoke/keyframe-index.log"
-          test "$(grep -c 'KEYFRAME_START_ABBA ' "$smoke/keyframe-index.log")" = 32
 
-      - name: report benchmark diagnostics
+      - name: report keyframe regression diagnostics
         if: failure()
         run: |
           for log in "$RUNNER_TEMP/editor-smoke/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 
-      - name: retain benchmark evidence
+      - name: retain keyframe regression evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-keyframe-index-stage
+          name: native-keyframe-index-clean-stage
           path: |
             ${{ runner.temp }}/editor-smoke/keyframe-index.log
             ${{ runner.temp }}/editor-smoke/keyframe-index-xvfb.log

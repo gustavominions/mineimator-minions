@@ -110,12 +110,25 @@ with tempfile.TemporaryDirectory(prefix="minions-fog-distant-lights-") as tmp:
         live=call("get_timeline",save_id=sid)
         assert live["world_pos"]==[262144,-64,48] and not live["casts_shadows"] and not live["hide"],live
         assert live["values"]["LIGHT_RANGE"]==200 and live["values"]["LIGHT_STRENGTH"]==2
-        assert live["values"]["LIGHT_VOLUME_STRENGTH"]==1 and all(live["renderer_visibility"].values()),live
+        assert all(live["renderer_visibility"].values()),live
     position(bright,-36)
     white=output(bright,color="#FFFFFF",strength=.5)
     assert white["color"]=="#FFFFFF" and white["strength"]==.5
     call("set_playback",marker=0,playing=False)
-    assert call("project_action",action="save")["saved"]
+    saved=call("project_action",action="save")
+    assert saved["saved"],saved
+    project=Path(saved["path"])
+    project_bytes=project.read_bytes()
+    state=ready()
+    assert not state["project_changed"] and state["timeline_marker"]==0,state
+    timelines={sid:call("get_timeline",save_id=sid) for sid in ordered}
+    verified=call("set_light_output_keys",targets=[{"save_id":sid,"frame":0,"color":"#FFFFFF" if sid==bright else "#102040"} for sid in ordered])
+    assert verified["changed"]==0 and [row["save_id"] for row in verified["targets"]]==ordered,verified
+    assert all(row["changed"] is False and row["frame"]==0 and row["volume_strength"]==1 and
+               row["strength"]==(.5 if row["save_id"]==bright else 2) and
+               row["color"]==("#FFFFFF" if row["save_id"]==bright else "#102040") for row in verified["targets"]),verified
+    assert call("get_app_state")==state and project.read_bytes()==project_bytes
+    assert {sid:call("get_timeline",save_id=sid) for sid in ordered}==timelines
     visibility(far,True)
     lit=render(camera)
     lit_repeat=render(camera)

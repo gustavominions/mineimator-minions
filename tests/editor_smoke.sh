@@ -169,6 +169,8 @@ PY
   python3 "$GITHUB_WORKSPACE/tests/mcp_reparent.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_rotation_pivot.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_copy_rotation_neutral.py" --disposable-editor "$port" --output-directory "$smoke/copy-rotation-neutral" | tee "$smoke/copy-rotation-neutral.log"
+  grep -F 'native neutral copy rotation preserves inherited basis and genuine rotation controls' "$smoke/copy-rotation-neutral.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
@@ -303,6 +305,10 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   for smoke_renderer in standard realistic; do
     python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --renderer "$smoke_renderer" --output-directory "$smoke/smoke-resume-$smoke_renderer" | tee "$smoke/smoke-resume-$smoke_renderer.log"
     grep -F "native $smoke_renderer smoke resume preserves all frame bytes and actual replay work" "$smoke/smoke-resume-$smoke_renderer.log"
+  done
+  for smoke_renderer in standard realistic; do
+    python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_save_as.py" --disposable-editor "$port" --renderer "$smoke_renderer" --output-directory "$smoke/smoke-save-as-$smoke_renderer" | tee "$smoke/smoke-save-as-$smoke_renderer.log"
+    grep -F "native $smoke_renderer baked smoke Save As preserves cache bytes and actual frames" "$smoke/smoke-save-as-$smoke_renderer.log"
   done
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"

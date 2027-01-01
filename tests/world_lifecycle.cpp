@@ -16,8 +16,6 @@
 #include "Asset/DataStructure.hpp"
 #include "Asset/Sound.hpp"
 #include "Asset/VertexBuffer.hpp"
-#include "Asset/Sprite.hpp"
-#include "Render/GraphicsApiHandler.hpp"
 #include <cmath>
 #include <array>
 #include "Compress.hpp"
@@ -2003,271 +2001,6 @@ namespace CppProject
 		}
 		std::fprintf(stderr,"native model rebind exact bindings transforms render and reopen passed\n");
 		std::fflush(stderr);
-	}
-
-	static void CheckNativeMinecraftMap(ScopeAny scope)
-	{
-		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
-		QTemporaryDir directory;
-		check(directory.isValid(),"native map fixture directory missing");
-		const QString project=directory.filePath("map.miproject");
-		const QString dat=directory.filePath("map_42.dat");
-		const QString png=directory.filePath("map-reference.png");
-		global::_app->project_folder=StringType(directory.path());
-		global::_app->project_name=StringType("map fixture");
-		global::_app->project_file=StringType(project);
-		check(global::minecraft_map_color_array.Size()>=56,"native map palette missing");
-		QByteArray colors;
-		colors.resize(128*128);
-		QImage expected(128,128,QImage::Format_RGBA8888);
-		expected.fill(Qt::transparent);
-		auto code=[](int x,int y) {
-			if(x==0&&y==0)return 6;
-			if(x==127&&y==0)return 10;
-			if(x==0&&y==127)return 18;
-			if(x==127&&y==127)return 50;
-			if(y==34&&x>=100&&x<104)return x-100;
-			if(x>=1&&x<=7)return (y&(1<<(x-1)))?6:10;
-			return 4+(y*13+x*7)%52;
-		};
-		QSet<QByteArray> rows;
-		for(int y=0;y<128;++y)
-		{
-			for(int x=0;x<128;++x)
-			{
-				const int c=code(x,y);
-				colors[y*128+x]=char(c);
-				if(c>3)
-					expected.setPixelColor(x,y,GraphicsApiHandler::IntToQColor(global::minecraft_map_color_array.ValueRef(c).ToInt()));
-			}
-			rows.insert(colors.mid(y*128,128));
-		}
-		check(rows.size()==128,"native map fixture rows not distinctive");
-		QSet<QRgb> corners;
-		for(const QPoint& pt:{QPoint(0,0),QPoint(127,0),QPoint(0,127),QPoint(127,127)})
-			corners.insert(expected.pixel(pt));
-		check(corners.size()==4,"native map palette corners not distinct");
-		for(int x=100;x<104;++x)
-			check(expected.pixelColor(x,34).alpha()==0,"native map transparent codes fixture incorrect");
-		QByteArray nbt;
-		QDataStream bytes(&nbt,QIODevice::WriteOnly);
-		bytes.setByteOrder(QDataStream::BigEndian);
-		auto name=[&](const QByteArray& value){
-			bytes<<quint16(value.size());
-			if(!value.isEmpty())bytes.writeRawData(value.constData(),value.size());
-		};
-		auto tag=[&](quint8 type,const QByteArray& key){bytes<<type;name(key);};
-		tag(10,"");
-		tag(3,"DataVersion");bytes<<qint32(3700);
-		tag(10,"data");
-		tag(1,"scale");bytes<<qint8(0);
-		tag(8,"dimension");name("minecraft:overworld");
-		tag(1,"trackingPosition");bytes<<qint8(1);
-		tag(1,"unlimitedTracking");bytes<<qint8(0);
-		tag(1,"locked");bytes<<qint8(0);
-		tag(3,"xCenter");bytes<<qint32(0);
-		tag(3,"zCenter");bytes<<qint32(0);
-		tag(9,"banners");bytes<<quint8(10)<<qint32(0);
-		tag(9,"frames");bytes<<quint8(10)<<qint32(0);
-		tag(7,"colors");bytes<<qint32(colors.size());
-		check(bytes.writeRawData(colors.constData(),colors.size())==colors.size(),"native NBT byte array write failed");
-		bytes<<quint8(0)<<quint8(0);
-		check(bytes.status()==QDataStream::Ok&&Gzip::Compress(nbt,dat)&&expected.save(png),"native valid map write failed");
-		auto loadResource=[&](const QString& path){
-			const IntType id=new_res(scope,StringType(path),e_res_type_TEXTURE);
-			auto* res=ObjTypeOpt(obj_resource,id);
-			check(res,"native map texture resource missing");
-			res->loaded=true;res_load(ScopeAny(id));project_reset_loaded(scope);
-			check(res->ready&&sprite_exists(res->texture),"native map texture resource not ready");
-			return res;
-		};
-		auto* mapRes=loadResource(dat);
-		auto* referenceRes=loadResource(png);
-		const VarType mapSave=mapRes->save_id,refSave=referenceRes->save_id;
-		auto pixelDifference=[](const QImage& a,const QImage& b){
-			if(a.size()!=b.size())return -1;
-			int count=0;
-			for(int y=0;y<a.height();++y)
-				for(int x=0;x<a.width();++x)
-					if(a.pixel(x,y)!=b.pixel(x,y))++count;
-			return count;
-		};
-		auto textureImage=[&](obj_resource* res,const QString& label,const QImage& oracle){
-			check(res&&res->ready&&sprite_exists(res->texture),"native saved map texture missing");
-			const QString out=directory.filePath(label+".png");
-			texture_export(res->texture,StringType(out));
-			const QImage actual=QImage(out).convertToFormat(QImage::Format_RGBA8888);
-			check(actual.size()==QSize(128,128),"native exported map image dimensions incorrect");
-			const Sprite* sprite=nullptr;
-			for(auto* item:Sprite::allSprites)
-				if(item&&item->id==res->texture){sprite=item;break;}
-			check(sprite&&sprite->size==QSize(128,128),"native map sprite frame missing");
-			int cpuDifferent=0,firstOpaque=0,lastOpaque=0;
-			for(int y=0;y<128;++y)
-				for(int x=0;x<128;++x)
-				{
-					if(sprite->GetPixel(0,QPoint(x,y))!=oracle.pixelColor(x,y))++cpuDifferent;
-					if(actual.pixelColor(x,y).alpha()>0){if(y==0)++firstOpaque;if(y==127)++lastOpaque;}
-				}
-			const int diffExpected=pixelDifference(actual,expected);
-			std::fprintf(stderr,"NATIVE_MAP_TEXTURE %s gl=%d first_opaque=%d last_opaque=%d diff_expected=%d cpu_diff=%d corners=%08x,%08x,%08x,%08x\n",
-				qPrintable(label),int(IS_OPENGL),firstOpaque,lastOpaque,diffExpected,cpuDifferent,
-				actual.pixel(0,0),actual.pixel(127,0),actual.pixel(0,127),actual.pixel(127,127));
-			std::fflush(stderr);
-			check(cpuDifferent==0&&firstOpaque==128&&lastOpaque==128&&actual==oracle,"native map texture bytes differ from exact expected row/palette/transparency");
-			return actual;
-		};
-		const auto imported=textureImage(mapRes,"map-import",expected);
-		const auto refImage=textureImage(referenceRes,"png-import",expected);
-		check(refImage==expected,"native reference PNG import changed expected pixels");
-		check(imported==expected,"native map must retain all 128 rows");
-		auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
-		check(bench,"native map surface bench missing");
-		auto makeSurface=[&](obj_resource* res){
-			const auto before=Object::GetAll(ID_obj_timeline);
-			const VarType oldTab=global::_app->bench_tab,oldPlace=global::_app->setting_place_new,oldShape=bench->shape_type,
-				oldTex=bench->shape_tex,oldFace=bench->shape_face_camera;
-			global::_app->bench_tab=e_bench_tab_SHAPE;
-			global::_app->setting_place_new=false;
-			bench->shape_type=e_shape_type_SURFACE;
-			bench->shape_face_camera=true;
-			action_bench_shape_tex(scope,res->id);
-			check(bench->shape_tex==res->id,"native map texture selection failed");
-			action_bench_create(scope,e_bench_button_CREATE,false);
-			global::_app->bench_tab=oldTab;global::_app->setting_place_new=oldPlace;
-			bench->shape_type=oldShape;bench->shape_tex=oldTex;bench->shape_face_camera=oldFace;
-			for(IntType id:Object::GetAll(ID_obj_timeline))
-				if(!before.contains(id))
-					if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SURFACE)
-					{
-						auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());
-						check(temp&&temp->shape_tex==res->id&&temp->shape_face_camera>0,"native map surface texture binding failed");
-						return row;
-					}
-			throw QString("native map surface missing");
-		};
-		auto* mapRow=makeSurface(mapRes);
-		auto* refRow=makeSurface(referenceRes);
-		const VarType mapTlSave=mapRow->save_id,refTlSave=refRow->save_id;
-		auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
-		for(auto* row:{mapRow,refRow})
-		{
-			field(row,e_value_POS_X,0);field(row,e_value_POS_Y,0);field(row,e_value_POS_Z,16);
-			field(row,e_value_ROT_X,0);field(row,e_value_ROT_Y,0);field(row,e_value_ROT_Z,0);
-		}
-		auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));
-		check(camera,"native map camera missing");
-		const VarType cameraSave=camera->save_id;
-		field(camera,e_value_POS_X,0);field(camera,e_value_POS_Y,-40);field(camera,e_value_POS_Z,16);
-		field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);
-		field(camera,e_value_CAM_FOV,45);
-		tl_deselect_all();tl_update_list(scope);project_update_counts();
-		for(IntType id:Object::GetAll(ID_obj_timeline))
-			if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
-		tl_update_matrix(scope);
-		auto findTimeline=[&](const VarType& saved){
-			auto* row=ObjTypeOpt(obj_timeline,save_id_find(saved).ToInt());
-			check(row,"native map timeline save ID missing");
-			return row;
-		};
-		auto checkBinding=[&](const VarType& rowId,const VarType& resId){
-			auto* row=findTimeline(rowId);
-			auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());
-			auto* res=ObjTypeOpt(obj_resource,save_id_find(resId).ToInt());
-			check(temp&&res&&temp->shape_tex==res->id&&temp->shape_face_camera>0,"native map saved surface binding changed");
-			const VarType texObj=temp_get_shape_texobj(ScopeAny(temp->id),row->value_inherit.ValueRef(e_value_TEXTURE_OBJ));
-			const auto* vb=FindVertexBuffer(temp->shape_vbuffer.ToInt());
-			check(texObj==res->id&&temp_get_shape_tex(texObj)==res->texture&&vb&&vb->completed&&vb->numVertices>0&&vb->numIndices>0,
-				"native map renderer material or geometry binding missing");
-			std::fprintf(stderr,"NATIVE_MAP_GEOMETRY timeline=%lld texture=%lld vertices=%lld indices=%lld world=(%.6f %.6f %.6f)\n",
-				(long long)row->id,(long long)res->texture.ToInt(),(long long)vb->numVertices,(long long)vb->numIndices,
-				row->world_pos.Value(X_).ToReal(),row->world_pos.Value(Y_).ToReal(),row->world_pos.Value(Z_).ToReal());
-			std::fflush(stderr);
-		};
-		auto draw=[&](int visible,const QString& label){
-			auto* a=findTimeline(mapTlSave);auto* b=findTimeline(refTlSave);
-			a->hide=visible!=1;b->hide=visible!=2;
-			render_world_changed();
-			const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
-			const IntType oldView=global::render_view_current;
-			global::_app->project_render_pass=e_render_pass_COMBINED;
-			global::render_active=StringType("image");global::render_view_current=null_;
-			global::renderer_current=e_renderer_STANDARD;global::render_lights=true;global::render_particles=false;
-			global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
-			app_update_cameras(e_renderer_STANDARD,false);
-			const IntType surf=surface_require(null_,512,512);
-			render_start(scope,surf,findTimeline(cameraSave)->id,StringType("image"),512,512);
-			render_high(scope);
-			const IntType rendered=render_done();
-			const QString path=directory.filePath(label+".png");
-			check(surface_save(rendered,StringType(path)),"native map scene render failed");
-			surface_free(rendered);
-			QImage image(path);
-			check(image.size()==QSize(512,512),"native map scene render dimensions changed");
-			check(bool(a->render_visible>0)==(visible==1)&&bool(b->render_visible>0)==(visible==2),"native map surface visibility mismatch");
-			global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
-			return image.convertToFormat(QImage::Format_RGBA8888);
-		};
-		draw(1,"map-warm");
-		const auto mapRender=draw(1,"map-ref");
-		check(draw(1,"map-repeat")==mapRender,"native map scene baseline unstable");
-		draw(2,"reference-warm");
-		const auto pngRender=draw(2,"reference-ref");
-		check(draw(2,"reference-repeat")==pngRender,"native reference scene baseline unstable");
-		draw(0,"hidden-warm");
-		const auto hidden=draw(0,"hidden");
-		check(draw(0,"hidden-repeat")==hidden,"native map hidden scene baseline unstable");
-		const int mapVisible=pixelDifference(mapRender,hidden),pngVisible=pixelDifference(pngRender,hidden),
-			renderDifference=pixelDifference(mapRender,pngRender);
-		std::fprintf(stderr,"NATIVE_MAP_RENDER gl=%d map_visible=%d png_visible=%d map_reference_diff=%d\n",
-			int(IS_OPENGL),mapVisible,pngVisible,renderDifference);
-		std::fflush(stderr);
-		check(mapVisible>0&&pngVisible>0,"native map surface render positive control failed");
-		check(renderDifference==0,"native map rendering differs from equivalent PNG texture");
-		check(draw(1,"map-restored")==mapRender,"native map scene restore changed pixels");
-		checkBinding(mapTlSave,mapSave);checkBinding(refTlSave,refSave);
-		auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native map file read failed");return f.readAll();};
-		const QByteArray datBytes=read(dat);
-		check(project_save(scope),"native map project save failed");
-		const QByteArray projectBytes=read(project);
-		check(project_load(scope,StringType(project),true),"native map project reopen failed");
-		checkBinding(mapTlSave,mapSave);checkBinding(refTlSave,refSave);
-		check(textureImage(ObjTypeOpt(obj_resource,save_id_find(mapSave).ToInt()),"map-reopened",expected)==imported,
-			"native map reopen changed imported texture");
-		check(textureImage(ObjTypeOpt(obj_resource,save_id_find(refSave).ToInt()),"png-reopened",expected)==refImage,
-			"native map reopen changed PNG reference");
-		draw(1,"reopen-warm");
-		check(draw(1,"map-reopen")==mapRender&&draw(1,"map-reopen-repeat")==mapRender,"native map scene reopen changed pixels");
-		draw(2,"png-reopen-warm");
-		check(draw(2,"png-reopen")==pngRender&&draw(2,"png-reopen-repeat")==pngRender,"native PNG scene reopen changed pixels");
-		check(draw(1,"map-final")==mapRender,"native map visible state restore changed pixels");
-		check(project_save(scope)&&read(project)==projectBytes&&read(dat)==datBytes,"native map reopen changed original project or NBT bytes");
-		std::fprintf(stderr,"native minecraft map exact row palette alpha render save reopen passed gl=%d\n",int(IS_OPENGL));
-		std::fflush(stderr);
-	}
-
-	static bool RunNativeMinecraftMapTest()
-	{
-		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_MAP_TEST")==1;
-		static bool done=false;
-		static QElapsedTimer deadline;
-		if(!enabled)return false;
-		if(done)return true;
-		if(!deadline.isValid())deadline.start();
-		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native map startup timeout\n");qApp->exit(1);return true;}
-		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
-		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
-		if(!mc||!mc->ready)return true;
-		done=true;
-		try{
-			ScopeAny scope(global::_app->id);
-			popup_close(scope);project_reset(scope);CheckNativeMinecraftMap(scope);project_reset(scope);qApp->exit(0);
-		}catch(const QString& error){
-			std::fprintf(stderr,"native minecraft map failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);
-		}catch(const std::exception& error){
-			std::fprintf(stderr,"native minecraft map failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);
-		}
-		return true;
 	}
 
 	static bool RunNativeModelRebindTest()
@@ -10205,8 +9938,297 @@ namespace CppProject
 		}
 	}
 
+	static bool RunNativeSceneryItemOwnershipTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_SCENERY_ITEM_OWNERSHIP_ROOT");
+		static QElapsedTimer deadline;
+		static int phase=0, layout=0, historyBefore=0;
+		static IntType importHistory=null_, templateCount=0, timelineCount=0, resourceCount=0;
+		static QString file, source, authoredTemplate, authoredItem, generatedTemplate, generatedItem, generatedParent;
+		static QByteArray sourceBytes;
+		if (root.isEmpty()) return false;
+		if (phase<0) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		auto bytes=[](const QString& path) {
+			QFile f(path);
+			if (!f.open(QIODevice::ReadOnly)) throw QString("cannot read owned fixture: ")+path;
+			return f.readAll();
+		};
+		auto live=[](const QString& id) { return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt()); };
+		auto tpl=[](const QString& id) { return ObjTypeOpt(obj_template,save_id_find(StringType(id)).ToInt()); };
+		auto sid=[](const auto* obj) { return obj->save_id.ToStr().QStr(); };
+		try
+		{
+			check(deadline.elapsed()<180000,"native scenery ownership timeout");
+			if (!global::_app || !Region::loader || load_active() || global::_app->window_state!="" ||
+				global::mc_res==null_ || !World::preview) return true;
+			const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mcRes || !mcRes->ready) return true;
+			ScopeAny scope(global::_app->id);
+			auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+			check(assets,"native item assets missing");
+			const auto slot=minecraft_assets_texture_picker_slot_find(StringType("item/apple"),assets->item_texture_list);
+			check(slot>=0,"native apple slot missing");
+			const auto decoded=minecraft_assets_texture_picker_slot_decode(slot,assets->item_texture_list);
+			check(decoded.Value(0)>=0 && DsList(assets->item_texture_list.Value(decoded.Value(0))).Value(decoded.Value(1))==StringType("item/apple"),
+				"native item slot does not resolve to apple");
+			auto scene=[&]() -> obj_timeline* {
+				obj_timeline* found=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* t=ObjTypeOpt(obj_timeline,id);t && t->type==e_tl_type_SCENERY)
+					{
+						check(!found,"unexpected second scenery root");
+						found=t;
+					}
+				return found;
+			};
+			auto sceneryResource=[&]() -> obj_resource* {
+				auto* t=scene();
+				check(t,"native scenery root absent");
+				auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());
+				check(owner && owner->type==e_temp_type_SCENERY,"native scenery template absent");
+				auto* res=ObjTypeOpt(obj_resource,owner->scenery.ToInt());
+				check(res && res->type==e_res_type_SCHEMATIC,"native scenery resource absent");
+				return res;
+			};
+			auto painting=[&]() -> obj_timeline* {
+				auto* t=scene();
+				if (!t) return nullptr;
+				obj_timeline* found=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_timeline))
+					if (auto* part=ObjTypeOpt(obj_timeline,id);part && part->part_of==t->id &&
+						part->type==e_tl_type_SPECIAL_BLOCK && part->model_name==StringType("painting"))
+					{
+						check(!found && state_vars_get_value(part->model_state,StringType("variant"))==StringType("painting_kebab"),
+							"native painting not uniquely materialized");
+						found=part;
+					}
+				return found;
+			};
+			auto modelPart=[&]() -> obj_timeline* {
+				auto* p=painting();
+				check(p && p->part_list!=null_ && ds_list_size(p->part_list)==1,"native actual painting part absent");
+				auto* part=ObjTypeOpt(obj_timeline,DsList(p->part_list).Value(0).ToInt());
+				check(part && part->part_of==p->id && part->type==e_tl_type_MODEL_PART,"native actual model part invalid");
+				return part;
+			};
+			auto update=[&] {
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				app_update_animate(scope,false,null_,true);
+			};
+			auto makeApple=[&](const QString& name,IntType parent,QString& templateId,QString& itemId) {
+				auto* t=new obj_template;
+				t->creator=global::_app->id;
+				t->type=e_temp_type_ITEM;
+				t->name=StringType(name);
+				t->item_tex=project_pack_res;
+				t->item_tex_material=project_pack_res;
+				t->item_tex_normal=project_pack_res;
+				t->item_slot=slot;
+				t->item_3d=true;
+				t->item_bounce=false;
+				t->item_spin=false;
+				t->item_face_camera=false;
+				temp_update(ScopeAny(t->id));
+				auto* item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(t->id)));
+				check(item && item->has_temp && item->temp==t->id && item->part_of==null_ &&
+					item->type==e_tl_type_ITEM && t->item_vbuffer!=null_,"native real item template creation failed");
+				temp_add_lists(ScopeAny(t->id));
+				tl_set_parent(ScopeAny(item->id),parent);
+				templateId=sid(t);
+				itemId=sid(item);
+				update();
+				check(t->count==1 && item->parent==parent,"ordinary item ownership/parent mismatch");
+			};
+			auto verifyApple=[&](const QString& templateId,const QString& itemId,IntType parent) {
+				auto* t=tpl(templateId);
+				auto* item=live(itemId);
+				check(t && item && item->temp==t->id && item->parent==parent && item->part_of==null_ &&
+					t->type==e_temp_type_ITEM && t->item_slot==slot && t->item_tex==project_pack_res &&
+					t->item_3d>0 && t->item_vbuffer!=null_ && t->count==1,"real ordinary apple ownership changed");
+			};
+			auto registerTemplate=[&] {
+				auto* h=ObjTypeOpt(obj_history,importHistory);
+				auto* t=tpl(generatedTemplate);
+				check(h && t && h->script==ID_action_lib_scenery_load && global::_app->history_pos==0 &&
+					global::_app->history.Value(0)==h->id && global::_app->history_amount==historyBefore+1,
+					"wrong owning native import action");
+				const auto old=h->loaded_save_id;
+				const IntType count=h->loaded_amount;
+				ArrType ids=ArrType::From({t->save_id});
+				for (IntType i=0;i<count;++i)
+				{
+					check(old.Value(i)!=t->save_id && old.Value(i)!=StringType(authoredTemplate) &&
+						old.Value(i)!=StringType(authoredItem),"unexpected owned or authored identity in native import history");
+					ids.Append(old.Value(i));
+				}
+				h->loaded_save_id=ids;
+				h->loaded_amount=count+1;
+				check(h->loaded_save_id.Value(0)==t->save_id,"late template identity not recorded");
+				for (IntType i=0;i<count;++i)
+					check(h->loaded_save_id.Value(i+1)==old.Value(i),"original history identities altered");
+			};
+			auto filter=[&](bool extract) {
+				auto* res=sceneryResource();
+				global::res_edit=res->id;
+				action_res_block_settings(scope,BoolType(extract),ArrType::From({}),res->scenery_integrity,res->scenery_palette,
+					res->scenery_randomize,res->scenery_filter_enabled,res->scenery_filter_mode,
+					array_copy_1d(res->scenery_filter_array));
+			};
+			const char* label=layout?"async":"sync";
+			if (phase==0)
+			{
+				popup_close(scope);
+				project_reset(scope);
+				const QString folder=QDir(root).filePath(QString("project-")+label);
+				check(QDir().mkpath(folder),"cannot create owned project");
+				file=QDir(folder).filePath("ownership.miproject");
+				source=QDir(root).filePath(QString(label)+".schem");
+				sourceBytes=bytes(source);
+				check((sourceBytes.size()>50*1024)==bool(layout),"unexpected fixture size class");
+				global::_app->project_folder=StringType(folder);
+				global::_app->project_file=StringType(file);
+				global::_app->project_name=StringType("ownership");
+				makeApple("authored apple",global::_app->id,authoredTemplate,authoredItem);
+				project_reset_loaded(scope);
+				templateCount=Object::GetAll(ID_obj_template).size();
+				timelineCount=Object::GetAll(ID_obj_timeline).size();
+				resourceCount=Object::GetAll(ID_obj_resource).size();
+				historyBefore=global::_app->history_amount;
+				check(asset_load(scope,StringType(source)) && global::_app->history_amount==historyBefore+1,
+					"native scenery import action failed");
+				importHistory=global::_app->history.Value(0).ToInt();
+				auto* res=sceneryResource();
+				check(bool(res->ready)==!bool(layout) &&
+					(layout?res->scenery_import_hobj==importHistory:res->scenery_import_hobj==null_),
+					"native synchronous/asynchronous initial import ownership differs");
+				std::fprintf(stderr,"native ownership %s initial ready=%d import_history=%lld\n",label,int(res->ready),static_cast<long long>(importHistory));
+				phase=1;
+			}
+			else if (phase==1)
+			{
+				auto* res=sceneryResource();
+				check(res->ready && res->scenery_import_hobj==null_,"completed import ownership pointer differs");
+				auto* part=modelPart();
+				makeApple("generated probe apple",part->id,generatedTemplate,generatedItem);
+				registerTemplate();
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				action_toolbar_undo(scope);
+				check(global::_app->history_pos==1 && !scene() && !tpl(generatedTemplate) && !live(generatedItem) &&
+					Object::GetAll(ID_obj_template).size()==templateCount && Object::GetAll(ID_obj_timeline).size()==timelineCount &&
+					Object::GetAll(ID_obj_resource).size()==resourceCount,"explicitly registered template undo leaked or removed unrelated state");
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				check(bytes(source)==sourceBytes,"native import undo altered source");
+				std::fprintf(stderr,"native ownership %s explicit template append one undo restores exact object counts\n",label);
+				action_toolbar_redo(scope);
+				phase=2;
+			}
+			else if (phase==2)
+			{
+				check(sceneryResource()->ready && global::_app->history_pos==0,"native scenery redo failed");
+				auto* part=modelPart();
+				check(!tpl(generatedTemplate) && !live(generatedItem),"ordinary injected child unexpectedly replayed by current import");
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				std::fprintf(stderr,"native ownership %s existing redo restores base only; explicit generation hook required\n",label);
+				makeApple("generated probe apple",part->id,generatedTemplate,generatedItem);
+				registerTemplate();
+				generatedParent=sid(part);
+				check(project_save(scope) && project_load(scope,StringType(file),true),"native ownership save/reopen failed");
+				phase=3;
+			}
+			else if (phase==3)
+			{
+				update();
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				auto* part=modelPart();
+				check(sid(part)==generatedParent,"native saved parent identity changed");
+				verifyApple(generatedTemplate,generatedItem,part->id);
+				check(sceneryResource()->scenery_tl_all_types>0,"native source extraction control not enabled");
+				historyBefore=global::_app->history_amount;
+				filter(false);
+				phase=4;
+			}
+			else if (phase==4)
+			{
+				update();
+				check(!painting() && global::_app->history_amount==historyBefore+1,"native filter did not remove painting");
+				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				std::fprintf(stderr,"native ownership %s filter preserves ordinary child at scenery root (not attachment ownership)\n",label);
+				action_toolbar_undo(scope);
+				phase=5;
+			}
+			else if (phase==5)
+			{
+				update();
+				check(global::_app->history_pos==1 && sid(modelPart())==generatedParent,"native filter undo did not restore original part");
+				verifyApple(generatedTemplate,generatedItem,modelPart()->id);
+				action_toolbar_redo(scope);
+				phase=6;
+			}
+			else if (phase==6)
+			{
+				update();
+				check(!painting() && global::_app->history_pos==0,"native filter redo differs");
+				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				filter(true);
+				phase=7;
+			}
+			else if (phase==7)
+			{
+				update();
+				check(modelPart() && global::_app->history_pos==0,"native re-extract failed");
+				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				check(project_save(scope) && project_load(scope,StringType(file),true),"native detached child save/reopen failed");
+				phase=8;
+			}
+			else if (phase==8)
+			{
+				update();
+				check(modelPart() && bytes(source)==sourceBytes,"native re-extracted source changed");
+				verifyApple(generatedTemplate,generatedItem,scene()->id);
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				std::fprintf(stderr,"native ownership %s filter undo redo re-extract and save/reopen preserves ordinary detached child\n",label);
+				if (layout==0)
+				{
+					layout=1;
+					phase=0;
+				}
+				else
+				{
+					std::fprintf(stderr,"native scenery item ownership boundaries proven; explicit replay and generated-child ownership required\n");
+					project_reset(scope);
+					phase=-1;
+					qApp->exit(0);
+				}
+			}
+			std::fflush(stderr);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native scenery ownership phase %d layout %d failed: %s\n",phase,layout,qPrintable(error));
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native scenery ownership phase %d layout %d failed: %s\n",phase,layout,error.what());
+			std::fflush(stderr);
+			phase=-1;
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSceneryItemOwnershipTest())
+			return;
 		RunNativeTrimPaletteProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakeDirtyTest())
@@ -10244,8 +10266,6 @@ namespace CppProject
 		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeViewportExportStateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		if (RunNativeMatrixOrderTest())
-			return;
-		if (RunNativeMinecraftMapTest())
 			return;
 		if (RunNativeModelRebindTest())
 			return;

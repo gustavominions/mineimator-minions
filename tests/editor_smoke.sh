@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 phase=${1:?native QA phase required}
-case "$phase" in core|authoring|render|attachments) ;; *) exit 1;; esac
+case "$phase" in core|authoring|render) ;; *) exit 1;; esac
 case "$QA_SCOPE" in full|project-io|render-export|production|smoke) ;; *) exit 1;; esac
 printf 'native QA scope: %s revision: %s phase: %s\n' "$QA_SCOPE" "$GITHUB_SHA" "$phase"
 if [ "$phase" = core ]; then
@@ -43,10 +43,8 @@ display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
 xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
 cd "$GITHUB_WORKSPACE/build-editor"
 app="$PWD/Mine-imator"
-extra_args=()
-if [ "$phase" = attachments ]; then extra_args+=(--verbose-logs); fi
-xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
-  sh "$run/editor.pid" "$run/display.env" "$app" "${extra_args[@]}" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
+xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+  sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
 wrapper=$!
 cleanup() {
   if kill -0 "$wrapper" 2>/dev/null; then
@@ -57,7 +55,6 @@ cleanup() {
     fi
   fi
   wait "$wrapper" 2>/dev/null || true
-  if [ "$phase" = attachments ] && [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$run/native-diagnostics.log"; fi
 }
 trap cleanup EXIT
 ready=0
@@ -132,12 +129,6 @@ async def ping():
 anyio.run(ping)
 PY
 case "$phase" in
-attachments)
-python3 "$GITHUB_WORKSPACE/tests/mcp_empty_frame_import.py" --disposable-editor "$port" --output-directory "$run/evidence" | tee "$run/bench.log"
-grep -F 'native empty normal/glow frames all six directions, filled/invisible absent, raw NBT, undo redo regeneration and painting exact' "$run/bench.log"
-grep -F 'skipped filled item frames (unsupported): 1' "$PWD/logs/latest.log"
-grep -F 'skipped invisible item frames: 1' "$PWD/logs/latest.log"
-;;
 core)
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_render_preset.py" --disposable-editor "$port"

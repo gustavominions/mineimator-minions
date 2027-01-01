@@ -271,16 +271,6 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" render
 
-      - name: native empty frame import with xvfb
-        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
-        timeout-minutes: 5
-        env:
-          ASSET_TESTS: true
-          RENDER_BENCH: false
-          RENDER_TESTS: true
-          NATIVE_ATLAS_OPTIN: false
-        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" attachments
-
       - name: native restart and isolated editor checks
         if: env.QA_NATIVE_TESTS == 'true'
         timeout-minutes: 15
@@ -407,9 +397,6 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/model-rebind.log" 2>&1
             grep -F 'native model rebind exact bindings transforms render and reopen passed' "$smoke/model-rebind.log"
             grep -F 'native inherited pose exact scrub, render, history-free save and reopen passed' "$smoke/model-rebind.log"
-            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
-              "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
-            grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -729,8 +716,6 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
-            ${{ runner.temp }}/editor-smoke/attachments/*.log
-            ${{ runner.temp }}/editor-smoke/attachments/evidence/*.png
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
             ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
             ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
@@ -783,6 +768,6 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done

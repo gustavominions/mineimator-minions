@@ -198,8 +198,27 @@ jobs:
             exit 1
           fi
 
+      - name: native gobo local roll action
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/gobo-roll-ui.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$run/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -120 "$run/editor.log"; exit 1; }
+          grep -F 'native gobo local roll action preserves selected key, exact history and default omission' "$run/editor.log"
+          grep -F 'native gobo center crop preserves authored channels, texture aspect, grouped history and canonical persistence passed' "$run/editor.log"
+
       - name: native gobo roll
-        timeout-minutes: 12
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           run=$(mktemp -d "$RUNNER_TEMP/gobo-roll.XXXXXX")
@@ -276,7 +295,7 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_gobo_roll.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
-          grep -F 'native spot gobo ignores authored beam-axis roll while native area rotates; exact receiver and reopen controls verified' "$run/review.log"
+          grep -F 'native spotlight local gobo roll opt-in preserves legacy projections, shadow controls, history and reopen' "$run/review.log"
 
       - name: save native review evidence
         if: always()
@@ -289,4 +308,6 @@ jobs:
             ${{ runner.temp }}/gobo-roll.*/evidence/**/*.png
             ${{ runner.temp }}/gobo-roll.*/evidence/spot-roll.json
             ${{ runner.temp }}/gobo-roll.*/evidence/area-roll.json
+            ${{ runner.temp }}/gobo-roll.*/evidence/spot-local-roll.json
+            ${{ runner.temp }}/gobo-roll-ui.*/*.log
           if-no-files-found: warn

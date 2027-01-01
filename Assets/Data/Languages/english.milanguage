@@ -6288,6 +6288,7 @@
 			"gobo/": {
 				"texture": "Gobo texture",
 				"center_crop": "Center crop to beam",
+				"local_roll": "Follow light roll",
 				"offset": "Offset",
 				"offset/": {
 					"x": "Horizontal",

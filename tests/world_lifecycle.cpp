@@ -5874,6 +5874,7 @@ namespace CppProject
 	}
 
 	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
+	BoolType ApplyLightGoboLocalRoll(obj_timeline* light, BoolType enabled);
 
 	static void CheckNativeGoboCenterCrop(ScopeAny scope)
 	{
@@ -5967,7 +5968,7 @@ namespace CppProject
 			tl_keyframe_select(key->id);
 			app_update_tl_edit(scope);
 		};
-		auto authored=[&](IntType overrideKey=null_, const Crop& crop=Crop{}) {
+		auto authored=[&](IntType overrideKey=null_, const Crop& crop=Crop{}, IntType rollKey=null_, BoolType roll=false) {
 			QVector<VarType> result;
 			for (const QString& save : {pointSave,spotSave,rectSave,diskSave})
 			{
@@ -5989,6 +5990,7 @@ namespace CppProject
 						if (key->id==overrideKey)
 							for (int n=0; n<4; ++n)
 								if (v==channels[n]) value=crop[n];
+						if (key->id==rollKey && v==e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL) value=roll;
 						result.append(tl_value_get_save_id(v,value));
 					}
 				}
@@ -6070,6 +6072,44 @@ namespace CppProject
 			return result;
 		};
 		auto expected=savedKeys();
+		auto rejectRoll=[&](obj_timeline* light, BoolType enabled) {
+			const auto before=state(), values=authored();
+			check(!ApplyLightGoboLocalRoll(light,enabled) && state()==before && authored()==values,
+				"Rejected native gobo local roll mutated editor or keys");
+		};
+		select(squareKey);
+		rejectRoll(rect,true);
+		select(missing);
+		rejectRoll(spot,true);
+		select(spotKey);
+		rejectRoll(spot,false);
+		const auto rollBefore=authored(), rollAfter=authored(null_,Crop{},spotKey->id,true), rollSelection=selection();
+		const auto rollHistory=global::_app->history_amount;
+		global::_app->timeline_record_keyframes=true;
+		check(ApplyLightGoboLocalRoll(spot,true) && global::_app->timeline_record_keyframes &&
+			authored()==rollAfter && selection()==rollSelection && global::_app->history_amount==rollHistory+1 &&
+			global::_app->history_pos==0 && global::_app->project_changed,"Native gobo local roll grouped edit failed");
+		global::_app->timeline_record_keyframes=false;
+		rejectRoll(spot,true);
+		action_toolbar_undo(scope);
+		check(authored()==rollBefore && global::_app->history_pos==1,"Native gobo local roll undo failed");
+		action_toolbar_redo(scope);
+		check(authored()==rollAfter && global::_app->history_pos==0,"Native gobo local roll redo failed");
+		auto expectedRoll=expected;
+		auto rollRow=expectedRoll[spotSave].toObject();
+		auto rollFrames=rollRow["keyframes"].toObject();
+		auto rollFrame=rollFrames["0"].toObject();
+		check(!rollFrame.contains("LIGHT_SPOT_GOBO_LOCAL_ROLL") &&
+			!rollRow["defaults"].toObject().contains("LIGHT_SPOT_GOBO_LOCAL_ROLL"),"Legacy gobo roll default was persisted");
+		rollFrame["LIGHT_SPOT_GOBO_LOCAL_ROLL"]=true;
+		rollFrames["0"]=rollFrame;
+		rollRow["keyframes"]=rollFrames;
+		expectedRoll[spotSave]=rollRow;
+		check(project_save(scope) && !global::_app->project_changed && savedKeys()==expectedRoll,
+			"Native gobo local roll changed unrelated saved values");
+		check(ApplyLightGoboLocalRoll(spot,false) && authored()==rollBefore && project_save(scope) &&
+			!global::_app->project_changed && savedKeys()==expected,"Native gobo local roll false did not restore canonical legacy save");
+		std::fprintf(stderr,"native gobo local roll action preserves selected key, exact history and default omission\n");
 		struct Edit { obj_timeline* light; obj_keyframe* key; QString id; Crop crop; };
 		const Edit edits[]{{rect,squareKey,rectSave,square},{rect,wideKey,rectSave,wide},
 			{rect,fractionKey,rectSave,fractional},{disk,diskKey,diskSave,square},{spot,spotKey,spotSave,square}};

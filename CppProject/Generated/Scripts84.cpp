@@ -17,6 +17,7 @@ namespace CppProject
 	void RequestLightTemperatureEditor(obj_timeline* light);
 	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
 	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
+	BoolType ApplyLightGoboLocalRoll(obj_timeline* light, BoolType enabled);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1434,6 +1435,14 @@ namespace CppProject
 							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
 							ApplyLightGoboCenterCrop(light);
 						tab_next(self);
+						if (light->type == e_tl_type_SPOT_LIGHT)
+						{
+							const BoolType enabled = light->value.Value(e_value_LIGHT_SPOT_GOBO_LOCAL_ROLL) > 0;
+							tab_control_checkbox(self);
+							if (draw_checkbox(self, StringType("frame_editor/light/gobo/local_roll"), sVar(dx), sVar(dy), enabled, null_))
+								ApplyLightGoboLocalRoll(light, !enabled);
+							tab_next(self);
+						}
 					}
 			}
 		}

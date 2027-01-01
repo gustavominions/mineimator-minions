@@ -117,7 +117,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          smoke="$RUNNER_TEMP/smoke-bake-dirty-baseline"
+          smoke="$RUNNER_TEMP/smoke-bake-dirty-product"
           mkdir -p "$smoke"/{home,config,cache,data,runtime}
           chmod 700 "$smoke/runtime"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -131,19 +131,22 @@ jobs:
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$smoke/editor.log" 2>&1 || { tail -160 "$smoke/editor.log"; exit 1; }
           grep -F 'native smoke bake dirty reset unbaked runtime reset no authored change' "$smoke/editor.log"
           grep -F 'native smoke bake dirty free unbaked runtime reset no authored change' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty bake flag=1 dirty=0 frames=3' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty bake open=1 modal=0 expected=0' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty bake flag=1 dirty=1 frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty bake open=0 modal=1 expected=1' "$smoke/editor.log"
           grep -F 'native smoke bake dirty already-baked runtime refresh stayed clean' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty reset flag=0 dirty=0 retained frames=3' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty reset open=1 modal=0 expected=0' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty free flag=0 dirty=0 retained frames=3' "$smoke/editor.log"
-          grep -F 'native smoke bake dirty free open=1 modal=0 expected=0' "$smoke/editor.log"
-          grep -F 'native smoke bake/reset/free silently lose authored flag; explicit saves persist flag, owned cache unchanged' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset flag=0 dirty=1 retained frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset open=0 modal=1 expected=1' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free flag=0 dirty=1 retained frames=3' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free open=0 modal=1 expected=1' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty reset explicit clear saved and reopened' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty free explicit clear saved and reopened' "$smoke/editor.log"
+          grep -F 'native smoke bake dirty disabled free stayed clean' "$smoke/editor.log"
+          grep -F 'native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged' "$smoke/editor.log"
 
       - name: save native smoke bake dirty evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-smoke-bake-dirty-baseline
-          path: ${{ runner.temp }}/smoke-bake-dirty-baseline/*.log
+          name: native-smoke-bake-dirty-product
+          path: ${{ runner.temp }}/smoke-bake-dirty-product/*.log
           if-no-files-found: error

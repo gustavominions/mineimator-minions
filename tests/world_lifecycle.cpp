@@ -7223,11 +7223,11 @@ namespace CppProject
 				}
 			};
 			checkPaths();
-			auto cleanState = [&](const QByteArray& expected, bool wantedBaked, RealType hCount, RealType hPos, const QString& label) {
+			auto checkState = [&](const QByteArray& expected, bool wantedBaked, RealType hCount, RealType hPos, bool dirty, const QString& label) {
 				auto* cameraObject = ObjTypeOpt(obj_timeline,save_id_find(StringType(sourceCamera)).ToInt());
 				check(global::_app->project_file==StringType(source) &&
 					QDir::cleanPath(global::_app->project_folder.QStr())==sourceFolder &&
-					!global::_app->project_changed && cube->selected>0 && cameraObject && !(cameraObject->selected>0) &&
+					(global::_app->project_changed>0)==dirty && cube->selected>0 && cameraObject && !(cameraObject->selected>0) &&
 					global::_app->timeline_marker==1 && global::_app->history_amount==hCount &&
 					global::_app->history_pos==hPos && (cube->smoke_sim_baked>0)==wantedBaked &&
 					!(cube->smoke_sim_live_preview>0) && read(source)==expected &&
@@ -7245,7 +7245,7 @@ namespace CppProject
 				action();
 				check(smoke_simulation_info(cube->id).Value(4)==0 && !QFileInfo(cacheRoot).exists(),
 					QString("native unbaked runtime-only clear failed: ")+label);
-				cleanState(unbaked,false,hc,hp,QString(label));
+				checkState(unbaked,false,hc,hp,false,QString(label));
 				std::fprintf(stderr,"native smoke bake dirty %s unbaked runtime reset no authored change\n",label);
 			};
 			runtimeOnlyClear("reset",[]{ action_tl_frame_smoke_reset(); });
@@ -7292,7 +7292,7 @@ namespace CppProject
 				check(!image.isNull(),"cannot read native baked atlas");
 				return image.convertToFormat(QImage::Format_RGBA8888);
 			};
-			auto opensWithoutPrompt = [&](const char* label, const QByteArray& saved, bool savedBaked) {
+			auto cancelOpen = [&](const char* label, const QByteArray& saved, bool wantedBaked, RealType hc, RealType hp) {
 				const QString expectedText=text_get({StringType("question/confirm_open"),global::_app->project_name}).ToStr().QStr();
 				const QString cancelText=text_get({StringType("question/cancel")}).ToStr().QStr();
 				bool modalSeen=false, expectedModal=false;
@@ -7321,32 +7321,22 @@ namespace CppProject
 				std::fprintf(stderr,"native smoke bake dirty %s open=%d modal=%d expected=%d\n",
 					label,int(opened),int(modalSeen),int(expectedModal));
 				std::fflush(stderr);
-				check(opened && !modalSeen && !expectedModal && global::_app->project_file==StringType(target) &&
-					!global::_app->project_changed && ObjTypeOpt(obj_timeline,save_id_find(StringType(targetCamera)).ToInt()) &&
-					read(source)==saved && read(target)==targetBytes,QString(label)+" did not reproduce silent open");
-				check(project_load(scope,StringType(source),true),"cannot reopen native smoke bake discarded source");
-				cube=select();
-				check((cube->smoke_sim_baked>0)==savedBaked && global::_app->timeline_marker==1 &&
-					!global::_app->project_changed && !(cube->smoke_sim_live_preview>0) && read(source)==saved,
-					QString(label)+" old baked flag not restored");
+				check(!opened && modalSeen && expectedModal &&
+					!ObjTypeOpt(obj_timeline,save_id_find(StringType(targetCamera)).ToInt()),
+					QString(label)+" did not cancel the expected confirmation");
+				checkState(saved,wantedBaked,hc,hp,true,QString(label));
 				exactCache();
 			};
 			const auto bakeCount=global::_app->history_amount,bakePos=global::_app->history_pos;
 			bake();
 			readCache();
-			cleanState(unbaked,true,bakeCount,bakePos,"first bake");
+			checkState(unbaked,true,bakeCount,bakePos,true,"first bake");
 			const QImage bakedAtlas=atlas("baked-first");
-			std::fprintf(stderr,"native smoke bake dirty bake flag=1 dirty=0 frames=3\n");
-			opensWithoutPrompt("bake",unbaked,false);
-			check(volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
-				"native discarded bake unexpectedly used owned cache with saved flag off");
-			const auto secondCount=global::_app->history_amount,secondPos=global::_app->history_pos;
-			bake();
-			exactCache();
-			cleanState(unbaked,true,secondCount,secondPos,"rebake");
-			check(atlas("rebaked")==bakedAtlas,"native rebake density differed");
+			std::fprintf(stderr,"native smoke bake dirty bake flag=1 dirty=1 frames=3\n");
+			cancelOpen("bake",unbaked,true,bakeCount,bakePos);
+			check(atlas("bake-cancel")==bakedAtlas,"native cancelled open changed baked density");
 			check(project_save(scope) && !global::_app->project_changed,"native explicit baked flag save failed");
-			const QByteArray baked=read(source);
+			QByteArray baked=read(source);
 			QJsonObject wantedBaked=sourceCube;
 			wantedBaked["smoke_sim_baked"]=true;
 			check(row(baked,cubeId)==wantedBaked && row(baked,sourceCamera)==sourceCameraRow &&
@@ -7358,7 +7348,7 @@ namespace CppProject
 			exactCache();
 			const auto refreshedCount=global::_app->history_amount,refreshedPos=global::_app->history_pos;
 			bake();
-			cleanState(baked,true,refreshedCount,refreshedPos,"already-baked refresh");
+			checkState(baked,true,refreshedCount,refreshedPos,false,"already-baked refresh");
 			exactCache();
 			check(atlas("baked-refresh")==bakedAtlas,"native already-baked runtime refresh differed");
 			std::fprintf(stderr,"native smoke bake dirty already-baked runtime refresh stayed clean\n");
@@ -7367,34 +7357,51 @@ namespace CppProject
 				check(cube->smoke_sim_baked>0 && smoke_simulation_info(cube->id).Value(4)>0,
 					QString(label)+" baked control missing");
 				action();
-				cleanState(baked,false,hc,hp,QString(label));
+				checkState(baked,false,hc,hp,true,QString(label));
 				exactCache();
 				check(smoke_simulation_info(cube->id).Value(4)==0 &&
 					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
 					QString(label)+" did not clear baked runtime state");
-				std::fprintf(stderr,"native smoke bake dirty %s flag=0 dirty=0 retained frames=3\n",label);
-				opensWithoutPrompt(label,baked,true);
-				check(atlas(QString("restored-")+label)==bakedAtlas,
-					QString(label)+" discarded clear did not restore old native atlas");
+				std::fprintf(stderr,"native smoke bake dirty %s flag=0 dirty=1 retained frames=3\n",label);
+				cancelOpen(label,baked,false,hc,hp);
+				check(smoke_simulation_info(cube->id).Value(4)==0 &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
+					QString(label)+" cancelled open changed cleared runtime state");
+				check(project_save(scope) && !global::_app->project_changed,QString(label)+" explicit clear save failed");
+				const QByteArray resetBytes=read(source);
+				check(row(resetBytes,cubeId)==sourceCube && row(resetBytes,sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,QString(label)+" explicit clear save changed unrelated rows");
+				check(project_load(scope,StringType(source),true),QString(label)+" explicit clear reopen failed");
+				cube=select();
+				check(!(cube->smoke_sim_baked>0) && !(cube->smoke_sim_live_preview>0) &&
+					volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
+					!global::_app->project_changed && read(source)==resetBytes,
+					QString(label)+" explicit clear was not preserved on reopening");
+				exactCache();
+				std::fprintf(stderr,"native smoke bake dirty %s explicit clear saved and reopened\n",label);
+				const auto count=global::_app->history_amount,pos=global::_app->history_pos;
+				bake();
+				checkState(resetBytes,true,count,pos,true,QString(label)+" rebake");
+				exactCache();
+				check(atlas(QString("rebaked-")+label)==bakedAtlas,QString(label)+" rebake density differed");
+				check(project_save(scope) && !global::_app->project_changed &&
+					row(read(source),cubeId)==wantedBaked && row(read(source),sourceCamera)==sourceCameraRow &&
+					read(target)==targetBytes,QString(label)+" rebake save changed unrelated rows");
+				baked=read(source);
 			};
 			clearBaked("reset",[]{ action_tl_frame_smoke_reset(); });
 			clearBaked("free",[]{ action_tl_frame_smoke_bake_free(); });
-			const auto finalCount=global::_app->history_amount,finalPos=global::_app->history_pos;
-			action_tl_frame_smoke_reset();
-			cleanState(baked,false,finalCount,finalPos,"explicit reset");
+			action_tl_frame_smoke_enabled(scope,false);
+			check(cube->smoke_sim_baked>0 && project_save(scope) && !global::_app->project_changed,
+				"native disabled stale baked control missing");
+			const QByteArray disabled=read(source);
+			check(!row(disabled,cubeId).contains("smoke_sim_baked"),"native disabled flag unexpectedly serialized");
+			const auto disabledCount=global::_app->history_amount,disabledPos=global::_app->history_pos;
+			action_tl_frame_smoke_bake_free();
+			checkState(disabled,false,disabledCount,disabledPos,false,"disabled free");
 			exactCache();
-			check(project_save(scope) && !global::_app->project_changed,"explicit reset save failed");
-			const QByteArray resetBytes=read(source);
-			check(row(resetBytes,cubeId)==sourceCube && row(resetBytes,sourceCamera)==sourceCameraRow &&
-				read(target)==targetBytes,"explicit reset save changed unrelated rows");
-			check(project_load(scope,StringType(source),true),"explicit reset reopen failed");
-			cube=select();
-			check(!(cube->smoke_sim_baked>0) && !(cube->smoke_sim_live_preview>0) &&
-				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0 &&
-				!global::_app->project_changed && read(source)==resetBytes,
-				"explicit reset was not preserved on reopening");
-			exactCache();
-			std::fprintf(stderr,"native smoke bake/reset/free silently lose authored flag; explicit saves persist flag, owned cache unchanged\n");
+			std::fprintf(stderr,"native smoke bake dirty disabled free stayed clean\n");
+			std::fprintf(stderr,"native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged\n");
 			std::fflush(stderr);
 			qApp->exit(0);
 		}

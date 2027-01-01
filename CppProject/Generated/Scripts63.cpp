@@ -151,6 +151,9 @@ namespace CppProject
 			
 			
 			self->part_of = value_get_save_id(DsMap(map).Value(/*"part_of"*/ STR(3439)), self->part_of);
+			if (self->part_of != null_ && (global::load_format >= e_project_FORMAT_122 ||
+				self->type == e_tl_type_EQUIPMENT || self->type == e_tl_type_SPECIAL_BLOCK))
+				self->part_root = value_get_save_id(DsMap(map).Value(/*"part_root"*/ STR(3442)), self->part_root);
 			self->block_build_name = value_get_string(DsMap(map).Value(/*"block_build_name"*/ STR(3440)), /*""*/ STR(0));
 			self->block_build_state = value_get_state_vars(DsMap(map).Value(/*"block_build_state"*/ STR(3441)));
 			if (self->block_build_name != /*""*/ STR(0))
@@ -176,8 +179,6 @@ namespace CppProject
 					self->model_name = value_get_string(DsMap(modelmap).Value(/*"name"*/ STR(1383)), /*""*/ STR(0));
 					self->model_state = value_get_state_vars(DsMap(modelmap).Value(/*"state"*/ STR(1384)));
 				}
-				if (self->part_of != null_)
-					self->part_root = value_get_save_id(DsMap(map).Value(/*"part_root"*/ STR(3442)), self->part_root);
 				self->pattern_type = value_get_string(DsMap(map).Value(/*"pattern_type"*/ STR(1453)), self->pattern_type);
 				if (global::load_format < e_project_FORMAT_200_PRE_5)
 				{

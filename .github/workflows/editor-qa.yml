@@ -662,6 +662,17 @@ jobs:
             grep -F 'PATH_FOLLOWER_DIRECT duplicate order nonplain dangling exact' "$smoke/path-follower.log"
             grep -F 'PATH_FOLLOWER_REASSIGN owner undo redo exact render reopen' "$smoke/path-follower.log"
             grep -F 'native path follower fanout exact evaluation render history and reopen passed' "$smoke/path-follower.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SCENERY_PART_ROOT_TEST=1 timeout 180 xvfb-run -a -e "$smoke/scenery-part-root-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/scenery-part-root.log" 2>&1
+            for ownership_phase in before first reload second; do
+              grep -Fx "SCENERY_PART_ROOT_RUNTIME $ownership_phase direct=8/8 nested=21/21 selected_owner=1" "$smoke/scenery-part-root.log"
+              grep -Fx "SCENERY_PART_ROOT_SAVED $ownership_phase owners=29/29" "$smoke/scenery-part-root.log"
+            done
+            grep -Fx 'SCENERY_PART_ROOT_CREATE before blocked=1 created=0 history=0' "$smoke/scenery-part-root.log"
+            grep -Fx 'SCENERY_PART_ROOT_CREATE second blocked=1 created=0 history=0' "$smoke/scenery-part-root.log"
+            grep -Fx 'SCENERY_PART_ROOT_SELECTION owner=1' "$smoke/scenery-part-root.log"
+            grep -Fx 'SCENERY_PART_ROOT_RESULT first=1/1 reload=1/1 second=1/1 semantic=1/1/1 blocked=1 second_bytes=1' "$smoke/scenery-part-root.log"
+            grep -Fx 'native scenery part_root ownership selection history and repeated reopen passed' "$smoke/scenery-part-root.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_MAP_TEST=1 timeout 180 xvfb-run -a -e "$smoke/map-row-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/map-row.log" 2>&1
             grep -F 'native minecraft map exact row palette alpha render save reopen passed gl=1' "$smoke/map-row.log"

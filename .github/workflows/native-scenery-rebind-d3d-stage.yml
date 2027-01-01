@@ -1,0 +1,200 @@
+name: native scenery rebind d3d benchmark
+
+on:
+  push:
+    branches: [native-storage-integration]
+    paths:
+      - '.github/workflows/native-scenery-rebind-d3d-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+      - 'CppProject/Generated/Scripts98.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-scenery-rebind-d3d-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d scenery rebind benchmark
+        timeout-minutes: 75
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-scenery-rebind"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = "$env:RUNNER_TEMP\editor-install"
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          $env:HOMEDRIVE = [System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH = $profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          }
+          $env:QT_HASH_SEED = "0"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          $env:MINEIMATOR_NATIVE_SCENERY_REBIND_TEST = "1"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(4200000)) { throw "native scenery rebind benchmark timed out" }
+            if ($proc.ExitCode -ne 0) { throw "native scenery rebind benchmark failed: $($proc.ExitCode)" }
+            $result=Get-Content -Raw -LiteralPath $stderr
+            foreach ($marker in @('SCENERY_REBIND_PALETTE','SCENERY_REBIND_CONTROL ordered exact fallback duplicate negative fractional boundary malformed exact','SCENERY_REBIND_CHANGED retained key attachment IDs reduced extraction undo redo render reopen exact','native scenery rebind exact ordering geometry history render and reopen passed')) {
+              if (!$result.Contains($marker)) { throw "missing native exact marker: $marker" }
+            }
+            if ($result.Contains('native scenery rebind failed:')) { throw "native fixture failure" }
+            foreach($n in @(256,1024)) {
+              $fixture=@(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter "scenery-rebind-$n-*")
+              if ($fixture.Count -ne 1) { throw "expected one retained scenery fixture $n" }
+              $labels=if ($n -eq 256) {@('reference','reference-repeat','hidden','restored','phase-0','phase-1','phase-2','phase-3')} else {@('changed-0','changed-1','persisted-0','persisted-1','reopen')}
+              foreach($label in $labels) {
+                $file=Join-Path $fixture[0].FullName "$label.png"
+                if (!(Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "missing PNG witness $label" }
+              }
+            }
+            $rows=[regex]::Matches($result,'SCENERY_REBIND_ABBA fixture=(-?\d+) phase=(\d+) candidate=(\d+) reload_ms=([\d.]+) match_ms=([\d.]+) capture_ms=([\d.]+) probes=(\d+) indexed=(\d+) matched=(\d+)')
+            if ($rows.Count -ne 24) { throw "wrong ABBA inventory: $($rows.Count)" }
+            $seen=@{}
+            foreach($m in $rows) {
+              $n=[int]$m.Groups[1].Value;$phase=[int]$m.Groups[2].Value;$candidate=[int]$m.Groups[3].Value
+              $key="$n/$phase"
+              if ($seen.ContainsKey($key) -or $n -notin @(8,128,256,1024,2048,-1) -or $phase -notin @(0,1,2,3)) { throw "unexpected ABBA row $key" }
+              $expected=if ($phase -in @(1,2)) {1} else {0}
+              if ($candidate -ne $expected) { throw "wrong candidate order $key" }
+              $numbers=@(4..6 | ForEach-Object {[double]::Parse($m.Groups[$_].Value,[Globalization.CultureInfo]::InvariantCulture)})
+              if ($numbers[0] -le 0 -or $numbers[1] -lt 0 -or $numbers[2] -lt $numbers[0]) { throw "invalid native timing $key" }
+              $probes=[long]$m.Groups[7].Value;$indexed=[long]$m.Groups[8].Value;$matched=[long]$m.Groups[9].Value
+              if ($matched -ne ([Math]::Max($n,0)*3)) { throw "wrong match multiplicity $key" }
+              if ($n -gt 0) {
+                if ($probes -le 0 -or $numbers[1] -le 0) { throw "missing actual match probes $key" }
+              } elseif ($probes -ne 0) { throw "unexpected static match probes $key" }
+              if ($candidate -and $n -ge 256) {
+                if ($indexed -le 0) { throw "missing actual indexed match $key" }
+              } elseif ($indexed -ne 0) { throw "unexpected indexed match $key" }
+              $seen[$key]=@{reload=$numbers[0];match=$numbers[1];capture=$numbers[2];matched=$matched}
+              Write-Output $m.Value
+            }
+            $summary=foreach($n in @(8,128,256,1024,2048,-1)) {
+              $r0=$seen["$n/0"];$r1=$seen["$n/1"];$r2=$seen["$n/2"];$r3=$seen["$n/3"]
+              foreach ($metric in @('reload','match','capture')) {
+                $a=($r0[$metric]+$r3[$metric])/2
+                $b=($r1[$metric]+$r2[$metric])/2
+                if ($metric -ne 'match' -and $b -gt ($a+[Math]::Max(1.0,.05*$a))) { throw "native $metric regression fixture=$n $a -> $b" }
+                if ($n -eq 2048 -and $metric -eq 'reload' -and ($b -gt .95*$a -or [Math]::Max($r1[$metric],$r2[$metric]) -ge [Math]::Min($r0[$metric],$r3[$metric]))) { throw "no repeatable whole reload gain $a -> $b" }
+                $change=if($a -gt 0){(($b/$a)-1)*100}else{0}
+                "SCENERY_REBIND_SUMMARY fixture=$n metric=$metric a_ms=$a b_ms=$b change_pct=$change"
+              }
+            }
+            $summary | Tee-Object -FilePath (Join-Path $root "performance.log")
+            Write-Output 'SCENERY_REBIND_PERFORMANCE_GATE passed'
+            $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            $proc.WaitForExit()
+            Get-Content -LiteralPath $stderr -Tail 160 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+          }
+      - name: save native d3d model tree reload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-scenery-rebind-stage
+          path: |
+            ${{ runner.temp }}/native-scenery-rebind/*.log
+            ${{ runner.temp }}/native-scenery-rebind/profile/temp/scenery-rebind-*/*.png
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

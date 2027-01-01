@@ -1,4 +1,4 @@
-name: editor qa combined validated changes
+name: editor qa combined native authoring changes
 
 on:
   workflow_dispatch:
@@ -51,7 +51,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       JOBS: "4"
       QA_SCOPE: full
@@ -388,6 +388,7 @@ jobs:
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
             grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
             grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
+            grep -F 'native keyframe start index exact move scale collision history and reopen passed' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -438,6 +439,11 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/smoke-shapes.log" 2>&1
             grep -F 'native smoke shape atlas ' "$smoke/smoke-shapes.log"
             grep -F 'native smoke shapes preserve authored controls and exact first-step density atlas on reopen' "$smoke/smoke-shapes.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SMOKE_DIRTY_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-dirty-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/smoke-dirty.log" 2>&1
+            grep -F 'native smoke dirty after density edit dirty=1 value=2.25 marker=7.00' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke dirty open result=0 modal=1 expected=1' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke controls mark only authored edits dirty; open cancel preserves edit, explicit save and reopen preserve unrelated rows' "$smoke/smoke-dirty.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-bake-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/smoke-bake.log" 2>&1
             grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/smoke-bake.log"
@@ -667,6 +673,8 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
+            ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
+            ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
           if-no-files-found: warn
 
       - name: independent native production suites

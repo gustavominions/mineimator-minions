@@ -15,6 +15,8 @@
 namespace CppProject
 {
 	void RequestLightTemperatureEditor(obj_timeline* light);
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -1371,6 +1373,18 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/strength"*/ STR(4623), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_strength, ID_action_tl_frame_light_strength);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_down"), sVar(dx), sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 0.5);
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_up"), sVar(dx) + width + 8.0, sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 2.0);
+				tab_next(self);
+			}
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/volume_strength"*/ STR(4624), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_VOLUME_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_volume_strength, ID_action_tl_frame_light_volume_strength);
 		tab_next(self);
@@ -1411,6 +1425,16 @@ namespace CppProject
 				tab_control_textfield_group(self, true);
 				draw_textfield_group(self, /*"frame_editor/light/gobo/repeat"*/ STR(4631), sVar(dx), sVar(dy), sVar(dw), null_, null_, null_, snap_min, true, IntType(1), IntType(3));
 				tab_next(self);
+				if (global::tl_edit_amount == IntType(1))
+					if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+						light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+					{
+						tab_control_button_label(self);
+						if (draw_button_label(self, StringType("frame_editor/light/gobo/center_crop"),
+							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+							ApplyLightGoboCenterCrop(light);
+						tab_next(self);
+					}
 			}
 		}
 		sInt(context_menu_group_temp) = null_;

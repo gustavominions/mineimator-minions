@@ -5548,6 +5548,14 @@
 		"sky_color": "Sky",
 		"sky_clouds_color": "Clouds",
 		"sunlight_color": "Sunlight",
+		"sunlight_temperature": "Sunlight base color from temperature",
+		"sunlight_temperature/": {
+			"2700": "2700 K",
+			"3200": "3200 K",
+			"5600": "5600 K",
+			"6500": "6500 K",
+			"8000": "8000 K"
+		},
 		"ambient_color": "Ambient",
 		"night_sky_color": "Sky",
 		"night_sky_clouds_color": "Clouds",
@@ -6261,6 +6269,8 @@
 				"custom": "Custom temperature..."
 			},
 			"strength": "Strength",
+			"strength_stop_down": "-1 stop (half)",
+			"strength_stop_up": "+1 stop (double)",
 			"volume_strength": "Volume strength",
 			"specular_strength": "Specular strength",
 			"size": "Size",
@@ -6277,6 +6287,7 @@
 			"spot_radius": "Spot radius",
 			"gobo/": {
 				"texture": "Gobo texture",
+				"center_crop": "Center crop to beam",
 				"offset": "Offset",
 				"offset/": {
 					"x": "Horizontal",

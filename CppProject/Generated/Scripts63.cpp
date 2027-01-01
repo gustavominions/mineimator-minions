@@ -15,6 +15,8 @@
 #include "Render/GradePresetFile.hpp"
 #include "Render/MaterialMapInspector.hpp"
 #include "Render/CameraLensService.hpp"
+#include <algorithm>
+#include <vector>
 
 namespace CppProject
 {
@@ -372,6 +374,53 @@ namespace CppProject
 			texttemplatesettings = value_get_real(DsMap(map).Value(/*"text_template_settings"*/ STR(3458)), false);
 			if (ds_map_valid(kfmap))
 			{
+				bool sparseOrder = false;
+				IntType maxFrame = 0;
+				std::vector<std::pair<IntType, IntType>> sparseFrames;
+				const auto* frameMap = FindSubAssetOpt(StringHashMap, Map, kfmap.ToInt());
+				bool wide = false;
+				if (frameMap)
+					for (auto it = frameMap->hash.constBegin(); it != frameMap->hash.constEnd(); ++it)
+						if (it.key().GetLength() >= 4)
+						{
+							wide = true;
+							break;
+						}
+				if (wide)
+				{
+					sparseOrder = true;
+					for (auto it = frameMap->hash.constBegin(); it != frameMap->hash.constEnd(); ++it)
+					{
+						const QString text = it.key().QStr();
+						if (text.isEmpty() || text.size() > 7 ||
+							(text.size() > 1 && text.at(0) == QLatin1Char('0')))
+						{
+							sparseOrder = false;
+							break;
+						}
+						IntType frame = 0;
+						for (QChar c : text)
+						{
+							const int digit = int(c.unicode()) - int('0');
+							if (digit < 0 || digit > 9)
+							{
+								sparseOrder = false;
+								break;
+							}
+							frame = frame * 10 + digit;
+						}
+						if (!sparseOrder || frame > 1000000)
+						{
+							sparseOrder = false;
+							break;
+						}
+						maxFrame = std::max(maxFrame, frame);
+					}
+					sparseOrder = sparseOrder && maxFrame + 1 >= 4096 &&
+						maxFrame + 1 >= IntType(frameMap->hash.size()) * 128;
+					if (sparseOrder)
+						sparseFrames.reserve(size_t(frameMap->hash.size()));
+				}
 				VarType key = ds_map_find_first((IntType)(kfmap));
 				self->keyframe_array = IntType(0);
 				while (!is_undefined(key))
@@ -412,15 +461,29 @@ namespace CppProject
 							self->value[e_value_TEXT_CUSTOM_ALIGNMENT] = true;
 							self->value[e_value_TEXT_CUSTOM_OUTLINE] = true;
 						}
-						static_cast<obj_timeline*>(Obj(self.otherId))->keyframe_array[self->position] = self->id;
+						if (sparseOrder)
+							sparseFrames.emplace_back(IntType(self->position), self->id);
+						else
+							static_cast<obj_timeline*>(Obj(self.otherId))->keyframe_array[self->position] = self->id;
 					}
 					
 					key = ds_map_find_next((IntType)(kfmap), key);
 				}
 				
-				for (IntType i = IntType(0); i < array_length(VarType::CreateRef(self->keyframe_array)); i++)
-					if (self->keyframe_array.Value(i) > IntType(0))
-						ds_list_add({ self->keyframe_list, self->keyframe_array.Value(i) });
+				if (sparseOrder)
+				{
+					std::stable_sort(sparseFrames.begin(), sparseFrames.end(),
+						[](const auto& a, const auto& b) { return a.first < b.first; });
+					for (size_t i = 0; i < sparseFrames.size(); ++i)
+						if (i + 1 == sparseFrames.size() || sparseFrames[i].first != sparseFrames[i + 1].first)
+							ds_list_add({ self->keyframe_list, sparseFrames[i].second });
+				}
+				else
+				{
+					for (IntType i = IntType(0); i < array_length(VarType::CreateRef(self->keyframe_array)); i++)
+						if (self->keyframe_array.Value(i) > IntType(0))
+							ds_list_add({ self->keyframe_list, self->keyframe_array.Value(i) });
+				}
 			}
 			if (self->type == e_tl_type_ENVIRONMENT && global::load_format < e_project_FORMAT_210)
 			{

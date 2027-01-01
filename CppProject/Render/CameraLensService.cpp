@@ -202,7 +202,7 @@ namespace CppProject::CameraLens
 		}
 
 		bool FocusContext(obj_timeline* camera, obj_timeline* target, FocusReading& out,
-			obj_timeline*& effect, obj_keyframe*& key, QString& error)
+			obj_timeline*& effect, obj_keyframe*& key, QString& error, bool edit)
 		{
 			if (!global::_app || !target || target == camera || target->type == e_tl_type_CAMERA_EFFECT ||
 				target->type == e_tl_type_AUDIO_TRACK || target->type == e_tl_type_MODIFIER ||
@@ -218,9 +218,10 @@ namespace CppProject::CameraLens
 				return false;
 			const double frame = global::_app->timeline_marker.ToReal();
 			key = FindKeyframe(effect, frame);
-			if (!effect->animated || effect->lock || !key)
+			if (!effect->animated || !key || (edit && (camera->lock || effect->lock)))
 			{
-				error = "Choose an unlocked existing depth-of-field keyframe at the current marker.";
+				error = edit ? "Choose an unlocked existing depth-of-field keyframe at the current marker." :
+					"Choose an existing depth-of-field keyframe at the current marker.";
 				return false;
 			}
 			const VecType origin = point3D_copy(camera->world_pos);
@@ -363,12 +364,22 @@ namespace CppProject::CameraLens
 				go->setObjectName("cameraShotListGo");
 				go->setToolTip("Move the paused timeline marker without changing the selected cameras or the pinned lens key.");
 				buttons->addWidget(go);
+				previewCut = new QPushButton("Preview cut (clear selection)",this);
+				previewCut->setObjectName("cameraShotListPreviewCut");
+				previewCut->setToolTip("Go to an exclusive aligned cut and clear all selected timelines and keys so native preview uses its authored camera.");
+				buttons->addWidget(previewCut);
 				layout->addLayout(buttons);
 				connect(previous,&QPushButton::clicked,this,[this] { offset=std::max(0,offset-PageSize); Refresh(); });
 				connect(next,&QPushButton::clicked,this,[this] { offset+=PageSize; Refresh(); });
 				connect(refresh,&QPushButton::clicked,this,[this] { Refresh(); });
-				connect(table,&QTableWidget::itemSelectionChanged,this,[this] { go->setEnabled(table->currentRow()>=0 && !table->selectedItems().isEmpty()); });
+				connect(table,&QTableWidget::itemSelectionChanged,this,[this] {
+					const int row=table->currentRow();
+					const auto* cell=row>=0 && !table->selectedItems().isEmpty() ? table->item(row,0) : nullptr;
+					go->setEnabled(cell != nullptr);
+					previewCut->setEnabled(cell && !cell->data(Qt::UserRole).toString().isEmpty());
+				});
 				connect(go,&QPushButton::clicked,this,[this] { Go(); });
+				connect(previewCut,&QPushButton::clicked,this,[this] { Go(true); });
 				resize(840,420);
 				Refresh();
 			}
@@ -390,11 +401,12 @@ namespace CppProject::CameraLens
 				return names.join(", ");
 			}
 
-			void Go()
+			void Go(bool previewAuthored = false)
 			{
 				if (!global::_app || load_active() || global::frame_inline_target != null_ ||
 					global::_app->window_state != "" || global::_app->window_busy != "" ||
-					global::_app->timeline_playing || global::history_undo || global::history_redo)
+					global::_app->timeline_playing || global::history_undo || global::history_redo ||
+					(previewAuthored && global::_app->timeline_move_obj != null_))
 				{
 					status->setText("Pause playback and finish the editor operation before going to a frame.");
 					return;
@@ -419,11 +431,33 @@ namespace CppProject::CameraLens
 					status->setText("Shot list changed. Select the current frame again.");
 					return;
 				}
+				const auto row=frames[index].toObject();
+				if (previewAuthored && (row["status"].toString() != "exclusive" ||
+					cell->data(Qt::UserRole).toString().isEmpty() ||
+					row["authored_camera_save_id"].toString() != cell->data(Qt::UserRole).toString()))
+				{
+					Refresh();
+					status->setText("Authored cut changed. Select the current exclusive frame again.");
+					return;
+				}
 				ScopeAny app(global::_app->id);
+				if (previewAuthored)
+				{
+					tl_deselect_all();
+					app_update_tl_edit(app);
+				}
 				global::_app->timeline_marker=RealType(frame);
 				app_update_animate(app,false,null_,true);
 				view_changed();
-				status->setText(QString("Timeline marker at frame %1. Camera selection and pinned lens key unchanged.").arg(frame));
+				if (previewAuthored)
+				{
+					Refresh();
+					if (const auto* displayed=table->item(index,0); displayed && displayed->text().toDouble()==frame)
+						table->selectRow(index);
+					status->setText(QString("Authored cut preview at frame %1. Selection cleared; pinned lens key unchanged.").arg(frame));
+				}
+				else
+					status->setText(QString("Timeline marker at frame %1. Camera selection and pinned lens key unchanged.").arg(frame));
 			}
 
 			void Refresh()
@@ -434,6 +468,7 @@ namespace CppProject::CameraLens
 				previous->setEnabled(false);
 				next->setEnabled(false);
 				go->setEnabled(false);
+				previewCut->setEnabled(false);
 				if (!ReadCutSheet(offset, PageSize, result, error))
 				{
 					status->setText(error);
@@ -458,6 +493,8 @@ namespace CppProject::CameraLens
 						Names(row["visible_camera_save_ids"].toArray()),preview,Names(row["missing_camera_save_ids"].toArray())};
 					for (int c=0; c<5; ++c)
 						table->setItem(i,c,new QTableWidgetItem(values[c]));
+					if (row["status"].toString() == "exclusive")
+						table->item(i,0)->setData(Qt::UserRole,row["authored_camera_save_id"].toString());
 				}
 				table->resizeColumnsToContents();
 				status->setText(QString("%1-%2 of %3 authored frames").arg(rows.isEmpty() ? 0 : offset+1)
@@ -473,6 +510,7 @@ namespace CppProject::CameraLens
 			QPushButton* previous;
 			QPushButton* next;
 			QPushButton* go;
+			QPushButton* previewCut;
 		};
 
 		class Editor final : public QDialog
@@ -539,7 +577,13 @@ namespace CppProject::CameraLens
 					if (!ApplyLenses(targets, result, error))
 						status->setText(error);
 					else
+					{
 						status->setText(QString("Lens saved to selected keys (%1 changed).").arg(result["changed"].toInt()));
+						Reading authored;
+						const auto desired = VerticalFov(mm, gate);
+						if (desired && Read(camera, gate, this->frame, authored, error) && authored.verticalFov == *desired)
+							RememberLens(authored.verticalFov);
+					}
 				});
 				auto* exposure = new QLineEdit;
 				exposure->setObjectName("cameraExposureStops");
@@ -568,6 +612,33 @@ namespace CppProject::CameraLens
 						exposureStatus->setText(error);
 					else
 						exposureStatus->setText(result["changed"].toInt() ? "Exposure saved to effect keyframe." : "Exposure is unchanged.");
+				});
+				auto* exposureApplyKeys = new QPushButton("Apply exposure to selected effect keys");
+				exposureApplyKeys->setObjectName("cameraExposureApplyKeys");
+				exposureApplyKeys->setToolTip("Select keys on this camera's light-management effect. One undo restores the batch.");
+				layout->addWidget(exposureApplyKeys);
+				connect(exposureApplyKeys, &QPushButton::clicked, this, [this, exposure, exposureStatus] {
+					bool ok = false;
+					const double stops = exposure->text().toDouble(&ok);
+					if (!ok)
+					{
+						exposureStatus->setText("Enter exposure from -8 to +8 stops.");
+						return;
+					}
+					auto* camera = Target();
+					QVector<ExposureTarget> targets;
+					if (auto* effect = DirectCameraEffect(camera, e_cam_fx_LIGHT_MANAGEMENT))
+						if (const auto* keys = FindList(effect->keyframe_list))
+							for (const auto& entry : keys->vec)
+								if (auto* key = ObjTypeOpt(obj_keyframe, entry.value.ToInt());
+									key && key->timeline == effect->id && key->selected)
+									targets.push_back({camera, key->position.ToReal(), stops});
+					QJsonObject result;
+					QString error;
+					if (!ApplyExposures(targets, result, error))
+						exposureStatus->setText(error);
+					else
+						exposureStatus->setText(QString("Exposure saved to selected effect keys (%1 changed).").arg(result["changed"].toInt()));
 				});
 				auto* focusLabel = new QLabel("Focus at current marker (target pivot)");
 				layout->addWidget(focusLabel);
@@ -674,7 +745,15 @@ namespace CppProject::CameraLens
 				QString error;
 				if (Read(camera, DefaultSensorHeight, frame, reading, error) ||
 					Read(camera, DefaultSensorHeight, std::nullopt, reading, error))
+				{
 					focal->setText(QString::number(reading.focal, 'g', 17));
+					RememberLens(reading.verticalFov);
+				}
+				else
+				{
+					committedFocal = focal->text();
+					committedSensor = sensor->text();
+				}
 				connect(presets, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
 					const int mm = presets->itemData(index).toInt();
 					if (mm > 0)
@@ -696,7 +775,10 @@ namespace CppProject::CameraLens
 					else if (!Apply(Target(), this->frame, mm, gate, result, changed, error))
 						status->setText(error);
 					else
+					{
 						status->setText(changed ? "Lens saved to camera keyframe." : "Lens is unchanged.");
+						RememberLens(result.verticalFov);
+					}
 					Preview();
 				});
 				Preview();
@@ -707,7 +789,34 @@ namespace CppProject::CameraLens
 				return Target() == camera && requestedFrame == frame;
 			}
 
+			void RefreshLens()
+			{
+				if (focal->text() == committedFocal && sensor->text() == committedSensor)
+				{
+					bool ok = false;
+					const double gate = sensor->text().toDouble(&ok);
+					Reading current;
+					QString error;
+					if (ok && Read(Target(), gate, frame, current, error) &&
+						(!committedFov || current.verticalFov != *committedFov))
+					{
+						const QSignalBlocker block(presets);
+						presets->setCurrentIndex(0);
+						focal->setText(QString::number(current.focal, 'g', 17));
+						RememberLens(current.verticalFov);
+					}
+				}
+				Preview();
+			}
+
 		private:
+			void RememberLens(double fov)
+			{
+				committedFov = fov;
+				committedFocal = focal->text();
+				committedSensor = sensor->text();
+			}
+
 			obj_timeline* Target() const
 			{
 				auto* camera = ObjTypeOpt(obj_timeline, cameraId);
@@ -747,6 +856,8 @@ namespace CppProject::CameraLens
 			IntType cameraId;
 			QString saveId;
 			double frame;
+			std::optional<double> committedFov;
+			QString committedFocal, committedSensor;
 			QComboBox* presets = nullptr;
 			QLineEdit* focal = nullptr;
 			QLineEdit* sensor = nullptr;
@@ -1028,8 +1139,9 @@ namespace CppProject::CameraLens
 				return false;
 			}
 			const IntType index = ds_list_find_index(effect->keyframe_list, key->id);
-			const double value = std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			const double previous = key->value.Value(e_value_CAM_FX_EXPOSURE).ToReal();
+			const double value = previous > 0 && input.stops == std::log2(previous) ?
+				previous : std::round(std::exp2(input.stops) * 100000.0) / 100000.0;
 			if (index < 0 || !std::isfinite(previous) || previous < 0 ||
 				tl_value_clamp_constraint(ScopeAny(effect->id), e_value_CAM_FX_EXPOSURE,
 					tl_value_clamp(e_value_CAM_FX_EXPOSURE, RealType(value))).ToReal() != value)
@@ -1254,7 +1366,7 @@ namespace CppProject::CameraLens
 	{
 		obj_timeline* effect = nullptr;
 		obj_keyframe* key = nullptr;
-		return FocusContext(camera, target, out, effect, key, error);
+		return FocusContext(camera, target, out, effect, key, error, false);
 	}
 
 	bool ApplyFocus(obj_timeline* camera, obj_timeline* target, FocusReading& out, bool& changed, QString& error)
@@ -1262,7 +1374,7 @@ namespace CppProject::CameraLens
 		changed = false;
 		obj_timeline* effect = nullptr;
 		obj_keyframe* key = nullptr;
-		if (!FocusContext(camera, target, out, effect, key, error))
+		if (!FocusContext(camera, target, out, effect, key, error, true))
 			return false;
 		if (out.depth == out.previousDepth)
 			return true;
@@ -1468,6 +1580,7 @@ namespace CppProject::CameraLens
 			return nullptr;
 		if (editor && editor->Matches(camera, frame))
 		{
+			editor->RefreshLens();
 			editor->show();
 			editor->raise();
 			return editor;

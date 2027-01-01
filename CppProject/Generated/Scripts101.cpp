@@ -280,7 +280,11 @@ namespace CppProject
 				val = sArr(value_default).ValueRef(vid);
 		
 		
-		val = tl_value_clamp_constraint(self, vid, val);
+		if (((vid >= e_value_POS_X && vid <= e_value_POS_Z) ||
+			(vid >= e_value_ROT_X && vid <= e_value_ROT_Z) ||
+			(vid >= e_value_BEND_ANGLE_X && vid <= e_value_BEND_ANGLE_Z) ||
+			(vid >= e_value_SCA_X && vid <= e_value_SCA_Z)))
+			val = tl_value_clamp_constraint(self, vid, val);
 		if (oldval != val)
 		{
 			IntType updateflags = e_tl_update_LOCAL;

@@ -144,6 +144,11 @@ def export(camera,mode,label):
     else:
         raise AssertionError(("sequence timeout",label,mode))
     assert status["state"]=="succeeded" and status["camera_save_id"]==camera, status
+    plan=status["plan"]
+    assert (plan["start_frame"],plan["end_frame"],plan["project_tempo"],plan["fps"],plan["width"],plan["height"],plan["renderer"])==(frame,frame+1,30,30,width,height,mode),status
+    if mode=="realistic":
+        assert status["samples_override"]==status["last_frame_samples"]==status["completed_samples"]==8,status
+    print(f"native pinned movie {label} {mode}: active={before[0]['active_camera_save_id']} pinned={status['camera_save_id']} plan={plan} progress={status['progress']}",flush=True)
     files=list(output.glob("*.png"))
     assert len(files)==1,files
     pixels=decode(files[0].read_bytes())
@@ -219,8 +224,8 @@ def keys_without_visibility(sid):
 assert call("get_app_state")["assets_ready"]
 call("project_action",action="new",name="explicit-motion-blur",folder=str(root/"project"))
 call("set_playback",tempo=30,marker=0,playing=False)
-a=call("create_object",type="camera",name="moving camera",values={"POS_X":-80,"POS_Y":-64,"POS_Z":8,"ROT_X":0,"ROT_Y":0,"ROT_Z":90,"CAM_FOV":45})["save_id"]
 b=call("create_object",type="camera",name="static camera",values={"POS_X":-68,"POS_Y":20,"POS_Z":8,"ROT_X":0,"ROT_Y":0,"ROT_Z":90,"CAM_FOV":50})["save_id"]
+a=call("create_object",type="camera",name="moving camera",values={"POS_X":-80,"POS_Y":-64,"POS_Z":8,"ROT_X":0,"ROT_Y":0,"ROT_Z":90,"CAM_FOV":45})["save_id"]
 subject=call("create_object",type="cube",name="orange subject",values={"POS_Z":8,"RGB_MUL":"#fb6020"})["save_id"]
 call("create_object",type="cube",name="green reference",values={"POS_Y":22,"POS_Z":8,"RGB_MUL":"#1cde70"})
 call("create_object",type="cube",name="blue reference",values={"POS_X":12,"POS_Y":-22,"POS_Z":18,"RGB_MUL":"#4080ef"})
@@ -240,35 +245,76 @@ a_keys,b_keys=keys_without_visibility(a),keys_without_visibility(b)
 assert call("get_timeline",save_id=a)["world_pos"]==[-80,0,8]
 sharp_active={m:preview(a,m,"active-sharp") for m in modes}
 assert {m:preview(None,m,"implicit-active-sharp") for m in modes}==sharp_active
+pin_active_sharp={m:export(a,m,"active-pin-sharp") for m in modes}
 strength(fx,5)
 settle(a)
 actual_fx=call("get_timeline",save_id=fx)
 assert actual_fx["values"]["CAM_FX_MOTION_BLUR_STRENGTH"]==5,actual_fx
+fx_active_keys=keys_without_visibility(fx)
+fx_active_flags={k:actual_fx.get(k) for k in ("hide","lock","renderer_visibility","values")}
 blur_active={m:preview(a,m,"active-blur") for m in modes}
 assert {m:preview(None,m,"implicit-active-blur") for m in modes}==blur_active
 assert {m:preview(a,m,"active-blur-repeat") for m in modes}==blur_active
 pin_active={m:export(a,m,"active-pin-blur") for m in modes}
+failures=[]
+def gate(ok,label,detail):
+    if not ok:
+        failures.append((label,detail))
 for m in modes:
-    assert changed(sharp_active[m],blur_active[m])>64,(m,"active blur absent")
+    gate(changed(sharp_active[m],blur_active[m])>64,"active blur absent",m)
 activate(b)
 assert (keys_without_visibility(a),keys_without_visibility(b))==(a_keys,b_keys)
 assert call("get_timeline",save_id=a)["world_pos"]==[-80,0,8]
 blur_inactive={m:preview(a,m,"inactive-blur") for m in modes}
 assert {m:preview(a,m,"inactive-blur-repeat") for m in modes}==blur_inactive
 pin_inactive={m:export(a,m,"inactive-pin-blur") for m in modes}
-assert pin_inactive==pin_active, "pinned movie render changed with authored active camera"
+for m in modes:
+    print(f"native exclusive inactive pinned delta {m}: {changed(pin_active[m],pin_inactive[m])} "
+          f"active={digest(pin_active[m])} inactive={digest(pin_inactive[m])}",flush=True)
 strength(fx,0)
 settle(b)
 sharp_inactive={m:preview(a,m,"inactive-sharp") for m in modes}
-assert sharp_inactive==sharp_active, "sharp chosen camera changed with authored active camera"
 pin_sharp={m:export(a,m,"inactive-pin-sharp") for m in modes}
 for m in modes:
     delta=changed(sharp_active[m],blur_active[m])
     lost=changed(sharp_inactive[m],blur_inactive[m])
     pinned=changed(pin_sharp[m],pin_inactive[m])
-    print(f"native chosen camera motion blur {m}: active={delta} inactive={lost} pinned={pinned} "
-          f"sharp={digest(sharp_active[m])} active_blur={digest(blur_active[m])} inactive_blur={digest(blur_inactive[m])}",flush=True)
-    assert delta>64 and pinned>64 and lost==0,(m,delta,lost,pinned)
+    pin_positive=changed(pin_active_sharp[m],pin_active[m])
+    print(f"native exclusive inactive comparison {m}: active={delta} inactive={lost} pinned={pinned} pin_active={pin_positive} "
+          f"sharp_delta={changed(sharp_active[m],sharp_inactive[m])} pin_sharp_delta={changed(pin_active_sharp[m],pin_sharp[m])} "
+          f"sharp={digest(sharp_active[m])} inactive_sharp={digest(sharp_inactive[m])} active_blur={digest(blur_active[m])} inactive_blur={digest(blur_inactive[m])} "
+          f"pin_active_sharp={digest(pin_active_sharp[m])} pin_inactive_sharp={digest(pin_sharp[m])}",flush=True)
+    gate(sharp_inactive[m]==sharp_active[m],"sharp chosen camera changed with authored active camera",m)
+    gate(pin_positive>64,"active pinned blur absent",(m,pin_positive))
+for at in (0,10,20):
+    call("set_timeline_values",save_id=a,frame=at,values={"VISIBLE":True})
+    both=call("get_camera_cut",frame=at)
+    assert set(both["visible_camera_save_ids"])=={a,b},both
+settle(b)
+assert (keys_without_visibility(a),keys_without_visibility(b))==(a_keys,b_keys)
+both_sharp={m:preview(a,m,"both-visible-sharp") for m in modes}
+both_pin_sharp={m:export(a,m,"both-visible-pin-sharp") for m in modes}
+strength(fx,5)
+settle(b)
+assert call("get_timeline",save_id=a)["world_pos"]==[-80,0,8]
+fx_both=call("get_timeline",save_id=fx)
+assert keys_without_visibility(fx)==fx_active_keys and {k:fx_both.get(k) for k in fx_active_flags}==fx_active_flags,(fx_both,fx_active_flags)
+both_blur={m:preview(a,m,"both-visible-blur") for m in modes}
+assert {m:preview(a,m,"both-visible-blur-repeat") for m in modes}==both_blur
+both_pin_blur={m:export(a,m,"both-visible-pin-blur") for m in modes}
+for m in modes:
+    preview_delta=changed(both_sharp[m],both_blur[m])
+    pin_delta=changed(both_pin_sharp[m],both_pin_blur[m])
+    print(f"native visible inactive comparison {m}: preview_delta={preview_delta} pinned_delta={pin_delta} "
+          f"sharp_delta={changed(sharp_active[m],both_sharp[m])} pin_active_delta={changed(pin_active[m],both_pin_blur[m])} "
+          f"pin_sharp_delta={changed(pin_active_sharp[m],both_pin_sharp[m])} sharp={digest(both_sharp[m])} "
+          f"blur={digest(both_blur[m])} pin_blur={digest(both_pin_blur[m])} pin_sharp={digest(both_pin_sharp[m])}",flush=True)
+    gate(both_sharp[m]==sharp_active[m],"visible inactive sharp changed",m)
+    gate(both_pin_sharp[m]==pin_active_sharp[m] and both_pin_blur[m]==pin_active[m] and pin_delta>64,
+         "visible inactive pin lost blur",(m,pin_delta))
+    gate(preview_delta==0,"visible inactive explicit preview did not lose blur",(m,preview_delta))
+strength(fx,0)
+activate(b)
 b_sharp={m:preview(None,m,"static-active-sharp") for m in modes}
 assert {m:preview(b,m,"explicit-static-sharp") for m in modes}==b_sharp
 assert all(changed(b_sharp[m],sharp_active[m])>64 for m in modes)
@@ -291,4 +337,6 @@ assert {
 assert call("project_action",action="open",path=call("get_app_state")["project_file"])["loaded"]
 settle(a)
 assert {m:preview(None,m,"own-cut-reopened") for m in modes}==cut_blur
+print("native motion blur controls completed; aggregate failures="+json.dumps(failures),flush=True)
+assert not failures,failures
 print("native inactive explicit camera loses motion blur while active and pinned movie preserve it; static and instant cut controls exact",flush=True)

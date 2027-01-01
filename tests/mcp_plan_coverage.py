@@ -264,6 +264,7 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#8492A2",
          sky_color="#172536",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,brightness=1)
     actors=[]
+    model_ids=[]
     eyes=[]
     forwards=[]
     backwards=[]
@@ -290,6 +291,10 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         key(shoulders[0],frame,{"ROT_X":-16 if i==0 else 8})
         key(shoulders[1],frame,{"ROT_X":4 if i==0 else -9})
         actors.append(actor)
+        geometry_ids=[actor,*parts.values()]
+        descendants={child["save_id"] for child in call("get_timeline",save_id=actor)["children"]}
+        assert len(set(geometry_ids))==len(geometry_ids) and set(parts.values())<=descendants,(geometry_ids,descendants)
+        model_ids.append(geometry_ids)
         eyes.append(eye)
         forwards.append(front)
         backwards.append(back)
@@ -456,6 +461,10 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     continuity=native_continuity()
     images={}
     contributions={}
+
+    def visibility():
+        return {row["save_id"]:row["hide"] for row in call("list_timelines")["timelines"]}
+
     def local_changes(a,b,uv):
         x=int(uv[0]*width)
         y=int(uv[1]*height)
@@ -473,17 +482,27 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
         for i in selected:
             visible_markers=continuity[2]["targets"] if name=="opposite" else metadata[name]["targets"]
             eye=next(m for m in visible_markers if m["save_id"]==eyes[i])
-            call("set_timeline_flags",save_id=actors[i],hide=True)
+            original_flags=visibility()
+            hidden_flags={sid:True for sid in model_ids[i]}
+            assert all(sid in original_flags and not original_flags[sid] for sid in model_ids[i]),(model_ids[i],original_flags)
+            for sid in model_ids[i]:
+                actual=call("set_timeline_flags",save_id=sid,hide=True)
+                assert actual["save_id"]==sid and actual["hide"] is True,actual
+            assert visibility()==(original_flags|hidden_flags),"unrelated timeline hide state changed"
             pose(frame)
             hidden,_=preview(cam,frame,label+"-"+name+"-without-"+str(i))
-            call("set_timeline_flags",save_id=actors[i],hide=False)
+            for sid in model_ids[i]:
+                actual=call("set_timeline_flags",save_id=sid,hide=original_flags[sid])
+                assert actual["save_id"]==sid and actual["hide"]==original_flags[sid],actual
+            assert visibility()==original_flags,"original per-timeline hide states were not restored"
             pose(frame)
             restored,_=preview(cam,frame,label+"-"+name+"-restored-"+str(i))
             assert restored==image,("subject visibility did not restore exact native shot",name,i)
             changed_count=changed(image,hidden)
             local=local_changes(image,hidden,eye["uv"])
             assert changed_count>128 and local>20,(name,i,changed_count,local,eye)
-            contributions[name+"-"+str(i)]={"changed_rgb":changed_count,"eye_neighborhood_changed":local}
+            contributions[name+"-"+str(i)]={"changed_rgb":changed_count,"eye_neighborhood_changed":local,
+                                            "hidden_model_nodes":len(model_ids[i])}
     assert len(set(images.values()))==4
     call("select_timelines",save_ids=actors)
     pose(frame)

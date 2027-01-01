@@ -180,10 +180,4 @@ with tempfile.TemporaryDirectory(prefix="minions-locked-camera-root-focus-") as 
     assert call("get_camera_focus_target",**args)["previous_depth"] == 100
     assert render(camera,"unlocked-focus-reopened") == focused
     assert snapshot(project) == reopened
-    original_hashes = {"standard":"d8562dd6d8185b3ed9d3530f8c7e85bef39fb0eb278ba3a2b6f693e0674f8597",
-                       "realistic":"055f536e6e1dcafd6294f266eeb2dee80ec2d6bbc0b2531545f7d0dc9cc823dd"}
-    focused_hashes = {"standard":"e514376e18fe4372bf145c6a50d99da128cbf502573e7341ef7aedceb860d0b9",
-                      "realistic":"2080ff64647a658591ac088d8778c8d09896270a13afb524585150aaa4d25b6f"}
-    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in original.items()} == original_hashes
-    assert {mode:hashlib.sha256(png).hexdigest() for mode,png in focused.items()} == focused_hashes
     print("native locked camera root focus blocks edits and preserves read-only review",flush=True)

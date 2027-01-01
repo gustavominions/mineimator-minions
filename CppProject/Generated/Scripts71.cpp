@@ -128,7 +128,7 @@ namespace CppProject
 		BoolType has_smoke = false;
 		withAll (obj_timeline, noone)
 		{
-			if (self->smoke_sim_enabled > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
+			if (self->smoke_sim_enabled > 0 && self->render_visible > 0 && !(self->hide > 0) && self->smoke_sim_surface != null_ && sprite_exists(self->smoke_sim_surface))
 			{
 				has_smoke = true;
 				break;
@@ -149,7 +149,7 @@ namespace CppProject
 		gpu_set_blendmode(bm_normal);
 		withAll (obj_timeline, noone)
 		{
-			if (!(self->smoke_sim_enabled > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
+			if (!(self->smoke_sim_enabled > 0) || !(self->render_visible > 0) || self->hide > 0 || self->smoke_sim_surface == null_ || !sprite_exists(self->smoke_sim_surface))
 				continue;
 			if (self->temp == null_ || idVar(self->temp, shape_vbuffer) == null_)
 				continue;

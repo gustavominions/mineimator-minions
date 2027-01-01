@@ -7,10 +7,12 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from mcp_save_diagnostics import report_save_failure as report_failure
 
 
 parser = argparse.ArgumentParser(description="native PNG sequence regression for a disposable editor")
 parser.add_argument("--disposable-editor", required=True, type=int, metavar="PORT")
+parser.add_argument("--save-failure-root", type=Path)
 opts = parser.parse_args()
 url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 rid = 0
@@ -57,6 +59,11 @@ def png(path):
     assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(bytes.fromhex("0000000049454e44ae426082"))
     assert struct.unpack(">II", data[16:24]) == (97, 65), path
     return data
+
+
+def report_save_failure(result, before, after, read_error=None):
+    report_failure(result, before, after, read_error, evidence_root=opts.save_failure_root,
+                   prefix="png-save-failure-", label="native PNG save failure")
 
 
 with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
@@ -283,7 +290,23 @@ with tempfile.TemporaryDirectory(prefix="minions-png-sequence-") as tmp:
         restored()
         assert call("get_app_state")["project_render_samples"] == before["project_render_samples"]
     assert realistic_reference() == (default_samples, default_image)
-    assert call("project_action", action="save")["saved"] and project.read_bytes() == source
+    save_result = call("project_action", action="save")
+    resaved = None
+    try:
+        if save_result["saved"]:
+            resaved = project.read_bytes()
+    except OSError as exc:
+        report_save_failure(save_result, source, None, repr(exc))
+        raise
+    if not save_result["saved"] or resaved != source:
+        read_error = None
+        if not save_result["saved"]:
+            try:
+                resaved = project.read_bytes()
+            except OSError as exc:
+                read_error = repr(exc)
+        report_save_failure(save_result, source, resaved, read_error)
+    assert save_result["saved"] and resaved == source
     print("Realistic PNG sequence sample overrides matched exact native preview bytes and did not mutate preset or project", flush=True)
 
     target = root / "quality-retry.mp4"

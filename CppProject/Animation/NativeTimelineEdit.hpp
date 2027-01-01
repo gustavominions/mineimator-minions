@@ -47,12 +47,47 @@ namespace CppProject::NativeTimelineEdit
 		return true;
 	}
 
+	inline void SampleTimelineEditLimits(obj_timeline* tl)
+	{
+		if (!tl->modifier_values_applied || tl->type == e_tl_type_MODIFIER)
+			return;
+		const auto* children = FindList(tl->tree_list);
+		if (!children)
+			return;
+		obj_timeline* position = nullptr;
+		obj_timeline* rotation = nullptr;
+		obj_timeline* frameskip = nullptr;
+		for (const auto& item : children->vec)
+		{
+			auto* child = ObjTypeOpt(obj_timeline, item.value.ToInt());
+			if (!child || child->type != e_tl_type_MODIFIER || child->parent != tl->id || child->hide > 0)
+				continue;
+			switch (child->modifier_type)
+			{
+				case e_modifier_LIMIT_POS: position = child; break;
+				case e_modifier_LIMIT_ROT: rotation = child; break;
+				case e_modifier_FRAMESKIP: frameskip = child; break;
+			}
+		}
+		const bool samplePosition = position && position->animated;
+		const bool sampleRotation = rotation && rotation->animated;
+		if (!samplePosition && !sampleRotation)
+			return;
+		if (frameskip && frameskip->animated)
+			tl_update_values(ScopeAny(frameskip->id));
+		if (samplePosition)
+			tl_update_values(ScopeAny(position->id));
+		if (sampleRotation)
+			tl_update_values(ScopeAny(rotation->id));
+	}
+
 	inline void PrepareTimelineEdit(obj_timeline* tl, RealType frame)
 	{
 		action_tl_play_break(ScopeAny(global::_app->id));
 		global::_app->timeline_marker = frame;
 		tl_deselect_all();
 		tl_select(ScopeAny(tl->id));
+		SampleTimelineEditLimits(tl);
 		tl_update_values(ScopeAny(tl->id));
 		app_update_tl_edit(ScopeAny(global::_app->id));
 	}

@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa full exposure save diagnostics
 
 on:
   workflow_dispatch:
@@ -37,6 +37,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [camera-preflight-integration]
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/editor_smoke.sh'
@@ -51,11 +52,11 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
+      QA_SCOPE: full
+      QA_NATIVE_TESTS: 'true'
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -388,6 +389,7 @@ jobs:
             grep -F 'native keyframe move replay and collision checks passed' "$smoke/keyframe-move.log"
             grep -F 'native timeline scale action and history passed' "$smoke/keyframe-move.log"
             grep -F 'native no-op keyframe move and scale preserve existing redo, clean project and exact keys' "$smoke/keyframe-move.log"
+            grep -F 'native keyframe start index exact move scale collision history and reopen passed' "$smoke/keyframe-move.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_KEYFRAME_PASTE_TEST=1 timeout 180 xvfb-run -a -e "$smoke/keyframe-paste-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/keyframe-paste.log" 2>&1
             grep -F 'native light intensity stops preserve selected key bounds, separate history and canonical persistence passed' "$smoke/keyframe-paste.log"
@@ -438,6 +440,11 @@ jobs:
               "$app" --gfx gl --no-mcp > "$smoke/smoke-shapes.log" 2>&1
             grep -F 'native smoke shape atlas ' "$smoke/smoke-shapes.log"
             grep -F 'native smoke shapes preserve authored controls and exact first-step density atlas on reopen' "$smoke/smoke-shapes.log"
+            env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_SMOKE_DIRTY_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-dirty-xvfb.log" -s "$display_args" \
+              "$app" --gfx gl --no-mcp > "$smoke/smoke-dirty.log" 2>&1
+            grep -F 'native smoke dirty after density edit dirty=1 value=2.25 marker=7.00' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke dirty open result=0 modal=1 expected=1' "$smoke/smoke-dirty.log"
+            grep -F 'native smoke controls mark only authored edits dirty; open cancel preserves edit, explicit save and reopen preserve unrelated rows' "$smoke/smoke-dirty.log"
             env -u MINEIMATOR_WORLD_ATLAS_TEST -u MINEIMATOR_SMOKE_BAKE_OWNED_ROOT MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST=1 timeout 180 xvfb-run -a -e "$smoke/smoke-bake-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/smoke-bake.log" 2>&1
             grep -F 'native smoke bake verified project-owned frames=3 ' "$smoke/smoke-bake.log"
@@ -667,6 +674,10 @@ jobs:
             ${{ runner.temp }}/editor-smoke/editor.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
+            ${{ runner.temp }}/editor-smoke/png-save-failure-*/*.miproject
+            ${{ runner.temp }}/editor-smoke/png-save-failure-*/diagnostic.json
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/*.miproject
+            ${{ runner.temp }}/editor-smoke/exposure-save-failure-*/diagnostic.json
           if-no-files-found: warn
 
       - name: independent native production suites

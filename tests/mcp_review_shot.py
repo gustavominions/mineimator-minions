@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
     context = call("get_shot_context",camera_save_id=camera,start_frame=0,end_frame=10)
     assert context["camera_source"] == "explicit" and context["camera"]["save_id"] == camera
 
-    def verify_bundle(directory,renderer,samples,extra=(),expected_motion=None):
+    def verify_bundle(directory,renderer,samples,extra=(),expected_motion=None,expected_foot=None):
         invoke(directory,camera,frames,renderer,samples,extra=extra)
         manifest = json.loads((directory/"manifest.json").read_text(encoding="utf-8"))
         assert manifest["version"] == 1 and manifest["project"] == "shot-review" and not manifest["project_changed"]
@@ -165,6 +165,10 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
             assert "motion" not in manifest
         else:
             assert manifest["motion"] == expected_motion
+        if expected_foot is None:
+            assert "foot_pivot_drift" not in manifest
+        else:
+            assert manifest["foot_pivot_drift"] == expected_foot
         assert len(manifest["frames"]) == len(frames)
         digests = []
         histograms = []
@@ -286,6 +290,96 @@ with tempfile.TemporaryDirectory(prefix="minions-shot-review-") as tmp:
         invoke(out,camera,frames,extra=extra,ok=False)
         assert not out.exists() and snapshot() == original
     print("native shot review motion evidence matches exact direct samples and previews without scene changes",flush=True)
+
+    call("set_playback",marker=0,playing=False)
+    def foot(name,x,y,z=3,parent=None):
+        args = dict(type="cube",name=name,values={"POS_X":x,"POS_Y":y,"POS_Z":z,
+                    "SCA_X":0.25,"SCA_Y":0.5,"SCA_Z":0.25,"RGB_MUL":"#505060"})
+        if parent is not None:
+            args["parent_save_id"] = parent
+        return call("create_object",**args)["save_id"]
+
+    planted = foot("planted pivot",-35,0)
+    drifting = foot("drifting pivot",-25,0)
+    airborne = foot("airborne pivot",-15,0)
+    boundary = foot("reference band boundary",-5,0,3.5)
+    threshold = foot("exact displacement threshold",5,0)
+    support = call("create_object",type="folder",name="moving support",
+                   values={"POS_X":15,"POS_Y":0,"POS_Z":3})["save_id"]
+    carried = foot("stationary on moving support",0,0,0,parent=support)
+    feet = [planted,drifting,airborne,boundary,threshold,carried]
+    ids.extend(feet+[support])
+    for f in frames:
+        for sid,x,z in ((planted,-35,3),
+                        (drifting,-25+(2 if f>=2 else 0),3),
+                        (airborne,-15+(2 if f>=2 else 0),7 if f==2 else 3),
+                        (boundary,-5+(2 if f>=2 else 0),3.5),
+                        (threshold,5+(0.25 if f>=2 else 0),3),
+                        (support,15+(2 if f>=2 else 0),3)):
+            call("add_keyframe",save_id=sid,frame=f,values={"POS_X":x,"POS_Z":z,"TRANSITION":"linear"})
+
+    call("set_playback",marker=7,playing=False)
+    call("select_timelines",save_ids=[companion])
+    saved = call("project_action",action="save")
+    assert saved["saved"]
+    project = Path(saved["path"])
+    original = snapshot()
+    context = call("get_shot_context",camera_save_id=camera,start_frame=0,end_frame=10)
+
+    def native_foot(tolerance,displacement):
+        direct = call("sample_timeline_motion",save_ids=feet,frames=frames,check_foot_slide=True,
+                      ground_z=3,contact_tolerance=tolerance,foot_slide_threshold=displacement,
+                      speed_spike_threshold=0,jerk_spike_threshold=0)
+        assert snapshot() == original
+        assert [r["save_id"] for r in direct["timelines"]] == feet
+        return {"targets":feet,"reference_pivot_z":3,"contact_tolerance":tolerance,
+                "displacement_threshold":displacement,
+                "units":"world units; horizontal displacement per sampled interval",
+                "method":"both sampled world-z pivots within reference band; not physical contact or support-relative motion",
+                "native":direct}
+
+    def foot_args(tolerance,displacement):
+        args = [arg for sid in feet for arg in ("--foot-target",sid)]
+        return args+["--foot-reference-z","3","--foot-contact-tolerance",str(tolerance),
+                     "--foot-slide-threshold",str(displacement)]
+
+    drift = native_foot(0.5,0.25)
+    rows = drift["native"]["timelines"]
+    expected = [{"frame":2,"value":2,"threshold":0.25}]
+    assert [r["foot_slides"] for r in rows] == [[],expected,[],expected,[],expected]
+    assert [s["world_pos"][2] for s in rows[2]["samples"]] == [3,7,3,3,3,3]
+    assert [s["world_pos"][2] for s in rows[3]["samples"]] == [3.5]*len(frames)
+    assert [s["world_pos"][0] for s in rows[5]["samples"]] == [15,17,17,17,17,17]
+    assert all(s["world_pos"][2]==3 for s in rows[5]["samples"])
+
+    plain = verify_bundle(root/"foot-control","standard",1)
+    checked = verify_bundle(root/"foot-review","standard",1,extra=foot_args(0.5,0.25),expected_foot=drift)
+    assert {k:v for k,v in checked.items() if k!="foot_pivot_drift"} == plain
+    zero = native_foot(0,0)
+    exact = [{"frame":2,"value":2,"threshold":0}]
+    small = [{"frame":2,"value":0.25,"threshold":0}]
+    assert [r["foot_slides"] for r in zero["native"]["timelines"]] == [[],exact,[],[],small,exact]
+    checked_zero = verify_bundle(root/"foot-zero-review","standard",1,extra=foot_args(0,0),expected_foot=zero)
+    assert {k:v for k,v in checked_zero.items() if k!="foot_pivot_drift"} == plain
+
+    complete = ("--foot-reference-z","3","--foot-contact-tolerance","0.5","--foot-slide-threshold","0.25")
+    for label,extra in (
+        ("foot-missing-setting",("--foot-target",planted,"--foot-reference-z","3")),
+        ("foot-missing-id",("--foot-target","missing-foot-id")+complete),
+        ("foot-duplicate",("--foot-target",planted,"--foot-target",planted)+complete),
+        ("foot-empty",("--foot-target","")+complete),
+        ("foot-orphan-settings",complete),
+        ("foot-negative-tolerance",("--foot-target",planted)+complete+("--foot-contact-tolerance","-1")),
+        ("foot-negative-displacement",("--foot-target",planted)+complete+("--foot-slide-threshold","-1")),
+        ("foot-nan-reference",("--foot-target",planted)+complete+("--foot-reference-z","NaN")),
+        ("foot-infinite-reference",("--foot-target",planted)+complete+("--foot-reference-z","inf")),
+        ("foot-huge-reference",("--foot-target",planted)+complete+("--foot-reference-z",str(2**53))),
+        ("foot-too-many",tuple(arg for i in range(33) for arg in ("--foot-target",str(i)))+complete),
+    ):
+        out = root/label
+        invoke(out,camera,frames,extra=extra,ok=False)
+        assert not out.exists() and snapshot() == original
+    print("native shot review foot pivot drift matches exact native endpoint heuristic",flush=True)
 
 if temporary is not None:
     temporary.cleanup()

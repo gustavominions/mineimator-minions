@@ -300,6 +300,10 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" --renderer realistic --output-directory "$smoke/smoke-visibility-realistic" | tee "$smoke/smoke-visibility-realistic.log"
   grep -F 'native realistic smoke renders locally evolving density with exact outside scene' "$smoke/smoke-visibility-realistic.log"
   grep -F 'native realistic smoke respects renderer visibility and inherited visibility' "$smoke/smoke-visibility-realistic.log"
+  for smoke_renderer in standard realistic; do
+    python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_resume.py" --disposable-editor "$port" --renderer "$smoke_renderer" --output-directory "$smoke/smoke-resume-$smoke_renderer" | tee "$smoke/smoke-resume-$smoke_renderer.log"
+    grep -F "native $smoke_renderer smoke resume preserves all frame bytes and actual replay work" "$smoke/smoke-resume-$smoke_renderer.log"
+  done
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
   if [ "$SOURCE_MEDIA_KIT" = true ]; then

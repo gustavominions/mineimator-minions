@@ -1,4 +1,4 @@
-name: editor qa model rebind and motion review
+name: editor qa smoke resume and modern player
 
 on:
   workflow_dispatch:

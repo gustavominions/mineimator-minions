@@ -195,6 +195,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_exposure_roundtrip.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_composition_guide.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_focus.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_locked_camera_focus.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_cut.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_shot_context.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_occlusion_surface.py" --disposable-editor "$port"

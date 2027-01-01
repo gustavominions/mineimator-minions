@@ -384,13 +384,12 @@ namespace CppProject
 		}
 		QImage image(128, 128, QImage::Format_RGBA8888);
 		image.fill(Qt::transparent);
-		const int yOffset = IS_OPENGL ? 1 : 0;
-		for (int y = yOffset; y < 128; y++)
+		for (int y = 0; y < 128; y++)
 		{
 			uchar* row = image.scanLine(y);
 			for (int x = 0; x < 128; x++)
 			{
-				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - yOffset) * 128)), buffer_u8);
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + y * 128)), buffer_u8);
 				if (col > 3)
 				{
 					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));

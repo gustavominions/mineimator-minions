@@ -224,6 +224,37 @@ namespace CppProject
 		idReal(sVar(toast_last), dismiss_time) = IntType(10);
 	}
 	
+	static IntType exportRestoreViewport = null_;
+	static IntType exportRestoreMain = null_;
+	static IntType exportRestoreSecond = null_;
+
+	void DiscardExportViewportRestore()
+	{
+		exportRestoreViewport = exportRestoreMain = exportRestoreSecond = null_;
+	}
+
+	void RestoreExportViewportRenderers()
+	{
+		if (exportRestoreViewport == null_)
+			return;
+		const IntType restore = exportRestoreViewport;
+		const IntType mainId = exportRestoreMain, secondId = exportRestoreSecond;
+		DiscardExportViewportRestore();
+		if (!global::_app || global::_app->view_main != mainId || global::_app->view_second != secondId)
+			return;
+		auto* main = ObjTypeOpt(obj_view, mainId);
+		auto* second = ObjTypeOpt(obj_view, secondId);
+		if (!main || !second)
+			return;
+		auto* view = restore == mainId ? main : restore == secondId ? second : nullptr;
+		auto* other = view == main ? second : main;
+		if (view && view->renderer == e_renderer_STANDARD && other->renderer != e_renderer_REALISTIC)
+		{
+			view->renderer = e_renderer_REALISTIC;
+			view_changed();
+		}
+	}
+
 	void export_start(ScopeAny self, StringType state)
 	{
 		if (state == /*"export_image"*/ STR(108))
@@ -241,10 +272,20 @@ namespace CppProject
 		sInt(export_sample_rate_count) = IntType(0);
 		sReal(export_samples_per_second) = IntType(0);
 		global::render_samples = -IntType(1);
-		if (static_cast<obj_view*>(Obj(sInt(view_main)))->renderer == e_renderer_REALISTIC)
-			static_cast<obj_view*>(Obj(sInt(view_main)))->renderer = e_renderer_STANDARD;
-		if (static_cast<obj_view*>(Obj(sInt(view_second)))->renderer == e_renderer_REALISTIC)
-			static_cast<obj_view*>(Obj(sInt(view_second)))->renderer = e_renderer_STANDARD;
+		auto* main = static_cast<obj_view*>(Obj(sInt(view_main)));
+		auto* second = static_cast<obj_view*>(Obj(sInt(view_second)));
+		const bool mainRealistic = main->renderer == e_renderer_REALISTIC;
+		const bool secondRealistic = second->renderer == e_renderer_REALISTIC;
+		if (mainRealistic || secondRealistic)
+		{
+			exportRestoreMain = main->id;
+			exportRestoreSecond = second->id;
+			exportRestoreViewport = secondRealistic && (!mainRealistic || second->show > 0) ? second->id : main->id;
+			if (mainRealistic)
+				main->renderer = e_renderer_STANDARD;
+			if (secondRealistic)
+				second->renderer = e_renderer_STANDARD;
+		}
 		global::benchmark_animate_total_time = IntType(0);
 		global::benchmark_render_total_time = IntType(0);
 		global::benchmark_surface_total_time = IntType(0);

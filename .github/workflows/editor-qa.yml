@@ -1,4 +1,4 @@
-name: editor qa world attachments and map integration
+name: editor qa world attachments corrected launcher
 
 on:
   workflow_dispatch:

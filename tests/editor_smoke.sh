@@ -45,7 +45,7 @@ cd "$GITHUB_WORKSPACE/build-editor"
 app="$PWD/Mine-imator"
 extra_args=()
 if [ "$phase" = attachments ]; then extra_args+=(--verbose-logs); fi
-xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
   sh "$run/editor.pid" "$run/display.env" "$app" "${extra_args[@]}" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
 wrapper=$!
 cleanup() {

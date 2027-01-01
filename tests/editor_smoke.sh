@@ -264,17 +264,22 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" --report "$smoke/fog-black-light.json"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" --report "$smoke/fog-depth-order.json"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_sun_depth.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_block_palette_render.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_area_disk.py" --reference "$GITHUB_WORKSPACE/tests/area_disk_gl_reference.json" --neutral-output "$smoke/area-disk-neutral.json" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_projected_clear_clean.py" --disposable-editor "$port" --reference "$GITHUB_WORKSPACE/tests/projected_clear_gl_reference.json" --output "$smoke/projected-clear.json"
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_save_preview.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_value_save.py" --disposable-editor "$port"
 fi
 if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_status.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_camera.py" --disposable-editor "$port"
-  python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port" --save-evidence "$smoke/png-save-evidence"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_export_image_sequence.py" --disposable-editor "$port"
+  "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_emission_glow_stale.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_smoke_visibility.py" --disposable-editor "$port" --output-directory "$smoke/smoke-visibility" | tee "$smoke/smoke-visibility.log"
+  grep -F 'native standard smoke renders locally evolving density with exact outside scene' "$smoke/smoke-visibility.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_export_diagnostics.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_cue_exports.py" --disposable-editor "$port"
   if [ "$SOURCE_MEDIA_KIT" = true ]; then

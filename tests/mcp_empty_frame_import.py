@@ -428,3 +428,30 @@ with tempfile.TemporaryDirectory(prefix="minions-empty-frame-import-") as tmp:
     for modern in (False,True):
         exercise(base,modern)
     print("native empty normal/glow frames all six directions, filled/invisible absent, raw NBT, undo redo regeneration and painting exact",flush=True)
+    active=call("get_app_state")
+    assert active["project_folder"] and Path(active["project_folder"]).resolve().is_relative_to(base),active
+    release=Path(tempfile.mkdtemp(prefix=".empty-frame-release-",dir=opts.output_directory.resolve())).resolve()
+    assert not release.is_relative_to(base)
+    call("project_action",action="new",name="empty-frame-release",folder=str(release))
+    deadline=time.monotonic()+30
+    idle=0
+    while time.monotonic()<deadline:
+        state=call("get_app_state")
+        diagnostics=call("get_asset_diagnostics")
+        resources=call("list_resources")["resources"]
+        if (state["assets_ready"] and not state["window_state"] and not state["placing"] and
+            not state["timeline_playing"] and not state["project_changed"] and state["timeline_count"]==0 and
+            not state["selected_save_ids"] and Path(state["project_folder"]).resolve()==release and
+            Path(state["project_file"]).resolve()==release/"empty-frame-release.miproject" and
+            not diagnostics["project_loading"] and
+            not any(Path(row["filename"]).suffix.lower()==".schem" for row in resources)):
+            idle+=1
+            if idle==2:
+                break
+        else:
+            idle=0
+        time.sleep(.25)
+    assert idle==2,("empty frame fixture project not released",state,diagnostics,resources)
+    print("native empty attachment disposable project released before temporary cleanup",flush=True)
+assert not base.exists(),base
+print("native empty attachment temporary fixture cleanup exact",flush=True)

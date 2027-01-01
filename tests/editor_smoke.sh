@@ -135,6 +135,8 @@ case "$phase" in
 attachments)
 python3 "$GITHUB_WORKSPACE/tests/mcp_empty_frame_import.py" --disposable-editor "$port" --output-directory "$run/evidence" | tee "$run/bench.log"
 grep -F 'native empty normal/glow frames all six directions, filled/invisible absent, raw NBT, undo redo regeneration and painting exact' "$run/bench.log"
+grep -F 'native empty attachment disposable project released before temporary cleanup' "$run/bench.log"
+grep -F 'native empty attachment temporary fixture cleanup exact' "$run/bench.log"
 grep -F 'skipped filled item frames (unsupported): 1' "$PWD/logs/latest.log"
 grep -F 'skipped invisible item frames: 1' "$PWD/logs/latest.log"
 ;;

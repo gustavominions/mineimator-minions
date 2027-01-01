@@ -7,11 +7,14 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
+#include "Animation/AnimationLayerRuntime.hpp"
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include "AppHandler.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
-#include <QCryptographicHash>
-#include <QDebug>
 
 namespace CppProject
 {
@@ -381,12 +384,13 @@ namespace CppProject
 		}
 		QImage image(128, 128, QImage::Format_RGBA8888);
 		image.fill(Qt::transparent);
-		for (int y = 1; y < 128; y++)
+		const int yOffset = IS_OPENGL ? 1 : 0;
+		for (int y = yOffset; y < 128; y++)
 		{
 			uchar* row = image.scanLine(y);
 			for (int x = 0; x < 128; x++)
 			{
-				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - 1) * 128)), buffer_u8);
+				IntType col = buffer_peek(global::buffer_current, (IntType)(colors + (x + (y - yOffset) * 128)), buffer_u8);
 				if (col > 3)
 				{
 					QColor rgb = GraphicsApiHandler::IntToQColor((IntType)global::minecraft_map_color_array.ValueRef(col));
@@ -399,18 +403,6 @@ namespace CppProject
 			}
 		}
 		map = texture_page_add_res((new Sprite(image, QPoint()))->id, true);
-		if (Sprite* sprite = FindSprite(map))
-		{
-			QImage actual(128, 128, QImage::Format_RGBA8888);
-			for (int y = 0; y < 128; y++)
-				for (int x = 0; x < 128; x++)
-					actual.setPixelColor(x, y, sprite->GetPixel(0, QPoint(x, y)));
-			auto digest = [](const QImage& img) {
-				return QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(img.constBits()), 128 * 128 * 4), QCryptographicHash::Sha256).toHex();
-			};
-			qInfo() << "minecraft map cpu sprite sha256" << fn.QStr() << digest(actual)
-				<< "image" << digest(image) << "match" << (actual == image);
-		}
 		ds_map_destroy(rootmap);
 		return map;
 	}
@@ -451,6 +443,59 @@ namespace CppProject
 		return IntType(0);
 	}
 	
+	bool PackImportSameFile(const QString& source, const QString& target)
+	{
+		const QFileInfo a(source), b(target);
+		if (!a.isFile() || !b.isFile() || b.isSymLink() || a.size() != b.size())
+			return false;
+		if (a.canonicalFilePath() == b.canonicalFilePath())
+			return true;
+		QFile left(source), right(target);
+		if (!left.open(QIODevice::ReadOnly) || !right.open(QIODevice::ReadOnly))
+			return false;
+		while (!left.atEnd() && !right.atEnd())
+		{
+			const QByteArray lhs = left.read(65536), rhs = right.read(65536);
+			if (lhs.isEmpty() || lhs != rhs)
+				return false;
+		}
+		return left.atEnd() && right.atEnd() && left.error() == QFile::NoError && right.error() == QFile::NoError;
+	}
+
+	static QString PackImportFilename(const QString& source, const QString& directory, const QString& project)
+	{
+		const QFileInfo info(source);
+		if (!info.isFile())
+			return QString();
+		const QDir packs(directory), local(project);
+		const auto collision = [&](const QDir& dir, const QString& name) {
+			for (const QString& entry : dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+				if (entry.compare(name, Qt::CaseInsensitive) == 0)
+					return dir.filePath(entry);
+			return QString();
+		};
+		for (int i = 1; i <= 10000; ++i)
+		{
+			const QString name = i == 1 ? info.fileName() : info.completeBaseName() + " (" + QString::number(i) + ")." + info.suffix();
+			const QString localFile = project.isEmpty() ? QString() : collision(local, name);
+			if (!localFile.isEmpty() && !PackImportSameFile(source, localFile))
+				continue;
+			const QString existing = collision(packs, name);
+			if (!existing.isEmpty())
+			{
+				if (PackImportSameFile(source, existing))
+					return existing;
+				continue;
+			}
+			const QString target = packs.filePath(name);
+			if (QFile::copy(source, target))
+				return target;
+			if (!QFileInfo::exists(target) && !QFileInfo(target).isSymLink())
+				return QString();
+		}
+		return QString();
+	}
+
 	IntType new_res(ScopeAny self, VarType fn, VarType type)
 	{
 		IntType res;
@@ -458,7 +503,15 @@ namespace CppProject
 		BoolType replaced, snapshot;
 		if (filename_ext(fn) == /*".zip"*/ STR(13) && type != e_res_type_PACK_UNZIPPED)
 			type = e_res_type_PACK;
-		if (type == e_res_type_PACK || type == e_res_type_PACK_UNZIPPED)
+		if (type == e_res_type_PACK)
+		{
+			directory_create_lib(packs_directory_get());
+			const QString path = PackImportFilename(fn.ToStr().QStr(), packs_directory_get().QStr(), sStr(project_folder).QStr());
+			if (path.isEmpty())
+				return null_;
+			fn = StringType(path);
+		}
+		else if (type == e_res_type_PACK_UNZIPPED)
 		{
 			directory_create_lib(packs_directory_get());
 			packfn = packs_directory_get() + filename_name(fn);
@@ -786,6 +839,21 @@ namespace CppProject
 	
 	RealType object_save(ScopeAny self)
 	{
+		if (HasDiskAreaLights())
+		{
+			error(StringType("Object export cannot preserve circular area lights yet. Save the project instead."));
+			return IntType(0);
+		}
+		if (HasChannelCurves())
+		{
+			error(StringType("Object export cannot preserve independent curves yet. Save the project instead."));
+			return IntType(0);
+		}
+		if (HasLiveAnimationTracks())
+		{
+			error(StringType("Object export is unavailable while the project contains animation layers. Save the project instead."));
+			return IntType(0);
+		}
 		VarType fn = file_dialog_save_object(filename_get_valid(global::list_item_value != null_ ? VarType(idVar(global::list_item_value, display_name)) : VarType(idVar(global::tl_edit, display_name))));
 		if (fn == /*""*/ STR(0))
 			return IntType(0);

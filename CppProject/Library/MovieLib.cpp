@@ -1,6 +1,7 @@
 #include "Generated/Scripts.hpp"
 
 #include "Asset/Sound.hpp"
+#include "Library/AudioClipTiming.hpp"
 #include "Asset/Surface.hpp"
 #include "AppHandler.hpp"
 #include <limits>
@@ -32,8 +33,8 @@ namespace CppProject
 	struct MovieSound
 	{
 		Sound* sound;
-		IntType frame, start, end;
-		RealType volume, pitch;
+		AudioClipTiming timing;
+		RealType volume;
 		IntType timelineId = 0;
 		BoolType plane = false;
 		RealType firstFrame = 0;
@@ -345,13 +346,13 @@ namespace CppProject
 		if (!movie || !movie->audioCodecContext)
 			return 0.0;
 
+		AudioClipTiming timing;
+		if (!MakeAudioClipTiming(time, start, end, pitch, STREAM_AUDIO_SAMPLE_RATE, timing))
+			return -1;
 		movie->movieSounds.append(MovieSound{
 			FindSound(id),
-			av_rescale_q(time * 1000, { 1, 1000 }, movie->audioTimeBase),
-			av_rescale_q(start * 1000, { 1, 1000 }, movie->audioTimeBase),
-			av_rescale_q(end * 1000, { 1, 1000 }, movie->audioTimeBase),
+			timing,
 			volume,
-			pitch,
 			global::_app->exportmovie_current_timeline
 		});
 
@@ -363,7 +364,7 @@ namespace CppProject
 		if (!movie || !movie->audioCodecContext)
 			return;
 		if (Sound* sound = FindSound(soundId))
-			movie->movieSounds.append(MovieSound{ sound, 0, 0, 0, 1, 1, timelineId, true, firstFrame, duration });
+			movie->movieSounds.append(MovieSound{ sound, {}, 1, timelineId, true, firstFrame, duration });
 	}
 
 	static void Encode(MovieSession& session, AVCodecContext* context, AVFrame* frame, AVStream* stream)
@@ -437,10 +438,12 @@ namespace CppProject
 				{
 					const int16_t* data;
 					IntType samples;
-					uint64_t offset = 0;
-					RealType pitch;
+					AudioClipWindow clip;
 					BoolType plane, spatial, loop = false;
 					RealType firstSecond = 0, start = 0, duration = 0;
+					AudioFadeEnvelope fade;
+					RealType clipStartSeconds = 0.0, clipDurationSeconds = 0.0;
+					BoolType hasFade = false;
 					float gain[2];
 				};
 				QVector<FrameSound> frameSounds;
@@ -458,7 +461,6 @@ namespace CppProject
 					FrameSound entry;
 					entry.data = (const int16_t*)sound.sound->pcm.constData();
 					entry.samples = sound.sound->samples;
-					entry.pitch = sound.pitch;
 					entry.plane = sound.plane;
 					RealType volume = sound.volume;
 					obj_timeline* timeline;
@@ -483,28 +485,49 @@ namespace CppProject
 					}
 					else
 					{
-						if (!(sound.pitch > 0) || !std::isfinite(sound.pitch))
+						entry.clip = GetAudioClipWindow(sound.timing, entry.samples, frameStart, frameSize);
+						if (entry.clip.first >= entry.clip.last)
 							continue;
 
-						RealType period = entry.samples / sound.pitch;
-						if (!(period >= 1 && period < 0x1p64) ||
-							session.audioFrameNum < sound.frame ||
-							session.audioFrameNum >= sound.frame + entry.samples / frameSize / sound.pitch - sound.start + sound.end)
-							continue;
-
-						entry.offset = ((session.audioFrameNum - sound.frame + sound.start) * frameSize) % uint64_t(period);
 						timeline = ObjTypeOpt(obj_timeline, sound.timelineId);
 					}
 
 					entry.spatial = timeline && (entry.plane ? timeline->video_spatial : timeline->audio_spatial);
 					VecType spatial = entry.spatial ? SpatialAudioGains(timeline) : VecType(1, 0);
+					const RealType pan = (!entry.spatial && timeline) ? std::clamp(timeline->audio_pan, -1.0, 1.0) : 0.0;
+					const bool hasPan = std::abs(pan) > 1e-6;
+					const StereoPanGains panGains = hasPan ? AudioStereoPanGain(pan) : StereoPanGains{ 1.0, 1.0 };
 					for (IntType c = 0; c < 2; c++)
 					{
 						RealType channelVolume = volume;
 						if (entry.spatial)
 							channelVolume *= std::sqrt(std::max(0.0, (c == 0 ? 1 - spatial.y : 1 + spatial.y) * 0.5));
+						else if (hasPan)
+							channelVolume *= (c == 0 ? panGains.left : panGains.right) * 1.4142135623730951;
 
 						entry.gain[c] = (float)(channelVolume * spatial.x);
+					}
+
+					if (timeline && (timeline->audio_fade_in > 0.0 || timeline->audio_fade_out > 0.0))
+					{
+						entry.fade.fadeInSeconds = std::max(0.0, timeline->audio_fade_in);
+						entry.fade.fadeOutSeconds = std::max(0.0, timeline->audio_fade_out);
+						entry.fade.curve = timeline->audio_fade_curve == 0 ? AudioFadeCurve::Linear :
+							(timeline->audio_fade_curve == 2 ? AudioFadeCurve::SCurve : AudioFadeCurve::EqualPower);
+						if (!entry.plane)
+						{
+							const double period = double(entry.samples) / std::max(1e-6, sound.timing.pitch);
+							const double durSamples = period + double(sound.timing.end) - double(sound.timing.start);
+							entry.clipStartSeconds = double(sound.timing.first) / double(STREAM_AUDIO_SAMPLE_RATE);
+							entry.clipDurationSeconds = std::max(0.0, durSamples / double(STREAM_AUDIO_SAMPLE_RATE));
+							entry.hasFade = entry.clipDurationSeconds > 0.0;
+						}
+						else if (entry.duration > 0.0)
+						{
+							entry.clipStartSeconds = entry.firstSecond;
+							entry.clipDurationSeconds = entry.duration;
+							entry.hasFade = true;
+						}
 					}
 
 					frameSounds.append(entry);
@@ -531,7 +554,7 @@ namespace CppProject
 							sample = seconds * STREAM_AUDIO_SAMPLE_RATE;
 						}
 						else
-							sample = (sound.offset + s) * sound.pitch;
+							sample = sound.clip.SourceSample(s);
 
 						if (!(sample > -1 && sample < sound.samples))
 							continue;
@@ -546,8 +569,16 @@ namespace CppProject
 							srcRight = (float)sound.data[srcSample + 1] / sample_max;
 						}
 
-						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0], -1.f, 1.f);
-						dstRight = std::clamp(dstRight + srcRight * sound.gain[1], -1.f, 1.f);
+						float envGain = 1.f;
+						if (sound.hasFade)
+						{
+							const double sampleSec = double(frameStart + s) / double(STREAM_AUDIO_SAMPLE_RATE);
+							const double localSec = sampleSec - sound.clipStartSeconds;
+							envGain = (float)sound.fade.GainAt(localSec, sound.clipDurationSeconds);
+						}
+
+						dstLeft = std::clamp(dstLeft + srcLeft * sound.gain[0] * envGain, -1.f, 1.f);
+						dstRight = std::clamp(dstRight + srcRight * sound.gain[1] * envGain, -1.f, 1.f);
 					}
 
 					left[s] = dstLeft;

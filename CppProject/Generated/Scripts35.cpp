@@ -250,6 +250,7 @@ namespace CppProject
 	void block_tile_entity_decorated_pot(Scope<obj_builder_thread> self, IntType map)
 	{
 		VarType sherdsarr = DsMap(map).Value(/*"sherds"*/ STR(1509));
+		ArrType sherds = ArrType::From({});
 		if (ds_list_valid(sherdsarr))
 		{
 			for (IntType i = IntType(0); i < ds_list_size((IntType)(sherdsarr)); i++)
@@ -261,29 +262,50 @@ namespace CppProject
 					DsList(sherdsarr)[i] = /*"none"*/ STR(1356);
 				
 			}
+			for (IntType i = IntType(0); i < IntType(4); i++)
+				sherds.Append(DsList(sherdsarr).Value(i));
+		}
+		else if (ds_map_valid(sherdsarr))
+		{
+			const StringType sides[] = { StringType("front"), StringType("left"), StringType("right"), StringType("back") };
+			for (const auto& side : sides)
+			{
+				VarType stack = DsMap(sherdsarr).Value(side);
+				VarType value = /*"none"*/ STR(1356);
+				if (ds_map_valid(stack))
+				{
+					VarType sherd = DsMap(stack).Value(/*"id"*/ STR(137));
+					if (is_string(sherd))
+					{
+						VarType pattern = DsMap(global::minecraft_sherd_map).Value(sherd);
+						if (!is_undefined(pattern))
+							value = pattern;
+					}
+				}
+				sherds.Append(value);
+			}
 		}
 		else
 		{
-			sherdsarr = ds_list_create();
 			for (IntType i = IntType(0); i < IntType(4); i++)
-				DsList(sherdsarr)[i] = /*"none"*/ STR(1356);
+				sherds.Append(/*"none"*/ STR(1356));
 		}
 		
 		ArrType state = ArrType::From({});
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_front"*/ STR(1510), DsList(sherdsarr).Value(IntType(0)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_left"*/ STR(1511), DsList(sherdsarr).Value(IntType(1)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_right"*/ STR(1512), DsList(sherdsarr).Value(IntType(2)) }));
-		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_back"*/ STR(1513), DsList(sherdsarr).Value(IntType(3)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_front"*/ STR(1510), sherds.Value(IntType(0)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_left"*/ STR(1511), sherds.Value(IntType(1)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_right"*/ STR(1512), sherds.Value(IntType(2)) }));
+		array_add(VarType::CreateRef(state), ArrType::From({ /*"sherd_back"*/ STR(1513), sherds.Value(IntType(3)) }));
 		array_add(VarType::CreateRef(state), block_get_state_id_state_vars(self->block_current, self->block_state_id_current));
 		DsMap(static_cast<obj_builder*>(Obj(global::mc_builder))->block_decorated_pot_sherds_map)[self->build_pos_index] = state;
 	}
 	
-	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map)
+	void block_tile_entity_hanging_sign(Scope<obj_builder_thread> self, VarType map, VarType dataVersion)
 	{
-		block_tile_entity_sign(self, map);
+		block_tile_entity_sign(self, map, dataVersion);
 	}
 	
-	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map)
+	RealType block_tile_entity_sign(Scope<obj_builder_thread> self, IntType map, VarType dataVersion)
 	{
 		if (!(idVar(self->block_current, timeline) > 0) || idVar(self->block_current, tl_type) != /*"sign"*/ STR(4))
 			return IntType(0);
@@ -291,11 +313,13 @@ namespace CppProject
 		StringType colorname;
 		ds_map_delete(static_cast<obj_builder*>(Obj(global::mc_builder))->block_text_front_map, self->build_pos_index);
 		ds_map_delete(static_cast<obj_builder*>(Obj(global::mc_builder))->block_text_back_map, self->build_pos_index);
+		constexpr IntType directSignTextDataVersion = 4298;
+		const BoolType parsejson = !(is_real(dataVersion) && dataVersion >= directSignTextDataVersion && dataVersion <= IntType(2147483647) && dataVersion == floor(dataVersion));
 		frontmap = DsMap(map).Value(/*"front_text"*/ STR(1514));
 		backmap = DsMap(map).Value(/*"back_text"*/ STR(1515));
 		if (ds_map_valid(frontmap))
 		{
-			text = block_tile_entity_sign_text(frontmap);
+			text = block_tile_entity_sign_text(frontmap, parsejson);
 			if (string_replace_all(string_remove_newline(text), /*" "*/ STR(158), /*""*/ STR(0)) != /*""*/ STR(0))
 			{
 				colorname = value_get_string(DsMap(frontmap).Value(/*"color"*/ STR(42)), /*"black"*/ STR(1504)).Str();
@@ -307,7 +331,7 @@ namespace CppProject
 			}
 			if (ds_map_valid(backmap))
 			{
-				text = block_tile_entity_sign_text(backmap);
+				text = block_tile_entity_sign_text(backmap, parsejson);
 				if (string_replace_all(string_remove_newline(text), /*" "*/ STR(158), /*""*/ STR(0)) != /*""*/ STR(0))
 				{
 					colorname = value_get_string(DsMap(backmap).Value(/*"color"*/ STR(42)), /*"black"*/ STR(1504)).Str();
@@ -404,7 +428,7 @@ namespace CppProject
 		return result;
 	}
 	
-	VarType block_tile_entity_sign_text(VarType map)
+	VarType block_tile_entity_sign_text(VarType map, BoolType parsejson)
 	{
 		VarType messages, text;
 		messages = DsMap(map).Value(/*"messages"*/ STR(1531));
@@ -416,7 +440,7 @@ namespace CppProject
 			VarType line;
 			line = /*""*/ STR(0);
 			if (i < ds_list_size((IntType)(messages)))
-				line = block_tile_entity_sign_component(DsList(messages).Value(i), true);
+				line = block_tile_entity_sign_component(DsList(messages).Value(i), parsejson);
 			if (line == /*""*/ STR(0))
 				line = /*" "*/ STR(158);
 			if (i > IntType(0))

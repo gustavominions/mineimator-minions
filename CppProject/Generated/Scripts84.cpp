@@ -7,9 +7,16 @@
 */
 
 #include "Scripts.hpp"
+#include "Animation/ChannelCurveRuntime.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace CppProject
 {
+	void RequestLightTemperatureEditor(obj_timeline* light);
+	BoolType ApplyLightStrengthStop(obj_timeline* light, RealType factor);
+	BoolType ApplyLightGoboCenterCrop(obj_timeline* light);
 	RealType tab_frame_editor_camera_effects(ScopeAny self)
 	{
 		if (idVar(global::tl_edit, type) == e_tl_type_CAMERA)
@@ -745,6 +752,449 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	static void tab_frame_editor_channel_curve(ScopeAny self, obj_timeline* tl, IntType channel)
+	{
+		const RealType width = (RealType)sVar(dw);
+		tab_control(self, 22);
+		const RealType x = (RealType)sVar(dx), y = (RealType)sVar(dy);
+		obj_keyframe* key = tl->keyframe_select != null_ ? ObjTypeOpt(obj_keyframe, tl->keyframe_select.ToInt()) : nullptr;
+		if (!EditableChannelCurve(tl, key, channel))
+		{
+			draw_label(self, StringType("select an outgoing keyframe"), x, y + 11.0, fa_left, fa_middle,
+				global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+			tab_next(self);
+			return;
+		}
+		ChannelCurves::Set curves{};
+		const VarType original = key->value.Value(e_value_CHANNEL_CURVES);
+		if (!original.IsString() || !ChannelCurves::Decode(original.ToStr().QStr(), curves))
+		{
+			tab_next(self);
+			return;
+		}
+		const bool independent = bool(curves[channel]);
+		const StringType label(QString::fromLatin1(ChannelCurves::Names[channel]).toLower() +
+			(independent ? QStringLiteral(" / independent") : QStringLiteral(" / shared")));
+		const RealType buttonX = x + width * .57, buttonW = width * .43;
+		draw_label(self, string_limit(label, buttonX - x - 4.0), x, y + 11.0, fa_left, fa_middle,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_box(buttonX, y, buttonW, 22, false, global::c_level_top, 1);
+		draw_outline(buttonX, y, buttonW, 22, 1, global::c_border, global::a_border, true);
+		draw_label(self, StringType(independent ? "use shared" : "new bezier"), buttonX + buttonW / 2.0, y + 11.0,
+			fa_center, fa_middle, global::c_text_secondary, 1, sInt(font_label));
+		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, buttonX, y, buttonW, 22))
+		{
+			sInt(mouse_cursor) = cr_handpoint;
+			if (sBool(mouse_left_pressed))
+			{
+				if (independent)
+				{
+					if (!StoreChannelCurve(tl, key, channel, std::nullopt))
+						error(StringType("could not clear independent curve"));
+				}
+				else
+				{
+					ChannelCurves::Bezier seed{.25, .25, .75, .75};
+					if (key->value.Value(e_value_TRANSITION) == STR(969))
+					{
+						const ChannelCurves::Bezier shared{
+							key->value.Value(e_value_EASE_IN_X).ToReal(), key->value.Value(e_value_EASE_IN_Y).ToReal(),
+							key->value.Value(e_value_EASE_OUT_X).ToReal(), key->value.Value(e_value_EASE_OUT_Y).ToReal()};
+						if (std::isfinite(shared.inX) && std::isfinite(shared.inY) && std::isfinite(shared.outX) &&
+							std::isfinite(shared.outY) && shared.inX >= 0 && shared.inX <= 1 && shared.outX >= 0 &&
+							shared.outX <= 1 && std::abs(shared.inY) <= 1000000 && std::abs(shared.outY) <= 1000000)
+							seed = shared;
+					}
+					if (!StoreChannelCurve(tl, key, channel, seed))
+						error(StringType("could not set independent curve"));
+				}
+				tab_next(self);
+				return;
+			}
+		}
+		tab_next(self);
+		if (!independent)
+			return;
+
+		tab_control(self, 132);
+		const RealType gx = (RealType)sVar(dx) + 8.0, gy = (RealType)sVar(dy) + 22.0;
+		const RealType gw = width - 16.0, gh = 88.0;
+		auto& drag = ActiveChannelCurveDrag();
+		bool dragging = drag.handle >= 0 && drag.keyframe == key->id && drag.channel == channel;
+		if (dragging && (drag.x != gx || drag.y != gy || drag.w != gw || drag.h != gh))
+		{
+			CancelChannelCurveDrag();
+			dragging = false;
+		}
+		const auto curve = dragging ? drag.draft : *curves[channel];
+		const RealType top = gy - 22.0, bottom = gy + gh + 22.0;
+		draw_box(gx - 8.0, top, width, 132, false, global::c_level_bottom, 1);
+		draw_box(gx, gy, gw, gh, false, global::c_level_top, 1);
+		draw_outline(gx - 8.0, top, width, 132, 1, global::c_border, global::a_border, true);
+		const RealType hx[2]{gx + gw * curve.inX, gx + gw * curve.outX};
+		const RealType rawY[2]{gy + gh * (1.0 - curve.inY), gy + gh * (1.0 - curve.outY)};
+		const RealType hy[2]{std::clamp(rawY[0], top + 6.0, bottom - 6.0),
+			std::clamp(rawY[1], top + 6.0, bottom - 6.0)};
+		auto line = [&](RealType ax, RealType ay, RealType bx, RealType by, IntType color)
+		{
+			if (ax == bx && ay == by)
+				return;
+			draw_image(ID_spr_handle, 0, ax, ay, .75, point_distance(ax, ay, bx, by),
+				color, 1, point_direction(ax, ay, bx, by) - 90);
+		};
+		clip_begin(gx - 8.0, top, width, 132);
+		RealType previousX = gx, previousY = gy + gh;
+		for (IntType step = 1; step <= 48; ++step)
+		{
+			const RealType t = RealType(step) / 48.0;
+			const RealType value = EvaluateChannelBezier(curve, t);
+			const RealType px = gx + gw * t, raw = gy + gh * (1.0 - value);
+			const RealType py = std::clamp(raw, top, bottom);
+			line(previousX, previousY, px, py, raw < top || raw > bottom ? global::c_error : global::c_text_secondary);
+			previousX = px;
+			previousY = py;
+		}
+		line(gx, gy + gh, hx[0], hy[0], global::c_accent);
+		line(gx + gw, gy, hx[1], hy[1], global::c_accent);
+		clip_end();
+		IntType picked = -1;
+		RealType nearest = 1000.0;
+		for (IntType i = 0; i < 2; ++i)
+		{
+			draw_box(hx[i] - 6.0, hy[i] - 6.0, 12, 12, false,
+				rawY[i] == hy[i] ? global::c_accent : global::c_error, 1);
+			draw_box(hx[i] - 3.0, hy[i] - 3.0, 6, 6, false, global::c_level_top, 1);
+			if (sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
+				app_mouse_box(self, hx[i] - 6.0, hy[i] - 6.0, 12, 12))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				const RealType distance = point_distance(hx[i], hy[i], gmlGlobal::mouse_x, gmlGlobal::mouse_y);
+				if (distance < nearest)
+				{
+					nearest = distance;
+					picked = i;
+				}
+			}
+		}
+		if (picked >= 0 && sBool(mouse_left_pressed))
+		{
+			drag.timeline = tl->id;
+			drag.keyframe = key->id;
+			drag.channel = channel;
+			drag.handle = picked;
+			drag.original = original;
+			drag.initial = drag.draft = curve;
+			drag.x = gx; drag.y = gy; drag.w = gw; drag.h = gh;
+			drag.startX = (RealType)gmlGlobal::mouse_x;
+			drag.startY = (RealType)gmlGlobal::mouse_y;
+			drag.offsetX = drag.startX - hx[picked];
+			drag.offsetY = drag.startY - hy[picked];
+			sVar(window_busy) = ChannelCurveDragBusy();
+		}
+		if (dragging)
+			sInt(mouse_cursor) = cr_handpoint;
+		tab_next(self);
+	}
+
+	static void tab_frame_editor_value_curves(ScopeAny self, obj_timeline* tl, IntType first, IntType count)
+	{
+		const IntType types[]{ e_value_type_TRANSFORM_POS, e_value_type_TRANSFORM_ROT, e_value_type_TRANSFORM_SCA };
+		const IntType channels[]{ e_value_POS_X, e_value_ROT_X, e_value_SCA_X };
+		const StringType names[]{ STR(4752), STR(4756), STR(4763) };
+		const IntType colors[]{ (IntType)global::c_axisred, (IntType)global::c_axisgreen, (IntType)global::c_axisblue };
+		static IntType group = 0, selectedAxis = -1;
+		static BoolType expanded = false;
+		const RealType width = (RealType)sVar(dw);
+		if (width < 176.0 || count < 1 || count > 3)
+			return;
+		BoolType available[3]{};
+		for (IntType i = 0; i < 3; ++i)
+			available[i] = idArr(tl->id, value_type).IntValue(types[i]) > 0;
+		if (!available[group])
+		{
+			group = 0;
+			while (group < 3 && !available[group])
+				++group;
+			if (group == 3)
+			{
+				group = 0;
+				return;
+			}
+		}
+
+		tab_control(self, 22);
+		const RealType hx = (RealType)sVar(dx), hy = (RealType)sVar(dy);
+		draw_box(hx, hy, width, 22, false, global::c_level_bottom, 1);
+		draw_outline(hx, hy, width, 22, 1, global::c_border, global::a_border, true);
+		draw_label(self, StringType(expanded ? "- local values" : "+ local values"), hx + 6.0, hy + 11.0, fa_left, fa_middle,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, hx, hy, width, 22))
+		{
+			sInt(mouse_cursor) = cr_handpoint;
+			if (sBool(mouse_left_pressed))
+				expanded = !expanded;
+		}
+		tab_next(self);
+		if (!expanded)
+			return;
+
+		const RealType x = (RealType)sVar(dx), y = (RealType)sVar(dy);
+		const RealType chipWidth = (width - 8.0) / 3.0;
+		tab_control(self, 142);
+		for (IntType i = 0; i < 3; ++i)
+		{
+			const RealType cx = x + i * (chipWidth + 4.0);
+			draw_box(cx, y, chipWidth, 22, false, i == group ? global::c_level_top : global::c_level_bottom, 1);
+			draw_outline(cx, y, chipWidth, 22, 1, i == group ? global::c_accent : global::c_border, 1, true);
+			draw_label(self, string_limit(text_get({ names[i] }), chipWidth - 4.0), cx + chipWidth / 2.0, y + 11.0,
+				fa_center, fa_middle, global::c_text_secondary, available[i] ? 1.0 : .35, sInt(font_label));
+			if (available[i] && sBool(content_mouseon) && sVar(window_busy) == STR(0) &&
+				app_mouse_box(self, cx, y, chipWidth, 22))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				if (sBool(mouse_left_pressed) && group != i)
+				{
+					group = i;
+					selectedAxis = -1;
+				}
+			}
+		}
+		draw_label(self, StringType("local values"), x, y + 25.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		for (IntType axis = 0; axis < 3; ++axis)
+		{
+			const RealType ax = x + width - (3 - axis) * 22.0;
+			if (axis == selectedAxis)
+				draw_box(ax, y + 24.0, 20, 18, false, global::c_level_top, 1);
+			draw_label(self, StringType(axis == 0 ? "x" : axis == 1 ? "y" : "z"), ax + 10.0,
+				y + 33.0, fa_center, fa_middle, colors[axis], 1, sInt(font_label));
+			if (sBool(content_mouseon) && sVar(window_busy) == STR(0) && app_mouse_box(self, ax, y + 24.0, 20, 18))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				if (sBool(mouse_left_pressed))
+					selectedAxis = selectedAxis == axis ? -1 : axis;
+			}
+		}
+
+		RealType frames[4]{}, samples[3][25][3]{};
+		BoolType hold[3]{}, independent[3][3]{};
+		RealType low = 0.0, high = 0.0;
+		for (IntType seg = 0; seg < count; ++seg)
+		{
+			obj_keyframe* a = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(first + seg).ToInt());
+			obj_keyframe* b = ObjTypeOpt(obj_keyframe, DsList(tl->keyframe_list).Value(first + seg + 1).ToInt());
+			if (!a || !b)
+			{
+				tab_next(self);
+				return;
+			}
+			frames[seg] = (RealType)a->position;
+			frames[seg + 1] = (RealType)b->position;
+			VarType transition = a->value.Value(e_value_TRANSITION);
+			hold[seg] = transition == STR(968);
+			if (const auto* curves = CachedChannelCurves(a->value.Value(e_value_CHANNEL_CURVES)))
+				for (IntType axis = 0; axis < 3; ++axis)
+					independent[seg][axis] = bool((*curves)[channels[group] + axis - e_value_POS_X]);
+			for (IntType step = 0; step <= 24; ++step)
+			{
+				const RealType t = RealType(step) / 24.0;
+				RealType eased = t;
+				if (step > 0 && step < 24)
+				{
+					if (hold[seg])
+						eased = 0.0;
+					else if (transition == STR(969))
+						eased = ease_bezier_curve(ArrType::From({ IntType(0), IntType(0) }),
+							ArrType::From({ a->value.Value(e_value_EASE_IN_X), a->value.Value(e_value_EASE_IN_Y) }),
+							ArrType::From({ a->value.Value(e_value_EASE_OUT_X), a->value.Value(e_value_EASE_OUT_Y) }),
+							ArrType::From({ IntType(1), IntType(1) }), t);
+					else
+						eased = (RealType)ease(transition, t);
+				}
+				for (IntType axis = 0; axis < 3; ++axis)
+				{
+					const IntType vid = channels[group] + axis;
+					const VarType av = a->value.Value(vid), bv = b->value.Value(vid);
+					const RealType value = step == 0 ? av.ToReal() : step == 24 ? bv.ToReal() :
+						(av == bv ? av.ToReal() : tl_value_interpolate(vid, PreviewChannelCurveProgress(a, vid, t, eased), av, bv).ToReal());
+					if (!std::isfinite(value))
+					{
+						tab_next(self);
+						return;
+					}
+					samples[seg][step][axis] = value;
+					if (seg == 0 && step == 0 && axis == 0)
+						low = high = value;
+					low = std::min(low, value);
+					high = std::max(high, value);
+				}
+			}
+		}
+
+		const RealType timeSpan = frames[count] - frames[0];
+		if (!(timeSpan > 0.0) || !std::isfinite(timeSpan))
+		{
+			tab_next(self);
+			return;
+		}
+		const RealType gx = x + 4.0, gy = y + 58.0, gw = width - 8.0, gh = 62.0;
+		draw_box(gx, gy, gw, gh, false, global::c_level_bottom, 1);
+		draw_outline(gx, gy, gw, gh, 1, global::c_border, global::a_border, true);
+		draw_label(self, string_limit(StringType("max ") + string(high), width / 2.0), gx, gy - 14.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_label(self, string_limit(StringType("min ") + string(low), width / 2.0), gx + gw, gy - 14.0, fa_right, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+
+		const RealType mag = std::max(1.0, std::max(std::abs(low), std::abs(high)));
+		const RealType bottom = low / mag, top = high / mag;
+		const RealType range = top - bottom;
+		auto valueY = [&](RealType value)
+		{
+			return gy + gh * (range > 0.0 ? 1.0 - (value / mag - bottom) / range : .5);
+		};
+		auto drawSegment = [&](RealType ax, RealType ay, RealType bx, RealType by, IntType color)
+		{
+			if (ax == bx && ay == by)
+				return;
+			draw_image(ID_spr_handle, 0, ax, ay, .75, point_distance(ax, ay, bx, by),
+				color, 1, point_direction(ax, ay, bx, by) - 90);
+		};
+		clip_begin(gx, gy, gw, gh);
+		for (IntType seg = 0; seg < count; ++seg)
+		{
+			const RealType left = gx + gw * ((frames[seg] - frames[0]) / timeSpan);
+			const RealType right = gx + gw * ((frames[seg + 1] - frames[0]) / timeSpan);
+			for (IntType axis = 0; axis < 3; ++axis)
+			{
+				if (hold[seg] && !independent[seg][axis])
+				{
+					const RealType start = valueY(samples[seg][0][axis]), end = valueY(samples[seg][24][axis]);
+					drawSegment(left, start, right, start, colors[axis]);
+					drawSegment(right, start, right, end, colors[axis]);
+				}
+				else
+					for (IntType step = 1; step <= 24; ++step)
+						drawSegment(left + (right - left) * RealType(step - 1) / 24.0, valueY(samples[seg][step - 1][axis]),
+							left + (right - left) * RealType(step) / 24.0, valueY(samples[seg][step][axis]), colors[axis]);
+				draw_box(left - 2.0, valueY(samples[seg][0][axis]) - 2.0, 4, 4, false, colors[axis], 1);
+				draw_box(right - 2.0, valueY(samples[seg][24][axis]) - 2.0, 4, 4, false, colors[axis], 1);
+			}
+		}
+		clip_end();
+		draw_label(self, string(frames[0]), gx, gy + gh + 3.0, fa_left, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		draw_label(self, string(frames[count]), gx + gw, gy + gh + 3.0, fa_right, fa_top,
+			global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+		tab_next(self);
+		if (selectedAxis >= 0)
+			tab_frame_editor_channel_curve(self, tl, channels[group] + selectedAxis - e_value_POS_X);
+	}
+
+	static void tab_frame_editor_curve_segments(ScopeAny self)
+	{
+		if (!(sVar(setting_advanced_mode) > 0) || global::tl_edit_amount != IntType(1) ||
+			global::_app->timeline_playing || global::frame_inline_target != null_)
+			return;
+
+		const IntType timeline = global::tl_edit;
+		obj_timeline* tl = ObjTypeOpt(obj_timeline, timeline);
+		if (!tl || !tl->animated || tl->hide || tl->lock ||
+			tl->keyframe_select_amount > IntType(1))
+			return;
+
+		if (ds_list_valid(tl->tree_list) && ds_list_size(tl->tree_list) != 0)
+			return;
+
+		if (!ds_list_valid(tl->keyframe_list))
+			return;
+		const IntType count = ds_list_size(tl->keyframe_list) - 1;
+		const RealType width = (RealType)sVar(dw);
+		const IntType visible = width >= 240.0 ? 3 : width >= 144.0 ? 2 : 1;
+		if (count < 2 || visible < 2)
+			return;
+
+		const IntType active = tl->keyframe_select != null_
+			? ds_list_find_index(tl->keyframe_list, tl->keyframe_select)
+			: (IntType)tl_keyframe_index_after(tl->keyframe_list, global::_app->timeline_marker) - 1;
+		const IntType cards = count < visible ? count : visible;
+		const IntType first = std::max<IntType>(0, std::min<IntType>(count - cards, active - 1));
+		const RealType cardWidth = (width - (cards - 1) * 4.0) / cards;
+		const RealType cardHeight = 72.0;
+		tab_control(self, cardHeight + label_height + 4);
+		draw_label(self, text_get({ STR(2357) }), sVar(dx), sVar(dy), fa_left,
+			fa_top, global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+
+		IntType chosen = null_;
+		for (IntType i = 0; i < cards; ++i)
+		{
+			const IntType index = first + i;
+			const IntType from = DsList(tl->keyframe_list).Value(index).ToInt();
+			const IntType to = DsList(tl->keyframe_list).Value(index + 1).ToInt();
+			obj_keyframe* a = ObjTypeOpt(obj_keyframe, from);
+			obj_keyframe* b = ObjTypeOpt(obj_keyframe, to);
+			if (!a || !b)
+				continue;
+
+			const RealType x = (RealType)sVar(dx) + i * (cardWidth + 4.0);
+			const RealType y = (RealType)sVar(dy) + label_height + 4.0;
+			const RealType graphX = x + 4.0, graphW = cardWidth - 8.0;
+			const RealType graphY = y + 18.0, graphH = cardHeight - 22.0;
+			const BoolType selected = index == active;
+			draw_box(x, y, cardWidth, cardHeight, false, global::c_level_bottom, 1);
+			draw_outline(x, y, cardWidth, cardHeight, 1, selected ? global::c_accent : global::c_border, 1, true);
+			draw_label(self, string_limit(string(a->position) + StringType(" - ") + string(b->position), cardWidth - 8.0),
+				x + 4.0, y + 2.0, fa_left, fa_top, global::c_text_secondary, global::a_text_secondary, sInt(font_label));
+			draw_box(graphX, graphY + graphH / 6.0, graphW, graphH * 2.0 / 3.0, false, global::c_level_top, 1);
+
+			VarType transition = a->value.Value(e_value_TRANSITION);
+			RealType px = graphX, py = graphY + graphH * 5.0 / 6.0;
+			BoolType previous = true;
+			for (IntType step = 1; step <= 24; ++step)
+			{
+				const RealType t = RealType(step) / 24.0;
+				const RealType value = transition == STR(968) ? 0.0 : transition == STR(969)
+					? ease_bezier_curve(ArrType::From({ IntType(0), IntType(0) }),
+						ArrType::From({ a->value.Value(e_value_EASE_IN_X), a->value.Value(e_value_EASE_IN_Y) }),
+						ArrType::From({ a->value.Value(e_value_EASE_OUT_X), a->value.Value(e_value_EASE_OUT_Y) }),
+						ArrType::From({ IntType(1), IntType(1) }), t)
+					: (RealType)ease(transition, t);
+				const RealType nx = graphX + graphW * t;
+				const BoolType finite = std::isfinite(value);
+				const RealType ny = finite ? graphY + graphH * (5.0 / 6.0 -
+					(2.0 / 3.0) * std::max(-0.25, std::min(1.25, value))) : py;
+				if (finite && previous)
+				{
+					const auto color = value < -0.25 || value > 1.25 ? global::c_error :
+						(selected ? global::c_accent : global::c_text_secondary);
+					draw_image(ID_spr_handle, 0, px, py, .75, point_distance(px, py, nx, ny),
+						color, 1, point_direction(px, py, nx, ny) - 90);
+				}
+				px = nx;
+				py = ny;
+				previous = finite;
+			}
+
+			if (transition == STR(968))
+				draw_image(ID_spr_handle, 0, graphX + graphW, graphY + graphH * 5.0 / 6.0, .75,
+					graphH * 2.0 / 3.0, selected ? global::c_accent : global::c_text_secondary, 1, 0);
+
+			if (app_mouse_box(self, x, y, cardWidth, cardHeight) && sBool(content_mouseon) &&
+				sVar(window_busy) == STR(0))
+			{
+				sInt(mouse_cursor) = cr_handpoint;
+				if (sBool(mouse_left_pressed) && (tl->keyframe_select != from || global::_app->timeline_marker != a->position))
+					chosen = from;
+			}
+		}
+		tab_next(self);
+		tab_frame_editor_value_curves(self, tl, first, cards);
+		if (chosen != null_)
+		{
+			action_tl_keyframe_select_single(self, timeline, chosen);
+			global::_app->timeline_marker = static_cast<obj_keyframe*>(Obj(chosen))->position;
+		}
+	}
+
 	RealType tab_frame_editor_keyframe(ScopeAny self)
 	{
 		VarType animated, hidden;
@@ -773,6 +1223,7 @@ namespace CppProject
 			tab_next(self);
 			return IntType(0);
 		}
+		tab_frame_editor_curve_segments(self);
 		VarType transition = idVar(global::tl_edit, value).Value(e_value_TRANSITION);
 		if (transition != /*"linear"*/ STR(967) && transition != /*"instant"*/ STR(968) && transition != /*"bezier"*/ STR(969))
 		{
@@ -839,6 +1290,38 @@ namespace CppProject
 		tab_control_color(self);
 		draw_button_color(self, /*"frame_editor/light/color"*/ STR(4615), sVar(dx), sVar(dy), sVar(dw), idVar(global::tl_edit, value).Value(e_value_LIGHT_COLOR), c_white, false, ID_action_tl_frame_light_color);
 		tab_next(self);
+		tab_control(self, IntType(18));
+		draw_label(self, text_get({ StringType("frame_editor/light/temperature") }), sVar(dx), sVar(dy), fa_left, fa_top, global::c_text_secondary);
+		tab_next(self);
+		static constexpr IntType temperatures[] = { 2700, 3200, 5600, 6500, 8000 };
+		static const char* const temperatureLabels[] = { "2700", "3200", "5600", "6500", "8000" };
+		for (IntType row = 0; row < 5; row += 2)
+		{
+			tab_control_button_label(self);
+			const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+			for (IntType column = 0; column < 2 && row + column < 5; ++column)
+			{
+				const IntType index = row + column;
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/") + StringType(temperatureLabels[index]),
+					sVar(dx) + column * (width + 8.0), sVar(dy), width, null_, e_button_NORMAL))
+				{
+					IntType color;
+					if (light_temperature_rgb(temperatures[index], color))
+						action_tl_frame_light_color(self, color);
+				}
+			}
+			tab_next(self);
+		}
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				if (draw_button_label(self, StringType("frame_editor/light/temperature/custom"),
+					sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+					RequestLightTemperatureEditor(light);
+				tab_next(self);
+			}
 		if (!static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->has_area_light)
 		{
 			tab_control_dragger(self);
@@ -847,14 +1330,26 @@ namespace CppProject
 		}
 		else
 		{
+			const bool singleArea = global::tl_edit_amount == IntType(1) && idVar(global::tl_edit, type) == e_tl_type_AREA_LIGHT;
+			const bool disk = singleArea && idVar(global::tl_edit, area_disk) > 0;
+			if (singleArea)
+			{
+				tab_control_switch(self);
+				draw_switch(self, StringType("frame_editor/light/area_disk"), sVar(dx), sVar(dy), disk,
+					ID_action_tl_area_disk, StringType("frame_editor/light/area_disk_tip"), idVar(global::tl_edit, lock) > 0);
+				tab_next(self);
+			}
 			global::axis_edit = X_;
 			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/x"*/ STR(4617), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
+			draw_dragger(self, disk ? StringType("frame_editor/light/area_size/diameter") : StringType(STR(4617)), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_X), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_x, ID_action_tl_frame_light_area_size);
 			tab_next(self);
-			global::axis_edit = Z_;
-			tab_control_dragger(self);
-			draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
-			tab_next(self);
+			if (!disk)
+			{
+				global::axis_edit = Z_;
+				tab_control_dragger(self);
+				draw_dragger(self, /*"frame_editor/light/area_size/z"*/ STR(4618), sVar(dx), sVar(dy), dragger_width, idVar(global::tl_edit, value).Value(e_value_LIGHT_AREA_SIZE_Z), .05, IntType(0), no_limit, IntType(16), .05, static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_area_size_z, ID_action_tl_frame_light_area_size);
+				tab_next(self);
+			}
 		}
 		
 		tab_control_dragger(self);
@@ -878,6 +1373,18 @@ namespace CppProject
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/strength"*/ STR(4623), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_strength, ID_action_tl_frame_light_strength);
 		tab_next(self);
+		if (global::tl_edit_amount == IntType(1))
+			if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+				light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+			{
+				tab_control_button_label(self);
+				const RealType width = (sVar(dw).ToReal() - 8.0) / 2.0;
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_down"), sVar(dx), sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 0.5);
+				if (draw_button_label(self, StringType("frame_editor/light/strength_stop_up"), sVar(dx) + width + 8.0, sVar(dy), width, null_, e_button_NORMAL))
+					ApplyLightStrengthStop(light, 2.0);
+				tab_next(self);
+			}
 		tab_control_dragger(self);
 		draw_dragger(self, /*"frame_editor/light/volume_strength"*/ STR(4624), sVar(dx), sVar(dy), dragger_width, floor(idVar(global::tl_edit, value).Value(e_value_LIGHT_VOLUME_STRENGTH) * IntType(100)), 0.1, IntType(0), no_limit, IntType(100), IntType(1), static_cast<obj_category*>(Obj(idInt(sVar(tab), light)))->tbx_volume_strength, ID_action_tl_frame_light_volume_strength);
 		tab_next(self);
@@ -918,6 +1425,16 @@ namespace CppProject
 				tab_control_textfield_group(self, true);
 				draw_textfield_group(self, /*"frame_editor/light/gobo/repeat"*/ STR(4631), sVar(dx), sVar(dy), sVar(dw), null_, null_, null_, snap_min, true, IntType(1), IntType(3));
 				tab_next(self);
+				if (global::tl_edit_amount == IntType(1))
+					if (auto* light = ObjTypeOpt(obj_timeline, global::tl_edit.ToInt());
+						light && light->animated && !light->lock && light->keyframe_select_amount == 1)
+					{
+						tab_control_button_label(self);
+						if (draw_button_label(self, StringType("frame_editor/light/gobo/center_crop"),
+							sVar(dx) + sVar(dw) / IntType(2), sVar(dy), null_, null_, e_button_NORMAL, null_, e_anchor_CENTER))
+							ApplyLightGoboCenterCrop(light);
+						tab_next(self);
+					}
 			}
 		}
 		sInt(context_menu_group_temp) = null_;

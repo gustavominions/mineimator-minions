@@ -1,17 +1,17 @@
-name: native attachment import baseline
+name: native frame capability
 
 on:
   push:
     branches: [render-integration]
     paths:
-      - '.github/workflows/native-attachment-import-stage.yml'
-      - 'tests/mcp_attachment_import.py'
+      - '.github/workflows/native-frame-capability-stage.yml'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-attachment-import-stage-${{ github.ref }}
+  group: native-frame-capability-stage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -113,73 +113,36 @@ jobs:
             exit 1
           fi
 
-      - name: native actual attachment import
-        timeout-minutes: 15
+      - name: native actual bundled frame capability
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/attachment-import-native"
-          mkdir "$root"
-          cd "$GITHUB_WORKSPACE/build-editor"
-          app="$PWD/Mine-imator"
-          port=47321
-          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          root="$RUNNER_TEMP/frame-capability-native/fixture"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
           export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
           export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
-          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT
-          export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
-          run_phase() (
-            set -euo pipefail
-            phase="$1"
-            smoke="$root/$phase"
-            mkdir -p "$smoke"/{home,config,cache,data,runtime}
-            chmod 700 "$smoke/runtime"
-            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
-            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
-            export XDG_RUNTIME_DIR="$smoke/runtime"
-            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
-              sh "$smoke/editor.pid" "$app" --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
-            wrapper=$!
-            cleanup() {
-              if kill -0 "$wrapper" 2>/dev/null; then
-                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
-                else kill "$wrapper" 2>/dev/null || true; fi
-              fi
-              wait "$wrapper" 2>/dev/null || true
-              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
-              if [ -d "$PWD/crash reports" ]; then
-                find "$PWD/crash reports" -maxdepth 1 -type f -name '*.txt' -exec cp '{}' "$smoke/" \;
-              fi
-            }
-            trap cleanup EXIT
-            ready=0
-            started=$SECONDS
-            while ((SECONDS - started < 240)); do
-              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
-              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
-                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
-                ready=1
-                break
-              fi
-              sleep 1
-            done
-            test "$ready" = 1 || exit 1
-            python3 "$GITHUB_WORKSPACE/tests/mcp_attachment_import.py" --disposable-editor "$port" \
-              --output-directory "$smoke/evidence" | tee "$smoke/bench.log" || exit 1
-          )
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          cd "$GITHUB_WORKSPACE/build-editor"
           status=0
-          run_phase attachments || status=$?
-          grep -F 'native attachment import oracle ' "$root/attachments/bench.log" || true
+          MINEIMATOR_NATIVE_FRAME_CAPABILITY_TEST=1 timeout 180 xvfb-run -a -e "$root/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+          cat "$root/bench.log"
+          if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
           test "$status" = 0 || exit "$status"
-          grep -F 'native legacy and modern frame materialization verified' "$root/attachments/bench.log"
+          grep -F 'native apple template creation undo redo passed' "$root/bench.log"
+          grep -F 'native bundled frame capability variants=2 faces=6 item=apple rotation=-135 ' "$root/bench.log"
+          test "$(grep -c 'native bundled frame variant=' "$root/bench.log")" = 12
 
       - name: save isolated native contract evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-attachment-import
+          name: native-frame-capability
           path: |
-            ${{ runner.temp }}/attachment-import-native/*/*.log
-            ${{ runner.temp }}/attachment-import-native/*/*.txt
-            ${{ runner.temp }}/attachment-import-native/*/evidence/*.png
-            ${{ runner.temp }}/attachment-import-native/*/evidence/*-generated-scene.json
+            ${{ runner.temp }}/frame-capability-native/*/*.log
+            ${{ runner.temp }}/frame-capability-native/*/*.txt
           if-no-files-found: error

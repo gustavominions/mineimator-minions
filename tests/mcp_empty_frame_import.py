@@ -280,7 +280,7 @@ def frames_by_face(document,hidden=False):
         assert len(children)==1 and by_id[children[0]["save_id"]]["type"]=="model_part",live
         part=children[0]["save_id"]
         geometry=call("get_timeline",save_id=part)
-        assert geometry["renderer_visibility"]["standard"] is (not hidden),geometry
+        assert geometry["renderer_visibility"]["standard"] and geometry["hide"] is hidden,geometry
         found[key]=(sid,part,live["world_pos"],geometry["world_pos"])
     for face in range(6):
         a=found[("item_frame",face)]
@@ -294,7 +294,7 @@ def hide_parts(found,show=None):
     for key,(_,part,_,_) in found.items():
         assert call("set_timeline_flags",save_id=part,hide=key!=show)["hide"]==(key!=show)
 
-def frame_pixels(found,painting,label):
+def frame_pixels(found,painting,label,expected_hidden=None):
     painting_part=call("get_timeline",save_id=painting)["children"][0]["save_id"]
     assert call("set_timeline_flags",save_id=painting_part,hide=True)["hide"]
     camera=call("create_object",type="camera",name="frame oracle camera")["save_id"]
@@ -307,6 +307,9 @@ def frame_pixels(found,painting,label):
         eye=[v+d*48 for v,d in zip(center,n)]
         directed=call("camera_look_at",save_id=camera,pos=eye,target=center)
         assert directed["pos"]==eye and directed["target"]==center
+        if expected_hidden is not None:
+            untouched=call("render_camera_frame",image=True,**args)
+            assert png_rgba(untouched)==expected_hidden[key][2],(label,key,"persisted authored hide did not render hidden")
         hide_parts(found,key)
         visible=call("render_camera_frame",image=True,**args)
         assert png_rgba(visible)==png_rgba(call("render_camera_frame",image=True,**args))
@@ -315,7 +318,7 @@ def frame_pixels(found,painting,label):
         a,b=png_rgba(visible),png_rgba(hidden)
         changed=sum(a[i:i+4]!=b[i:i+4] for i in range(0,len(a),4))
         assert changed>0,(label,key,center)
-        images[key]=(a,changed)
+        images[key]=(a,changed,b)
         (opts.output_directory/(label+"-"+variant+"-"+str(face)+".png")).write_bytes(visible)
     for face in range(6):
         assert images[("item_frame",face)][0]!=images[("glow_item_frame",face)][0]
@@ -395,7 +398,8 @@ def exercise(base,modern):
     reopened=frames_by_face(json.loads(project.read_bytes()),hidden=True)
     assert reopened==(painting,found) and project.read_bytes()==project_bytes
     assert cache.is_file(),cache
-    regenerated=frame_pixels(found,painting,label+"-reopened")
+    regenerated=frame_pixels(found,painting,label+"-reopened",images)
+    print("native empty attachment reopened authored hide exact before geometry edits "+label,flush=True)
     assert regenerated==images
     assert painting_pixels(painting,label+"-reopened")==painting_positive
     assert call("project_action",action="save")["saved"]

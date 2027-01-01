@@ -432,3 +432,126 @@ refusal=subprocess.run([sys.executable,str(sheet_cli),str(mixed/"manifest.json")
 assert refusal.returncode!=0 and not refusal.stdout and not mixed_output.exists() and "sample counts" in refusal.stderr,refusal
 assert all(path.read_bytes()==data for path,data in comparison_inputs.items()) and snapshot()==original
 print("native offline contact sheets exact unscaled tiles, labels, repeated bytes, mixed refusal and original state verified",flush=True)
+
+temporal_cli=cli.with_name("compare_frames.py")
+temporal_tests=temporal_cli.parents[1]/"tests"/"test_compare_frames.py"
+units=subprocess.run([sys.executable,str(temporal_tests)],capture_output=True,text=True,timeout=90)
+assert units.returncode==0,(units.stdout,units.stderr)
+
+def temporal_report(directory,manifest,requested,name):
+    args=[sys.executable,str(temporal_cli),str(directory/"manifest.json"),"--max-changed-fraction","0"]
+    for region in requested:
+        args.extend(("--region",region["name"],*map(str,region["rect"])))
+    inputs={path:path.read_bytes() for path in directory.iterdir()}
+    result=subprocess.run(args,capture_output=True,text=True,timeout=120)
+    repeat=subprocess.run(args,capture_output=True,text=True,timeout=120)
+    assert result.returncode==repeat.returncode==0 and not result.stderr and not repeat.stderr,(result.stderr,repeat.stderr)
+    assert result.stdout==repeat.stdout
+    report=json.loads(result.stdout)
+    assert report["camera_save_id"]==manifest["camera_save_id"] and report["render"]==manifest["render"]
+    assert json.dumps(report["requested_frames"],allow_nan=False)==json.dumps(manifest["requested_frames"],allow_nan=False)
+    assert report["regions"]==requested and report["max_changed_fraction"]==0
+    assert report["native_samples"]==manifest["frames"][0]["native"]["samples"]
+    assert len(report["intervals"])==len(manifest["frames"])-1
+    for index,interval in enumerate(report["intervals"]):
+        frame_a,frame_b=manifest["requested_frames"][index:index+2]
+        assert interval["from_label"]=="frame "+json.dumps(frame_a,allow_nan=False)
+        assert interval["to_label"]=="frame "+json.dumps(frame_b,allow_nan=False)
+        assert json.dumps([interval["from_frame"],interval["to_frame"]],allow_nan=False)==json.dumps([frame_a,frame_b],allow_nan=False)
+        a_png,b_png=[inputs[directory/row["file"]] for row in manifest["frames"][index:index+2]]
+        a,b=decoded(a_png),decoded(b_png)
+        assert len(interval["regions"])==len(requested)
+        for region,row in zip(requested,interval["regions"]):
+            assert row["name"]==region["name"] and row["rect"]==region["rect"]
+            x0,y0,x1,y1=region["rect"]
+            pairs=[(a[y*width+x],b[y*width+x]) for y in range(y0,y1) for x in range(x0,x1)]
+            visible=[(p,q) for p,q in pairs if p[3] and q[3]]
+            changed=sum(p!=q and bool(p[3] or q[3]) for p,q in pairs)
+            assert row["rgba_changed_pixels"]==sum(p!=q for p,q in pairs)
+            assert row["visible_union_changed_pixels"]==changed
+            assert row["alpha_changed_pixels"]==sum(p[3]!=q[3] for p,q in pairs)
+            assert row["co_visible_pixels"]==len(visible)
+            assert row["mean_absolute_rgb_code_delta_co_visible"]==[
+                sum(abs(p[c]-q[c]) for p,q in visible)/len(visible) if visible else None for c in range(3)]
+            assert row["mean_absolute_alpha_code_delta"]==sum(abs(p[3]-q[3]) for p,q in pairs)/len(pairs)
+            before,after=oracle(a_png,region["rect"]),oracle(b_png,region["rect"])
+            delta=lambda x,y:y-x if x is not None and y is not None else None
+            assert row["delta_mean_rgb_code"]==[delta(x,y) for x,y in zip(before["mean_rgb_code"],after["mean_rgb_code"])]
+            assert row["delta_mean_luma_rec709_code"]==delta(before["mean_luma_rec709_code"],after["mean_luma_rec709_code"])
+            assert row["visible_union_changed_fraction"]==changed/len(pairs)
+            assert row["above_changed_fraction_limit"]==bool(changed)
+    assert {path:path.read_bytes() for path in directory.iterdir()}==inputs
+    (root/(name+"-temporal-report.json")).write_text(result.stdout,encoding="utf-8")
+    return report
+
+for renderer,manifest in (("standard",measured_standard),("realistic",measured_realistic)):
+    report=temporal_report(root/(renderer+"-meter"),manifest,regions,renderer+"-meter")
+    rows={row["name"]:row for row in report["intervals"][0]["regions"]}
+    assert rows["changing"]["above_changed_fraction_limit"] and rows["changing"]["visible_union_changed_pixels"]>0
+    for name in ("neutral","background"):
+        row=rows[name]
+        assert not row["above_changed_fraction_limit"] and row["rgba_changed_pixels"]==row["alpha_changed_pixels"]==0
+    assert snapshot()==original
+assert all(path.read_bytes()==data for path,data in comparison_inputs.items())
+print("native fixed-region temporal comparison exact stationary and lighting controls",flush=True)
+
+call("project_action",action="new",name="temporal motion",folder=str(root/"temporal-motion-scene"))
+call("set_playback",marker=0,tempo=24,playing=False)
+call("set_environment",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,
+     sunlight_strength=0,sunlight_color="#000000",ambient_color="#606060",sky_color="#101010")
+for renderer in ("standard","realistic"):
+    call("set_render_settings",preset="performance.mirender",renderer=renderer)
+assert call("configure_hdri_environment",indirect_lighting=False)["indirect_lighting"] is False
+motion_camera=call("create_object",type="camera",name="fixed motion camera",values={"CAM_FOV":45})["save_id"]
+call("camera_look_at",save_id=motion_camera,frame=0,pos=[0,-90,12],target=[0,0,12])
+mover=call("create_object",type="cube",name="moving cube",
+           values={"POS_X":-20,"POS_Z":12,"RGB_MUL":"#E04020","ROUGHNESS":1})["save_id"]
+call("set_rotation_pivot",save_id=mover,position=[0,0,0],enabled=True)
+call("add_keyframe",save_id=mover,frame=10,values={"POS_X":20,"TRANSITION":"linear"})
+motion_frames=[0.0,5.0,10.0]
+positions=[]
+for frame in motion_frames:
+    call("set_playback",marker=frame,playing=False)
+    positions.append(call("get_timeline",save_id=mover)["world_pos"][0])
+assert positions[0]==-20 and positions[2]==20 and -20<positions[1]<20,positions
+call("set_playback",marker=7,playing=False)
+call("select_timelines",save_ids=[mover])
+motion_project=Path(call("project_action",action="save")["path"])
+def motion_snapshot():
+    app=call("get_app_state")
+    assert not app["project_changed"] and app["timeline_marker"]==7 and app["selected_save_ids"]==[mover],app
+    return app,call("list_timelines"),call("get_timelines",save_ids=[motion_camera,mover],include_keyframes=True),motion_project.read_bytes()
+motion_original=motion_snapshot()
+motion_regions=[{"name":"full","rect":[0,0,width,height]},{"name":"corner","rect":[0,0,8,8]}]
+for renderer,samples in (("standard",1),("realistic",2)):
+    folder=root/(renderer+"-motion-review")
+    invoke(folder,motion_camera,motion_frames,renderer,samples)
+    manifest=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
+    normal=temporal_report(folder,manifest,motion_regions,renderer+"-motion")
+    for interval in normal["intervals"]:
+        a,b=interval["regions"]
+        assert a["visible_union_changed_pixels"]>0 and a["above_changed_fraction_limit"]
+        assert b["rgba_changed_pixels"]==0 and not b["above_changed_fraction_limit"]
+    transparent=root/(renderer+"-motion-alpha-review")
+    transparent.mkdir()
+    rows=[]
+    for index,frame in enumerate(motion_frames):
+        response=call("render_camera_frame",raw=True,camera_save_id=motion_camera,frame=frame,width=width,height=height,
+                      renderer=renderer,samples=samples,remove_background=True,scopes=True,tone_histogram=True)
+        meta=json.loads(response["content"][0]["text"])
+        png=base64.b64decode(response["content"][1]["data"],validate=True)
+        review_pixels(png,meta)
+        assert meta["tone_histogram"]["transparent_pixels"]>0 and meta["tone_histogram"]["visible_pixels"]>0
+        filename=f"frame-{index+1:02}.png"
+        (transparent/filename).write_bytes(png)
+        rows.append({"file":filename,"sha256":hashlib.sha256(png).hexdigest(),"native":meta})
+    transparent_manifest={"version":1,"camera_save_id":motion_camera,"requested_frames":motion_frames,
+                          "render":{"width":width,"height":height,"renderer":renderer,"samples":samples},"frames":rows}
+    (transparent/"manifest.json").write_text(json.dumps(transparent_manifest,allow_nan=False),encoding="utf-8")
+    alpha_report=temporal_report(transparent,transparent_manifest,motion_regions,renderer+"-motion-alpha")
+    for interval in alpha_report["intervals"]:
+        a,b=interval["regions"]
+        assert a["alpha_changed_pixels"]>0 and a["mean_absolute_alpha_code_delta"]>0 and a["above_changed_fraction_limit"]
+        assert b["alpha_changed_pixels"]==b["visible_union_changed_pixels"]==0 and not b["above_changed_fraction_limit"]
+    assert motion_snapshot()==motion_original and project.read_bytes()==original[3]
+print("native adjacent-frame comparison exact motion and alpha controls, original projects unchanged",flush=True)

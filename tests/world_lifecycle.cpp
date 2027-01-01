@@ -11386,9 +11386,43 @@ static bool RunNativeFilledFrameTest()
 			auto verifyApple=[&](const QString& templateId,const QString& itemId,IntType parent) {
 				auto* t=tpl(templateId);
 				auto* item=live(itemId);
-				check(t && item && item->temp==t->id && item->parent==parent && item->part_of==null_ &&
+				const bool valid=t && item && item->temp==t->id && item->parent==parent && item->part_of==null_ &&
 					t->type==e_temp_type_ITEM && t->item_slot==slot && t->item_tex==project_pack_res &&
-					t->item_3d>0 && t->item_vbuffer!=null_ && t->count==1,"real ordinary apple ownership changed");
+					t->item_3d>0 && t->item_vbuffer!=null_ && t->count==1;
+				if (!valid)
+				{
+					const auto describe=[](const VarType& v) { return v.ToStr().QStr(); };
+					std::fprintf(stderr,"native filled ownership diagnostic layout=%d phase=%d role=%s expected_template=%s expected_item=%s expected_parent=%lld expected_slot=%s expected_project_pack=%s found_template=%d found_item=%d\n",
+						layout,phase,itemId==authoredItem?"authored":itemId==generatedItem?"generated":"attached",
+						qPrintable(templateId),qPrintable(itemId),static_cast<long long>(parent),qPrintable(describe(slot)),
+						qPrintable(describe(project_pack_res)),int(t!=nullptr),int(item!=nullptr));
+					for (IntType id:Object::GetAll(ID_obj_template))
+						if (const auto* trow=ObjTypeOpt(obj_template,id);trow && trow->type==e_temp_type_ITEM)
+							std::fprintf(stderr,"native filled template id=%lld sid=%s name=%s type=%s slot=%s tex=%s item3d=%s vbuffer=%s count=%s loaded=%d\n",
+								static_cast<long long>(id),qPrintable(sid(trow)),qPrintable(describe(trow->name)),qPrintable(describe(trow->type)),
+								qPrintable(describe(trow->item_slot)),qPrintable(describe(trow->item_tex)),qPrintable(describe(trow->item_3d)),
+								qPrintable(describe(trow->item_vbuffer)),qPrintable(describe(trow->count)),int(trow->loaded));
+					for (IntType id:Object::GetAll(ID_obj_timeline))
+						if (const auto* irow=ObjTypeOpt(obj_timeline,id);irow && irow->type==e_tl_type_ITEM)
+							std::fprintf(stderr,"native filled timeline id=%lld sid=%s name=%s temp=%s parent=%s part=%s owner=%s loaded=%d\n",
+								static_cast<long long>(id),qPrintable(sid(irow)),qPrintable(describe(irow->name)),qPrintable(describe(irow->temp)),
+								qPrintable(describe(irow->parent)),qPrintable(describe(irow->part_of)),qPrintable(irow->generated_attachment_owner),int(irow->loaded));
+					if (QFileInfo::exists(file))
+					{
+						const auto doc=QJsonDocument::fromJson(bytes(file)).object();
+						for (const auto& key:{QString("templates"),QString("timelines")})
+							for (const auto& entry:doc[key].toArray())
+							{
+								const auto row=entry.toObject();
+								if (row["type"].toString()=="item" || row["id"].toString()==generatedOwner ||
+									row["id"].toString()==generatedParent || row.contains("generated_apple_template"))
+									std::fprintf(stderr,"native filled serialized %s %s\n",qPrintable(key),
+										QJsonDocument(row).toJson(QJsonDocument::Compact).constData());
+							}
+					}
+					std::fflush(stderr);
+				}
+				check(valid,"real ordinary apple ownership changed");
 			};
 			auto findGenerated=[&] {
 				auto* root=painting();
@@ -11545,6 +11579,9 @@ static bool RunNativeFilledFrameTest()
 				action_toolbar_redo(scope);
 				check(global::_app->history_pos==0 && live(authoredItem)->name==StringType("later authored rename") &&
 					sid(findGenerated())==generatedItem,"later redo changed older import");
+				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				verifyApple(generatedTemplate,generatedItem,part->id);
+				std::fprintf(stderr,"native filled post-later-redo authored and generated pre-save ownership exact\n");
 				std::fprintf(stderr,"native filled frame %s older import history slot and later independent replay exact\n",label);
 				std::fprintf(stderr,"native filled frame %s redo regenerated actual apple\n",label);
 				check(project_save(scope),"native ownership save failed");
@@ -11571,6 +11608,8 @@ static bool RunNativeFilledFrameTest()
 			{
 				update();
 				verifyApple(authoredTemplate,authoredItem,global::_app->id);
+				check(live(authoredItem)->name==StringType("later authored rename"),"native independent rename was not persisted");
+				std::fprintf(stderr,"native filled authored ownership and name survived reopen\n");
 				auto* part=modelPart();
 				check(sid(part)==generatedParent,"native saved parent identity changed");
 				verifyApple(generatedTemplate,generatedItem,part->id);

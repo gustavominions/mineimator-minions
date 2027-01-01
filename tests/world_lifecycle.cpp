@@ -22,6 +22,10 @@
 #include "Asset/VertexBuffer.hpp"
 #include "Asset/Sprite.hpp"
 #include "Render/GraphicsApiHandler.hpp"
+#include "Render/TexturePage.hpp"
+#include <QBuffer>
+#define ZIP_STATIC
+#include <zip.h>
 #include <cmath>
 #include <array>
 #include "Compress.hpp"
@@ -31,6 +35,7 @@
 #include <QMap>
 #include <QSet>
 #include "AppHandler.hpp"
+#include "Function/PackReloadProfile.hpp"
 #include "Mcp/McpServer.hpp"
 #include <QApplication>
 #include <QDialog>
@@ -3536,6 +3541,446 @@ namespace CppProject
 		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativePathFollowerFanout(scope);project_reset(scope);qApp->exit(0);}
 		catch(const QString& error){std::fprintf(stderr,"native path follower failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
 		catch(const std::exception& error){std::fprintf(stderr,"native path follower failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+	static bool RunNativePackReloadProfile()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PACK_RELOAD_PROFILE")==1;
+		if(!enabled)return false;
+		static int phase=0,index=0,trial=0;
+		static VarType actorSave,cameraSave;
+		static QImage standardReference,realisticReference;
+		static QElapsedTimer deadline,loadTimer;
+		static QTemporaryDir owned;
+		static QString project,packPath,packFilename;
+		static VarType saveId;
+		static QByteArray sourceBytes,baseline;
+		static QMap<QString,QImage> expected;
+		static QMap<QString,QByteArray> geometryReference;
+		static int requestedRectangular=0;
+		if(phase<0)return true;
+		if(!deadline.isValid())deadline.start();
+		auto check=[](bool ok,const QString& why){if(!ok)throw why;};
+		auto read=[&](const QString& path){QFile file(path);check(file.open(QIODevice::ReadOnly),"cannot read native pack bytes: "+path);return file.readAll();};
+		auto exact=[&](const QImage& a,const QImage& b){
+			if(a.isNull()||a.size()!=b.size()||a.format()!=QImage::Format_RGBA8888||b.format()!=QImage::Format_RGBA8888)return false;
+			for(int y=0;y<a.height();++y)if(memcmp(a.constScanLine(y),b.constScanLine(y),a.width()*4)!=0)return false;
+			return true;
+		};
+		auto dumpBytes=[&](const QString& name,const QByteArray& data){
+			QFile file(QFileInfo(project).dir().filePath(name));
+			check(file.open(QIODevice::WriteOnly|QIODevice::Truncate)&&file.write(data)==data.size(),"native diagnostic dump failed: "+name);
+		};
+		auto imageGate=[&](const QImage& a,const QImage& b,const QString& label,const QString& why){
+			if(exact(a,b))return;
+			auto bytes=[](const QImage& image){
+				return QByteArray(reinterpret_cast<const char*>(image.constBits()),int(image.sizeInBytes()));
+			};
+			const auto ab=bytes(a),bb=bytes(b);
+			std::fprintf(stderr,"PACK_RELOAD_IMAGE_MISMATCH case=%d trial=%d label=%s a=%dx%d/%d stride=%d sha=%s b=%dx%d/%d stride=%d sha=%s\n",
+				index,trial,qPrintable(label),a.width(),a.height(),int(a.format()),a.bytesPerLine(),
+				qPrintable(QString::fromLatin1(QCryptographicHash::hash(ab,QCryptographicHash::Sha256).toHex())),
+				b.width(),b.height(),int(b.format()),b.bytesPerLine(),
+				qPrintable(QString::fromLatin1(QCryptographicHash::hash(bb,QCryptographicHash::Sha256).toHex())));
+			if(!a.isNull()&&a.size()==b.size()&&a.format()==QImage::Format_RGBA8888&&b.format()==QImage::Format_RGBA8888)
+			{
+				int changed=0,alpha=0,maximum=0,xmin=a.width(),ymin=a.height(),xmax=0,ymax=0;
+				for(int y=0;y<a.height();++y)for(int x=0;x<a.width();++x)
+				{
+					const uchar* ap=a.constScanLine(y)+4*x;const uchar* bp=b.constScanLine(y)+4*x;
+					if(memcmp(ap,bp,4)==0)continue;
+					if(changed==0)std::fprintf(stderr,"PACK_RELOAD_FIRST_RGBA x=%d y=%d expected=%u,%u,%u,%u actual=%u,%u,%u,%u\n",
+						x,y,unsigned(ap[0]),unsigned(ap[1]),unsigned(ap[2]),unsigned(ap[3]),unsigned(bp[0]),unsigned(bp[1]),unsigned(bp[2]),unsigned(bp[3]));
+					++changed;alpha+=ap[3]!=bp[3];
+					xmin=std::min(xmin,x);ymin=std::min(ymin,y);xmax=std::max(xmax,x+1);ymax=std::max(ymax,y+1);
+					for(int k=0;k<4;++k)maximum=std::max(maximum,std::abs(int(ap[k])-int(bp[k])));
+				}
+				std::fprintf(stderr,"PACK_RELOAD_RGBA_DELTA changed=%d alpha=%d max=%d bbox=%d,%d,%d,%d\n",changed,alpha,maximum,xmin,ymin,xmax,ymax);
+			}
+			dumpBytes("first-image-expected.rgba",ab);dumpBytes("first-image-actual.rgba",bb);
+			std::fflush(stderr);throw why;
+		};
+		auto report=[&](qint64 wall){
+			using namespace PackReloadProfile;
+			check(Stop(),"native pack profiling scope did not close");
+			check(rootNs>0&&wall>=rootNs,"native pack measured work exceeds actual reload wall time");
+			qint64 sum=0;
+			for(std::size_t k=0;k<parts;++k)
+			{
+				check(inclusive[k]>=exclusive[k]&&exclusive[k]>=0,"native pack profiler nested accounting invalid");
+				check(calls[k]==(k==static_cast<std::size_t>(Part::Unknown)?0:1),"native pack profiler phase inventory changed: "+QString::fromLatin1(partNames[k]));
+				sum+=exclusive[k];
+				std::fprintf(stderr,"PACK_RELOAD_PART case=%d trial=%d name=%s calls=%lld inclusive_ns=%lld exclusive_ns=%lld\n",
+					index,trial,partNames[k],static_cast<long long>(calls[k]),static_cast<long long>(inclusive[k]),static_cast<long long>(exclusive[k]));
+			}
+			check(sum==rootNs,"native pack profiler exclusive sum mismatch");
+			const auto entries=inventory[static_cast<std::size_t>(Counter::ModelEntries)];
+			const auto sources=inventory[static_cast<std::size_t>(Counter::ModelSources)];
+			const auto defaults=inventory[static_cast<std::size_t>(Counter::ModelDefaults)];
+			check(sources==expected.size()&&entries==sources+defaults&&defaults>0&&
+				inventory[static_cast<std::size_t>(Counter::BlockEntries)]>0&&inventory[static_cast<std::size_t>(Counter::ItemEntries)]>0,
+				"native pack profile inventory changed");
+			for(std::size_t k=0;k<counters;++k)
+				std::fprintf(stderr,"PACK_RELOAD_COUNT case=%d trial=%d name=%s count=%lld\n",
+					index,trial,counterNames[k],static_cast<long long>(inventory[k]));
+			std::fprintf(stderr,"PACK_RELOAD_SAMPLE case=%d trial=%d count=%d rectangular=%d wall_ns=%lld measured_ns=%lld residual_ns=%lld\n",
+				index,trial,int(expected.size()),requestedRectangular,static_cast<long long>(wall),
+				static_cast<long long>(rootNs),static_cast<long long>(wall-rootNs));std::fflush(stderr);
+		};
+		auto resource=[&]()->obj_resource* {
+			auto* result=ObjTypeOpt(obj_resource,save_id_find(saveId).ToInt());
+			return result&&result->type==e_res_type_PACK&&result->filename==StringType(packFilename)?result:nullptr;
+		};
+		auto verifyMap=[&](obj_resource* res){
+			check(res&&res->ready&&res->model_texture_map!=null_,"native model texture map unavailable");
+			for(auto it=expected.cbegin();it!=expected.cend();++it)
+			{
+				const IntType id=DsMap(res->model_texture_map).Value(StringType(it.key())).ToInt();
+				const auto* sprite=FindSprite(id);check(sprite&&sprite->frames.size()==1,"native model texture sprite missing: "+it.key());
+				const auto* frame=sprite->frames[0];
+				const QImage actual=frame->pageLoc?
+					(frame->pageLoc->page?frame->pageLoc->page->image.copy(frame->pageLoc->rect):QImage()):frame->image;
+				imageGate(it.value(),actual,"map/"+it.key(),"native model pack pixel map differs: "+it.key());
+			}
+			check(read(packPath)==sourceBytes,"native source pack bytes changed");
+		};
+		auto lookup=[&](const VarType& save){
+			auto* row=ObjTypeOpt(obj_timeline,save_id_find(save).ToInt());check(row,"native square readback scene row missing");return row;
+		};
+		auto geometry=[&](){
+			QMap<QString,QByteArray> result;
+			auto add=[&](obj_timeline* row){
+				QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);
+				out<<qint64(row->type.ToInt())<<row->model_part_name.ToStr().QStr();
+				check(row->matrix.IsMatrix()&&row->world_pos.IsVec(),"native square geometry uninitialized");
+				for(const auto x:row->matrix.Mat().matrix.m)
+				{
+					check(std::isfinite(x),"native square geometry nonfinite");
+					out.writeRawData(reinterpret_cast<const char*>(&x),sizeof x);
+				}
+				const auto& point=row->world_pos.Vec();
+				for(const auto x:{point.x,point.y,point.z,point.w})out.writeRawData(reinterpret_cast<const char*>(&x),sizeof x);
+				qint64 vertices=0,indices=0;
+				const auto* modelPart=ObjTypeOpt(obj_model_part,row->model_part.ToInt());
+				if(modelPart&&modelPart->shape_list!=null_&&row->model_shape_vbuffer_map!=null_)
+					for(IntType i=0;i<ds_list_size(modelPart->shape_list);++i)
+					{
+						const IntType shape=DsList(modelPart->shape_list).Value(i).ToInt();
+						const auto* vb=FindVertexBuffer(DsMap(row->model_shape_vbuffer_map).Value(shape).ToInt());
+						if(vb){vertices+=vb->numVertices;indices+=vb->numIndices;}
+					}
+				out<<vertices<<indices;
+				const QString key=row->save_id.ToStr().QStr();
+				check(!result.contains(key)&&out.status()==QDataStream::Ok,"native square geometry identity changed");
+				result.insert(key,bytes);
+			};
+			auto* actor=lookup(actorSave);add(actor);add(lookup(cameraSave));
+			for(IntType i=0;i<ds_list_size(actor->part_list);++i)
+			{
+				auto* part=ObjTypeOpt(obj_timeline,DsList(actor->part_list).Value(i).ToInt());
+				check(part,"native square geometry part missing");add(part);
+			}
+			return result;
+		};
+		auto geometryGate=[&](const QString& label){
+			const auto actual=geometry();
+			if(actual==geometryReference)return;
+			QStringList keys=geometryReference.keys();
+			for(const auto& key:actual.keys())if(!geometryReference.contains(key))keys.append(key);
+			for(const auto& key:keys)
+			{
+				const auto a=geometryReference.value(key),b=actual.value(key);
+				if(a==b)continue;
+				int first=0;
+				while(first<std::min(a.size(),b.size())&&a[first]==b[first])++first;
+				std::fprintf(stderr,"PACK_RELOAD_GEOMETRY_MISMATCH case=%d trial=%d label=%s id=%s first=%d expected_bytes=%d actual_bytes=%d\n",
+					index,trial,qPrintable(label),qPrintable(key),first,a.size(),b.size());
+				dumpBytes("first-geometry-expected.bin",a);dumpBytes("first-geometry-actual.bin",b);break;
+			}
+			std::fflush(stderr);throw QString("native square readback geometry changed: "+label);
+		};
+		auto update=[&](ScopeAny scope){
+			tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();
+			for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;
+			tl_update_matrix(scope);
+		};
+		auto drawScene=[&](ScopeAny scope,const QString& label,IntType renderer){
+			const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;
+			const VarType oldSamples=global::_app->project_render_samples;
+			const IntType oldView=global::render_view_current;
+			obj_render_preset_renderer* presetRenderer=nullptr;
+			VarType presetSamples;
+			const int steps=renderer==e_renderer_REALISTIC?2:1;
+			if(renderer==e_renderer_REALISTIC)
+			{
+				auto* preset=ObjTypeOpt(obj_render_preset,
+					DsMap(global::render_preset_map).Value(global::_app->project_render_preset.Value(renderer)).ToInt());
+				check(preset&&preset->has_realistic,"native square readback realistic preset missing");
+				presetRenderer=ObjTypeOpt(obj_render_preset_renderer,preset->renderer.Value(renderer).ToInt());
+				check(presetRenderer,"native square readback renderer preset missing");
+				presetSamples=presetRenderer->samples;presetRenderer->samples=IntType(2);
+			}
+			render_free(scope);
+			global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");
+			global::render_view_current=null_;global::renderer_current=renderer;global::render_lights=true;
+			global::render_particles=false;global::render_effects=false;global::render_background=true;
+			global::render_watermark=false;global::render_hidden=false;app_update_cameras(renderer,false);
+			global::render_samples=-IntType(1);global::render_samples_done=false;
+			VarType rendered=null_;
+			for(int sample=0;sample<steps;++sample)
+			{
+				render_start(scope,rendered,lookup(cameraSave)->id,StringType("image"),320,180);
+				if(renderer==e_renderer_REALISTIC)
+					check(global::_app->project_render_samples==IntType(2),"native square readback effective sample count changed");
+				render_high(scope);rendered=render_done();
+				if(renderer==e_renderer_REALISTIC)
+					check(global::render_samples==IntType(sample+1)&&global::render_sample_current==IntType(sample),
+						"native square readback progressive sample sequence changed");
+			}
+			const QString file=QFileInfo(project).dir().filePath(label+".png");
+			check(surface_save(rendered.ToInt(),StringType(file)),"native square readback scene render failed");
+			QImage image(file);check(image.size()==QSize(320,180)&&global::cam_from.RealValue(X_)==0&&global::cam_from.RealValue(Y_)==-50,
+				"native square readback camera/render dimensions invalid");
+			render_free(scope);
+			if(surface_exists(rendered.ToInt()))surface_free(rendered.ToInt());
+			global::render_target=null_;
+			if(presetRenderer)presetRenderer->samples=presetSamples;
+			global::_app->project_render_samples=oldSamples;
+			global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+			return image.convertToFormat(QImage::Format_RGBA8888);
+		};
+		auto verifyScene=[&](ScopeAny scope,obj_resource* res,const QString& label){
+			check(global::_app->project_pack==res->id&&lookup(actorSave)->part_list!=null_&&
+				ds_list_size(lookup(actorSave)->part_list)>0,"native scene lost actor or pack binding");
+			auto* temp=ObjTypeOpt(obj_template,lookup(actorSave)->temp.ToInt());
+			check(temp&&temp->model_name==StringType("allay")&&res_eval(temp->model_tex)==res->id,
+				"native allay model no longer resolves selected pack");
+			geometryGate(label+"-before");
+			imageGate(standardReference,drawScene(scope,label+"-standard",e_renderer_STANDARD),label+"-standard","native Standard pack scene pixels changed");
+			imageGate(realisticReference,drawScene(scope,label+"-realistic",e_renderer_REALISTIC),label+"-realistic","native Realistic pack scene pixels changed");
+			geometryGate(label+"-after");
+		};
+		auto scheduleReload=[&](ScopeAny scope,obj_resource* res){
+			history_clear(scope);global::res_edit=res->id;
+			check(PackReloadProfile::Reset(res->id),"native pack profiler busy");
+			loadTimer.restart();action_res_reload(scope);phase=2;
+		};
+
+		try
+		{
+			check(deadline.elapsed()<1500000,"native square readback benchmark timeout");
+			if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+			ScopeAny scope(global::_app->id);
+			if(phase==0)
+			{
+				popup_close(scope);project_reset(scope);owned.setAutoRemove(false);check(owned.isValid(),"native square pack fixture directory invalid");
+				const QString root=owned.filePath(QString("case-%1").arg(index));
+				check(QDir().mkpath(root+"/project"),"native square pack fixture directory create failed");
+				project=root+"/project/scene.miproject";packPath=root+QString("/square-model-pack-%1.zip").arg(index);
+				global::_app->project_folder=StringType(root+"/project");
+				global::_app->project_file=StringType(project);global::_app->project_name=StringType("scene");
+				auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+				check(assets&&assets->model_texture_list!=null_,"native model texture inventory missing");
+				QStringList names;
+				const IntType list=assets->model_texture_list;
+				for(IntType i=0;i<ds_list_size(list);++i)
+				{
+					const QString key=DsList(list).Value(i).ToStr().QStr();
+					if(key.startsWith("entity/")&&!key.startsWith("entity/steve")&&!key.contains("..")&&!key.contains(':')&&!key.contains('\\')&&QDir::cleanPath(key)==key)
+						names.append(key);
+				}
+				names.removeDuplicates();names.sort(Qt::CaseSensitive);
+				const int count=index==0?1:(index==1?std::min(128,names.size()):8);
+				check(names.size()>=count&&(index!=1||count>=64)&&names.first().startsWith("entity/allay/"),"native registered model texture inventory/allay missing");
+				expected.clear();requestedRectangular=index==2?0:count;
+				QVector<QPair<QByteArray,QByteArray>> entries;entries.reserve(count+1);
+				entries.append({QByteArray("pack.mcmeta"),QByteArray("{\"pack\":{\"pack_format\":89,\"description\":\"native square model load\"}}")});
+				for(int j=0;j<count;++j)
+				{
+					const int large=index==1?256:64,shortSide=index==1?128:32;
+					const int w=(index==2||j%2==0)?large:shortSide,h=(index==2||j%2!=0)?large:shortSide;
+					QImage source(w,h,QImage::Format_RGBA8888);
+					const int alpha[]={0,1,17,63,127,128,191,254,255};
+					for(int y=0;y<h;++y)for(int x=0;x<w;++x)
+					{
+						auto* p=source.scanLine(y)+4*x;
+						p[0]=uchar((x*29+y*11+j*17+5)%256);p[1]=uchar((x*7+y*31+j*13+101)%256);
+						p[2]=uchar((x*17+y*3+j*19+199)%256);p[3]=uchar(alpha[(x+3*y+j)%9]);
+					}
+					const int side=std::max(w,h);QImage padded(side,side,QImage::Format_RGBA8888);padded.fill(Qt::transparent);
+					for(int y=0;y<h;++y)memcpy(padded.scanLine(y),source.constScanLine(y),w*4);
+					const QString key=names[j];expected.insert(key,padded);
+					QByteArray png;QBuffer buffer(&png);
+					check(buffer.open(QIODevice::WriteOnly)&&source.save(&buffer,"PNG"),"native model fixture PNG encode failed");
+					buffer.close();entries.append({("assets/minecraft/textures/"+key+".png").toUtf8(),png});
+				}
+				int err=0;
+				zip_t* archive=zip_open(packPath.toUtf8().constData(),ZIP_CREATE|ZIP_EXCL,&err);
+				check(archive,"native square pack ZIP create failed");
+				for(const auto& entry:entries)
+				{
+					zip_source_t* data=zip_source_buffer(archive,entry.second.constData(),zip_uint64_t(entry.second.size()),0);
+					if(!data||zip_file_add(archive,entry.first.constData(),data,ZIP_FL_ENC_UTF_8)<0)
+					{
+						if(data)zip_source_free(data);zip_discard(archive);
+						throw QString("native square pack ZIP entry write failed");
+					}
+				}
+				if(zip_close(archive)!=0){zip_discard(archive);throw QString("native square pack ZIP close failed");}
+				sourceBytes=read(packPath);
+				check(!sourceBytes.isEmpty(),"native square pack source missing");
+				const IntType resId=new_res(scope,StringType(packPath),e_res_type_PACK);
+				auto* res=ObjTypeOpt(obj_resource,resId);check(res,"native pack resource creation failed");
+				saveId=res->save_id;packFilename=res->filename.ToStr().QStr();
+				res->loaded=true;res_load(ScopeAny(resId));phase=1;
+				return true;
+			}
+			auto* res=resource();if(!res||!res->ready)return true;
+			if(phase==1)
+			{
+				verifyMap(res);
+				action_project_pack(scope,global::mc_res,false);
+				auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+				auto* model=ObjTypeOpt(obj_model,DsMap(assets->model_name_map).Value(StringType("allay")).ToInt());
+				auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);
+				check(model&&bench,"native allay scene model/bench missing");
+				const auto before=Object::GetAll(ID_obj_timeline);
+				global::_app->bench_tab=e_bench_tab_CHARACTER;global::_app->setting_place_new=false;
+				bench->type=e_temp_type_CHARACTER;bench->model_name=StringType("allay");bench->model_state=model->default_state;
+				bench->model_tex=project_pack_res;temp_update_model(ScopeAny(bench->id));temp_update_model_shape(ScopeAny(bench->id));
+				action_bench_create(scope,e_bench_button_CREATE,false);
+				obj_timeline* actor=nullptr;
+				for(IntType id:Object::GetAll(ID_obj_timeline))if(!before.contains(id))
+					if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_CHARACTER)actor=row;
+				check(actor&&actor->temp!=null_&&ds_list_size(actor->part_list)>0,"native allay root/parts missing");
+				actorSave=actor->save_id;
+				auto field=[](obj_timeline* row,IntType vid,RealType v){row->value[vid]=v;row->value_default[vid]=v;};
+				field(actor,e_value_POS_X,0);field(actor,e_value_POS_Y,0);field(actor,e_value_POS_Z,0);
+				auto* camera=ObjTypeOpt(obj_timeline,new_tl(e_tl_type_CAMERA));check(camera,"native square readback camera missing");
+				cameraSave=camera->save_id;
+				field(camera,e_value_POS_X,0);field(camera,e_value_POS_Y,-50);field(camera,e_value_POS_Z,10);
+				field(camera,e_value_ROT_X,0);field(camera,e_value_ROT_Y,0);field(camera,e_value_ROT_Z,0);field(camera,e_value_CAM_FOV,45);
+				global::_app->env_ground_show=false;global::_app->project_render_distance=4096;
+				global::_app->project_render_samples=IntType(2);
+				update(scope);drawScene(scope,"vanilla-warm",e_renderer_STANDARD);
+				const auto vanilla=drawScene(scope,"vanilla-standard",e_renderer_STANDARD);
+				const auto vanillaRealistic=drawScene(scope,"vanilla-realistic",e_renderer_REALISTIC);
+				action_project_pack(scope,res->id,false);update(scope);drawScene(scope,"pack-warm",e_renderer_STANDARD);
+				verifyMap(res);geometryReference=geometry();
+				standardReference=drawScene(scope,"reference-standard",e_renderer_STANDARD);
+				realisticReference=drawScene(scope,"reference-realistic",e_renderer_REALISTIC);
+				geometryGate("reference-after");
+				check(standardReference!=vanilla&&realisticReference!=vanillaRealistic,"native actual pack model not visibly different from default");
+				verifyScene(scope,res,"repeat");
+				std::fprintf(stderr,"PACK_RELOAD_AA case=%d legacy texture map geometry and complete two-sample realistic exact\n",index);
+				auto hideFlags=[&](){
+					QMap<QString,BoolType> flags;
+					auto add=[&](obj_timeline* row){
+						const QString key=row->save_id.ToStr().QStr();
+						check(!flags.contains(key),"native square visibility identity duplicated");
+						flags.insert(key,row->hide>0);
+					};
+					auto* actor=lookup(actorSave);add(actor);
+					for(IntType i=0;i<ds_list_size(actor->part_list);++i)
+					{
+						auto* part=ObjTypeOpt(obj_timeline,DsList(actor->part_list).Value(i).ToInt());
+						check(part,"native square visibility part missing");add(part);
+					}
+					return flags;
+				};
+				const auto visibleFlags=hideFlags();
+				check(visibleFlags.size()>1&&!(lookup(actorSave)->hide>0),"native square visibility root not visible");
+				tl_deselect_all();app_update_tl_edit(scope);history_clear(scope);
+				check(!lookup(actorSave)->selected,"native square visibility root unexpectedly selected");
+				action_tl_hide(scope,lookup(actorSave)->id);
+				const auto hiddenFlags=hideFlags();
+				check(hiddenFlags.keys()==visibleFlags.keys()&&
+					std::all_of(hiddenFlags.cbegin(),hiddenFlags.cend(),[](BoolType hidden){return hidden;}),
+					"native hide action did not hide every model part");
+				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native square visibility history missing");
+				const auto hideHistory=global::_app->history.Value(0);
+				const auto* hideEntry=ObjTypeOpt(obj_history,hideHistory.ToInt());
+				check(hideEntry&&hideEntry->script==ID_action_tl_hide,"native square visibility history action mismatch");
+				geometryGate("hidden-before");
+				const auto hiddenStandard=drawScene(scope,"hidden-standard",e_renderer_STANDARD);
+				const auto hiddenRealistic=drawScene(scope,"hidden-realistic",e_renderer_REALISTIC);
+				geometryGate("hidden-after");
+				auto changes=[](const QImage& a,const QImage& b){
+					int count=0;
+					for(int y=0;y<a.height();++y)for(int x=0;x<a.width();++x)
+						count+=memcmp(a.constScanLine(y)+4*x,b.constScanLine(y)+4*x,4)!=0;
+					return count;
+				};
+				const int standardChanges=changes(standardReference,hiddenStandard),realisticChanges=changes(realisticReference,hiddenRealistic);
+				std::fprintf(stderr,"PACK_RELOAD_VISIBILITY case=%d hidden_rows=%d standard=%d realistic=%d\n",
+					index,int(hiddenFlags.size()),standardChanges,realisticChanges);
+				check(standardChanges>0&&realisticChanges>0,"native actor visibility positive control failed");
+				action_toolbar_undo(scope);
+				check(global::_app->history_pos==1&&global::_app->history_amount==1&&global::_app->history.Value(0)==hideHistory&&
+					hideFlags()==visibleFlags,"native square visibility undo did not restore exact flags and history");
+				verifyScene(scope,res,"restored");
+				history_clear(scope);check(global::_app->history_amount==0,"native square visibility history cleanup failed");
+				std::fprintf(stderr,"PACK_RELOAD_SCENE case=%d visible pack override standard realistic exact\n",index);
+				check(project_save(scope),"native square readback scene baseline save failed");baseline=read(project);
+				trial=0;scheduleReload(scope,res);return true;
+			}
+			if(phase==2)
+			{
+				const qint64 elapsed=loadTimer.nsecsElapsed();
+				report(elapsed);verifyMap(res);
+				const QString label=QString("trial-%1").arg(trial);
+				verifyScene(scope,res,label);
+ 				check(global::_app->history_pos==0&&global::_app->history_amount==1,"native pack reload history missing");
+				const auto entry=global::_app->history.Value(0);
+				const auto* history=ObjTypeOpt(obj_history,entry.ToInt());
+				check(history&&history->script==ID_action_res_reload&&history->save_res_edit==saveId,"native pack reload history action mismatch");
+				{
+					action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry,"native pack reload undo missing");verifyMap(res);verifyScene(scope,res,label+"-undo");
+					action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry,"native pack reload redo missing");verifyMap(res);verifyScene(scope,res,label+"-redo");
+				}
+				check(project_save(scope)&&read(project)==baseline,"native same pack reload changed project bytes");
+				std::fprintf(stderr,"PACK_RELOAD_VERIFIED case=%d trial=%d exact raw map geometry history and complete renders\n",index,trial);
+				if(++trial<3){scheduleReload(scope,res);return true;}
+				check(project_load(scope,StringType(project),true),"native square pack reopen failed");phase=3;return true;
+			}
+			if(phase==3)
+			{
+				update(scope);verifyMap(res);verifyScene(scope,res,"reopen");
+				check(project_save(scope)&&read(project)==baseline,"native same pack reopen changed project bytes");
+				if(index==1)
+				{
+					const QImage target=expected.first();
+					const QString folder=owned.filePath("textures/fixture");
+					check(QDir().mkpath(folder),"native fallback fixture directory missing");
+					const QString path=folder+"/fallback.png";
+					check(target.copy(QRect(0,0,256,128)).save(path,"PNG"),"native fallback texture source encode failed");
+					const RealType oldAlpha=draw_get_alpha();QImage legacy;
+					for(int repeat:{0,1})
+					{
+						draw_set_alpha(.5);
+						const IntType id=texture_create_square(StringType(path));
+						auto* sprite=FindSprite(id);check(sprite&&sprite->frames.size()==1,"native fallback texture sprite missing");
+						const auto* frame=sprite->frames[0];
+						const QImage actual=frame->pageLoc?
+							(frame->pageLoc->page?frame->pageLoc->page->image.copy(frame->pageLoc->rect):QImage()):frame->image;
+						if(repeat==0){legacy=actual;check(actual!=target,"native nonneutral alpha fallback positive failed");}
+						else check(exact(legacy,actual),"native legacy fallback repeat changed original RGBA");
+						texture_free(id);
+					}
+					draw_set_alpha(oldAlpha);
+					std::fprintf(stderr,"PACK_RELOAD_FALLBACK nonneutral alpha exact legacy pixels\n");
+				}
+				std::fprintf(stderr,"PACK_RELOAD_CLEAN case=%d actual pack source map history standard realistic reopen exact\n",index);std::fflush(stderr);
+				project_reset(scope);
+				if(++index<3){phase=0;return true;}
+				phase=-1;
+				std::fprintf(stderr,"native legacy model pack reload profiling oracle passed\n");std::fflush(stderr);qApp->exit(0);
+			}
+		}
+		catch(const QString& error){PackReloadProfile::enabled=false;phase=-1;std::fprintf(stderr,"native pack reload profiling failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){PackReloadProfile::enabled=false;phase=-1;std::fprintf(stderr,"native pack reload profiling failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
 	}
 
@@ -14401,6 +14846,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeCustomDepthSortTest())
 			return;
 		if (RunNativePathFollowerFanoutTest())
+			return;
+		if (RunNativePackReloadProfile())
 			return;
 		if (RunNativeModelTreeReloadTest())
 			return;

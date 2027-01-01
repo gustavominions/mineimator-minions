@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Function/PackReloadProfile.hpp"
 
 namespace CppProject
 {
@@ -238,6 +239,7 @@ namespace CppProject
 	
 	void action_res_reload(ScopeAny self)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::Action,VarType(global::res_edit).ToInt());
 		IntType hobj = null_;
 		if (!global::history_undo && !global::history_redo)
 		{

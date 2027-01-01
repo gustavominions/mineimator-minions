@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Function/PackReloadProfile.hpp"
 #include "World/SceneryAttachmentOwnership.hpp"
 #include "Asset/DataStructure.hpp"
 #include "../World/PackFormatVersion.hpp"
@@ -65,6 +66,8 @@ namespace CppProject
 	
 	void res_load_pack_item_textures(ScopeAny self, StringType type, StringType suffix)
 	{
+		using PackReloadProfile::Part;
+		PackReloadProfile::Scope profile(type==STR(1060)?Part::ItemDiffuse:type==STR(1059)?Part::ItemMaterial:Part::ItemNormal,self->id);
 		for (IntType size = IntType(0); size < e_item_sheet_amount; size++)
 		{
 			if (type == /*"diffuse"*/ STR(1060))
@@ -108,6 +111,7 @@ namespace CppProject
 			if (ds_list_size((IntType)(itemtexlist)) == IntType(0) || global::minecraft_item_sheet_size[size].Value(X_) <= IntType(0) || global::minecraft_item_sheet_size[size].Value(Y_) <= IntType(0))
 				continue;
 			log({ /*"Item textures"*/ STR(3670), type, /*"load "*/ STR(3671) + string(item_size * (size + IntType(1))) });
+			PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ItemEntries,ds_list_size((IntType)(itemtexlist)));
 			texlist[size] = ds_list_create();
 			for (IntType t = IntType(0); t < ds_list_size((IntType)(itemtexlist)); t++)
 			{
@@ -236,6 +240,7 @@ namespace CppProject
 	
 	void res_load_pack_misc(ScopeAny self)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::Misc,self->id);
 		if (sInt(block_preview_texture) != null_)
 			texture_free(sInt(block_preview_texture));
 		if (sInt(colormap_grass_texture) != null_)
@@ -346,6 +351,8 @@ namespace CppProject
 		const VarType packFormat = sVar(pack_format);
 		const BoolType legacyTrimPalettes = self->id != global::mc_res && is_real(packFormat) &&
 			packFormat >= IntType(15) && packFormat < IntType(89) && packFormat == floor(packFormat);
+		PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ModelEntries,
+			ds_list_size((IntType)(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_texture_list)));
 		for (IntType t = IntType(0); t < ds_list_size((IntType)(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_texture_list)); t++)
 		{
 			VarType name;
@@ -372,6 +379,7 @@ namespace CppProject
 			norfname = global::load_assets_dir + mc_textures_directory + name + /*"_n.png"*/ STR(3679);
 			if (file_exists_lib(fname))
 			{
+				PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ModelSources,1);
 				if (name == /*"entity/steve"*/ STR(3680))
 					tex = res_load_player_skin(fname);
 				else
@@ -380,7 +388,10 @@ namespace CppProject
 			}
 			else
 				if (self->id != global::mc_res)
+				{
+					PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ModelDefaults,1);
 					tex = texture_duplicate(DsMap(idInt(global::mc_res, model_texture_map)).Value(name));
+				}
 				else
 				{
 					if (gmlGlobal::debug_mode)
@@ -392,6 +403,7 @@ namespace CppProject
 			DsMap(sInt(model_texture_map))[name] = tex;
 			if (file_exists_lib(matfname))
 			{
+				PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ModelSources,1);
 				if (matfname == /*"entity/steve_s"*/ STR(3682))
 					tex = res_load_player_skin(matfname);
 				else
@@ -405,6 +417,7 @@ namespace CppProject
 			DsMap(sInt(model_texture_material_map))[name] = tex;
 			if (file_exists_lib(norfname))
 			{
+				PackReloadProfile::Add(self->id,PackReloadProfile::Counter::ModelSources,1);
 				if (norfname == /*"entity/steve_n"*/ STR(3683))
 					tex = res_load_player_skin(norfname);
 				else
@@ -424,6 +437,7 @@ namespace CppProject
 	
 	void res_load_pack_particle_textures(ScopeAny self)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::Particles,self->id);
 		VarType particlesize, explosionsize;
 		IntType particlelist, explosionlist, surf;
 		particlesize = null_;
@@ -638,6 +652,7 @@ namespace CppProject
 	
 	void res_load_pack_render_textures(ScopeAny self)
 	{
+		PackReloadProfile::Scope profile(PackReloadProfile::Part::RenderTextures,self->id);
 		if (sInt(pack_sprite_texture_map) != null_)
 		{
 			VarType key = ds_map_find_first(sInt(pack_sprite_texture_map));

@@ -229,6 +229,79 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
     call("configure_ik", save_id=limb, frame=0, bend_ik_influence=.5)
     half = snapshot("half")
     assert displacement(half,manual[22.5])<1e-5 and half[1]!=zero[1]
+
+    def same(a,b):
+        return displacement(a,b)<1e-5 and a[1]==b[1]
+
+    def authored(angle, influence):
+        state=call("configure_ik",save_id=limb)
+        assert state["bend_ik_modifier_save_id"]==modifier and state["bend_ik_target_save_id"]==target
+        assert state["bend_ik_influence"]==influence
+        assert call("get_timeline",save_id=limb)["values"].get("BEND_ANGLE_X",0)==angle
+
+    call("configure_ik",save_id=limb,frame=0,bend_ik_influence=0)
+    call("set_timeline_values",save_id=limb,frame=0,values={"BEND_ANGLE_X":45})
+    same_zero=snapshot("same-authored-zero")
+    authored(45,0)
+    assert same(same_zero,manual[45])
+    same_pose={}
+    for amount in (.01,.5,1):
+        edit=call("configure_ik",save_id=limb,frame=0,bend_ik_influence=amount)
+        assert edit["bend_ik_modifier_save_id"]==modifier
+        authored(45,amount)
+        same_pose[amount]=snapshot("same-authored-"+str(amount))
+    assert same(same_pose[1],same_zero), ("native matching bend full endpoint",same_zero[0],same_pose[1][0])
+
+    call("configure_ik",save_id=limb,frame=0,bend_ik_influence=0)
+    call("set_timeline_values",save_id=limb,frame=0,values={"BEND_ANGLE_X":33.75})
+    mixed_expected=snapshot("mixed-expected")
+    authored(33.75,0)
+    call("set_timeline_values",save_id=limb,frame=0,values={"BEND_ANGLE_X":22.5})
+    mixed_zero=snapshot("mixed-zero")
+    authored(22.5,0)
+    assert same(mixed_zero,manual[22.5])
+    assert displacement(mixed_expected,mixed_zero)>.1 and mixed_expected[1]!=mixed_zero[1]
+    call("configure_ik",save_id=limb,frame=0,bend_ik_influence=.5)
+    mixed=snapshot("mixed-half")
+    authored(22.5,.5)
+    call("history_action",action="undo")
+    authored(22.5,0)
+    assert same(snapshot("mixed-undo"),mixed_zero), "native mixed influence undo changed endpoint"
+    call("history_action",action="redo")
+    authored(22.5,.5)
+    assert same(snapshot("mixed-redo"),mixed), "native mixed influence redo changed result"
+    mixed_path=Path(call("project_action",action="save")["path"])
+    mixed_bytes=mixed_path.read_bytes()
+    mixed_data=json.loads(mixed_bytes)
+    limb_key=next(t for t in mixed_data["timelines"] if t["id"]==limb)["keyframes"]["0"]
+    mod_key=next(t for t in mixed_data["timelines"] if t["id"]==modifier)["keyframes"]["0"]
+    assert limb_key["BEND_ANGLE_X"]==22.5 and mod_key["BEND_IK_TARGET"]==target and mod_key["BEND_IK_INFLUENCE"]==.5
+    assert call("project_action",action="open",path=str(mixed_path))["loaded"]
+    authored(22.5,.5)
+    mixed_reopen=snapshot("mixed-reopened")
+    assert same(mixed_reopen,mixed), "native mixed bend save/reopen changed result"
+    assert Path(call("project_action",action="save")["path"]).read_bytes()==mixed_bytes
+    continuity = {
+        "near_zero_same":same(same_pose[.01],same_zero),
+        "half_same":same(same_pose[.5],same_zero),
+        "full_same":same(same_pose[1],same_zero),
+        "mixed_half":same(mixed,mixed_expected),
+        "near_zero_drift":displacement(same_pose[.01],same_zero),
+        "half_drift":displacement(same_pose[.5],same_zero),
+        "mixed_drift":displacement(mixed,mixed_expected),
+        "same_zero_sha":hashlib.sha256(same_zero[1]).hexdigest(),
+        "near_zero_sha":hashlib.sha256(same_pose[.01][1]).hexdigest(),
+        "half_sha":hashlib.sha256(same_pose[.5][1]).hexdigest(),
+        "full_sha":hashlib.sha256(same_pose[1][1]).hexdigest(),
+        "mixed_expected_sha":hashlib.sha256(mixed_expected[1]).hexdigest(),
+        "mixed_actual_sha":hashlib.sha256(mixed[1]).hexdigest(),
+        "history_and_reopen":True,
+        "authored_and_modifier_exact":True,
+    }
+    print("native Bend-IK authored continuity",json.dumps(continuity),flush=True)
+    if opts.bend_output:
+        (opts.bend_output/"continuity.json").write_text(json.dumps(continuity,indent=2),encoding="utf-8")
+    call("set_timeline_values",save_id=limb,frame=0,values={"BEND_ANGLE_X":0})
     call("configure_ik", save_id=limb, frame=0, bend_ik_influence=1)
     full = snapshot("full")
     assert displacement(full,active[direction])<1e-5 and full[1]==active[direction][1]
@@ -252,4 +325,7 @@ with tempfile.TemporaryDirectory(prefix="minions-bend-ik-") as tmp:
     assert any(displacement(zero,p)>1 and zero[1]!=p[1] for p in active.values()), review
     assert displacement(active[-45],active[45])>1 and active[-45][1]!=active[45][1], review
     print("native Bend-IK target orientation moves attached markers and render, with persisted influence",flush=True)
+    assert continuity["near_zero_same"] and continuity["half_same"] and continuity["full_same"] and continuity["mixed_half"], (
+        "Bend-IK influence must interpolate the authored signed bend to its target without a discontinuity",continuity)
+    print("native Bend-IK blended authored bend continuity exact",flush=True)
 

@@ -414,6 +414,29 @@ def coverage_scene(label,origin,axis,side_sign,frame,resolution):
     numeric=check_authored_precision()
     assert call("project_action",action="save")["saved"]
     source=copy.read_bytes()
+    stable=0
+    zooms=[json.loads(source)["project"]["work_camera"]["zoom"]]
+    for attempt in range(12):
+        time.sleep(1)
+        assert call("project_action",action="save")["saved"]
+        current=copy.read_bytes()
+        zoom=json.loads(current)["project"]["work_camera"]["zoom"]
+        zooms.append(zoom)
+        if current==source:
+            stable+=1
+        else:
+            before=json.loads(source)
+            after=json.loads(current)
+            before["project"]["work_camera"]["zoom"]=zoom
+            assert before==after,("unexpected scene change while settling native work camera",attempt)
+            stable=0
+        source=current
+        assert original.read_bytes()==original_bytes
+        if stable==3:
+            break
+    assert stable==3,("native work camera did not settle",zooms)
+    print("native dialogue work camera settled "+json.dumps({"label":label,"zoom":zooms,
+          "exact_saves":stable,"sha256":digest(source)}),flush=True)
 
     def runtime_state():
         listed=call("list_timelines")

@@ -5422,6 +5422,356 @@ namespace CppProject
 	bool RunNativeMaterialMapInspectorTest();
 
 
+	static bool RunNativeViewportExportStateTest()
+	{
+		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST") == 1;
+		static QTemporaryDir directory;
+		static QElapsedTimer deadline;
+		static int phase = 0, scenario = 0;
+		static QString project, cameraSaveId, output, secondOutput;
+		static QByteArray source;
+		static IntType cameraId = null_;
+		static QVector<IntType> viewState;
+		static RealType marker;
+		static IntType activeCamera;
+		static BoolType selected;
+		static bool sawBetween = false;
+		if (!enabled)
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& error) {
+			std::fprintf(stderr, "native viewport export state failed: %s\n", qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 180000)
+		{
+			fail(QString("timeout phase %1 scenario %2").arg(phase).arg(scenario));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_)
+			return true;
+		auto* mcRes = ObjTypeOpt(obj_resource, global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready)
+			return true;
+		if (!App || !App->mainWindow || !App->mcpServer || !directory.isValid())
+		{
+			fail("missing native editor or fixture directory");
+			return true;
+		}
+		ScopeAny scope(global::_app->id);
+		auto dialog = [] {
+			for (QWidget* widget : QApplication::topLevelWidgets())
+				if (widget->objectName() == "renderQueueDialog")
+					return qobject_cast<QDialog*>(widget);
+			return static_cast<QDialog*>(nullptr);
+		};
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("could not read fixture file");
+			return file.readAll();
+		};
+		auto* main = ObjTypeOpt(obj_view, global::_app->view_main);
+		auto* second = ObjTypeOpt(obj_view, global::_app->view_second);
+		if (!main || !second)
+			return true;
+		auto projection = [&] {
+			return QVector<IntType>{main->camera.ToInt(), second->camera.ToInt(),
+				main->aspect_ratio.ToInt(), second->aspect_ratio.ToInt(),
+				main->show.ToInt(), second->show.ToInt(),
+				main->fog.ToInt(), second->fog.ToInt(),
+				main->effects.ToInt(), second->effects.ToInt(),
+				main->gizmos.ToInt(), second->gizmos.ToInt()};
+		};
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				project_reset(scope);
+				const QString folder = QDir(directory.path()).filePath("project");
+				if (!QDir().mkpath(folder))
+					throw QString("could not create project");
+				global::_app->project_name = StringType("viewport-export");
+				global::_app->project_video_width = IntType(96);
+				global::_app->project_video_height = IntType(64);
+				global::_app->project_tempo = IntType(30);
+				global::_app->project_folder = StringType(folder);
+				global::_app->project_file = StringType(QDir(folder).filePath("viewport-export.miproject"));
+				cameraId = new_tl(e_tl_type_CAMERA);
+				auto* camera = ObjTypeOpt(obj_timeline, cameraId);
+				if (!camera)
+					throw QString("missing fixture camera");
+				tl_update_list(scope);
+				tl_update_matrix(scope);
+				project_update_counts();
+				tl_deselect_all();
+				tl_select(ScopeAny(cameraId));
+				app_update_tl_edit(scope);
+				global::_app->timeline_marker = IntType(3);
+				app_update_animate(scope, false, null_, true);
+				if (!project_save(scope))
+					throw QString("could not save project");
+				cameraSaveId = camera->save_id.ToStr().QStr();
+				project = QFileInfo(global::_app->project_file.ToStr().QStr()).canonicalFilePath();
+				source = read(project);
+				script_execute(scope, {ID_action_show_render_queue});
+				phase = 1;
+				return true;
+			}
+			if (scenario == 4 && phase == 2)
+			{
+				if (!lastExport.Active())
+					return true;
+				if (main->renderer != e_renderer_STANDARD)
+					throw QString("preview pressure not suspended during direct sequence");
+				second->show = true;
+				global::_app->setting_view_second_show = true;
+				view_toggle_render(scope);
+				if (second->renderer != e_renderer_REALISTIC || main->renderer != e_renderer_STANDARD)
+					throw QString("deliberate secondary viewport toggle failed");
+				viewState = projection();
+				phase = 3;
+				return true;
+			}
+			if (scenario == 4 && phase == 3)
+			{
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				phase = 4;
+				return true;
+			}
+			auto* window = dialog();
+			if (scenario == 4 && (!window || !window->isVisible()))
+			{
+				if (lastExport.Active() || global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				script_execute(scope, {ID_action_show_render_queue});
+				return true;
+			}
+			if (!window || !window->isVisible())
+				throw QString("missing native queue dialog");
+			auto* cameras = window->findChild<QComboBox*>("queueCamera");
+			auto* path = window->findChild<QLineEdit*>("queueOutput");
+			auto* width = window->findChild<QSpinBox*>("queueWidth");
+			auto* height = window->findChild<QSpinBox*>("queueHeight");
+			auto* fps = window->findChild<QSpinBox*>("queueFps");
+			auto* end = window->findChild<QDoubleSpinBox*>("queueEndFrame");
+			auto* renderer = window->findChild<QComboBox*>("queueRenderer");
+			auto* samples = window->findChild<QSpinBox*>("queueSamples");
+			auto* add = window->findChild<QPushButton*>("queueAdd");
+			auto* run = window->findChild<QPushButton*>("queueRun");
+			auto* cancel = window->findChild<QPushButton*>("queueCancel");
+			auto* clear = window->findChild<QPushButton*>("queueClear");
+			auto* table = window->findChild<QTableWidget*>("queueJobs");
+			auto* sequenceFolder = window->findChild<QLineEdit*>("sequenceFolder");
+			auto* sequenceExport = window->findChild<QPushButton*>("sequenceExport");
+			if (!cameras || !path || !width || !height || !fps || !end || !renderer ||
+				!samples || !add || !run || !cancel || !clear || !table || !sequenceFolder || !sequenceExport)
+				throw QString("missing queue controls");
+			if (phase == 1)
+			{
+				if (!add->isEnabled() || global::_app->popup_current != null_)
+					return true;
+				if (table->rowCount())
+					throw QString("unexpected queued jobs");
+				const int index = cameras->findData(cameraSaveId);
+				if (index < 0)
+					throw QString("camera missing from saved project");
+				cameras->setCurrentIndex(index);
+				const bool secondary = scenario == 1;
+				second->show = secondary;
+				global::_app->setting_view_second_show = secondary;
+				main->renderer = secondary ? e_renderer_QUICK : e_renderer_STANDARD;
+				second->renderer = secondary ? e_renderer_STANDARD : (scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
+				view_toggle_render(scope);
+				if ((!secondary && main->renderer != e_renderer_REALISTIC) ||
+					(secondary && second->renderer != e_renderer_REALISTIC))
+					throw QString("native render toggle did not enable realistic viewport");
+				if (secondary ? main->renderer != e_renderer_QUICK :
+					second->renderer != (scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD))
+					throw QString("native toggle changed other viewport");
+				viewState = projection();
+				marker = global::_app->timeline_marker.ToReal();
+				activeCamera = global::_app->timeline_camera.ToInt();
+				selected = ObjTypeOpt(obj_timeline,cameraId)->selected;
+				if (scenario == 3)
+				{
+					output = QDir(directory.path()).filePath("direct-still.png");
+					global::_app->export_filename = StringType(output);
+					static_cast<obj_popup*>(Obj(global::_app->popup_exportimage))->renderer = e_renderer_QUICK;
+					global::render_hidden = false;
+					global::render_background = true;
+					global::render_watermark = false;
+					export_start(scope, StringType("export_image"));
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image")
+						throw QString("native direct still did not start");
+					phase = 3;
+					return true;
+				}
+				width->setValue(scenario == 0 ? 96 : 192);
+				height->setValue(scenario == 0 ? 64 : 128);
+				fps->setValue(30);
+				end->setValue(scenario == 0 ? 12 : scenario == 4 ? 30 : 120);
+				renderer->setCurrentIndex(renderer->findData(QString(scenario == 0 ? "quick" : "realistic")));
+				if (scenario != 0)
+					samples->setValue(2);
+				if (scenario == 4)
+				{
+					output = QDir(directory.path()).filePath("direct-toggle-sequence");
+					sequenceFolder->setText(output);
+					if (!sequenceExport->isEnabled())
+						throw QString("native direct sequence control disabled");
+					sequenceExport->click();
+					if (!lastExport.Active() || lastExport.queueStarted || lastExport.type != "image_sequence")
+						throw QString("native direct sequence did not start");
+					phase = 2;
+					return true;
+				}
+				output = QDir(directory.path()).filePath(QString("case-%1.mp4").arg(scenario));
+				path->setText(output);
+				add->click();
+				if (scenario == 0)
+				{
+					secondOutput = QDir(directory.path()).filePath("second-success.mp4");
+					path->setText(secondOutput);
+					add->click();
+				}
+				if (!run->isEnabled() || table->rowCount() != (scenario == 0 ? 2 : 1))
+					throw QString("queue job did not become pending");
+				run->click();
+				phase = scenario == 0 ? 3 : 2;
+			}
+			else if (phase == 2)
+			{
+				if (!lastExport.Active())
+					return true;
+				if (table->item(0,3)->text() != "running")
+					return true;
+				if (scenario == 1)
+				{
+					if (!cancel->isEnabled())
+						return true;
+					cancel->click();
+				}
+				else
+				{
+					if (QFileInfo::exists(output))
+						throw QString("late destination already exists");
+					QFile sentinel(output);
+					if (!sentinel.open(QIODevice::WriteOnly) || sentinel.write("keep") != 4)
+						throw QString("could not create fixture destination");
+				}
+				phase = 3;
+			}
+			else if (phase == 3 || phase == 4)
+			{
+				if (scenario == 0 && QFileInfo::exists(output) && !QFileInfo::exists(secondOutput))
+				{
+					if (main->renderer != e_renderer_STANDARD || second->renderer != e_renderer_QUICK)
+						throw QString("realistic preview restored between queued jobs");
+					sawBetween = true;
+				}
+				if (lastExport.Active() || global::_app->window_state != "")
+					return true;
+				if (scenario >= 3)
+				{
+					if (phase == 3)
+					{
+						phase = 4;
+						return true;
+					}
+					if (lastExport.phase != ExportPhase::Succeeded || table->rowCount())
+						throw QString("direct export did not succeed outside queue");
+					if (scenario == 3)
+					{
+						const QImage image(output);
+						if (image.isNull() || image.size() != QSize(96,64))
+							throw QString("invalid native direct still");
+					}
+					else
+					{
+						const QDir frames(output);
+						if (frames.entryList(QDir::Files).size() != 30)
+							throw QString("invalid native direct sequence");
+					}
+				}
+				else
+				{
+				if (!clear->isEnabled())
+					return true;
+				const QString expected = scenario == 0 ? "succeeded" : scenario == 1 ? "cancelled" : "failed";
+				if (table->item(0,3)->text() != expected ||
+					(scenario == 0 && table->item(1,3)->text() != expected))
+					return true;
+				if (scenario == 0)
+				{
+					if (!sawBetween)
+						throw QString("queue boundary not observed");
+					for (const QString& file : {output,secondOutput})
+						if (read(file).mid(4,4) != "ftyp")
+							throw QString("bad successful native video");
+				}
+				else if (scenario == 1)
+				{
+					if (QFileInfo::exists(output))
+						throw QString("cancel published destination");
+				}
+				else if (read(output) != "keep")
+					throw QString("failed destination overwritten");
+				}
+				if (projection() != viewState || global::_app->timeline_marker.ToReal() != marker ||
+					global::_app->timeline_camera.ToInt() != activeCamera ||
+					ObjTypeOpt(obj_timeline,cameraId)->selected != selected || global::_app->project_changed ||
+					read(project) != source)
+					throw QString("export changed projection, camera, selection, marker or source");
+				const IntType expectedMain = scenario == 1 ? e_renderer_QUICK : scenario == 4 ? e_renderer_STANDARD : e_renderer_REALISTIC;
+				const IntType expectedSecond = scenario == 1 || scenario == 4 ? e_renderer_REALISTIC :
+					(scenario == 0 ? e_renderer_QUICK : e_renderer_STANDARD);
+				std::fprintf(stderr,"native viewport export restored %d main=%lld second=%lld\n",scenario,
+					static_cast<long long>(main->renderer.ToInt()),static_cast<long long>(second->renderer.ToInt()));
+				std::fflush(stderr);
+				if (main->renderer != expectedMain || second->renderer != expectedSecond)
+					throw QString("unexpected native viewport renderer after terminal export");
+				if (scenario < 3)
+				{
+					clear->click();
+					if (table->rowCount())
+						throw QString("queue not cleared");
+				}
+				if (++scenario < 5)
+					phase = 1;
+				else
+				{
+					std::fprintf(stderr,"native restore viewport preview only after terminal export and preserve user toggle\n");
+					std::fflush(stderr);
+					phase = -1;
+					qApp->exit(0);
+				}
+			}
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		catch (const std::exception& error)
+		{
+			fail(QString::fromUtf8(error.what()));
+		}
+		return true;
+	}
+
 	static bool RunNativeRenderQueueDialogTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
@@ -9244,7 +9594,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeViewportExportStateTest() || RunNativeRenderQueueDialogTest())
 			return;
 		if (RunNativeMatrixOrderTest())
 			return;

@@ -196,7 +196,10 @@ with tempfile.TemporaryDirectory(prefix="minions-smoke-resume-") as tmp:
         done=terminal(started["job_id"])
         print("native smoke resume status "+json.dumps({"label":label,"status":done},sort_keys=True),flush=True)
         assert done["state"]=="succeeded" and done["frames_done"]==done["total_frames"]==count and done["camera_save_id"]==camera,done
-        assert done["skipped_frames"]==len(prefix),done
+        if prefix:
+            assert done["resume_existing"] is True and done["skipped_frames"] == len(prefix),done
+        else:
+            assert done.get("skipped_frames",0)==0 and not done.get("resume_existing",False),done
         assert sorted(p.name for p in target.iterdir())==names
         frames=[png(target/name) for name in names]
         assert frames[:len(prefix)]==list(prefix),("resume prefix changed",label)

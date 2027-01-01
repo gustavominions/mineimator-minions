@@ -6,10 +6,6 @@
 
 namespace CppProject
 {
-	extern int PosePartStageCandidate;
-	extern bool PosePartStageProfile, PosePartStageOracle;
-	extern qint64 PosePartStageQueries, PosePartStageIndexed, PosePartStageBuilds;
-
 	struct PosePartIndex
 	{
 		struct Entry
@@ -22,9 +18,7 @@ namespace CppProject
 
 		VarType Find(ScopeAny self, VarType name)
 		{
-			if (PosePartStageProfile)
-				++PosePartStageQueries;
-			if (!PosePartStageCandidate || !name.IsString() || name.IsVariantRef())
+			if (!name.IsString() || name.IsVariantRef())
 				return tl_part_find(self, name);
 			const auto* parent = ObjTypeOpt(obj_timeline, self->id);
 			const List* list = parent ? FindList(parent->part_list) : nullptr;
@@ -56,17 +50,10 @@ namespace CppProject
 				}
 				if (!entry.indexed)
 					entry.names.clear();
-				else if (PosePartStageProfile)
-					++PosePartStageBuilds;
 			}
 			if (!entry.indexed)
 				return tl_part_find(self, name);
-			if (PosePartStageProfile)
-				++PosePartStageIndexed;
-			const VarType found = entry.names.value(name.Str().GetId(), VarType(null_));
-			if (PosePartStageOracle && found != tl_part_find(self, name))
-				qFatal("native pose part lookup changed first match");
-			return found;
+			return entry.names.value(name.Str().GetId(), VarType(null_));
 		}
 
 		QHash<IntType, Entry> lists;

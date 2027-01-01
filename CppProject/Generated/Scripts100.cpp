@@ -707,10 +707,6 @@ namespace CppProject
 		return val;
 	}
 	
-	int PosePartStageCandidate = 0;
-	bool PosePartStageProfile = false, PosePartStageOracle = false;
-	qint64 PosePartStageQueries = 0, PosePartStageIndexed = 0, PosePartStageBuilds = 0;
-
 	VecType tl_update_transform(ScopeAny self, BoolType usepaths, BoolType updatepose, BoolType hasik)
 	{
 		return tl_update_transform_indexed(self, usepaths, updatepose, hasik, nullptr);

@@ -7,6 +7,7 @@ on:
       - '.github/workflows/native-camera-motion-blur-stage.yml'
       - 'tests/mcp_camera_motion_blur.py'
       - 'CppProject/Generated/Scripts71.cpp'
+      - 'tests/world_lifecycle.cpp'
 
 permissions:
   contents: read
@@ -277,7 +278,16 @@ jobs:
             exit 1
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_camera_motion_blur.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
-          grep -F 'native inactive explicit camera loses motion blur while active and pinned movie preserve it; static and instant cut controls exact' "$run/review.log"
+          grep -F 'native visible inactive camera matches active and pinned motion blur; static and authored cuts exact' "$run/review.log"
+          cleanup
+          trap - EXIT
+          mkdir -p "$run"/{still-home,still-config,still-cache,still-data,still-runtime}
+          chmod 700 "$run/still-runtime"
+          export HOME="$run/still-home" XDG_CONFIG_HOME="$run/still-config" XDG_CACHE_HOME="$run/still-cache"
+          export XDG_DATA_HOME="$run/still-data" XDG_RUNTIME_DIR="$run/still-runtime"
+          MINEIMATOR_NATIVE_MOTION_BLUR_STILL_ROOT="$run/evidence" timeout 150 xvfb-run -a -e "$run/still-xvfb.log" -s "$display_args" \
+            "$app" --gfx gl --no-mcp > "$run/still.log" 2>&1 || { tail -160 "$run/still.log"; exit 1; }
+          grep -F 'native direct still preserves authored active camera cut and exact sharp image' "$run/still.log"
 
       - name: save native review evidence
         if: always()

@@ -996,11 +996,31 @@ namespace CppProject
 			first = last;
 		if (render_camera_crosses_cut(cam, first, last, loopstart, loopend, wrapped))
 			return null_;
+		BoolType inactivepreview = false;
+		if (owner == /*"image"*/ STR(145) && sStr(window_state) == /*""*/ STR(0) &&
+			sVar(window_busy) == /*""*/ STR(0))
+		{
+			const auto* camera = ObjTypeOpt(obj_timeline, cam.ToInt());
+			if (camera && camera->type == e_tl_type_CAMERA &&
+				camera->value_inherit.Value(e_value_VISIBLE) && !(camera->hide > 0))
+			{
+				for (IntType i = IntType(0); i < ds_list_size(sInt(project_timeline_list)); i++)
+				{
+					VarType tl = DsList(sInt(project_timeline_list)).ValueRef(i);
+					if (idVar(tl, type) == e_tl_type_CAMERA && (idVar(tl, selected) > 0 ||
+						(idArr(tl, value_inherit).ValueRef(e_value_VISIBLE) && !(idVar(tl, hide) > 0))))
+					{
+						inactivepreview = (tl != cam);
+						break;
+					}
+				}
+			}
+		}
 		VarType fogshow, savedenv;
 		fogshow = sVar(env_fog_show);
 		sVar(timeline_marker) = marker;
 		savedenv = app_update_animate(self, true);
-		if ((!isviewport || idVar(owner, camera) == view_camera_active) && sVar(timeline_camera) != cam)
+		if (!inactivepreview && (!isviewport || idVar(owner, camera) == view_camera_active) && sVar(timeline_camera) != cam)
 		{
 			render_time_sample_end(self, owner, center, ArrType::From({ fogshow, savedenv }));
 			return null_;

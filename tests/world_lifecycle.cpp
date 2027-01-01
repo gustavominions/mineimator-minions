@@ -5422,6 +5422,120 @@ namespace CppProject
 	bool RunNativeMaterialMapInspectorTest();
 
 
+	static bool RunNativeMotionBlurStillTest()
+	{
+		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_MOTION_BLUR_STILL_ROOT");
+		static QElapsedTimer deadline;
+		static int phase = 0;
+		static QByteArray source;
+		static IntType cameraId = null_, subjectId = null_;
+		if (root.isEmpty())
+			return false;
+		if (phase < 0)
+			return true;
+		if (!deadline.isValid())
+			deadline.start();
+		auto fail = [&](const QString& error) {
+			std::fprintf(stderr,"native motion blur direct still failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(1);
+		};
+		if (deadline.elapsed() > 120000)
+		{
+			fail(QString("timeout phase %1").arg(phase));
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::mc_res == null_ || !World::preview)
+			return true;
+		const auto* resource = ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!resource || !resource->ready)
+			return true;
+		ScopeAny scope(global::_app->id);
+		const QString project = QDir(root).filePath("direct-still.miproject");
+		const QString output = QDir(root).filePath("native-direct-still.png");
+		auto read = [](const QString& path) {
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				throw QString("could not read fixture file");
+			return file.readAll();
+		};
+		try
+		{
+			if (phase == 0)
+			{
+				if (global::_app->window_state != "")
+					return true;
+				if (global::_app->popup_current != null_)
+				{
+					popup_close(scope);
+					return true;
+				}
+				if (QFileInfo::exists(output))
+					throw QString("native still destination exists");
+				source = read(project);
+				if (!project_load(scope,StringType(project),true))
+					throw QString("could not open native still fixture");
+				phase = 1;
+				return true;
+			}
+			if (phase == 1)
+			{
+				if (global::_app->window_state != "" || global::_app->popup_current != null_)
+					return true;
+				for (IntType id : Object::GetAll(ID_obj_timeline))
+					if (auto* tl = ObjTypeOpt(obj_timeline,id))
+					{
+						if (tl->type == e_tl_type_CAMERA && tl->name.ToStr().QStr() == "moving camera")
+							cameraId = id;
+						if (tl->type == e_tl_type_CUBE && tl->name.ToStr().QStr() == "orange subject")
+							subjectId = id;
+					}
+				if (cameraId == null_ || subjectId == null_)
+					throw QString("native still fixture camera or subject missing");
+				tl_deselect_all();
+				tl_select(ScopeAny(subjectId));
+				app_update_tl_edit(scope);
+				global::_app->timeline_marker = IntType(10);
+				app_update_animate(scope,false,null_,true);
+				if (global::_app->timeline_camera != cameraId || global::_app->project_changed)
+					throw QString("native still active cut camera not resolved");
+				global::_app->project_video_width = IntType(192);
+				global::_app->project_video_height = IntType(128);
+				global::_app->export_filename = StringType(output);
+				static_cast<obj_popup*>(Obj(global::_app->popup_exportimage))->renderer = e_renderer_STANDARD;
+				global::render_hidden = false;
+				global::render_background = true;
+				global::render_watermark = false;
+				export_start(scope,StringType("export_image"));
+				if (!lastExport.Active() || lastExport.mcpStarted || lastExport.type != "image")
+					throw QString("native direct still did not start");
+				phase = 2;
+				return true;
+			}
+			if (lastExport.Active() || global::_app->window_state != "")
+				return true;
+			if (lastExport.phase != ExportPhase::Succeeded || lastExport.frames != 1)
+				throw QString("native direct still did not finish");
+			const QImage actual(output), expected(QDir(root).filePath("authored-cut-sharp-standard.png"));
+			if (actual.isNull() || expected.isNull() || actual.size() != QSize(192,128) ||
+				actual.convertToFormat(QImage::Format_RGB888) != expected.convertToFormat(QImage::Format_RGB888))
+				throw QString("native direct still blurred across authored camera cut");
+			if (global::_app->timeline_marker != IntType(10) || global::_app->timeline_camera != cameraId ||
+				!ObjTypeOpt(obj_timeline,subjectId)->selected || global::_app->project_changed || read(project) != source)
+				throw QString("native direct still changed authored state");
+			std::fprintf(stderr,"native direct still preserves authored active camera cut and exact sharp image\n");
+			std::fflush(stderr);
+			phase = -1;
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			fail(error);
+		}
+		return true;
+	}
+
 	static bool RunNativeRenderQueueDialogTest()
 	{
 		static const bool enabled = qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_RENDER_QUEUE_UI_TEST") == 1;
@@ -8861,7 +8975,7 @@ namespace CppProject
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeMotionBlurStillTest() || RunNativeRenderQueueDialogTest())
 			return;
 		if (RunNativeMatrixOrderTest())
 			return;

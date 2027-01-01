@@ -285,7 +285,17 @@ for m in modes:
           f"sharp={digest(sharp_active[m])} inactive_sharp={digest(sharp_inactive[m])} active_blur={digest(blur_active[m])} inactive_blur={digest(blur_inactive[m])} "
           f"pin_active_sharp={digest(pin_active_sharp[m])} pin_inactive_sharp={digest(pin_sharp[m])}",flush=True)
     gate(sharp_inactive[m]==sharp_active[m],"sharp chosen camera changed with authored active camera",m)
+    gate(blur_inactive[m]==sharp_inactive[m] and pin_inactive[m]==pin_sharp[m]==pin_active_sharp[m],
+         "exclusive hidden camera behavior changed",m)
     gate(pin_positive>64,"active pinned blur absent",(m,pin_positive))
+    old={
+        "standard":("8d10c4e25c9fa3ff21f3f940a1505ae6c2212a0bc1dd06db1c62870864c7d5f9",
+                    "966166edb0ffbd9c39ea24dc1d37566c892487202a84af33fab30143db2babfe"),
+        "realistic":("f160afe11ee159f0925d48b129719656f9d5737ef6207a588817bde2c6789957",
+                     "5e35ac33cd49aaafaf9e8cab2d03431fdd3c66ea39bfe7b2edf6fab9571b724e")
+    }[m]
+    gate((digest(sharp_active[m]),digest(blur_active[m]))==old and pin_active[m]==blur_active[m],
+         "prior actual active or pinned visual output changed",m)
 for at in (0,10,20):
     call("set_timeline_values",save_id=a,frame=at,values={"VISIBLE":True})
     both=call("get_camera_cut",frame=at)
@@ -312,7 +322,25 @@ for m in modes:
     gate(both_sharp[m]==sharp_active[m],"visible inactive sharp changed",m)
     gate(both_pin_sharp[m]==pin_active_sharp[m] and both_pin_blur[m]==pin_active[m] and pin_delta>64,
          "visible inactive pin lost blur",(m,pin_delta))
-    gate(preview_delta==0,"visible inactive explicit preview did not lose blur",(m,preview_delta))
+    gate(both_blur[m]==blur_active[m]==both_pin_blur[m] and preview_delta==pin_delta and preview_delta>64,
+         "visible inactive explicit preview differs from active/pinned blur",(m,preview_delta,pin_delta))
+strength(fx,0)
+call("set_camera_cut",camera_save_id=b,frame=0)
+for at in (10,20):
+    call("set_camera_cut",camera_save_id=a,frame=at)
+settle(a)
+cross_sharp={m:preview(None,m,"authored-cut-sharp") for m in modes}
+assert cross_sharp==sharp_active
+strength(fx,5)
+settle(a)
+cross_blur={m:preview(None,m,"authored-cut-blur") for m in modes}
+assert {m:preview(a,m,"authored-cut-explicit") for m in modes}==cross_blur
+assert cross_blur["standard"]==cross_sharp["standard"],"implicit active Standard blurred across authored camera cut"
+assert cross_blur["realistic"]!=blur_active["realistic"],"implicit active Realistic blended across authored camera cut"
+print("native implicit active authored cut standard="+str(changed(cross_sharp["standard"],cross_blur["standard"]))+
+      " realistic="+str(changed(cross_sharp["realistic"],cross_blur["realistic"])),flush=True)
+native_project=Path(call("get_app_state")["project_file"])
+(root/"direct-still.miproject").write_bytes(native_project.read_bytes())
 strength(fx,0)
 activate(b)
 b_sharp={m:preview(None,m,"static-active-sharp") for m in modes}
@@ -339,4 +367,4 @@ settle(a)
 assert {m:preview(None,m,"own-cut-reopened") for m in modes}==cut_blur
 print("native motion blur controls completed; aggregate failures="+json.dumps(failures),flush=True)
 assert not failures,failures
-print("native inactive explicit camera loses motion blur while active and pinned movie preserve it; static and instant cut controls exact",flush=True)
+print("native visible inactive camera matches active and pinned motion blur; static and authored cuts exact",flush=True)

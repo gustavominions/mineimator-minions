@@ -1,0 +1,358 @@
+import argparse
+import base64
+import hashlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import urllib.request
+import zlib
+
+parser = argparse.ArgumentParser(description="native fixed display-space shot meter regression")
+parser.add_argument("--disposable-editor", required=True, type=int)
+parser.add_argument("--output-directory", type=Path, required=True)
+opts = parser.parse_args()
+root = opts.output_directory.resolve()
+root.mkdir(parents=True, exist_ok=False)
+cli = Path(__file__).resolve().parents[1] / "tools" / "review_shot.py"
+url = f"http://127.0.0.1:{opts.disposable_editor}/mcp"
+rid = 0
+width, height = 256, 144
+
+
+def call(name, /, *, raw=False, **args):
+    global rid
+    rid += 1
+    data = json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                       "params": {"name": name, "arguments": args}}).encode()
+    request = urllib.request.Request(url, data, headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=180) as response:
+        reply = json.load(response)
+    assert "error" not in reply, reply
+    result = reply["result"]
+    assert not result.get("isError"), (name,args,result)
+    return result if raw else json.loads(result["content"][0]["text"])
+
+
+def decode(data):
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a"))
+    pos = 8
+    compressed = bytearray()
+    while pos < len(data):
+        n, kind = struct.unpack_from(">I4s", data, pos)
+        chunk = data[pos+8:pos+8+n]
+        assert zlib.crc32(kind+chunk) & 0xffffffff == struct.unpack_from(">I", data, pos+8+n)[0]
+        pos += n+12
+        if kind == b"IHDR":
+            w,h,depth,color,compression,filtering,interlace = struct.unpack(">IIBBBBB",chunk)
+            assert (w,h,depth,compression,filtering,interlace) == (width,height,8,0,0,0) and color in (2,6)
+        elif kind == b"IDAT":
+            compressed.extend(chunk)
+        elif kind == b"IEND":
+            break
+    c = 4 if color == 6 else 3
+    stride = width*c
+    data = zlib.decompress(compressed)
+    assert len(data) == height*(stride+1)
+    prev = bytearray(stride)
+    for y in range(height):
+        method = data[y*(stride+1)]
+        assert method <= 4
+        row = bytearray(data[y*(stride+1)+1:(y+1)*(stride+1)])
+        for x in range(stride):
+            if method == 0:
+                break
+            a = row[x-c] if x>=c else 0
+            b = prev[x]
+            d = prev[x-c] if x>=c else 0
+            if method == 1:
+                value = a
+            elif method == 2:
+                value = b
+            elif method == 3:
+                value = (a+b)//2
+            else:
+                p = a+b-d
+                pa,pb,pd = abs(p-a),abs(p-b),abs(p-d)
+                value = a if pa<=pb and pa<=pd else b if pb<=pd else d
+            row[x] = (row[x]+value)&255
+        for x in range(width):
+            px = row[x*c:(x+1)*c]
+            yield x,tuple(px) if c == 4 else (*px,255)
+        prev = row
+
+
+def review_pixels(png,meta):
+    histogram = meta["tone_histogram"]
+    bins = [[0]*256 for _ in range(4)]
+    alpha = [0,0,0]
+    luma = [0.0]*32
+    count = [0]*32
+    for x,(r,g,b,a) in decode(png):
+        alpha[0 if a==0 else 2 if a==255 else 1] += 1
+        if a:
+            for channel,v in enumerate((r,g,b,(2126*r+7152*g+722*b+5000)//10000)):
+                bins[channel][v] += 1
+            c = x*32//width
+            count[c] += 1
+            luma[c] += (0.2126*r+0.7152*g+0.0722*b)/255
+    assert [histogram[k] for k in ("transparent_pixels","partial_alpha_pixels","opaque_pixels")] == alpha
+    assert histogram["visible_pixels"] == alpha[1]+alpha[2]
+    assert [histogram[k] for k in ("red","green","blue","luma_rec709_code")] == bins
+    for i,col in enumerate(meta["scopes"]["waveform"]):
+        assert col["visible_pixels"] == count[i]
+        assert math.isclose(col["mean_luma"],luma[i]/count[i] if count[i] else 0,rel_tol=0,abs_tol=1e-12)
+
+
+def invoke(out,camera,frames,renderer="standard",samples=1,extra=(),ok=True):
+    args = [sys.executable,str(cli),"--port",str(opts.disposable_editor),"--camera",camera,
+            "--width",str(width),"--height",str(height),"--renderer",renderer,"--samples",str(samples),"--output",str(out)]
+    for frame in frames:
+        args.extend(("--frame",str(frame)))
+    result = subprocess.run(args+list(extra),capture_output=True,text=True,timeout=240)
+    assert (result.returncode == 0) == ok,(args,result.stdout,result.stderr)
+    if ok:
+        assert Path(result.stdout.strip()) == out/"manifest.json" and not result.stderr
+    return result
+
+
+from PIL import Image
+
+spec=importlib.util.spec_from_file_location("review_shot",cli)
+meter=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(meter)
+
+NAMES=("red","green","blue","luma_rec709_code")
+COUNTS=("transparent_pixels","partial_alpha_pixels","opaque_pixels","visible_pixels",
+        "rgb_black_pixels","rgb_white_pixels","any_channel_zero_pixels","any_channel_255_pixels")
+
+
+def decoded(png):
+    return [pixel for _,pixel in decode(png)]
+
+
+def oracle(png,rect):
+    x0,y0,x1,y1=rect
+    pixels=decoded(png)
+    values=[pixels[y*width+x] for y in range(y0,y1) for x in range(x0,x1)]
+    histogram={name:[0]*256 for name in NAMES}
+    histogram.update(dict.fromkeys(COUNTS,0))
+    codes=[]
+    channels=[[],[],[]]
+    for r,g,b,a in values:
+        if not a:
+            histogram["transparent_pixels"]+=1
+            continue
+        histogram["partial_alpha_pixels" if a<255 else "opaque_pixels"]+=1
+        histogram["visible_pixels"]+=1
+        histogram["rgb_black_pixels"]+=r==g==b==0
+        histogram["rgb_white_pixels"]+=r==g==b==255
+        histogram["any_channel_zero_pixels"]+=0 in (r,g,b)
+        histogram["any_channel_255_pixels"]+=255 in (r,g,b)
+        code=(2126*r+7152*g+722*b+5000)//10000
+        codes.append(code)
+        for name,v in zip(NAMES,(r,g,b,code)):
+            histogram[name][v]+=1
+        for channel,v in zip(channels,(r,g,b)):
+            channel.append(v)
+    ordered=sorted(codes)
+    mean=lambda v:sum(v)/len(v) if v else None
+    return {"tone_histogram":histogram,"mean_rgb_code":[mean(v) for v in channels],
+            "mean_luma_rec709_code":mean(codes),
+            "luma_percentile_code":{f"p{p}":ordered[math.ceil(len(ordered)*p/100)-1] if ordered else None
+                                   for p in (10,50,90)}}
+
+
+def region_args(regions):
+    return [v for region in regions for v in ("--meter-region",region["name"],*map(str,region["rect"]))]
+
+
+def invoke_without_site(out,camera,frames,extra=(),ok=True):
+    args=[sys.executable,"-I","-S",str(cli),"--port",str(opts.disposable_editor),"--camera",camera,
+          "--width",str(width),"--height",str(height),"--renderer","standard","--samples","1","--output",str(out)]
+    for frame in frames:
+        args.extend(("--frame",str(frame)))
+    result=subprocess.run(args+list(extra),capture_output=True,text=True,timeout=240)
+    assert (result.returncode==0)==ok,(args,result.stdout,result.stderr)
+    if ok:
+        assert Path(result.stdout.strip())==out/"manifest.json" and not result.stderr
+    return result
+
+
+assert call("get_app_state")["assets_ready"]
+scene = root/"scene"
+call("project_action",action="new",name="meter scene",folder=str(scene))
+call("set_playback",marker=0,tempo=24,playing=False)
+call("set_environment",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,
+     sunlight_strength=0,sunlight_color="#000000",ambient_color="#303030",sky_color="#101010")
+for renderer in ("standard","realistic"):
+    preset=call("get_render_capabilities",preset="performance.mirender")["candidate_preset"][renderer]
+    assert preset["supports_renderer"],preset
+    call("set_render_settings",preset="performance.mirender",renderer=renderer)
+cap=call("get_render_capabilities")["selected_presets"]
+assert cap["realistic"]["stored_settings"]["reflections"] is False,cap
+assert call("configure_hdri_environment",indirect_lighting=False)["indirect_lighting"] is False
+camera=call("create_object",type="camera",name="fixed meter camera",values={"CAM_FOV":45})["save_id"]
+call("camera_look_at",save_id=camera,frame=0,pos=[0,-90,12],target=[0,0,12])
+panels=[]
+lights=[]
+for i,x in enumerate((-20,20)):
+    panel=call("create_object",type="cube",name="matte meter panel "+str(i),
+               values={"POS_X":x,"POS_Z":12,"SCA_X":1,"SCA_Y":.25,"SCA_Z":1,
+                       "RGB_MUL":"#808080","ROUGHNESS":1})["save_id"]
+    pivot=call("set_rotation_pivot",save_id=panel,position=[0,0,0],enabled=True)
+    assert pivot["enabled"] and pivot["effective_position"]==[0,0,0],pivot
+    light=call("create_object",type="point_light",name="isolated meter light "+str(i),
+               values={"POS_X":x,"POS_Y":-15,"POS_Z":12,"LIGHT_RANGE":24,"LIGHT_STRENGTH":.2,
+                       "LIGHT_COLOR":"#FFFFFF","LIGHT_SPECULAR_STRENGTH":0,"LIGHT_VOLUME_STRENGTH":0})["save_id"]
+    call("set_light_shadows",targets=[{"save_id":light,"shadows":False}])
+    assert not call("get_timeline",save_id=light)["casts_shadows"]
+    panels.append(panel)
+    lights.append(light)
+call("add_keyframe",save_id=lights[0],frame=10,values={"LIGHT_STRENGTH":1.5,"TRANSITION":"linear"})
+alpha=call("create_object",type="cube",name="transparent control",
+           values={"POS_Y":8,"POS_Z":18,"SCA_X":.4,"SCA_Y":.4,"SCA_Z":.4,"ALPHA":.45,
+                   "RGB_MUL":"#406080"})["save_id"]
+call("set_rotation_pivot",save_id=alpha,position=[0,0,0],enabled=True)
+call("set_playback",marker=7,playing=False)
+call("select_timelines",save_ids=[panels[1]])
+saved=call("project_action",action="save")
+assert saved["saved"],saved
+project=Path(saved["path"])
+ids=[camera,*panels,*lights,alpha]
+
+def snapshot():
+    app=call("get_app_state")
+    assert not app["project_changed"] and app["timeline_marker"]==7 and app["selected_save_ids"]==[panels[1]],app
+    return app,call("list_timelines"),call("get_timelines",save_ids=ids,include_keyframes=True),project.read_bytes()
+
+original=snapshot()
+frames=[0,10]
+framing=call("get_camera_framing",camera_save_id=camera,target_save_ids=panels,width=width,height=height)
+regions=[{"name":"full","rect":[0,0,width,height]}]
+for name,row in zip(("changing","neutral"),framing["targets"]):
+    assert row["status"]=="in_frame" and row["safe80"],row
+    x,y=[int(u*n) for u,n in zip(row["uv"],(width,height))]
+    regions.append({"name":name,"rect":[x-6,y-6,x+6,y+6]})
+regions.append({"name":"background","rect":[0,0,8,8]})
+assert snapshot()==original
+extra=region_args(regions)
+
+def native_frame(frame,renderer,samples,transparent=False):
+    raw=call("render_camera_frame",raw=True,camera_save_id=camera,frame=frame,width=width,height=height,
+             renderer=renderer,samples=samples,remove_background=transparent,scopes=True,tone_histogram=True)
+    meta=json.loads(raw["content"][0]["text"])
+    png=base64.b64decode(raw["content"][1]["data"],validate=True)
+    review_pixels(png,meta)
+    return meta,png
+
+def verify(directory,renderer,samples):
+    invoke(directory,camera,frames,renderer,samples,extra=extra)
+    manifest=json.loads((directory/"manifest.json").read_text(encoding="utf-8"))
+    assert manifest["spot_meter"]["regions"]==regions and manifest["requested_frames"]==frames
+    assert manifest["spot_meter"]["coordinates"]=="fixed frame pixels; top-left origin; half-open rectangles"
+    assert manifest["spot_meter"]["verification"]=="decoded full frame histogram equals native tone_histogram"
+    assert manifest["spot_meter"]["units"]=="8-bit display code values, not linear light, lux or exposure stops"
+    assert manifest["spot_meter"]["alpha"]=="zero alpha excluded; partial alpha counted once, not weighted"
+    assert sorted(p.name for p in directory.iterdir())==["frame-01.png","frame-02.png","manifest.json"]
+    values=[]
+    for f,row in zip(frames,manifest["frames"]):
+        meta,png=native_frame(f,renderer,samples)
+        assert meta==row["native"] and (directory/row["file"]).read_bytes()==png
+        assert hashlib.sha256(png).hexdigest()==row["sha256"]
+        expected=[region|oracle(png,region["rect"]) for region in regions]
+        assert row["meter_regions"]==expected,(renderer,f,row["meter_regions"],expected)
+        assert expected[0]["tone_histogram"]==meta["tone_histogram"]
+        values.append({r["name"]:r for r in expected})
+    a,b=values
+    assert b["changing"]["mean_luma_rec709_code"]>a["changing"]["mean_luma_rec709_code"]+10,(renderer,a["changing"],b["changing"])
+    assert a["neutral"]==b["neutral"],(renderer,a["neutral"],b["neutral"])
+    assert a["background"]==b["background"],(renderer,a["background"],b["background"])
+    assert a["full"]["tone_histogram"]!=b["full"]["tone_histogram"]
+    for value in values:
+        assert all(value[name]["tone_histogram"]["opaque_pixels"]==144 for name in ("changing","neutral"))
+    assert snapshot()==original
+    print("native display meter "+json.dumps({"renderer":renderer,
+          "changing":[v["changing"]["mean_luma_rec709_code"] for v in values],
+          "neutral":[v["neutral"]["mean_luma_rec709_code"] for v in values],
+          "background":[v["background"]["mean_luma_rec709_code"] for v in values]}),flush=True)
+    return manifest
+
+measured_standard=verify(root/"standard-meter","standard",1)
+measured_realistic=verify(root/"realistic-meter","realistic",2)
+
+ordinary=root/"without-pillow-default"
+invoke_without_site(ordinary,camera,frames)
+base=json.loads((ordinary/"manifest.json").read_text(encoding="utf-8"))
+assert "spot_meter" not in base and all("meter_regions" not in r for r in base["frames"])
+stripped={k:v for k,v in measured_standard.items() if k!="spot_meter"}
+stripped["frames"]=[{k:v for k,v in r.items() if k!="meter_regions"} for r in measured_standard["frames"]]
+assert base==stripped
+for row in base["frames"]:
+    assert (ordinary/row["file"]).read_bytes()==(root/"standard-meter"/row["file"]).read_bytes()
+missing=root/"without-pillow-meter"
+failure=invoke_without_site(missing,camera,frames,extra=extra,ok=False)
+assert not missing.exists() and "meter regions require Pillow" in failure.stderr
+assert snapshot()==original
+
+invalid=(
+    ("duplicate-name",["--meter-region","x","0","0","8","8","--meter-region","x","8","8","16","16"]),
+    ("duplicate-rect",["--meter-region","x","0","0","8","8","--meter-region","y","0","0","8","8"]),
+    ("zero",["--meter-region","x","8","8","8","16"]),
+    ("negative",["--meter-region","x","-1","0","8","8"]),
+    ("fraction",["--meter-region","x","0.5","0","8","8"]),
+    ("outside",["--meter-region","x","0","0",str(width+1),str(height)]),
+    ("bad-name",["--meter-region","../x","0","0","8","8"]),
+    ("many",[v for i in range(9) for v in ("--meter-region","x"+str(i),str(i),"0",str(i+1),"1")]),
+    ("area",[v for i in range(5) for v in ("--meter-region","x"+str(i),str(i),"0",str(width),str(height))]),
+)
+for label,args in invalid:
+    directory=root/("invalid-"+label)
+    invoke(directory,camera,frames,extra=args,ok=False)
+    assert not directory.exists() and snapshot()==original
+occupied=root/"occupied-meter"
+occupied.mkdir()
+sentinel=occupied/"sentinel"
+sentinel.write_bytes(b"untouched")
+invoke(occupied,camera,frames,extra=extra,ok=False)
+assert list(occupied.iterdir())==[sentinel] and sentinel.read_bytes()==b"untouched" and snapshot()==original
+
+for renderer,samples in (("standard",1),("realistic",2)):
+    meta,png=native_frame(0,renderer,samples,transparent=True)
+    (root/(renderer+"-transparent.png")).write_bytes(png)
+    pixels=decoded(png)
+    alpha_regions=[{"name":"full","rect":[0,0,width,height]}]
+    for name,predicate in (("zero",lambda a:a==0),("partial",lambda a:0<a<255),("opaque",lambda a:a==255)):
+        index=next((i for i,p in enumerate(pixels) if predicate(p[3])),None)
+        assert index is not None,(renderer,name,meta["tone_histogram"])
+        x,y=index%width,index//width
+        alpha_regions.append({"name":name,"rect":[x,y,x+1,y+1]})
+    native_meter=meter.meter_frame(png,meta,alpha_regions,Image)
+    expected=[region|oracle(png,region["rect"]) for region in alpha_regions]
+    assert native_meter==expected and native_meter[0]["tone_histogram"]==meta["tone_histogram"]
+    assert native_meter[1]["tone_histogram"]["transparent_pixels"]==1 and native_meter[1]["mean_rgb_code"]==[None,None,None]
+    assert native_meter[1]["mean_luma_rec709_code"] is None
+    assert native_meter[1]["luma_percentile_code"]=={"p10":None,"p50":None,"p90":None}
+    assert native_meter[2]["tone_histogram"]["partial_alpha_pixels"]==1 and native_meter[2]["tone_histogram"]["visible_pixels"]==1
+    assert native_meter[3]["tone_histogram"]["opaque_pixels"]==1
+    (root/(renderer+"-alpha-meter.json")).write_text(json.dumps(native_meter,indent=2)+"\n")
+    assert snapshot()==original
+    print("native display meter alpha "+json.dumps({"renderer":renderer,"counts":{k:meta["tone_histogram"][k]
+           for k in ("transparent_pixels","partial_alpha_pixels","opaque_pixels")}}),flush=True)
+
+assert call("project_action",action="open",path=str(project))["loaded"]
+call("set_playback",marker=7,playing=False)
+call("select_timelines",save_ids=[panels[1]])
+assert project.read_bytes()==original[3]
+original=snapshot()
+for renderer,samples,measured in (("standard",1,measured_standard),("realistic",2,measured_realistic)):
+    after=verify(root/(renderer+"-reopened-meter"),renderer,samples)
+    prior=json.loads(json.dumps(measured))
+    current=json.loads(json.dumps(after))
+    prior["shot_context"]["camera"].pop("id",None)
+    current["shot_context"]["camera"].pop("id",None)
+    assert current==prior
+print("native fixed-region display metering exact scope, light isolation, alpha and reopen verified",flush=True)

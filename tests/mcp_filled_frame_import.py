@@ -137,13 +137,13 @@ def create_world(base,modern,faces,painting_only=False):
             if facing not in faces:
                 continue
             for rotation in range(8):
-                specs.append(("minecraft:item_frame",(x,67+5*(rotation//2),4+5*(rotation%2)),
+                specs.append(("minecraft:item_frame",(x,84+3*(rotation//4),4+3*(rotation%4)),
                               facing,rotation,"minecraft:apple",False))
-        specs.extend((("minecraft:glow_item_frame",(3,85,13),1,3,"minecraft:apple",False),
-                      ("minecraft:item_frame",(5,85,13),1,2,"minecraft:apple",True),
-                      ("minecraft:item_frame",(7,85,13),1,1,"minecraft:filled_map",False),
-                      ("minecraft:item_frame",(9,85,13),1,2,"minecraft:stone",False),
-                      ("minecraft:item_frame",(11,85,13),1,8,"minecraft:apple",False)))
+        specs.extend((("minecraft:glow_item_frame",(3,88,13),1,3,"minecraft:apple",False),
+                      ("minecraft:item_frame",(5,88,13),1,2,"minecraft:apple",True),
+                      ("minecraft:item_frame",(7,88,13),1,1,"minecraft:filled_map",False),
+                      ("minecraft:item_frame",(9,88,13),1,2,"minecraft:stone",False),
+                      ("minecraft:item_frame",(11,88,13),1,8,"minecraft:apple",False)))
     specs.append(("minecraft:painting",(13,80,13),0,0,None,False))
     entries=[]
     expected={}
@@ -244,6 +244,23 @@ def export_fixture(base,label,modern,faces,painting_only=False):
     raw_bytes=raw.read_bytes()
     exported=read_nbt(gzip.decompress(raw_bytes))["Schematic"]
     assert (exported["Width"],exported["Height"],exported["Length"])==tuple(b-a for a,b in zip(START,END))
+    width,height,length=(exported["Width"],exported["Height"],exported["Length"])
+    blocks=exported["Blocks"]
+    palette={v:k for k,v in blocks["Palette"].items()}
+    indices=[]
+    pending=shift=0
+    for byte in blocks["Data"]:
+        pending|=(byte&127)<<shift
+        if byte&128:
+            shift+=7
+        else:
+            indices.append(pending)
+            pending=shift=0
+    assert not shift and len(indices)==width*height*length
+    for y in range(height):
+        want="minecraft:stone" if START[1]+y<80 else "minecraft:air"
+        row=indices[y*width*length:(y+1)*width*length]
+        assert all(palette[i]==want for i in row),(label,y,want,{palette[i] for i in row})
     entities={e["Data"]["UUID"][-1]:e for e in exported["Entities"]}
     assert len(entities)==len(exported["Entities"])==len(expected) and set(entities)==set(expected),entities
     for index,(name,pos,anchor,facing,rotation,item,invisible) in expected.items():

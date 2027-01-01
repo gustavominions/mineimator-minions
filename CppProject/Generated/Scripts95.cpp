@@ -10,6 +10,18 @@
 #include "Library/AudioPlaybackPhase.hpp"
 #include "Animation/AnimationLayerRuntime.hpp"
 #include "Render/MaterialGraphScene.hpp"
+#include "Asset/Sprite.hpp"
+#include "Asset/Surface.hpp"
+#include "Asset/Shader.hpp"
+#include "Render/Texture.hpp"
+#include "Render/TexturePage.hpp"
+#include "Render/GraphicsApiHandler.hpp"
+#include <algorithm>
+#include <cstring>
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <QSet>
+#include <QHash>
+#endif
 
 namespace CppProject
 {
@@ -157,6 +169,114 @@ namespace CppProject
 		return newtex;
 	}
 	
+	static QImage texture_square_source(IntType tex)
+	{
+		const Sprite* sprite = FindSprite(tex);
+		if (!sprite || sprite->useTexturePage || sprite->frames.size() != 1)
+			return {};
+
+		const auto* frame = sprite->frames[0];
+		const auto& image = frame->image;
+		const auto* shader = FindShader(ID_shader_draw_texture);
+		if (frame->pageLoc || frame->texture || frame->freeCpuData || frame->uploadPending ||
+			image.isNull() || image.format() != QImage::Format_RGBA8888 || image.size() != sprite->size ||
+			std::max(image.width(), image.height()) > GFX->GetMaxSize() || !shader || !shader->IsLoaded() ||
+			draw_get_alpha() != 1.0 || global::shader_mask || global::shader_texture_surface ||
+			global::shader_texture_filter_linear || global::shader_texture_filter_mipmap ||
+			!GFX->surface || GFX->depthTest || GFX->colorWriteMask != 15 || GFX->maskBlend ||
+			GFX->sunBlendEnabled || GFX->targetAlphaBlendMask || GFX->targetWriteDisableMask || GFX->cullFront ||
+			ds_map_exists(global::texture_res_map, tex))
+			return {};
+
+		if (global::render_pack_current != null_)
+		{
+			const auto* pack = ObjTypeOpt(obj_resource, global::render_pack_current.ToInt());
+			if (!pack || (pack->pack_sprite_texture_map != null_ &&
+				ds_map_exists(pack->pack_sprite_texture_map, tex)))
+				return {};
+		}
+
+		return image;
+	}
+
+	static IntType texture_square_cpu(IntType tex, IntType surf, const QImage& image, bool targetSet)
+	{
+		if (!targetSet || image.isNull())
+			return null_;
+
+		const int side = std::max(image.width(), image.height());
+		const auto* surface = FindSurface(surf);
+		const auto* sprite = FindSprite(tex);
+		if (!surface || !surface->frameBuffer || surface->frameBuffer->depthOnly ||
+			surface->frameBuffer->format != surface_rgba8unorm || surface->size != QSize(side, side) ||
+			surface->ortho != Matrix::Ortho(0, side, side, 0, -100, 100) ||
+			global::render_shader_obj != DsMap(global::shader_map).Value(ID_shader_draw_texture) ||
+			!sprite || sprite->frames.size() != 1)
+			return null_;
+
+		const auto* frame = sprite->frames[0];
+		if (frame->pageLoc || !frame->texture || frame->image.cacheKey() != image.cacheKey())
+			return null_;
+
+	#if OS_WINDOWS
+		if (IS_D3D11 && (!frame->texture->d3dTex || !frame->texture->d3dSRV ||
+			!surface->frameBuffer->d3dColorTex || !surface->frameBuffer->d3dRTV))
+			return null_;
+	#endif
+		if (IS_OPENGL && (!frame->texture->glTexId || !surface->frameBuffer->glFboId ||
+			!surface->frameBuffer->glColorTexId))
+			return null_;
+
+		QImage padded(side, side, QImage::Format_RGBA8888);
+		if (padded.isNull())
+			return null_;
+
+		padded.fill(Qt::transparent);
+		for (int y = 0; y < image.height(); y++)
+			memcpy(padded.scanLine(y), image.constScanLine(y), size_t(image.width()) * 4);
+
+		GFX->SubmitBatch();
+		auto* result = new Sprite(padded, QPoint(0, 0));
+		result->useTexturePage = TexturePage::currentPageIndex > 1;
+		return texture_page_add_res(result->id);
+	}
+
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+	bool SquareReadbackStageActive = false;
+	int SquareReadbackStageMode = 0;
+	QSet<QString> SquareReadbackStageNames;
+	QHash<QString,int> SquareReadbackStageSeen;
+	int SquareReadbackStageCpu = 0, SquareReadbackStageLegacy = 0, SquareReadbackStageSquare = 0;
+
+	static QString SquareReadbackStageKey(const StringType& fn)
+	{
+		if (!SquareReadbackStageActive)
+			return {};
+
+		QString path = fn.QStr();
+		path.replace('\\','/');
+		for (const QString& key : SquareReadbackStageNames)
+			if (path.endsWith("/textures/" + key + ".png"))
+				return key;
+
+		return {};
+	}
+
+	static void SquareReadbackStageRecord(const QString& key,bool rectangular,bool cpu)
+	{
+		if (key.isEmpty())
+			return;
+
+		++SquareReadbackStageSeen[key];
+		if (!rectangular)
+			++SquareReadbackStageSquare;
+		else if (cpu)
+			++SquareReadbackStageCpu;
+		else
+			++SquareReadbackStageLegacy;
+	}
+#endif
+
 	IntType texture_create_square(StringType fn)
 	{
 		IntType tex = texture_create(fn, true, false);
@@ -165,16 +285,28 @@ namespace CppProject
 		RealType ww, hh;
 		ww = texture_width(tex);
 		hh = texture_height(tex);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+		const QString squareStageKey = SquareReadbackStageKey(fn);
+#endif
 		if (ww == hh)
 		{
 			sprite_set_texture_page(tex, true);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+			SquareReadbackStageRecord(squareStageKey,false,false);
+#endif
 			return texture_page_add_res(tex);
 		}
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+		const bool squareStageEnabled = !SquareReadbackStageActive || SquareReadbackStageMode != 0;
+		const QImage squareSource = squareStageEnabled ? texture_square_source(tex) : QImage();
+#else
+		const QImage squareSource = texture_square_source(tex);
+#endif
 		RealType size;
 		IntType surf, newtex;
 		size = max({ ww, hh });
 		surf = surface_create({ size, size });
-		surface_set_target(surf);
+		const bool targetSet = surface_set_target(surf) == 1;
 	{
 		draw_clear_alpha(c_black, 0.0);
 		gpu_set_blendmode_ext(bm_one, bm_src_alpha);
@@ -182,7 +314,14 @@ namespace CppProject
 		gpu_set_blendmode(bm_normal);
 	}
 		surface_reset_target();
-		newtex = texture_surface(surf);
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+		newtex = squareStageEnabled ? texture_square_cpu(tex, surf, squareSource, targetSet) : null_;
+		SquareReadbackStageRecord(squareStageKey,true,newtex != null_);
+#else
+		newtex = texture_square_cpu(tex, surf, squareSource, targetSet);
+#endif
+		if (newtex == null_)
+			newtex = texture_surface(surf);
 		surface_free(surf);
 		texture_free(tex);
 		return newtex;

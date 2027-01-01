@@ -169,6 +169,8 @@ PY
   python3 "$GITHUB_WORKSPACE/tests/mcp_reparent.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_rotation_pivot.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_live_look_at.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_copy_rotation_neutral.py" --disposable-editor "$port" --output-directory "$smoke/copy-rotation-neutral" | tee "$smoke/copy-rotation-neutral.log"
+  grep -F 'native neutral copy rotation preserves inherited basis and genuine rotation controls' "$smoke/copy-rotation-neutral.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then

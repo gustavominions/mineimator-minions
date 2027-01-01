@@ -1,18 +1,18 @@
-name: native viewport export state
+name: native explicit camera motion blur
 
 on:
   push:
     branches: [preview-render-integration]
     paths:
-      - '.github/workflows/native-viewport-export-state-stage.yml'
-      - 'tests/world_lifecycle.cpp'
-      - 'CppProject/Generated/Scripts44.cpp'
+      - '.github/workflows/native-camera-motion-blur-stage.yml'
+      - 'tests/mcp_camera_motion_blur.py'
+      - 'CppProject/Generated/Scripts71.cpp'
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-viewport-export-state-${{ github.ref }}
+  group: native-camera-motion-blur-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -199,32 +199,93 @@ jobs:
             exit 1
           fi
 
-      - name: native viewport export state
-        timeout-minutes: 8
+      - name: native explicit camera motion blur
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          run=$(mktemp -d "$RUNNER_TEMP/viewport-export-state.XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/camera-motion-blur.XXXXXX")
           mkdir -p "$run"/{home,config,cache,data,runtime}
           chmod 700 "$run/runtime"
           export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
           export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
           export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
-          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
-          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
-          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+          port=47321
           display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
           xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
           cd "$GITHUB_WORKSPACE/build-editor"
-          MINEIMATOR_NATIVE_VIEWPORT_EXPORT_STATE_TEST=1 timeout 240 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
-            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -160 "$run/editor.log"; exit 1; }
-          grep -F 'native restore viewport preview only after terminal export and preserve user toggle' "$run/editor.log"
+          app="$PWD/Mine-imator"
+          xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$run/editor.pid" ]; then
+                kill "$(cat "$run/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=240
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$run/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$run/health.json"; then
+              if state=$(python3 - "$run/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$run/editor.log"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/tests/mcp_camera_motion_blur.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
+          grep -F 'native inactive explicit camera loses motion blur while active and pinned movie preserve it; static and instant cut controls exact' "$run/review.log"
 
-      - name: save native viewport export evidence
+      - name: save native review evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-viewport-export-state
+          name: native-camera-motion-blur
           path: |
-            ${{ runner.temp }}/viewport-export-state.*/*.log
-            ${{ runner.temp }}/viewport-export-state.*/queue.json
+            ${{ runner.temp }}/camera-motion-blur.*/*.log
+            ${{ runner.temp }}/camera-motion-blur.*/health.json
+            ${{ runner.temp }}/camera-motion-blur.*/evidence/**/*.png
           if-no-files-found: warn

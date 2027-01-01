@@ -930,6 +930,14 @@ namespace CppProject
 					{
 						ArrType currentrot, targetrot, offsetrot;
 						VecType copyrotscale, copyrotpos;
+						auto sameRotation = [](const ArrType& a, const ArrType& b, RealType epsilon) {
+							for (IntType row = 0; row < 3; ++row)
+								for (IntType col = 0; col < 3; ++col)
+									if (!(abs(a.RealValue(row * 4 + col) - b.RealValue(row * 4 + col)) <= epsilon))
+										return false;
+							return true;
+						};
+						bool requestedNeutral = true;
 						currentrot = matrix_rotation_global(sMat(matrix_rotation));
 						targetrot = matrix_copy(idMat(rot_target, matrix_rotation));
 						if (sVar(value).Value(e_value_COPY_ROT_BEND) > 0 && idVar(rot_target, type) == e_tl_type_MODEL_PART && idVar(rot_target, model_part) != null_ && idInt(idVar(rot_target, model_part), bend_part) != null_)
@@ -939,46 +947,58 @@ namespace CppProject
 						}
 						targetrot = matrix_multiply(matrix_create(vec3(IntType(0)), vec3(sVar(value).Value(e_value_COPY_ROT_OFFSET_X), sVar(value).Value(e_value_COPY_ROT_OFFSET_Y), sVar(value).Value(e_value_COPY_ROT_OFFSET_Z)), vec3(IntType(1))), targetrot);
 						if (copyrot_all_axes)
+						{
+							requestedNeutral = sameRotation(sMat(matrix_rotation), targetrot, 0);
 							offsetrot = tl_constraint_blend_rotation(sMat(matrix_rotation), targetrot, sVar(value).Value(e_value_COPY_ROT_BLEND));
+						}
 						else
 						{
 							targetrot = matrix_rotation_global(targetrot);
 							offsetrot = currentrot;
 							for (IntType axis = X_; axis <= Z_; axis++)
 								if (sVar(value).Value(e_value_COPY_ROT_X + axis) > 0)
-									offsetrot[axis] += angle_difference_fix(targetrot.RealValue(axis), currentrot.RealValue(axis)) * sVar(value).Value(e_value_COPY_ROT_BLEND);
+								{
+									const RealType difference = angle_difference_fix(targetrot.RealValue(axis), currentrot.RealValue(axis));
+									requestedNeutral = requestedNeutral && difference == 0;
+									offsetrot[axis] += difference * sVar(value).Value(e_value_COPY_ROT_BLEND);
+								}
 						}
 						
 						MatrixType copyrotlocalmat = matrix_multiply(matrix_inverse(sMat(matrix_rotation_copy_outer)), matrix_create(vec3(IntType(0)), offsetrot, vec3(IntType(1))));
 						copyrotlocalmat = matrix_multiply(copyrotlocalmat, matrix_inverse(sMat(matrix_rotation_copy_parent)));
 						ArrType copyrotlocal = matrix_rotation_global(copyrotlocalmat);
+						bool localUnchanged = true;
 						for (IntType axis = X_; axis <= Z_; axis++)
 						{
 							copyrotlocal[axis] = sVec(transform_local_rot).Real(axis) + angle_difference_fix(copyrotlocal.Value(axis), sVec(transform_local_rot).Real(axis));
 							if (sBool(modifier_values_applied))
 								copyrotlocal[axis] = tl_constraint_limit_value(copyrotlocal.Value(axis), sVar(value).Value(e_value_LIMIT_ROT_MIN_ENABLED_X + axis), sVar(value).Value(e_value_LIMIT_ROT_MIN_X + axis), sVar(value).Value(e_value_LIMIT_ROT_MAX_ENABLED_X + axis), sVar(value).Value(e_value_LIMIT_ROT_MAX_X + axis));
+							localUnchanged = localUnchanged && copyrotlocal.RealValue(axis) == sVec(transform_local_rot).Real(axis);
 						}
 						MatrixType copyrotglobal = matrix_multiply(sMat(matrix_rotation_copy_outer), matrix_create(vec3(IntType(0)), copyrotlocal, vec3(IntType(1))));
 						copyrotglobal = matrix_multiply(copyrotglobal, sMat(matrix_rotation_copy_parent));
-						copyrotscale = vec3_mul(sVec(transform_local_scale), sVec(transform_pose_scale));
-						if (sVar(inherit_scale) > 0)
+						if (!((requestedNeutral || localUnchanged) && sameRotation(sMat(matrix_rotation), copyrotglobal, 1e-8)))
 						{
-							VarType tl = self->id;
-							while (true)
+							copyrotscale = vec3_mul(sVec(transform_local_scale), sVec(transform_pose_scale));
+							if (sVar(inherit_scale) > 0)
 							{
-								VarType par = idVar(tl, parent);
-								if (!(idVar(tl, inherit_scale) > 0) || par == global::_app->id)
-									break;
-								copyrotscale = vec3_mul(copyrotscale, idVec(par, transform_local_scale));
-								copyrotscale = vec3_mul(copyrotscale, idVec(par, transform_pose_scale));
-								tl = par;
-							}
+								VarType tl = self->id;
+								while (true)
+								{
+									VarType par = idVar(tl, parent);
+									if (!(idVar(tl, inherit_scale) > 0) || par == global::_app->id)
+										break;
+									copyrotscale = vec3_mul(copyrotscale, idVec(par, transform_local_scale));
+									copyrotscale = vec3_mul(copyrotscale, idVec(par, transform_pose_scale));
+									tl = par;
+								}
 							
+							}
+							copyrotpos = matrix_position(sVar(matrix));
+							sVar(matrix) = matrix_multiply(matrix_create(vec3(IntType(0)), vec3(IntType(0)), copyrotscale), copyrotglobal);
+							sVar(matrix) = matrix_multiply(sVar(matrix), matrix_create(copyrotpos, vec3(IntType(0)), vec3(IntType(1))));
+							sMat(matrix_rotation) = copyrotglobal;
 						}
-						copyrotpos = matrix_position(sVar(matrix));
-						sVar(matrix) = matrix_multiply(matrix_create(vec3(IntType(0)), vec3(IntType(0)), copyrotscale), copyrotglobal);
-						sVar(matrix) = matrix_multiply(sVar(matrix), matrix_create(copyrotpos, vec3(IntType(0)), vec3(IntType(1))));
-						sMat(matrix_rotation) = copyrotglobal;
 						copyrotation = true;
 					}
 					if (sBool(modifier_values_applied) && sVar(value).Value(e_value_POS_TARGET) != null_ && instance_exists(sVar(value).Value(e_value_POS_TARGET)) && sVar(value).Value(e_value_COPY_POS_BLEND) > IntType(0))

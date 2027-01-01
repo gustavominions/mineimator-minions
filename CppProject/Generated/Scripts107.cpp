@@ -7,7 +7,6 @@
 */
 
 #include "Scripts.hpp"
-#include "ExportJob.hpp"
 
 namespace CppProject
 {
@@ -804,7 +803,6 @@ namespace CppProject
 			static_cast<obj_popup*>(Obj(sInt(popup_upgrade)))->page = IntType(2);
 			return IntType(0);
 		}
-		DiscardExportViewportRestore();
 		if (static_cast<obj_view*>(Obj(sInt(view_second)))->show > 0)
 		{
 			if (static_cast<obj_view*>(Obj(sInt(view_second)))->renderer == e_renderer_REALISTIC)

@@ -191,6 +191,7 @@ for label,parent_scale in (("shear",2),("uniform",1)):
             limit=call("add_modifier",save_id=owner,modifier="limit_rot",values={
                 "LIMIT_ROT_MAX_ENABLED_Z":True,"LIMIT_ROT_MAX_Z":30})["modifier_save_id"]
             ids.append(limit)
+            call("set_playback",marker=0,playing=False)
             limited=snapshot("limited-reference")
             assert delta(limited[0],zero[0])>1 and limited[2]!=zero[2]
             blend(1)

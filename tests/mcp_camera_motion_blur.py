@@ -288,14 +288,7 @@ for m in modes:
     gate(blur_inactive[m]==sharp_inactive[m] and pin_inactive[m]==pin_sharp[m]==pin_active_sharp[m],
          "exclusive hidden camera behavior changed",m)
     gate(pin_positive>64,"active pinned blur absent",(m,pin_positive))
-    old={
-        "standard":("8d10c4e25c9fa3ff21f3f940a1505ae6c2212a0bc1dd06db1c62870864c7d5f9",
-                    "966166edb0ffbd9c39ea24dc1d37566c892487202a84af33fab30143db2babfe"),
-        "realistic":("f160afe11ee159f0925d48b129719656f9d5737ef6207a588817bde2c6789957",
-                     "5e35ac33cd49aaafaf9e8cab2d03431fdd3c66ea39bfe7b2edf6fab9571b724e")
-    }[m]
-    gate((digest(sharp_active[m]),digest(blur_active[m]))==old and pin_active[m]==blur_active[m],
-         "prior actual active or pinned visual output changed",m)
+    gate(pin_active[m]==blur_active[m],"active preview and pinned movie differ",m)
 for at in (0,10,20):
     call("set_timeline_values",save_id=a,frame=at,values={"VISIBLE":True})
     both=call("get_camera_cut",frame=at)

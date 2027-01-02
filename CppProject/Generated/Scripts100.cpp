@@ -9,6 +9,7 @@
 #include "Scripts.hpp"
 #include "Asset/DataStructure.hpp"
 #include <QSet>
+#include <cstdio>
 #include "Animation/PosePartIndex.hpp"
 
 namespace CppProject
@@ -1001,6 +1002,14 @@ namespace CppProject
 			transformmatrix.Real(MAT_X) += lengthdir_x(sVar(value).Value(e_value_CAM_ROTATE_DISTANCE), sVar(value).Value(e_value_CAM_ROTATE_ANGLE_XY) + 90.0) * lengthdir_x(1.0, sVar(value).Value(e_value_CAM_ROTATE_ANGLE_Z));
 			transformmatrix.Real(MAT_Y) += lengthdir_y(sVar(value).Value(e_value_CAM_ROTATE_DISTANCE), sVar(value).Value(e_value_CAM_ROTATE_ANGLE_XY) + 90.0) * lengthdir_x(1.0, sVar(value).Value(e_value_CAM_ROTATE_ANGLE_Z));
 			transformmatrix.Real(MAT_Z) += lengthdir_z(sVar(value).Value(e_value_CAM_ROTATE_DISTANCE), sVar(value).Value(e_value_CAM_ROTATE_ANGLE_Z));
+		}
+		if (sVar(parent) == global::_app->id && transformpos.Real(Y_) == 5 && transformpos.Real(Z_) == 10)
+		{
+			std::fprintf(stderr, "ZERO_SCALE_DIRECT x=%.17g raw_scale=%.17g effective_scale=%.17g max_x=%d,%.17g localchanged=%d matrix=", double(transformpos.Real(X_)), double(sVar(value).Value(e_value_SCA_X).ToReal()), double(transformsca.Real(X_)), int(sVar(value).Value(e_value_LIMIT_SCALE_MAX_ENABLED_X)>0), double(sVar(value).Value(e_value_LIMIT_SCALE_MAX_X).ToReal()), int(localchanged));
+			for (int i=0; i<16; ++i)
+				std::fprintf(stderr, "%s%.17g", i ? "," : "", double(transformmatrix.Real(IntType(i))));
+			std::fprintf(stderr, "\n");
+			std::fflush(stderr);
 		}
 		sVar(world_pos) = matrix_position(transformmatrix);
 		sVar(matrix) = transformmatrix;

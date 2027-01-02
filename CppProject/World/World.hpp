@@ -501,6 +501,8 @@ namespace CppProject
 
 		// Generate triangles to add to the region mesh.
 		void GeneratePreview(Region::GenerateMode mode = Region::FIRST);
+		static void SetPreviewTriangleBenchmark(int variant);
+		uint64_t previewVertexClearBytes=0,previewPrepNs=0;
 
 		// Generate the triangles to render a face in a direction.
 		enum FaceDirection : int;

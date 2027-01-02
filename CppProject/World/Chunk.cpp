@@ -1,4 +1,6 @@
 #include "World.hpp"
+#include <QElapsedTimer>
+#include <atomic>
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
@@ -273,8 +275,12 @@ namespace CppProject
 				delete section;
 	}
 
+	static std::atomic<int> previewScratchVariant{0};
+	void Chunk::SetPreviewTriangleBenchmark(int variant){previewScratchVariant.store(variant,std::memory_order_relaxed);}
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		previewVertexClearBytes=previewPrepNs=0;
+		const bool deferred=previewScratchVariant.load(std::memory_order_relaxed)!=0;
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -391,6 +397,11 @@ namespace CppProject
 			Heap<VertexData> vertexData[CHUNK_SECTIONS + 1];
 		};
 		static thread_local Scratch scratch[Region::MeshTypeAmount];
+		auto prepareVertex=[&](IntType m,IntType s){
+			meshes[m].vertexData[s]=PreparePreviewData(scratch[m].vertexData[s],vertexDataSizeTotal);
+			previewVertexClearBytes+=uint64_t(vertexDataSizeTotal)*sizeof(VertexData);
+		};
+		QElapsedTimer prepTimer;prepTimer.start();
 
 		// Clear active sections, including the extra top boundary vertex slice
 		for (IntType m = 0; m < Region::MeshTypeAmount; m++)
@@ -407,15 +418,16 @@ namespace CppProject
 						mesh.faceData[s] = PreparePreviewData(scratch[m].faceData[s], faceDataSizeTotal);
 
 						// Allocate vertex data for this section and next (to support Y=16 vertices outside section)
-						if (!mesh.vertexData[s])
-							mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
-
-						mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
+						if(!deferred){
+							if(!mesh.vertexData[s])prepareVertex(m,s);
+							prepareVertex(m,s+1);
+						}
 					}
 				}
 			}
 		}
 
+		previewPrepNs+=uint64_t(prepTimer.nsecsElapsed());
 		// Generate block faces
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
@@ -427,6 +439,17 @@ namespace CppProject
 						section->GenerateFaces(mode, startPos, endPos);
 				}
 
+		if(deferred)
+		{
+			prepTimer.restart();
+			for(IntType m=0;m<Region::MeshTypeAmount;++m)
+				for(IntType s=0;s<CHUNK_SECTIONS;++s)if(meshes[m].faceDirections[s])
+				{
+					if(!meshes[m].vertexData[s])prepareVertex(m,s);
+					if(!meshes[m].vertexData[s+1])prepareVertex(m,s+1);
+				}
+			previewPrepNs+=uint64_t(prepTimer.nsecsElapsed());
+		}
 		for (Mesh& mesh : meshes)
 		{
 			// Create triangles from faces

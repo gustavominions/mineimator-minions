@@ -16786,6 +16786,8 @@ static bool RunNativePlainFrameTest()
 	{
 		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_ROOT");
 		static const bool structure=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT")=="structure";
+		static const bool extraRequested=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_EXTRA")=="emerald";
+		static bool hasExtra=false;
 		static QElapsedTimer deadline;
 		static int phase=0,layout=0;
 		static bool allExact=true;
@@ -16816,6 +16818,10 @@ static bool RunNativePlainFrameTest()
 				return decoded.Value(0)>=0?DsList(assets->item_texture_list.Value(decoded.Value(0))).Value(decoded.Value(1)).ToStr().QStr():QString();};
 			const IntType appleSlot=minecraft_assets_texture_picker_slot_find(StringType("item/apple"),assets->item_texture_list),diamondSlot=minecraft_assets_texture_picker_slot_find(StringType("item/diamond"),assets->item_texture_list);
 			check(appleSlot>=0&&diamondSlot>=0&&appleSlot!=diamondSlot&&slotName(appleSlot)=="item/apple"&&slotName(diamondSlot)=="item/diamond","native plain frame texture assets missing");
+			const IntType emeraldSlot=minecraft_assets_texture_picker_slot_find(StringType("item/emerald"),assets->item_texture_list);
+			if(extraRequested)check(emeraldSlot>=0&&emeraldSlot!=appleSlot&&emeraldSlot!=diamondSlot&&slotName(emeraldSlot)=="item/emerald","native emerald texture asset missing");
+			auto names=[&]{QStringList result={"item/apple","item/diamond"};if(hasExtra)result.append("item/emerald");return result;};
+			auto rotation=[](const QString& name){return name=="item/apple"?-135:(name=="item/diamond"?-225:-315);};
 			auto scene=[&]() -> obj_timeline*{obj_timeline* found=nullptr;for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* t=ObjTypeOpt(obj_timeline,id);t&&t->type==e_tl_type_SCENERY){check(!found,"native plain frame ambiguous scenery");found=t;}return found;};
 			auto liveResource=[&]{auto* t=scene();check(t,"native plain frame scenery missing");auto* owner=ObjTypeOpt(obj_template,t->temp.ToInt());check(owner&&owner->type==e_temp_type_SCENERY,"native plain frame owner missing");auto* res=ObjTypeOpt(obj_resource,owner->scenery.ToInt());check(res&&res->type==e_res_type_SCHEMATIC,"native plain frame resource missing");return res;};
 			auto update=[&]{tl_update_list(scope);tl_update_matrix(scope);project_update_counts();app_update_animate(scope,false,null_,true);};
@@ -16832,30 +16838,37 @@ static bool RunNativePlainFrameTest()
 					{
 						auto* owner=SceneryAttachment::Owner(row);check(owner&&frames.contains(owner)&&!items.contains(owner->id),"native plain frame duplicate/invalid ownership");items.insert(owner->id,row);
 					}
-				obj_timeline *appleFrame=nullptr,*diamondFrame=nullptr,*emptyFrame=nullptr;int emptyCount=0;QMap<QString,QString> ids;
+				obj_timeline *appleFrame=nullptr,*diamondFrame=nullptr,*emeraldFrame=nullptr,*emptyFrame=nullptr;int emptyCount=0;QMap<QString,QString> ids;
 				for(auto* frame:frames)
 				{
 					auto* child=items.value(frame->id);if(!child){emptyFrame=frame;++emptyCount;continue;}
 					auto* temp=ObjTypeOpt(obj_template,child->temp.ToInt());
 					check(temp&&temp->type==e_temp_type_ITEM&&temp->item_vbuffer!=null_&&temp->item_3d>0&&child->part_of==null_&&child->parent==DsList(frame->part_list).Value(0)&&child->generated_attachment_owner==sid(frame),"native plain frame item template/parent invalid");
-					const auto texture=slotName(temp->item_slot.ToInt());const bool apple=texture=="item/apple",diamond=texture=="item/diamond";check(apple||diamond,"native plain frame wrong item texture");
-					check(child->value_default.Value(e_value_ROT_Y)==(apple?-135:-225)&&child->value_default.Value(e_value_POS_X)==0&&child->value_default.Value(e_value_POS_Y)==1&&child->value_default.Value(e_value_POS_Z)==-4&&child->value_default.Value(e_value_SCA_X)==.5&&child->value_default.Value(e_value_SCA_Y)==.5&&child->value_default.Value(e_value_SCA_Z)==.5,"native plain frame item mount differs");
+					const auto texture=slotName(temp->item_slot.ToInt());const bool apple=texture=="item/apple",diamond=texture=="item/diamond",emerald=texture=="item/emerald";check(apple||diamond||(extraRequested&&emerald),"native plain frame wrong item texture");
+					check(child->value_default.Value(e_value_ROT_Y)==rotation(texture)&&child->value_default.Value(e_value_POS_X)==0&&child->value_default.Value(e_value_POS_Y)==1&&child->value_default.Value(e_value_POS_Z)==-4&&child->value_default.Value(e_value_SCA_X)==.5&&child->value_default.Value(e_value_SCA_Y)==.5&&child->value_default.Value(e_value_SCA_Z)==.5,"native plain frame item mount differs");
 					check(ds_list_size(child->keyframe_list)==0&&!(child->animated>0),"native plain frame authored generated animation");
-					if(apple){check(!appleFrame,"duplicate native apple");appleFrame=frame;}else{check(!diamondFrame,"duplicate native diamond");diamondFrame=frame;}
+					if(apple){check(!appleFrame,"duplicate native apple");appleFrame=frame;}else if(diamond){check(!diamondFrame,"duplicate native diamond");diamondFrame=frame;}else{check(!emeraldFrame,"duplicate native emerald");emeraldFrame=frame;}
 					ids[texture]=sid(child)+"/"+sid(temp)+"/"+sid(frame);
 				}
 				check(appleFrame&&emptyFrame&&emptyCount==1,"native plain frame apple or empty positive missing");
 				auto pos=[](const obj_timeline* row){return point3D(row->value_default.Value(e_value_POS_X),row->value_default.Value(e_value_POS_Y),row->value_default.Value(e_value_POS_Z));};
 				check(std::abs((pos(appleFrame)-pos(emptyFrame)).GetLength()-6*block_size_)<.001,"native apple and empty frame positions differ");
 				if(diamondFrame)check(std::abs((pos(appleFrame)-pos(diamondFrame)).GetLength()-3*block_size_)<.001&&std::abs((pos(emptyFrame)-pos(diamondFrame)).GetLength()-3*block_size_)<.001,"native diamond frame position differs");
+				if(emeraldFrame)check(std::abs((pos(appleFrame)-pos(emeraldFrame)).GetLength()-block_size_)<.001&&std::abs((pos(diamondFrame)-pos(emeraldFrame)).GetLength()-2*block_size_)<.001,"native emerald position differs");
+				if(QString(stage)=="import")hasExtra=emeraldFrame!=nullptr;else check(hasExtra==bool(emeraldFrame),"native emerald lifecycle presence changed");
 				ids["empty"]=sid(emptyFrame);
-				const bool exact=frames.size()==3&&items.size()==2&&diamondFrame;
+				const bool exact=frames.size()==3+int(extraRequested)&&items.size()==2+int(extraRequested)&&diamondFrame&&(!extraRequested||emeraldFrame);
 				std::fprintf(stderr,"PLAIN_FRAME case=%s stage=%s frames=%d apple=1 diamond=%d empty=1 mount=1 positions=1 source=1 exact=%d\n",label,stage,int(frames.size()),int(diamondFrame!=nullptr),int(exact));std::fflush(stderr);
+				if(extraRequested)
+				{
+					check(appleFrame&&diamondFrame&&frames.size()==3+int(hasExtra)&&items.size()==2+int(hasExtra),"native emerald old item positives differ");
+					std::fprintf(stderr,"PLAIN_EMERALD case=%s stage=%s present=%d asset=1 exact=%d\n",label,stage,int(hasExtra),int(exact));std::fflush(stderr);
+				}
 				check(bytes(source)==sourceBytes,"native plain frame source changed");allExact&=exact;return ids;
 			};
 			if(phase==0)
 			{
-				popup_close(scope);project_reset(scope);
+				popup_close(scope);project_reset(scope);hasExtra=false;
 				const auto folder=QDir(root).filePath(QString("project-")+label);check(QDir().mkpath(folder),"native plain frame folder failed");
 				file=QDir(folder).filePath("plain.miproject");source=QDir(root).filePath(QString(label)+(structure?".nbt":".schem"));sourceBytes=bytes(source);
 				check((sourceBytes.size()>50*1024)==bool(layout),"native plain frame size class differs");
@@ -16866,10 +16879,10 @@ static bool RunNativePlainFrameTest()
 					const auto size=sch->List<TAG_INT,NbtInt>("size");check(size.size()==3&&size[0]->value==16&&size[1]->value==26&&size[2]->value==16,"native structure dimensions differ");
 					if(layout){const auto palette=sch->List<TAG_STRING,NbtString>("palette");check(palette.size()==1&&palette[0]->value=="minecraft:stone","native compact structure palette differs");}
 					else {const auto palette=sch->List<TAG_COMPOUND,NbtCompound>("palette");check(palette.size()==1&&palette[0]->String("Name")=="minecraft:stone","native legacy structure palette differs");}
-					const auto blocks=sch->List<TAG_COMPOUND,NbtCompound>("blocks");check(blocks.size()==265,"native structure block count differs");
+					const auto blocks=sch->List<TAG_COMPOUND,NbtCompound>("blocks");check(blocks.size()==265+2*int(extraRequested),"native structure block count differs");
 					for(auto* block:blocks){const auto pos=block->List<TAG_INT,NbtInt>("pos");check(pos.size()==3&&block->Int("state")==0,"native structure block position/index differs");}
 				}
-				const auto ents=sch->List<TAG_COMPOUND,NbtCompound>(structure?"entities":"Entities");check(ents.size()==10&&sch->Int("DataVersion")== (layout?5009:3700),"native plain source entity/version differs");
+				const auto ents=sch->List<TAG_COMPOUND,NbtCompound>(structure?"entities":"Entities");check(ents.size()==10+2*int(extraRequested)&&sch->Int("DataVersion")== (layout?5009:3700),"native plain source entity/version differs");
 				for(int i=0;i<3;++i)
 				{
 					auto* entity=ents[i];auto* data=entity->Compound(structure?"nbt":"Data");const auto pos=entity->List<TAG_DOUBLE,NbtDouble>(structure?"pos":"Pos");
@@ -16878,15 +16891,26 @@ static bool RunNativePlainFrameTest()
 					if(i<2){auto* stack=data->Compound("Item");const StringType count=layout?"count":"Count";check(stack->String("id")==StringType(i?"minecraft:diamond":"minecraft:apple")&&stack->GetType(count)==(layout?TAG_INT:TAG_BYTE)&&(layout?stack->Int(count):stack->Byte(count))==1&&data->GetType("ItemRotation")==TAG_BYTE&&data->Byte("ItemRotation")==3+2*i,"native plain typed stack source differs");}
 					else check(!data->HasKey("Item"),"native empty frame fixture filled");
 				}
-				for (int k=3;k<ents.size();++k)
+				if(extraRequested)
+				{
+					auto* entity=ents[3];auto* data=entity->Compound(structure?"nbt":"Data");const auto pos=entity->List<TAG_DOUBLE,NbtDouble>(structure?"pos":"Pos");
+					auto* stack=data->Compound("Item");check(data->String("id")=="minecraft:item_frame"&&data->GetType("Facing")==TAG_BYTE&&data->Byte("Facing")==3&&pos.size()==3&&pos[0]->value==6.5&&pos[1]->value==16.5&&pos[2]->value==10.03125&&stack->String("id")=="minecraft:emerald"&&stack->GetType(layout?"count":"Count")==(layout?TAG_INT:TAG_BYTE)&&(layout?stack->Int("count"):stack->Byte("Count"))==1&&data->GetType("ItemRotation")==TAG_BYTE&&data->Byte("ItemRotation")==7,"native emerald source differs");
+				}
+				for (int k=3+int(extraRequested);k<ents.size();++k)
 				{
 					auto* data=ents[k]->Compound(structure?"nbt":"Data");auto* stack=data->Compound("Item");
+					if(extraRequested&&k==ents.size()-1)
+					{
+						const auto stickSlot=minecraft_assets_texture_picker_slot_find(StringType("item/stick"),assets->item_texture_list);
+						check(stickSlot>=0&&slotName(stickSlot)=="item/stick"&&data->String("id")=="minecraft:item_frame"&&data->GetType("Facing")==TAG_BYTE&&data->Byte("Facing")==3&&stack->GetType("id")==TAG_STRING&&stack->String("id")=="minecraft:stick"&&stack->GetType(layout?"count":"Count")==(layout?TAG_INT:TAG_BYTE)&&(layout?stack->Int("count"):stack->Byte("Count"))==1,"native unsupported plain stick source/asset differs");
+						continue;
+					}
 					check(stack->GetType("id")==TAG_STRING&&stack->String("id")=="minecraft:diamond","native unsupported typed item source differs");
-					if (k==3) check((layout?stack->Int("count"):stack->Byte("Count"))==2,"native count control differs");
-					if (k==4) check(stack->GetType(layout?"count":"Count")!=(layout?TAG_INT:TAG_BYTE),"native count type control differs");
-					if (k==5) check(stack->GetType(layout?"components":"tag")==TAG_COMPOUND&&stack->Compound(layout?"components":"tag")->String("test")=="x","native custom stack control differs");
-					if (k==6) check(data->String("id")=="minecraft:glow_item_frame","native glow control differs");
-					if (k==7) check(data->Byte("Invisible")==1,"native invisible control differs");
+					if (k-int(extraRequested)==3) check((layout?stack->Int("count"):stack->Byte("Count"))==2,"native count control differs");
+					if (k-int(extraRequested)==4) check(stack->GetType(layout?"count":"Count")!=(layout?TAG_INT:TAG_BYTE),"native count type control differs");
+					if (k-int(extraRequested)==5) check(stack->GetType(layout?"components":"tag")==TAG_COMPOUND&&stack->Compound(layout?"components":"tag")->String("test")=="x","native custom stack control differs");
+					if (k-int(extraRequested)==6) check(data->String("id")=="minecraft:glow_item_frame","native glow control differs");
+					if (k-int(extraRequested)==7) check(data->Byte("Invisible")==1,"native invisible control differs");
 				}
 				global::_app->project_folder=StringType(folder);global::_app->project_file=StringType(file);global::_app->project_name=StringType("plain frames");project_reset_loaded(scope);
 				templates=Object::GetAll(ID_obj_template).size();timelines=Object::GetAll(ID_obj_timeline).size();resources=Object::GetAll(ID_obj_resource).size();historyBefore=app->history_amount;
@@ -16899,6 +16923,7 @@ static bool RunNativePlainFrameTest()
 				if(structure)check(liveResource()->scenery_structure>0,"native vanilla structure importer was not selected");
 				observe("import");
 				std::fprintf(stderr,"PLAIN_FRAME_FORMAT case=%s kind=%s typed=1 source=1\n",label,structure?"structure":"sponge");std::fflush(stderr);
+				if(extraRequested){std::fprintf(stderr,"PLAIN_EMERALD_UNSUPPORTED case=%s stick_asset=1 skipped=1\n",label);std::fflush(stderr);}
 				action_toolbar_undo(scope);check(!scene()&&Object::GetAll(ID_obj_template).size()==templates&&Object::GetAll(ID_obj_timeline).size()==timelines&&Object::GetAll(ID_obj_resource).size()==resources,"native plain frame undo object counts differ");
 				std::fprintf(stderr,"PLAIN_FRAME_UNDO case=%s counts=1\n",label);std::fflush(stderr);action_toolbar_redo(scope);phase=2;
 			}
@@ -16911,7 +16936,8 @@ static bool RunNativePlainFrameTest()
 				if(!scene()||!liveResource()->ready)return true;check(observe("reopen")==savedIds,"native plain frame saved IDs differ");
 				std::fprintf(stderr,"PLAIN_FRAME_REOPEN case=%s ids=1 source=1\n",label);std::fflush(stderr);
 				auto* owner=ObjTypeOpt(obj_template,scene()->temp.ToInt());
-				check(owner&&owner->generated_frame_templates.size()==2&&owner->generated_frame_templates.value("apple")==savedIds["item/apple"].split('/').at(1)&&owner->generated_frame_templates.value("diamond")==savedIds["item/diamond"].split('/').at(1),"native plain frame association differs");
+				check(owner&&owner->generated_frame_templates.size()==names().size(),"native plain frame association size differs");
+				for(const auto& name:names())check(owner->generated_frame_templates.value(name.mid(5))==savedIds[name].split('/').at(1),"native plain frame association differs");
 				auto live=[](const QString& id){return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt());};
 				auto* apple=live(savedIds["item/apple"].split('/').at(0));check(apple,"native generated apple missing");
 				auto* manual=new obj_template;
@@ -16929,7 +16955,7 @@ static bool RunNativePlainFrameTest()
 			{
 				update();auto* child=ObjTypeOpt(obj_timeline,save_id_find(StringType(authoredId)).ToInt());
 				check(child&&child->parent==scene()->id&&!SceneryAttachment::Owner(child),"native authored diamond was not preserved on filter");
-				for(const auto& name:{"item/apple","item/diamond"})check(save_id_find(StringType(savedIds[name].split('/').at(0))).ToInt()==null_,"native generated item survived filter");
+				for(const auto& name:names())check(save_id_find(StringType(savedIds[name].split('/').at(0))).ToInt()==null_,"native generated item survived filter");
 				action_toolbar_undo(scope);phase=5;
 			}
 			else if(phase==5)
@@ -16945,7 +16971,7 @@ static bool RunNativePlainFrameTest()
 			else if(phase==7)
 			{
 				const auto regenerated=observe("re-extract");
-				for(const auto& name:{"item/apple","item/diamond"})check(regenerated[name].split('/').at(0)!=savedIds[name].split('/').at(0)&&regenerated[name].split('/').at(1)==savedIds[name].split('/').at(1),"native mixed re-extract did not reuse template");
+				for(const auto& name:names())check(regenerated[name].split('/').at(0)!=savedIds[name].split('/').at(0)&&regenerated[name].split('/').at(1)==savedIds[name].split('/').at(1),"native mixed re-extract did not reuse template");
 				savedIds=regenerated;
 				auto* original=scene();const auto treeBefore=Object::GetAll(ID_obj_timeline);
 				tl_deselect_all();tl_select(ScopeAny(original->id));global::list_item_value=null_;action_tl_duplicate(scope);update();
@@ -16960,7 +16986,7 @@ static bool RunNativePlainFrameTest()
 						check(savedIds.contains(name)&&!ids.contains(name)&&sid(temp)==savedIds[name].split('/').at(1)&&sid(frame)!=savedIds[name].split('/').at(2)&&sid(row)!=savedIds[name].split('/').at(0),"native mixed duplicate owner/template differs");
 						ids[name]=sid(row)+"/"+sid(frame);
 					}
-					check(ids.size()==2,"native mixed duplicate missing items");if(copied.isEmpty())copied=ids;else check(copied==ids,"native mixed duplicate redo IDs differ");
+					check(ids.size()==names().size(),"native mixed duplicate missing items");if(copied.isEmpty())copied=ids;else check(copied==ids,"native mixed duplicate redo IDs differ");
 				};
 				verifyCopy();action_toolbar_undo(scope);check(Object::GetAll(ID_obj_timeline).size()==treeBefore.size(),"native mixed duplicate undo leaked items");action_toolbar_redo(scope);update();verifyCopy();action_toolbar_undo(scope);
 				check(observe("duplicate-undo")==savedIds,"native original mixed ownership changed");
@@ -16982,19 +17008,20 @@ static bool RunNativePlainFrameTest()
 				{
 					const auto row=entry.toObject();templatesSaved.insert(row["id"].toString());
 					if(row.contains("generated_apple_template")) { check(associations.isEmpty(),"multiple mixed rig scenery links");associations["apple"]=row["generated_apple_template"].toString();
-						const auto extra=row["generated_frame_templates"].toObject();check(extra.size()==1&&extra.contains("diamond"),"mixed rig generic map differs");associations["diamond"]=extra["diamond"].toString(); }
+						const auto extra=row["generated_frame_templates"].toObject();check(extra.size()==names().size()-1&&extra.contains("diamond"),"mixed rig generic map differs");for(auto it=extra.begin();it!=extra.end();++it)associations[it.key()]=it.value().toString(); }
 				}
 				for(const auto& entry:rig["timelines"].toArray())
 				{
 					const auto row=entry.toObject();const auto id=row["id"].toString();
-					for(const auto& name:{"item/apple","item/diamond"}) if(id==savedIds[name].split('/').at(0))
+					for(const auto& name:names()) if(id==savedIds[name].split('/').at(0))
 					{
 						check(row["generated_attachment_owner"].toString()==savedIds[name].split('/').at(2),"mixed rig child owner omitted");childrenSaved.insert(id);
 					}
 					if(id==authoredId) check(!row.contains("generated_attachment_owner"),"mixed rig authored provenance appeared");
 				}
-				check(childrenSaved.size()==2&&associations.size()==2&&associations["apple"]==savedIds["item/apple"].split('/').at(1)&&associations["diamond"]==savedIds["item/diamond"].split('/').at(1)&&templatesSaved.contains(associations["apple"])&&templatesSaved.contains(associations["diamond"])&&templatesSaved.contains(authoredTemplateId),"mixed rig linked templates omitted");
-				std::fprintf(stderr,"PLAIN_RIG_EXPORT case=%s links=2 children=2 authored=1 source=1\n",label);std::fflush(stderr);
+				check(childrenSaved.size()==names().size()&&associations.size()==names().size()&&templatesSaved.contains(authoredTemplateId),"mixed rig linked templates omitted");
+				for(const auto& name:names())check(associations[name.mid(5)]==savedIds[name].split('/').at(1)&&templatesSaved.contains(associations[name.mid(5)]),"mixed rig item template omitted");
+				std::fprintf(stderr,"PLAIN_RIG_EXPORT case=%s links=%d children=%d authored=1 source=1\n",label,int(names().size()),int(names().size()));std::fflush(stderr);
 				rigBeforeHistory=app->history_amount-app->history_pos;rigBeforeTimelines=Object::GetAll(ID_obj_timeline).size();rigBeforeTemplates=Object::GetAll(ID_obj_template).size();
 				check(asset_load(scope,StringType(rigPath))&&app->history_amount==rigBeforeHistory+1,"mixed selected-object import failed");phase=9;
 			}
@@ -17009,7 +17036,7 @@ static bool RunNativePlainFrameTest()
 				const auto* copiedResource=copiedOwner?ObjTypeOpt(obj_resource,copiedOwner->scenery.ToInt()):nullptr;
 				const auto* originalResource=originalOwner?ObjTypeOpt(obj_resource,originalOwner->scenery.ToInt()):nullptr;
 				if(!copiedResource||!originalResource||!copiedResource->ready||!originalResource->ready)return true;
-				check(copiedOwner->generated_frame_templates.size()==2 && originalOwner->generated_frame_templates.size()==2,"mixed rig links missing");
+				check(copiedOwner->generated_frame_templates.size()==names().size() && originalOwner->generated_frame_templates.size()==names().size(),"mixed rig links missing");
 				QMap<QString,QString> ids;QString manual,manualTemplate;int copiedFrames=0;
 				for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))
 				{
@@ -17020,7 +17047,7 @@ static bool RunNativePlainFrameTest()
 						auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());check(temp,"mixed rig copied item template missing");
 						const auto name=slotName(temp->item_slot.ToInt());check(savedIds.contains(name)&&!ids.contains(name)&&name!="empty","mixed rig unexpected copied item");
 						const auto old=savedIds[name].split('/');const auto shortName=name.mid(5);
-						check(sid(row)!=old.at(0)&&sid(temp)!=old.at(1)&&sid(frame)!=old.at(2)&&row->generated_attachment_owner==sid(frame)&&SceneryAttachment::LinkedItem(copiedOwner,shortName)==temp&&temp->count==1&&row->value_default.Value(e_value_ROT_Y)==(name=="item/apple"?-135:-225)&&temp->item_vbuffer!=null_&&row->part_of==null_&&row->parent==DsList(frame->part_list).Value(0),"mixed rig copied item remap/mount differs");
+						check(sid(row)!=old.at(0)&&sid(temp)!=old.at(1)&&sid(frame)!=old.at(2)&&row->generated_attachment_owner==sid(frame)&&SceneryAttachment::LinkedItem(copiedOwner,shortName)==temp&&temp->count==1&&row->value_default.Value(e_value_ROT_Y)==rotation(name)&&temp->item_vbuffer!=null_&&row->part_of==null_&&row->parent==DsList(frame->part_list).Value(0),"mixed rig copied item remap/mount differs");
 						ids[name]=sid(row)+"/"+sid(temp)+"/"+sid(frame);
 					}
 					else if(row->parent==copy->id)
@@ -17029,8 +17056,8 @@ static bool RunNativePlainFrameTest()
 						auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());check(temp&&sid(temp)!=authoredTemplateId&&slotName(temp->item_slot.ToInt())=="item/diamond","mixed rig copied authored template invalid");manual=sid(row);manualTemplate=sid(temp);
 					}
 				}
-				check(copiedFrames==3&&ids.size()==2&&!manual.isEmpty()&&bytes(rigPath)==rigBytes&&bytes(source)==sourceBytes,"mixed rig copy/source inventory differs");
-				for(const auto& name:{"item/apple","item/diamond"})
+				check(copiedFrames==names().size()+1&&ids.size()==names().size()&&!manual.isEmpty()&&bytes(rigPath)==rigBytes&&bytes(source)==sourceBytes,"mixed rig copy/source inventory differs");
+				for(const auto& name:names())
 				{
 					const auto old=savedIds[name].split('/');auto* child=live(old.at(0));auto* temp=tpl(old.at(1));auto* frame=live(old.at(2));
 					check(child&&temp&&frame&&SceneryAttachment::Owner(child)==frame&&frame->part_of==original->id&&child->temp==temp->id&&temp->count==1&&SceneryAttachment::LinkedItem(originalOwner,QString(name).mid(5))==temp,"mixed rig original ownership changed");
@@ -17048,13 +17075,13 @@ static bool RunNativePlainFrameTest()
 				}
 				if(phase==10)
 				{
-					std::fprintf(stderr,"PLAIN_RIG_REDO case=%s linked=2 remapped=2 children=2 authored=1 original=1 source=1\n",label);std::fflush(stderr);
+					std::fprintf(stderr,"PLAIN_RIG_REDO case=%s linked=%d remapped=%d children=%d authored=1 original=1 source=1\n",label,int(names().size()),int(names().size()),int(names().size()));std::fflush(stderr);
 					check(project_save(scope)&&project_load(scope,StringType(file),true),"mixed rig copied project reopen failed");phase=11;return true;
 				}
-				std::fprintf(stderr,"PLAIN_RIG_REOPEN case=%s linked=2 remapped=2 children=2 authored=1 original=1 source=1\n",label);std::fflush(stderr);
+				std::fprintf(stderr,"PLAIN_RIG_REOPEN case=%s linked=%d remapped=%d children=%d authored=1 original=1 source=1\n",label,int(names().size()),int(names().size()),int(names().size()));std::fflush(stderr);
 				if(!layout){layout=1;phase=0;return true;}
 				std::fprintf(stderr,"PLAIN_FRAME_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
-				check(allExact,"native plain diamond frame unsupported");phase=-1;std::fprintf(stderr,"native plain frame actual import and lifecycle exact passed\n");std::fflush(stderr);qApp->exit(0);
+				check(allExact,extraRequested?"native plain emerald frame unsupported":"native plain diamond frame unsupported");phase=-1;std::fprintf(stderr,"native plain frame actual import and lifecycle exact passed\n");std::fflush(stderr);qApp->exit(0);
 			}
 		}
 		catch(const QString& error){phase=-1;std::fprintf(stderr,"native plain frame failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}

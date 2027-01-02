@@ -419,12 +419,18 @@ jobs:
 
       - name: native plain frame actual import
         if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           set -euo pipefail
-          for format in sponge structure; do
-            root="$RUNNER_TEMP/editor-smoke/plain-frame-history"
-            if [ "$format" = structure ]; then root="$RUNNER_TEMP/editor-smoke/plain-frame-structure-history"; fi
+          for variant in sponge structure emerald emerald-structure; do
+            format=sponge
+            links=2
+            frames=3
+            options=()
+            unset MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT MINEIMATOR_NATIVE_PLAIN_FRAME_EXTRA
+            if [[ "$variant" == *structure ]]; then format=structure; options+=(structure); export MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT=structure; fi
+            if [[ "$variant" == emerald* ]]; then links=3; frames=4; options+=(emerald); export MINEIMATOR_NATIVE_PLAIN_FRAME_EXTRA=emerald; fi
+            root="$RUNNER_TEMP/editor-smoke/plain-frame-$variant-history"
             mkdir -p "$root"/{home,config,cache,data,runtime,temp}
             chmod 700 "$root/runtime"
             export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
@@ -433,13 +439,7 @@ jobs:
             export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
             export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
             unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
-            if [ "$format" = structure ]; then
-              python3 "$GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root" structure
-              export MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT=structure
-            else
-              python3 "$GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root"
-              unset MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT
-            fi
+            python3 "$GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root" "${options[@]}"
             cd "$GITHUB_WORKSPACE/build-editor"
             status=0
             MINEIMATOR_NATIVE_PLAIN_FRAME_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
@@ -449,15 +449,17 @@ jobs:
             test "$status" = 0 || exit "$status"
             for layout in sync async; do
               test "$(grep -Fxc "PLAIN_FRAME_FORMAT case=$layout kind=$format typed=1 source=1" "$root/bench.log")" = 1
+              if [ "$links" = 3 ]; then test "$(grep -Fxc "PLAIN_EMERALD_UNSUPPORTED case=$layout stick_asset=1 skipped=1" "$root/bench.log")" = 1; fi
               for stage in import redo reopen filter-undo re-extract duplicate-undo final-reopen rig-undo; do
-                test "$(grep -Fxc "PLAIN_FRAME case=$layout stage=$stage frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1" "$root/bench.log")" = 1
+                test "$(grep -Fxc "PLAIN_FRAME case=$layout stage=$stage frames=$frames apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1" "$root/bench.log")" = 1
+                if [ "$links" = 3 ]; then test "$(grep -Fxc "PLAIN_EMERALD case=$layout stage=$stage present=1 asset=1 exact=1" "$root/bench.log")" = 1; fi
               done
               test "$(grep -Fxc "PLAIN_FRAME_UNDO case=$layout counts=1" "$root/bench.log")" = 1
               test "$(grep -Fxc "PLAIN_FRAME_REOPEN case=$layout ids=1 source=1" "$root/bench.log")" = 1
               test "$(grep -Fxc "PLAIN_FRAME_EXTENDED case=$layout filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1" "$root/bench.log")" = 1
-              test "$(grep -Fxc "PLAIN_RIG_EXPORT case=$layout links=2 children=2 authored=1 source=1" "$root/bench.log")" = 1
-              test "$(grep -Fxc "PLAIN_RIG_REDO case=$layout linked=2 remapped=2 children=2 authored=1 original=1 source=1" "$root/bench.log")" = 1
-              test "$(grep -Fxc "PLAIN_RIG_REOPEN case=$layout linked=2 remapped=2 children=2 authored=1 original=1 source=1" "$root/bench.log")" = 1
+              test "$(grep -Fxc "PLAIN_RIG_EXPORT case=$layout links=$links children=$links authored=1 source=1" "$root/bench.log")" = 1
+              test "$(grep -Fxc "PLAIN_RIG_REDO case=$layout linked=$links remapped=$links children=$links authored=1 original=1 source=1" "$root/bench.log")" = 1
+              test "$(grep -Fxc "PLAIN_RIG_REOPEN case=$layout linked=$links remapped=$links children=$links authored=1 original=1 source=1" "$root/bench.log")" = 1
             done
             test "$(grep -Fxc 'PLAIN_FRAME_RESULT exact=1' "$root/bench.log")" = 1
             test "$(grep -Fxc 'native plain frame actual import and lifecycle exact passed' "$root/bench.log")" = 1

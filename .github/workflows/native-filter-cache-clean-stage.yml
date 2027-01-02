@@ -1,0 +1,475 @@
+name: native filter version clean
+
+on:
+  push:
+    branches: [export-integration]
+    paths:
+      - '.github/workflows/native-filter-cache-clean-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+
+env:
+  PINNED_SOURCE_SHA: '983309648a516ddcf6a62a7c119b41b07a5e3dce'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-filter-cache-clean-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      SOURCE_MEDIA_KIT: 'false'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 5180c8c997463c2eb93214216504f88bd9e48e46
+          test "$(git hash-object CppProject/Generated/Scripts50.cpp)" = 29d4898136973841951f9a2e8b28e7e14b18c084
+          test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git hash-object Assets/Data/Minecraft/1.21.5.midata)" = caf23049c8c061b2a5cd3e7d996c04eb4ede1f00
+          test "$(git hash-object Assets/Data/Minecraft/1.21.5.zip)" = f305db23645bb2213803701945a454f84265f221
+          test "$(git hash-object Assets/Data/Minecraft/26.4.zip)" = d07592b9fc01d2a4843ab9d1e09d4b823405714d
+          test "$(git hash-object CppProject/Generated/Scripts62.cpp)" = dabd9439a86fa8eba17b312ac716e4b9eb65d807
+          test "$(git hash-object CppProject/Generated/Scripts64.cpp)" = de5ae5c61fabd7050ac94130fc4fa7e8ac7b9afd
+          test "$(git hash-object CppProject/Generated/Scripts78.cpp)" = 1175c67a67317772edbad24daed79277053a87f8
+          test "$(git hash-object CppProject/Generated/Scripts79.cpp)" = ccb4fe7fa04689ae8ea612880c911e07c3a20f07
+          test "$(git hash-object CppProject/Function/Util.cpp)" = 0e44d11782edff741b0fd331d49ae1f6c3c96e33
+          test "$(git hash-object CppProject/Function/BlockMeshCache.cpp)" = bac02fb3d09dc1e0158e9ea4b9b636228dbd41c7
+          test "$(git hash-object CppProject/Generated/Scripts36.cpp)" = c791b1d1fd5e1296ec26b45c77252fa45cbe8fbd
+          test "$(git hash-object CppProject/World/World.cpp)" = 234a693c0cb61d74a180ae41818bb5301c1c9f0a
+          test "$(git hash-object CppProject/World/Section.cpp)" = 98193c7bb807062f5321fc4e103821c33ea354e5
+          test "$(git hash-object CppProject/World/Chunk.cpp)" = 6d5e197fd77df91b8b1dee0e553647fecabaed1c
+          test "$(git hash-object CppProject/World/Region.cpp)" = 3548bda698c3c20b41dc257a09d0d953345e6f96
+          test "$(git hash-object CppProject/World/Schematic.cpp)" = 33311ab53c7f09a3e9a8991634f1b2567768ecba
+          test "$(git hash-object .github/workflows/editor-qa.yml)" = 74a070a46ddeecd50cca6849198d6a3b0b9b24df
+          test "$(git hash-object CppProject/World/World.hpp)" = 390acf618f8930df1b9e7f05b84c3116db5df3fe
+          test "$(git hash-object tests/world_lifecycle_fixture.py)" = 47c7a6ed897608926b2d9e20e0cc7ee051b4ae83
+          test "$(git hash-object CppProject/World/WorldVertex.cpp)" = 7a175c1f802619b815c03f193496421563513fde
+          test "$(git hash-object CppProject/World/PreviewFaceScan.hpp)" = 05f28109f38418b4d3a779d938165a8c1e769355
+          test "$(git hash-object CppProject/World/PreviewLight.hpp)" = 99629c18ed72f47d1b96651728f4ce42485562fa
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
+          #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          build_type=RelWithDebInfo
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
+          fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native filter version clean
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/filter-version-clean.XXXXXX")
+          mkdir -p "$root/shared"
+          export MINEIMATOR_NATIVE_FILTER_VERSION_TEST=1 MINEIMATOR_NATIVE_FILTER_VERSION_ROOT="$root/shared"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 QT_QPA_PLATFORM=xcb
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          for phase in old new; do
+            run="$root/$phase"
+            mkdir -p "$run"/{home/Mine-imator,config,cache,data,runtime,fixtures}
+            chmod 700 "$run/runtime"
+            export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+            export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+            export XDG_RUNTIME_DIR="$run/runtime" TMPDIR="$run/fixtures"
+            version=26.4
+            if [ "$phase" = old ]; then version=1.21.5; fi
+            printf '{"format":29,"assets":{"lastknown":"26.4","version":"%s"}}\n' "$version" > "$HOME/Mine-imator/settings.midata"
+            export MINEIMATOR_NATIVE_FILTER_VERSION_PHASE="$phase"
+            xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+            status=0
+            timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || status=$?
+            tail -240 "$run/editor.log"
+            if [ "$phase" = old ]; then
+              test "$status" = 0
+              test "$(grep -Ec '^FILTER_VERSION_ASSETS phase=old version=1\.21\.5 gold=[0-9]+ mushroom=[0-9]+$' "$run/editor.log")" = 1
+              test "$(grep -Ec '^FILTER_VERSION_OLD selected_gold=1 selected_mushroom=0 geometry=1 pixels=1 same_version=1 raw_id=[0-9]+ names=1 source=1$' "$run/editor.log")" = 1
+              grep -Fx 'native filter version exact passed' "$run/editor.log"
+              ! grep -F 'native filter version failed:' "$run/editor.log"
+              sha256sum "$root/shared/project/selection.miproject" "$root/shared/project/selection.schem" > "$root/source.sha256"
+            else
+              test "$status" = 0
+              test "$(grep -Ec '^FILTER_VERSION_ASSETS phase=new version=26\.4 gold=[0-9]+ mushroom=[0-9]+$' "$run/editor.log")" = 1
+              test "$(grep -Ec '^FILTER_VERSION_NEW old_index=[0-9]+ current_gold=[0-9]+ current_mushroom=[0-9]+ loaded_gold=1 loaded_mushroom=0 geometry=1 pixels=1 raw_project=1 source=1 exact=1$' "$run/editor.log")" = 1
+              test "$(grep -Fxc 'native filter version exact passed' "$run/editor.log")" = 1
+              ! grep -F 'native filter version failed:' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_LEGACY numeric=1 geometry=1 pixels=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_MISSING fail_closed=1 names=1 second_reopen=1 disable=1 clear=1 history=1 geometry=1 pixels=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_MIXED names=1 raw_id=1 geometry=1 pixels=1 second_reopen=1 source=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_CACHE exact_hit=1 distinct=8 unkeyed_rejected=1 absent_source_recovery=1 geometry=1 pixels=1 source=1' "$run/editor.log"
+              sha256sum -c "$root/source.sha256"
+            fi
+          done
+      - name: save native gl filter version evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-filter-version-clean
+          path: |
+            ${{ runner.temp }}/filter-version-clean.*/**/*.log
+            ${{ runner.temp }}/filter-version-clean.*/source.sha256
+            ${{ runner.temp }}/filter-version-clean.*/shared/**/*
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((git rev-parse HEAD) -ne $env:PINNED_SOURCE_SHA) { throw "wrong pinned source commit" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '5180c8c997463c2eb93214216504f88bd9e48e46') { throw "wrong exact source: tests/world_lifecycle.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts50.cpp) -ne '29d4898136973841951f9a2e8b28e7e14b18c084') { throw "wrong exact source: CppProject/Generated/Scripts50.cpp" }
+          if ((git hash-object Assets/Data/Minecraft/26.4.midata) -ne 'd0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec') { throw "wrong exact source: Assets/Data/Minecraft/26.4.midata" }
+          if ((git hash-object Assets/Data/Minecraft/1.21.5.midata) -ne 'caf23049c8c061b2a5cd3e7d996c04eb4ede1f00') { throw "wrong exact source: Assets/Data/Minecraft/1.21.5.midata" }
+          if ((git hash-object Assets/Data/Minecraft/1.21.5.zip) -ne 'f305db23645bb2213803701945a454f84265f221') { throw "wrong exact source: Assets/Data/Minecraft/1.21.5.zip" }
+          if ((git hash-object Assets/Data/Minecraft/26.4.zip) -ne 'd07592b9fc01d2a4843ab9d1e09d4b823405714d') { throw "wrong exact source: Assets/Data/Minecraft/26.4.zip" }
+          if ((git hash-object CppProject/Generated/Scripts62.cpp) -ne 'dabd9439a86fa8eba17b312ac716e4b9eb65d807') { throw "wrong exact source: CppProject/Generated/Scripts62.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts64.cpp) -ne 'de5ae5c61fabd7050ac94130fc4fa7e8ac7b9afd') { throw "wrong exact source: CppProject/Generated/Scripts64.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts78.cpp) -ne '1175c67a67317772edbad24daed79277053a87f8') { throw "wrong exact source: CppProject/Generated/Scripts78.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts79.cpp) -ne 'ccb4fe7fa04689ae8ea612880c911e07c3a20f07') { throw "wrong exact source: CppProject/Generated/Scripts79.cpp" }
+          if ((git hash-object CppProject/Function/Util.cpp) -ne '0e44d11782edff741b0fd331d49ae1f6c3c96e33') { throw "wrong exact source: CppProject/Function/Util.cpp" }
+          if ((git hash-object CppProject/Function/BlockMeshCache.cpp) -ne 'bac02fb3d09dc1e0158e9ea4b9b636228dbd41c7') { throw "wrong exact source: CppProject/Function/BlockMeshCache.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts36.cpp) -ne 'c791b1d1fd5e1296ec26b45c77252fa45cbe8fbd') { throw "wrong exact source: CppProject/Generated/Scripts36.cpp" }
+          if ((git hash-object CppProject/World/World.cpp) -ne '234a693c0cb61d74a180ae41818bb5301c1c9f0a') { throw "wrong exact source: CppProject/World/World.cpp" }
+          if ((git hash-object CppProject/World/Section.cpp) -ne '98193c7bb807062f5321fc4e103821c33ea354e5') { throw "wrong exact source: CppProject/World/Section.cpp" }
+          if ((git hash-object CppProject/World/Chunk.cpp) -ne '6d5e197fd77df91b8b1dee0e553647fecabaed1c') { throw "wrong exact source: CppProject/World/Chunk.cpp" }
+          if ((git hash-object CppProject/World/Region.cpp) -ne '3548bda698c3c20b41dc257a09d0d953345e6f96') { throw "wrong exact source: CppProject/World/Region.cpp" }
+          if ((git hash-object CppProject/World/Schematic.cpp) -ne '33311ab53c7f09a3e9a8991634f1b2567768ecba') { throw "wrong exact source: CppProject/World/Schematic.cpp" }
+          if ((git hash-object .github/workflows/editor-qa.yml) -ne '74a070a46ddeecd50cca6849198d6a3b0b9b24df') { throw "wrong exact source: .github/workflows/editor-qa.yml" }
+          if ((git hash-object CppProject/World/World.hpp) -ne '390acf618f8930df1b9e7f05b84c3116db5df3fe') { throw "wrong exact source: CppProject/World/World.hpp" }
+          if ((git hash-object tests/world_lifecycle_fixture.py) -ne '47c7a6ed897608926b2d9e20e0cc7ee051b4ae83') { throw "wrong exact source: tests/world_lifecycle_fixture.py" }
+          if ((git hash-object CppProject/World/WorldVertex.cpp) -ne '7a175c1f802619b815c03f193496421563513fde') { throw "wrong exact source: CppProject/World/WorldVertex.cpp" }
+          if ((git hash-object CppProject/World/PreviewFaceScan.hpp) -ne '05f28109f38418b4d3a779d938165a8c1e769355') { throw "wrong exact source: CppProject/World/PreviewFaceScan.hpp" }
+          if ((git hash-object CppProject/World/PreviewLight.hpp) -ne '99629c18ed72f47d1b96651728f4ce42485562fa') { throw "wrong exact source: CppProject/World/PreviewLight.hpp" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d filter version clean
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-filter-version-clean"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path "$root\shared" -Force | Out-Null
+          $original = "$env:RUNNER_TEMP\editor-install"
+          $env:MINEIMATOR_NATIVE_FILTER_VERSION_TEST = "1"
+          $env:MINEIMATOR_NATIVE_FILTER_VERSION_ROOT = "$root\shared"
+          $env:QT_HASH_SEED = "0"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          foreach($phase in @("old","new")) {
+            $run=Join-Path $root $phase
+            New-Item -ItemType Directory -Path $run -Force | Out-Null
+            $install=Join-Path $run "app"
+            Copy-Item -LiteralPath $original -Destination $install -Recurse
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            $version=if($phase -eq "old"){"1.21.5"}else{"26.4"}
+            $settings=Join-Path $install "Data\settings.midata"
+            @{format=29;assets=@{lastknown="26.4";version=$version}} | ConvertTo-Json -Depth 3 -Compress | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+            $env:MINEIMATOR_NATIVE_FILTER_VERSION_PHASE=$phase
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              if (!$proc.WaitForExit(600000)) { throw "native filter version clean timed out" }
+              $records=(Get-Content -Raw -LiteralPath $stderr) -split '\r?\n'
+              if($phase -eq "old") {
+                if($proc.ExitCode -ne 0 -or ($records -cmatch '^FILTER_VERSION_ASSETS phase=old version=1\.21\.5 gold=[0-9]+ mushroom=[0-9]+$').Count -ne 1 -or ($records -cmatch '^FILTER_VERSION_OLD selected_gold=1 selected_mushroom=0 geometry=1 pixels=1 same_version=1 raw_id=[0-9]+ names=1 source=1$').Count -ne 1 -or ($records -ceq 'native filter version exact passed').Count -ne 1 -or ($records -cmatch '^native filter version failed:').Count -ne 0) { throw "native old version filter positive missing" }
+                $savedProject=(Get-FileHash -LiteralPath "$root\shared\project\selection.miproject").Hash
+                $savedSource=(Get-FileHash -LiteralPath "$root\shared\project\selection.schem").Hash
+              } else {
+                if($proc.ExitCode -ne 0 -or ($records -cmatch '^FILTER_VERSION_ASSETS phase=new version=26\.4 gold=[0-9]+ mushroom=[0-9]+$').Count -ne 1 -or ($records -cmatch '^FILTER_VERSION_NEW old_index=[0-9]+ current_gold=[0-9]+ current_mushroom=[0-9]+ loaded_gold=1 loaded_mushroom=0 geometry=1 pixels=1 raw_project=1 source=1 exact=1$').Count -ne 1 -or ($records -ceq 'native filter version exact passed').Count -ne 1 -or ($records -cmatch '^native filter version failed:').Count -ne 0 -or ($records -ceq 'FILTER_VERSION_LEGACY numeric=1 geometry=1 pixels=1').Count -ne 1 -or ($records -ceq 'FILTER_VERSION_MISSING fail_closed=1 names=1 second_reopen=1 disable=1 clear=1 history=1 geometry=1 pixels=1').Count -ne 1 -or ($records -ceq 'FILTER_VERSION_MIXED names=1 raw_id=1 geometry=1 pixels=1 second_reopen=1 source=1').Count -ne 1 -or ($records -ceq 'FILTER_VERSION_CACHE exact_hit=1 distinct=8 unkeyed_rejected=1 absent_source_recovery=1 geometry=1 pixels=1 source=1').Count -ne 1) { throw "native newer version filter controls missing" }
+                if((Get-FileHash -LiteralPath "$root\shared\project\selection.miproject").Hash -ne $savedProject -or (Get-FileHash -LiteralPath "$root\shared\project\selection.schem").Hash -ne $savedSource) { throw "native original project or source bytes changed" }
+              }
+              $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            } finally {
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              $proc.WaitForExit()
+              Get-Content -LiteralPath $stderr -Tail 240 -ErrorAction SilentlyContinue
+              if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+                Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $run "native.log")
+              }
+            }
+          }
+      - name: save native d3d filter version evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-filter-version-clean
+          path: |
+            ${{ runner.temp }}/native-filter-version-clean/old/*.log
+            ${{ runner.temp }}/native-filter-version-clean/new/*.log
+            ${{ runner.temp }}/native-filter-version-clean/shared/**/*
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

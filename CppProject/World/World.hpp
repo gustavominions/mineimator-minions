@@ -463,6 +463,17 @@ namespace CppProject
 			Mesh<WorldVertex> mesh;
 		};
 		MeshData meshData[MeshTypeAmount];
+		bool profileLoad=false;
+		struct LoadProfile
+		{
+			uint64_t openNs=0,readNs=0,scanNs=0,loadNs=0,postNs=0,previewNs=0,fileBytes=0;
+			struct alignas(64) Worker
+			{
+				uint64_t chunks=0,compressed=0,inflated=0,decompressNs=0,constructNs=0,nbtNs=0,sectionNs=0,lightNs=0,paletteNs=0,biomeNs=0,sections=0,stateBytes=0,skyBytes=0,blockBytes=0,indexBytes=0;
+			};
+			Worker total;
+			uint64_t maxWorkerNs=0,activeWorkers=0;
+		} loadProfile;
 
 		static RegionLoader* loader;
 	};
@@ -563,6 +574,7 @@ namespace CppProject
 		NbtCompound* exportData = nullptr;
 		QVector<BlockEntity> blockEntities;
 		IntType numTimelines = 0;
+		Region::LoadProfile::Worker decodeProfile;
 
 		struct Mesh
 		{

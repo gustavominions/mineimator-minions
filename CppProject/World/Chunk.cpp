@@ -38,6 +38,8 @@ namespace CppProject
 
 		try
 		{
+			const bool observe=region->profileLoad;
+			QElapsedTimer decodeTimer;if(observe)decodeTimer.start();
 			NbtStream stream(data);
 			stream.previewOnly = (!box.active && !schematic);
 			stream.includeEntities = (schematic != nullptr);
@@ -67,6 +69,7 @@ namespace CppProject
 			}
 
 			NbtCompound chunkCompound(stream, box.active ? NbtStream::CHUNK : NbtStream::GENERIC);
+			if(observe)decodeProfile.nbtNs=decodeTimer.nsecsElapsed();
 
 			if (schematic && stream.ds.status() != QDataStream::Ok)
 				throw QString("Truncated chunk NBT");
@@ -154,6 +157,7 @@ namespace CppProject
 					throw QString("Invalid chunk biome array type");
 			}
 
+			if(observe)decodeTimer.restart();
 			// Parse existing sections
 			if (format >= JAVA_1_2)
 			{
@@ -203,6 +207,7 @@ namespace CppProject
 					}
 				}
 
+			if(observe)decodeProfile.sectionNs=decodeTimer.nsecsElapsed();
 			// Parse block entities if box is active
 			if (box.active)
 			{

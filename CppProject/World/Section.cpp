@@ -94,10 +94,13 @@ namespace CppProject
 
 		try
 		{
+			const bool observe=region->profileLoad;
+			QElapsedTimer decodeTimer;
 			if (format > Chunk::JAVA_1_2)
 			{
 				if (dataType == PREVIEW) // Allocate data for preview and read light levels
 				{
+					if(observe){++chunk->decodeProfile.sections;chunk->decodeProfile.stateBytes+=SECTION_SIZE3*sizeof(PreviewState);decodeTimer.start();}
 					preview.states.Alloc(SECTION_SIZE3);
 
 					// Parse SkyLight
@@ -105,6 +108,7 @@ namespace CppProject
 					{
 						preview.hasLight = true;
 						const Heap<int8_t>& skyLightArray = nbt->ByteArray("SkyLight");
+						if(observe)chunk->decodeProfile.skyBytes+=SECTION_SIZE3/2;
 						if (skyLightArray.Size() < SECTION_SIZE3 / 2)
 							throw QString("Truncated section sky light");
 
@@ -121,6 +125,7 @@ namespace CppProject
 					{
 						preview.hasLight = true;
 						const Heap<int8_t>& blockLightArray = nbt->ByteArray("BlockLight");
+						if(observe)chunk->decodeProfile.blockBytes+=SECTION_SIZE3/2;
 						if (blockLightArray.Size() < SECTION_SIZE3 / 2)
 							throw QString("Truncated section block light");
 
@@ -133,6 +138,7 @@ namespace CppProject
 					}
 				}
 
+				if(observe&&dataType==PREVIEW)chunk->decodeProfile.lightNs+=decodeTimer.nsecsElapsed();
 				// Find key names
 				NbtCompound* blocksRoot = nbt;
 				StringType blockPaletteName, blockDataName;
@@ -160,8 +166,11 @@ namespace CppProject
 				
 				else // Parse blocks and biomes for preview
 				{
+					if(observe)decodeTimer.restart();
 					ParseBlockPalettePreview(blocksRoot, blockPaletteName, blockDataName, format);
+					if(observe){chunk->decodeProfile.paletteNs+=decodeTimer.nsecsElapsed();chunk->decodeProfile.indexBytes+=preview.blockStyleIndices.SizeInBytes();decodeTimer.restart();}
 					ParseBiomePalettePreview(nbt, format);
+					if(observe)chunk->decodeProfile.biomeNs+=decodeTimer.nsecsElapsed();
 				}
 			}
 

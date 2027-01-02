@@ -6,6 +6,7 @@
 #include "Compress.hpp"
 #include "NBT.hpp"
 #include "Render/Mesh.hpp"
+#include <vector>
 
 namespace CppProject
 {
@@ -72,6 +73,9 @@ namespace CppProject
 
 	void Region::Load(const WorldBox& box, SchematicExport* schematic)
 	{
+		const bool observe=profileLoad;
+		QElapsedTimer phase;
+		if(observe){loadProfile={};phase.start();}
 		// Check region box with given selection
 		WorldBox regionBox(pos + WorldVec(0, CHUNK_HEIGHT_MIN, 0), pos + WorldVec(REGION_SIZE, CHUNK_HEIGHT_MAX, REGION_SIZE));
 		if (schematic && schematic->exportOnly)
@@ -107,6 +111,7 @@ namespace CppProject
 			return;
 		}
 
+		if(observe){loadProfile.openNs=phase.nsecsElapsed();loadProfile.fileBytes=fileSize;phase.restart();}
 		QVector<int> selectedSlots;
 		for (int i = 0; i < REGION_CHUNKS; ++i)
 		{
@@ -127,6 +132,7 @@ namespace CppProject
 			return;
 		}
 
+		if(observe){loadProfile.readNs=phase.nsecsElapsed();phase.restart();}
 		QVector<QByteArray> payloads;
 		if (sparse)
 			payloads.resize(REGION_CHUNKS);
@@ -156,6 +162,9 @@ namespace CppProject
 			return;
 		}
 
+		if(observe){loadProfile.scanNs=phase.nsecsElapsed();phase.restart();}
+		std::vector<LoadProfile::Worker> measures;
+		if(observe)measures.resize(omp_get_max_threads());
 		numChunks = records.size();
 		QVector<QByteArray> exportChunks;
 		if (schematic)
@@ -171,6 +180,8 @@ namespace CppProject
 		{
 			const RegionRecord& record = records.at(i);
 			QByteArray chunkData;
+			QElapsedTimer part;
+			if(observe)part.start();
 			if (!ReadRegionChunk(record, chunkData, filename, x, z))
 			{
 				WARNING("Error decompressing chunk");
@@ -179,6 +190,8 @@ namespace CppProject
 				continue;
 			}
 
+			LoadProfile::Worker* row=nullptr;
+			if(observe){row=&measures[omp_get_thread_num()];++row->chunks;row->compressed+=record.size;row->inflated+=chunkData.size();row->decompressNs+=part.nsecsElapsed();part.restart();}
 			if (schematic && schematic->exportOnly)
 			{
 				exportChunks[i] = std::move(chunkData);
@@ -186,6 +199,7 @@ namespace CppProject
 			}
 
 			Chunk* chunk = new Chunk(this, chunkData, box, record.slot);
+			if(observe){const auto& p=chunk->decodeProfile;row->constructNs+=part.nsecsElapsed();row->nbtNs+=p.nbtNs;row->sectionNs+=p.sectionNs;row->lightNs+=p.lightNs;row->paletteNs+=p.paletteNs;row->biomeNs+=p.biomeNs;row->sections+=p.sections;row->stateBytes+=p.stateBytes;row->skyBytes+=p.skyBytes;row->blockBytes+=p.blockBytes;row->indexBytes+=p.indexBytes;}
 			chunks[record.slot] = chunk;
 			chunkStatus[record.slot] = ChunkStatus::CHUNK_LOADED;
 
@@ -202,6 +216,13 @@ namespace CppProject
 		}
 
 		thread_task_end();
+		if(observe)
+		{
+			loadProfile.loadNs=phase.nsecsElapsed();
+			auto& t=loadProfile.total;
+			for(const auto& q:measures){if(q.chunks)++loadProfile.activeWorkers;loadProfile.maxWorkerNs=std::max(loadProfile.maxWorkerNs,q.decompressNs+q.constructNs);t.chunks+=q.chunks;t.compressed+=q.compressed;t.inflated+=q.inflated;t.decompressNs+=q.decompressNs;t.constructNs+=q.constructNs;t.nbtNs+=q.nbtNs;t.sectionNs+=q.sectionNs;t.lightNs+=q.lightNs;t.paletteNs+=q.paletteNs;t.biomeNs+=q.biomeNs;t.sections+=q.sections;t.stateBytes+=q.stateBytes;t.skyBytes+=q.skyBytes;t.blockBytes+=q.blockBytes;t.indexBytes+=q.indexBytes;}
+			phase.restart();
+		}
 
 		if (schematic)
 		{
@@ -287,10 +308,12 @@ namespace CppProject
 
 		tmr.Print(name + " read " + NumStr(records.size()) + " chunks");
 
+		if(observe){loadProfile.postNs=phase.nsecsElapsed();phase.restart();}
 		// Create meshes for preview
 		if (!box.active)
 		{
 			GeneratePreview(FIRST);
+			if(observe)loadProfile.previewNs=phase.nsecsElapsed();
 
 			// Update neighbors
 			if (Region* right = Find(x + 1, z, LOADED))

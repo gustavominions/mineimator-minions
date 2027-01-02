@@ -4355,6 +4355,140 @@ namespace CppProject
 	}
 
 
+	static void CheckNativePathFilter(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		QTemporaryDir directory(QDir::tempPath()+QString("/path-filter-XXXXXX"));
+		check(directory.isValid(),"native dimension fixture directory missing");
+		if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_PATH_FILTER")==1)directory.setAutoRemove(false);
+		auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native dimension source read failed");return f.readAll();};
+		auto write=[&](const QString& path,const QByteArray& bytes){check(QDir().mkpath(QFileInfo(path).absolutePath()),"native dimension directory missing");QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native dimension source write failed");};
+		QMap<QString,QByteArray> sources;
+		auto remember=[&](const QString& path){sources[path]=read(path);};
+
+		const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+		check(assets,"native path filter assets missing");
+		auto* path=Builder::mcBlockIdObjMap.value("dirt_path");
+		check(path&&Builder::mcBlockIdObjMap.value("grass_path")==path&&Preview::mcBlockIdStyleIndexMap.contains("grass_path")&&
+			Preview::mcBlockIdStyleIndexMap.value("grass_path")==Preview::mcBlockIdStyleIndexMap.value("dirt_path"),"native path alias mapping missing");
+		bool authoredNew=false,authoredOld=false;
+		for(IntType i=0;i<path->mc_ids.Size();++i){authoredNew|=path->mc_ids.Value(i)=="dirt_path";authoredOld|=path->mc_ids.Value(i)=="grass_path";}
+		check(authoredNew&&!authoredOld,"native path alias authored ids do not establish baseline");
+		const IntType pathIndex=ds_list_find_index(assets->block_list,path->id);
+		check(pathIndex>=0,"native path filter selection missing");
+		const VarType oldList=global::_app->setting_world_filter_list,oldEnabled=global::_app->setting_world_filter_enabled,oldMode=global::_app->setting_world_filter_mode,oldRoot=global::_app->world_import_world_root;
+		const IntType selected=ds_list_create();ds_list_add({selected,pathIndex});global::_app->setting_world_filter_list=selected;
+		std::fprintf(stderr,"PATH_FILTER_MAPPING current=1 old=1 authored_current=1 authored_old=0\n");std::fflush(stderr);
+		auto blockIndex=[](int x,int y,int z,int plant){return y==64?1:((y==65&&x==3&&z==4)?plant:0);};
+		auto makeWorld=[&](const QString& folder,const QByteArray& plant,int version){
+			auto name=[](QDataStream& out,const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](QDataStream& out,quint8 type,const QByteArray& field){out<<type;name(out,field);};
+			auto integer=[&](QDataStream& out,const QByteArray& field,int value){tag(out,3,field);out<<qint32(value);};
+			auto string=[&](QDataStream& out,const QByteArray& field,const QByteArray& value){tag(out,8,field);name(out,value);};
+			QByteArray level;QDataStream out(&level,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			tag(out,10,"");tag(out,10,"Data");string(out,"LevelName","native path filter");integer(out,"version",19133);integer(out,"DataVersion",version);
+			integer(out,"SpawnX",8);integer(out,"SpawnY",64);integer(out,"SpawnZ",8);out<<quint8(0)<<quint8(0);
+			const QString levelFile=QDir(folder).filePath("level.dat");
+			check(QDir().mkpath(folder)&&Gzip::Compress(level,levelFile),"native grass level write failed");remember(levelFile);
+			QByteArray data;QDataStream chunk(&data,QIODevice::WriteOnly);chunk.setByteOrder(QDataStream::BigEndian);
+			const bool legacy=version<2975;tag(chunk,10,"");integer(chunk,"DataVersion",version);if(legacy)tag(chunk,10,"Level");integer(chunk,"xPos",0);integer(chunk,"zPos",0);if(!legacy)integer(chunk,"yPos",0);string(chunk,"Status","full");
+			tag(chunk,9,legacy?"Sections":"sections");chunk<<quint8(10)<<qint32(1);tag(chunk,1,"Y");chunk<<qint8(4);
+			if(!legacy)tag(chunk,10,"block_states");tag(chunk,9,legacy?"Palette":"palette");chunk<<quint8(10)<<qint32(plant.isEmpty()?2:3);
+			for(const auto& id:QVector<QByteArray>{"minecraft:air","minecraft:grass_block"}){string(chunk,"Name",id);chunk<<quint8(0);}
+			if(!plant.isEmpty()){string(chunk,"Name",plant);chunk<<quint8(0);}
+			QVector<quint64> words(256,0);for(int y=64;y<80;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){const int i=(y-64)*256+z*16+x;words[i/16]|=quint64(blockIndex(x,y,z,plant.isEmpty()?0:2))<<(4*(i%16));}
+			tag(chunk,12,legacy?"BlockStates":"data");chunk<<qint32(words.size());for(quint64 word:words)chunk<<word;
+			if(!legacy){chunk<<quint8(0);tag(chunk,10,"biomes");tag(chunk,9,"palette");chunk<<quint8(8)<<qint32(1);name(chunk,"minecraft:plains");chunk<<quint8(0);}
+			tag(chunk,7,"SkyLight");chunk<<qint32(2048);QByteArray light(2048,char(255));check(chunk.writeRawData(light.constData(),light.size())==light.size(),"native grass sky write failed");
+			chunk<<quint8(0);tag(chunk,9,legacy?"TileEntities":"block_entities");chunk<<quint8(10)<<qint32(0);if(legacy){tag(chunk,9,"Entities");chunk<<quint8(10)<<qint32(0);chunk<<quint8(0);}chunk<<quint8(0);
+			check(out.status()==QDataStream::Ok&&chunk.status()==QDataStream::Ok,"native grass world NBT write failed");
+			const auto compressed=qCompress(data,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+			QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+			QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));
+			const auto file=QDir(folder).filePath("region/r.0.0.mca");write(file,header+record);remember(file);return file;
+		};
+
+		bool allExact=true;
+		for(const bool legacy:{false,true})
+		{
+			const QString label=legacy?"old":"current";
+			const QByteArray id=legacy?"minecraft:grass_path":"minecraft:dirt_path";
+			const int version=legacy?2586:2975;
+			const auto world=directory.filePath(label+"-world"),file=makeWorld(world,id,version);
+			check(World::AddSave(world),"native path world discovery failed");
+			global::_app->world_import_world_root=StringType(world);
+			for(int mode=0;mode<3;++mode)
+			{
+				global::_app->setting_world_filter_enabled=mode!=0;
+				global::_app->setting_world_filter_mode=mode==2?e_block_filter_KEEP:e_block_filter_REMOVE;
+				World::ApplyFilter();
+				const bool expectedPath=mode!=1,expectedFloor=mode!=2;
+				const auto key=legacy?StringType("grass_path"):StringType("dirt_path");
+				const bool builder=Builder::filteredMcBlockIdObjMap.value(key)==path;
+				const bool previewMap=Preview::filteredMcBlockIdStyleIndexMap.contains(key);
+				bool previewPath=false,previewFloor=false;
+				{
+					Region preview(file,"overworld");preview.Load();
+					check(preview.loadStatus==Region::LOADED&&preview.chunks[0]&&!preview.chunks[0]->error&&preview.generated[Region::FIRST],"native path preview failed");
+					auto* section=preview.loadedSections[(4-CHUNK_SECTION_MIN)*REGION_SECTIONS_XZ];
+					check(section,"native path preview section missing");
+					previewPath=section->GetPreviewState({3,1,4},Region::FIRST).IsBlock();
+					previewFloor=section->GetPreviewState({2,0,3},Region::FIRST).IsBlock();
+				}
+				const auto output=directory.filePath(label+"-"+QString::number(mode)+".schem");
+				World::Open(QDir(QDir(world).filePath("region")),"overworld");
+				check(World::regions.size()==1,"native path world region missing");
+				World::ExportSchematic(WorldBox({2,64,3},{6,67,7}),output);World::Close();
+				QByteArray raw;check(Gzip::Decompress(StringType(output),raw),"native path export gzip failed");
+				NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=doc.Compound("Schematic");
+				check(sch->Short("Width")==4&&sch->Short("Height")==3&&sch->Short("Length")==4&&sch->Int("DataVersion")==version,"native path export dimensions/version changed");
+				auto* blocks=sch->Compound("Blocks");auto* palette=blocks->Compound("Palette");
+				const auto& data=blocks->ByteArray("Data");check(data.Size()==48,"native path export block count changed");
+				const int air=palette->Int("minecraft:air");
+				const StringType pathId(QString::fromUtf8(id));
+				const int pathValue=palette->HasKey(pathId)?palette->Int(pathId):-1;
+				const int floorValue=palette->HasKey("minecraft:grass_block")?palette->Int("minecraft:grass_block"):-1;
+				const bool rawPath=uint8_t(data.Value(21))!=air;
+				const bool rawFloor=uint8_t(data.Value(0))!=air;
+				bool rawExact=true;
+				for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+				{
+					const int expected=y==64?(rawFloor?floorValue:air):((y==65&&x==3&&z==4&&rawPath)?pathValue:air);
+					rawExact&=expected>=0&&uint8_t(data.Value((y-64)*16+(z-3)*4+x-2))==expected;
+				}
+				check(rawExact,"native path export spelling/coordinates changed");
+				for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native path source world modified");
+				const bool exact=builder==expectedPath&&previewMap==expectedPath&&previewPath==expectedPath&&rawPath==expectedPath&&previewFloor==expectedFloor&&rawFloor==expectedFloor;
+				std::fprintf(stderr,"PATH_FILTER_CASE case=%s mode=%d builder=%d preview_map=%d preview_path=%d raw_path=%d preview_floor=%d raw_floor=%d coordinates=1 source=1 exact=%d\n",qPrintable(label),mode,int(builder),int(previewMap),int(previewPath),int(rawPath),int(previewFloor),int(rawFloor),int(exact));std::fflush(stderr);
+				if(!legacy||mode==0)check(exact,"native path filter positive control failed");
+				allExact&=exact;
+			}
+		}
+		global::_app->setting_world_filter_list=oldList;global::_app->setting_world_filter_enabled=oldEnabled;global::_app->setting_world_filter_mode=oldMode;global::_app->world_import_world_root=oldRoot;
+		ds_list_destroy(selected);World::ApplyFilter();
+		std::fprintf(stderr,"PATH_FILTER_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
+		check(allExact,"native historical grass path filter mismatch");
+		std::fprintf(stderr,"native path filter exact passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativePathFilterTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_PATH_FILTER_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native path filter startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||Region::loader->IsActive()||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativePathFilter(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native path filter failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native path filter failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+
 	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -16693,6 +16827,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeDimensionPreviewIdentityTest())
 			return;
 		if (RunNativeGrassAliasTest())
+			return;
+		if (RunNativePathFilterTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

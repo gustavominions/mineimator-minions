@@ -1747,3 +1747,50 @@ jobs:
             ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/*.png
             ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/level.dat
           if-no-files-found: warn
+
+      - name: native path filter validation
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/path-filter-clean.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          status=0
+          MINEIMATOR_NATIVE_PATH_FILTER_TEST=1 MINEIMATOR_RETAIN_PATH_FILTER=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || status=$?
+          tail -240 "$run/editor.log"
+          test "$status" = 0
+          test "$(grep -Fxc 'PATH_FILTER_MAPPING current=1 old=1 authored_current=1 authored_old=0' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=current mode=0 builder=1 preview_map=1 preview_path=1 raw_path=1 preview_floor=1 raw_floor=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=current mode=1 builder=0 preview_map=0 preview_path=0 raw_path=0 preview_floor=1 raw_floor=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=current mode=2 builder=1 preview_map=1 preview_path=1 raw_path=1 preview_floor=0 raw_floor=0 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=old mode=0 builder=1 preview_map=1 preview_path=1 raw_path=1 preview_floor=1 raw_floor=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=old mode=1 builder=0 preview_map=0 preview_path=0 raw_path=0 preview_floor=1 raw_floor=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_CASE case=old mode=2 builder=1 preview_map=1 preview_path=1 raw_path=1 preview_floor=0 raw_floor=0 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'PATH_FILTER_RESULT exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'native path filter exact passed' "$run/editor.log")" = 1
+          test "$(grep -c '^PATH_FILTER_CASE case=' "$run/editor.log")" = 6
+          ! grep -F 'native path filter failed:' "$run/editor.log"
+      - name: save native gl path filter evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-path-filter-clean
+          path: |
+            ${{ runner.temp }}/path-filter-clean.*/*.log
+            ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/*.schem
+            ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/*.mca
+            ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/*.miproject
+            ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/*.png
+            ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/level.dat
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

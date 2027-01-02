@@ -650,6 +650,16 @@ namespace CppProject
 					}
 				}
 			}
+			if (newFilteredBuilderMap.contains("dirt_path"))
+			{
+				newFilteredBuilderMap["grass_path"] = Builder::mcBlockIdObjMap.value("grass_path");
+				newFilteredPreviewMap["grass_path"] = Preview::mcBlockIdStyleIndexMap.value("grass_path");
+			}
+			else
+			{
+				newFilteredBuilderMap.remove("grass_path");
+				newFilteredPreviewMap.remove("grass_path");
+			}
 		}
 		else // Copy unfiltered map
 		{

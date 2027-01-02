@@ -7,13 +7,17 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QFileInfo>
 #include <QtEndian>
+#include <algorithm>
+#include <cstring>
 
 #define BLOCK_MESH_CACHE_ENABLED 1
 
 namespace CppProject
 {
-	static constexpr uchar BLOCK_MESH_CACHE_FORMAT = 3;
+	static constexpr uchar BLOCK_MESH_CACHE_FORMAT = 4;
+	static constexpr uchar BLOCK_MESH_CACHE_FORMAT_UNKEYED = 3;
 
 	// 2.0 mesh cache uses untransformed vertices and the original block sheets
 	static constexpr uchar BLOCK_MESH_CACHE_FORMAT_LEGACY = 2;
@@ -67,6 +71,52 @@ namespace CppProject
 		return qFromBigEndian<quint64>(QCryptographicHash::hash(data, QCryptographicHash::Sha256).constData());
 	}
 
+	static QByteArray BlockMeshCacheSettings(const obj_resource* res)
+	{
+		QByteArray data;
+		QDataStream out(&data, QIODevice::WriteOnly);
+
+		const bool filtered = res->scenery_filter_enabled > 0;
+		out << quint8(filtered);
+		if (filtered)
+		{
+			const auto* assets = ObjTypeOpt(obj_minecraft_assets, global::mc_assets);
+			if (!assets)
+				return {};
+
+			QVector<qint64> blocks;
+			for (IntType i = 0; i < res->scenery_filter_array.Size(); ++i)
+			{
+				const VarType index = res->scenery_filter_array.Value(i);
+				if (!is_real(index) || index < IntType(0) || index >= ds_list_size(assets->block_list))
+					continue;
+				const auto* block = ObjTypeOpt(obj_block, DsList(assets->block_list).Value(index));
+				if (!block)
+					return {};
+				blocks.append(qint64(block->block_id));
+			}
+			std::sort(blocks.begin(), blocks.end());
+			blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
+			out << qint64(res->scenery_filter_mode.ToInt()) << blocks;
+		}
+
+		const bool allTimelines = res->scenery_tl_all_types > 0;
+		out << quint8(allTimelines);
+		if (!allTimelines)
+		{
+			QStringList types;
+			for (IntType i = 0; i < res->scenery_tl_types.Size(); ++i)
+				types.append(res->scenery_tl_types.Value(i).ToStr().QStr());
+			types.sort();
+			types.removeDuplicates();
+			out << types;
+		}
+		out << double(res->scenery_integrity.ToReal()) << qint64(res->scenery_palette.ToInt())
+			<< quint8(res->scenery_randomize > 0) << quint8(res->scenery_download_skins > 0);
+
+		return out.status() == QDataStream::Ok ? data : QByteArray();
+	}
+
 	void res_save_block_cache(Scope<obj_resource> self, StringType filename)
 	{
 	#if !BLOCK_MESH_CACHE_ENABLED
@@ -81,7 +131,12 @@ namespace CppProject
 			return;
 
 		QByteArray assetsVersion = VarGetStr(global::_app->setting_minecraft_assets_version).QStr().toUtf8();
-		qint64 totalBytes = sizeof(uchar) + sizeof(quint16) + assetsVersion.size() + sizeof(quint64) + sizeof(qint64) * 3 + sizeof(qint32) * 3;
+		QString source = filename.QStr();
+		const bool sourceKnown = source.endsWith(".meshcache");
+		if (sourceKnown)
+			source.chop(10);
+		const QByteArray settings = sourceKnown && QFileInfo(source).isFile() ? BlockMeshCacheSettings(res) : QByteArray();
+		qint64 totalBytes = sizeof(uchar) + sizeof(quint16) + assetsVersion.size() + sizeof(quint64) + sizeof(quint32) + settings.size() + sizeof(qint64) * 3 + sizeof(qint32) * 3;
 
 		for (IntType s = 0; s < res->block_meshes.Size(); s++)
 		{
@@ -129,6 +184,8 @@ namespace CppProject
 		// Save active pack model hash
 		const quint64 currentPackHash = BlockMeshCachePackHash();
 		out << currentPackHash;
+		out << quint32(settings.size());
+		out.writeRawData(settings.constData(), settings.size());
 
 		// Save size
 		out << (qint64)res->scenery_size.Value(X_).ToInt();
@@ -210,8 +267,8 @@ namespace CppProject
 		// Legacy file
 		if (legacy && format == BLOCK_MESH_CACHE_FORMAT_LEGACY)
 		{
-			// Reject if non-default pack is selected and source is available
-			if (hasSource && currentPackHash)
+			// Legacy caches do not identify resource settings
+			if (hasSource)
 				return false;
 
 			BoolType loaded = LoadLegacyBlockCache(self, in);
@@ -223,7 +280,9 @@ namespace CppProject
 			return loaded;
 		}
 
-		if (legacy || format != BLOCK_MESH_CACHE_FORMAT)
+		if (legacy || (format != BLOCK_MESH_CACHE_FORMAT && format != BLOCK_MESH_CACHE_FORMAT_UNKEYED))
+			return false;
+		if (hasSource && format == BLOCK_MESH_CACHE_FORMAT_UNKEYED)
 			return false;
 
 		quint16 assetsVersionSize = 0;
@@ -244,6 +303,25 @@ namespace CppProject
 		// Reject mismatching pack hash if source is available
 		if (hasSource && packHash != currentPackHash)
 			return false;
+
+		if (format == BLOCK_MESH_CACHE_FORMAT)
+		{
+			quint32 settingsSize = 0;
+			in >> settingsSize;
+			if (in.status() != QDataStream::Ok || settingsSize > std::numeric_limits<int>::max() ||
+				qint64(settingsSize) > in.device()->bytesAvailable())
+				return false;
+
+			if (hasSource)
+			{
+				const QByteArray expected = BlockMeshCacheSettings(self.object);
+				if (expected.isEmpty() || settingsSize != quint32(expected.size()) ||
+					std::memcmp(data.constData() + in.device()->pos(), expected.constData(), settingsSize) != 0)
+					return false;
+			}
+			if (in.skipRawData(int(settingsSize)) != int(settingsSize))
+				return false;
+		}
 
 		// Load size
 		qint64 sizeX = 0, sizeY = 0, sizeZ = 0;

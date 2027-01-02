@@ -501,6 +501,8 @@ namespace CppProject
 
 		// Generate triangles to add to the region mesh.
 		void GeneratePreview(Region::GenerateMode mode = Region::FIRST);
+		static void SetPreviewTriangleBenchmark(int variant);
+		uint64_t previewStyleLookupCount=0,previewFaceNs=0;
 
 		// Generate the triangles to render a face in a direction.
 		enum FaceDirection : int;
@@ -599,6 +601,7 @@ namespace CppProject
 
 		// Generate the faces of a solid/transparent block in the section.
 		void GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
+		void GenerateFacesVisibility(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
 		void GenerateFacesUniform(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Returns the preview state of a block in the section or region.

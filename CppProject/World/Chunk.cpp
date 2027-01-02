@@ -1,4 +1,6 @@
 #include "World.hpp"
+#include <atomic>
+#include <QElapsedTimer>
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
@@ -273,8 +275,12 @@ namespace CppProject
 				delete section;
 	}
 
+	static std::atomic<int> visibilityStyleVariant{0};
+	void Chunk::SetPreviewTriangleBenchmark(int variant){visibilityStyleVariant.store(variant,std::memory_order_relaxed);}
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		previewStyleLookupCount=previewFaceNs=0;
+		const bool deferStyle=visibilityStyleVariant.load(std::memory_order_relaxed)!=0;
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -416,6 +422,7 @@ namespace CppProject
 			}
 		}
 
+		QElapsedTimer faceTimer;faceTimer.start();
 		// Generate block faces
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
@@ -423,10 +430,13 @@ namespace CppProject
 					{
 					if (!section->preview.blockStyleIndices.Size() && section->preview.singleState.IsBlock())
 						section->GenerateFacesUniform(mode, startPos, endPos);
+					else if(deferStyle)
+						section->GenerateFacesVisibility(mode, startPos, endPos);
 					else
 						section->GenerateFaces(mode, startPos, endPos);
 				}
 
+		previewFaceNs=uint64_t(faceTimer.nsecsElapsed());
 		for (Mesh& mesh : meshes)
 		{
 			// Create triangles from faces

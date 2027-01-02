@@ -45,15 +45,15 @@ jobs:
       - name: verify exact source
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = 0b93f17dc2c0b5d3d4104ec4c832ac819340ff46
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 6534ffe766cbc7c7d6a28fe7644fef75bbd4bc71
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 2181a7843d2cd2b65bfb52a225b3a3c0a93c7a0b
+          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = 347c685b449a65aa17e94be184bcd6194bad76ea
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 4f197b793f5e922a3117f87f22611f3e98d34304
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 758e93215b4e33e2bdc0640715bc3d7877ab02db
           test "$(git hash-object CppProject/Generated/Scripts73.cpp)" = a741b66f0d2af4cc1242c3a63273ddc96b7c56f7
-          test "$(git hash-object tests/mcp_shadow_compact_bench.py)" = 34ed0aeefa2dc6b5db074f45c9d89077a91f543a
-          test "$(git hash-object tests/shadow_compact_report.py)" = 9ff4324b7c6f950139966b278f73556319d1380d
+          test "$(git hash-object tests/mcp_shadow_compact_bench.py)" = 1f6d7768335f1c4e022bbbddcd80f5c095b7ab63
+          test "$(git hash-object tests/shadow_compact_report.py)" = edbb3b0e03dd2f8282b8751a48aef202417d6b32
           test "$(git hash-object CppProject/Render/GraphicsApiHandler.cpp)" = 97c574350c2565bea479b91ce38ba30a7f9ac0db
           test "$(git hash-object CppProject/Asset/VertexBuffer.cpp)" = 2dd0741229b8d5d631296954dd6d1c28084198af
-          test "$(git hash-object CppProject/Asset/Shader.cpp)" = 130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3
+          test "$(git hash-object CppProject/Asset/Shader.cpp)" = 60d84731fb18e9e3d137695ab7d8194537bec858
           test "$(git hash-object CppProject/Generated/Scripts68.cpp)" = a766e549bbadd4a9b5e85208e6d91a250d102f65
           test "$(git hash-object CppProject/Generated/Scripts74.cpp)" = 328d26343f58d155f1e7fbf18fe132758ba3245b
           test "$(git hash-object CppProject/Generated/Scripts.hpp)" = 87dbe65b65cf63d6eea538e288d30728c032dcb9
@@ -62,7 +62,7 @@ jobs:
           test "$(git hash-object Assets/Data/Minecraft/1.21.5.midata)" = caf23049c8c061b2a5cd3e7d996c04eb4ede1f00
           test "$(git hash-object Assets/Data/Minecraft/26.3.midata)" = 5b44fad0c0d5ac7555c03b1037586b755d004493
           test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
-          test "$(git hash-object CppProject/Asset/Shader.hpp)" = 56090e6738f58b01f3f7ebc7a217a7010503b778
+          test "$(git hash-object CppProject/Asset/Shader.hpp)" = 31d3870e7adeace8326a75c1f0871abecf723067
           test "$(git hash-object CppProject/Asset/Shaders/common_position.vsh)" = 5062c5961249c876dad580a3c36a20806978fc81
           test "$(git hash-object CppProject/Render/Mesh.hpp)" = 6df9aeab3ff92f3dfa090558c7b000df16fcdb0c
           test "$(git hash-object CppProject/Render/Vertex.hpp)" = 3290d39c221b9fa3d8fbd327a8b3e2e91dc6d65a

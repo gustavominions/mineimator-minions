@@ -955,7 +955,7 @@ namespace CppProject
 		return false;
 	}
 
-	void Shader::SubmitVertices(RenderMode mode, IntType numIndices, IntType numInstances)
+	void Shader::SubmitVertices(RenderMode mode, IntType numIndices, IntType numInstances, IntType firstIndex)
 	{
 		if (!IsLoaded())
 			return;
@@ -1147,9 +1147,9 @@ namespace CppProject
 			D3DContext->IASetPrimitiveTopology(topo);
 
 			if (numInstances > 1)
-				D3DContext->DrawIndexedInstanced(numIndices, numInstances, 0, 0, 0);
+				D3DContext->DrawIndexedInstanced(numIndices, numInstances, UINT(firstIndex), 0, 0);
 			else
-				D3DContext->DrawIndexed(numIndices, 0, 0);
+				D3DContext->DrawIndexed(numIndices, UINT(firstIndex), 0);
 		}
 	#endif
 		if (IS_OPENGL)
@@ -1198,9 +1198,9 @@ namespace CppProject
 			}
 
 			if (numInstances > 1)
-				GFX->glDrawElementsInstanced(modeEnum, (GLsizei)numIndices, GL_UNSIGNED_INT, 0, (GLsizei)numInstances);
+				GFX->glDrawElementsInstanced(modeEnum, (GLsizei)numIndices, GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(firstIndex)*sizeof(uint32_t)), (GLsizei)numInstances);
 			else
-				GFX->glDrawElements(modeEnum, (GLsizei)numIndices, GL_UNSIGNED_INT, 0);
+				GFX->glDrawElements(modeEnum, (GLsizei)numIndices, GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(firstIndex)*sizeof(uint32_t)));
 			
 			GL_CHECK_ERROR();
 		}

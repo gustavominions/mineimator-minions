@@ -105,7 +105,7 @@ namespace CppProject
 		bool SubmitObject();
 
 		// Submit a number of previously bound vertices and indices for rendering.
-		void SubmitVertices(RenderMode mode, IntType numIndices, IntType numInstances = 1);
+		void SubmitVertices(RenderMode mode, IntType numIndices, IntType numInstances = 1, IntType firstIndex = 0);
 
 		// Resets the current batch of objects, called when SubmitVertices is skipped for culling.
 		void ResetObjects();

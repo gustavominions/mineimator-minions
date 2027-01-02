@@ -71,7 +71,7 @@ namespace CppProject
 			uint64_t serial=0;
 			Shader* shader=nullptr;
 			bool prepared=false,valid=false,point=false;
-			IntType windOffset[3]={-1,-1,-1},modelOffset=-1;
+			IntType windOffset[3]={-1,-1,-1},modelOffset=-1,bendOffset=-1;
 			Matrix view,projection;
 			float pointParameters[12]={};
 			ShadowClipProbe::FastPass pass;
@@ -90,7 +90,7 @@ namespace CppProject
 		bool PrepareCompactSelection();
 		bool CompactStateMatches() const;
 		bool CompactReject(VertexBuffer* buffer,const Bounds& world,bool bendActive);
-		IntType CompactDrawIndices(Batch* batch);
+		IntType CompactDrawIndices(Batch* batch,IntType& first);
 		bool RestoreCompactBinding(Batch* batch);
 
 		Batch* currentBatch = nullptr;

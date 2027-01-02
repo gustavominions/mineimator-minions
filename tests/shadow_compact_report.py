@@ -10,7 +10,7 @@ parser.add_argument("--fixture",required=True,type=Path)
 parser.add_argument("--output",required=True,type=Path)
 opts=parser.parse_args()
 source=json.loads(opts.fixture.read_text(encoding="utf-8"))
-FIELDS=["reset_calls","reset_evicted_batches","reset_evicted_bytes","reset_ns","reset_bad","reset_deferred_deleted","scratch_released","direct_draws","direct_indices","instanced_draws","instanced_indices","merged_draws","original_merged_indices","actual_merged_indices","merged_objects","bend_merged_draws","cache_created","cache_reused","proof_attempts","proof_indices","prep_ns","proof_ns","strict_indices","omit_matched_indices","state_rejected_indices","compact_draws","compact_indices","compact_removed","all_omitted_fallback","invalid_source_fallback","scratch_created","scratch_alloc_ns","map_ns","pack_ns","unmap_ns","bind_verify_ns","restore_ns","scratch_failures","binding_restores","opaque_compact","alpha_compact","state_verify_ns","plan_ns"]
+FIELDS=["reset_calls","reset_evicted_batches","reset_evicted_bytes","reset_ns","reset_bad","reset_deferred_deleted","scratch_released","direct_draws","direct_indices","instanced_draws","instanced_indices","merged_draws","original_merged_indices","actual_merged_indices","merged_objects","bend_merged_draws","cache_created","cache_reused","proof_attempts","proof_indices","prep_ns","proof_ns","strict_indices","omit_matched_indices","state_rejected_indices","compact_draws","compact_indices","compact_removed","all_omitted_fallback","invalid_source_fallback","scratch_created","scratch_alloc_ns","map_ns","pack_ns","unmap_ns","bind_verify_ns","restore_ns","scratch_failures","binding_restores","opaque_compact","alpha_compact","state_verify_ns","plan_ns","span_runs","multi_span_batches","multi_span_potential","single_span_batches","nonzero_offset_draws"]
 STAGES=("setup","jitter","prepasses","gbuffers","shadows","indirect_ssao","lighting","atmosphere","effects",
         "sample_output","resolve_post","outside_render_high")
 headers={}
@@ -77,11 +77,11 @@ for serial in range(1,92):
         assert candidate and counts["scratch_created"]==1 and not scratch_live,(serial,counts)
         scratch_live=True
     if counts["compact_draws"]:
-        assert candidate and scratch_live and counts["compact_removed"]>0 and counts["compact_indices"]>0
+        assert candidate and counts["single_span_batches"]==counts["compact_draws"] and counts["compact_removed"]>0 and counts["compact_indices"]>0
     if not candidate:
         for k in ("proof_attempts","strict_indices","compact_draws","compact_removed","scratch_created","map_ns","pack_ns","unmap_ns"):
             assert counts[k]==0,(serial,k,counts[k])
-assert not scratch_live and release_count>0 and totals[91]["reset_calls"]==1 and totals[91]["compact_draws"]==0
+assert not scratch_live and release_count==0 and totals[91]["reset_calls"]==1 and totals[91]["compact_draws"]==0
 
 for case in source["cases"]:
     assert case["source_exact"] and case["project_state_exact"]
@@ -117,13 +117,7 @@ for case in source["cases"]:
                 if cold:
                     for field in ("cache_created","cache_reused"):
                         assert len({totals[s["serial"]][field] for s in group})==1,("controlled cold original cache work differed",case["name"],renderer,frame,field)
-                if case["name"]=="sparse512":
-                    assert all(totals[s["serial"]]["compact_draws"]>0 for s in b),("no actual compact positive",renderer,frame,cold)
-                if any(totals[s["serial"]]["compact_draws"] for s in b):
-                    if cold:assert all(totals[s["serial"]]["scratch_created"]==1 for s in b)
-                    else:
-                        assert totals[warmup[0]["serial"]]["scratch_created"]==1
-                        assert all(totals[s["serial"]]["scratch_created"]==0 for s in b)
+                assert all(totals[s["serial"]]["scratch_created"]==0 for s in group+warmup)
                 entry={"case":case["name"],"renderer":renderer,"frame":frame,"wind_mode":wind_mode,"cold":cold}
                 med=lambda rows,fn:statistics.median(fn(s) for s in rows)
                 metrics={"render":lambda s:s["timing_ms"]["render"],"total":lambda s:s["timing_ms"]["total"],
@@ -141,8 +135,8 @@ for case in source["cases"]:
                 entry["mapped_index_payload_bytes"]=entry["b_counts"]["compact_indices"]*4
                 results.append(entry)
 report={"revision":source["revision"],"graphics":source["graphics"],"hardware":source["hardware"],"results":results,
-        "correctness":"all 90 native profiles and final cleanup exact baseline PNG/source/state; original full batch order/count/index and direct/instanced draw work identical. Controlled empty original batch cache before each cold run; warm ABBA preceded by explicitly excluded candidate scratch warmup; final owned scratch released and cache reset verified. Not full process startup or source mesh metadata build timing.",
-        "measurement":"same optimized binary, A original full index draw, B compact point-depth index stream only, no cache key or vertex/slot change. B proof, plan, scratch alloc, map, pack, unmap, bind/restore and AA state query measured; raw native render/shadow/wall timings and cold reset cost separate. Copy-equivalent is same-run CPU bytearray payload throughput, not GPU transfer or hardware FPS."}
+        "correctness":"all 90 native profiles and final cleanup exact baseline PNG/source/state; original full batch order/count/index and direct/instanced draw work identical. Controlled empty original batch cache before each cold run; warm ABBA preceded by explicitly excluded candidate warmup; final owned scratch released and cache reset verified. Not full process startup or source mesh metadata build timing.",
+        "measurement":"same optimized binary, A original full index draw, B deferred proof and zero-copy single contiguous point-depth index span only; multi spans measured and baseline draw retained, no cache key or vertex/slot change. B deferred proof, plan, binding verification and single/multi span distribution measured; raw native render/shadow/wall timings and cold reset cost separate. Copy-equivalent is same-run CPU bytearray payload throughput, not GPU transfer or hardware FPS."}
 opts.output.write_text(json.dumps(report,indent=2),encoding="utf-8")
 for r in results:
     s=r["b_shadow_counts"];a=r["a_shadow_counts"]

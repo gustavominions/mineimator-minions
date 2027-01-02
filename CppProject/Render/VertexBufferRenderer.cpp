@@ -100,6 +100,8 @@ namespace CppProject
 		if(!shader->matrixState[Shader::M].active)return false;
 		selection.modelOffset=CompactOffset(shader,shader->matrixState[Shader::M].uniform,Shader::MAT4,16*sizeof(float));
 		if(selection.modelOffset<0)return false;
+		selection.bendOffset=-1;
+		if(shader->bendUniforms[0]>=0){selection.bendOffset=CompactOffset(shader,shader->uniforms[shader->bendUniforms[0]],Shader::VEC4,4*sizeof(float));if(selection.bendOffset<0)return false;}
 		if(selection.point)
 		{
 			memcpy(selection.pointParameters,GFX->pointParameters,sizeof(selection.pointParameters));
@@ -123,39 +125,8 @@ namespace CppProject
 
 	bool VertexBufferRenderer::CompactReject(VertexBuffer* buffer,const Bounds& world,bool bendActive)
 	{
-		if(!selection.valid||bendActive||global::render_mode!=e_render_mode_HIGH_LIGHT_POINT_DEPTH||
-			(!GFX->pointMultiview&&!IS_OPENGL)||!buffer->boundsInfo.finitePositions||buffer->bounds.empty||
-			!buffer->vertexData.Data()||buffer->vertexData.Size()!=buffer->numVertices||GFX->IsVisible(world))return false;
-		if(!selection.prepared)
-		{
-			const auto started=std::chrono::steady_clock::now();
-			selection.valid=PrepareCompactSelection();
-			CompactProfile::CompactAdd(CompactProfile::PrepNs,CompactNs(started));
-		}
-		if(!CompactStateMatches()){selection.valid=false;return false;}
-		const auto started=std::chrono::steady_clock::now();
-		CompactProfile::CompactAdd(CompactProfile::ProofAttempts);
-		CompactProfile::CompactAdd(CompactProfile::ProofIndices,buffer->numIndices);
-		bool strict=false;
-		if(const char* slot=CompactSlot(GFX->shader))
-		{
-			float wind[3];bool finite=true;
-			for(int i=0;i<3;++i)
-			{
-				memcpy(wind+i,slot+selection.windOffset[i],sizeof(float));
-				finite&=std::isfinite(wind[i])&&wind[i]>=0;
-			}
-			if(finite&&(wind[2]==0||(wind[0]==0&&(wind[1]==0||buffer->boundsInfo.waveMask==0))))
-			{
-				float model[16];memcpy(model,slot+selection.modelOffset,sizeof(model));
-				const auto& a=buffer->bounds.minPoint;const auto& b=buffer->bounds.maxPoint;
-				const ShadowClipProbe::Box local={ShadowClipProbe::Range{a.x,b.x},ShadowClipProbe::Range{a.y,b.y},ShadowClipProbe::Range{a.z,b.z},ShadowClipProbe::Range{1,1}};
-				strict=ShadowClipProbe::FastReject(local,model,selection.pass);
-			}
-		}
-		CompactProfile::CompactAdd(CompactProfile::ProofNs,CompactNs(started));
-		if(strict){CompactProfile::CompactAdd(CompactProfile::StrictIndices,buffer->numIndices);selection.omitted+=buffer->numIndices;}
-		return strict;
+		return !bendActive&&global::render_mode==e_render_mode_HIGH_LIGHT_POINT_DEPTH&&
+			(GFX->pointMultiview||IS_OPENGL)&&buffer->boundsInfo.finitePositions&&!buffer->bounds.empty&&!GFX->IsVisible(world);
 	}
 
 	static bool CompactAAIdentity()
@@ -217,122 +188,74 @@ namespace CppProject
 		return same;
 	}
 
-	IntType VertexBufferRenderer::CompactDrawIndices(Batch* batch)
+	IntType VertexBufferRenderer::CompactDrawIndices(Batch* batch,IntType& first)
 	{
-		if(!CompactProfile::CompactCandidate()||!compactRunReady||selection.serial!=CompactProfile::CompactSerial()||!selection.omitted)return 0;
-		const auto verify=std::chrono::steady_clock::now();
-		const bool state=CompactStateMatches()&&(selection.point||CompactAAIdentity());
-		CompactProfile::CompactAdd(CompactProfile::StateVerifyNs,CompactNs(verify));
-		if(!state){CompactProfile::CompactAdd(CompactProfile::StateRejectedIndices,selection.omitted);return 0;}
-		CompactProfile::CompactAdd(CompactProfile::OmitMatchedIndices,selection.omitted);
-		const IntType keep=batch->mesh.numIndices-selection.omitted;
-		if(!keep){CompactProfile::CompactAdd(CompactProfile::AllOmittedFallback);return 0;}
+		first=0;
+		if(!CompactProfile::CompactCandidate()||!compactRunReady||selection.serial!=CompactProfile::CompactSerial()||!selection.valid)return 0;
+		bool any=false;
+		for(IntType i=0;i<batch->numObjects;++i)any|=selection.omit[i]!=0;
+		if(!any)return 0;
+		const auto prep=std::chrono::steady_clock::now();
+		selection.valid=PrepareCompactSelection();
+		auto* shader=GFX->shader;
+		if(!selection.valid||!CompactStateMatches()||(!selection.point&&!CompactAAIdentity())||
+			batch->numObjects<=1||batch->numObjects>shader->batchBufferMaxObjects||
+			shader->batchBufferObjectIndex!=std::min<IntType>(batch->numObjects,shader->batchBufferMaxObjects-1)||
+			!shader->batchBufferData||shader->batchBufferObjectSize<=0||shader->batchBufferSize<=0||
+			uint64_t(batch->numObjects)*shader->batchBufferObjectSize>uint64_t(shader->batchBufferSize))return 0;
+		CompactProfile::CompactAdd(CompactProfile::PrepNs,CompactNs(prep));
 		const auto plan=std::chrono::steady_clock::now();
-		std::array<VertexBuffer*,MAX_BATCH_OBJECTS> sources;
-		std::uint64_t vertexTotal=0,indexTotal=0,selectedTotal=0;
-		bool valid=keep>0&&keep<=MAX_BATCH_INDICES&&batch->numObjects>1&&batch->numObjects<=MAX_BATCH_OBJECTS;
-		if(valid)for(IntType i=0;i<batch->numObjects;++i)
-		{
-			auto* b=sources[i]=FindVertexBuffer(batch->objects[i]);
-			if(!b||!b->valid||!b->completed||b->numVertices<=0||b->numIndices<=0||b->numIndices%3||
-				!b->vertexData.Data()||b->vertexData.Size()!=b->numVertices||!b->indexData.Data()||b->indexData.Size()!=b->numIndices){valid=false;break;}
-			vertexTotal+=b->numVertices;indexTotal+=b->numIndices;
-			if(!selection.omit[i])selectedTotal+=b->numIndices;
-		}
-		CompactProfile::CompactAdd(CompactProfile::PlanNs,CompactNs(plan));
-		if(!valid||vertexTotal!=uint64_t(batch->mesh.numVertices)||vertexTotal>std::numeric_limits<uint32_t>::max()||
-			indexTotal!=uint64_t(batch->mesh.numIndices)||selectedTotal!=uint64_t(keep))
-		{
-			CompactProfile::CompactAdd(CompactProfile::InvalidSourceFallback);return 0;
-		}
-		const auto allocation=std::chrono::steady_clock::now();
-		bool allocated=false;
-	#if OS_WINDOWS
-		if(IS_D3D11&&!compactD3d)
-		{
-			D3D11_BUFFER_DESC desc={};desc.ByteWidth=MAX_BATCH_INDICES*sizeof(uint32_t);
-			desc.BindFlags=D3D11_BIND_INDEX_BUFFER;desc.Usage=D3D11_USAGE_DYNAMIC;desc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-			allocated=SUCCEEDED(D3DDevice->CreateBuffer(&desc,nullptr,&compactD3d));
-		}
-	#endif
-		if(IS_OPENGL&&!compactGl)
-		{
-			compactGl=new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer);compactGl->setUsagePattern(QOpenGLBuffer::StreamDraw);
-			if(compactGl->create()&&compactGl->bind()){compactGl->allocate(MAX_BATCH_INDICES*sizeof(uint32_t));allocated=true;}
-			else{delete compactGl;compactGl=nullptr;}
-		}
-		if(allocated){CompactProfile::CompactAdd(CompactProfile::ScratchCreated);CompactProfile::CompactAdd(CompactProfile::ScratchAllocNs,CompactNs(allocation));}
-		const auto mapping=std::chrono::steady_clock::now();
-		uint32_t* output=nullptr;
-	#if OS_WINDOWS
-		if(IS_D3D11&&compactD3d)
-		{
-			D3D11_MAPPED_SUBRESOURCE mapped={};
-			if(SUCCEEDED(D3DContext->Map(compactD3d,0,D3D11_MAP_WRITE_DISCARD,0,&mapped)))
-			{
-				output=static_cast<uint32_t*>(mapped.pData);
-				if(!output)D3DContext->Unmap(compactD3d,0);
-			}
-		}
-	#endif
-		if(IS_OPENGL&&compactGl&&compactGl->bind())
-			output=static_cast<uint32_t*>(compactGl->mapRange(0,keep*sizeof(uint32_t),QOpenGLBuffer::RangeWrite|QOpenGLBuffer::RangeInvalidateBuffer));
-		CompactProfile::CompactAdd(CompactProfile::MapNs,CompactNs(mapping));
-		if(!output)
-		{
-			CompactProfile::CompactAdd(CompactProfile::ScratchFailures);
-			if(!RestoreCompactBinding(batch))FATAL("compact index binding restore failed");
-			return 0;
-		}
-		const auto packing=std::chrono::steady_clock::now();
-		uint32_t prefix=0;IntType n=0;bool bad=false;
+		uint64_t prefix=0,vertices=0,kept=0,removed=0,runs=0,start=0;
+		bool previousKept=false;
 		for(IntType i=0;i<batch->numObjects;++i)
 		{
-			const auto* src=sources[i];
-			if(!selection.omit[i])
+			auto* b=FindVertexBuffer(batch->objects[i]);
+			if(!b||!b->valid||!b->completed||b->numVertices<=0||b->numIndices<=0||b->numIndices%3||
+				!b->vertexData.Data()||b->vertexData.Size()!=b->numVertices||!b->indexData.Data()||b->indexData.Size()!=b->numIndices)
+			{CompactProfile::CompactAdd(CompactProfile::InvalidSourceFallback);return 0;}
+			bool omit=false;
+			if(selection.omit[i]&&b->boundsInfo.finitePositions&&!b->bounds.empty)
 			{
-				const uint32_t* data=src->indexData.Data();
-				const uint32_t count=uint32_t(src->numVertices);
-				for(IntType j=0;j<src->numIndices;++j)
+				const auto began=std::chrono::steady_clock::now();
+				CompactProfile::CompactAdd(CompactProfile::ProofAttempts);CompactProfile::CompactAdd(CompactProfile::ProofIndices,b->numIndices);
+				const char* slot=shader->batchBufferData+uint64_t(i)*shader->batchBufferObjectSize;
+				float wind[3];bool finite=true;
+				if(selection.bendOffset>=0){float bend;memcpy(&bend,slot+selection.bendOffset,sizeof(float));finite=bend==0;}
+				for(int j=0;j<3;++j){memcpy(wind+j,slot+selection.windOffset[j],sizeof(float));finite&=std::isfinite(wind[j])&&wind[j]>=0;}
+				if(finite&&(wind[2]==0||(wind[0]==0&&(wind[1]==0||b->boundsInfo.waveMask==0))))
 				{
-					const uint32_t index=data[j];bad|=index>=count;output[n++]=prefix+index;
+					float model[16];memcpy(model,slot+selection.modelOffset,sizeof(model));
+					const auto& a=b->bounds.minPoint;const auto& z=b->bounds.maxPoint;
+					const ShadowClipProbe::Box local={ShadowClipProbe::Range{a.x,z.x},ShadowClipProbe::Range{a.y,z.y},ShadowClipProbe::Range{a.z,z.z},ShadowClipProbe::Range{1,1}};
+					omit=ShadowClipProbe::FastReject(local,model,selection.pass);
 				}
+				CompactProfile::CompactAdd(CompactProfile::ProofNs,CompactNs(began));
 			}
-			prefix+=uint32_t(src->numVertices);
+			if(omit){removed+=b->numIndices;previousKept=false;}
+			else{if(!previousKept){if(!runs)start=prefix;++runs;}kept+=b->numIndices;previousKept=true;}
+			prefix+=b->numIndices;vertices+=b->numVertices;
 		}
-		CompactProfile::CompactAdd(CompactProfile::PackNs,CompactNs(packing));
-		const auto unmap=std::chrono::steady_clock::now();
-		bool unmapped=true;
+		CompactProfile::CompactAdd(CompactProfile::PlanNs,CompactNs(plan));
+		if(prefix!=uint64_t(batch->mesh.numIndices)||vertices!=uint64_t(batch->mesh.numVertices)||kept+removed!=prefix)
+		{CompactProfile::CompactAdd(CompactProfile::InvalidSourceFallback);return 0;}
+		if(!removed)return 0;
+		CompactProfile::CompactAdd(CompactProfile::StrictIndices,removed);CompactProfile::CompactAdd(CompactProfile::OmitMatchedIndices,removed);
+		CompactProfile::CompactAdd(CompactProfile::SpanRuns,runs);
+		if(!runs){CompactProfile::CompactAdd(CompactProfile::AllOmittedFallback);return 0;}
+		if(runs!=1){CompactProfile::CompactAdd(CompactProfile::MultiSpanBatches);CompactProfile::CompactAdd(CompactProfile::MultiSpanPotential,removed);return 0;}
+		if(start+kept>prefix||start>std::numeric_limits<uint32_t>::max()||start>std::numeric_limits<uintptr_t>::max()/sizeof(uint32_t)||kept>MAX_BATCH_INDICES)
+		{CompactProfile::CompactAdd(CompactProfile::InvalidSourceFallback);return 0;}
+		const bool bound=CompactBound(batch->mesh.glIndexBuffer,
 	#if OS_WINDOWS
-		if(IS_D3D11)D3DContext->Unmap(compactD3d,0);
-	#endif
-		if(IS_OPENGL)unmapped=compactGl->unmap();
-		CompactProfile::CompactAdd(CompactProfile::UnmapNs,CompactNs(unmap));
-		if(bad||!unmapped||n!=keep)
-		{
-			CompactProfile::CompactAdd(CompactProfile::ScratchFailures);
-			if(!RestoreCompactBinding(batch))FATAL("compact index binding restore failed");
-			return 0;
-		}
-		const auto binding=std::chrono::steady_clock::now();
-	#if OS_WINDOWS
-		if(IS_D3D11)D3DContext->IASetIndexBuffer(compactD3d,DXGI_FORMAT_R32_UINT,0);
-	#endif
-		const bool bound=CompactBound(compactGl,
-	#if OS_WINDOWS
-			compactD3d
+			batch->mesh.d3dIndexBuffer
 	#else
 			nullptr
 	#endif
 		);
-		CompactProfile::CompactAdd(CompactProfile::BindVerifyNs,CompactNs(binding));
-		if(!bound)
-		{
-			CompactProfile::CompactAdd(CompactProfile::ScratchFailures);
-			if(!RestoreCompactBinding(batch))FATAL("compact index binding restore failed");
-			return 0;
-		}
-		return keep;
+		if(!bound){CompactProfile::CompactAdd(CompactProfile::ScratchFailures);return 0;}
+		first=IntType(start);CompactProfile::CompactAdd(CompactProfile::SingleSpanBatches);
+		if(first)CompactProfile::CompactAdd(CompactProfile::NonzeroOffsetDraws);
+		return IntType(kept);
 	}
 
 	VertexBufferRenderer::VertexBufferRenderer()
@@ -515,12 +438,20 @@ namespace CppProject
 
 			submitBatch->mesh.BeginUse();
 			submitBatch->bendBuffer.Begin(GFX->shader, submitBatch->mesh.glVertexBuffer);
-			const IntType compact=CompactDrawIndices(submitBatch);
+			IntType first=0;
+			const IntType compact=CompactDrawIndices(submitBatch,first);
 			const IntType actual=compact?compact:submitBatch->mesh.numIndices;
-			GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, actual);
+			GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, actual,1,first);
 			if(compact)
 			{
-				if(!RestoreCompactBinding(submitBatch))FATAL("compact index binding restore failed");
+				if(!CompactBound(submitBatch->mesh.glIndexBuffer,
+	#if OS_WINDOWS
+					submitBatch->mesh.d3dIndexBuffer
+	#else
+					nullptr
+	#endif
+				))FATAL("original index binding changed");
+				CompactProfile::CompactAdd(CompactProfile::BindingRestores);
 				CompactProfile::CompactAdd(CompactProfile::CompactDraws);CompactProfile::CompactAdd(CompactProfile::CompactIndices,compact);
 				CompactProfile::CompactAdd(CompactProfile::CompactRemoved,submitBatch->mesh.numIndices-compact);
 				CompactProfile::CompactAdd(GFX->shader->opaquePass?CompactProfile::OpaqueCompact:CompactProfile::AlphaCompact);

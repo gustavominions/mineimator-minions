@@ -244,6 +244,7 @@ def geometry_case(base,name,count,sparse,mixed):
             "POS_X":x,"POS_Y":y,"POS_Z":110,"LIGHT_RANGE":600,"LIGHT_STRENGTH":2,
             "LIGHT_COLOR":"#FFFFFF"})["save_id"])
     call("set_render_settings",shadows=True,samples=2)
+    if mixed:call("select_timelines",save_ids=[])
     call("set_playback",marker=5,playing=False)
     saved=Path(call("project_action",action="save")["path"])
     before_bytes=saved.read_bytes()
@@ -313,6 +314,7 @@ def geometry_case(base,name,count,sparse,mixed):
                                 "timing_ms":meta["timing_ms"],"render_pass_ms":meta["render_pass_ms"],
                                 "point_shadow_passes":passes,"point_multiview_passes":multi})
             check_state()
+        (out/f'{name}-profiles.json').write_text(json.dumps({'case':name,'samples':samples},indent=2),encoding='utf-8')
     for renderer in ("standard","realistic"):
         for frame in (0,10):
             measure(renderer,frame,"on",assert_state)
@@ -346,7 +348,15 @@ def geometry_case(base,name,count,sparse,mixed):
                   "samples":2 if renderer=="realistic" else 1,"frame":10}
             result,_=request([("render_camera_frame",args)])
             assert digest(base64.b64decode(result[0]["content"][1]["data"],validate=True))==references[renderer,10,"on"]
+        alpha_evidence=[]
+        def snapshot(label):
+            row={"label":label,"app":call("get_app_state"),"states":states(),"disk_sha":digest(saved.read_bytes())}
+            alpha_evidence.append(row)
+            (out/"alpha-control-state.json").write_text(json.dumps(alpha_evidence,indent=2),encoding="utf-8")
+            return row
+        assert snapshot("before")["states"]==state_before
         call("set_timeline_values",save_id=transparent,frame=10,values={"ALPHA":1})
+        assert snapshot("edited")["app"]["timeline_marker"]==10
         for renderer in ("standard","realistic"):
             args={"camera_save_id":camera,"renderer":renderer,"width":640,"height":360,
                   "samples":2 if renderer=="realistic" else 1,"frame":10}
@@ -354,8 +364,14 @@ def geometry_case(base,name,count,sparse,mixed):
             img=base64.b64decode(result[0]["content"][1]["data"],validate=True)
             (out/f"{name}-{renderer}-10-alpha-solid.png").write_bytes(img)
             alpha_changed[renderer]=digest(img)!=references[renderer,10,"on"]
-        call("set_timeline_values",save_id=transparent,frame=10,values={"ALPHA":.5})
-        assert states()==state_before and saved.read_bytes()==before_bytes
+        assert call("history_action",action="undo")["ok"]
+        snapshot("undo")
+        assert call("history_action",action="redo")["ok"]
+        snapshot("redo")
+        assert call("history_action",action="undo")["ok"]
+        call("select_timelines",save_ids=before["selected_save_ids"])
+        call("set_playback",marker=before["timeline_marker"],playing=before["timeline_playing"])
+        assert snapshot("restored")["states"]==state_before and saved.read_bytes()==before_bytes
         assert all(alpha_changed.values()),("native alpha positive control",alpha_changed)
         for renderer in ("standard","realistic"):
             args={"camera_save_id":camera,"renderer":renderer,"width":640,"height":360,
@@ -374,6 +390,7 @@ def geometry_case(base,name,count,sparse,mixed):
                  "wall_ms":wall,"timing_ms":meta["timing_ms"],"render_pass_ms":meta["render_pass_ms"]}
     end=Path(call("project_action",action="save")["path"]).read_bytes()
     assert json.loads(end)==json.loads(before_bytes)
+    assert states()==state_before and call('get_app_state')==before
     assert all(wind_changed.values()),("native positive wind control",wind_changed)
     return {"name":name,"objects":count,"near":len(near),"far":len(far),"point_lights":len(lights),
             "checkerboard_isolated_blocks":2048 if mixed else 0,"checkerboard_copies":2 if mixed else 0,

@@ -4489,6 +4489,137 @@ namespace CppProject
 	}
 
 
+	static void CheckNativeWaterFilter(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		QTemporaryDir directory(QDir::tempPath()+QString("/water-filter-XXXXXX"));
+		check(directory.isValid(),"native dimension fixture directory missing");
+		if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_WATER_FILTER")==1)directory.setAutoRemove(false);
+		auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native dimension source read failed");return f.readAll();};
+		auto write=[&](const QString& path,const QByteArray& bytes){check(QDir().mkpath(QFileInfo(path).absolutePath()),"native dimension directory missing");QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native dimension source write failed");};
+		QMap<QString,QByteArray> sources;
+		auto remember=[&](const QString& path){sources[path]=read(path);};
+
+		const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+		check(assets,"native water filter assets missing");
+		auto* slab=Builder::mcBlockIdObjMap.value("oak_slab");
+		auto* water=Builder::mcBlockIdObjMap.value("water");
+		check(slab&&water&&Preview::mcBlockIdStyleIndexMap.value("oak_slab")>0&&Preview::mcBlockIdStyleIndexMap.value("water")>0,"native wet slab/water assets missing");
+		const IntType slabIndex=ds_list_find_index(assets->block_list,slab->id),waterIndex=ds_list_find_index(assets->block_list,water->id);
+		check(slabIndex>=0&&waterIndex>=0,"native water filter selection missing");
+		const VarType oldList=global::_app->setting_world_filter_list,oldEnabled=global::_app->setting_world_filter_enabled,oldMode=global::_app->setting_world_filter_mode,oldRoot=global::_app->world_import_world_root;
+		const IntType selected=ds_list_create();global::_app->setting_world_filter_list=selected;
+		auto blockIndex=[](int x,int y,int z){return y==64?1:((y==65&&z==4&&x>=2&&x<=4)?x:0);};
+		auto makeWorld=[&](const QString& folder,int version){
+			auto name=[](QDataStream& out,const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](QDataStream& out,quint8 type,const QByteArray& field){out<<type;name(out,field);};
+			auto integer=[&](QDataStream& out,const QByteArray& field,int value){tag(out,3,field);out<<qint32(value);};
+			auto string=[&](QDataStream& out,const QByteArray& field,const QByteArray& value){tag(out,8,field);name(out,value);};
+			QByteArray level;QDataStream out(&level,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			tag(out,10,"");tag(out,10,"Data");string(out,"LevelName","native water filter");integer(out,"version",19133);integer(out,"DataVersion",version);
+			integer(out,"SpawnX",8);integer(out,"SpawnY",64);integer(out,"SpawnZ",8);out<<quint8(0)<<quint8(0);
+			const QString levelFile=QDir(folder).filePath("level.dat");
+			check(QDir().mkpath(folder)&&Gzip::Compress(level,levelFile),"native water level write failed");remember(levelFile);
+			QByteArray data;QDataStream chunk(&data,QIODevice::WriteOnly);chunk.setByteOrder(QDataStream::BigEndian);
+			tag(chunk,10,"");integer(chunk,"DataVersion",version);integer(chunk,"xPos",0);integer(chunk,"zPos",0);integer(chunk,"yPos",0);string(chunk,"Status","full");
+			tag(chunk,9,"sections");chunk<<quint8(10)<<qint32(1);tag(chunk,1,"Y");chunk<<qint8(4);
+			tag(chunk,10,"block_states");tag(chunk,9,"palette");chunk<<quint8(10)<<qint32(5);
+			for(const auto& id:QVector<QByteArray>{"minecraft:air","minecraft:stone"}){string(chunk,"Name",id);chunk<<quint8(0);}
+			for(const bool wet:{true,false}){string(chunk,"Name","minecraft:oak_slab");tag(chunk,10,"Properties");string(chunk,"type","bottom");string(chunk,"waterlogged",wet?"true":"false");chunk<<quint8(0)<<quint8(0);}
+			string(chunk,"Name","minecraft:water");tag(chunk,10,"Properties");string(chunk,"level","0");chunk<<quint8(0)<<quint8(0);
+			QVector<quint64> words(256,0);for(int y=64;y<80;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){const int i=(y-64)*256+z*16+x;words[i/16]|=quint64(blockIndex(x,y,z))<<(4*(i%16));}
+			tag(chunk,12,"data");chunk<<qint32(words.size());for(quint64 word:words)chunk<<word;
+			chunk<<quint8(0);tag(chunk,10,"biomes");tag(chunk,9,"palette");chunk<<quint8(8)<<qint32(1);name(chunk,"minecraft:plains");chunk<<quint8(0);
+			tag(chunk,7,"SkyLight");chunk<<qint32(2048);QByteArray light(2048,char(255));check(chunk.writeRawData(light.constData(),light.size())==light.size(),"native water sky write failed");
+			chunk<<quint8(0);tag(chunk,9,"block_entities");chunk<<quint8(10)<<qint32(0);chunk<<quint8(0);
+			check(out.status()==QDataStream::Ok&&chunk.status()==QDataStream::Ok,"native water world NBT write failed");
+			const auto compressed=qCompress(data,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+			QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+			QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));
+			const auto file=QDir(folder).filePath("region/r.0.0.mca");write(file,header+record);remember(file);return file;
+		};
+
+		const int version=2975;
+		const auto world=directory.filePath("world"),file=makeWorld(world,version);
+		check(World::AddSave(world),"native water world discovery failed");
+		global::_app->world_import_world_root=StringType(world);
+		bool allExact=true;
+		struct Fixture{const char* label;bool enabled,keep,selectSlab,selectWater,expectedSlab,expectedWater,expectedFloor;};
+		const QVector<Fixture> fixtures{{"all",false,false,false,false,true,true,true},{"remove-slab",true,false,true,false,false,true,true},
+			{"keep-water",true,true,false,true,false,true,false},{"remove-water",true,false,false,true,true,false,true},
+			{"keep-slab",true,true,true,false,true,false,false},{"keep-both",true,true,true,true,true,true,false}};
+		for(const auto& fixture:fixtures)
+		{
+			ds_list_clear(selected);
+			if(fixture.selectSlab)ds_list_add({selected,slabIndex});if(fixture.selectWater)ds_list_add({selected,waterIndex});
+			global::_app->setting_world_filter_enabled=fixture.enabled;global::_app->setting_world_filter_mode=fixture.keep?e_block_filter_KEEP:e_block_filter_REMOVE;
+			World::ApplyFilter();
+			const bool expectWet=fixture.expectedSlab&&fixture.expectedWater;
+			check((Builder::filteredMcBlockIdObjMap.value("oak_slab")==slab)==fixture.expectedSlab&&
+				(Builder::filteredMcBlockIdObjMap.value("water")==water)==fixture.expectedWater&&World::waterRemoved==!fixture.expectedWater,"native water filter map differs");
+			bool wetBlock=false,wetWater=false,dryBlock=false,dryWater=false,waterBlock=false,floor=false;
+			{
+				Region preview(file,"overworld");preview.Load();
+				check(preview.loadStatus==Region::LOADED&&preview.chunks[0]&&!preview.chunks[0]->error&&preview.generated[Region::FIRST],"native water preview failed");
+				auto* section=preview.loadedSections[(4-CHUNK_SECTION_MIN)*REGION_SECTIONS_XZ];check(section,"native water preview section missing");
+				const auto wet=section->GetPreviewState({2,1,4},Region::FIRST),dry=section->GetPreviewState({3,1,4},Region::FIRST),water=section->GetPreviewState({4,1,4},Region::FIRST);
+				wetBlock=wet.IsBlock();wetWater=wet.IsWaterlogged();dryBlock=dry.IsBlock();dryWater=dry.IsWaterlogged();
+				waterBlock=water.IsBlock();floor=section->GetPreviewState({2,0,3},Region::FIRST).IsBlock();
+			}
+			const auto output=directory.filePath(QString(fixture.label)+".schem");
+			World::Open(QDir(QDir(world).filePath("region")),"overworld");check(World::regions.size()==1,"native water region missing");
+			World::ExportSchematic(WorldBox({2,64,3},{6,67,7}),output);World::Close();
+			QByteArray raw;check(Gzip::Decompress(StringType(output),raw),"native water export gzip failed");
+			NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=doc.Compound("Schematic");
+			check(sch->Short("Width")==4&&sch->Short("Height")==3&&sch->Short("Length")==4&&sch->Int("DataVersion")==version,"native water export dimensions/version changed");
+			auto* blocks=sch->Compound("Blocks");auto* palette=blocks->Compound("Palette");const auto& data=blocks->ByteArray("Data");
+			check(data.Size()==48,"native water export block count changed");
+			const QString slabDry="minecraft:oak_slab[type=bottom,waterlogged=false]",slabWet="minecraft:oak_slab[type=bottom,waterlogged=true]";
+			const QString air="minecraft:air";
+			for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+			{
+				QString expected=air;
+				if(y==64&&fixture.expectedFloor)expected="minecraft:stone";
+				else if(y==65&&z==4)
+				{
+					if(x==2&&fixture.expectedSlab)expected=expectWet?slabWet:slabDry;
+					else if(x==3&&fixture.expectedSlab)expected=slabDry;
+					else if(x==4&&fixture.expectedWater)expected="minecraft:water[level=0]";
+				}
+				check(palette->HasKey(StringType(expected))&&uint8_t(data.Value((y-64)*16+(z-3)*4+x-2))==palette->Int(StringType(expected)),"native water raw export differs");
+			}
+			for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native water source world modified");
+			const bool exact=wetWater==expectWet;
+			check(wetBlock==fixture.expectedSlab&&dryBlock==fixture.expectedSlab&&!dryWater&&waterBlock==fixture.expectedWater&&floor==fixture.expectedFloor,"native water preview positive control differs");
+			std::fprintf(stderr,"WATER_FILTER_CASE case=%s wet_block=%d wet_water=%d dry_block=%d dry_water=%d water_block=%d floor=%d raw=1 coordinates=1 source=1 exact=%d\n",fixture.label,int(wetBlock),int(wetWater),int(dryBlock),int(dryWater),int(waterBlock),int(floor),int(exact));std::fflush(stderr);
+			if(fixture.expectedSlab||!fixture.expectedWater)check(exact,"native water positive control failed");
+			allExact&=exact;
+		}
+		global::_app->setting_world_filter_list=oldList;global::_app->setting_world_filter_enabled=oldEnabled;global::_app->setting_world_filter_mode=oldMode;global::_app->world_import_world_root=oldRoot;
+		ds_list_destroy(selected);World::ApplyFilter();
+		std::fprintf(stderr,"WATER_FILTER_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
+		check(allExact,"native filtered slab preview retained water");
+		std::fprintf(stderr,"native water filter exact passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativeWaterFilterTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_WATER_FILTER_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native water filter startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||Region::loader->IsActive()||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeWaterFilter(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native water filter failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native water filter failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+
 	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -16829,6 +16960,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeGrassAliasTest())
 			return;
 		if (RunNativePathFilterTest())
+			return;
+		if (RunNativeWaterFilterTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

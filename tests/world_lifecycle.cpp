@@ -3,6 +3,7 @@
 #include "World/Schematic.hpp"
 #include "World/SchematicPaletteIndex.hpp"
 #include <cstring>
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include "Animation/ChannelCurves.hpp"
@@ -54,6 +55,8 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QDataStream>
+#include <memory>
 #include <cstdio>
 #include <exception>
 
@@ -248,6 +251,149 @@ namespace CppProject
 		check(high, high, 6);
 		check(low, low, 6);
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
+	}
+
+	static void CheckUniformPreviewFaces()
+	{
+		auto makeRegion=[](const QString& name) {
+			auto region=std::make_unique<Region>(name,"overworld");
+			std::memset(region->loadedSections,0,sizeof(region->loadedSections));
+			std::memset(region->chunkStatus,0,sizeof(region->chunkStatus));
+			region->loadStatus=Region::LOADED;
+			return region;
+		};
+		auto center=makeRegion("r.0.0.mca"),right=makeRegion("r.1.0.mca"),left=makeRegion("r.-1.0.mca"),
+			front=makeRegion("r.0.1.mca"),back=makeRegion("r.0.-1.mca");
+		center->adjacent[Region::RIGHT]=right.get(); right->adjacent[Region::LEFT]=center.get();
+		center->adjacent[Region::LEFT]=left.get(); left->adjacent[Region::RIGHT]=center.get();
+		center->adjacent[Region::FRONT]=front.get(); front->adjacent[Region::BACK]=center.get();
+		center->adjacent[Region::BACK]=back.get(); back->adjacent[Region::FRONT]=center.get();
+		auto add=[](Region& region,int x,int z) {
+			QByteArray bytes;
+			QDataStream out(&bytes,QIODevice::WriteOnly);
+			out.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& v) {out<<quint16(v.size());if(!v.isEmpty())out.writeRawData(v.constData(),v.size());};
+			auto tag=[&](quint8 type,const QByteArray& key){out<<type;name(key);};
+			auto integer=[&](const QByteArray& key,int v){tag(3,key);out<<qint32(v);};
+			auto str=[&](const QByteArray& key,const QByteArray& v){tag(8,key);name(v);};
+			auto array=[&](const QByteArray& key,const QByteArray& v){tag(7,key);out<<qint32(v.size());out.writeRawData(v.constData(),v.size());};
+			tag(10,"");integer("DataVersion",5009);integer("xPos",int(region.x)*REGION_SIZE_CHUNKS+x);
+			integer("zPos",int(region.z)*REGION_SIZE_CHUNKS+z);str("Status","minecraft:full");
+			const QByteArray ids[]={"minecraft:bedrock","minecraft:glass","minecraft:oak_leaves","minecraft:stone","minecraft:water","minecraft:uniform_fixture_unknown"};
+			tag(9,"sections");out<<quint8(10)<<qint32(6);
+			for(int y=0;y<6;++y)
+			{
+				tag(1,"Y");out<<qint8(y);
+				tag(10,"block_states");tag(9,"palette");
+				if(y<5){out<<quint8(8)<<qint32(1);name(ids[y]);}
+				else
+				{
+					out<<quint8(10)<<qint32(1);str("id",ids[y]);tag(10,"properties");
+					str("waterlogged","true");out<<quint8(0)<<quint8(0);
+				}
+				out<<quint8(0);
+				tag(10,"biomes");tag(9,"palette");out<<quint8(8)<<qint32(1);name("minecraft:forest");out<<quint8(0);
+				QByteArray sky(2048,char(0)),block(2048,char(0));
+				for(int k=0;k<2048;++k)
+				{
+					sky[k]=char((k*37+y*19+x*7+z*3)&255);
+					block[k]=char((k*23+y*13+x*5+z*11)&255);
+				}
+				array("SkyLight",sky);array("BlockLight",block);out<<quint8(0);
+			}
+			tag(9,"block_entities");out<<quint8(10)<<qint32(0)<<quint8(0);
+			if(out.status()!=QDataStream::Ok)throw QString("uniform preview fixture encoding failed");
+			const int slot=z*REGION_SIZE_CHUNKS+x;
+			if(region.chunks[slot])throw QString("duplicate uniform preview fixture chunk");
+			auto* chunk=new Chunk(&region,bytes,WorldBox(),slot);
+			region.chunks[slot]=chunk;
+			if(chunk->error)throw QString("uniform preview fixture parsing failed");
+			return chunk;
+		};
+		QVector<Chunk*> chunks;
+		const int positions[][2]={{0,0},{31,0},{31,31},{0,31},{0,16},{31,16},{16,0},{16,31}};
+		for(const auto& p:positions)
+		{
+			chunks.append(add(*center,p[0],p[1]));
+			if(!p[0])add(*left,31,p[1]);
+			if(p[0]==31)add(*right,0,p[1]);
+			if(!p[1])add(*back,p[0],31);
+			if(p[1]==31)add(*front,p[0],0);
+		}
+		QVector<Section*> uniform;
+		QVector<uint16_t> styleIndices;
+		for(auto* chunk:chunks)
+		for(IntType slot=0;slot<CHUNK_SECTIONS;++slot)
+		{
+			auto* section=chunk->sections[slot];
+			if(!section)throw QString("uniform preview fixture section missing");
+			const int y=int(slot)+CHUNK_SECTION_MIN;
+			const auto& p=section->preview;
+			if(y<0||y>=6)
+			{
+				if(p.hasBlocks||p.blockStyleIndices.Size()||p.states.Size())
+					throw QString("uniform preview fixture unexpected nonempty placeholder");
+				continue;
+			}
+			const char* ids[]={"bedrock","glass","oak_leaves","stone","water","uniform_fixture_unknown"};
+			const uint16_t style=Preview::filteredMcBlockIdStyleIndexMap.value(StringType(ids[y]));
+			const bool wet=y==5;
+			if((y!=1&&!wet&&!style)||(wet&&style)||style>=BlockStyle::blockStyles.Size())
+				throw QString("uniform preview fixture missing expected mapped material at y=%1").arg(y);
+			if(p.hasBlocks!=(style!=0||wet)||p.singleBlockStyle!=BlockStyle::blockStyles.Value(style)||
+				p.singleState.IsBlock()!=(style!=0)||p.singleState.IsWaterlogged()!=wet||
+				p.blockStyleIndices.Size()||p.states.Size()!=SECTION_SIZE3)
+				throw QString("uniform preview fixture y=%1 lost resolved singleton or varying light: style=%2 blocks=%3 styles=%4 states=%5")
+					.arg(y).arg(style).arg(int(p.hasBlocks)).arg(qint64(p.blockStyleIndices.Size())).arg(qint64(p.states.Size()));
+			if(y==1&&uniform.size()==1)
+				std::fprintf(stderr,"uniform preview glass resolved style=%u blocks=%d light states=%lld\n",
+					unsigned(style),int(p.hasBlocks),static_cast<long long>(p.states.Size()));
+			uniform.append(section);styleIndices.append(style);
+		}
+		if(uniform.size()!=48)throw QString("uniform preview fixture coverage incomplete");
+		bool hidden=false,wetAir=false,solid=false,transparent=false;
+		for(auto* section:uniform)
+		{
+			const auto& p=section->preview;
+			hidden|=p.hideBedrock&&p.singleBlockStyle==BlockStyle::bedrockStyle;
+			wetAir|=!p.singleState.IsBlock()&&p.singleState.IsWaterlogged();
+			solid|=p.singleState.IsBlock()&&p.singleState.IsSolid();
+			transparent|=p.singleState.IsBlock()&&!p.singleState.IsSolid();
+		}
+		if(!hidden||!wetAir||!solid||!transparent)throw QString("uniform preview fixture material flags missing");
+		auto snapshot=[&](Region::GenerateMode mode) {
+			QVector<QByteArray> output;
+			qint64 indices=0;
+			for(auto* chunk:chunks)
+			{
+				for(auto& mesh:chunk->meshes){mesh.vertices.Reset();mesh.indices.Reset();}
+				chunk->GeneratePreview(mode);
+				for(const auto& mesh:chunk->meshes)
+				{
+					for(IntType i=0;i<mesh.indices.Size();++i)
+						if(mesh.indices.Value(i)>=uint32_t(mesh.vertices.Size()))throw QString("uniform preview invalid index");
+					indices+=mesh.indices.Size();
+					output.append(QByteArray(reinterpret_cast<const char*>(mesh.vertices.Data()),int(mesh.vertices.SizeInBytes())));
+					output.append(QByteArray(reinterpret_cast<const char*>(mesh.indices.Data()),int(mesh.indices.SizeInBytes())));
+				}
+			}
+			if(!indices)throw QString("uniform preview fixture empty");
+			return output;
+		};
+		for(int mode=0;mode<Region::GenerateModeAmount;++mode)
+		{
+			const auto expected=snapshot(Region::GenerateMode(mode));
+			for(int i=0;i<uniform.size();++i)
+			{
+				auto& p=uniform[i]->preview;
+				p.blockStyleIndices.Alloc(SECTION_SIZE3,false);
+				std::fill_n(p.blockStyleIndices.data,SECTION_SIZE3,styleIndices[i]);
+			}
+			const auto expanded=snapshot(Region::GenerateMode(mode));
+			for(auto* section:uniform)section->preview.blockStyleIndices.FreeData();
+			if(expected!=expanded)throw QString("singleton and expanded uniform preview geometry differ");
+		}
+		std::fprintf(stderr,"uniform preview singleton and expanded geometry verified across all boundaries\n");
 	}
 
 	static void CheckPlayerOrder(const QString& root)
@@ -16286,6 +16432,7 @@ static bool RunNativeFilledFrameTest()
 					if (global::_app->window_state != "")
 						return;
 					CheckPreviewVertexReuse();
+					CheckUniformPreviewFaces();
 					CheckPlayerOrder(root);
 					popup_close(scope);
 					project_reset(scope);

@@ -765,6 +765,61 @@ namespace CppProject
 		}
 	}
 
+	void Section::GenerateFacesUniform(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
+	{
+		const BlockStyle* style=preview.singleBlockStyle;
+		if(preview.hideBedrock&&style==BlockStyle::bedrockStyle)return;
+		const bool solid=preview.singleState.IsSolid();
+		auto& mesh=chunk->meshes[solid?Region::DEFAULT:Region::TRANSPARENT];
+		const bool varying=preview.states.Size()!=0;
+		for(uint8_t y=0;y<SECTION_SIZE;++y)
+		for(uint8_t z=startPos.z;z<endPos.z;++z)
+		{
+			uint8_t startX=startPos.x,stepX=1;
+			if(y>0&&y<SECTION_SIZEM1&&z>0&&z<SECTION_SIZEM1)
+			{
+				if(startX>0)startX=SECTION_SIZEM1;
+				stepX=SECTION_SIZEM1;
+			}
+			for(uint8_t x=startX;x<endPos.x;x+=stepX)
+			{
+				PreviewState states[Chunk::FaceDirectionAmount];
+				uint8_t directions=0;
+				auto check=[&](uint8_t dir,const WorldVec& pos) {
+					const PreviewState adjacent=region->GetPreviewState(preview.regionPos+pos,mode);
+					if(adjacent.IsSolid())return;
+					if(!solid&&(adjacent.IsBlock()||adjacent.IsWaterlogged()))return;
+					states[dir]=adjacent;
+					directions|=1<<dir;
+				};
+				if(x==SECTION_SIZEM1)check(Chunk::RIGHT,{x+1,y,z});
+				if(x==0)check(Chunk::LEFT,{x-1,y,z});
+				if(y==SECTION_SIZEM1)check(Chunk::TOP,{x,y+1,z});
+				if(y==0)check(Chunk::BOTTOM,{x,y-1,z});
+				if(z==SECTION_SIZEM1)check(Chunk::FRONT,{x,y,z+1});
+				if(z==0)check(Chunk::BACK,{x,y,z-1});
+				if(!directions)continue;
+
+				const uint16_t blockIndex=y*SECTION_SIZE2+z*SECTION_SIZE+x;
+				const PreviewState state=varying?preview.states[blockIndex]:preview.singleState;
+				uint16_t biomeIndex=0;
+				if(style->tint)
+					biomeIndex=preview.biomeIndices.Size()?
+						preview.biomeIndices.Value(BiomeSampleIndex(preview.biomeIndices.Size(),x,y,z)):preview.singleBiomeIndex;
+				const IntType faceDataIndex=y*chunk->faceDataSizeXZ+(z-startPos.z)*chunk->faceDataSizeX+(x-startPos.x);
+				auto& faceData=mesh.faceData[chunkIndex][faceDataIndex];
+				mesh.faceDirections[chunkIndex]|=directions;
+				for(uint8_t dir=0;dir<Chunk::FaceDirectionAmount;++dir)
+				{
+					if(!(directions&(1<<dir)))continue;
+					uint16_t texPos=(dir==Chunk::TOP?style->topPos:style->sidePos)+biomeIndex;
+					uint8_t light=std::max(state.GetLight(),blockFaceBaseLight[dir])+std::min(states[dir].GetLight()*2.5,37.0);
+					faceData.blockData[dir]=(texPos<<6)|light;
+				}
+			}
+		}
+	}
+
 	void Section::ParsePaletteIndices(const Heap<int64_t>& dataArray, Heap<uint16_t>& paletteIndices, IntType paletteSize, Chunk::Format format, IntType minBits)
 	{
 		if (!DecodePaletteIndices(dataArray.Data(), dataArray.Size(), paletteIndices.data, paletteIndices.Size(),

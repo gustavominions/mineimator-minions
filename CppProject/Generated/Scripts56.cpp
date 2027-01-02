@@ -807,8 +807,6 @@ namespace CppProject
 								if (normal != null_)
 								{
 									hitboundingbox = true;
-									for (IntType a = X_; a <= Z_; a++)
-										idVar(pt, pos)[a] = clamp(idVar(pt, pos).Value(a), boxstart.Value(a), boxend.Value(a));
 									idVar(pt, angle) = vec3_reflect(idVar(pt, angle), normal);
 									idVar(pt, angle_speed) *= idVar(idVar(pt, type), bounce_factor);
 								}

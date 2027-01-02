@@ -60,6 +60,7 @@
 #include <memory>
 #include <cstdio>
 #include <exception>
+#include "native_preview_upload_diagnostic.hpp"
 
 namespace CppProject
 {
@@ -16630,6 +16631,7 @@ static bool RunNativeFilledFrameTest()
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeRegionUploadDiagnostic()) return;
 		if (RunNativeFilledFrameTest())
 			return;
 		if (RunNativeOrdinaryIdReferenceTest())

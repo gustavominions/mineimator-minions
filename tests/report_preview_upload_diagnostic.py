@@ -1,0 +1,94 @@
+from pathlib import Path
+from statistics import median
+import hashlib
+import json
+import re
+import sys
+
+def require(ok,msg):
+    if not ok:raise SystemExit(msg)
+
+lines=Path(sys.argv[1]).read_text(encoding="utf-8",errors="replace").splitlines()
+cases=("tiny","terrain","dense","mixed")
+passes={}
+results={}
+fields=("generated","changed","total","delta","baseline_upload","cpu_upload","gpu_copy","allocated","retained","peak","load_ns","mesh_ns","submit_ns","completion_ns")
+for line in lines:
+    if line.startswith("PREVIEW_UPLOAD_PASS "):
+        m=re.fullmatch(r"PREVIEW_UPLOAD_PASS (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) generated=(\d+) changed=(\d+) total=(\d+) delta=(\d+) baseline_upload=(\d+) cpu_upload=(\d+) gpu_copy=(\d+) allocated=(\d+) retained=(\d+) peak=(\d+) load_ns=(\d+) mesh_ns=(\d+) submit_ns=(\d+) completion_ns=(\d+) raw=1 gpu_readback=1 pixels=1",line)
+        require(m is not None,"invalid upload pass")
+        name,*nums=m.groups()
+        batched,compare,sample,variant,n,*values=map(int,nums)
+        require(name in cases and batched in (0,1) and compare in (1,2) and sample<(4 if batched else 12) and n<(1 if batched else 5),"invalid pass schedule")
+        require(variant==(compare if sample%4 in (1,2) else 0),"non-ABBA upload schedule")
+        key=name,batched,compare,sample
+        row=passes.setdefault(key,{})
+        require(n not in row,"duplicate upload pass")
+        v=dict(zip(fields,values))
+        require(v["generated"]==(9 if batched else (1,2,3,6,9)[n]) and 1<=v["changed"]<=2 and v["total"]>=v["baseline_upload"]>=v["delta"]>0,"invalid upload inventory")
+        require(v["cpu_upload"]==(v["delta"] if variant else v["baseline_upload"]) and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
+        require(all(v[x]>0 for x in ("load_ns","mesh_ns","submit_ns","completion_ns")),"invalid measured timings")
+        if variant==0:require(v["gpu_copy"]==0 and v["retained"]==v["total"],"wrong baseline storage")
+        if variant==1:require(v["retained"]==v["total"],"wrong exact-copy storage")
+        if n==0:require(v["cpu_upload"]==v["total"]==v["retained"] and v["gpu_copy"]==0,"wrong initial upload")
+        row[n]=v
+    elif line.startswith("PREVIEW_UPLOAD_RESULT "):
+        m=re.fullmatch(r"PREVIEW_UPLOAD_RESULT (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) final=(\d+) unique=(\d+) cpu_upload=(\d+) gpu_copy=(\d+) allocated=(\d+) retained=(\d+) peak=(\d+) source=1 final_free=1 nochange=1 source_sha=([0-9a-f]{64}) geometry_sha=([0-9a-f]{64})",line)
+        require(m is not None,"invalid upload result")
+        name,*values,source,geometry=m.groups()
+        batched,compare,sample,variant,final,unique,cpu,gpu,allocated,retained,peak=map(int,values)
+        key=name,batched,compare,sample
+        require(key not in results and final==unique>0 and cpu>=unique and retained>=final,"wrong upload result")
+        results[key]={"variant":variant,"final":final,"unique":unique,"cpu_upload":cpu,"gpu_copy":gpu,
+                      "allocated":allocated,"retained":retained,"peak":peak,"source_sha":source,"geometry_sha":geometry}
+
+expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in (1,2) for sample in range(4 if batched else 12)}
+require(lines.count("PREVIEW_UPLOAD_DONE exact=1")==1 and set(results)==expected and set(passes)==expected,"missing native pass/result")
+root=Path(sys.argv[2]);output={}
+for name in cases:
+    dirs=list(root.glob(f"preview-upload-{name}-*"))
+    require(len(dirs)==1,"missing native artifact directory")
+    d=dirs[0]
+    paths=[d/"level.dat"]+[d/"dimensions/minecraft/overworld/region"/f"r.{x}.{z}.mca" for x,z in ((0,0),(1,0),(-1,0),(0,1),(0,-1))]
+    digest=hashlib.sha256()
+    for path in paths:digest.update(path.read_bytes())
+    source=digest.hexdigest();output[name]={}
+    for batched in (0,1):
+        n=4 if batched else 12
+        output[name][str(batched)]={}
+        ref_png={}
+        ref_geo=None
+        for compare in (1,2):
+            rows=[]
+            for sample in range(n):
+                key=name,batched,compare,sample
+                p=passes[key];r=results[key]
+                require(set(p)==set(range(1 if batched else 5)),"missing actual pass")
+                previous=0
+                for i,v in p.items():
+                    require(previous+v["delta"]==v["total"],"append inventory changed")
+                    previous=v["total"]
+                    a=(d/f"preview-{batched}-{compare}-{sample}-{i}-a.png").read_bytes()
+                    b=(d/f"preview-{batched}-{compare}-{sample}-{i}-b.png").read_bytes()
+                    require(a==b and a.startswith(b"\x89PNG\r\n\x1a\n"),"repeat actual PNG differs")
+                    if i in ref_png:require(ref_png[i]==a,"actual A/B PNG file differs")
+                    else:ref_png[i]=a
+                    if i==0 and compare==1 and sample==0:
+                        require(a!=(d/f"preview-{batched}-{compare}-{sample}-{i}-empty.png").read_bytes(),"blank control missing")
+                require(r["source_sha"]==source,"archived source bytes differ")
+                if ref_geo is None:ref_geo=r["geometry_sha"]
+                else:require(r["geometry_sha"]==ref_geo,"final exact geometry differs")
+                require(previous==r["final"] and sum(v["cpu_upload"] for v in p.values())==r["cpu_upload"] and sum(v["gpu_copy"] for v in p.values())==r["gpu_copy"] and
+                        sum(v["allocated"] for v in p.values())==r["allocated"] and p[max(p)]["retained"]==r["retained"] and max(v["peak"] for v in p.values())==r["peak"],"actual totals differ")
+                rows.append({**r,"passes":p,"cpu_submit_ms":sum(v["submit_ns"] for v in p.values())/1e6,
+                             "completion_wait_ms":sum(v["completion_ns"] for v in p.values())/1e6})
+            total=lambda x:x["cpu_submit_ms"]+x["completion_wait_ms"]
+            pairs=[(total(rows[i])+total(rows[i+3]))/(total(rows[i+1])+total(rows[i+2])) for i in range(0,n,4)]
+            summary={}
+            for variant in (0,compare):
+                selected=[x for x in rows if x["variant"]==variant]
+                summary[str(variant)]={k:median(x[k] for x in selected) for k in ("cpu_submit_ms","completion_wait_ms","cpu_upload","gpu_copy","allocated","retained","peak","final","unique")}
+                summary[str(variant)]["combined_ms"]=median(total(x) for x in selected)
+                summary[str(variant)]["combined_p95_ms"]=sorted(total(x) for x in selected)[(95*len(selected)+99)//100-1]
+            output[name][str(batched)][str(compare)]={"median_pair_speedup":median(pairs),"pairs":pairs,"summary":summary,"rows":rows}
+print(json.dumps({"cases":output,"timing_contract":"cpu submit wall plus post-submit completion wait wall; not raw GPU timestamps; peak logical API envelope old resident plus all newly allocated in pass, not physical VRAM"},indent=2))

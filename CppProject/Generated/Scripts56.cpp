@@ -511,6 +511,7 @@ namespace CppProject
 					withOne (Object, pt, self->id)
 						instance_destroy(self);
 					
+					--i;
 					continue;
 				}
 				if (sBool(is_timeline) && idVar(idVar(pt, creator), value).Value(e_value_FREEZE) > 0)

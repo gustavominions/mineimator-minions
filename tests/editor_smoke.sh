@@ -224,7 +224,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_legacy_skin_maps.py" --disposable-editor "$port" --output-directory "$run/legacy-skin-maps" | tee "$smoke/legacy-skin-maps.log"
   grep -F 'native legacy standalone and modern PBR skin positive controls exact' "$smoke/legacy-skin-maps.log"
   grep -F 'native legacy pack skin maps preserve exact mirrored limbs and reopen' "$smoke/legacy-skin-maps.log"
-  python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port" --translate-fallback
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_transforms.py" --disposable-editor "$port"

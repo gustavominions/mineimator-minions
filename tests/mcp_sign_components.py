@@ -14,6 +14,7 @@ from mcp_world_export import be, tag, compound, number, text, array, container, 
 parser=argparse.ArgumentParser()
 parser.add_argument("--disposable-editor",required=True,type=int)
 parser.add_argument("--sign-output",type=Path)
+parser.add_argument("--translate-fallback",action="store_true")
 opts=parser.parse_args()
 url=f"http://127.0.0.1:{opts.disposable_editor}/mcp"
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -56,7 +57,13 @@ def call(name, /, *, image=False, **args):
 
 
 def component(value):
-    tags=[text("text",value["text"])]
+    if "text" in value:
+        tags=[text("text",value["text"])]
+    elif "selector" in value:
+        tags=[text("selector",value["selector"])]
+    else:
+        tags=[text("translate",value["translate"]),text("fallback",value["fallback"]),
+              nlist("with",10,[component(v) for v in value["with"]])]
     for key in ("bold","italic"):
         if key in value:
             tags.append(number(key,int(value[key]),1))
@@ -78,9 +85,9 @@ def face_data(name,lines,modern,complex_text):
                      number("has_glowing_text",0,1))
 
 
-def schematic(modern,version=None,include_version=True):
+def schematic(modern,version=None,include_version=True,cases=None):
     entities=[]
-    for x,faces,complex_text in ((0,literal,False),(8,styled,True)):
+    for x,faces,complex_text in (cases if cases is not None else ((0,literal,False),(8,styled,True))):
         data=[face_data(name,lines,modern,complex_text) for name,lines in faces.items()]
         entities.append(compound(text("Id","minecraft:sign"),tag(11,"Pos",be("iiii",3,x,0,0)),
                                  container("Data",*data,number("is_waxed",0,1))))
@@ -136,17 +143,38 @@ def sign_states(document,spacing=128):
     return signs
 
 
-def exercise(directory,modern,label=None,version=None,include_version=True):
+def exercise(directory,modern,label=None,version=None,include_version=True,cases=None,history=False):
     if label is None:
         label="modern" if modern else "legacy"
     source=directory/(label+".schem")
-    source.write_bytes(gzip.compress(schematic(modern,version,include_version),mtime=0))
+    source.write_bytes(gzip.compress(schematic(modern,version,include_version,cases),mtime=0))
     source_bytes=source.read_bytes()
     call("project_action",action="new",name=label,folder=str(directory/label))
     assert call("get_app_state")["assets_ready"]
     imported=call("import_asset_to_scene",path=str(source))
     assert imported["ok"] and imported["created_count"]>=1,imported
     wait_ready(source.name)
+    if history:
+        from mcp_world_export import read_nbt
+        raw=read_nbt(gzip.decompress(source_bytes))
+        sch=raw.get("Schematic",raw)
+        assert sch["DataVersion"]==(5009 if modern else 3700),sch
+        entries=sch["Blocks"]["BlockEntities"]
+        assert len(entries)==2,entries
+        for entry,(_,faces,_) in zip(entries,cases):
+            for side,lines in faces.items():
+                messages=entry["Data"][side+"_text"]["messages"]
+                assert (messages if modern else [json.loads(m) for m in messages])==lines,(label,side,messages,lines)
+        first=Path(call("project_action",action="save")["path"])
+        original=[{"position":p[0],"faces":p[2]} for p in sign_states(json.loads(first.read_bytes()))]
+        assert call("history_action",action="undo")["ok"]
+        assert all(Path(r["filename"]).name!=source.name for r in call("list_resources")["resources"])
+        assert call("history_action",action="redo")["ok"]
+        wait_ready(source.name)
+        second=Path(call("project_action",action="save")["path"])
+        assert [{"position":p[0],"faces":p[2]} for p in sign_states(json.loads(second.read_bytes()))]==original
+        assert source.read_bytes()==source_bytes
+        print("SIGN_TRANSLATE_SOURCE case="+label+" args=1 history=1 source=1",flush=True)
     call("set_playback",marker=0,playing=False)
     call("set_environment",sunlight_strength=0,ambient_color="#FFFFFF",sky_color="#101010",
          ground_show=False,sky_clouds_show=False,fog_show=False)
@@ -175,7 +203,26 @@ def exercise(directory,modern,label=None,version=None,include_version=True):
     assert source.read_bytes()==source_bytes
     assert call("project_action",action="open",path=str(saved))["loaded"]
     wait_ready(source.name)
-    assert [{"position":p[0],"faces":p[2]} for p in sign_states(json.loads(saved.read_bytes()))]==rows
+    reopened=sign_states(json.loads(saved.read_bytes()))
+    assert [{"position":p[0],"faces":p[2]} for p in reopened]==rows
+    if history:
+        assert [p[1] for p in reopened]==[p[1] for p in signs]
+        for variant,(pos,sid,_) in enumerate(reopened):
+            for _,other,_ in reopened:
+                call("set_timeline_flags",save_id=other,hide=other!=sid)
+            center=[pos[0],pos[1],pos[2]+10]
+            for direction,offset in (("neg-y",(0,-32,0)),("neg-x",(-32,0,0)),
+                                     ("pos-x",(32,0,0)),("pos-y",(0,32,0))):
+                call("camera_look_at",save_id=camera,pos=[a+b for a,b in zip(center,offset)],target=center)
+                assert call("render_camera_frame",image=True,camera_save_id=camera,renderer="standard",
+                            frame=0,width=192,height=128,samples=1)==images[(variant,direction)]
+        for _,sid,_ in reopened:
+            call("set_timeline_flags",save_id=sid,hide=False)
+        assert source.read_bytes()==source_bytes
+        if opts.sign_output:
+            opts.sign_output.mkdir(parents=True,exist_ok=True)
+            (opts.sign_output/(label+".schem")).write_bytes(source_bytes)
+            (opts.sign_output/(label+".miproject")).write_bytes(saved.read_bytes())
     return rows,images
 
 
@@ -252,6 +299,84 @@ def exercise_mixed(directory):
     return rows
 
 
+
+def translated(fallback,args,extra=None):
+    value={"translate":"minions.qa.missing.translation","fallback":fallback,"with":args}
+    if extra is not None:
+        value["extra"]=extra
+    return value
+
+
+def exercise_translate(directory):
+    target={
+        "front":[{"text":"control front"},
+                 translated("Owner: %s %%",[{"text":"Alice"}]),
+                 translated("Pair %2$s / %1$s",[{"text":"A"},{"text":"B"}]),
+                 {"text":"literal %s"}],
+        "back":[{"text":"control back"},
+                translated("Door: %s",[{"text":"North","extra":[{"text":"!"}]}]),
+                translated("Items %s + %s",[{"text":"red"},{"text":"blue"}],[{"text":"."}]),
+                {"text":"literal %1$s"}],
+    }
+    wanted={"front":"control front\nOwner: Alice %\nPair B / A\nliteral %s",
+            "back":"control back\nDoor: North!\nItems red + blue.\nliteral %1$s"}
+    old={"front":"control front\nOwner: %s %%\nPair %2$s / %1$s\nliteral %s",
+         "back":"control back\nDoor: %s\nItems %s + %s.\nliteral %1$s"}
+    reference={key:[{"text":line} for line in value.split("\n")] for key,value in wanted.items()}
+    guard={
+        "front":[{"text":"control front"},
+                 translated("Broken %d",[{"text":"Alice"}]),
+                 translated("Missing %2$s",[{"text":"A"}]),
+                 translated("100%%",[])],
+        "back":[{"text":"control back"},
+                translated("Dynamic %s",[{"selector":"@p"}]),
+                translated("Zero %0$s",[{"text":"A"}]),
+                translated("Trailing %",[])],
+    }
+    guarded={"front":"control front\nBroken %d\nMissing %2$s\n100%",
+             "back":"control back\nDynamic %s\nZero %0$s\nTrailing %"}
+    guard_reference={key:[{"text":line} for line in value.split("\n")] for key,value in guarded.items()}
+    all_exact=True
+    previous={}
+    previous_guard=None
+    for modern in (False,True):
+        version="modern" if modern else "legacy"
+        control,control_images=exercise(directory,modern,"translate-reference-"+version,cases=((0,reference,True),(8,styled,True)),history=True)
+        actual,actual_images=exercise(directory,modern,"translate-actual-"+version,cases=((0,target,True),(8,styled,True)),history=True)
+        assert control[0]["faces"]==wanted and control[1]==actual[1] and control[1]["faces"]==expected[1],(control,actual)
+        assert control[0]["position"]==actual[0]["position"],(control,actual)
+        assert all(control_images[(1,d)]==actual_images[(1,d)] for d in ("neg-y","neg-x","pos-x","pos-y"))
+        if previous:
+            assert previous["control"]==control and previous["actual"]==actual
+            assert previous["control_images"]==control_images and previous["actual_images"]==actual_images
+        previous=dict(control=control,actual=actual,control_images=control_images,actual_images=actual_images)
+        text_exact=actual[0]["faces"]==wanted
+        image_exact=all(control_images[(0,d)]==actual_images[(0,d)] for d in ("neg-y","neg-x","pos-x","pos-y"))
+        assert text_exact==image_exact,(text_exact,image_exact)
+        if not text_exact:
+            assert actual[0]["faces"]==old,(actual,old)
+            delta=sum(control_images[(0,d)]!=actual_images[(0,d)] for d in ("neg-y","neg-x","pos-x","pos-y"))
+            assert delta>=2,delta
+        else:
+            delta=0
+        print(f"SIGN_TRANSLATE case={version} text={int(text_exact)} pixels={int(image_exact)} changed_views={delta} positive=1 geometry=1 reopen=1",flush=True)
+        if opts.sign_output:
+            (opts.sign_output/f"translate-{version}.json").write_text(json.dumps({"control":control,"actual":actual,
+                "control_png":{str(k):hashlib.sha256(v).hexdigest() for k,v in control_images.items()},
+                "actual_png":{str(k):hashlib.sha256(v).hexdigest() for k,v in actual_images.items()}},indent=2),encoding="utf-8")
+        all_exact &= text_exact and image_exact
+        guard_control,guard_control_images=exercise(directory,modern,"translate-guard-reference-"+version,cases=((0,guard_reference,True),(8,styled,True)),history=True)
+        guard_actual,guard_actual_images=exercise(directory,modern,"translate-guard-actual-"+version,cases=((0,guard,True),(8,styled,True)),history=True)
+        assert guard_control==guard_actual and guard_actual[0]["faces"]==guarded,(guard_control,guard_actual)
+        assert guard_control_images==guard_actual_images
+        if previous_guard is not None:
+            assert previous_guard==(guard_actual,guard_actual_images)
+        previous_guard=(guard_actual,guard_actual_images)
+        print(f"SIGN_TRANSLATE_GUARD case={version} malformed=1 missing=1 dynamic=1 escaped=1 pixels=1",flush=True)
+    print(f"SIGN_TRANSLATE_RESULT exact={int(all_exact)}",flush=True)
+    assert all_exact,"native sign fallback lost static translation arguments"
+
+
 assert call("get_app_state")["assets_ready"]
 with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     directory=Path(tmp)
@@ -276,4 +401,6 @@ with tempfile.TemporaryDirectory(prefix="minions-sign-components-") as tmp:
     assert modern_images==legacy_images,review
     assert boundary==legacy and boundary_images==legacy_images,review
     assert unknown==legacy and unknown_images==legacy_images,review
-print("native versioned sign literal and structured component text preserves both rendered sides",flush=True)
+    print("native versioned sign literal and structured component text preserves both rendered sides",flush=True)
+    if opts.translate_fallback:
+        exercise_translate(directory)

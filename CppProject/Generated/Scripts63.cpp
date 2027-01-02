@@ -18,6 +18,8 @@
 #include "Render/CameraLensService.hpp"
 #include <algorithm>
 #include <vector>
+#include <QHash>
+#include <QElapsedTimer>
 
 namespace CppProject
 {
@@ -616,6 +618,48 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct ProjectItemSlotIndex
+	{
+		const ArrType& sheets;
+		QHash<IntType, IntType> byName;
+		bool built = false, valid = true;
+		IntType inventory = 0;
+
+		IntType Find(const VarType& name)
+		{
+			if (!name.IsString())
+				return minecraft_assets_texture_picker_slot_find(name, sheets);
+			if (!built)
+			{
+				built = true;
+				for (IntType i = 0; i < sheets.Size(); ++i)
+				{
+					const auto* list = FindList(sheets.Value(i).ToInt());
+					if (!list) { valid = false; break; }
+					inventory += list->vec.size();
+				}
+				if (valid)
+				{
+					byName.reserve(inventory);
+					IntType slot = 0;
+					for (IntType i = 0; i < sheets.Size() && valid; ++i)
+					{
+						const auto* list = FindList(sheets.Value(i).ToInt());
+						for (const auto& entry : list->vec)
+						{
+							if (!entry.value.IsString()) { valid = false; break; }
+							const IntType id = entry.value.Str().GetId();
+							if (!byName.contains(id))
+								byName.insert(id, slot);
+							++slot;
+						}
+					}
+				}
+			}
+			return valid ? byName.value(name.Str().GetId(), -1) : minecraft_assets_texture_picker_slot_find(name, sheets);
+		}
+	};
+
 	void project_load_update(ScopeAny self)
 	{
 		withAll (obj_resource, self->id)
@@ -675,6 +719,17 @@ namespace CppProject
 			
 			tl_update_list(self);
 		}
+		const bool benchSlots = qgetenv("MINEIMATOR_ITEM_LOAD_BENCH") == "1";
+		const QString benchFile = sVar(project_file).ToStr().QStr();
+		const bool indexedSlots = benchSlots && benchFile.contains("slot-indexed-");
+		const auto& itemSheets = static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list;
+		ProjectItemSlotIndex itemSlots{itemSheets};
+		qint64 itemNs = 0;
+		IntType itemQueries = 0;
+		auto findItemSlot = [&](const VarType& name) {
+			if (benchSlots) ++itemQueries;
+			return indexedSlots ? itemSlots.Find(name) : minecraft_assets_texture_picker_slot_find(name, itemSheets);
+		};
 		withAll (obj_timeline, self->id)
 		{
 			if (!self->loaded)
@@ -714,17 +769,20 @@ namespace CppProject
 			}
 			if (self->type == e_tl_type_ITEM)
 			{
+				QElapsedTimer timer;
+				if (benchSlots) timer.start();
 				for (IntType i = IntType(0); i < ds_list_size(self->keyframe_list); i++)
 				{
 					withOne (obj_keyframe, DsList(self->keyframe_list).Value(i), self->id)
 					{
 						if (self->value.Value(e_value_ITEM_NAME) != /*""*/ STR(0))
-							self->value[e_value_ITEM_SLOT] = minecraft_assets_texture_picker_slot_find(self->value.Value(e_value_ITEM_NAME), static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list);
+							self->value[e_value_ITEM_SLOT] = findItemSlot(self->value.Value(e_value_ITEM_NAME));
 						if (self->value.Value(e_value_ITEM_SLOT) < IntType(0))
-							self->value[e_value_ITEM_SLOT] = minecraft_assets_texture_picker_slot_find(default_item, static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list);
+							self->value[e_value_ITEM_SLOT] = findItemSlot(default_item);
 					}
 					
 				}
+				if (benchSlots) itemNs += timer.nsecsElapsed();
 			}
 			tl_update(ScopeAny(self));
 			tl_update_values(ScopeAny(self));
@@ -740,6 +798,13 @@ namespace CppProject
 				global::pattern_update.Arr().Append(self->id);
 		}
 		
+		if (benchSlots && itemQueries > 0)
+		{
+			IntType inventory = 0;
+			for (IntType i=0;i<itemSheets.Size();++i)
+				inventory += ds_list_size(itemSheets.Value(i).ToInt());
+			DEBUG(QString("ITEM_SLOT_LOAD mode=%1 queries=%2 names=%3 ns=%4 valid=%5 indexed_names=%6 file=%7").arg(indexedSlots ? "indexed" : "legacy").arg(itemQueries).arg(inventory).arg(itemNs).arg(itemSlots.valid).arg(itemSlots.byName.size()).arg(QFileInfo(benchFile).fileName()));
+		}
 		withAll (obj_timeline, self->id)
 		{
 			if (self->type == e_tl_type_PATH)

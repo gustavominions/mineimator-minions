@@ -326,7 +326,8 @@ def exercise(world, generated, port, project):
         failure = call("project_action",action="save",path=str(clone_project),expect_error=True)
         assert entry["filename"] in failure["content"][0]["text"], failure
         assert not clone_project.exists()
-        assert call("get_app_state") == before_copy
+        after_copy = call("get_app_state")
+        assert after_copy == before_copy, (before_copy, after_copy)
         assert all(path.read_bytes() == data for path,data in source_files.items())
         clone_snapshot = destination / entry["filename"]
         clone_snapshot.parent.mkdir(parents=True, exist_ok=True)
@@ -336,7 +337,8 @@ def exercise(world, generated, port, project):
             Path(str(clone_snapshot) + ".meshcache").write_bytes(cache.read_bytes())
         assert call("project_action",action="save",path=str(clone_project))["saved"]
         assert clone_project.is_file() and clone_snapshot.read_bytes() == snapshot_bytes
-        assert call("get_app_state") == before_copy
+        after_copy = call("get_app_state")
+        assert after_copy == before_copy, (before_copy, after_copy)
         assert all(path.read_bytes() == data for path,data in source_files.items())
         assert call("project_action",action="open",path=str(clone_project))["loaded"]
         assert wait_archived(clone_project)["type_id"] == original_resource["type_id"]

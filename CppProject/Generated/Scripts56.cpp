@@ -832,6 +832,7 @@ namespace CppProject
 					if (hitboundingbox && idVar(temp, pc_destroy_at_bounding_box) > 0)
 					{
 						instance_destroy(self, { pt });
+						--i;
 						continue;
 					}
 				}

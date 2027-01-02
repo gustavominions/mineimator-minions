@@ -392,7 +392,7 @@ namespace CppProject
 		};
 		static thread_local Scratch scratch[Region::MeshTypeAmount];
 
-		// Clear active sections, including the extra top boundary vertex slice
+		// Clear active face sections
 		for (IntType m = 0; m < Region::MeshTypeAmount; m++)
 		{
 			Mesh& mesh = meshes[m];
@@ -405,12 +405,6 @@ namespace CppProject
 					if (section->preview.hasBlocks && (m != Region::TRANSPARENT || section->preview.hasTransparent))
 					{
 						mesh.faceData[s] = PreparePreviewData(scratch[m].faceData[s], faceDataSizeTotal);
-
-						// Allocate vertex data for this section and next (to support Y=16 vertices outside section)
-						if (!mesh.vertexData[s])
-							mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
-
-						mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
 					}
 				}
 			}
@@ -426,6 +420,21 @@ namespace CppProject
 					else
 						section->GenerateFaces(mode, startPos, endPos);
 				}
+
+		for (IntType m = 0; m < Region::MeshTypeAmount; m++)
+		{
+			Mesh& mesh = meshes[m];
+			for (IntType s = 0; s < CHUNK_SECTIONS; s++)
+			{
+				if (!mesh.faceDirections[s])
+					continue;
+
+				if (!mesh.vertexData[s])
+					mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
+				if (!mesh.vertexData[s + 1])
+					mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
+			}
+		}
 
 		for (Mesh& mesh : meshes)
 		{

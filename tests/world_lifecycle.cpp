@@ -16190,6 +16190,178 @@ namespace CppProject
 		return true;
 	}
 
+	static bool RunNativeHistoricalArmorPaletteTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_ARMOR_PALETTE_ROOT");
+		static const QString version=qEnvironmentVariable("MINEIMATOR_NATIVE_ARMOR_PALETTE_VERSION");
+		static const bool warm=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_ARMOR_PALETTE_WARM")==1;
+		static QElapsedTimer deadline;
+		static bool done=false;
+		if (root.isEmpty()) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& why) { if (!ok) throw why; };
+		try
+		{
+			check(deadline.elapsed()<120000,"native historical armor startup timed out");
+			if (!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="") return true;
+			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mc || !mc->ready) return true;
+			done=true;
+			check(global::_app->setting_minecraft_assets_version.ToStr().QStr()==version &&
+				bool(mc->pack_cache_loaded)==warm,"native historical armor version/cache differs");
+			const QDir directory(root);
+			check(QFileInfo(root).isDir() && !QFileInfo(root).isSymLink(),"invalid owned armor fixture root");
+			const auto previousShader=global::render_shader_obj;
+			auto sprite=[&](const QString& name) {
+				return DsMap(mc->model_texture_map).Value(StringType(name)).ToInt();
+			};
+			auto exportImage=[&](IntType id,const QString& label,const QString& source=QString()) {
+				check(sprite_exists(id),"missing native armor sprite: "+label);
+				const QString path=directory.filePath(label+".png");
+				check(!QFileInfo::exists(path),"native armor output exists: "+path);
+				const Sprite* sprite=nullptr;
+				for (auto* item:Sprite::allSprites)
+					if (item && item->id==id) { sprite=item; break; }
+				check(sprite && sprite->size.width()>0 && sprite->size.height()>0,"native armor sprite unavailable: "+label);
+				QImage cpu(sprite->size,QImage::Format_RGBA8888);
+				for (int y=0;y<cpu.height();++y)
+					for (int x=0;x<cpu.width();++x) cpu.setPixelColor(x,y,sprite->GetPixel(0,QPoint(x,y)));
+				if (!source.isEmpty())
+				{
+					const StringType sourcePath=global::load_assets_startup_dir+mc_textures_directory+StringType(source)+StringType(".png");
+					const QImage original=QImage(sourcePath.QStr()).convertToFormat(QImage::Format_RGBA8888);
+					check(!original.isNull() && original.width()<=cpu.width() && original.height()<=cpu.height(),"native armor packaged source unavailable: "+source);
+					bool visible=false;
+					for (int y=0;y<original.height();++y)
+						for (int x=0;x<original.width();++x)
+						{
+							const auto expected=original.pixelColor(x,y), actual=cpu.pixelColor(x,y);
+							check(expected.alpha()==actual.alpha() && (expected.alpha()==0 || expected==actual),"native armor packaged source pixel differs: "+source);
+							visible=visible || expected.alpha()>0;
+						}
+					check(visible,"native armor packaged source transparent: "+source);
+				}
+				draw_texture_start();
+				const IntType surface=surface_create({IntType(cpu.width()),IntType(cpu.height())});
+				surface_set_target(surface);
+				draw_clear_alpha(c_black,0.0);
+				gpu_set_blendmode_ext(bm_one,bm_inv_src_alpha);
+				draw_texture_part(id,IntType(0),IntType(0),IntType(0),IntType(0),
+					IntType(cpu.width()),IntType(cpu.height()),IntType(1),IntType(1));
+				gpu_set_blendmode(bm_normal);
+				surface_reset_target();
+				draw_texture_done();
+				surface_save_lib(surface,StringType(path));
+				surface_free(surface);
+				const QImage image=QImage(path).convertToFormat(QImage::Format_RGBA8888);
+				check(!image.isNull() && image==cpu,"native explicit armor GPU/CPU readback differs: "+label);
+				return image;
+			};
+			const bool historical=version=="1.21.5";
+			check(historical || version=="26.4","unsupported armor fixture version");
+			const QString baseKey=historical?"trims/color_palettes/trim_palette":"palettes/trim_base";
+			const QString materialPrefix=historical?"trims/color_palettes/":"palettes/trim/";
+			const IntType key=sprite(baseKey);
+			const auto keyImage=exportImage(key,"palette-key",baseKey);
+			check(keyImage.width()>0 && keyImage.height()>0,"native armor source palette absent");
+			const QStringList materials={"gold","iron_darker"};
+			bool allExact=true;
+			for (const QString& material:materials)
+			{
+				const QString tag=material;
+				const IntType palette=sprite(materialPrefix+material);
+				const auto paletteImage=exportImage(palette,tag+"-palette",materialPrefix+material);
+				check(paletteImage.size()==keyImage.size() && paletteImage!=keyImage,"native armor source palette not distinct");
+				const IntType body=sprite("entity/equipment/humanoid/iron");
+				const IntType trim=sprite("trims/entity/humanoid/sentry");
+				const auto bodyImage=exportImage(body,tag+"-body","entity/equipment/humanoid/iron");
+				const auto trimImage=exportImage(trim,tag+"-trim","trims/entity/humanoid/sentry");
+				check(bodyImage.size()==trimImage.size(),"native armor source mask dimensions differ");
+				const QString mat=material=="iron_darker"?"iron":"gold";
+				auto native=[&](const QString& pattern,const QString& value,const QString& label) {
+					ArrType armor=ArrType::From({StringType("iron"),c_white,StringType(pattern),StringType(value),
+						StringType("none"),c_white,StringType("none"),StringType("none"),
+						StringType("none"),c_white,StringType("none"),StringType("none"),
+						StringType("none"),c_white,StringType("none"),StringType("none")});
+					draw_texture_start();
+					ArrType skins=minecraft_update_armor_generate(StringType("armor"),armor,mc->id);
+					draw_texture_done();
+					const auto image=exportImage(skins.Value(0).ToInt(),label);
+					for (IntType i=0;i<skins.Size();++i)
+						if (skins.Value(i)!=null_) texture_free(skins.Value(i));
+					global::render_shader_obj=previousShader;
+					return image;
+				};
+				const auto untrimmed=native("none","none",tag+"-untrimmed");
+				check(untrimmed==bodyImage,"native untrimmed armor source differs");
+				draw_texture_start();
+				const IntType surface=surface_create({bodyImage.width(),bodyImage.height()});
+				surface_set_target(surface);
+				draw_clear_alpha(c_black,0.0);
+				draw_texture(body,IntType(0),IntType(0));
+				surface_reset_target();
+				surface_set_target(surface);
+				gpu_set_texrepeat(false);
+				const IntType shaderObj=DsMap(global::shader_map).Value(ID_shader_palette);
+				global::render_shader_obj=shaderObj;
+				withOne (Object, shaderObj, noone)
+				{
+					shader_set(sInt(shader));
+					shader_palette_set(self,palette,key);
+				}
+				draw_sprite(trim,IntType(0),IntType(0),IntType(0));
+				withOne (Object, shaderObj, noone) shader_reset();
+				gpu_set_texrepeat(true);
+				surface_reset_target();
+				draw_texture_done();
+				const IntType referenceId=texture_surface(surface);
+				surface_free(surface);
+				const auto reference=exportImage(referenceId,tag+"-reference");
+				texture_free(referenceId);
+				global::render_shader_obj=previousShader;
+				int mapped=0, untouched=0, different=0;
+				for (int y=0;y<reference.height();++y)
+				for (int x=0;x<reference.width();++x)
+				{
+					const QColor pixel=trimImage.pixelColor(x,y);
+					if (pixel.alpha()==0 && reference.pixelColor(x,y)==untrimmed.pixelColor(x,y)) ++untouched;
+					if (pixel.alpha()!=255) continue;
+					QColor expected=pixel;
+					for (int k=keyImage.width()-1;k>=0;--k)
+						if (expected.rgb()==keyImage.pixelColor(k,0).rgb())
+							expected=paletteImage.pixelColor(k,0);
+					if (expected.rgb()==pixel.rgb()) continue;
+					if (reference.pixelColor(x,y).rgb()==expected.rgb()) ++mapped;
+					if (reference.pixelColor(x,y)!=untrimmed.pixelColor(x,y)) ++different;
+				}
+				check(mapped>0 && untouched>0 && different>0,"native explicit armor palette/opaque mask oracle not positive");
+				std::fprintf(stderr,"NATIVE_ARMOR_PALETTE_POSITIVE version=%s material=%s mapped=%d untouched=%d changed=%d\n",
+					qPrintable(version),qPrintable(material),mapped,untouched,different);
+				std::fflush(stderr);
+				const auto actual=native("sentry",mat,tag+"-actual");
+				check(actual.size()==reference.size(),"native trimmed armor output dimensions differ");
+				int mismatches=0;
+				for (int y=0;y<reference.height();++y)
+				for (int x=0;x<reference.width();++x)
+					if (actual.pixelColor(x,y)!=reference.pixelColor(x,y)) ++mismatches;
+				std::fprintf(stderr,"NATIVE_ARMOR_PALETTE_RESULT version=%s material=%s warm=%d mismatches=%d\n",
+					qPrintable(version),qPrintable(material),int(warm),mismatches);
+				std::fflush(stderr);
+				allExact=allExact && mismatches==0;
+			}
+			check(allExact,"native historical armor palette rendering differs from actual packaged palette oracle");
+			std::fprintf(stderr,"native historical armor palettes exact\n");
+			std::fflush(stderr); qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done=true; std::fprintf(stderr,"native historical armor palette fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr); qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void RunNativeTrimPaletteProbe()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT");
@@ -18118,6 +18290,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeScenerySelectionLifecycleTest())
 			return;
 		if (RunNativeParticleSgaAtlasTest())
+			return;
+		if (RunNativeHistoricalArmorPaletteTest())
 			return;
 		RunNativeTrimPaletteProbe();
 		RunNativeLegacySkinMapProbe();

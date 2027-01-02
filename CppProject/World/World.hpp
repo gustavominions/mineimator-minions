@@ -53,6 +53,11 @@ namespace CppProject
 	struct Texture;
 	struct VertexBuffer;
 
+	inline bool IsHistoricalGrassId(const StringType& id, IntType dataVersion)
+	{
+		return dataVersion >= 0 && dataVersion < 3693 && (id == "grass" || id == "minecraft:grass");
+	}
+
 	// World vector with integer x/y/z components.
 	struct WorldVec
 	{

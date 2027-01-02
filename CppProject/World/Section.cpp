@@ -339,6 +339,8 @@ namespace CppProject
 			auto parsePaletteEntry = [&](StringType id, NbtCompound* entry = nullptr)
 			{
 				id = id.Replaced("minecraft:", "");
+				if (IsHistoricalGrassId(id, chunk->dataVersion) && !Preview::mcBlockIdStyleIndexMap.contains(id))
+					id = "short_grass";
 				if (id == "air") // Air blocks
 				{
 					blockStylePalette.Append({ 0, false });
@@ -511,6 +513,8 @@ namespace CppProject
 			auto parsePaletteEntry = [&](StringType id, NbtCompound* entry = nullptr)
 			{
 				id = id.Replaced("minecraft:", "");
+				if (IsHistoricalGrassId(id, chunk->dataVersion) && !Builder::mcBlockIdObjMap.contains(id))
+					id = "short_grass";
 				if (id != "air") // Non air
 				{
 					if (obj_block* block = Builder::mcBlockIdObjMap.value(id, nullptr))

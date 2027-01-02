@@ -682,6 +682,8 @@ namespace CppProject
 						StringType id = state.section('[', 0, 0);
 						if (id.StartsWith("minecraft:"))
 							id = id.Mid(MINECRAFT_ID_LENGTH);
+						if (IsHistoricalGrassId(id, dataVersion) && !Builder::mcBlockIdObjMap.contains(id))
+							id = "short_grass";
 
 						// Reuse the importer filter, retaining unknown blocks in remove mode
 						if (!Builder::filteredMcBlockIdObjMap.contains(id) &&

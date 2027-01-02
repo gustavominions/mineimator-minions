@@ -1588,3 +1588,50 @@ jobs:
             ${{ runner.temp }}/scenery-rebind-clean.*/fixtures/scenery-rebind-*/**/*.json
           if-no-files-found: warn
 
+      - name: native dimension region formats validation
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/dimension-region-formats-clean.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_DIMENSION_REGION_FORMATS_TEST=1 MINEIMATOR_RETAIN_DIMENSION_REGION_FORMATS=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
+          for layout in modern-full legacy-full; do
+            for dim in overworld the_nether the_end; do
+              grep -Fx "DIMENSION_REGION_FORMAT case=$layout dim=$dim detected=1 exported=1" "$run/editor.log"
+              grep -Fx "DIMENSION_REGION_LIFECYCLE case=$layout dim=$dim coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1" "$run/editor.log"
+            done
+          done
+          grep -Fx 'DIMENSION_REGION_FORMAT case=legacy-mixed dim=overworld detected=1 exported=1' "$run/editor.log"
+          grep -Fx 'DIMENSION_REGION_LIFECYCLE case=legacy-mixed dim=overworld coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1' "$run/editor.log"
+          for layout in modern-missing-overworld modern-empty-overworld legacy-mixed; do
+            for dim in the_nether the_end; do
+              grep -Fx "DIMENSION_REGION_FORMAT case=$layout dim=$dim detected=1 exported=1" "$run/editor.log"
+              grep -Fx "DIMENSION_REGION_LIFECYCLE case=$layout dim=$dim coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1" "$run/editor.log"
+            done
+          done
+          test "$(grep -c '^DIMENSION_REGION_FORMAT case=' "$run/editor.log")" = 13
+          test "$(grep -c '^DIMENSION_REGION_LIFECYCLE case=' "$run/editor.log")" = 13
+          grep -Fx 'DIMENSION_REGION_RESULT exact=1' "$run/editor.log"
+          grep -Fx 'native independent dimension region format selection export render history reopen passed' "$run/editor.log"
+          ! grep -F 'native dimension region formats failed:' "$run/editor.log"
+      - name: save native gl dimension evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-dimension-region-formats-clean
+          path: |
+            ${{ runner.temp }}/dimension-region-formats-clean.*/*.log
+            ${{ runner.temp }}/dimension-region-formats-clean.*/fixtures/dimension-region-formats-*/**/*.miproject
+            ${{ runner.temp }}/dimension-region-formats-clean.*/fixtures/dimension-region-formats-*/**/*.png
+          if-no-files-found: warn

@@ -559,16 +559,15 @@ namespace CppProject
 		StringType netherPath = dimensionPath("the_nether", "/DIM-1/region");
 		StringType endPath = dimensionPath("the_end", "/DIM1/region");
 
-		StringType filter = "*.mca";
-		QDir overworldDir(overworldPath, filter, QDir::Name | QDir::IgnoreCase, QDir::Files | QDir::NoDotAndDotDot);
-		if (overworldDir.isEmpty()) // Pre-Anvil
-		{
-			filter = "*.mcr";
-			overworldDir.setNameFilters({ filter });
-		}
-
-		QDir netherDir(netherPath, filter);
-		QDir endDir(endPath, filter);
+		auto regionDirectory = [](const QString& path) {
+			QDir directory(path, "*.mca", QDir::Name | QDir::IgnoreCase, QDir::Files | QDir::NoDotAndDotDot);
+			if (directory.isEmpty())
+				directory.setNameFilters({ "*.mcr" });
+			return directory;
+		};
+		QDir overworldDir = regionDirectory(overworldPath);
+		QDir netherDir = regionDirectory(netherPath);
+		QDir endDir = regionDirectory(endPath);
 
 		info.dimDir["overworld"] = overworldDir;
 		if (netherDir.exists() && !netherDir.isEmpty())

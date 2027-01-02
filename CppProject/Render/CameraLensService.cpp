@@ -654,17 +654,10 @@ namespace CppProject::CameraLens
 				layout->addWidget(focusLabel);
 				focusTarget = new QComboBox;
 				focusTarget->setObjectName("cameraFocusTarget");
-				focusTarget->addItem("Choose a target", QString());
-				if (auto* timelines = FindList(global::_app->project_timeline_list))
-					for (const auto& item : timelines->vec)
-						if (auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
-							if (tl != camera && tl->type != e_tl_type_CAMERA_EFFECT &&
-								tl->type != e_tl_type_AUDIO_TRACK && tl->type != e_tl_type_MODIFIER)
-								focusTarget->addItem(tl->display_name.ToStr().QStr(), tl->save_id.ToStr().QStr());
 				layout->addWidget(focusTarget);
 				focusApply = new QPushButton("Focus to target");
 				focusApply->setObjectName("cameraFocusApply");
-				focusApply->setEnabled(false);
+				RefreshFocusTargets();
 				layout->addWidget(focusApply);
 				focusStatus = new QLabel("Requires an enabled depth-of-field child and its existing keyframe.");
 				focusStatus->setObjectName("cameraFocusStatus");
@@ -822,10 +815,30 @@ namespace CppProject::CameraLens
 					}
 				}
 				RefreshEffects();
+				RefreshFocusTargets();
 				Preview();
 			}
 
 		private:
+			void RefreshFocusTargets()
+			{
+				const QString selected = focusTarget->currentData().toString();
+				const QSignalBlocker block(focusTarget);
+				focusTarget->clear();
+				focusTarget->addItem("Choose a target", QString());
+				const auto* camera = Target();
+				if (camera)
+					if (const auto* timelines = FindList(global::_app->project_timeline_list))
+						for (const auto& item : timelines->vec)
+							if (const auto* tl = ObjTypeOpt(obj_timeline, item.value.ToInt()))
+								if (tl != camera && tl->type != e_tl_type_CAMERA_EFFECT &&
+									tl->type != e_tl_type_AUDIO_TRACK && tl->type != e_tl_type_MODIFIER)
+									focusTarget->addItem(tl->display_name.ToStr().QStr(), tl->save_id.ToStr().QStr());
+				const int index = focusTarget->findData(selected);
+				focusTarget->setCurrentIndex(index < 0 ? 0 : index);
+				focusApply->setEnabled(index > 0);
+			}
+
 			void RefreshEffects()
 			{
 				QJsonObject reading;

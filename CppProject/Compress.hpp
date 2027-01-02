@@ -22,6 +22,7 @@ namespace CppProject
 
 		// Decompress a gzip file into a byte array.
 		static BoolType Decompress(const QString& src, QByteArray& dst);
+		static QByteArray Digest(const QString& filename);
 
 		// Decompress a gzip file into another file.
 		static BoolType Decompress(const QString& src, const QString& dst);

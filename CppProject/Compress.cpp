@@ -3,6 +3,7 @@
 #include "Heap.hpp"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QSaveFile>
 #include <zlib.h>
 #include <zstd.h>
@@ -279,6 +280,33 @@ namespace CppProject
 	void Gzip::WriteAsync(QByteArray data, const QString& filename, const QString& label, int compressionLevel)
 	{
 		WriteCompressedAsync(std::move(data), filename, label, compressionLevel, WriteCompressed);
+	}
+
+	QByteArray Gzip::Digest(const QString& filename)
+	{
+	#if OS_WINDOWS
+		gzFile gzIn = gzopen_w(filename.toStdWString().c_str(), "rb8");
+	#else
+		gzFile gzIn = gzopen(filename.toStdString().c_str(), "rb8");
+	#endif
+		if (!gzIn)
+			return {};
+
+		QCryptographicHash hash(QCryptographicHash::Sha256);
+		char buffer[65536];
+		while (true)
+		{
+			const int bytesRead = gzread(gzIn, buffer, sizeof(buffer));
+			if (bytesRead < 0)
+			{
+				gzclose(gzIn);
+				return {};
+			}
+			if (!bytesRead)
+				break;
+			hash.addData(buffer, bytesRead);
+		}
+		return gzclose(gzIn) == Z_OK ? hash.result() : QByteArray();
 	}
 
 	BoolType Gzip::Decompress(const QString& filename, QByteArray& dst)

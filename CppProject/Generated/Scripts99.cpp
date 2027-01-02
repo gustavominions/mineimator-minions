@@ -172,6 +172,9 @@ namespace CppProject
 			jointlength[IntType(0)] = point3D_distance(jointpos.ValueRef(IntType(0)), jointpos.ValueRef(IntType(1)));
 			jointlength[IntType(1)] = point3D_distance(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(2)));
 			jointlength[IntType(2)] = IntType(0);
+			const bool noPoleFull = !haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1);
+			const double noPoleLength0 = noPoleFull ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(0)))) : 0.0;
+			const double noPoleLength1 = noPoleFull ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(2)), jointpos.ValueRef(IntType(1)))) : 0.0;
 			if (!(idArr(sVar(model_part), bend_invert).RealValue(X_) > 0))
 			{
 				jointpos[IntType(1)] = point3D_add(jointpos.ValueRef(IntType(0)), vec3_mul(point3D_sub(jointpos.ValueRef(IntType(0)), jointpos.ValueRef(IntType(1))), IntType(1)));
@@ -205,14 +208,14 @@ namespace CppProject
 						jointpos[i] = point3D_add(jointpos.ValueRef(i - IntType(1)), vec3_mul(vec3_direction(jointpos.Value(i - IntType(1)), jointpos.Value(i)), jointlength.Value(i - IntType(1))));
 					dis = point3D_distance(jointpos.ValueRef(IntType(0)), endpos);
 				}
-				if (haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1))
+				if (sVar(value).Value(e_value_IK_BLEND) == IntType(1))
 				{
 					const VecType origin = jointpos.ValueRef(IntType(0));
 					const VecType target = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET), world_pos));
-					const double d = point3D_distance(origin, target);
-					const double l0 = jointlength.Value(IntType(0)).ToReal();
-					const double l1 = jointlength.Value(IntType(1)).ToReal();
-					const double error = point3D_distance(jointpos.ValueRef(IntType(2)), target);
+					const double d = haspole ? point3D_distance(origin, target) : vec3_length(point3D_sub(target, origin));
+					const double l0 = haspole ? jointlength.Value(IntType(0)).ToReal() : noPoleLength0;
+					const double l1 = haspole ? jointlength.Value(IntType(1)).ToReal() : noPoleLength1;
+					const double error = haspole ? point3D_distance(jointpos.ValueRef(IntType(2)), target) : vec3_length(point3D_sub(jointpos.ValueRef(IntType(2)), target));
 					if (std::isfinite(d) && std::isfinite(l0) && std::isfinite(l1) && std::isfinite(error) &&
 						l0 > 0.0 && l1 > 0.0 && d > std::abs(l0 - l1) && d > 0.0 && d < l0 + l1 && error > 0.01)
 					{
@@ -228,20 +231,21 @@ namespace CppProject
 							std::abs(vec3_dot(by, bz)) <= tolerance && vec3_dot(vec3_cross(bx, by), bz) > 0.0)
 						{
 							const VecType axis = vec3_div(point3D_sub(target, origin), d);
-							const VecType rawPole = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos));
-							const VecType poleDelta = point3D_sub(rawPole, origin);
+							const bool definedPlane = haspole || vec3_length(vec3_cross(axis, dir2)) > 1e-8;
+							const VecType radialPoint = haspole ? point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos)) : point3D_copy(jointpos.ValueRef(IntType(1)));
+							const VecType poleDelta = point3D_sub(radialPoint, origin);
 							const VecType radial = point3D_sub(poleDelta, vec3_mul(axis, vec3_dot(poleDelta, axis)));
 							const double radialLength = vec3_length(radial);
 							const double poleLength = vec3_length(poleDelta);
 							const double along = (l0 * l0 - l1 * l1 + d * d) / (2.0 * d);
 							const double heightSquared = l0 * l0 - along * along;
-							if (std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
+							if (definedPlane && std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
 								std::isfinite(heightSquared) && radialLength > 1e-8 * std::max(d, poleLength) && heightSquared > 0.0)
 							{
 								const VecType knee = point3D_add(origin, point3D_add(vec3_mul(axis, along),
 									vec3_mul(radial, std::sqrt(heightSquared) / radialLength)));
-								const double first = point3D_distance(origin, knee);
-								const double second = point3D_distance(knee, target);
+								const double first = haspole ? point3D_distance(origin, knee) : vec3_length(point3D_sub(knee, origin));
+								const double second = haspole ? point3D_distance(knee, target) : vec3_length(point3D_sub(target, knee));
 								const double lengthTolerance = 1e-8 * std::max(l0, l1);
 								if (std::isfinite(first) && std::isfinite(second) &&
 									std::abs(first - l0) <= lengthTolerance && std::abs(second - l1) <= lengthTolerance)

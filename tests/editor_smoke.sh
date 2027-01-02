@@ -32,11 +32,14 @@ if [ "$NATIVE_ATLAS_OPTIN" = true ]; then
   mkdir -p "$HOME/Mine-imator"
   printf '%s\n' '{"format":29,"interface":{"view_second_show":true,"view_second_gizmos":true}}' > "$HOME/Mine-imator/settings.midata"
 fi
-unset MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT
+unset MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT MINEIMATOR_NATIVE_LEGACY_SKIN_ROOT
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ] && [ "$phase" = core ]; then
   test ! -e "$run/trim-palette"
   mkdir "$run/trim-palette"
   export MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT="$run/trim-palette"
+  test ! -e "$run/legacy-skin-maps"
+  mkdir "$run/legacy-skin-maps"
+  export MINEIMATOR_NATIVE_LEGACY_SKIN_ROOT="$run/legacy-skin-maps"
 fi
 port=47321
 display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
@@ -218,6 +221,9 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_decorated_pots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_authored_pot_export.py" --disposable-editor "$port" --pot-output "$run/pot-export"
   python3 "$GITHUB_WORKSPACE/tests/mcp_trim_palette.py" --disposable-editor "$port" --trim-output "$run/trim-palette"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_legacy_skin_maps.py" --disposable-editor "$port" --output-directory "$run/legacy-skin-maps" | tee "$smoke/legacy-skin-maps.log"
+  grep -F 'native legacy standalone and modern PBR skin positive controls exact' "$smoke/legacy-skin-maps.log"
+  grep -F 'native legacy pack skin maps preserve exact mirrored limbs and reopen' "$smoke/legacy-skin-maps.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_batch_keyframes.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_timeline_markers.py" --disposable-editor "$port"

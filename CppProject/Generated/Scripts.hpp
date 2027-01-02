@@ -10849,6 +10849,7 @@ namespace CppProject
 	void res_load_pack_item_textures(ScopeAny self, StringType type, StringType suffix);
 	void res_load_pack_misc(ScopeAny self);
 	IntType res_load_pack_model_texture(StringType, IntType);
+	IntType res_load_pack_model_texture(StringType, IntType, BoolType);
 	void res_load_pack_model_textures(ScopeAny self);
 	void res_load_pack_particle_textures(ScopeAny self);
 	void res_load_pack_render_textures(ScopeAny self);

@@ -769,6 +769,7 @@ namespace CppProject
 												dis = point3D_distance(idVar(pt, pos), p);
 												if (dis > idVar(temp, pc_spawn_region_path_radius))
 												{
+													hitboundingbox = true;
 													dir = vec3_normalize(vec3_sub(idVar(pt, pos), p));
 													idVar(pt, pos) = vec3_add(p, vec3_mul(dir, idVar(temp, pc_spawn_region_path_radius)));
 													idVar(pt, angle) = vec3_reflect(idVar(pt, angle), vec3_normalize(vec3_sub(idVar(pt, pos), p)));
@@ -837,6 +838,30 @@ namespace CppProject
 						continue;
 					}
 				}
+			}
+			if (sBool(is_timeline) && !realtime && std::getenv("MINEIMATOR_NATIVE_PARTICLE_PATH_TEST"))
+			{
+				const IntType count = ds_list_size(sInt(particle_list));
+				double x=0,y=0,z=0,vx=0,vy=0,vz=0,mx=0,my=0,ax=0,ay=0,az=0,aspeed=0;
+				if (count > 0)
+				{
+					const VarType pt = DsList(sInt(particle_list)).Value(0);
+					x=idVar(pt,pos).Value(X_).ToReal();
+					y=idVar(pt,pos).Value(Y_).ToReal();
+					z=idVar(pt,pos).Value(Z_).ToReal();
+					vx=idVar(pt,spd).Value(X_).ToReal();
+					vy=idVar(pt,spd).Value(Y_).ToReal();
+					vz=idVar(pt,spd).Value(Z_).ToReal();
+					mx=idVar(pt,spd_mul).Value(X_).ToReal();
+					my=idVar(pt,spd_mul).Value(Y_).ToReal();
+					ax=idVar(pt,angle).Value(X_).ToReal();
+					ay=idVar(pt,angle).Value(Y_).ToReal();
+					az=idVar(pt,angle).Value(Z_).ToReal();
+					aspeed=idVar(pt,angle_speed).ToReal();
+				}
+				std::fprintf(stderr, "NATIVE_PARTICLE_PATH_STEP marker=%.0f step=%.0f count=%lld x=%.17g y=%.17g z=%.17g vx=%.17g vy=%.17g vz=%.17g mx=%.17g my=%.17g ax=%.17g ay=%.17g az=%.17g aspeed=%.17g\n",
+					global::_app->timeline_marker.ToReal(), double(s + 1), static_cast<long long>(count), x,y,z,vx,vy,vz,mx,my,ax,ay,az,aspeed);
+				std::fflush(stderr);
 			}
 		}
 		sReal(spawn_laststep) = sReal(spawn_currentstep);

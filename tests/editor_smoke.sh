@@ -259,6 +259,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_particle_still.py" --disposable-editor "$port" --output-directory "$smoke/particle-still" --preset "$GITHUB_WORKSPACE/Assets/Particles/Weather/Rain.miparticles"
   python3 "$GITHUB_WORKSPACE/tests/mcp_particle_bounce.py" --disposable-editor "$port" --output-directory "$smoke/particle-bounce" --preset "$GITHUB_WORKSPACE/Assets/Particles/Weather/Rain.miparticles"
   python3 "$GITHUB_WORKSPACE/tests/mcp_particle_box.py" --disposable-editor "$port" --output-directory "$smoke/particle-box" --preset "$GITHUB_WORKSPACE/Assets/Particles/Weather/Rain.miparticles"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_particle_path.py" --disposable-editor "$port" --output-directory "$smoke/particle-path" --preset "$GITHUB_WORKSPACE/Assets/Particles/Weather/Rain.miparticles"
   python3 "$GITHUB_WORKSPACE/tests/mcp_mirror_persistence.py" --disposable-editor "$port" --output-directory "$smoke/mirror-persistence"
   python3 "$GITHUB_WORKSPACE/tests/mcp_pose_recipe.py" --disposable-editor "$port" | tee "$smoke/pose-recipe.log"
   grep -F 'native adaptive pose recipe exact catalog and cycle controls passed' "$smoke/pose-recipe.log"

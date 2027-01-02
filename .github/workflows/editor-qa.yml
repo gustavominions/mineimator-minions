@@ -251,6 +251,36 @@ jobs:
           NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
         run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" core
 
+      - name: native world smoke with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_BENCH: ${{ inputs.render_bench }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" world
+
+      - name: native motion smoke with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_BENCH: ${{ inputs.render_bench }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" motion
+
+      - name: native particles smoke with xvfb
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
+        timeout-minutes: 15
+        env:
+          ASSET_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          RENDER_BENCH: ${{ inputs.render_bench }}
+          RENDER_TESTS: ${{ env.QA_NATIVE_TESTS }}
+          NATIVE_ATLAS_OPTIN: ${{ inputs.native_atlas_optin }}
+        run: bash "$GITHUB_WORKSPACE/tests/editor_smoke.sh" particles
+
       - name: native authoring smoke with xvfb
         if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE != 'render-export'
         timeout-minutes: 15
@@ -1078,6 +1108,9 @@ jobs:
           path: |
             ${{ runner.temp }}/editor-smoke/animation-layer-panel*.png
             ${{ runner.temp }}/editor-smoke/editor.log
+            ${{ runner.temp }}/editor-smoke/world/*.log
+            ${{ runner.temp }}/editor-smoke/motion/*.log
+            ${{ runner.temp }}/editor-smoke/particles/*.log
             ${{ runner.temp }}/editor-smoke/authoring/editor.log
             ${{ runner.temp }}/editor-smoke/render/editor.log
             ${{ runner.temp }}/editor-smoke/attachments/*.log
@@ -1412,7 +1445,7 @@ jobs:
       - name: report diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$RUNNER_TEMP/editor-smoke/filled-frame-history/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reopen/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reference/"*.log "$RUNNER_TEMP/editor-smoke/smoke-bake-failure/"*.log "$RUNNER_TEMP/camera-lens-roundtrip-native/"*/*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
+          for log in "$RUNNER_TEMP/editor-smoke/"*.log "$RUNNER_TEMP/editor-smoke/world/"*.log "$RUNNER_TEMP/editor-smoke/motion/"*.log "$RUNNER_TEMP/editor-smoke/particles/"*.log "$RUNNER_TEMP/editor-smoke/authoring/"*.log "$RUNNER_TEMP/editor-smoke/render/"*.log "$RUNNER_TEMP/editor-smoke/attachments/"*.log "$RUNNER_TEMP/editor-smoke/scenery-selection/"*.log "$RUNNER_TEMP/editor-smoke/filled-frame-history/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reopen/"*.log "$RUNNER_TEMP/editor-smoke/ordinary-reference/"*.log "$RUNNER_TEMP/editor-smoke/smoke-bake-failure/"*.log "$RUNNER_TEMP/camera-lens-roundtrip-native/"*/*.log "$GITHUB_WORKSPACE/build-editor/logs/latest.log"; do
             if [ -f "$log" ]; then tail -160 "$log"; fi
           done
 

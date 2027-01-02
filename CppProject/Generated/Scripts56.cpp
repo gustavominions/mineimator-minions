@@ -769,6 +769,7 @@ namespace CppProject
 												dis = point3D_distance(idVar(pt, pos), p);
 												if (dis > idVar(temp, pc_spawn_region_path_radius))
 												{
+													hitboundingbox = true;
 													dir = vec3_normalize(vec3_sub(idVar(pt, pos), p));
 													idVar(pt, pos) = vec3_add(p, vec3_mul(dir, idVar(temp, pc_spawn_region_path_radius)));
 													idVar(pt, angle) = vec3_reflect(idVar(pt, angle), vec3_normalize(vec3_sub(idVar(pt, pos), p)));

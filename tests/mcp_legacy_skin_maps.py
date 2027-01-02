@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import re
 import struct
 import time
 import urllib.request
@@ -11,6 +12,7 @@ from pathlib import Path
 parser=argparse.ArgumentParser()
 parser.add_argument("--disposable-editor",required=True,type=int)
 parser.add_argument("--output-directory",required=True,type=Path)
+parser.add_argument("--expect-trim-collisions",action="store_true")
 opts=parser.parse_args()
 root=opts.output_directory.resolve()
 root.mkdir(parents=True,exist_ok=True)
@@ -50,12 +52,22 @@ def ready(filename,sid,folder,path=None):
         time.sleep(.1)
     raise AssertionError(("native skin pack not ready",filename,sid,resources,app))
 
-def probe(case,phase,sid,skin_id):
+def native_filename(source,name):
+    assert isinstance(name,str) and name==Path(name).name and "/" not in name and "\\" not in name,name
+    if name!=source.name:
+        match=re.fullmatch(re.escape(source.stem)+r" \(([1-9][0-9]*)\)"+re.escape(source.suffix),name)
+        assert match and 2<=int(match.group(1))<=10000,(source.name,name)
+    return name
+
+def probe(case,phase,sid,skin_id,pack_filename,skin_filename):
     label=case+"-"+phase
     path=root/(label+".json")
     request=root/(label+".request")
     assert not path.exists() and not request.exists()
-    request.write_text("probe\n",encoding="utf-8")
+    pending=request.with_suffix(".pending")
+    assert not pending.exists()
+    pending.write_text(json.dumps({"pack_id":sid,"pack_filename":pack_filename,"skin_id":skin_id,"skin_filename":skin_filename}),encoding="utf-8")
+    pending.replace(request)
     deadline=time.monotonic()+40
     while time.monotonic()<deadline:
         if path.exists():
@@ -64,7 +76,7 @@ def probe(case,phase,sid,skin_id):
             else: break
         time.sleep(.1)
     else: raise AssertionError(("native skin map probe missing",label))
-    assert report["save_id"]==sid and report["skin_id"]==skin_id and report["pack"]==case+".zip" and report["phase"]==phase,report
+    assert report["save_id"]==sid and report["skin_id"]==skin_id and report["pack"]==pack_filename and report["skin"]==skin_filename and report["phase"]==phase,report
     images={k:(root/(label+"-"+k+".png")).read_bytes() for k in ("diffuse","material","normal","standalone","ordinary")}
     assert all(p.startswith(b"\x89PNG\r\n\x1a\n") for p in images.values())
     print("NATIVE_SKIN_MAP",json.dumps(report,sort_keys=True),flush=True)
@@ -87,32 +99,37 @@ for case,h in (("legacy",32),("modern",64),("squareblank",64)):
     call("project_action",action="new",name=case,folder=str(folder))
     skin=call("import_asset",path=str(source),type="skin")
     skin_id=skin["save_id"]
-    assert skin_id and skin["filename"]==source.name
-    ready(source.name,skin_id,folder)
+    assert skin_id
+    skin_filename=native_filename(source,skin["filename"])
+    ready(skin_filename,skin_id,folder)
     seed=Path(call("project_action",action="save")["path"]).resolve()
     doc=json.loads(seed.read_bytes())
     skin_row=next(r for r in doc["resources"] if r["id"]==skin_id)
     skin_row["player_skin"]=True
     seed.write_text(json.dumps(doc),encoding="utf-8")
     assert call("project_action",action="open",path=str(seed))["loaded"]
-    ready(source.name,skin_id,folder,seed)
+    ready(skin_filename,skin_id,folder,seed)
     resource=call("import_asset",path=str(pack),type="pack")
     sid=resource["save_id"]
-    assert sid and resource["filename"]==pack.name
-    ready(pack.name,sid,folder)
+    assert sid
+    pack_filename=native_filename(pack,resource["filename"])
+    print("NATIVE_SKIN_RESOURCE_IDENTITY",json.dumps({"source":pack.name,"native":pack_filename,"save_id":sid,"skin_source":source.name,"skin_native":skin_filename,"skin_id":skin_id}),flush=True)
+    if opts.expect_trim_collisions and case in ("legacy","modern"):
+        assert pack_filename!=pack.name,("expected native shared pack collision rename",case,resource)
+    ready(pack_filename,sid,folder)
     saved=Path(call("project_action",action="save")["path"]).resolve()
     original_scene=saved.read_bytes()
-    assert (folder/pack.name).read_bytes()==original
-    ready(source.name,skin_id,folder,saved)
-    cold,cold_images=probe(case,"cold",sid,skin_id)
+    assert (folder/pack_filename).read_bytes()==original
+    ready(skin_filename,skin_id,folder,saved)
+    cold,cold_images=probe(case,"cold",sid,skin_id,pack_filename,skin_filename)
     assert not cold["cache"],cold
     assert call("project_action",action="open",path=str(saved))["loaded"]
-    ready(pack.name,sid,folder,saved)
-    ready(source.name,skin_id,folder,saved)
-    reopened,reopened_images=probe(case,"reopen",sid,skin_id)
+    ready(pack_filename,sid,folder,saved)
+    ready(skin_filename,skin_id,folder,saved)
+    reopened,reopened_images=probe(case,"reopen",sid,skin_id,pack_filename,skin_filename)
     assert {k:v for k,v in cold.items() if k not in ("phase","cache")}=={k:v for k,v in reopened.items() if k not in ("phase","cache")}
     assert cold_images==reopened_images
-    assert saved.read_bytes()==original_scene and source.read_bytes()==png and pack.read_bytes()==original and (folder/pack.name).read_bytes()==original and (folder/source.name).read_bytes()==png
+    assert saved.read_bytes()==original_scene and source.read_bytes()==png and pack.read_bytes()==original and (folder/pack_filename).read_bytes()==original and (folder/skin_filename).read_bytes()==png
     reports[case]=cold
     print("NATIVE_SKIN_HASHES",json.dumps({k:hashlib.sha256(v).hexdigest() for k,v in cold_images.items()},sort_keys=True),flush=True)
 

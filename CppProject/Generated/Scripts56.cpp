@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
+#include <cstdio>
+#include <cstdlib>
 
 namespace CppProject
 {
@@ -836,6 +838,29 @@ namespace CppProject
 						continue;
 					}
 				}
+			}
+			if (sBool(is_timeline) && !realtime && std::getenv("MINEIMATOR_NATIVE_PARTICLE_ANIM_TEST"))
+			{
+				const IntType count = ds_list_size(sInt(particle_list));
+				IntType lo = 0, hi = 0, total = 0;
+				if (count > 0)
+				{
+					const VarType first = DsList(sInt(particle_list)).Value(0);
+					lo = hi = IntType(idReal(first, frame));
+					const VarType kind = idVar(first, type);
+					if (idVar(kind, temp) == particle_template)
+						total = IntType(idVar(DsMap(global::particle_template_map).Value(idVar(kind, sprite_template)), frames));
+					for (IntType j = 1; j < count; ++j)
+					{
+						const IntType frame = IntType(idReal(DsList(sInt(particle_list)).Value(j), frame));
+						if (frame < lo) lo = frame;
+						if (frame > hi) hi = frame;
+					}
+				}
+				std::fprintf(stderr, "NATIVE_PARTICLE_ANIM_STEP marker=%.0f step=%.0f count=%lld frame_min=%lld frame_max=%lld template_frames=%lld\n",
+					global::_app->timeline_marker.ToReal(), double(s + 1), static_cast<long long>(count),
+					static_cast<long long>(lo), static_cast<long long>(hi), static_cast<long long>(total));
+				std::fflush(stderr);
 			}
 		}
 		sReal(spawn_laststep) = sReal(spawn_currentstep);

@@ -47,6 +47,43 @@ class ContactSheetTest(unittest.TestCase):
     def make(self, columns=2):
         return make_sheet(self.report, lambda _: self.png, columns)
 
+    def test_explicit_pass_sheet_and_default_isolation(self):
+        diagnostic, diagnostic_png = fixture([(0, 220, 0, 255), (0, 20, 0, 128)])
+        legacy = self.make(2)
+        self.report["render_passes"] = {
+            "requested": ["normal"], "method": "separate native renders at the same explicit camera id, frame and requested render settings",
+            "encoding": "native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers",
+            "frames": [{"frame": i, "passes": [{"pass": "normal", "file": f"frame-{i+1:02}-normal.png",
+                        "sha256": diagnostic["frames"][i]["sha256"],
+                        "native": {**diagnostic["frames"][i]["native"], "render_pass": "normal"}}]} for i in range(2)]}
+        def read(name):
+            return diagnostic_png if name.endswith("-normal.png") else self.png
+        before=copy.deepcopy(self.report)
+        self.assertEqual(make_sheet(self.report, read, 2), legacy)
+        png=make_sheet(self.report, read, 2, "normal")
+        self.assertEqual(make_sheet(self.report, read, 2, "normal"), png)
+        self.assertEqual(self.report,before)
+        image,layout=open_sheet(png)
+        self.assertEqual(layout["render_pass"],"normal")
+        self.assertEqual(layout["requested_frames"],[0,1])
+        for tile in layout["tiles"]:
+            x,y,_,_=tile["image_rect"]
+            self.assertEqual(image.getpixel((x,y)),(0,220,0))
+        for change in (
+            lambda d:d["render_passes"]["frames"][0]["passes"][0].update(sha256="0"*64),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0].update(file="../normal.png"),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(render_pass="depth"),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(samples=2),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(region=[0,0,1,1]),
+            lambda d:d.pop("render_passes"),
+        ):
+            bad=copy.deepcopy(before);change(bad)
+            self.assertEqual(make_sheet(bad,read,2),legacy)
+            with self.assertRaises((KeyError,ValueError)):
+                make_sheet(bad,read,2,"normal")
+        with self.assertRaises(ValueError):
+            make_sheet(self.report,read,2,"depth")
+
     def test_exact_labels_and_alpha(self):
         camera = "native-camera-" + "M" * 120
         frames = [0.125, 9007199254740991]

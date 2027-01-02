@@ -1,0 +1,480 @@
+name: native sign fallback product
+
+on:
+  push:
+    branches: [export-integration]
+    paths:
+      - '.github/workflows/native-sign-fallback-product-stage.yml'
+      - 'tests/mcp_sign_components.py'
+
+env:
+  PINNED_SOURCE_SHA: '4a80da5e617f0bbc6213330e385adab438318661'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-sign-fallback-product-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      SOURCE_MEDIA_KIT: 'false'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object tests/mcp_sign_components.py)" = 2a722d663fcb85d8a8802b0be6b550b8e054b468
+          test "$(git hash-object tests/mcp_world_export.py)" = e9c3a906b7169c90f3e0c1bb35c320ff6fd823b8
+          test "$(git hash-object tests/editor_smoke.sh)" = eaf900e2a1e66158b73c649c78957580aada618f
+          test "$(git hash-object CppProject/Generated/Scripts35.cpp)" = 4c609b51903b6fa5b7b1004faa09ccaac1b9c916
+          test "$(git hash-object CppProject/Generated/Scripts36.cpp)" = 23032b15f99955b5ea97ced1c00e3c67d434f6da
+          test "$(git hash-object CppProject/Generated/Scripts.hpp)" = 4765d65cac5bb444467b2c1386fe7aaed665fd77
+          test "$(git hash-object CppProject/World/NBT.cpp)" = 0e768526c8d41c45a4e8360513db5e8d8a1dafd1
+          test "$(git hash-object CppProject/World/NBT.hpp)" = 5d404dc1a52a7c0e0da67295a159d6894c1db7f7
+          test "$(git hash-object CppProject/World/World.cpp)" = 234a693c0cb61d74a180ae41818bb5301c1c9f0a
+          test "$(git hash-object CppProject/World/Schematic.cpp)" = ad6f49911de71ac68f0c8da50357cd70242275a9
+          test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git hash-object .github/workflows/editor-qa.yml)" = 851615c4e33bbf8548070e7ce04489c52db8aa98
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
+          #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          build_type=RelWithDebInfo
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
+          fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native sign fallback reference and product
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/native-sign-fallback"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp,evidence}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          cd "$GITHUB_WORKSPACE/build-editor"
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$root/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+            sh "$root/editor.pid" "$PWD/Mine-imator" --gfx gl --mcp-port "$port" --verbose-logs > "$root/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if [ -f "$root/editor.pid" ]; then kill "$(cat "$root/editor.pid")" 2>/dev/null || true; else kill "$wrapper" 2>/dev/null || true; fi
+            wait "$wrapper" 2>/dev/null || true
+            if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          }
+          trap cleanup EXIT
+          ready=0
+          for ((i=0;i<240;i++)); do
+            kill -0 "$wrapper"
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$root/health.json" && \
+              python3 - "$root/health.json" "$port" <<'PY'
+          import json,sys
+          h=json.load(open(sys.argv[1]))
+          assert h.get("ok") is True and h.get("app")=="Mine-imator" and h.get("port")==int(sys.argv[2])
+          assert h.get("assets_ready") is True and h.get("window_state")==""
+          PY
+            then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          cat "$root/health.json"
+          status=0
+          timeout 1200 python3 "$GITHUB_WORKSPACE/tests/mcp_sign_components.py" --disposable-editor "$port" --sign-output "$root/evidence" --translate-fallback > "$root/sign.log" 2>&1 || status=$?
+          cat "$root/sign.log"
+          test "$status" = 0
+          test "$(grep -Fxc 'native versioned sign literal and structured component text preserves both rendered sides' "$root/sign.log")" = 1
+          for version in legacy modern; do
+            for mode in reference actual guard-reference guard-actual; do
+              test "$(grep -Fxc "SIGN_TRANSLATE_SOURCE case=translate-$mode-$version args=1 history=1 source=1" "$root/sign.log")" = 1
+            done
+            test "$(grep -Fxc "SIGN_TRANSLATE case=$version text=1 pixels=1 changed_views=0 positive=1 geometry=1 reopen=1" "$root/sign.log")" = 1
+            test "$(grep -Fxc "SIGN_TRANSLATE_GUARD case=$version malformed=1 missing=1 dynamic=1 escaped=1 pixels=1" "$root/sign.log")" = 1
+          done
+          test "$(grep -Fxc 'SIGN_TRANSLATE_RESULT exact=1' "$root/sign.log")" = 1
+          ! grep -q '^AssertionError:' "$root/sign.log"
+          test "$(grep -c '^SIGN_TRANSLATE case=' "$root/sign.log")" = 2
+      - name: save native gl sign evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-sign-fallback-product
+          path: |
+            ${{ runner.temp }}/native-sign-fallback/*.log
+            ${{ runner.temp }}/native-sign-fallback/*.json
+            ${{ runner.temp }}/native-sign-fallback/evidence/**
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((git rev-parse HEAD) -ne $env:PINNED_SOURCE_SHA) { throw "wrong pinned source commit" }
+          if ((git hash-object tests/mcp_sign_components.py) -ne '2a722d663fcb85d8a8802b0be6b550b8e054b468') { throw "wrong exact source: tests/mcp_sign_components.py" }
+          if ((git hash-object tests/mcp_world_export.py) -ne 'e9c3a906b7169c90f3e0c1bb35c320ff6fd823b8') { throw "wrong exact source: tests/mcp_world_export.py" }
+          if ((git hash-object tests/editor_smoke.sh) -ne 'eaf900e2a1e66158b73c649c78957580aada618f') { throw "wrong exact source: tests/editor_smoke.sh" }
+          if ((git hash-object CppProject/Generated/Scripts35.cpp) -ne '4c609b51903b6fa5b7b1004faa09ccaac1b9c916') { throw "wrong exact source: CppProject/Generated/Scripts35.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts36.cpp) -ne '23032b15f99955b5ea97ced1c00e3c67d434f6da') { throw "wrong exact source: CppProject/Generated/Scripts36.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts.hpp) -ne '4765d65cac5bb444467b2c1386fe7aaed665fd77') { throw "wrong exact source: CppProject/Generated/Scripts.hpp" }
+          if ((git hash-object CppProject/World/NBT.cpp) -ne '0e768526c8d41c45a4e8360513db5e8d8a1dafd1') { throw "wrong exact source: CppProject/World/NBT.cpp" }
+          if ((git hash-object CppProject/World/NBT.hpp) -ne '5d404dc1a52a7c0e0da67295a159d6894c1db7f7') { throw "wrong exact source: CppProject/World/NBT.hpp" }
+          if ((git hash-object CppProject/World/World.cpp) -ne '234a693c0cb61d74a180ae41818bb5301c1c9f0a') { throw "wrong exact source: CppProject/World/World.cpp" }
+          if ((git hash-object CppProject/World/Schematic.cpp) -ne 'ad6f49911de71ac68f0c8da50357cd70242275a9') { throw "wrong exact source: CppProject/World/Schematic.cpp" }
+          if ((git hash-object Assets/Data/Minecraft/26.4.midata) -ne 'd0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec') { throw "wrong exact source: Assets/Data/Minecraft/26.4.midata" }
+          if ((git hash-object .github/workflows/editor-qa.yml) -ne '851615c4e33bbf8548070e7ce04489c52db8aa98') { throw "wrong exact source: .github/workflows/editor-qa.yml" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d sign fallback reference and product
+        timeout-minutes: 50
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root="$env:RUNNER_TEMP\native-sign-fallback"
+          New-Item -ItemType Directory -Path $root,(Join-Path $root "evidence") | Out-Null
+          $install="$env:RUNNER_TEMP\editor-install"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          $profile=Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          $port=47321
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $deadline=[Diagnostics.Stopwatch]::StartNew()
+            $ready=$false
+            do {
+              try {
+                $h=Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -NoProxy -TimeoutSec 2
+                if ($h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                  $h | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root "health.json")
+                  $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+                  if ($startup -match 'Graphics API: D3D11' -and $startup -match 'Resources loaded') { $ready=$true; break }
+                }
+              } catch {}
+              if ($proc.HasExited) { break }
+              Start-Sleep -Milliseconds 500
+            } while ($deadline.ElapsedMilliseconds -lt 1200000)
+            if (!$ready) { throw "native D3D11 scene not ready" }
+            $signOut=Join-Path $root "sign-out.log"
+            $signErr=Join-Path $root "sign-error.log"
+            $script=Join-Path $env:GITHUB_WORKSPACE "tests/mcp_sign_components.py"
+            $evidence=Join-Path $root "evidence"
+            $test=Start-Process -FilePath (Get-Command python).Source -ArgumentList @("`"$script`"","--disposable-editor","$port","--sign-output","`"$evidence`"","--translate-fallback") -RedirectStandardOutput $signOut -RedirectStandardError $signErr -PassThru
+            try {
+              if (!$test.WaitForExit(1200000)) { throw "native sign baseline timed out" }
+              if ($test.ExitCode -ne 0) { throw "wrong native sign product exit: $($test.ExitCode)" }
+              $records=(Get-Content -Raw -LiteralPath $signOut) -split '\r?\n'
+              $errors=(Get-Content -Raw -LiteralPath $signErr) -split '\r?\n'
+              if (($records -ceq 'native versioned sign literal and structured component text preserves both rendered sides').Count -ne 1) { throw "old sign controls missing" }
+              foreach($version in @("legacy","modern")) {
+                foreach($mode in @("reference","actual","guard-reference","guard-actual")) {
+                  $marker="SIGN_TRANSLATE_SOURCE case=translate-$mode-$version args=1 history=1 source=1"
+                  if (($records -ceq $marker).Count -ne 1) { throw "missing source marker $marker" }
+                }
+                if (($records -ceq "SIGN_TRANSLATE case=$version text=1 pixels=1 changed_views=0 positive=1 geometry=1 reopen=1").Count -ne 1) { throw "wrong native translation product for $version" }
+                if (($records -ceq "SIGN_TRANSLATE_GUARD case=$version malformed=1 missing=1 dynamic=1 escaped=1 pixels=1").Count -ne 1) { throw "wrong native translation guard for $version" }
+              }
+              if (($records -ceq 'SIGN_TRANSLATE_RESULT exact=1').Count -ne 1 -or ($records -cmatch '^SIGN_TRANSLATE case=').Count -ne 2 -or ($errors -cmatch '^AssertionError:').Count -ne 0) { throw "wrong sign product final gate" }
+            } finally {
+              if (!$test.HasExited) { Stop-Process -Id $test.Id -Force }
+              $test.WaitForExit()
+              Get-Content -LiteralPath $signOut -ErrorAction SilentlyContinue
+              Get-Content -LiteralPath $signErr -ErrorAction SilentlyContinue
+            }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            $proc.WaitForExit()
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+            Get-Content -LiteralPath $stderr -Tail 160 -ErrorAction SilentlyContinue
+          }
+      - name: save native d3d sign evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-sign-fallback-product
+          path: |
+            ${{ runner.temp }}/native-sign-fallback/*.log
+            ${{ runner.temp }}/native-sign-fallback/*.json
+            ${{ runner.temp }}/native-sign-fallback/evidence/**
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

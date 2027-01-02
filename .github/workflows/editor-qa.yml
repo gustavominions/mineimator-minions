@@ -843,6 +843,7 @@ jobs:
             env -u MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_CAMERA_LENS_TEST=1 timeout 180 xvfb-run -a -e "$smoke/camera-lens-ui-xvfb.log" -s "$display_args" \
               "$app" --gfx gl --no-mcp > "$smoke/camera-lens-ui.log" 2>&1
             grep -F 'native camera lens UI checks passed' "$smoke/camera-lens-ui.log"
+            grep -F 'native camera effect reopen refresh preserves exact external values and deliberate drafts' "$smoke/camera-lens-ui.log"
             grep -F 'native lens reopen refreshed committed focal and preserved all drafts' "$smoke/camera-lens-ui.log"
             grep -F 'native camera selected effect exposure keys grouped history and isolation passed' "$smoke/camera-lens-ui.log"
             grep -F 'native authored cut preview resolves actual camera override without authored changes, stale and locked controls passed' "$smoke/camera-lens-ui.log"

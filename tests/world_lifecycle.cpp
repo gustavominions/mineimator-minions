@@ -3928,9 +3928,14 @@ namespace CppProject
 			{"old-boundary","minecraft:grass",3692},{"current-old","minecraft:grass",3693},{"versionless","minecraft:grass",2975,true,false},
 			{"direct-air","",3700,false,true},{"direct-short","minecraft:short_grass",3700,false,true},{"direct-old","minecraft:grass",2975,false,true}};
 		bool allExact=true;
+		const bool directOnly=qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1;
+		std::fprintf(stderr,"GRASS_DIRECT_TRACE mode=%d\n",int(directOnly));std::fflush(stderr);
 		for(const auto& fixture:fixtures)
 		{
-			project_reset(scope);const auto world=directory.filePath(fixture.label+"-world"),file=makeWorld(world,fixture.plant,fixture.version);
+			if(directOnly&&!fixture.direct)continue;
+			auto trace=[&](const char* phase){if(fixture.direct){std::fprintf(stderr,"GRASS_DIRECT_TRACE case=%s phase=%s\n",qPrintable(fixture.label),phase);std::fflush(stderr);}};
+			trace("begin");
+			project_reset(scope);trace("reset");const auto world=directory.filePath(fixture.label+"-world"),file=makeWorld(world,fixture.plant,fixture.version);trace("world");
 			{
 				Region preview(file,"overworld");preview.Load();
 				check(preview.loadStatus==Region::LOADED&&preview.chunks[0]&&!preview.chunks[0]->error&&preview.generated[Region::FIRST],"native grass preview region failed");
@@ -3938,9 +3943,9 @@ namespace CppProject
 				check(section&&section->GetPreviewState({3,0,4},Region::FIRST).IsBlock(),"native grass preview floor missing");
 				previewPlant[fixture.label]=section->GetPreviewState({3,1,4},Region::FIRST).IsBlock();
 			}
-			const auto folder=directory.filePath(fixture.label+"-project");check(QDir().mkpath(folder),"native grass project folder missing");
+			trace("preview");const auto folder=directory.filePath(fixture.label+"-project");check(QDir().mkpath(folder),"native grass project folder missing");
 			const auto rawSource=QDir(folder).filePath("selection.schem"),project=QDir(folder).filePath("selection.miproject");
-			World::ExportLocalSchematic(world,"overworld",WorldBox({2,64,3},{6,67,7}),rawSource);remember(rawSource);
+			World::ExportLocalSchematic(world,"overworld",WorldBox({2,64,3},{6,67,7}),rawSource);remember(rawSource);trace("export");
 			QByteArray raw;check(Gzip::Decompress(StringType(rawSource),raw),"native grass exported gzip failed");
 			NbtStream input(raw);input.stripNamespace=false;NbtCompound document(input);auto* schematic=document.Compound("Schematic");
 			check(schematic->Short("Width")==4&&schematic->Short("Height")==3&&schematic->Short("Length")==4&&schematic->Int("DataVersion")==fixture.version,"native grass export dimensions/version changed");
@@ -3967,18 +3972,20 @@ namespace CppProject
 					check(timer.elapsed()<30000&&steps<256&&popup->load_object==resourceId&&!popup->load_wait,"native grass deferred load owner, prompt or timeout");
 					auto* owner=ObjTypeOpt(obj_resource,resourceId);check(owner,"native grass deferred resource missing");
 					global::load_folder=owner->load_directory;
+					if(fixture.direct){std::fprintf(stderr,"GRASS_DIRECT_TRACE case=%s step=%d stage=%s before\n",qPrintable(fixture.label),steps,qPrintable(owner->load_stage.QStr()));std::fflush(stderr);}
 					script_execute(ScopeAny(owner->id),{popup->load_script});++steps;
+					if(fixture.direct){std::fprintf(stderr,"GRASS_DIRECT_TRACE case=%s step=%d after\n",qPrintable(fixture.label),steps);std::fflush(stderr);}
 				}
 				check(!load_active(),"native grass deferred load did not finish");return steps;
 			};
 			obj_resource* res=nullptr;
 			if(fixture.direct)
 			{
-				const auto id=action_res_import_world(scope,StringType("direct-world"),StringType(QDir(world).filePath("region")),
+				trace("action-start");const auto id=action_res_import_world(scope,StringType("direct-world"),StringType(QDir(world).filePath("region")),
 					point3D(2,64,3),point3D(6,67,7),false,e_block_filter_REMOVE,ArrType(),StringType(".schem"));
-				res=ObjTypeOpt(obj_resource,id);
+				trace("action-return");res=ObjTypeOpt(obj_resource,id);
 				check(res&&res->type==e_res_type_FROM_WORLD&&res->world_regions_dir.QStr()==QDir(world).filePath("region"),"native grass direct world resource missing");
-				const int steps=finishDeferred(id);check(steps>0&&res->ready&&res->block_meshes.Size()>0,"native grass direct deferred mesh missing");
+				trace("deferred-start");const int steps=finishDeferred(id);trace("deferred-return");check(steps>0&&res->ready&&res->block_meshes.Size()>0,"native grass direct deferred mesh missing");
 				project_reset_loaded(scope);
 				std::fprintf(stderr,"GRASS_ALIAS_DIRECT_LOAD case=%s deferred=1 owner=1 ready=1\n",qPrintable(fixture.label));std::fflush(stderr);
 			}

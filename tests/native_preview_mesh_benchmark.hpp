@@ -558,7 +558,7 @@ namespace CppProject
 			if(variant) for(int m=0;m<Region::MeshTypeAmount;++m)for(int t=0;t<4;++t)
 			{
 				const auto& q=a.workers[m][t];
-				const uint64_t values[]={q.slots,q.chunks,q.vertexBytes,q.indexBytes,q.copyNs,q.clearNs,q.firstNs,q.lastNs,q.firstSlot,q.lastSlot,q.slotBegin,q.slotEnd};
+				const uint64_t values[]={q.iterations,q.chunks,q.vertexBytes,q.indexBytes,q.copyNs,q.clearNs,q.firstNs,q.lastNs,q.firstSlot,q.lastSlot,q.slotBegin,q.slotEnd};
 				std::fprintf(stderr,"PREVIEW_MESH_WORKER %s sample=%d layer=%d worker=%d team=%d",label,i,m,t,a.team[m]);
 				for(uint64_t n:values)std::fprintf(stderr," %llu",static_cast<unsigned long long>(n));
 				std::fprintf(stderr,"\n");

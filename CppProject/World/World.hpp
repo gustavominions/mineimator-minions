@@ -469,7 +469,7 @@ namespace CppProject
 			uint64_t copyWallNs=0,copyWorkerNs=0,clearWorkerNs=0,vertexBytes=0,indexBytes=0,cleanupNs=0;
 			struct alignas(64) Worker
 			{
-				uint64_t slots=0,chunks=0,vertexBytes=0,indexBytes=0,copyNs=0,clearNs=0,firstNs=0,lastNs=0,firstSlot=0,lastSlot=0,slotBegin=0,slotEnd=0;
+				uint64_t iterations=0,chunks=0,vertexBytes=0,indexBytes=0,copyNs=0,clearNs=0,firstNs=0,lastNs=0,firstSlot=0,lastSlot=0,slotBegin=0,slotEnd=0;
 			};
 			Worker workers[MeshTypeAmount][4]={};
 			int team[MeshTypeAmount]={};

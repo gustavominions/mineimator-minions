@@ -431,8 +431,8 @@ namespace CppProject
 				{
 					auto& worker=previewAggregateProfile.workers[m][omp_get_thread_num()];
 					if(i==0)previewAggregateProfile.team[m]=omp_get_num_threads();
-					if(!worker.slots)worker.slotBegin=i;
-					++worker.slots;worker.slotEnd=i;
+					if(!worker.iterations)worker.slotBegin=i;
+					++worker.iterations;worker.slotEnd=i;
 					Chunk* chunk = chunks[i];
 					if (!chunk)
 						continue;

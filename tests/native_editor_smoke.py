@@ -130,6 +130,9 @@ def main():
                         ("mcp_mode_visible.py", ()),
                         ("mcp_light_mode_visible.py", ()),
                         ("mcp_transport_backpressure.py", ()),
+                        ("mcp_review_passes.py", ("--output-directory", str(root / "shot-pass-evidence"),
+                                                  "--project-root", str(root / "shot-pass-project"),
+                                                  "--revision", "native-editor-smoke", "--graphics", opts.gfx)),
                     ])
                 for filename, extra in checks:
                     print(f"native editor check: {filename}", flush=True)

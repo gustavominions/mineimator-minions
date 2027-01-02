@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "World.hpp"
 #include "Schematic.hpp"
 #include "RegionFile.hpp"
@@ -164,8 +165,10 @@ namespace CppProject
 		// Load chunks
 		IntType numTimelines = 0;
 		Timer tmr;
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-before-task-begin\n");std::fflush(stderr); }
 		thread_task_begin();
 
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-after-task-begin\n");std::fflush(stderr); }
 		#pragma OPENMP_FOR(1) reduction(+:numTimelines,loadErrors)
 		for (IntType i = 0; i < numChunks; i++)
 		{
@@ -185,7 +188,9 @@ namespace CppProject
 				continue;
 			}
 
+			if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-before-builder-chunk\n");std::fflush(stderr); }
 			Chunk* chunk = new Chunk(this, chunkData, box, record.slot);
+			if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-after-builder-chunk\n");std::fflush(stderr); }
 			chunks[record.slot] = chunk;
 			chunkStatus[record.slot] = ChunkStatus::CHUNK_LOADED;
 
@@ -201,8 +206,10 @@ namespace CppProject
 			}
 		}
 
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-before-task-end\n");std::fflush(stderr); }
 		thread_task_end();
 
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-after-task-end\n");std::fflush(stderr); }
 		if (schematic)
 		{
 			if (loadErrors)
@@ -220,6 +227,7 @@ namespace CppProject
 						if (chunkData.isEmpty())
 							continue;
 
+						if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-before-export-chunk\n");std::fflush(stderr); }
 						Chunk chunk(this, chunkData, box, records.at(i).slot, schematic);
 						if (chunk.error)
 							throw QString("Could not read chunk for schematic");
@@ -232,9 +240,11 @@ namespace CppProject
 							chunkStatus[chunk.regionIndex] = ChunkStatus::CHUNK_LOADED;
 						}
 
+						if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-before-export-add\n");std::fflush(stderr); }
 						schematic->AddChunk(chunk);
 						if (!schematic->skipIncompatible || schematic->legacy == (chunk.format < Chunk::JAVA_1_13))
 							exportedChunks[chunk.regionIndex] = true;
+						if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-after-export-add\n");std::fflush(stderr); }
 						chunkData.clear();
 					}
 				}
@@ -264,6 +274,7 @@ namespace CppProject
 			}
 		}
 
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-after-export\n");std::fflush(stderr); }
 		// Create block entity maps on main thread
 		for (Chunk* chunk : chunks)
 		{
@@ -281,6 +292,7 @@ namespace CppProject
 			}
 		}
 
+		if (schematic && !schematic->exportOnly && qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE region-finish\n");std::fflush(stderr); }
 		loadStatus = LOADED;
 
 		this->numTimelines = numTimelines;

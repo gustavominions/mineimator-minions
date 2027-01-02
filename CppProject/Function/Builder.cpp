@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "World/World.hpp"
 #include "World/Schematic.hpp"
 
@@ -985,6 +986,7 @@ namespace CppProject
 
 	BoolType res_load_scenery_world(Scope<obj_resource> self)
 	{
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE builder-enter\n");std::fflush(stderr); }
 		BoolType snapshot = self->scenery_snapshot_save;
 		self->scenery_snapshot_save = true;
 
@@ -999,8 +1001,10 @@ namespace CppProject
 		if (Region::loader && (Region::loader->IsActive() || Region::loader->HasPause()))
 			return false;
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-world-open\n");std::fflush(stderr); }
 		World::Open(StringType(self->world_regions_dir).QStr(), QString());
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-world-open\n");std::fflush(stderr); }
 		// Missing regions in dimension
 		if (!World::regions.count())
 		{
@@ -1031,6 +1035,7 @@ namespace CppProject
 
 		// Extract DataVersion and create schematic exporter
 		std::unique_ptr<SchematicExport> schematic;
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-world-save\n");std::fflush(stderr); }
 		if (snapshot)
 		{
 			try
@@ -1047,23 +1052,30 @@ namespace CppProject
 			}
 		}
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-generate\n");std::fflush(stderr); }
 		World::GenerateBuilderSections(box, schematic.get());
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-generate\n");std::fflush(stderr); }
 		// Apply filter
 		res_load_scenery_filter_mask(self);
 		res_load_scenery_block_map(self);
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-entities\n");std::fflush(stderr); }
 		World::ProcessBuilderEntities(schematic.get());
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-entities\n");std::fflush(stderr); }
 		if (schematic)
 			schematic->SaveResource(self.object);
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-snapshot\n");std::fflush(stderr); }
 		World::Close();
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-close\n");std::fflush(stderr); }
 		// Align edits with the reloaded selection
 		if (self->world_reload)
 			res_load_scenery_world_adjust(self);
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE builder-return\n");std::fflush(stderr); }
 		return true;
 	}
 }

@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "World.hpp"
 #include "Schematic.hpp"
 
@@ -227,8 +228,10 @@ namespace CppProject
 		Builder::offset = { box.start.x & SECTION_SIZEM1, box.start.z & SECTION_SIZEM1, box.start.y & SECTION_SIZEM1 };
 
 		builder->sch_entities = ArrType();
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-builder-start\n");std::fflush(stderr); }
 		builder_start(Scope<obj_builder>(builder));
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-builder-start\n");std::fflush(stderr); }
 		// Load regions within box
 		if (schematic)
 			schematic->exportOnly = false;
@@ -239,8 +242,10 @@ namespace CppProject
 
 		for (Region* region : regions)
 		{
+			if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-region-load\n");std::fflush(stderr); }
 			region->Load(box, schematic);
 			
+			if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-region-load\n");std::fflush(stderr); }
 			if (schematic && region->loadStatus == Region::LOAD_ERROR)
 				schematic->error = "Could not load region " + region->filename;
 			
@@ -250,6 +255,7 @@ namespace CppProject
 			builder->sch_timeline_amount += region->numTimelines;
 		}
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-regions\n");std::fflush(stderr); }
 		debug_timer_stop("Load world sections");
 
 		// Add missing sections with only air
@@ -268,8 +274,11 @@ namespace CppProject
 	{
 		obj_builder* builder = ObjType(obj_builder, global::mc_builder);
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE process-entity-enter\n");std::fflush(stderr); }
 		// Process block entities after the resource filter
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-entity-spawn\n");std::fflush(stderr); }
 		builder_spawn_threads(Scope<obj_builder>(builder->id), 1);
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-entity-spawn\n");std::fflush(stderr); }
 		withOne(obj_builder_thread, DsList(builder->thread_list).Value(0), noone)
 		{
 			for (Region* region : regions)
@@ -301,8 +310,10 @@ namespace CppProject
 				}
 			}
 		}
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE before-combine\n");std::fflush(stderr); }
 		builder_combine_threads(Scope<obj_builder>(builder->id));
 
+		if (qEnvironmentVariableIntValue("MINEIMATOR_GRASS_ALIAS_DIRECT_ONLY")==1) { std::fprintf(stderr,"GRASS_SOURCE_TRACE after-combine\n");std::fflush(stderr); }
 		if (schematic && schematic->error.isEmpty())
 		{
 			// Read only entity data from the snapshot

@@ -53,14 +53,24 @@ namespace CppProject
 		}
 		if (frameskip > 0 && frameskipvalue > IntType(1))
 			sample_marker = floor((RealType)sample_marker / frameskipvalue) * frameskipvalue;
-		IntType kfcount;
-		RealType nextindex;
-		kfcount = ds_list_size(sInt(keyframe_list));
-		nextindex = tl_keyframe_index_after(sInt(keyframe_list), global::_app->timeline_marker);
-		if (nextindex > IntType(0))
-			sVar(keyframe_current) = DsList(sInt(keyframe_list)).Value(nextindex - IntType(1));
-		if (kfcount > IntType(0))
-			sVar(keyframe_next) = DsList(sInt(keyframe_list)).Value(min({ nextindex, kfcount - IntType(1) }));
+		const IntType kfcount = ds_list_size(sInt(keyframe_list));
+		auto selectSegment = [&](const VarType& marker)
+		{
+			const IntType nextindex = IntType(tl_keyframe_index_after(sInt(keyframe_list), marker));
+			sVar(keyframe_current) = nextindex > 0 ? DsList(sInt(keyframe_list)).Value(nextindex - 1) : VarType(null_);
+			sVar(keyframe_next) = kfcount > 0 ? DsList(sInt(keyframe_list)).Value((nextindex < kfcount ? nextindex : kfcount - 1)) : VarType(null_);
+		};
+		selectSegment(global::_app->timeline_marker);
+		const bool held = sample_marker != global::_app->timeline_marker;
+		VarType authoredCurrent, authoredNext;
+		if (held)
+		{
+			if (global::_app->timeline_seamless_repeat > 0)
+				tl_update_values_progress(self, global::_app->timeline_marker);
+			authoredCurrent = sVar(keyframe_current);
+			authoredNext = sVar(keyframe_next);
+			selectSegment(sample_marker);
+		}
 		sReal(keyframe_progress) = tl_update_values_progress(self, sample_marker);
 		sBool(keyframe_animate) = (sVar(keyframe_current) > 0 && sVar(keyframe_next) > 0 && sVar(keyframe_current) != sVar(keyframe_next));
 		BoolType cachevalues = (global::_app->window_busy == /*""*/ STR(0) && !global::_app->history_resource_update && (global::_app->timeline_playing || kfcount <= IntType(1)));
@@ -81,6 +91,21 @@ namespace CppProject
 		sVar(keyframe_value_cache_next) = sVar(keyframe_next);
 		sBool(keyframe_value_cache_animate) = sBool(keyframe_animate);
 		sInt(keyframe_value_cache_start) = global::_app->timeline_playing_start_time;
+		if (held)
+		{
+			const bool differentSegment = authoredCurrent != sVar(keyframe_current) || authoredNext != sVar(keyframe_next);
+			sVar(keyframe_current) = authoredCurrent;
+			sVar(keyframe_next) = authoredNext;
+			if (differentSegment && sVar(type) == e_tl_type_PARTICLE_SPAWNER)
+			{
+				// particle events follow authored keys, not held motion
+				const BoolType sampledAnimate = sBool(keyframe_animate);
+				sBool(keyframe_animate) = (authoredCurrent > 0 && authoredNext > 0 && authoredCurrent != authoredNext);
+				for (IntType vid : {e_value_SPAWN, e_value_FREEZE, e_value_CLEAR, e_value_CUSTOM_SEED, e_value_SEED, e_value_ATTRACTOR})
+					tl_update_values_ease(self, vid, false);
+				sBool(keyframe_animate) = sampledAnimate;
+			}
+		}
 		if (sVar(type) == e_tl_type_MODIFIER && sVar(parent) != global::_app->id)
 			tl_modifier_apply(sVar(parent));
 		if (!temppose && sVar(type) == e_tl_type_AUDIO_TRACK && !(sVar(hide) > 0) &&

@@ -656,6 +656,7 @@ namespace CppProject
 						withOne (Object, pt, self->id)
 							instance_destroy(self);
 						
+						--i;
 						continue;
 					}
 					if (idVar(pt, color_mix) > -IntType(1))

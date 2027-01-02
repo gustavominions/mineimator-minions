@@ -7,6 +7,7 @@
 #include "RenderPassProfile.hpp"
 #include "Generated/Scripts.hpp"
 #include <cmath>
+#include <QOpenGLContext>
 
 namespace CppProject
 {
@@ -101,6 +102,26 @@ namespace CppProject
 
 	void VertexBufferRenderer::Add(VertexBuffer* buffer)
 	{
+		using Profile=RenderPassProfile;
+		const auto serial=Profile::SceneSerial();
+		if(serial&&serial!=geometrySerial)
+		{
+			geometrySerial=serial;
+			if(Profile::SceneCold())
+			{
+				const auto start=std::chrono::steady_clock::now();
+				Profile::SceneIncrement(Profile::ColdResetCalls);
+				if(currentBatch->numObjects||(IS_OPENGL&&!QOpenGLContext::currentContext()))Profile::SceneIncrement(Profile::ColdResetBad);
+				else
+				{
+					Profile::SceneAdd(Profile::ColdResetBytes,cacheBytes);
+					for(auto i=activeBatches.begin();i!=activeBatches.end();)i=DeleteCachedBatch(i);
+					if(IS_OPENGL)Mesh<Vertex>::CleanBuffers();
+					if(!activeBatches.empty()||!batchIndex.empty()||cacheBytes||(IS_OPENGL&&!Mesh<Vertex>::deletedBuffers.empty()))Profile::SceneIncrement(Profile::ColdResetBad);
+				}
+				Profile::SceneAdd(Profile::ColdResetNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+			}
+		}
 		// Offset faces need their original triangulation for zero-bend UV interpolation
 		if (buffer->bend.zeroBuffer && buffer->bend.zeroPose)
 		{
@@ -112,7 +133,6 @@ namespace CppProject
 		// Empty
 		if (!buffer->valid || !buffer->completed || !buffer->numIndices)
 			return;
-		using Profile=RenderPassProfile;
 		if(Profile::SceneEnabled())
 			Profile::SceneLayout(sizeof(Vertex),sizeof(uint32_t),sizeof(VertexBuffer::BendVertex));
 
@@ -180,7 +200,7 @@ namespace CppProject
 			return;
 		}
 
-		if(!instanced&&Profile::SceneEnabled())
+		if(!instanced&&Profile::SceneCandidate())
 		{
 			const auto serial=Profile::SceneSerial();
 			if(!currentBatch->numObjects)
@@ -272,6 +292,51 @@ namespace CppProject
 		}
 		else if (GFX->IsVisible(currentBatch->bounds))
 		{
+			const auto count=currentBatch->numObjects;
+			const auto vertices=currentBatch->mesh.numVertices;
+			const auto indices=currentBatch->mesh.numIndices;
+			const bool matched=Profile::SceneCandidate()&&sceneProbe.serial==Profile::SceneSerial()&&sceneProbe.observed==uint64_t(count)&&ProbeFrustumMatches(&sceneProbe);
+			bool eligible=false;
+			VertexBuffer* source=nullptr;
+			if(Profile::SceneCandidate())
+			{
+				const auto start=std::chrono::steady_clock::now();
+				const auto* shader=GFX->shader;
+				source=FindVertexBuffer(currentBatch->objects[0]);
+				eligible=matched&&ProbeContentMesh(source)&&shader->useBatching&&shader->vertexFormat==Shader::VERTEX_BUFFER&&
+					shader->batchBufferData&&shader->batchBufferObjectSize>0&&shader->batchBufferMaxObjects>0&&
+					count<=shader->batchBufferMaxObjects&&shader->batchBufferObjectIndex==std::min(count,shader->batchBufferMaxObjects-1)&&
+					sceneProbe.classes[0]==uint64_t(indices)&&sceneProbe.classes[4]==0&&
+					uint64_t(source->numVertices)*count==uint64_t(vertices)&&uint64_t(source->numIndices)*count==uint64_t(indices);
+				for(IntType i=0;eligible&&i<source->numVertices;++i)eligible=(source->vertexData.Value(i).data2>>16)==0;
+				for(IntType i=0;eligible&&i<source->numIndices;++i)eligible=uint64_t(source->indexData.Value(i))<uint64_t(source->numVertices);
+				uint64_t calls=0,bytes=0;
+				for(IntType i=1;eligible&&i<count;++i)eligible=ProbeContentSame(source,FindVertexBuffer(currentBatch->objects[i]),calls,bytes);
+				Profile::SceneAdd(Profile::ContentCompareCalls,calls);
+				Profile::SceneAdd(Profile::ContentCompareRequestedBytes,bytes);
+				Profile::SceneAdd(Profile::ContentProbeNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+			}
+			if(eligible)
+			{
+				source->BeginUse();
+				source->bendBuffer.Begin(GFX->shader,source->glVertexBuffer);
+				GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST,source->numIndices,count);
+				source->bendBuffer.End(GFX->shader);
+				source->EndUse();
+				Profile::SceneIncrement(Profile::NativeContentDraws);
+				Profile::SceneAdd(Profile::NativeContentObjects,count);
+				Profile::SceneAdd(Profile::NativeContentVertices,source->numVertices);
+				Profile::SceneAdd(Profile::NativeContentIndices,source->numIndices);
+				Profile::SceneAdd(Profile::ContentEligibleDuplicateVertices,uint64_t(vertices)-source->numVertices);
+				Profile::SceneAdd(Profile::ContentEligibleDuplicateIndices,uint64_t(indices)-source->numIndices);
+				Profile::SceneDraw(Profile::MergedDraws,count,vertices,indices,false);
+				Profile::SceneClassified(sceneProbe.classes,sceneProbe.rejectedClasses);
+				Profile::SceneRejected(sceneProbe.rejectedObjects,sceneProbe.rejectedVertices,sceneProbe.rejectedIndices,false,sceneProbe.deformedObjects,sceneProbe.deformedIndices);
+				renderCalls++;
+				trianglesSubmitted+=indices/3;
+			}
+			else
+			{
 			uint64_t key = currentBatch->Hash();
 			auto matches = batchIndex.equal_range(key);
 			for (auto match = matches.first; match != matches.second; ++match)
@@ -300,110 +365,12 @@ namespace CppProject
 				cacheBytes += submitBatch->GetSizeBytes();
 			}
 
-			if(profileMerged)
+			if(profileMerged&&created)
 			{
-				if(created)
-				{
-					Profile::SceneIncrement(Profile::MergedCreated);
-					Profile::SceneAdd(Profile::MergedCreateNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-createStart).count());
-				}
-				const auto probeStart=std::chrono::steady_clock::now();
-				const auto count=currentBatch->numObjects;
-				uint64_t runs=1,singleRuns=0,runLength=1;
-				for(IntType i=1;i<count;++i)
-				{
-					if(currentBatch->objects[i]==currentBatch->objects[i-1])++runLength;
-					else {++runs;if(runLength==1)++singleRuns;runLength=1;}
-				}
-				if(runLength==1)++singleRuns;
-				Profile::SceneAdd(Profile::MergedIdRuns,runs);
-				Profile::SceneAdd(Profile::MergedSingletonRuns,singleRuns);
-				auto eligibleMesh=[&](const VertexBuffer* source)
-				{
-					const auto* shader=GFX->shader;
-					bool eligible=ProbeContentMesh(source)&&shader->useBatching&&shader->vertexFormat==Shader::VERTEX_BUFFER&&
-						shader->batchBufferData&&shader->batchBufferObjectSize>0&&shader->batchBufferMaxObjects>0&&
-						count<=shader->batchBufferMaxObjects&&shader->batchBufferObjectIndex==std::min(count,shader->batchBufferMaxObjects-1)&&
-						sceneProbe.serial==Profile::SceneSerial()&&sceneProbe.observed==uint64_t(count)&&ProbeFrustumMatches(&sceneProbe)&&
-						sceneProbe.classes[0]==uint64_t(submitBatch->mesh.numIndices)&&sceneProbe.classes[4]==0&&
-						!source->bendBuffer.HasBuffer()&&!source->bendData.Size()&&!submitBatch->bendBuffer.HasBuffer()&&
-						source->vertexData.Data()&&source->vertexData.Size()==source->numVertices&&
-						source->indexData.Data()&&source->indexData.Size()==source->numIndices;
-					for(IntType i=0;eligible&&i<source->numVertices;++i)
-						eligible=(source->vertexData.Value(i).data2>>16)==0;
-					for(IntType i=0;eligible&&i<source->numIndices;++i)
-						eligible=uint64_t(source->indexData.Value(i))<uint64_t(source->numVertices);
-
-					return eligible;
-				};
-				if(runs==1)
-				{
-					Profile::SceneIncrement(Profile::HomogeneousDraws);
-					Profile::SceneAdd(Profile::HomogeneousObjects,count);
-					const auto* source=FindVertexBuffer(currentBatch->objects[0]);
-					if(source&&source->valid&&source->completed&&source->numVertices>0&&source->numIndices>0&&
-						uint64_t(source->numVertices)*count==uint64_t(submitBatch->mesh.numVertices)&&
-						uint64_t(source->numIndices)*count==uint64_t(submitBatch->mesh.numIndices))
-					{
-						const uint64_t duplicateVertices=uint64_t(source->numVertices)*(count-1);
-						const uint64_t duplicateIndices=uint64_t(source->numIndices)*(count-1);
-						Profile::SceneAdd(Profile::HomogeneousDuplicateVertices,duplicateVertices);
-						Profile::SceneAdd(Profile::HomogeneousDuplicateIndices,duplicateIndices);
-						const bool eligible=eligibleMesh(source);
-						if(eligible)
-						{
-							Profile::SceneIncrement(Profile::HomogeneousEligibleDraws);
-							Profile::SceneAdd(Profile::HomogeneousEligibleObjects,count);
-							Profile::SceneAdd(Profile::HomogeneousEligibleDuplicateVertices,duplicateVertices);
-							Profile::SceneAdd(Profile::HomogeneousEligibleDuplicateIndices,duplicateIndices);
-							if(created)Profile::SceneIncrement(Profile::HomogeneousEligibleCreated);
-						}
-					}
-				}
-				Profile::SceneAdd(Profile::HomogeneousProbeNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-probeStart).count());
-				const auto contentStart=std::chrono::steady_clock::now();
-				uint64_t contentRuns=1,contentSingletons=0,contentLength=1,contentCalls=0,contentBytes=0,distinctEqual=0;
-				const auto* first=FindVertexBuffer(currentBatch->objects[0]);
-				const auto* previous=first;
-				for(IntType i=1;i<count;++i)
-				{
-					const auto* source=FindVertexBuffer(currentBatch->objects[i]);
-					if(ProbeContentSame(previous,source,contentCalls,contentBytes))
-					{
-						++contentLength;
-						if(currentBatch->objects[i]!=currentBatch->objects[i-1])++distinctEqual;
-					}
-					else {++contentRuns;if(contentLength==1)++contentSingletons;contentLength=1;}
-					previous=source;
-				}
-				if(contentLength==1)++contentSingletons;
-				Profile::SceneAdd(Profile::ContentIdRuns,contentRuns);
-				Profile::SceneAdd(Profile::ContentSingletonRuns,contentSingletons);
-				Profile::SceneAdd(Profile::ContentDistinctEqualAdjacent,distinctEqual);
-				Profile::SceneAdd(Profile::ContentCompareCalls,contentCalls);
-				Profile::SceneAdd(Profile::ContentCompareRequestedBytes,contentBytes);
-				if(contentRuns==1&&ProbeContentMesh(first)&&
-					uint64_t(first->numVertices)*count==uint64_t(submitBatch->mesh.numVertices)&&
-					uint64_t(first->numIndices)*count==uint64_t(submitBatch->mesh.numIndices))
-				{
-					Profile::SceneIncrement(Profile::ContentHomogeneousDraws);
-					const uint64_t duplicateVertices=uint64_t(first->numVertices)*(count-1);
-					const uint64_t duplicateIndices=uint64_t(first->numIndices)*(count-1);
-					Profile::SceneAdd(Profile::ContentHomogeneousObjects,count);
-					Profile::SceneAdd(Profile::ContentDuplicateVertices,duplicateVertices);
-					Profile::SceneAdd(Profile::ContentDuplicateIndices,duplicateIndices);
-					if(eligibleMesh(first))
-					{
-						Profile::SceneIncrement(Profile::ContentEligibleDraws);
-						Profile::SceneAdd(Profile::ContentEligibleObjects,count);
-						Profile::SceneAdd(Profile::ContentEligibleDuplicateVertices,duplicateVertices);
-						Profile::SceneAdd(Profile::ContentEligibleDuplicateIndices,duplicateIndices);
-						if(created)Profile::SceneIncrement(Profile::ContentEligibleCreated);
-					}
-				}
-				Profile::SceneAdd(Profile::ContentProbeNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-contentStart).count());
-
+				Profile::SceneIncrement(Profile::MergedCreated);
+				Profile::SceneAdd(Profile::MergedCreateNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-createStart).count());
 			}
+
 			submitBatch->mesh.BeginUse();
 			submitBatch->bendBuffer.Begin(GFX->shader, submitBatch->mesh.glVertexBuffer);
 			GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, submitBatch->mesh.numIndices);
@@ -413,7 +380,7 @@ namespace CppProject
 			renderCalls++;
 			trianglesSubmitted += submitBatch->mesh.numIndices / 3;
 			if(Profile::SceneEnabled())Profile::SceneDraw(Profile::MergedDraws,currentBatch->numObjects,submitBatch->mesh.numVertices,submitBatch->mesh.numIndices,submitBatch->bendBuffer.HasBuffer());
-			if(Profile::SceneEnabled())
+			if(Profile::SceneCandidate())
 			{
 				if(sceneProbe.serial==Profile::SceneSerial() && sceneProbe.observed==uint64_t(currentBatch->numObjects) && ProbeFrustumMatches(&sceneProbe))
 				{
@@ -422,6 +389,7 @@ namespace CppProject
 						sceneProbe.rejectedIndices,submitBatch->bendBuffer.HasBuffer(),sceneProbe.deformedObjects,sceneProbe.deformedIndices);
 				}
 				else Profile::SceneIncrement(Profile::UnmatchedMerged);
+			}
 			}
 		}
 		else

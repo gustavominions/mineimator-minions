@@ -75,6 +75,7 @@ namespace CppProject
 			VecType frustum[6];
 			Bounds pointBounds;
 		} sceneProbe;
+		uint64_t geometrySerial=0;
 
 		Batch* currentBatch = nullptr;
 		Batch* submitBatch = nullptr;

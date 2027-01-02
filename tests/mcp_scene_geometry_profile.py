@@ -221,6 +221,11 @@ def geometry_case(base,name,count,sparse,mixed):
         call("set_timeline_values",save_id=arm,frame=0,values={"BEND_ANGLE_X":0,"TRANSITION":"linear"})
         call("set_timeline_values",save_id=arm,frame=10,values={"BEND_ANGLE_X":45,"TRANSITION":"linear"})
         extra.extend((char,arm))
+        transparent=call("create_object",type="cube",name="alpha control",values={"POS_X":20,"POS_Y":-155,"POS_Z":65,"ALPHA":.5})["save_id"]
+        call("set_timeline_values",save_id=transparent,frame=0,values={"ALPHA":.5})
+        call("set_timeline_values",save_id=transparent,frame=10,values={"ALPHA":.5})
+        sphere=call("create_object",type="sphere",name="distinct geometry control",values={"POS_X":-30,"POS_Y":-155,"POS_Z":65})["save_id"]
+        extra.extend((transparent,sphere))
     center=(len(near)-1)//16*11
     camera=call("create_object",type="camera",name="profile camera")["save_id"]
     call("camera_look_at",save_id=camera,pos=[0,-450,220],target=[0,center,10])
@@ -245,6 +250,7 @@ def geometry_case(base,name,count,sparse,mixed):
         assert first==second,("duplicated scenery must share actual resource",first,second)
         shared_resource=first
         bend_marker=call("get_timeline",save_id=arm)["values"].get("BEND_ANGLE_X",0)
+        assert call("get_timeline",save_id=transparent)["values"].get("ALPHA")==.5
         assert 0<bend_marker<45,("native bend interpolation at marker 5",bend_marker)
     before=call("get_app_state")
     watched=[cube,near[-1],*far[:2],*extra,*lights,camera]
@@ -271,10 +277,10 @@ def geometry_case(base,name,count,sparse,mixed):
         assert struct.unpack(">II",warm[16:24])==(640,360)
         references[renderer,frame,wind_mode]=digest(warm)
         (out/f"{name}-{renderer}-{frame}-{wind_mode}.png").write_bytes(warm)
-        for group in range(1):
-            for phase in ("A","B","B","A"):
+        for group,phases in enumerate((("A","B","B","A"),("B","A","B","B","A"))):
+            for index,phase in enumerate(phases):
                 serial+=1
-                assert phase==("B" if serial%4 in (2,3) else "A")
+                assert phase==("B" if (serial-1)%9+1 in (2,3,5,7,8) else "A")
                 result,wall=request([("render_camera_frame",dict(args,profile=True))])
                 meta=json.loads(result[0]["content"][0]["text"])
                 png=base64.b64decode(result[0]["content"][1]["data"],validate=True)
@@ -284,7 +290,7 @@ def geometry_case(base,name,count,sparse,mixed):
                 multi=meta["point_multiview_passes"]
                 expected=4*args["samples"]
                 assert (passes,multi) in ((expected*6,0),(expected,expected)),(meta,expected)
-                samples.append({"serial":serial,"phase":phase,"group":group,"renderer":renderer,
+                samples.append({"serial":serial,"phase":phase,"group":group,"cold":group==0,"warmup":group==1 and index==0,"renderer":renderer,
                                 "frame":frame,"wind_mode":wind_mode,"png_sha256":digest(png),"wall_ms":wall,
                                 "timing_ms":meta["timing_ms"],"render_pass_ms":meta["render_pass_ms"],
                                 "point_shadow_passes":passes,"point_multiview_passes":multi})

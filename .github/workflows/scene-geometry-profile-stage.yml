@@ -38,12 +38,12 @@ jobs:
       - name: verify exact source
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = af07ceeaf32e17a6bf03cdded1dc37ac249b860b
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 42653f18e585bf31b277b0a19132d3f46fafaad8
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 702d1a8cb96dcfbf0bea9e8f7390ffa717d91db9
+          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = b3f6d5fd7bb9027f3714a548bb6ac6061d3dd0cc
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 7a3febf8ea4931edf1637426c650b7d6a8c2ce07
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 6f8682eede834d36601ea09fd920daa27a624f19
           test "$(git hash-object CppProject/Generated/Scripts73.cpp)" = ae67f7a6f01de871e832d08f013acbf814383918
-          test "$(git hash-object tests/mcp_scene_geometry_profile.py)" = 149250a40b40fed02d4a2b478290ecfaa060944f
-          test "$(git hash-object tests/scene_geometry_profile_report.py)" = de908833aa461168b0de0fd6aa361de961cbb2af
+          test "$(git hash-object tests/mcp_scene_geometry_profile.py)" = 166d6b032452cd73165d0bd983f71421609de657
+          test "$(git hash-object tests/scene_geometry_profile_report.py)" = 970d9fe9aca4d43b34d3d3fe96df5903b4bd9e8f
           test "$(git hash-object CppProject/Render/GraphicsApiHandler.cpp)" = 97c574350c2565bea479b91ce38ba30a7f9ac0db
           test "$(git hash-object CppProject/Asset/VertexBuffer.cpp)" = 140ee2713759eebf324cb84773e0cf428c5b0a68
           test "$(git hash-object CppProject/Asset/Shader.cpp)" = 130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3

@@ -457,9 +457,11 @@ namespace CppProject
 			QVector<QVector<QByteArray>> rawReference;
 			QVector<QImage> imageReference;
 			for(int compare=1;compare<=1;++compare)
-			for(int sample=0;sample<(batched?4:12);++sample)
+			for(int sample=0;sample<24;++sample)
 			{
-				const int variant=sample%4==1||sample%4==2?compare:0;
+				const bool centered=sample%4==1||sample%4==2;
+				const bool reverse=((sample/4+int(batched)+kind)&1)!=0;
+				const int variant=(centered!=reverse)?compare:0;
 				PreviewUploadTrial(label,dir,files,before,compare,sample,variant,batched,rawReference,imageReference);
 			}
 		}

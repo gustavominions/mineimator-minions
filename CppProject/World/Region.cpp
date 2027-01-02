@@ -440,7 +440,7 @@ namespace CppProject
 			// Allocate new size
 			if (mData.changed)
 			{
-				if(reserved)
+				if(reserved && (generatedAmount!=GenerateModeAmount || oldVertices || oldIndices))
 				{
 					const bool final=generatedAmount==GenerateModeAmount,initial=!mData.uploadVertexCapacity&&!mData.uploadIndexCapacity;
 					PreviewReserveCpu(mData.mesh.vertexData,mData.numVertices,mData.uploadCpuVertexCapacity,final,initial,uploadMeshProfile);
@@ -633,7 +633,7 @@ namespace CppProject
 
 			WorldVec boundsPos = pos + WorldVec(0, CHUNK_HEIGHT_MIN, 0);
 			mData.mesh.bounds = Bounds(boundsPos, boundsPos + VecType(REGION_SIZE, CHUNK_HEIGHT_SIZE, REGION_SIZE));
-			if(variant)
+			if(variant && (generatedAmount!=GenerateModeAmount || mData.mesh.HasBuffers()))
 				PreviewAppendBuffers(mData,true,generatedAmount==GenerateModeAmount,uploadBenchmark);
 			else
 			{

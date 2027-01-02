@@ -19,8 +19,9 @@ for line in lines:
         require(m is not None,"invalid upload pass")
         name,*nums=m.groups()
         batched,compare,sample,variant,n,*values=map(int,nums)
-        require(name in cases and batched in (0,1) and compare==1 and sample<(4 if batched else 12) and n<(1 if batched else 5),"invalid pass schedule")
-        require(variant==(compare if sample%4 in (1,2) else 0),"non-ABBA upload schedule")
+        require(name in cases and batched in (0,1) and compare==1 and sample<24 and n<(1 if batched else 5),"invalid pass schedule")
+        kind={"tiny":1,"terrain":1,"dense":0,"mixed":4}[name]
+        require(variant==(compare if (sample%4 in (1,2))!=bool((sample//4+batched+kind)&1) else 0),"non-balanced ABBA/BAAB upload schedule")
         key=name,batched,compare,sample
         row=passes.setdefault(key,{})
         require(n not in row,"duplicate upload pass")
@@ -41,11 +42,13 @@ for line in lines:
         name,*values,source,geometry=m.groups()
         batched,compare,sample,variant,final,unique,cpu,gpu,allocated,retained,peak,padding,cpu_allocated,cpu_peak,cpu_zero,cpu_calls,cpu_risk=map(int,values)
         key=name,batched,compare,sample
+        kind={"tiny":1,"terrain":1,"dense":0,"mixed":4}[name]
+        require(variant==(compare if (sample%4 in (1,2))!=bool((sample//4+batched+kind)&1) else 0),"wrong result schedule")
         require(key not in results and final==unique>0 and cpu>=unique and retained>=final,"wrong upload result")
         results[key]={"variant":variant,"final":final,"unique":unique,"cpu_upload":cpu,"gpu_copy":gpu,
                       "allocated":allocated,"retained":retained,"peak":peak,"padding":padding,"cpu_allocated":cpu_allocated,"cpu_peak":cpu_peak,"cpu_zero":cpu_zero,"cpu_calls":cpu_calls,"cpu_risk":cpu_risk,"source_sha":source,"geometry_sha":geometry}
 
-expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in (1,) for sample in range(4 if batched else 12)}
+expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in (1,) for sample in range(24)}
 require(lines.count("PREVIEW_UPLOAD_DONE exact=1")==1 and set(results)==expected and set(passes)==expected,"missing native pass/result")
 root=Path(sys.argv[2]);output={}
 for name in cases:
@@ -57,7 +60,7 @@ for name in cases:
     for path in paths:digest.update(path.read_bytes())
     source=digest.hexdigest();output[name]={}
     for batched in (0,1):
-        n=4 if batched else 12
+        n=24
         output[name][str(batched)]={}
         ref_png={}
         ref_geo=None
@@ -86,12 +89,21 @@ for name in cases:
                 rows.append({**r,"passes":p,"cpu_submit_ms":sum(v["submit_ns"] for v in p.values())/1e6,
                              "completion_wait_ms":sum(v["completion_ns"] for v in p.values())/1e6,"mesh_ms":sum(v["mesh_ns"] for v in p.values())/1e6})
             total=lambda x:x["mesh_ms"]+x["cpu_submit_ms"]+x["completion_wait_ms"]
-            pairs=[(total(rows[i])+total(rows[i+3]))/(total(rows[i+1])+total(rows[i+2])) for i in range(0,n,4)]
+            first=lambda x:sum(x["passes"][0][k] for k in ("mesh_ns","submit_ns","completion_ns"))/1e6
+            load=lambda x:sum(v["load_ns"] for v in x["passes"].values())/1e6
+            paired=lambda f:[sum(f(x) for x in rows[i:i+4] if x["variant"]==0)/sum(f(x) for x in rows[i:i+4] if x["variant"]==compare) for i in range(0,n,4)]
+            pairs=paired(total)
             summary={}
             for variant in (0,compare):
                 selected=[x for x in rows if x["variant"]==variant]
                 summary[str(variant)]={k:median(x[k] for x in selected) for k in ("mesh_ms","cpu_submit_ms","completion_wait_ms","cpu_upload","gpu_copy","allocated","retained","peak","final","unique","padding","cpu_allocated","cpu_peak","cpu_zero","cpu_calls","cpu_risk")}
                 summary[str(variant)]["combined_ms"]=median(total(x) for x in selected)
                 summary[str(variant)]["combined_p95_ms"]=sorted(total(x) for x in selected)[(95*len(selected)+99)//100-1]
-            output[name][str(batched)][str(compare)]={"median_pair_speedup":median(pairs),"pairs":pairs,"summary":summary,"rows":rows}
-print(json.dumps({"cases":output,"timing_contract":"combined_ms includes CPU mesh generation/aggregation + CPU submit wall + post-submit completion wait wall; not raw GPU timestamps. CPU alloc/peak and prefix-at-risk are logical allocation requests/envelope, not physical allocator copies; GPU peak logical API envelope, not physical VRAM"},indent=2))
+                summary[str(variant)]["first_ms"]=median(first(x) for x in selected)
+                summary[str(variant)]["first_p95_ms"]=sorted(first(x) for x in selected)[(95*len(selected)+99)//100-1]
+                summary[str(variant)]["load_ms"]=median(load(x) for x in selected)
+                summary[str(variant)]["load_combined_ms"]=median(load(x)+total(x) for x in selected)
+                for k in ("mesh_ns","submit_ns","completion_ns"):
+                    summary[str(variant)]["first_"+k]=median(x["passes"][0][k] for x in selected)
+            output[name][str(batched)][str(compare)]={"median_pair_speedup":median(pairs),"pairs":pairs,"first_pairs":paired(first),"load_combined_pairs":paired(lambda x:load(x)+total(x)),"summary":summary,"rows":rows}
+print(json.dumps({"cases":output,"timing_contract":"combined_ms includes CPU region mesh aggregation + CPU submit wall + post-submit completion wait wall; not raw GPU timestamps. CPU alloc/peak and prefix-at-risk are logical allocation requests/envelope, not physical allocator copies; GPU peak logical API envelope, not physical VRAM"},indent=2))

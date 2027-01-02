@@ -14080,13 +14080,10 @@ namespace CppProject
 			const bool preview = !(cube->smoke_sim_live_preview>0);
 			control("smoke_sim_live_preview",&obj_timeline::smoke_sim_live_preview,VarType(preview),QJsonValue(preview),
 				[&]() { action_tl_frame_smoke_live_preview(scope,preview); });
-			auto withoutSmoke = [](QJsonObject obj) {
-				for (const auto& key : obj.keys())
-					if (key.startsWith("smoke_sim_"))
-						obj.remove(key);
-				return obj;
-			};
 			const QByteArray beforeDisable = read(source);
+			const QJsonObject expectedEnabled = row(beforeDisable,cubeId);
+			QJsonObject expectedDisabled = expectedEnabled;
+			expectedDisabled["smoke_sim_enabled"] = false;
 			const auto disableCount = global::_app->history_amount, disablePos = global::_app->history_pos;
 			action_tl_frame_smoke_enabled(scope,true);
 			checkState(beforeDisable,disableCount,disablePos,false);
@@ -14095,9 +14092,9 @@ namespace CppProject
 			checkState(beforeDisable,disableCount,disablePos,true);
 			check(project_save(scope) && !global::_app->project_changed,"native smoke disable save failed");
 			const QByteArray disabled = read(source);
-			check(row(disabled,cubeId)==withoutSmoke(row(beforeDisable,cubeId)) &&
+			check(row(disabled,cubeId)==expectedDisabled &&
 				row(disabled,sourceCamera)==originalCamera && read(target)==targetBytes,
-				"native smoke disabled row changed unrelated saved data");
+				"native smoke disabled row changed authored settings or unrelated saved data");
 			check(project_load(scope,StringType(source),true),"native smoke disabled reopen failed");
 			cube = select();
 			check(!(cube->smoke_sim_enabled>0),"native smoke disabled state not restored");
@@ -14109,10 +14106,9 @@ namespace CppProject
 			checkState(disabled,disabledCount,disabledPos,true);
 			check(project_save(scope) && !global::_app->project_changed,"native smoke enable save failed");
 			const QByteArray enabled = read(source);
-			check(row(enabled,cubeId)["smoke_sim_enabled"].toBool() &&
-				withoutSmoke(row(enabled,cubeId))==row(disabled,cubeId) &&
+			check(row(enabled,cubeId)==expectedEnabled &&
 				row(enabled,sourceCamera)==originalCamera && read(target)==targetBytes,
-				"native smoke reenabled row changed unrelated saved data");
+				"native smoke reenabled row changed authored settings or unrelated saved data");
 			check(project_load(scope,StringType(source),true),"native smoke enabled reopen failed");
 			cube = select();
 			check(cube->smoke_sim_enabled>0,"native smoke enabled state not restored");

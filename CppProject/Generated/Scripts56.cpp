@@ -535,6 +535,7 @@ namespace CppProject
 							withOne (Object, pt, self->id)
 								instance_destroy(self);
 							
+							--i;
 							continue;
 						}
 						idReal(pt, frame) = round(idVar(idVar(pt, type), sprite_frame_start) + (idVar(idVar(pt, type), sprite_frame_end) - idVar(idVar(pt, type), sprite_frame_start)) * ani);

@@ -179,7 +179,7 @@ namespace CppProject
 
 	static void CheckPreviewVertexReuse()
 	{
-		Region region("r.0.0.mca");
+		Region region("r.0.0.mca","overworld");
 		QByteArray data = QByteArray::fromHex(
 			"0a0000"
 			"03000b4461746156657273696f6e00000e74"
@@ -3647,6 +3647,220 @@ namespace CppProject
 		catch(const QString& error){std::fprintf(stderr,"native dimension region formats failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
 		catch(const std::exception& error){std::fprintf(stderr,"native dimension region formats failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
+	}
+
+
+	static bool RunNativeDimensionPreviewIdentityTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_DIMENSION_PREVIEW_IDENTITY_TEST")==1;
+		if(!enabled)return false;
+		static QElapsedTimer deadline;
+		static int phase=0,index=0;
+		static bool allExact=true;
+		if(phase<0)return true;
+		if(!deadline.isValid())deadline.start();
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		try
+		{
+			check(deadline.elapsed()<180000,"native dimension preview identity timeout");
+			if(!global::_app||!Region::loader||load_active()||global::mc_res==null_||!World::preview)return true;
+			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if(!mc||!mc->ready)return true;
+			ScopeAny scope(global::_app->id);
+			static QTemporaryDir directory(QDir::tempPath()+QString("/dimension-preview-identity-XXXXXX"));
+			static QMap<QString,QByteArray> sources,referenceMesh,referenceExport;
+			struct Selection {QString label,root,dim,region;bool modern,misleading;};
+			static QVector<Selection> selections;
+			auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native dimension preview source read failed");return f.readAll();};
+			auto write=[&](const QString& path,const QByteArray& bytes){check(QDir().mkpath(QFileInfo(path).absolutePath()),"native dimension preview source directory missing");QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native dimension preview source write failed");};
+			const int xPos[]={3,10,3,10},yPos[]={2,2,114,114},zPos[]={4,10,4,10};
+			auto level=[&](bool modern){
+				QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+				auto name=[&](const QByteArray& v){out<<quint16(v.size());if(!v.isEmpty())out.writeRawData(v.constData(),v.size());};
+				auto tag=[&](quint8 t,const QByteArray& n){out<<t;name(n);};
+				auto integer=[&](const QByteArray& n,int v){tag(3,n);out<<qint32(v);};
+				auto string=[&](const QByteArray& n,const QByteArray& v){tag(8,n);name(v);};
+				tag(10,"");tag(10,"Data");string("LevelName","native dimension preview identity");integer("version",19133);integer("DataVersion",modern?5009:2975);
+				if(modern){tag(10,"spawn");string("dimension","minecraft:overworld");tag(11,"pos");out<<qint32(3)<<qint32(8)<<qint32(64)<<qint32(8);tag(5,"yaw");out<<quint32(0);tag(5,"pitch");out<<quint32(0);out<<quint8(0);}
+				else{integer("SpawnX",8);integer("SpawnY",64);integer("SpawnZ",8);}
+				out<<quint8(0)<<quint8(0);check(out.status()==QDataStream::Ok,"native dimension preview level NBT write failed");return bytes;
+			};
+			auto region=[&](bool modern){
+				QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+				auto name=[&](const QByteArray& v){out<<quint16(v.size());if(!v.isEmpty())out.writeRawData(v.constData(),v.size());};
+				auto tag=[&](quint8 t,const QByteArray& n){out<<t;name(n);};
+				auto integer=[&](const QByteArray& n,int v){tag(3,n);out<<qint32(v);};
+				auto string=[&](const QByteArray& n,const QByteArray& v){tag(8,n);name(v);};
+				tag(10,"");integer("DataVersion",modern?5009:2975);integer("xPos",0);integer("zPos",0);integer("yPos",0);string("Status",modern?"minecraft:full":"full");
+				tag(9,"sections");out<<quint8(10)<<qint32(2);
+				for(int section:{0,7})
+				{
+					tag(1,"Y");out<<qint8(section);tag(10,"block_states");tag(9,"palette");out<<quint8(modern?8:10)<<qint32(3);
+					for(const QByteArray& id:{QByteArray("minecraft:air"),QByteArray("minecraft:bedrock"),QByteArray("minecraft:stone")})
+						if(modern)name(id);else{string("Name",id);out<<quint8(0);}
+					QVector<quint64> words(256,0);
+					for(int b=0;b<4;++b)if(int(yPos[b]/16)==section)
+					{
+						const int i=(yPos[b]%16)*256+zPos[b]*16+xPos[b];
+						words[i/16]|=quint64(b%2?2:1)<<(4*(i%16));
+					}
+					tag(12,"data");out<<qint32(words.size());for(quint64 word:words)out<<word;
+					out<<quint8(0);tag(10,"biomes");tag(9,"palette");out<<quint8(8)<<qint32(1);name("minecraft:plains");out<<quint8(0);
+					tag(7,"SkyLight");out<<qint32(2048);QByteArray light(2048,char(255));check(out.writeRawData(light.constData(),light.size())==light.size(),"native dimension preview sky write failed");
+					out<<quint8(0);
+				}
+				tag(9,"block_entities");out<<quint8(10)<<qint32(0);out<<quint8(0);
+				check(out.status()==QDataStream::Ok,"native dimension preview chunk NBT write failed");
+				const QByteArray compressed=qCompress(bytes,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+				QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+				QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+				record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));return header+record;
+			};
+			auto begin=[&]{
+				const auto& item=selections[index];
+				world_import_begin(scope,true,null_);world_import_select_world(scope,StringType(item.root),StringType(item.dim),false);phase=1;
+			};
+			if(phase==0)
+			{
+				if(global::_app->window_state!=""||Region::loader->IsActive()||Region::loader->HasPause()||!World::regions.isEmpty())return true;
+				popup_close(scope);project_reset(scope);
+				check(directory.isValid(),"native dimension preview fixture directory missing");
+				if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_DIMENSION_PREVIEW_IDENTITY")==1)directory.setAutoRemove(false);
+				const QString dims[]={"overworld","the_nether","the_end"},legacy[]={"region","DIM-1/region","DIM1/region"};
+				for(bool modern:{false,true})
+				{
+					const QString format=modern?"modern":"legacy";const auto regionBytes=region(modern),levelBytes=level(modern);
+					for(bool misleading:{false,true})
+					{
+						const QString root=directory.filePath(format+(misleading?(modern?"/the_nether/world":"/DIM-1/world"):"/control/world"));
+						check(QDir().mkpath(root),"native dimension preview world directory missing");
+						const auto levelPath=QDir(root).filePath("level.dat");
+						check(Gzip::Compress(levelBytes,levelPath),"native dimension preview level write failed");
+						sources[levelPath]=read(levelPath);
+						if(misleading){QByteArray a,b;check(Gzip::Decompress(StringType(levelPath),a)&&Gzip::Decompress(StringType(directory.filePath(format+"/control/world/level.dat")),b)&&a==levelBytes&&a==b,"native dimension preview root contents differ");}
+						for(int d=0;d<3;++d)
+						{
+							const QString path=QDir(root).filePath(modern?"dimensions/minecraft/"+dims[d]+"/region":legacy[d]);
+							const auto file=QDir(path).filePath("r.0.0.mca");write(file,regionBytes);sources[file]=read(file);
+							check(sources[file]==regionBytes,"native dimension preview region bytes differ");
+							selections.append({format+(misleading?"-ancestor":"-control"),root,dims[d],path,modern,misleading});
+						}
+					}
+				}
+				begin();return true;
+			}
+			const auto& item=selections[index];
+			if(phase==1)
+			{
+				if(!Region::loader->IsActive()||Region::loader->HasPause()||World::preview->mode!=Preview::DEFAULT||
+					World::currentRegionsDir.absolutePath()!=item.region||World::regions.size()!=1)return true;
+				auto* r=World::regions.first();
+				if(r->loadStatus!=Region::LOADED||r->meshStatus!=Region::READY)return true;
+				check(World::preview->dimension==item.dim&&r->generated[Region::FIRST]&&r->numChunks==1,"native dimension preview identity setup differs");
+				int counts[4]={};
+				for(int n=0;n<4;++n)
+				{
+					auto* section=r->loadedSections[(yPos[n]/16-CHUNK_SECTION_MIN)*REGION_SECTIONS_XZ];
+					check(section&&section->GetPreviewState({xPos[n],yPos[n]%16,zPos[n]},Region::FIRST).IsBlock(),"native dimension preview source block missing");
+				}
+				auto& mesh=r->meshData[Region::DEFAULT].mesh;
+				check(mesh.HasBuffers()&&mesh.numIndices>0&&mesh.numIndices%3==0&&mesh.vertexData.Size()>=mesh.numVertices&&mesh.indexData.Size()>=mesh.numIndices,"native dimension preview actual GPU mesh missing");
+				QVector<QByteArray> triangles;
+				for(IntType i=0;i<mesh.numIndices;i+=3)
+				{
+					int owner=-1;QByteArray triangle;QDataStream bytes(&triangle,QIODevice::WriteOnly);
+					for(int c=0;c<3;++c)
+					{
+						const auto v=mesh.indexData.Value(i+c);check(v<mesh.numVertices,"native dimension preview mesh index out of range");
+						const auto& vertex=mesh.vertexData.Value(v);const int x=vertex.pos>>20,y=((vertex.pos>>10)&1023)+CHUNK_HEIGHT_MIN,z=vertex.pos&1023;
+						int hit=-1;for(int b=0;b<4;++b)if(x>=xPos[b]&&x<=xPos[b]+1&&y>=yPos[b]&&y<=yPos[b]+1&&z>=zPos[b]&&z<=zPos[b]+1)hit=b;
+						check(hit>=0&&(owner<0||owner==hit),"native dimension preview mesh triangle outside owned block");
+						owner=hit;bytes<<quint32(vertex.pos)<<quint32(vertex.data);
+					}
+					++counts[owner];triangles.append(triangle);
+				}
+				check(counts[0]==0&&counts[1]==12&&counts[3]==12&&(counts[2]==0||counts[2]==12),"native dimension preview lower bedrock/stone controls differ");
+				std::sort(triangles.begin(),triangles.end());QByteArray geometry;for(const auto& triangle:triangles)geometry+=triangle;
+				const QString key=(item.modern?QString("modern-"):QString("legacy-"))+item.dim;
+				if(!item.misleading)referenceMesh[key]=geometry;
+				else check(referenceMesh.contains(key),"native dimension preview comparison missing");
+				const int expected=item.dim=="the_nether"?0:12;
+				if(!item.misleading)check(counts[2]==expected&&r->dimName==item.dim,"native dimension preview ordinary path control differs");
+				const bool meshExact=!item.misleading||referenceMesh[key]==geometry;
+				const bool exact=counts[2]==expected&&r->dimName==item.dim&&meshExact;
+				allExact=allExact&&exact;
+				std::fprintf(stderr,"DIMENSION_PREVIEW_MESH case=%s dim=%s inferred=%s lower_bedrock=%d lower_stone=%d upper_bedrock=%d upper_stone=%d same=%d exact=%d\n",
+					qPrintable(item.label),qPrintable(item.dim),qPrintable(r->dimName),counts[0],counts[1],counts[2],counts[3],int(meshExact),int(exact));std::fflush(stderr);
+				world_import_cancel();phase=2;return true;
+			}
+			if(Region::loader->IsActive()||Region::loader->HasPause()||!World::regions.isEmpty()||global::_app->window_state!="")return true;
+			const auto output=directory.filePath(item.label+"-"+item.dim+".schem");
+			World::ExportLocalSchematic(item.root,item.dim,WorldBox({0,0,0},{16,128,16}),output);
+			QByteArray raw;check(Gzip::Decompress(StringType(output),raw),"native dimension preview schematic read failed");
+			NbtStream stream(raw);stream.stripNamespace=false;NbtCompound doc(stream);
+			auto* schematic=doc.Compound("Schematic");check(schematic->Short("Width")==16&&schematic->Short("Height")==128&&schematic->Short("Length")==16,"native dimension preview export bounds differ");
+			auto* blocks=schematic->Compound("Blocks"),*palette=blocks->Compound("Palette");
+			const int air=palette->Int("minecraft:air"),bedrock=palette->Int("minecraft:bedrock"),stone=palette->Int("minecraft:stone");
+			check(air!=bedrock&&air!=stone&&stone!=bedrock,"native dimension preview schematic palette differs");
+			const auto& data=blocks->ByteArray("Data");
+			check(data.Size()==16*128*16,"native dimension preview schematic data size differs");
+			for(int y=0;y<128;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x)
+			{
+				int expected=air;for(int b=0;b<4;++b)if(x==xPos[b]&&y==yPos[b]&&z==zPos[b])expected=b%2?stone:bedrock;
+				check(uint8_t(data.Value(y*256+z*16+x))==expected,"native dimension preview export block differs");
+			}
+			QDataStream input(raw);input.setByteOrder(QDataStream::BigEndian);
+			auto take=[&](int size){
+				check(size>=0&&size<=raw.size(),"native dimension preview NBT length invalid");
+				QByteArray bytes(size,char(0));
+				if(size)check(input.readRawData(bytes.data(),size)==size,"native dimension preview NBT truncated");
+				return bytes;
+			};
+			auto name=[&]{quint16 size=0;input>>size;check(input.status()==QDataStream::Ok,"native dimension preview NBT name truncated");return take(size);};
+			auto length=[&]{qint32 size=0;input>>size;check(input.status()==QDataStream::Ok&&size>=0&&size<=raw.size(),"native dimension preview NBT count invalid");return size;};
+			std::function<QByteArray(quint8)> canonicalTag=[&](quint8 type){
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);out<<type;
+				switch(type)
+				{
+					case TAG_SHORT:{qint16 value=0;input>>value;out<<value;break;}
+					case TAG_INT:{qint32 value=0;input>>value;out<<value;break;}
+					case TAG_BYTE_ARRAY:{out<<take(length());break;}
+					case TAG_INT_ARRAY:{const auto count=length();out<<count;for(int j=0;j<count;++j){qint32 value=0;input>>value;out<<value;}break;}
+					case TAG_LIST:{
+						quint8 child=0;input>>child;const auto count=length();out<<child<<count;
+						for(int j=0;j<count;++j)out<<canonicalTag(child);
+						break;
+					}
+					case TAG_COMPOUND:{
+						QMap<QByteArray,QByteArray> children;
+						for(;;)
+						{
+							quint8 child=0;input>>child;check(input.status()==QDataStream::Ok,"native dimension preview NBT compound truncated");
+							if(child==TAG_END)break;
+							const auto field=name();check(!children.contains(field),"native dimension preview NBT duplicate field");
+							children.insert(field,canonicalTag(child));
+						}
+						out<<qint32(children.size());for(auto it=children.constBegin();it!=children.constEnd();++it)out<<it.key()<<it.value();
+						break;
+					}
+					default:check(false,"native dimension preview unexpected NBT tag type");
+				}
+				check(input.status()==QDataStream::Ok&&out.status()==QDataStream::Ok,"native dimension preview NBT value truncated");return result;
+			};
+			quint8 rootType=0;input>>rootType;check(rootType==TAG_COMPOUND&&name().isEmpty(),"native dimension preview NBT root changed");
+			const auto canonical=canonicalTag(rootType);check(input.atEnd(),"native dimension preview trailing NBT data");
+			const QString key=(item.modern?QString("modern-"):QString("legacy-"))+item.dim;
+			if(!item.misleading)referenceExport[key]=canonical;else check(referenceExport.value(key)==canonical,"native dimension preview typed NBT export differs by path");
+			for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native dimension preview modified source world");
+			std::fprintf(stderr,"DIMENSION_PREVIEW_EXPORT case=%s dim=%s blocks=4 coordinates=1 exact=1 source=1 closed=1 typed_nbt=1\n",qPrintable(item.label),qPrintable(item.dim));std::fflush(stderr);
+			if(++index<selections.size()){begin();return true;}
+			std::fprintf(stderr,"DIMENSION_PREVIEW_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
+			check(allExact,"native preview inferred dimension from ancestor path");
+			std::fprintf(stderr,"native selected dimension preview mesh export and async close passed\n");std::fflush(stderr);
+			phase=-1;qApp->exit(0);return true;
+		}
+		catch(const QString& msg){std::fprintf(stderr,"native dimension preview identity failed: %s\n",qPrintable(msg));std::fflush(stderr);phase=-1;qApp->exit(1);return true;}
+		catch(const std::exception& msg){std::fprintf(stderr,"native dimension preview identity failed: %s\n",msg.what());std::fflush(stderr);phase=-1;qApp->exit(1);return true;}
 	}
 
 	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
@@ -15768,6 +15982,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeLitematicEntityOriginTest())
 			return;
 		if (RunNativeDimensionRegionFormatsTest())
+			return;
+		if (RunNativeDimensionPreviewIdentityTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

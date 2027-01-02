@@ -8,7 +8,7 @@ from pathlib import Path
 import stat
 import sys
 
-from review_shot import MAX_REPLY, meter_histogram, meter_statistics, parse_meter_regions, require, verify_frame
+from review_shot import MAX_REPLY, REVIEW_PASSES, meter_histogram, meter_statistics, parse_meter_regions, require, verify_frame
 
 
 def read_bounded(path):
@@ -115,11 +115,77 @@ def compare_region(a, b, hist_a, hist_b, name, rect):
             **pixel_deltas(a, b, rect)}
 
 
-def compare_manifests(before, after, read_before, read_after, image_module):
+def pass_manifest_rows(report, frames, requested):
+    bundle = report["render_passes"]
+    require(bundle["method"] == "separate native renders at the same explicit camera id, frame and requested render settings" and
+            bundle["encoding"] == "native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers",
+            "unsupported render pass review encoding")
+    names = bundle["requested"]
+    require(isinstance(names, list) and len(names) == len(set(names)) and
+            all(name in REVIEW_PASSES for name in names) and all(name in names for name in requested),
+            "requested render pass missing or invalid")
+    rows = bundle["frames"]
+    require(isinstance(rows, list) and len(rows) == len(frames), "invalid render pass frame records")
+    for frame, row in zip(frames, rows):
+        require(row["frame"] == frame and isinstance(row["passes"], list) and
+                [entry["pass"] for entry in row["passes"]] == names,
+                "unexpected render pass frame or ordering")
+    return rows
+
+
+def decoded_pass(row, index, spec, name, samples, read_png, image_module):
+    camera, frames, width, height, _, _, _ = spec
+    record = next(entry for entry in row["passes"] if entry["pass"] == name)
+    filename = f"frame-{index + 1:02}-{name}.png"
+    require(record["file"] == filename, "unexpected render pass filename")
+    png = read_png(filename)
+    require(len(png) <= MAX_REPLY and hashlib.sha256(png).hexdigest() == record["sha256"],
+            "render pass png hash mismatch")
+    meta = record["native"]
+    verify_frame(meta, png, camera, frames[index], width, height)
+    require(meta.get("render_pass") == name and meta["samples"] == samples,
+            "unexpected native render pass or sample count")
+    with image_module.open(io.BytesIO(png)) as image:
+        require(image.format == "PNG" and image.size == (width, height) and image.mode in ("RGB", "RGBA") and
+                getattr(image, "n_frames", 1) == 1, "unsupported render pass png format")
+        rgba = image.convert("RGBA")
+    require(meter_histogram(rgba) == meta["tone_histogram"], "decoded render pass differs from native histogram")
+    return rgba
+
+
+def pass_deltas(before, after, rect):
+    x0, y0, x1, y1 = rect
+    xmin, ymin, xmax, ymax = x1, y1, x0, y0
+    changed = alpha_changed = 0
+    channel = [0, 0, 0]
+    for i, (a, b) in enumerate(zip(before.getdata(), after.getdata())):
+        if a != b:
+            changed += 1
+            y, x = divmod(i, before.width)
+            x, y = x + x0, y + y0
+            xmin, ymin, xmax, ymax = min(xmin, x), min(ymin, y), max(xmax, x+1), max(ymax, y+1)
+        alpha_changed += a[3] != b[3]
+        for k in range(3):
+            channel[k] += abs(a[k] - b[k])
+    pixels = (x1-x0)*(y1-y0)
+    return {"rect": rect, "pixel_count": pixels, "changed_pixels": changed,
+            "changed_bbox": [xmin, ymin, xmax, ymax] if changed else None,
+            "absolute_rgb_code_sum": channel, "normalized_mean_absolute_rgb_code_delta": [n/(pixels*255) for n in channel],
+            "alpha_changed_pixels": alpha_changed}
+
+
+def compare_manifests(before, after, read_before, read_after, image_module, render_passes=()):
     spec = specification(before)
     require(spec == specification(after), "review camera, frames, render settings or meter regions differ")
     camera, frames, width, height, renderer, samples, regions = spec
     results = []
+    pass_results = []
+    if render_passes:
+        require(len(render_passes) == len(set(render_passes)) and all(name in REVIEW_PASSES for name in render_passes),
+                "choose distinct supported render passes")
+        require(renderer != "quick", "render pass comparison requires standard or realistic rendering")
+        pass_before = pass_manifest_rows(before, frames, render_passes)
+        pass_after = pass_manifest_rows(after, frames, render_passes)
     full_rect = [0, 0, width, height]
     for index, frame in enumerate(frames):
         a, ah, am, actual_a = decoded_frame(before, index, spec, read_before, image_module)
@@ -135,24 +201,42 @@ def compare_manifests(before, after, read_before, read_after, image_module):
                 rows.append(compare_region(a.crop(tuple(rect)), b.crop(tuple(rect)),
                                            ar["tone_histogram"], br["tone_histogram"], region["name"], rect))
         results.append({"frame": frame, "native_samples": actual_a, "full": full, "meter_regions": rows})
-    return {"version": 1, "camera_save_id": camera, "render": {"width": width, "height": height,
+        if render_passes:
+            diagnostics = []
+            for name in render_passes:
+                pa = decoded_pass(pass_before[index], index, spec, name, actual_a, read_before, image_module)
+                pb = decoded_pass(pass_after[index], index, spec, name, actual_b, read_after, image_module)
+                full_pass = pass_deltas(pa, pb, full_rect)
+                pass_regions = [{"name": r["name"], **(full_pass if r["rect"] == full_rect else
+                                pass_deltas(pa.crop(tuple(r["rect"])), pb.crop(tuple(r["rect"])), r["rect"]))}
+                                for r in regions]
+                diagnostics.append({"pass": name, "full": full_pass, "meter_regions": pass_regions})
+            pass_results.append({"frame": frame, "native_samples": actual_a, "passes": diagnostics})
+    result = {"version": 1, "camera_save_id": camera, "render": {"width": width, "height": height,
             "renderer": renderer, "samples": samples}, "requested_frames": frames, "frames": results,
             "units": "8-bit display code values, not physical light or exposure stops",
             "alpha": "zero alpha excluded from meter and clipping; partial alpha counted once",
             "comparison": "same camera id and render settings, not verified camera pose; fixed frame pixels; clipping bounding boxes use half-open frame coordinates; not segmentation, correspondence, causality or an aesthetic score"}
+    if render_passes:
+        result["render_passes"] = {"requested": list(render_passes), "frames": pass_results,
+            "units": "absolute 8-bit display RGB code differences; normalized mean divides by 255; all pixels counted",
+            "comparison": "same camera id, explicit frame, render settings and native pass; fixed pixels and half-open bounds, not verified camera pose, metric depth, physical lighting, segmentation or aesthetic score"}
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description="compare fixed pixels from two local shot reviews with the same camera id and render settings; camera pose is not verified")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--render-pass", action="append", choices=REVIEW_PASSES, default=[],
+                        help="compare a specific display-encoded native diagnostic pass; repeat for distinct passes")
     args = parser.parse_args()
     try:
         from PIL import Image
         left = json.loads(read_bounded(args.before))
         right = json.loads(read_bounded(args.after))
         result = compare_manifests(left, right, lambda name: read_bounded(args.before.parent / name),
-                                   lambda name: read_bounded(args.after.parent / name), Image)
+                                   lambda name: read_bounded(args.after.parent / name), Image, args.render_pass)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (ImportError, KeyError, TypeError, ValueError, OSError, OverflowError) as error:
         print(f"comparison failed: {error}", file=sys.stderr)

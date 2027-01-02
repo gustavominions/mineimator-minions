@@ -46,6 +46,34 @@ class CompareShotsTest(unittest.TestCase):
     def compare(self):
         return compare_manifests(self.left, self.right, lambda _: self.left_png, lambda _: self.right_png, Image)
 
+    def test_explicit_pass_default_isolation_and_integrity(self):
+        def add_pass(report):
+            report["render_passes"] = {
+                "requested": ["depth"], "method": "separate native renders at the same explicit camera id, frame and requested render settings",
+                "encoding": "native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers",
+                "frames": [{"frame": i, "passes": [{"pass": "depth", "file": f"frame-{i+1:02}-depth.png",
+                            "sha256": row["sha256"], "native": {**row["native"], "render_pass": "depth"}}]}
+                           for i, row in enumerate(report["frames"])]}
+        add_pass(self.left)
+        add_pass(self.right)
+        def read_beauty(png):
+            def read(name):
+                self.assertNotIn("depth", name)
+                return png
+            return read
+        baseline = compare_manifests(self.left, self.right, read_beauty(self.left_png), read_beauty(self.right_png), Image)
+        actual = compare_manifests(self.left, self.right, lambda _: self.left_png, lambda _: self.right_png, Image, ("depth",))
+        self.assertEqual({k:v for k,v in actual.items() if k!="render_passes"}, baseline)
+        row = actual["render_passes"]["frames"][0]["passes"][0]
+        self.assertEqual(row["full"]["changed_pixels"], 4)
+        self.assertEqual(row["full"]["changed_bbox"], [0,0,4,1])
+        self.assertEqual(row["full"]["alpha_changed_pixels"], 1)
+        self.assertEqual(row["full"]["absolute_rgb_code_sum"], [496,0,0])
+        self.assertEqual(row["meter_regions"][0]["rect"], [0,0,8,1])
+        self.right["render_passes"]["frames"][0]["passes"][0]["file"]="../unsafe.png"
+        with self.assertRaises(ValueError):
+            compare_manifests(self.left, self.right, lambda _: self.left_png, lambda _: self.right_png, Image, ("depth",))
+
     def test_alpha_and_spatial_clipping(self):
         result = self.compare()["frames"][0]
         full, roi = result["full"], result["meter_regions"][0]

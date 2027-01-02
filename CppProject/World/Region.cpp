@@ -11,7 +11,7 @@ namespace CppProject
 {
 	RegionLoader* Region::loader;
 
-	Region::Region(QString filename) : filename(filename)
+	Region::Region(QString filename, const QString& dimension) : filename(filename), dimName(dimension)
 	{
 		// Retrieve position of region from filename
 		QRegularExpressionMatch match = QRegularExpression("^r\\.(-?\\d+)\\.(-?\\d+)\\.(mca|mcr)$").match(QFileInfo(filename).fileName());
@@ -19,14 +19,6 @@ namespace CppProject
 		z = (IntType)match.captured(2).toInt();
 		name = "Region(" + NumStr(x) + ", " + NumStr(z) + ")";
 		anvilFormat = filename.endsWith(".mca");
-
-		// Find dimension
-		if (filename.contains("DIM-1/") || filename.contains("the_nether/"))
-			dimName = "the_nether";
-		else if (filename.contains("DIM1/") || filename.contains("the_end/"))
-			dimName = "the_end";
-		else
-			dimName = "overworld";
 
 		// Position in blocks
 		pos = { x * REGION_SIZE, 0, z * REGION_SIZE };

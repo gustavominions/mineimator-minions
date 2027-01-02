@@ -1,0 +1,220 @@
+name: native ik no pole baseline
+
+on:
+  push:
+    branches: [pose-integration]
+    paths:
+      - '.github/workflows/native-ik-no-pole-stage.yml'
+
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ik-no-pole-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      JOBS: "4"
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify ik no pole baseline
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = 6612beaf1a07621faa7e288dd27a27c11b88981f
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/native-ik-no-pole-stage.yml,.github/workflows/native-windows-ik-no-pole-stage.yml,tests/mcp_ik_convergence.py"
+          test "$(git rev-parse HEAD:tests/mcp_ik_convergence.py)" = 354c127ac849adeee07c956981ca255429bd3013
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts99.cpp)" = 2cb0acf698920eb266900fdbb1f54f9d1f3c8647
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts100.cpp)" = cd3012481f120082bbc985a7c8d747e3dd2fc26b
+          test "$(git rev-parse HEAD:CppProject/Mcp/McpServer.cpp)" = 9f8b3e438200f4b44a82c4610559f2d268479151
+          test "$(git rev-parse HEAD:tests/mcp_ik_zero_blend.py)" = a2ade0daf1ee3c37a47f2b79dd19a80e1b0e5a24
+          test "$(git rev-parse HEAD:tests/mcp_ik_controls.py)" = 67005642680d513e82abab33f7cb33890db8db7c
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=Debug \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native ik no pole timing
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/ik-no-pole.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$run/editor.pid" ]; then
+                kill "$(cat "$run/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=240
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$run/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$run/health.json"; then
+              if state=$(python3 - "$run/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$run/editor.log"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/tests/mcp_ik_convergence.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
+          grep -F 'native noncollinear no-pole IK converges with preserved plane, lengths, soles and render' "$run/review.log"
+
+      - name: save native review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ik-no-pole-baseline
+          path: |
+            ${{ runner.temp }}/ik-no-pole.*/*.log
+            ${{ runner.temp }}/ik-no-pole.*/health.json
+            ${{ runner.temp }}/ik-no-pole.*/evidence/**/*.png
+            ${{ runner.temp }}/ik-no-pole.*/evidence/**/*.json
+          if-no-files-found: warn

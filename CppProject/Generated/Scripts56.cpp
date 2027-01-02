@@ -8,6 +8,8 @@
 
 #include "Scripts.hpp"
 #include "Animation/ChannelCurveRuntime.hpp"
+#include <cstdio>
+#include <cstdlib>
 
 namespace CppProject
 {
@@ -832,6 +834,13 @@ namespace CppProject
 						continue;
 					}
 				}
+			}
+			if (sBool(is_timeline) && !realtime && std::getenv("MINEIMATOR_NATIVE_PARTICLE_LIFETIME_TEST"))
+			{
+				std::fprintf(stderr, "NATIVE_PARTICLE_LIFETIME_STEP marker=%.0f step=%.0f count=%lld lifetime=%d\n",
+					global::_app->timeline_marker.ToReal(), double(s + 1),
+					static_cast<long long>(ds_list_size(sInt(particle_list))), int(idVar(temp, pc_destroy_at_time) > 0));
+				std::fflush(stderr);
 			}
 		}
 		sReal(spawn_laststep) = sReal(spawn_currentstep);

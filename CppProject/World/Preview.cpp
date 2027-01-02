@@ -352,7 +352,7 @@ namespace CppProject
 			for (Region* region : World::regions)
 			{
 				Region::MeshData& mData = region->meshData[m];
-				if (!mData.numIndices || !mData.mesh.HasBuffers() || region->unload)
+				if (!mData.numIndices || (!mData.mesh.HasBuffers() && mData.uploadSegments.isEmpty()) || region->unload)
 					continue;
 
 				// Check unload
@@ -368,13 +368,16 @@ namespace CppProject
 				// Render
 				if (GFX->IsVisible(mData.mesh.bounds))
 				{
-					mData.mesh.BeginUse();
-					matrix_set(matrix_world, Matrix::Translation(region->pos));
-					GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, mData.mesh.numIndices);
-					mData.mesh.EndUse();
-
-					VB->renderCalls++;
-					VB->trianglesSubmitted += mData.mesh.numVertices;
+					auto submit=[&](Mesh<WorldVertex>& mesh) {
+						mesh.BeginUse();
+						matrix_set(matrix_world, Matrix::Translation(region->pos));
+						GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, mesh.numIndices);
+						mesh.EndUse();
+						VB->renderCalls++;
+						VB->trianglesSubmitted += mesh.numVertices;
+					};
+					if(mData.uploadSegments.isEmpty())submit(mData.mesh);
+					else for(auto* part:mData.uploadSegments)if(part->HasBuffers())submit(*part);
 				}
 				else
 					GFX->shader->ResetObjects();

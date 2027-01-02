@@ -12,6 +12,7 @@ lines=Path(sys.argv[1]).read_text(encoding="utf-8",errors="replace").splitlines(
 cases=("tiny","terrain","dense","mixed")
 passes={}
 results={}
+draws={}
 fields=("generated","changed","total","delta","baseline_upload","cpu_upload","gpu_copy","allocated","retained","peak","padding","cpu_allocated","cpu_retained","cpu_peak","cpu_zero","cpu_calls","cpu_risk","load_ns","mesh_ns","submit_ns","completion_ns")
 for line in lines:
     if line.startswith("PREVIEW_UPLOAD_PASS "):
@@ -27,7 +28,7 @@ for line in lines:
         require(n not in row,"duplicate upload pass")
         v=dict(zip(fields,values))
         require(v["generated"]==(9 if batched else (1,2,3,6,9)[n]) and 1<=v["changed"]<=2 and v["total"]>=v["baseline_upload"]>=v["delta"]>0,"invalid upload inventory")
-        require(v["cpu_upload"]==v["baseline_upload"] and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
+        require(v["cpu_upload"]==(v["delta"] if variant and not batched and n<4 else v["baseline_upload"]) and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
         require(all(v[x]>0 for x in ("load_ns","mesh_ns","submit_ns","completion_ns")),"invalid measured timings")
         require(v["cpu_retained"]>=v["total"] and v["cpu_peak"]>=v["cpu_retained"],"wrong CPU capacity")
         if variant==0 or batched or n==0:require(v["padding"]==v["cpu_zero"]==0 and v["cpu_retained"]==v["total"],"wrong exact CPU storage")
@@ -36,6 +37,14 @@ for line in lines:
         if n==0:require(v["cpu_upload"]==v["total"]+v["padding"] and v["allocated"]==v["retained"] and v["gpu_copy"]==0,"wrong initial upload")
         
         row[n]=v
+    elif line.startswith("PREVIEW_UPLOAD_DRAW "):
+        m=re.fullmatch(r"PREVIEW_UPLOAD_DRAW (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) draw_ns=(\d+) drawable_segments=(\d+)",line)
+        require(m is not None,"invalid preview draws")
+        name,*values=m.groups()
+        batched,compare,sample,variant,n,ns,segments=map(int,values)
+        key=name,batched,compare,sample,n
+        require(key not in draws and ns>0 and segments>0,"missing/duplicate draw measurement")
+        draws[key]=(ns,segments)
     elif line.startswith("PREVIEW_UPLOAD_RESULT "):
         m=re.fullmatch(r"PREVIEW_UPLOAD_RESULT (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) final=(\d+) unique=(\d+) cpu_upload=(\d+) gpu_copy=(\d+) allocated=(\d+) retained=(\d+) peak=(\d+) padding=(\d+) cpu_allocated=(\d+) cpu_peak=(\d+) cpu_zero=(\d+) cpu_calls=(\d+) cpu_risk=(\d+) source=1 final_free=1 nochange=1 source_sha=([0-9a-f]{64}) geometry_sha=([0-9a-f]{64})",line)
         require(m is not None,"invalid upload result")
@@ -70,6 +79,8 @@ for name in cases:
                 key=name,batched,compare,sample
                 p=passes[key];r=results[key]
                 require(set(p)==set(range(1 if batched else 5)),"missing actual pass")
+                for i,v in p.items():
+                    v["draw_ns"],v["drawable_segments"]=draws[name,batched,compare,sample,i]
                 previous=0
                 for i,v in p.items():
                     require(previous+v["delta"]==v["total"],"append inventory changed")
@@ -102,6 +113,8 @@ for name in cases:
                 summary[str(variant)]["first_ms"]=median(first(x) for x in selected)
                 summary[str(variant)]["first_p95_ms"]=sorted(first(x) for x in selected)[(95*len(selected)+99)//100-1]
                 summary[str(variant)]["load_ms"]=median(load(x) for x in selected)
+                summary[str(variant)]["draw_ms_per_frame"]=[median(x["passes"][i]["draw_ns"]/3e6 for x in selected) for i in range(1 if batched else 5)]
+                summary[str(variant)]["drawable_segments"]=[median(x["passes"][i]["drawable_segments"] for x in selected) for i in range(1 if batched else 5)]
                 summary[str(variant)]["load_combined_ms"]=median(load(x)+total(x) for x in selected)
                 for k in ("mesh_ns","submit_ns","completion_ns"):
                     summary[str(variant)]["first_"+k]=median(x["passes"][0][k] for x in selected)

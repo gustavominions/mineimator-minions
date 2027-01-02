@@ -46,6 +46,8 @@ namespace CppProject
 			mData.numVertices = mData.mesh.numVertices = 0;
 			mData.numIndices = mData.mesh.numIndices = 0;
 			mData.mesh.FreeBuffers();
+			for(auto* part:mData.uploadSegments)delete part;
+			mData.uploadSegments.clear();mData.uploadConsolidated=false;
 			mData.uploadVertexCapacity=mData.uploadIndexCapacity=0;
 			mData.uploadCpuVertexCapacity=mData.uploadCpuIndexCapacity=0;
 			mData.loaded = false;
@@ -373,32 +375,6 @@ namespace CppProject
 		uploadBenchmarkVariant.store(variant,std::memory_order_relaxed);
 	}
 
-	static IntType PreviewAppendCapacity(IntType old,IntType required,IntType align,bool grow,bool final)
-	{
-		const IntType maximum=std::numeric_limits<int>::max();
-		if(required<=0||required>maximum)throw QString("preview append buffer exceeds API size");
-		if(required<=old)return old;
-		if(!grow||final)return required;
-		const IntType basis=old?old:required;
-		const IntType extra=basis/4;
-		const IntType rounded=extra-(extra%align);
-		if(rounded>maximum-basis)return required;
-		return std::max(required,basis+rounded);
-	}
-
-	template<typename T> static void PreviewReserveCpu(Heap<T>& heap,IntType elements,IntType& capacity,bool final,Region::UploadMeshProfile& profile)
-	{
-		if(elements<=0||elements>std::numeric_limits<int>::max()/IntType(sizeof(T)))throw QString("preview CPU append buffer exceeds API size");
-		const IntType required=elements*IntType(sizeof(T));
-		const IntType target=PreviewAppendCapacity(capacity,required,sizeof(T),true,final);
-		if(target>capacity)
-		{
-			profile.prefixAtRisk+=uint64_t(heap.SizeInBytes());++profile.allocationCalls;
-			heap.Alloc(target/sizeof(T),false);
-			capacity=target;profile.allocatedBytes+=uint64_t(target);
-		}
-		heap.size=elements;
-	}
 	void Region::UpdateMesh()
 	{
 		if (updateBuffers)
@@ -406,7 +382,8 @@ namespace CppProject
 		uploadMeshProfile={};
 		uint64_t previousCpuCapacity=0;
 		for(const auto& m:meshData)previousCpuCapacity+=uint64_t(m.uploadCpuVertexCapacity)+m.uploadCpuIndexCapacity;
-		const bool reserved=uploadBenchmarkVariant.load(std::memory_order_relaxed)!=0;
+		const bool segmented=uploadBenchmarkVariant.load(std::memory_order_relaxed)!=0;
+		const bool final=generatedAmount==GenerateModeAmount;
 
 		for (uint8_t m = 0; m < MeshTypeAmount; m++)
 		{
@@ -433,15 +410,37 @@ namespace CppProject
 			}
 
 			// Allocate new size
-			if (mData.changed)
+			Mesh<WorldVertex>* target=&mData.mesh;
+			IntType baseVertex=0,baseIndex=0;
+			if(segmented && !final && mData.numIndices>oldIndices)
 			{
-				if(reserved && oldVertices && oldIndices)
+				target=new Mesh<WorldVertex>();
+				mData.uploadSegments.append(target);
+				baseVertex=oldVertices;baseIndex=oldIndices;
+				target->numVertices=mData.numVertices-oldVertices;target->numIndices=mData.numIndices-oldIndices;
+				target->vertexData.Alloc(target->numVertices,false);target->indexData.Alloc(target->numIndices,false);
+				uploadMeshProfile.allocationCalls+=2;
+				uploadMeshProfile.allocatedBytes+=uint64_t(target->vertexData.SizeInBytes())+target->indexData.SizeInBytes();
+				mData.uploadCpuVertexCapacity+=target->vertexData.SizeInBytes();mData.uploadCpuIndexCapacity+=target->indexData.SizeInBytes();
+			}
+			else if(segmented && final && !mData.uploadSegments.isEmpty()&&!mData.uploadConsolidated)
+			{
+				mData.mesh.vertexData.Alloc(mData.numVertices,false);mData.mesh.indexData.Alloc(mData.numIndices,false);
+				uploadMeshProfile.allocationCalls+=2;
+				uploadMeshProfile.allocatedBytes+=uint64_t(mData.mesh.vertexData.SizeInBytes())+mData.mesh.indexData.SizeInBytes();
+				IntType vo=0,io=0;
+				for(auto* part:mData.uploadSegments)
 				{
-					const bool final=generatedAmount==GenerateModeAmount;
-					PreviewReserveCpu(mData.mesh.vertexData,mData.numVertices,mData.uploadCpuVertexCapacity,final,uploadMeshProfile);
-					PreviewReserveCpu(mData.mesh.indexData,mData.numIndices,mData.uploadCpuIndexCapacity,final,uploadMeshProfile);
+					CopyRegionMeshPart(mData.mesh.vertexData.data,mData.mesh.indexData.data,part->vertexData.Data(),part->numVertices,part->indexData.Data(),part->numIndices,vo,io);
+					vo+=part->numVertices;io+=part->numIndices;
+					part->vertexData.FreeData();part->indexData.FreeData();
 				}
-				else
+				if(vo!=oldVertices||io!=oldIndices)throw QString("preview consolidate size mismatch");
+				mData.uploadCpuVertexCapacity=mData.mesh.vertexData.SizeInBytes();mData.uploadCpuIndexCapacity=mData.mesh.indexData.SizeInBytes();
+				mData.uploadConsolidated=true;mData.changed=true;
+			}
+			else if (mData.changed && (!segmented || final))
+			{
 				{
 					uploadMeshProfile.prefixAtRisk+=uint64_t(mData.mesh.vertexData.SizeInBytes())+mData.mesh.indexData.SizeInBytes();
 					uploadMeshProfile.allocationCalls+=2;
@@ -467,9 +466,9 @@ namespace CppProject
 				Chunk::Mesh& chunkMesh = chunk->meshes[m];
 				if (chunkMesh.indices.Size())
 				{
-					CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
+					CopyRegionMeshPart(target->vertexData.data, target->indexData.data,
 						chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
-						chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
+						chunkMesh.indices.Size(), chunkMesh.vertexOffset-baseVertex, chunkMesh.indexOffset-baseIndex);
 					chunkMesh.vertices.Clear();
 					chunkMesh.indices.Clear();
 				}
@@ -518,6 +517,17 @@ namespace CppProject
 
 			WorldVec boundsPos = pos + WorldVec(0, CHUNK_HEIGHT_MIN, 0);
 			mData.mesh.bounds = Bounds(boundsPos, boundsPos + VecType(REGION_SIZE, CHUNK_HEIGHT_SIZE, REGION_SIZE));
+			if(!mData.uploadSegments.isEmpty()&&!mData.uploadConsolidated)
+			{
+				for(auto* part:mData.uploadSegments)if(!part->HasBuffers())
+				{
+					part->bounds=mData.mesh.bounds;part->CreateBuffers(false);
+					const auto vb=part->vertexData.SizeInBytes(),ib=part->indexData.SizeInBytes();
+					mData.uploadVertexCapacity+=vb;mData.uploadIndexCapacity+=ib;
+					uploadBenchmark.cpuBytes+=uint64_t(vb)+ib;uploadBenchmark.allocatedBytes+=uint64_t(vb)+ib;
+				}
+			}
+			else
 			{
 				if (mData.mesh.HasBuffers())
 					mData.mesh.FreeBuffers(false);
@@ -528,6 +538,8 @@ namespace CppProject
 				uploadBenchmark.cpuBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
 				uploadBenchmark.allocatedBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
 				mData.mesh.CreateBuffers(generatedAmount == GenerateModeAmount);
+				for(auto* part:mData.uploadSegments)delete part;
+				mData.uploadSegments.clear();mData.uploadConsolidated=false;
 				if(generatedAmount==GenerateModeAmount)mData.uploadCpuVertexCapacity=mData.uploadCpuIndexCapacity=0;
 			}
 			

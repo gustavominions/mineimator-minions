@@ -309,11 +309,31 @@ namespace CppProject
 		QVector<QByteArray> result;
 		for(const auto& m:region.meshData)
 		{
-			PreviewMeshCheck(m.mesh.vertexData.Size()==m.numVertices&&m.mesh.indexData.Size()==m.numIndices,"preview upload CPU dimensions differ");
-			for(IntType i=0;i<m.numIndices;++i)
-				PreviewMeshCheck(m.mesh.indexData.Value(i)<uint32_t(m.numVertices),"preview upload index out of range");
-			result.append(QByteArray(reinterpret_cast<const char*>(m.mesh.vertexData.Data()),int(m.numVertices*sizeof(WorldVertex))));
-			result.append(QByteArray(reinterpret_cast<const char*>(m.mesh.indexData.Data()),int(m.numIndices*sizeof(uint32_t))));
+			QByteArray vertices,indices;
+			uint32_t base=0;
+			auto append=[&](const Mesh<WorldVertex>& mesh) {
+				PreviewMeshCheck(mesh.vertexData.Size()==mesh.numVertices&&mesh.indexData.Size()==mesh.numIndices,"preview segment CPU dimensions differ");
+				vertices.append(reinterpret_cast<const char*>(mesh.vertexData.Data()),int(mesh.numVertices*sizeof(WorldVertex)));
+				const auto indexStart=indices.size();indices.resize(indexStart+int(mesh.numIndices*sizeof(uint32_t)));
+				for(IntType i=0;i<mesh.numIndices;++i)
+				{
+					uint32_t index=mesh.indexData.Value(i);
+					PreviewMeshCheck(index<uint32_t(mesh.numVertices),"preview segment index out of range");
+					index+=base;std::memcpy(indices.data()+indexStart+i*sizeof(index),&index,sizeof(index));
+				}
+				base+=mesh.numVertices;
+			};
+			if(!m.uploadSegments.isEmpty()&&!m.uploadConsolidated)for(auto* part:m.uploadSegments)append(*part);
+			else
+			{
+				PreviewMeshCheck(m.mesh.vertexData.Size()==m.numVertices&&m.mesh.indexData.Size()==m.numIndices,"preview upload CPU dimensions differ");
+				vertices=QByteArray(reinterpret_cast<const char*>(m.mesh.vertexData.Data()),int(m.numVertices*sizeof(WorldVertex)));
+				indices=QByteArray(reinterpret_cast<const char*>(m.mesh.indexData.Data()),int(m.numIndices*sizeof(uint32_t)));
+				base=m.numVertices;
+				for(IntType i=0;i<m.numIndices;++i)PreviewMeshCheck(m.mesh.indexData.Value(i)<uint32_t(base),"preview upload index out of range");
+			}
+			PreviewMeshCheck(base==uint32_t(m.numVertices)&&indices.size()==m.numIndices*IntType(sizeof(uint32_t)),"preview segment aggregate dimensions differ");
+			result.append(vertices);result.append(indices);
 		}
 		return result;
 	}
@@ -371,7 +391,7 @@ namespace CppProject
 			PreviewUploadWait();timer.restart();center->UpdateBuffers();const qint64 submitNs=timer.nsecsElapsed();
 			timer.restart();PreviewUploadWait();const qint64 completionNs=timer.nsecsElapsed();
 			const auto profile=center->uploadBenchmark;
-			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes==uint64_t(baselineUpload)&&
+			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes==uint64_t((variant&&!batched&&pass<4)?delta:baselineUpload)&&
 				profile.retainedBytes>=uint64_t(total)&&profile.peakBytes>=profile.retainedBytes,"preview upload profile inventory differs");
 			PreviewMeshCheck(!profile.deviceCopyBytes&&!profile.paddingBytes&&profile.retainedBytes==uint64_t(total),"preview exact GPU capacity differs");
 			if(batched)PreviewMeshCheck(profile.retainedBytes==uint64_t(total),"preview complete upload capacity differs");
@@ -382,8 +402,23 @@ namespace CppProject
 			for(int m=0;m<Region::MeshTypeAmount;++m)
 			{
 				const auto& data=center->meshData[m];
-				PreviewMeshCheck(data.mesh.numVertices==data.numVertices&&data.mesh.numIndices==data.numIndices,"preview logical draw counts differ");
-				PreviewUploadReadback(center->meshData[m].mesh,current[m*2],current[m*2+1],data.uploadVertexCapacity,data.uploadIndexCapacity,false);
+				if(!data.uploadSegments.isEmpty())
+				{
+					IntType vo=0,io=0;
+					for(auto* part:data.uploadSegments)
+					{
+						const auto vb=part->vertexData.SizeInBytes(),ib=part->indexData.SizeInBytes();
+						PreviewUploadReadback(*part,QByteArray(reinterpret_cast<const char*>(part->vertexData.Data()),int(vb)),
+							QByteArray(reinterpret_cast<const char*>(part->indexData.Data()),int(ib)),vb,ib,false);
+						vo+=part->numVertices;io+=part->numIndices;
+					}
+					PreviewMeshCheck(vo==data.numVertices&&io==data.numIndices&&pass<4&&!batched,"preview segment GPU logical draw counts differ");
+				}
+				else
+				{
+					PreviewMeshCheck(data.mesh.numVertices==data.numVertices&&data.mesh.numIndices==data.numIndices,"preview logical draw counts differ");
+					PreviewUploadReadback(center->meshData[m].mesh,current[m*2],current[m*2+1],data.uploadVertexCapacity,data.uploadIndexCapacity,false);
+				}
 			}
 			previous=current;finalBytes=total;uploadedTotal+=profile.cpuBytes;suffixTotal+=delta;
 			copyTotal+=profile.deviceCopyBytes;allocationTotal+=profile.allocatedBytes;peak=std::max(peak,qint64(profile.peakBytes));
@@ -398,7 +433,15 @@ namespace CppProject
 				PreviewMeshCheck(image.size()==QSize(320,240),"preview upload PNG dimensions differ");
 				return image.convertToFormat(QImage::Format_RGBA8888);
 			};
-			draw("warm");const auto image=draw("a");
+			draw("warm");PreviewUploadWait();
+			QElapsedTimer drawTimer;drawTimer.start();
+			for(int d=0;d<3;++d)preview->Update(FindSurface(surface),QRect(0,0,320,240),QRect(0,0,0,0));
+			PreviewUploadWait();const auto drawNs=drawTimer.nsecsElapsed();
+			const auto image=draw("a");
+			IntType segments=0;
+			for(auto* region:World::regions)for(const auto& m:region->meshData)
+				if(m.mesh.HasBuffers())++segments;else for(auto* part:m.uploadSegments)if(part->HasBuffers())++segments;
+			std::fprintf(stderr,"PREVIEW_UPLOAD_DRAW %s batched=%d compare=%d sample=%d variant=%d pass=%d draw_ns=%lld drawable_segments=%lld\n",label,int(batched),compare,sample,variant,pass,static_cast<long long>(drawNs),static_cast<long long>(segments));
 			PreviewMeshCheck(image==draw("b"),"preview upload repeated PNG differs");
 			if(imageReference.size()==pass)imageReference.append(image);
 			else PreviewMeshCheck(imageReference[pass]==image,"preview upload A/B PNG differs");
@@ -422,7 +465,7 @@ namespace CppProject
 		qint64 retained=0;
 		for(const auto& m:center->meshData)
 		{
-			PreviewMeshCheck(!m.mesh.vertexData.Size()&&!m.mesh.indexData.Size()&&!m.uploadCpuVertexCapacity&&!m.uploadCpuIndexCapacity&&!m.changed,"preview upload final CPU data retained");
+			PreviewMeshCheck(!m.mesh.vertexData.Size()&&!m.mesh.indexData.Size()&&!m.uploadCpuVertexCapacity&&!m.uploadCpuIndexCapacity&&!m.changed&&m.uploadSegments.isEmpty(),"preview upload final CPU data retained");
 			retained+=m.uploadVertexCapacity+m.uploadIndexCapacity;
 		}
 		center->UpdateBuffers();

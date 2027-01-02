@@ -461,6 +461,8 @@ namespace CppProject
 			IntType numVertices = 0, numIndices = 0;
 			BoolType changed = false, loaded = false;
 			Mesh<WorldVertex> mesh;
+			QVector<Mesh<WorldVertex>*> uploadSegments;
+			bool uploadConsolidated=false;
 			IntType uploadVertexCapacity=0,uploadIndexCapacity=0;
 			IntType uploadCpuVertexCapacity=0,uploadCpuIndexCapacity=0;
 		};

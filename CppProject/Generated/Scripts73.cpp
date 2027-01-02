@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "Render/RenderPassProfile.hpp"
 
 namespace CppProject
 {
@@ -319,13 +320,17 @@ namespace CppProject
 	{
 		if (ds_list_size((IntType)(list)) == IntType(0))
 			return IntType(0);
+		const bool sceneProbe=RenderPassProfile::SceneEnabled();
+		uint64_t probeRows=0,probeVisible=0,probeTransparent=0;
 		BoolType transpblocks = false;
 		for (IntType i = IntType(0); i < ds_list_size((IntType)(list)); i++)
 		{
+			if(sceneProbe)++probeRows;
 			withOne (Object, DsList(list).Value(i), noone)
 			{
 				if (!(sVar(render_visible) > 0))
 					continue;
+				if(sceneProbe)++probeVisible;
 				render_world_tl(self);
 				if (global::render_world_blocks_transparent == null_ || !sBool(render_blocks_transparent))
 					continue;
@@ -341,14 +346,21 @@ namespace CppProject
 			
 		}
 		if (!transpblocks)
+		{
+			if(sceneProbe)RenderPassProfile::SceneList(probeRows,probeVisible,0);
 			return IntType(0);
+		}
 		IntType filterprev = gpu_get_tex_mip_bias();
 		if (global::_app->project_render_texture_filtering > 0 && !(global::_app->project_render_transparent_block_texture_filtering > 0))
 			gpu_set_tex_mip_bias(-IntType(16));
 		global::render_world_blocks_transparent = true;
 		for (IntType i = IntType(0); i < ds_list_size(global::render_block_transparent_list); i++)
+		{
+			if(sceneProbe)++probeTransparent;
 			withOne (Object, DsList(global::render_block_transparent_list).Value(i), noone)
 				render_world_tl(self);
+		}
+		if(sceneProbe)RenderPassProfile::SceneList(probeRows,probeVisible,probeTransparent);
 		
 		global::render_world_blocks_transparent = false;
 		gpu_set_tex_mip_bias(filterprev);

@@ -4,10 +4,36 @@
 #include "Asset/Shader.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include "GraphicsApiHandler.hpp"
+#include "RenderPassProfile.hpp"
+#include "Generated/Scripts.hpp"
 
 namespace CppProject
 {
 	static constexpr IntType MAX_BATCH_CACHE_BYTES = 256 * 1024 * 1024;
+
+	static void ProbeCaptureFrustum(VertexBufferRenderer::SceneProbe* probe)
+	{
+		probe->shader=GFX->shader;probe->mode=(IntType)global::render_mode;
+		probe->pointMultiview=GFX->pointMultiview;
+		if(GFX->pointMultiview)probe->pointBounds=GFX->pointBounds;
+		else for(int i=0;i<6;++i)probe->frustum[i]=GFX->frustum[i];
+	}
+	static bool ProbeFrustumMatches(const VertexBufferRenderer::SceneProbe* probe)
+	{
+		if(probe->shader!=GFX->shader || probe->mode!=(IntType)global::render_mode || probe->pointMultiview!=GFX->pointMultiview)return false;
+		if(GFX->pointMultiview)
+		{
+			const auto& a=probe->pointBounds;const auto& b=GFX->pointBounds;
+			return a.minPoint.x==b.minPoint.x&&a.minPoint.y==b.minPoint.y&&a.minPoint.z==b.minPoint.z&&
+				a.maxPoint.x==b.maxPoint.x&&a.maxPoint.y==b.maxPoint.y&&a.maxPoint.z==b.maxPoint.z;
+		}
+		for(int i=0;i<6;++i)
+		{
+			const auto& a=probe->frustum[i];const auto& b=GFX->frustum[i];
+			if(a.x!=b.x||a.y!=b.y||a.z!=b.z||a.w!=b.w)return false;
+		}
+		return true;
+	}
 
 	VertexBufferRenderer::VertexBufferRenderer()
 	{
@@ -27,6 +53,9 @@ namespace CppProject
 		// Empty
 		if (!buffer->valid || !buffer->completed || !buffer->numIndices)
 			return;
+		using Profile=RenderPassProfile;
+		if(Profile::SceneEnabled())
+			Profile::SceneLayout(sizeof(Vertex),sizeof(uint32_t),sizeof(VertexBuffer::BendVertex));
 
 		BoolType bendActive = (buffer->bend.enabled && (!buffer->bend.zeroPose || buffer->bend.wind.x != 0));
 		auto submitBend = [&]()
@@ -59,7 +88,11 @@ namespace CppProject
 			IntType calls = buffer->Submit(GFX->shader, GFX->matrixM);
 			renderCalls += calls;
 			if (calls)
+			{
 				trianglesSubmitted += buffer->numIndices / 3;
+				if(Profile::SceneEnabled())Profile::SceneDraw(Profile::DirectDraws,1,buffer->numVertices,buffer->numIndices,buffer->bendBuffer.HasBuffer());
+			}
+			else Profile::SceneIncrement(Profile::DirectNotSubmitted);
 
 			return;
 		}
@@ -83,7 +116,37 @@ namespace CppProject
 		worldBounds.AddBounds(buffer->bounds, GFX->matrixM);
 
 		if (instanced && !GFX->IsVisible(worldBounds))
+		{
+			Profile::SceneCulled(Profile::InstanceCulledObjects,1,buffer->numVertices,buffer->numIndices);
 			return;
+		}
+
+		if(!instanced&&Profile::SceneEnabled())
+		{
+			const auto serial=Profile::SceneSerial();
+			if(!currentBatch->numObjects)
+			{
+				sceneProbe.serial=serial;
+				ProbeCaptureFrustum(&sceneProbe);
+				sceneProbe.observed=sceneProbe.rejectedObjects=sceneProbe.rejectedVertices=sceneProbe.rejectedIndices=sceneProbe.deformedObjects=sceneProbe.deformedIndices=0;
+			}
+			if(sceneProbe.serial==serial&&!ProbeFrustumMatches(&sceneProbe))
+				sceneProbe.serial=0;
+			if(sceneProbe.serial==serial)
+			{
+				++sceneProbe.observed;
+				if(!GFX->IsVisible(worldBounds))
+				{
+					++sceneProbe.rejectedObjects;
+					sceneProbe.rejectedVertices+=buffer->numVertices;
+					sceneProbe.rejectedIndices+=buffer->numIndices;
+					if(bendActive || global::shader_uniform_wind > IntType(0) || global::shader_uniform_wind_terrain > IntType(0))
+					{
+						++sceneProbe.deformedObjects;sceneProbe.deformedIndices+=buffer->numIndices;
+					}
+				}
+			}
+		}
 
 		submitBend();
 
@@ -112,6 +175,7 @@ namespace CppProject
 			return;
 
 		submitBatch = nullptr;
+		using Profile=RenderPassProfile;
 
 		// Bind the only submitted vertex buffer if batching is disabled or max triangles was exceeded
 		if (currentBatch->numObjects == 1)
@@ -122,7 +186,11 @@ namespace CppProject
 			renderCalls += calls;
 
 			if (calls)
+			{
 				trianglesSubmitted += buffer->numIndices / 3;
+				if(Profile::SceneEnabled())Profile::SceneDraw(Profile::DirectDraws,1,buffer->numVertices,buffer->numIndices,buffer->bendBuffer.HasBuffer());
+			}
+			else Profile::SceneIncrement(Profile::DirectNotSubmitted);
 		}
 		else if (currentBatch->isInstanced)
 		{
@@ -137,6 +205,8 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += buffer->numIndices / 3 * currentBatch->numObjects;
+			if(Profile::SceneEnabled())Profile::SceneDraw(Profile::InstancedDraws,currentBatch->numObjects,
+				uint64_t(buffer->numVertices)*currentBatch->numObjects,uint64_t(buffer->numIndices)*currentBatch->numObjects,buffer->bendBuffer.HasBuffer());
 		}
 		else if (GFX->IsVisible(currentBatch->bounds))
 		{
@@ -173,9 +243,20 @@ namespace CppProject
 
 			renderCalls++;
 			trianglesSubmitted += submitBatch->mesh.numIndices / 3;
+			if(Profile::SceneEnabled())Profile::SceneDraw(Profile::MergedDraws,currentBatch->numObjects,submitBatch->mesh.numVertices,submitBatch->mesh.numIndices,submitBatch->bendBuffer.HasBuffer());
+			if(Profile::SceneEnabled())
+			{
+				if(sceneProbe.serial==Profile::SceneSerial() && sceneProbe.observed==uint64_t(currentBatch->numObjects) && ProbeFrustumMatches(&sceneProbe))
+					Profile::SceneRejected(sceneProbe.rejectedObjects,sceneProbe.rejectedVertices,
+						sceneProbe.rejectedIndices,submitBatch->bendBuffer.HasBuffer(),sceneProbe.deformedObjects,sceneProbe.deformedIndices);
+				else Profile::SceneIncrement(Profile::UnmatchedMerged);
+			}
 		}
 		else
+		{
+			Profile::SceneCulled(Profile::UnionCulledObjects,currentBatch->numObjects,currentBatch->mesh.numVertices,currentBatch->mesh.numIndices);
 			GFX->shader->ResetObjects();
+		}
 
 		// Mark as active
 		if (submitBatch)
@@ -186,6 +267,7 @@ namespace CppProject
 			currentBatch = new Batch;
 		else
 			currentBatch->Reset();
+		sceneProbe.serial=sceneProbe.observed=sceneProbe.rejectedObjects=sceneProbe.rejectedVertices=sceneProbe.rejectedIndices=sceneProbe.deformedObjects=sceneProbe.deformedIndices=0;
 	}
 
 	void VertexBufferRenderer::EndFrame()

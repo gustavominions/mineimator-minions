@@ -65,6 +65,16 @@ namespace CppProject
 			bool isInstanced = false;
 		};
 
+		struct SceneProbe
+		{
+			uint64_t serial=0,observed=0,rejectedObjects=0,rejectedVertices=0,rejectedIndices=0,deformedObjects=0,deformedIndices=0;
+			Shader* shader=nullptr;
+			IntType mode=0;
+			bool pointMultiview=false;
+			VecType frustum[6];
+			Bounds pointBounds;
+		} sceneProbe;
+
 		Batch* currentBatch = nullptr;
 		Batch* submitBatch = nullptr;
 

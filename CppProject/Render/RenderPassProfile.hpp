@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace CppProject
 {
@@ -24,12 +25,34 @@ namespace CppProject
 		explicit RenderPassProfile(bool enabled) : previous(active)
 		{
 			active = enabled ? this : nullptr;
+			if (enabled)
+			{
+				sceneSerial = ++sceneSequence;
+				sceneProbe = sceneSerial % 4 == 2 || sceneSerial % 4 == 3;
+			}
 		}
 		~RenderPassProfile() { Stop(); }
 		void Stop()
 		{
 			if (capturing)
 			{
+				if (sceneSerial)
+				{
+					std::fprintf(stderr,"SCENE_GEOMETRY_PROFILE serial=%llu diagnostic=%d vertex_size=%llu index_size=%llu bend_size=%llu\n",
+						static_cast<unsigned long long>(sceneSerial),int(sceneProbe),
+						static_cast<unsigned long long>(sceneVertexSize),static_cast<unsigned long long>(sceneIndexSize),
+						static_cast<unsigned long long>(sceneBendSize));
+					if(sceneProbe)
+						for(std::size_t stage=0;stage<=Count;++stage)
+						{
+							std::fprintf(stderr,"SCENE_GEOMETRY_STAGE serial=%llu stage=%s",static_cast<unsigned long long>(sceneSerial),
+								stage==Count?"outside_render_high":names[stage]);
+							for(std::size_t k=0;k<SceneCount;++k)
+								std::fprintf(stderr," %s=%llu",sceneNames[k],static_cast<unsigned long long>(scene[stage][k]));
+							std::fputc('\n',stderr);
+						}
+					std::fflush(stderr);
+				}
 				active = previous;
 				capturing = false;
 			}
@@ -49,6 +72,70 @@ namespace CppProject
 			}
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
+		enum SceneField : std::size_t
+		{
+			DirectDraws,DirectObjects,DirectVertices,DirectIndices,DirectBendVertices,
+			InstancedDraws,InstancedObjects,InstancedVertices,InstancedIndices,InstancedBendVertices,
+			MergedDraws,MergedObjects,MergedVertices,MergedIndices,MergedBendVertices,
+			RejectedObjects,RejectedVertices,RejectedIndices,RejectedBendVertices,RejectedDeformedObjects,RejectedDeformedIndices,
+			UnmatchedMerged,UnionCulledObjects,UnionCulledVertices,UnionCulledIndices,
+			InstanceCulledObjects,InstanceCulledVertices,InstanceCulledIndices,DirectNotSubmitted,
+			ListCalls,ListRows,ListVisible,TransparentRows,SceneCount
+		};
+		static constexpr const char* sceneNames[SceneCount] = {
+			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
+			"instanced_draws","instanced_objects","instanced_vertices","instanced_indices","instanced_bend_vertices",
+			"merged_draws","merged_objects","merged_vertices","merged_indices","merged_bend_vertices",
+			"rejected_objects","rejected_vertices","rejected_indices","rejected_bend_vertices","rejected_deformed_objects","rejected_deformed_indices",
+			"unmatched_merged","union_culled_objects","union_culled_vertices","union_culled_indices",
+			"instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
+			"list_calls","list_rows","list_visible","transparent_rows"
+		};
+		static bool SceneEnabled() { return active && active->sceneProbe; }
+		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }
+		static void SceneLayout(std::size_t vertex,std::size_t index,std::size_t bend)
+		{
+			if(SceneEnabled())
+			{
+				active->sceneVertexSize=vertex;
+				active->sceneIndexSize=index;
+				active->sceneBendSize=bend;
+			}
+		}
+		static void SceneDraw(SceneField first,std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices,bool hasBend)
+		{
+			if(!SceneEnabled())return;
+			auto& values=active->ScenePending();
+			++values[first];values[first+1]+=objects;values[first+2]+=vertices;values[first+3]+=indices;
+			if(hasBend)values[first+4]+=vertices;
+		}
+		static void SceneRejected(std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices,bool hasBend,
+			std::uint64_t deformedObjects,std::uint64_t deformedIndices)
+		{
+			if(!SceneEnabled())return;
+			auto& values=active->ScenePending();
+			values[RejectedObjects]+=objects;values[RejectedVertices]+=vertices;values[RejectedIndices]+=indices;
+			if(hasBend)values[RejectedBendVertices]+=vertices;
+			values[RejectedDeformedObjects]+=deformedObjects;values[RejectedDeformedIndices]+=deformedIndices;
+		}
+		static void SceneCulled(SceneField first,std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices)
+		{
+			if(!SceneEnabled())return;
+			auto& values=active->ScenePending();
+			values[first]+=objects;values[first+1]+=vertices;values[first+2]+=indices;
+		}
+		static void SceneIncrement(SceneField field)
+		{
+			if(SceneEnabled())++active->ScenePending()[field];
+		}
+		static void SceneList(std::uint64_t rows,std::uint64_t visible,std::uint64_t transparent)
+		{
+			if(!SceneEnabled())return;
+			auto& values=active->ScenePending();
+			++values[ListCalls];values[ListRows]+=rows;values[ListVisible]+=visible;values[TransparentRows]+=transparent;
+		}
+
 
 		struct StorageStats
 		{
@@ -136,8 +223,17 @@ namespace CppProject
 		{
 			storage[stage].Add(pendingStorage);
 			pendingStorage = {};
+			for(std::size_t k=0;k<SceneCount;++k)scene[stage][k]+=pendingScene[k];
+			pendingScene={};
 		}
 
+		using SceneValues=std::array<std::uint64_t,SceneCount>;
+		SceneValues& ScenePending(){return depth?pendingScene:scene[Count];}
+		inline static thread_local std::uint64_t sceneSequence=0;
+		std::uint64_t sceneSerial=0,sceneVertexSize=0,sceneIndexSize=0,sceneBendSize=0;
+		bool sceneProbe=false;
+		std::array<SceneValues,Count+1> scene{};
+		SceneValues pendingScene{};
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;

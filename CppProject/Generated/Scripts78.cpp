@@ -189,7 +189,7 @@ namespace CppProject
 		for (IntType i = IntType(0); i < array_length(VarType::CreateRef(sArr(scenery_filter_array))); i++)
 		{
 			VarType index = sArr(scenery_filter_array).Value(i);
-			if (index >= IntType(0) && index < ds_list_size(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_list))
+			if (is_real(index) && index >= IntType(0) && index < ds_list_size(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_list))
 			{
 				IntType block = DsList(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_list).Value(index);
 				sArr(scenery_filter_mask)[static_cast<obj_block*>(Obj(block))->block_id] = true;

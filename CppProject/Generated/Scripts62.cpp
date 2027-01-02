@@ -780,7 +780,35 @@ namespace CppProject
 						filterlist = DsMap(map).Value(/*"world_filter_array"*/ STR(3345));
 					}
 				
-				if (ds_list_valid(filterlist))
+				const StringType filterNamesKey("scenery_filter_names");
+				if (ds_map_exists(map, filterNamesKey))
+				{
+					const VarType names = DsMap(map).Value(filterNamesKey);
+					const auto* assets = ObjTypeOpt(obj_minecraft_assets, global::mc_assets);
+					if (ds_list_valid(names))
+						for (IntType i = 0; i < ds_list_size((IntType)names); ++i)
+						{
+							const VarType name = DsList(names).Value(i);
+							if (!is_string(name))
+								continue;
+
+							IntType index = -1;
+							if (assets)
+							{
+								const VarType block = DsMap(assets->block_name_map).Value(name);
+								if (is_real(block))
+									index = ds_list_find_index(assets->block_list, block);
+							}
+							if (index >= 0)
+								self->scenery_filter_array.Append(index);
+							else
+							{
+								self->scenery_filter_array.Append(name);
+								WARNING("Scenery filter block unavailable: " + name.Str());
+							}
+						}
+				}
+				else if (ds_list_valid(filterlist))
 					for (IntType i = IntType(0); i < ds_list_size((IntType)(filterlist)); i++)
 						array_add(VarType::CreateRef(self->scenery_filter_array), DsList(filterlist).Value(i));
 				self->scenery_filter_enabled = value_get_real(DsMap(map).Value(/*"scenery_filter_enabled"*/ STR(3346)), array_length(VarType::CreateRef(self->scenery_filter_array)) > IntType(0));

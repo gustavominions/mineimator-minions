@@ -1840,3 +1840,61 @@ jobs:
             ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/level.dat
             ${{ runner.temp }}/editor-ctest-inventory.log
           if-no-files-found: warn
+
+      - name: native filter version clean
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/filter-version-clean.XXXXXX")
+          mkdir -p "$root/shared"
+          export MINEIMATOR_NATIVE_FILTER_VERSION_TEST=1 MINEIMATOR_NATIVE_FILTER_VERSION_ROOT="$root/shared"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 QT_QPA_PLATFORM=xcb
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          for phase in old new; do
+            run="$root/$phase"
+            mkdir -p "$run"/{home/Mine-imator,config,cache,data,runtime,fixtures}
+            chmod 700 "$run/runtime"
+            export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+            export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+            export XDG_RUNTIME_DIR="$run/runtime" TMPDIR="$run/fixtures"
+            version=26.4
+            if [ "$phase" = old ]; then version=1.21.5; fi
+            printf '{"format":29,"assets":{"lastknown":"26.4","version":"%s"}}\n' "$version" > "$HOME/Mine-imator/settings.midata"
+            export MINEIMATOR_NATIVE_FILTER_VERSION_PHASE="$phase"
+            xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+            status=0
+            timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || status=$?
+            tail -240 "$run/editor.log"
+            if [ "$phase" = old ]; then
+              test "$status" = 0
+              test "$(grep -Ec '^FILTER_VERSION_ASSETS phase=old version=1\.21\.5 gold=[0-9]+ mushroom=[0-9]+$' "$run/editor.log")" = 1
+              test "$(grep -Ec '^FILTER_VERSION_OLD selected_gold=1 selected_mushroom=0 geometry=1 pixels=1 same_version=1 raw_id=[0-9]+ names=1 source=1$' "$run/editor.log")" = 1
+              grep -Fx 'native filter version exact passed' "$run/editor.log"
+              ! grep -F 'native filter version failed:' "$run/editor.log"
+              sha256sum "$root/shared/project/selection.miproject" "$root/shared/project/selection.schem" > "$root/source.sha256"
+            else
+              test "$status" = 0
+              test "$(grep -Ec '^FILTER_VERSION_ASSETS phase=new version=26\.4 gold=[0-9]+ mushroom=[0-9]+$' "$run/editor.log")" = 1
+              test "$(grep -Ec '^FILTER_VERSION_NEW old_index=[0-9]+ current_gold=[0-9]+ current_mushroom=[0-9]+ loaded_gold=1 loaded_mushroom=0 geometry=1 pixels=1 raw_project=1 source=1 exact=1$' "$run/editor.log")" = 1
+              test "$(grep -Fxc 'native filter version exact passed' "$run/editor.log")" = 1
+              ! grep -F 'native filter version failed:' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_LEGACY numeric=1 geometry=1 pixels=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_MISSING fail_closed=1 names=1 second_reopen=1 disable=1 clear=1 history=1 geometry=1 pixels=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_MIXED names=1 raw_id=1 geometry=1 pixels=1 second_reopen=1 source=1' "$run/editor.log"
+              grep -Fx 'FILTER_VERSION_CACHE exact_hit=1 distinct=8 unkeyed_rejected=1 absent_source_recovery=1 geometry=1 pixels=1 source=1' "$run/editor.log"
+              sha256sum -c "$root/source.sha256"
+            fi
+          done
+      - name: save native gl filter version evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-filter-version-clean
+          path: |
+            ${{ runner.temp }}/filter-version-clean.*/**/*.log
+            ${{ runner.temp }}/filter-version-clean.*/source.sha256
+            ${{ runner.temp }}/filter-version-clean.*/shared/**/*
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

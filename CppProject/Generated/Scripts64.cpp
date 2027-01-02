@@ -971,10 +971,32 @@ namespace CppProject
 			}
 			json_save_var_bool(/*"scenery_filter_enabled"*/ STR(3346), sVar(scenery_filter_enabled));
 			json_save_var(/*"scenery_filter_mode"*/ STR(3342), sVar(scenery_filter_mode));
+			const auto* assets = ObjTypeOpt(obj_minecraft_assets, global::mc_assets);
+			ArrType filterNames;
 			json_save_array_start(/*"scenery_filter_array"*/ STR(3343));
-			for (IntType i = IntType(0); i < array_length(VarType::CreateRef(sArr(scenery_filter_array))); i++)
-				json_save_array_value(sArr(scenery_filter_array).Value(i));
+			for (IntType i = 0; i < sArr(scenery_filter_array).Size(); ++i)
+			{
+				const VarType value = sArr(scenery_filter_array).Value(i);
+				if (is_string(value))
+					filterNames.Append(value);
+				else
+				{
+					json_save_array_value(value);
+					if (!assets || !is_real(value) || value < IntType(0) || value >= ds_list_size(assets->block_list))
+						continue;
+					const auto* block = ObjTypeOpt(obj_block, DsList(assets->block_list).Value(value));
+					if (block)
+						filterNames.Append(block->name);
+				}
+			}
 			json_save_array_done();
+			if (filterNames.Size())
+			{
+				json_save_array_start(StringType("scenery_filter_names"));
+				for (IntType i = 0; i < filterNames.Size(); ++i)
+					json_save_array_value(filterNames.Value(i));
+				json_save_array_done();
+			}
 			json_save_var_bool(/*"scenery_download_skins"*/ STR(3347), sVar(scenery_download_skins));
 		}
 		if (sVar(type) == e_res_type_SCHEMATIC)

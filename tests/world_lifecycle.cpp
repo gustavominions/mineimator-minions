@@ -4860,7 +4860,15 @@ namespace CppProject
 			const auto mixedProject=QDir(folder).filePath("mixed.miproject");
 			write(mixedProject,variant(saved,QJsonArray{QString("gold_block"),unavailable}));
 			check(project_load(scope,StringType(mixedProject),true),"native mixed filter reopen failed");update();draw("mixed-warm");
-			check(block_get_filtered(resource()->id,gold->id)&&!block_get_filtered(resource()->id,mushroom->id)&&resource()->scenery_filter_array.Size()==2&&resource()->scenery_filter_array.Value(0)==goldIndex&&resource()->scenery_filter_array.Value(1)==StringType(unavailable)&&meshSnapshot()==correctedGeometry&&draw("mixed")==correctedImage,"native mixed filter identity changed");
+			const auto* mixedResource=resource();
+			const bool goldFiltered=block_get_filtered(mixedResource->id,gold->id),mushroomFiltered=block_get_filtered(mixedResource->id,mushroom->id);
+			const auto mixedArray=mixedResource->scenery_filter_array;
+			const bool countExact=mixedArray.Size()==2;
+			const bool firstExact=countExact&&mixedArray.Value(0)==goldIndex,secondExact=countExact&&mixedArray.Value(1)==StringType(unavailable);
+			const auto mixedGeometry=meshSnapshot();const auto mixedImage=draw("mixed");
+			std::fprintf(stderr,"FILTER_VERSION_MIXED_DIAGNOSTIC enabled=%d mode=%lld count=%lld gold=%d mushroom=%d first=%d second=%d geometry=%d pixels=%d all_geometry=%d all_pixels=%d\n",int(mixedResource->scenery_filter_enabled>0),(long long)mixedResource->scenery_filter_mode.ToInt(),(long long)mixedArray.Size(),int(goldFiltered),int(mushroomFiltered),int(firstExact),int(secondExact),int(mixedGeometry==correctedGeometry),int(mixedImage==correctedImage),int(mixedGeometry==allGeometry),int(mixedImage==allImage));std::fflush(stderr);
+			for(IntType i=0;i<mixedArray.Size();++i){const auto value=mixedArray.Value(i);std::fprintf(stderr,"FILTER_VERSION_MIXED_ENTRY i=%lld string=%d value=%s\n",(long long)i,int(value.IsString()),qPrintable(value.ToStr().QStr()));}std::fflush(stderr);
+			check(goldFiltered&&!mushroomFiltered&&countExact&&firstExact&&secondExact&&mixedGeometry==correctedGeometry&&mixedImage==correctedImage,"native mixed filter identity changed");
 			check(project_save(scope)&&rawFilter(read(mixedProject))==goldIndex&&names(read(mixedProject))==QJsonArray{QString("gold_block"),unavailable},"native mixed filter names lost");
 			check(project_load(scope,StringType(mixedProject),true),"native mixed filter second reopen failed");update();draw("mixed-second-warm");
 			check(resource()->scenery_filter_array.Size()==2&&resource()->scenery_filter_array.Value(1)==StringType(unavailable)&&meshSnapshot()==correctedGeometry&&draw("mixed-second")==correctedImage&&read(project)==saved&&read(source)==sourceBytes,"native mixed second reopen/source changed");

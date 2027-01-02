@@ -12,9 +12,146 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <cstdio>
+#include <array>
+#include <cstring>
+#include "Asset/Surface.hpp"
 
 namespace CppProject
 {
+	void fog_shadow_atlas_diagnostic(const char* phase, const StringType& key, IntType light, IntType atlas);
+
+	using FogOraclePoint=std::array<double,3>;
+	using FogOracleVec4=std::array<double,4>;
+
+	static QByteArray fog_oracle_read(IntType id, QSize& size)
+	{
+		auto* surface=FindSurface(id);
+		if (!surface || !surface->frameBuffer)
+			return {};
+		auto* fb=surface->frameBuffer;
+		size=surface->size;
+		const qint64 count=qint64(size.width())*size.height();
+		if (count<=0 || count>std::numeric_limits<int>::max()/4 || fb->GetPixelSize(true)!=4 || fb->format!=surface_r32float)
+			return {};
+		QByteArray bytes(int(count*4),char(0xff));
+		fb->CopyData(true,reinterpret_cast<uchar*>(bytes.data()));
+		return bytes;
+	}
+
+	static float fog_oracle_pixel(const QByteArray& data,const QSize& size,int x,int y)
+	{
+		float value=std::numeric_limits<float>::quiet_NaN();
+		if (x>=0 && y>=0 && x<size.width() && y<size.height() && data.size()==qint64(size.width())*size.height()*4)
+			std::memcpy(&value,data.constData()+(qint64(y)*size.width()+x)*4,4);
+		return value;
+	}
+
+	static FogOracleVec4 fog_oracle_transform(const MatrixType& m,const FogOracleVec4& p)
+	{
+		FogOracleVec4 result{};
+		for (int j=0;j<4;++j)
+			for (int i=0;i<4;++i)
+				result[j]+=p[i]*m.Real(i*4+j);
+		return result;
+	}
+
+	static FogOraclePoint fog_oracle_world(float depth,int x,int y,const MatrixType& proj,const MatrixType& view,double nearDepth,double farDepth)
+	{
+		const double transformed=(farDepth-nearDepth*farDepth/(depth*(farDepth-nearDepth)+nearDepth))/(farDepth-nearDepth);
+		auto p=fog_oracle_transform(proj,{2.*(x+.5)/256.-1.,1.-2.*(y+.5)/144.,transformed,1.});
+		for (int i=0;i<3;++i)
+			p[i]/=p[3];
+		const auto w=fog_oracle_transform(view,{p[0],p[1],p[2],1.});
+		return {w[0],w[1],w[2]};
+	}
+
+	static double fog_oracle_dot(const FogOraclePoint& a,const FogOraclePoint& b)
+	{
+		return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+	}
+
+	static FogOraclePoint fog_oracle_normalize(FogOraclePoint a)
+	{
+		const double length=std::sqrt(fog_oracle_dot(a,a));
+		for (auto& x:a) x/=length;
+		return a;
+	}
+
+	static float fog_oracle_atlas(const QByteArray& data,const QSize& size,FogOraclePoint delta)
+	{
+		const double x=std::abs(delta[0]),y=std::abs(delta[1]),z=std::abs(delta[2]);
+		FogOraclePoint look{};
+		int col=0,row=0;
+		if (z>=x && z>=y)
+		{
+			row=1;
+			if (delta[2]>=0) {col=1;look={0.,-.0001,1.};}
+			else {col=2;look={0.,-.0001,-1.};}
+		}
+		else if (x>=y)
+		{
+			if (delta[0]>=0) {col=0;look={1.,0.,0.};}
+			else {col=1;look={-1.,0.,0.};}
+		}
+		else if (delta[1]>=0) {col=2;look={0.,1.,0.};}
+		else {row=1;col=0;look={0.,-1.,0.};}
+		look=fog_oracle_normalize(look);
+		const auto up=fog_oracle_normalize({-look[2]*look[0],-look[2]*look[1],1.-look[2]*look[2]});
+		const FogOraclePoint right={up[1]*look[2]-up[2]*look[1],up[2]*look[0]-up[0]*look[2],up[0]*look[1]-up[1]*look[0]};
+		const double denom=fog_oracle_dot(delta,look);
+		if (!(denom>0.)) return std::numeric_limits<float>::quiet_NaN();
+		const int n=size.width()/3;
+		if (size.height()!=n*2 || size.width()!=n*3 || n<=0) return std::numeric_limits<float>::quiet_NaN();
+		const double u=(fog_oracle_dot(delta,right)/denom+1.)*.5;
+		const double v=(1.-fog_oracle_dot(delta,up)/denom)*.5;
+		return fog_oracle_pixel(data,size,col*n+std::clamp(int(std::floor(u*n)),0,n-1),row*n+std::clamp(int(std::floor(v*n)),0,n-1));
+	}
+
+	static void fog_oracle_ray(IntType light, IntType atlas, IntType fog, IntType scenedepth)
+	{
+		if (global::render_width!=IntType(256) || global::render_height!=IntType(144) || idVar(fog,value).Value(e_value_FOG_TOP_CUTOFF)<IntType(16))
+			return;
+		QSize frontSize,backSize,sceneSize,atlasSize;
+		const auto front=fog_oracle_read(global::render_surface_volume_front.ToInt(),frontSize);
+		const auto back=fog_oracle_read(global::render_surface_volume_back.ToInt(),backSize);
+		const auto scene=fog_oracle_read(scenedepth,sceneSize);
+		const auto map=fog_oracle_read(atlas,atlasSize);
+		if (map.isEmpty() || frontSize!=QSize(256,144) || backSize!=frontSize || sceneSize!=frontSize)
+			return;
+		const float f=fog_oracle_pixel(front,frontSize,128,72), b=fog_oracle_pixel(back,backSize,128,72), d=fog_oracle_pixel(scene,sceneSize,128,72);
+		const float entry=f<b?f:0.f, exit=std::min(b,d);
+		if (!std::isfinite(entry) || !std::isfinite(exit) || !(exit>entry) || !(b>0.000001f))
+			return;
+		const auto proj=matrix_inverse_ext(global::proj_matrix),view=matrix_inverse_ext(global::view_matrix);
+		const auto first=fog_oracle_world(entry,128,72,proj,view,global::depth_near,global::depth_far.ToReal());
+		const auto last=fog_oracle_world(exit,128,72,proj,view,global::depth_near,global::depth_far.ToReal());
+		const double farDepth=idVar(light,value).Value(e_value_LIGHT_RANGE).ToReal();
+		const FogOraclePoint origin={idVar(light,world_pos).Value(X_).ToReal(),idVar(light,world_pos).Value(Y_).ToReal(),idVar(light,world_pos).Value(Z_).ToReal()};
+		int blocked=0,finite=0;
+		double minMargin=std::numeric_limits<double>::infinity(),maxMargin=-minMargin;
+		for (int i=0;i<24;++i)
+		{
+			const double t=(i+.5)/24.;
+			FogOraclePoint delta{};
+			for(int j=0;j<3;++j)
+				delta[j]=first[j]+(last[j]-first[j])*t-origin[j];
+			const float raw=fog_oracle_atlas(map,atlasSize,delta);
+			const double radial=std::sqrt(fog_oracle_dot(delta,delta));
+			if (!std::isfinite(raw) || !std::isfinite(radial)) continue;
+			const double margin=radial-1.-(1.+(farDepth-1.)*raw);
+			++finite;
+			if(margin>0.)++blocked;
+			minMargin=std::min(minMargin,margin);
+			maxMargin=std::max(maxMargin,margin);
+		}
+		std::fprintf(stderr,"FOG_RAY key=%s light=%lld fog=%lld pool=%lld sample=%.0f mode=%lld atlas=%lld front=%.9g back=%.9g scene=%.9g entry=%.6f,%.6f,%.6f exit=%.6f,%.6f,%.6f finite=%d blocked=%d margin=%.6f,%.6f\n",
+			qPrintable(idVar(light,save_id).ToStr().QStr()),(long long)light,(long long)fog,(long long)global::render_surface_pool_current.ToInt(),
+			double(global::render_sample_current),(long long)global::renderer_current.ToInt(),(long long)atlas,double(f),double(b),double(d),
+			first[0],first[1],first[2],last[0],last[1],last[2],finite,blocked,minMargin,maxMargin);
+	}
+
+
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -418,6 +555,7 @@ namespace CppProject
 			return basesurf;
 		RealType fogLightMax = IntType(31);
 		IntType fogLightAmount = IntType(0);
+		QVector<IntType> oracleLights;
 		ArrType fogLightData = array_create({ fogLightMax * IntType(20), IntType(0) });
 		const RealType gamma = global::render_gamma.ToReal();
 		const bool finitePositiveGamma = std::isfinite(gamma) && gamma >= std::numeric_limits<float>::min() && gamma <= std::numeric_limits<float>::max();
@@ -467,6 +605,19 @@ namespace CppProject
 				}
 				
 			}
+			if (idVar(light,type)==e_tl_type_POINT_LIGHT)
+			{
+				const StringType pointkey = StringType("point:") + idVar(light,save_id).ToStr();
+				const bool ready = global::render_shadow_cache_enabled && ds_map_exists(global::render_shadow_cache_ready,pointkey) &&
+					ds_map_exists(global::render_shadow_cache,pointkey);
+				const IntType atlas = ready ? DsMap(global::render_shadow_cache).Value(pointkey).ToInt() : global::render_surface_point_atlas_buffer.ToInt();
+				if (global::render_width == IntType(256) && global::render_height == IntType(144))
+					std::fprintf(stderr,"FOG_ATLAS descriptor key=%s light=%lld pos=%.17g,%.17g,%.17g range=%.17g shadow=%d\n",
+						qPrintable(pointkey.QStr()),(long long)light.ToInt(),idVar(light,world_pos).Value(X_).ToReal(),
+						idVar(light,world_pos).Value(Y_).ToReal(),idVar(light,world_pos).Value(Z_).ToReal(),range.ToReal(),
+						int(idVar(light,shadows)>0));
+				fog_shadow_atlas_diagnostic(ready ? "fog-keyed" : "fog-scratch",pointkey,light.ToInt(),atlas);
+			}
 			RealType offset = fogLightAmount * IntType(20);
 			fogLightData[offset] = idVar(light, world_pos).Value(X_);
 			fogLightData[offset + IntType(1)] = idVar(light, world_pos).Value(Y_);
@@ -488,6 +639,7 @@ namespace CppProject
 			fogLightData[offset + IntType(17)] = areaAxis.Real(Y_);
 			fogLightData[offset + IntType(18)] = areaAxis.Real(Z_);
 			fogLightData[offset + IntType(19)] = areaHalfZ;
+			if (idVar(light,type)==e_tl_type_POINT_LIGHT && idVar(light,shadows)>0) oracleLights.append(light.ToInt());
 			fogLightAmount++;
 		}
 		global::render_surface_volume_front = surface_require(global::render_surface_volume_front, global::render_width, global::render_height, true, surface_r32float);
@@ -577,6 +729,12 @@ namespace CppProject
 		}
 			surface_reset_target();
 			gpu_set_zfunc(cmpfunc_lessequal);
+			for (IntType light:oracleLights)
+			{
+				const StringType key=StringType("point:")+idVar(light,save_id).ToStr();
+				const bool keyed=global::render_shadow_cache_enabled && ds_map_exists(global::render_shadow_cache_ready,key) && ds_map_exists(global::render_shadow_cache,key);
+				fog_oracle_ray(light,keyed?DsMap(global::render_shadow_cache).Value(key).ToInt():global::render_surface_point_atlas_buffer.ToInt(),tl.ToInt(),scenedepth.ToInt());
+			}
 			VarType prevsurf = (basesurf == global::render_surface_hdr.ValueRef(IntType(0)) ? VarType(global::render_surface_hdr.Value(IntType(1))) : VarType(global::render_surface_hdr.Value(IntType(0))));
 			prevsurf = surface_require(prevsurf, global::render_width, global::render_height, false, surface_rgba16float);
 			surface_set_target((IntType)(prevsurf));

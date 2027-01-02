@@ -1223,7 +1223,8 @@ namespace CppProject
 			json_save_var(/*"video_volume"*/ STR(3417), sVar(video_volume));
 			json_save_var_bool(/*"video_loop"*/ STR(3418), sVar(video_loop));
 			json_save_var_bool(/*"video_spatial"*/ STR(3419), sVar(video_spatial));
-			if (sVar(planar_mirror) > 0)
+			if (sVar(planar_mirror) > 0 || sVar(planar_mirror_mix) != 0.85 ||
+				sVar(planar_mirror_roughness) != 0.05 || sVar(planar_mirror_tint) != c_white)
 			{
 				json_save_var_bool(/*"planar_mirror"*/ STR(3420), sVar(planar_mirror));
 				json_save_var(/*"planar_mirror_mix"*/ STR(3421), sVar(planar_mirror_mix));

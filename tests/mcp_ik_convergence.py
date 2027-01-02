@@ -376,8 +376,13 @@ cases=[
     {"frame":60,"name":"no_pole_off_axis_positive","root_z":-.25,"target_offset":[0,.25,-11.74734],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
     {"frame":65,"name":"no_pole_off_axis_negative","root_z":-.25,"target_offset":[0,-.25,-11.74734],"pole_offset":[.1,-6,-6],"blend":1,"angle":0,"yaw":0},
     {"frame":70,"name":"no_pole_off_axis_deeper","root_z":-2,"target_offset":[0,3,-10],"pole_offset":[.1,6,-4],"blend":1,"angle":0,"yaw":0},
+    {"frame":75,"name":"precision_reach_11865","root_z":-.135,"target_offset":[0,0,-11.865],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
+    {"frame":80,"name":"precision_reach_1189375","root_z":-.10625,"target_offset":[0,0,-11.89375],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
+    {"frame":85,"name":"precision_reach_1197042","root_z":-.02958,"target_offset":[0,0,-11.97042],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
+    {"frame":90,"name":"precision_reach_1198","root_z":-.02,"target_offset":[0,0,-11.98],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
 ]
 new_cases={"no_pole_off_axis_positive","no_pole_off_axis_negative","no_pole_off_axis_deeper"}
+precision_cases={c["name"] for c in cases if c["name"].startswith("precision_reach_")}
 for c in cases:
     key(actor,c["frame"],{"POS_Z":c["root_z"],"ROT_Z":c["yaw"],"SCA_X":c.get("scale_x",1)})
 target_ids=[controller("native endpoint target "+str(i),p) for i,p in enumerate(neutral)]
@@ -473,7 +478,7 @@ if opts.baseline_review is not None:
                      "sole":row["soles"][i],"endpoint_error":n["endpoint_error"],
                      "sole_endpoint_error":n["sole_endpoint_error"]} for i,n in enumerate(row["native"])],
             "rgb_sha256":baseline["rgb_sha256"][str(row["frame"])]}
-    assert set(legacy)==set(by_name)-({"nonuniform_guard"}|new_cases),legacy
+    assert set(legacy)==set(by_name)-({"nonuniform_guard"}|new_cases|precision_cases),legacy
 
 improved={"near_extension","near_extension_reverse_pole","near_extension_yaw","near_extension_angle"}
 
@@ -518,6 +523,17 @@ for name in improved:
     assert math.sqrt(dot(radial(sub(p1,p0),axis),radial(sub(p1,p0),axis)))>.5,(name,p1,p0,p2)
     if name in legacy:
         assert math.dist(p1,prev["joints"][1])>.5,(name,p1,prev)
+for name in sorted(precision_cases):
+    row=by_name[name]
+    n=row["native"][0]
+    assert 11.85<n["hip_target_distance"]<12 and n["endpoint_error"]<1e-8,(name,n)
+    assert math.dist(row["soles"][0],n["target"])<1e-8,(name,row)
+    assert all(abs(length-6)<1e-8 for length in n["lengths"]),(name,n)
+    p0,p1,p2=n["info"]["ik_solved_joints_world"]
+    axis=unit(sub(p2,p0))
+    knee=unit(radial(sub(p1,p0),axis))
+    direction=unit(radial(sub(n["pole"],p0),axis))
+    assert dot(knee,direction)>.999,(name,knee,direction)
 for name in ("converged_deeper","converged_angle"):
     assert all(n["endpoint_error"]<.005 for n in by_name[name]["native"]),(name,by_name[name])
 for name in ("partial_blend","collinear_pole"):
@@ -593,3 +609,4 @@ print("native no-pole off-axis convergence controls "+json.dumps(no_pole_results
 (root/"no-pole-off-axis.json").write_text(json.dumps(no_pole_results,indent=2)+"\n")
 assert all(n["endpoint_error"]<1e-8 and n["sole_target_error"]<1e-8 for n in no_pole_results if not n["name"].endswith("deeper")),"reachable noncollinear no-pole IK did not converge to its target"
 print("native noncollinear no-pole IK converges with preserved plane, lengths, soles and render",flush=True)
+print("native explicit-pole near-extension precision preserves target, lengths, pole and reopen",flush=True)

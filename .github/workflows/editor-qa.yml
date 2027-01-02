@@ -1252,6 +1252,7 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_ik_convergence.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
           grep -F 'native two-link IK near-extension converges with exact legacy controls and reopen' "$run/review.log"
+          grep -F 'native explicit-pole near-extension precision preserves target, lengths, pole and reopen' "$run/review.log"
 
       - name: native gobo roll
         if: env.QA_SCOPE == 'full'

@@ -1,0 +1,359 @@
+name: native clean preview emission
+
+on:
+  push:
+    branches: [world-preview-benchmark-stage]
+    paths:
+      - '.github/workflows/native-preview-emission-stage.yml'
+      - 'tests/native_preview_emission_bench.hpp'
+
+env:
+  PINNED_SOURCE_SHA: 'dcae713b6de26cc246510a57df2ad159a28327da'
+  PINNED_CANDIDATE_SHA: 'e16368ebe08bdd509f8ba1833452cde64a877523'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-preview-emission-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object CppProject/World/Chunk.cpp)" = de935ff705ac3bbce86c27c94e2268aa5be8794e
+          test "$(git hash-object CppProject/World/World.hpp)" = 6269efd5520b1c07dca0afb0d14a1abdf02b7123
+          test "$(git hash-object CppProject/World/WorldVertex.cpp)" = 0ce1c1ac273eb8a765c435cfe7a97bf2762fb19e
+          test "$(git hash-object tests/native_preview_emission_bench.hpp)" = 6602d89d162c5cfb53e7dc43335b6f22166f6867
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 40afd7ad7140a43a45edc4b5b49f6d32b5d445c6
+          test "$(git hash-object tests/report_preview_emission_bench.py)" = 7511322bb174350e4f1a8285d83c1bd9c412ca74
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+          cmake --install build-editor --prefix "$RUNNER_TEMP/emission-A"
+          git fetch --depth=1 origin "$PINNED_CANDIDATE_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$PINNED_CANDIDATE_SHA"
+          test "$(git hash-object CppProject/World/Chunk.cpp)" = 39dc945df1bcca8048fc065c114e44a837eafb31
+          test "$(git hash-object CppProject/World/World.hpp)" = 39fddb5467e6fd1a95c1806c07d69f9b6acf0ed3
+          test "$(git hash-object CppProject/World/WorldVertex.cpp)" = 7a175c1f802619b815c03f193496421563513fde
+          test "$(git hash-object tests/native_preview_emission_bench.hpp)" = 6602d89d162c5cfb53e7dc43335b6f22166f6867
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 40afd7ad7140a43a45edc4b5b49f6d32b5d445c6
+          test "$(git hash-object tests/report_preview_emission_bench.py)" = 7511322bb174350e4f1a8285d83c1bd9c412ca74
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          cmake --install build-editor --prefix "$RUNNER_TEMP/emission-C"
+
+      - name: native gl preview emission
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/native-preview-emission.XXXXXX")
+          export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 OMP_NUM_THREADS=4
+          export MINEIMATOR_NATIVE_PREVIEW_EMISSION_BENCHMARK=1
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST
+          { lscpu; free -b; grep -m1 'cpu MHz' /proc/cpuinfo; } | tee "$run/hardware.log"
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B | tee "$run/renderer.log"
+          i=0
+          for v in A C C A A C C A; do
+            profile="$run/profile-$v"
+            mkdir -p "$profile"/{home,config,cache,data,runtime} "$run/tmp-$i"
+            chmod 700 "$profile/runtime"
+            export HOME="$profile/home" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache" XDG_DATA_HOME="$profile/data" XDG_RUNTIME_DIR="$profile/runtime"
+            export TMPDIR="$run/tmp-$i" MINEIMATOR_RENDER_QUEUE_MANIFEST="$profile/queue.json"
+            cd "$RUNNER_TEMP/emission-$v"
+            test -x ./Mine-imator
+            timeout 600 xvfb-run -a -e "$run/xvfb-$i.log" -s "$display_args" ./Mine-imator --gfx gl --no-mcp --verbose-logs > "$run/trial-$i-$v.log" 2>&1 || { tail -120 "$run/trial-$i-$v.log"; exit 1; }
+            test -f logs/latest.log
+            cp logs/latest.log "$run/native-$i-$v.log"
+            grep -F "Resources loaded" "$run/native-$i-$v.log"
+            i=$((i + 1))
+          done
+          python3 "$GITHUB_WORKSPACE/tests/report_preview_emission_bench.py" "$run" | tee "$run/summary.json"
+      - name: save native gl preview emission evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-preview-emission
+          path: |
+            ${{ runner.temp }}/native-preview-emission.*/*.log
+            ${{ runner.temp }}/native-preview-emission.*/summary.json
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((git rev-parse HEAD) -ne $env:PINNED_SOURCE_SHA) { throw "wrong pinned source commit" }
+          if ((git hash-object CppProject/World/Chunk.cpp) -ne 'de935ff705ac3bbce86c27c94e2268aa5be8794e') { throw 'wrong source CppProject/World/Chunk.cpp' }
+          if ((git hash-object CppProject/World/World.hpp) -ne '6269efd5520b1c07dca0afb0d14a1abdf02b7123') { throw 'wrong source CppProject/World/World.hpp' }
+          if ((git hash-object CppProject/World/WorldVertex.cpp) -ne '0ce1c1ac273eb8a765c435cfe7a97bf2762fb19e') { throw 'wrong source CppProject/World/WorldVertex.cpp' }
+          if ((git hash-object tests/native_preview_emission_bench.hpp) -ne '6602d89d162c5cfb53e7dc43335b6f22166f6867') { throw 'wrong source tests/native_preview_emission_bench.hpp' }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '40afd7ad7140a43a45edc4b5b49f6d32b5d445c6') { throw 'wrong source tests/world_lifecycle.cpp' }
+          if ((git hash-object tests/report_preview_emission_bench.py) -ne '7511322bb174350e4f1a8285d83c1bd9c412ca74') { throw 'wrong source tests/report_preview_emission_bench.py' }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\emission-A"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git fetch --depth=1 origin "$env:PINNED_CANDIDATE_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $env:PINNED_CANDIDATE_SHA) { throw "wrong candidate" }
+          if ((git hash-object CppProject/World/Chunk.cpp) -ne '39dc945df1bcca8048fc065c114e44a837eafb31') { throw 'wrong source CppProject/World/Chunk.cpp' }
+          if ((git hash-object CppProject/World/World.hpp) -ne '39fddb5467e6fd1a95c1806c07d69f9b6acf0ed3') { throw 'wrong source CppProject/World/World.hpp' }
+          if ((git hash-object CppProject/World/WorldVertex.cpp) -ne '7a175c1f802619b815c03f193496421563513fde') { throw 'wrong source CppProject/World/WorldVertex.cpp' }
+          if ((git hash-object tests/native_preview_emission_bench.hpp) -ne '6602d89d162c5cfb53e7dc43335b6f22166f6867') { throw 'wrong source tests/native_preview_emission_bench.hpp' }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '40afd7ad7140a43a45edc4b5b49f6d32b5d445c6') { throw 'wrong source tests/world_lifecycle.cpp' }
+          if ((git hash-object tests/report_preview_emission_bench.py) -ne '7511322bb174350e4f1a8285d83c1bd9c412ca74') { throw 'wrong source tests/report_preview_emission_bench.py' }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\emission-C"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d preview emission
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-preview-emission"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:QT_HASH_SEED = "0"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          $env:OMP_NUM_THREADS = "4"
+          $env:MINEIMATOR_NATIVE_PREVIEW_EMISSION_BENCHMARK = "1"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,CurrentClockSpeed | Format-List | Tee-Object -FilePath (Join-Path $root "hardware.log")
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory | Format-List | Tee-Object -FilePath (Join-Path $root "hardware.log") -Append
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility | Tee-Object -FilePath (Join-Path $root "renderer.log")
+          $i=0
+          foreach ($v in @("A","C","C","A","A","C","C","A")) {
+            $install = "$env:RUNNER_TEMP\emission-$v"
+            $app = Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+            $profile = Join-Path $root "profile-$v"
+            $env:HOME = $profile
+            $env:USERPROFILE = $profile
+            $env:APPDATA = Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+            $env:TEMP = Join-Path $root "tmp-$i"
+            $env:TMP = $env:TEMP
+            $env:HOMEDRIVE = [System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH = $profile.Substring($env:HOMEDRIVE.Length)
+            $env:MINEIMATOR_RENDER_QUEUE_MANIFEST = Join-Path $profile "queue.json"
+            foreach ($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            }
+            $stderr=Join-Path $root "trial-$i-$v.log"
+            $stdout=Join-Path $root "trial-$i-$v.out.log"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              if (!$proc.WaitForExit(600000)) { throw "native preview emission timed out" }
+              if ($proc.ExitCode -ne 0) { throw "native preview emission failed: $($proc.ExitCode)" }
+              $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            } finally {
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              $proc.WaitForExit()
+              Get-Content -LiteralPath $stderr -Tail 24 -ErrorAction SilentlyContinue
+              if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+                Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native-$i-$v.log")
+              }
+            }
+            $i++
+          }
+          & python "$env:GITHUB_WORKSPACE\tests\report_preview_emission_bench.py" $root | Tee-Object -FilePath (Join-Path $root "summary.json")
+          if ($LASTEXITCODE -ne 0) { throw "invalid native evidence" }
+      - name: save native d3d preview emission evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-preview-emission
+          path: |
+            ${{ runner.temp }}/native-preview-emission/*.log
+            ${{ runner.temp }}/native-preview-emission/summary.json
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

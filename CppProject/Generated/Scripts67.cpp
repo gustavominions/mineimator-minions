@@ -11,6 +11,16 @@
 
 namespace CppProject
 {
+	void fog_atlas_probe_begin();
+	void fog_atlas_probe_end();
+	struct FogAtlasProbeScope
+	{
+		bool active=true;
+		FogAtlasProbeScope(){fog_atlas_probe_begin();}
+		void finish(){if(active){fog_atlas_probe_end(); active=false;}}
+		~FogAtlasProbeScope(){finish();}
+	};
+
 	VarType render_fx_overlay(VarType prevsurf)
 	{
 		VarType resultsurf = render_high_get_apply_surface();
@@ -920,6 +930,7 @@ namespace CppProject
 			passClock.Mark(RenderPassProfile::Prepasses);
 			render_high_create_gbuffers(self);
 			passClock.Mark(RenderPassProfile::Gbuffers);
+			FogAtlasProbeScope atlasScope;
 			if (global::render_shadows)
 				render_high_shadows(self);
 			passClock.Mark(RenderPassProfile::Shadows);
@@ -944,6 +955,7 @@ namespace CppProject
 					volume_simulation_live_update(self, self->id);
 			
 			render_volumetric_fog(self, finalsurf, global::render_surface_depth);
+			atlasScope.finish();
 			finalsurf = render_smoke_volumes(finalsurf);
 			passClock.Mark(RenderPassProfile::Atmosphere);
 			render_fx_refresh(true, true, true);

@@ -130,7 +130,7 @@ jobs:
           fi
 
       - name: install diagnostic image decoder
-        run: python3 -m pip install Pillow==11.3.0
+        run: python3 -m pip install --target "$RUNNER_TEMP/shot-pass-compare-python" Pillow==11.3.0
 
       - name: native scene geometry profile
         timeout-minutes: 45
@@ -160,6 +160,8 @@ jobs:
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
             export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
             export XDG_RUNTIME_DIR="$smoke/runtime" TMPDIR="$smoke/tmp"
+            export PYTHONPATH="$RUNNER_TEMP/shot-pass-compare-python"
+            python3 -c 'import PIL; assert PIL.__version__ == "11.3.0"'
             xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
               sh "$smoke/editor.pid" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
             wrapper=$!

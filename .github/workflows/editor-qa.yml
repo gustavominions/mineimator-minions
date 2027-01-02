@@ -1,4 +1,4 @@
-name: editor qa
+name: editor qa cumulative validated native fixes
 
 on:
   workflow_dispatch:
@@ -54,8 +54,8 @@ jobs:
     timeout-minutes: 120
     env:
       JOBS: "4"
-      QA_SCOPE: ${{ github.ref_name == 'main' && 'full' || github.event_name == 'workflow_dispatch' && inputs.qa_scope || 'smoke' }}
-      QA_NATIVE_TESTS: ${{ github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope != 'production' }}
+      QA_SCOPE: full
+      QA_NATIVE_TESTS: 'true'
       SOURCE_MEDIA_KIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_media_kit }}
       QT_REF: v5.15.19-lts-lgpl
       QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
@@ -1365,7 +1365,7 @@ jobs:
           done
 
   scenery-native:
-    if: github.ref_name == 'main' || github.event_name == 'workflow_dispatch' && inputs.qa_scope == 'full'
+    if: ${{ true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:

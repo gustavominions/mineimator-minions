@@ -3864,6 +3864,214 @@ namespace CppProject
 		catch(const std::exception& msg){std::fprintf(stderr,"native dimension preview identity failed: %s\n",msg.what());std::fflush(stderr);phase=-1;qApp->exit(1);return true;}
 	}
 
+	static void CheckNativeGrassAlias(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		QTemporaryDir directory(QDir::tempPath()+QString("/grass-alias-XXXXXX"));
+		check(directory.isValid(),"native dimension fixture directory missing");
+		if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_GRASS_ALIAS")==1)directory.setAutoRemove(false);
+		auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native dimension source read failed");return f.readAll();};
+		auto write=[&](const QString& path,const QByteArray& bytes){check(QDir().mkpath(QFileInfo(path).absolutePath()),"native dimension directory missing");QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native dimension source write failed");};
+		QMap<QString,QByteArray> sources;
+		auto remember=[&](const QString& path){sources[path]=read(path);};
+
+		const auto* assets=ObjTypeOpt(obj_minecraft_assets,global::mc_assets);
+		check(assets&&DsMap(assets->block_id_map).Contains("minecraft:short_grass"),"native short grass asset control missing");
+		auto blockIndex=[](int x,int y,int z,int plant){return y==64?1:((y==65&&x==3&&z==4)?plant:0);};
+		auto makeWorld=[&](const QString& folder,const QByteArray& plant,int version){
+			auto name=[](QDataStream& out,const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](QDataStream& out,quint8 type,const QByteArray& field){out<<type;name(out,field);};
+			auto integer=[&](QDataStream& out,const QByteArray& field,int value){tag(out,3,field);out<<qint32(value);};
+			auto string=[&](QDataStream& out,const QByteArray& field,const QByteArray& value){tag(out,8,field);name(out,value);};
+			QByteArray level;QDataStream out(&level,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			tag(out,10,"");tag(out,10,"Data");string(out,"LevelName","native grass alias");integer(out,"version",19133);integer(out,"DataVersion",version);
+			integer(out,"SpawnX",8);integer(out,"SpawnY",64);integer(out,"SpawnZ",8);out<<quint8(0)<<quint8(0);
+			const QString levelFile=QDir(folder).filePath("level.dat");
+			check(QDir().mkpath(folder)&&Gzip::Compress(level,levelFile),"native grass level write failed");remember(levelFile);
+			QByteArray data;QDataStream chunk(&data,QIODevice::WriteOnly);chunk.setByteOrder(QDataStream::BigEndian);
+			tag(chunk,10,"");integer(chunk,"DataVersion",version);integer(chunk,"xPos",0);integer(chunk,"zPos",0);integer(chunk,"yPos",0);string(chunk,"Status","full");
+			tag(chunk,9,"sections");chunk<<quint8(10)<<qint32(1);tag(chunk,1,"Y");chunk<<qint8(4);
+			tag(chunk,10,"block_states");tag(chunk,9,"palette");chunk<<quint8(10)<<qint32(plant.isEmpty()?2:3);
+			for(const auto& id:QVector<QByteArray>{"minecraft:air","minecraft:grass_block"}){string(chunk,"Name",id);chunk<<quint8(0);}
+			if(!plant.isEmpty()){string(chunk,"Name",plant);chunk<<quint8(0);}
+			QVector<quint64> words(256,0);for(int y=64;y<80;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){const int i=(y-64)*256+z*16+x;words[i/16]|=quint64(blockIndex(x,y,z,plant.isEmpty()?0:2))<<(4*(i%16));}
+			tag(chunk,12,"data");chunk<<qint32(words.size());for(quint64 word:words)chunk<<word;
+			chunk<<quint8(0);tag(chunk,10,"biomes");tag(chunk,9,"palette");chunk<<quint8(8)<<qint32(1);name(chunk,"minecraft:plains");chunk<<quint8(0);
+			tag(chunk,7,"SkyLight");chunk<<qint32(2048);QByteArray light(2048,char(255));check(chunk.writeRawData(light.constData(),light.size())==light.size(),"native grass sky write failed");
+			chunk<<quint8(0);tag(chunk,9,"block_entities");chunk<<quint8(10)<<qint32(0);chunk<<quint8(0);
+			check(out.status()==QDataStream::Ok&&chunk.status()==QDataStream::Ok,"native grass world NBT write failed");
+			const auto compressed=qCompress(data,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+			QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+			QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));
+			const auto file=QDir(folder).filePath("region/r.0.0.mca");write(file,header+record);remember(file);return file;
+		};
+		QMap<QString,QByteArray> referenceGeometry;QMap<QString,QImage> referenceImages;
+		QMap<QString,bool> previewPlant;
+		struct Fixture {QString label;QByteArray plant;int version;};
+		const QVector<Fixture> fixtures{{"air","",3700},{"short","minecraft:short_grass",3700},{"old","minecraft:grass",2975}};
+		bool allExact=true;
+		for(const auto& fixture:fixtures)
+		{
+			project_reset(scope);const auto world=directory.filePath(fixture.label+"-world"),file=makeWorld(world,fixture.plant,fixture.version);
+			{
+				Region preview(file,"overworld");preview.Load();
+				check(preview.loadStatus==Region::LOADED&&preview.chunks[0]&&!preview.chunks[0]->error&&preview.generated[Region::FIRST],"native grass preview region failed");
+				auto* section=preview.loadedSections[(4-CHUNK_SECTION_MIN)*REGION_SECTIONS_XZ];
+				check(section&&section->GetPreviewState({3,0,4},Region::FIRST).IsBlock(),"native grass preview floor missing");
+				previewPlant[fixture.label]=section->GetPreviewState({3,1,4},Region::FIRST).IsBlock();
+			}
+			const auto folder=directory.filePath(fixture.label+"-project");check(QDir().mkpath(folder),"native grass project folder missing");
+			const auto source=QDir(folder).filePath("selection.schem"),project=QDir(folder).filePath("selection.miproject");
+			World::ExportLocalSchematic(world,"overworld",WorldBox({2,64,3},{6,67,7}),source);
+			const QByteArray sourceBytes=read(source);QByteArray raw;check(Gzip::Decompress(StringType(source),raw),"native grass exported gzip failed");
+			NbtStream input(raw);input.stripNamespace=false;NbtCompound document(input);auto* schematic=document.Compound("Schematic");
+			check(schematic->Short("Width")==4&&schematic->Short("Height")==3&&schematic->Short("Length")==4&&schematic->Int("DataVersion")==fixture.version,"native grass export dimensions/version changed");
+			auto* blocks=schematic->Compound("Blocks");auto* palette=blocks->Compound("Palette");
+			const int air=palette->Int("minecraft:air"),floor=palette->Int("minecraft:grass_block"),plant=fixture.plant.isEmpty()?air:palette->Int(StringType(QString::fromUtf8(fixture.plant)));
+			check(palette->value.size()==(fixture.plant.isEmpty()?2:3)&&floor!=air&&(fixture.plant.isEmpty()||plant!=floor&&plant!=air),"native grass export palette changed");
+			const auto& data=blocks->ByteArray("Data");check(data.Size()==48,"native grass export volume differs");
+			for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+				check(uint8_t(data.Value((y-64)*16+(z-3)*4+x-2))==(y==64?floor:((y==65&&x==3&&z==4)?plant:air)),"native grass source block identity or coordinate lost");
+global::_app->project_folder=StringType(folder);global::_app->project_file=StringType(project);global::_app->project_name=StringType("dimension selection");
+				auto* res=ObjTypeOpt(obj_resource,new_res(scope,StringType(source),e_res_type_SCHEMATIC));check(res,"native dimension scenery resource missing");const VarType resSave=res->save_id;
+				res->loaded=true;res->scenery_tl_set=true;res->scenery_tl_all_types=true;
+				res_load(ScopeAny(res->id));project_reset_loaded(scope);check(res->ready&&res->block_meshes.Size()>0,"native dimension scenery resource not loaded");
+				auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);check(bench,"native dimension bench missing");
+				const VarType tab=global::_app->bench_tab,place=global::_app->setting_place_new,old=bench->scenery,replace=global::_app->setting_scenery_replace_ground;
+				const auto before=Object::GetAll(ID_obj_timeline);
+				bench->scenery=res->id;global::_app->bench_tab=e_bench_tab_SCHEMATIC;global::_app->setting_place_new=false;global::_app->setting_scenery_replace_ground=false;
+				action_bench_create(scope,e_bench_button_CREATE,false);
+				global::_app->bench_tab=tab;global::_app->setting_place_new=place;bench->scenery=old;global::_app->setting_scenery_replace_ground=replace;
+				obj_timeline* root=nullptr;
+				for(IntType id:Object::GetAll(ID_obj_timeline))if(!before.contains(id))
+					if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY)root=row;
+				check(root,"native dimension scenery root missing");const VarType rootSave=root->save_id;
+				auto lookup=[&]{auto* row=ObjTypeOpt(obj_timeline,save_id_find(rootSave).ToInt());check(row,"native dimension scenery identity missing");return row;};
+				auto resource=[&]{auto* row=ObjTypeOpt(obj_resource,save_id_find(resSave).ToInt());check(row&&row->ready,"native dimension resource identity missing");return row;};
+				auto update=[&]{tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;tl_update_matrix(scope);app_update_animate(scope,false,null_,true);};
+				auto meshSnapshot=[&]{
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);
+				auto vertexKey=[](const Vertex& v){
+					static_assert(sizeof(Vertex)==32,"unexpected native scenery vertex layout");
+					QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+					for(float value:{v.x,v.y,v.z,v.u,v.v}){quint32 bits;std::memcpy(&bits,&value,sizeof(bits));stream<<bits;}
+					stream<<quint32(v.data1)<<quint32(v.data2)<<quint32(v.tangent);return key;
+				};
+				const auto* res=resource();qint64 vertices=0,indices=0;
+				out<<qint64(res->block_meshes.Size());
+				for(IntType m=0;m<res->block_meshes.Size();++m)
+				{
+					const auto* mesh=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(m).ToInt());
+					out<<quint8(mesh!=nullptr);if(!mesh)continue;
+					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
+					{
+						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
+						const auto* vb=FindVertexBuffer(mesh->block_vbuffer.Value(index).ToInt());
+						check(vb&&vb->valid&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&vb->numIndices%3==0&&
+							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
+							"native scenery actual vertex buffer missing");
+						out<<qint64(index)<<qint64(vb->numVertices)<<qint64(vb->numIndices);
+						QVector<QByteArray> ordered,triangles,vertexKeys;
+						ordered.reserve(vb->numVertices);triangles.reserve(vb->numIndices/3);
+						for(IntType j=0;j<vb->numVertices;++j)ordered.append(vertexKey(vb->vertexData.Value(j)));
+						vertexKeys=ordered;
+						for(IntType j=0;j<vb->numIndices;j+=3)
+						{
+							QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+							const auto block=vb->GetTriangleBlockPos(j/3);
+							stream<<quint8(block.IsValid());
+							if(block.IsValid())stream<<qint32(block.x)<<qint32(block.y)<<qint32(block.z)<<quint8(block.doubleBlock);
+							for(IntType c=0;c<3;++c)
+							{
+								const IntType v=vb->indexData.Value(j+c);check(v>=0&&v<vb->numVertices,"native scenery mesh index invalid");
+								stream.writeRawData(ordered[v].constData(),32);
+							}
+							triangles.append(key);
+						}
+						std::sort(vertexKeys.begin(),vertexKeys.end());std::sort(triangles.begin(),triangles.end());
+						for(const auto& key:vertexKeys)out<<key;
+						for(const auto& key:triangles)out<<key;
+						vertices+=vb->numVertices;indices+=vb->numIndices;
+					}
+				}
+				check(vertices>0&&indices>0,"native scenery floor geometry missing");
+				return result;
+			};
+			auto draw=[&](const QString& label){
+					const VarType oldFrom=global::_app->cam_work_from,oldXY=global::_app->cam_work_angle_look_xy,oldZ=global::_app->cam_work_angle_look_z,
+						oldRoll=global::_app->cam_work_roll,oldFov=global::_app->setting_work_camera_fov;
+					VecType center=point3D_mul_matrix(point3D(32,32,24),lookup()->matrix),dir(0,1,0),from=center-dir*112;
+					int angle=-1;for(int test:{0,90,180,270})if(std::abs(lengthdir_x(1.0,test+180)-dir.Real(X_))<.001&&std::abs(lengthdir_y(1.0,test+180)-dir.Real(Y_))<.001)angle=test;
+					check(angle>=0,"native dimension camera direction missing");
+					global::_app->cam_work_from=point3D(from.Real(X_),from.Real(Y_),from.Real(Z_));global::_app->cam_work_angle_look_xy=angle;
+					global::_app->cam_work_angle_look_z=0;global::_app->cam_work_roll=0;global::_app->setting_work_camera_fov=45;
+					const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;const IntType oldView=global::render_view_current;
+					global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+					global::render_lights=true;global::render_particles=false;global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+					app_update_cameras(e_renderer_STANDARD,false);const IntType surf=surface_require(null_,320,180);render_start(scope,surf,null_,StringType("image"),320,180);
+					const VecType actualFrom=point3D(global::cam_from.Value(X_),global::cam_from.Value(Y_),global::cam_from.Value(Z_));
+					const VecType actualTo=point3D(global::cam_to.Value(X_),global::cam_to.Value(Y_),global::cam_to.Value(Z_));
+					check((actualFrom-from).GetLength()<.001&&(actualTo-actualFrom-dir).GetLength()<.001,"native dimension actual camera transform differs");
+					render_high(scope);const IntType rendered=render_done();const QString png=QDir(folder).filePath(label+".png");
+					check(surface_save(rendered,StringType(png)),"native dimension render save failed");surface_free(rendered);
+					QImage image(png);check(image.size()==QSize(320,180),"native dimension render dimensions differ");
+					global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+					global::_app->cam_work_from=oldFrom;global::_app->cam_work_angle_look_xy=oldXY;global::_app->cam_work_angle_look_z=oldZ;global::_app->cam_work_roll=oldRoll;global::_app->setting_work_camera_fov=oldFov;
+					return image.convertToFormat(QImage::Format_RGBA8888);
+				};
+				update();draw("warm");const auto image=draw("reference");const auto geometry=meshSnapshot();
+				check(draw("repeat")==image,"native dimension repeated render differs");
+				action_tl_hide(scope,lookup()->id);update();check(draw("hidden")!=image,"native dimension scenery render positive failed");
+				action_tl_hide(scope,lookup()->id);update();check(draw("restored")==image,"native dimension visibility restoration differs");
+				
+			referenceGeometry[fixture.label]=geometry;referenceImages[fixture.label]=image;
+			if(fixture.label=="air")check(!previewPlant[fixture.label],"native grass air control became block");
+			if(fixture.label=="short")check(previewPlant[fixture.label]&&geometry!=referenceGeometry["air"]&&image!=referenceImages["air"],"native short grass positive missing");
+			if(fixture.label=="old")allExact=previewPlant[fixture.label]&&geometry==referenceGeometry["short"]&&image==referenceImages["short"];
+			std::fprintf(stderr,"GRASS_ALIAS_RENDER case=%s preview=%d geometry_short=%d pixels_short=%d geometry_air=%d pixels_air=%d\n",qPrintable(fixture.label),int(previewPlant[fixture.label]),int(referenceGeometry["short"]==geometry),int(referenceImages["short"]==image),int(referenceGeometry["air"]==geometry),int(referenceImages["air"]==image));std::fflush(stderr);
+history_clear(scope);update();check(project_save(scope),"native dimension initial project save failed");
+				const auto initial=read(project);
+				auto parse=[&](const QByteArray& bytes){QJsonParseError e;auto d=QJsonDocument::fromJson(bytes,&e);check(e.error==QJsonParseError::NoError&&d.isObject(),"native dimension project JSON invalid");return d.object();};
+				check(project_load(scope,StringType(project),true),"native dimension first reopen failed");update();draw("first-warm");
+				check(meshSnapshot()==geometry&&draw("first")==image&&read(source)==sourceBytes&&project_save(scope),"native dimension first reopen changed scene");
+				const auto canonical=read(project);check(parse(initial)==parse(canonical),"native dimension project JSON changed first reopen");
+				auto* r=resource();global::res_edit=r->id;history_clear(scope);
+				action_res_block_settings(scope,r->scenery_tl_all_types,r->scenery_tl_types,r->scenery_integrity,r->scenery_palette,r->scenery_randomize,r->scenery_filter_enabled,r->scenery_filter_mode,array_copy_1d(r->scenery_filter_array));
+				check(resource()==r&&!load_active()&&global::_app->history_pos==0&&global::_app->history_amount==1&&meshSnapshot()==geometry&&draw("reload")==image,"native dimension resource reload differs");
+				const VarType entry=global::_app->history.Value(0);
+				action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry,"native dimension undo differs");
+				action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry&&draw("redo")==image,"native dimension redo differs");
+				check(project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,"native dimension reload changed project or schematic");
+				check(project_load(scope,StringType(project),true),"native dimension second reopen failed");update();draw("second-warm");
+				check(meshSnapshot()==geometry&&draw("second")==image&&project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,"native dimension second reopen changed scene or bytes");
+				for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native dimension source world modified");
+				
+			std::fprintf(stderr,"GRASS_ALIAS_LIFECYCLE case=%s coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1\n",qPrintable(fixture.label));std::fflush(stderr);
+		}
+		std::fprintf(stderr,"GRASS_ALIAS_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
+		check(allExact,"native historical grass block lost");
+		std::fprintf(stderr,"native historical short grass import and exact roundtrip passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativeGrassAliasTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_GRASS_ALIAS_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native grass alias startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||Region::loader->IsActive()||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeGrassAlias(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native grass alias failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native grass alias failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+
 	static void CheckNativeSchematicPaletteIndex(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -16200,6 +16408,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeDimensionRegionFormatsTest())
 			return;
 		if (RunNativeDimensionPreviewIdentityTest())
+			return;
+		if (RunNativeGrassAliasTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

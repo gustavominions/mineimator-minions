@@ -1,0 +1,205 @@
+name: copy-bend-effective-stage
+
+on:
+  push:
+    branches: [page-mesh-integration]
+    paths:
+      - '.github/workflows/copy-bend-effective-stage.yml'
+      - 'tests/mcp_copy_bend_effective_stage.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copy-bend-effective-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: true
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object CppProject/Generated/Scripts99.cpp)" = 670077794a652c0e912a7dbb9c70fee89b05fc31
+          test "$(git hash-object CppProject/Generated/Scripts97.cpp)" = 634876821f133d0c60128f4d524e126498acf414
+          test "$(git hash-object CppProject/Generated/Scripts100.cpp)" = cd3012481f120082bbc985a7c8d747e3dd2fc26b
+          test "$(git hash-object CppProject/Mcp/McpServer.cpp)" = 9f8b3e438200f4b44a82c4610559f2d268479151
+          test "$(git hash-object tests/mcp_ik_controls.py)" = 67005642680d513e82abab33f7cb33890db8db7c
+          test "$(git hash-object .github/workflows/editor-qa.yml)" = 8a44e0bc1dd2e29791f79ebbec89e137f21ded70
+          test "$(git hash-object tests/mcp_copy_bend_effective_stage.py)" = 7e429e02c93a1d926aab7dc177516f6e3642f53d
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build editor with native fixture
+        run: |
+          build_type=RelWithDebInfo
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native copy bend effective
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/copy-bend-effective-native"
+          mkdir "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          lscpu -J | tee "$root/cpu.json"
+          free -b | tee "$root/memory.log"
+          xvfb-run -a -s "$display_args" glxinfo -B | tee "$root/graphics.log"
+          grep -F 'llvmpipe' "$root/graphics.log"
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT
+          export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+          run_phase() (
+            set -euo pipefail
+            phase="$1"
+            smoke="$root/$phase"
+            mkdir -p "$smoke"/{home,config,cache,data,runtime,tmp}
+            chmod 700 "$smoke/runtime"
+            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+            export XDG_RUNTIME_DIR="$smoke/runtime" TMPDIR="$smoke/tmp"
+            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$smoke/editor.pid" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else kill "$wrapper" 2>/dev/null || true; fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              if [ -f "$smoke/editor.pid" ] && kill -0 "$(cat "$smoke/editor.pid")" 2>/dev/null; then echo "owned native editor still alive before project cleanup" >&2; exit 1; fi
+              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
+            }
+            trap cleanup EXIT
+            ready=0
+            started=$SECONDS
+            while ((SECONDS - started < 240)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1 || exit 1
+            python3 -u "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/prior-bend" 2>&1 | tee "$smoke/ik-controls.log"
+            grep -F 'native IK guide controllers: actual solved joint response, target/pole refs, rejection, reuse, reusable rig import and save/reopen passed' "$smoke/ik-controls.log"
+            grep -F 'native Bend-IK blended authored bend continuity exact' "$smoke/ik-controls.log"
+            python3 -u "$GITHUB_WORKSPACE/tests/mcp_copy_bend_effective_stage.py" --disposable-editor "$port" --output-directory "$smoke/evidence" 2>&1 | tee "$smoke/bench.log" || exit 1
+          )
+          status=0
+          run_phase geometry || status=$?
+          test "$status" = 0 || exit "$status"
+          grep -F 'native Copy Bend follows evaluated source deformation with exact manual controls and reopen' "$root/geometry/bench.log"
+
+      - name: save isolated native contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-copy-bend-effective
+          path: |
+            ${{ runner.temp }}/copy-bend-effective-native/*.json
+            ${{ runner.temp }}/copy-bend-effective-native/*.log
+            ${{ runner.temp }}/copy-bend-effective-native/*/*.log
+            ${{ runner.temp }}/copy-bend-effective-native/*/health.json
+            ${{ runner.temp }}/copy-bend-effective-native/*/evidence/**/*.png
+            ${{ runner.temp }}/copy-bend-effective-native/*/evidence/**/*.json
+            ${{ runner.temp }}/copy-bend-effective-native/*/evidence/*.miproject
+          if-no-files-found: error

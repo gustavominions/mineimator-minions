@@ -461,8 +461,13 @@ namespace CppProject
 			IntType numVertices = 0, numIndices = 0;
 			BoolType changed = false, loaded = false;
 			Mesh<WorldVertex> mesh;
+			IntType uploadVertexCapacity=0,uploadIndexCapacity=0;
+			IntType uploadCpuVertexCapacity=0,uploadCpuIndexCapacity=0;
 		};
 		MeshData meshData[MeshTypeAmount];
+		struct UploadBenchmarkProfile { uint64_t cpuBytes=0,deviceCopyBytes=0,allocatedBytes=0,retainedBytes=0,peakBytes=0,paddingBytes=0; } uploadBenchmark;
+		struct UploadMeshProfile { uint64_t allocatedBytes=0,retainedBytes=0,peakBytes=0,zeroPaddingBytes=0,allocationCalls=0,prefixAtRisk=0; } uploadMeshProfile;
+		static void SetUploadBenchmarkVariant(int variant);
 
 		static RegionLoader* loader;
 	};

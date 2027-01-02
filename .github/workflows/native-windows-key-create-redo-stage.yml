@@ -1,0 +1,254 @@
+name: native windows key creation redo product
+
+on:
+  push:
+    branches: [keyframe-redo-baseline]
+    paths:
+      - '.github/workflows/native-windows-key-create-redo-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-key-create-redo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact key creation redo product
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "2b040e12231e3c538d0c12c0a0d526d2c70cae38") { throw "wrong baseline parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD | Sort-Object)
+          if (($changes -join ",") -ne ".github/workflows/native-key-create-redo-stage.yml,.github/workflows/native-windows-key-create-redo-stage.yml,CppProject/Generated/Scripts18.cpp,tests/editor_smoke.sh,tests/mcp_key_create_redo.py,tests/mcp_key_create_redo_refs.py") { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/mcp_key_create_redo.py) -ne "85524b9b94af3d5025ebdc2498b849c617715cba") { throw "wrong native fixture" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts18.cpp) -ne "8d5bdbb3b239b49f4f931c2516c238d582248034") { throw "wrong saved payload source" }
+          if ((git rev-parse HEAD:tests/editor_smoke.sh) -ne "7db0d53097abac711935fe8ab7c66c4853a98b72") { throw "wrong native test hook" }
+          if ((git rev-parse HEAD:tests/mcp_key_create_redo_refs.py) -ne "12e0a8b545bdf904fad2b2a79f5da5dc56311c57") { throw "wrong reference payload fixture" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts97.cpp) -ne "634876821f133d0c60128f4d524e126498acf414") { throw "changed native history source" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts23.cpp) -ne "39be3d3a73ae028d3c17160b6355d0e613917a27") { throw "changed native history source" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d key creation redo
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-key-create-redo"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
+              $ready=$false
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
+                if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
+                curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
+                  if ($null -ne $h -and $h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                    $ready=$true
+                    break
+                  }
+                }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_key_create_redo.py"
+              $python=(Get-Command python.exe).Source
+              & $python $test --disposable-editor $port --output-directory $evidence 2>&1 | Tee-Object -FilePath $review
+              if ($LASTEXITCODE -ne 0) { throw "native key creation redo $phase fixture failed: $LASTEXITCODE" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native key creation and same-playhead redo, existing replacement, selection and persistence controls passed")) { throw "missing native key creation controls: $phase" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native key creation redo restores the exact captured pose independent of playhead")) { throw "missing exact redo evidence: $phase" }
+              $reference=Join-Path $run "baseline-original.json"
+              '{"expected_key":{"curve":{"ease_in":[1,0],"ease_out":[0,1],"transition":"linear"},"frame":5,"values":{"POS_Z":8,"RGB_MUL":3174512,"ROT_Z":45}},"original_png":"e731335972ccca35cd84e50b73dee620a7aa92ca5144b357b182855b60bb7f43"}' | Set-Content -Encoding ascii $reference
+              $comparison=Join-Path $evidence "report.json"
+              & $python -c 'import json,sys; actual=json.load(open(sys.argv[1],encoding="utf-8")); expected=json.load(open(sys.argv[2],encoding="utf-8")); assert actual["expected_key"]==expected["expected_key"] and actual["original_png"]==expected["original_png"],(actual,expected); print("same backend original key and PNG byte identical to baseline")' $comparison $reference
+              if ($LASTEXITCODE -ne 0) { throw "same backend original comparison failed" }
+              $refEvidence=Join-Path $run "evidence-refs"
+              $refLog=Join-Path $run "reference-redo.log"
+              & $python (Join-Path $env:GITHUB_WORKSPACE "tests\mcp_key_create_redo_refs.py") --disposable-editor $port --output-directory $refEvidence 2>&1 | Tee-Object -FilePath $refLog
+              if ($LASTEXITCODE -ne 0) { throw "native reference redo failed" }
+              if (!(Get-Content -Raw -LiteralPath $refLog).Contains("native key creation redo preserves exact gobo resource identity and rendered reference after reopen")) { throw "missing native reference marker" }
+              $deleteLog=Join-Path $run "delete-redo.log"
+              & $python (Join-Path $env:GITHUB_WORKSPACE "tests\mcp_keyframe_delete_redo.py") --disposable-editor $port 2>&1 | Tee-Object -FilePath $deleteLog
+              if ($LASTEXITCODE -ne 0) { throw "native deletion redo failed" }
+              if (!(Get-Content -Raw -LiteralPath $deleteLog).Contains("native keyframe deletion redo restores recorded selection")) { throw "missing deletion redo marker" }
+              if ($proc.HasExited) { throw "native editor exited after fixture: $phase" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 key creation redo $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-key-create-redo
+          path: |
+            ${{ runner.temp }}/native-d3d-key-create-redo/*/*.log
+            ${{ runner.temp }}/native-d3d-key-create-redo/*/health.json
+            ${{ runner.temp }}/native-d3d-key-create-redo/*/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-key-create-redo/*/evidence/**/*.json
+            ${{ runner.temp }}/native-d3d-key-create-redo/*/evidence-refs/**/*.png
+          if-no-files-found: warn

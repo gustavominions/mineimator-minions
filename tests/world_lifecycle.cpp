@@ -60,6 +60,7 @@
 #include <memory>
 #include <cstdio>
 #include <exception>
+#include "native_preview_mesh_benchmark.hpp"
 
 namespace CppProject
 {
@@ -17442,6 +17443,7 @@ static bool RunNativeFilledFrameTest()
 
 	void RunWorldLifecycleTest()
 	{
+		if(RunNativePreviewMeshBenchmark())return;
 		if (RunNativeFilledFrameTest())
 			return;
 		if (RunNativeOrdinaryIdReferenceTest())

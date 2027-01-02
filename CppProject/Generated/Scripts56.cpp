@@ -523,6 +523,7 @@ namespace CppProject
 						withOne (Object, pt, self->id)
 							instance_destroy(self);
 						
+						--i;
 						continue;
 					}
 					if (idVar(idVar(pt, type), temp) == particle_sheet)

@@ -1386,7 +1386,7 @@ namespace CppProject
 						targetrot[MAT_Y] = IntType(0);
 						targetrot[MAT_Z] = IntType(0);
 						matrix_remove_scale(VarType::CreateRef(targetrot));
-						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sVar(matrix))));
+						bendik = matrix_rotation_global(matrix_multiply(targetrot, matrix_inverse(sMat(matrix_rotation))));
 						const RealType influence = sVar(value).Value(e_value_BEND_IK_INFLUENCE).ToReal();
 						for (IntType axis = X_; axis <= Z_; axis++)
 						{

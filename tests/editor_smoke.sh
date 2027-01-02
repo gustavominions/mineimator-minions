@@ -194,6 +194,8 @@ PY
   grep -F 'native Bend-IK blended authored bend continuity exact' "$smoke/bend-ik-continuity.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_bend_ik_target_scale.py" --disposable-editor "$port" --output-directory "$smoke/bend-ik-target-scale" | tee "$smoke/bend-ik-target-scale.log"
   grep -F 'native Bend-IK target scale preserves rotation-only influence, authored bend, render and history' "$smoke/bend-ik-target-scale.log"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_bend_ik_owner_scale.py" --disposable-editor "$port" --output-directory "$smoke/bend-ik-owner-scale" | tee "$smoke/bend-ik-owner-scale.log"
+  grep -F 'native Bend-IK owner scale preserves orientation-only influence and manual scaled geometry' "$smoke/bend-ik-owner-scale.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_ik_zero_blend.py" --disposable-editor "$port" --output-directory "$smoke/ik-zero-blend" | tee "$smoke/ik-zero-blend.log"
   grep -F 'native zero IK blend preserves authored rotations, bend, animated transitions, render and history' "$smoke/ik-zero-blend.log"
 fi

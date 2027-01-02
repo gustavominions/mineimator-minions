@@ -95,7 +95,11 @@ namespace CppProject
 	// Compressed block vertex
 	struct WorldVertex
 	{
-		WorldVertex(const WorldVec& regionPos, uint32_t blockData);
+		WorldVertex(const WorldVec& regionPos, uint32_t blockData) noexcept
+		{
+			pos = (regionPos.x << 20) | ((regionPos.y - CHUNK_HEIGHT_MIN) << 10) | regionPos.z;
+			data = blockData;
+		}
 
 		// Setup shader attributes
 		static void SetAttributes();

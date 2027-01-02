@@ -6,12 +6,6 @@
 
 namespace CppProject
 {
-	WorldVertex::WorldVertex(const WorldVec& regionPos, uint32_t blockData)
-	{
-		pos = (regionPos.x << 20) | ((regionPos.y - CHUNK_HEIGHT_MIN) << 10) | regionPos.z;
-		data = blockData;
-	}
-
 	void WorldVertex::SetAttributes()
 	{
 		if (IS_OPENGL)

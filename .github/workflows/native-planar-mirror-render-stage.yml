@@ -1,0 +1,226 @@
+name: native planar mirror sga stale cache product
+
+on:
+  push:
+    branches: [planar-mirror-history-integration]
+    paths:
+      - '.github/workflows/native-planar-mirror-render-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-planar-mirror-render-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      JOBS: "4"
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact planar mirror source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = 968ad7d32818a1ec9cf846e08ea014c4ad03d313
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/native-planar-mirror-render-stage.yml,.github/workflows/native-windows-planar-mirror-render-stage.yml,CppProject/Function/PackCache.cpp,CppProject/Generated/Scripts51.cpp,tests/native_sga_cache.py,tests/world_lifecycle.cpp"
+          test "$(git rev-parse HEAD:tests/world_lifecycle.cpp)" = 3126779dd512cbb72187fce751592b52c015e772
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts51.cpp)" = c214a5911c38c902ed2b2b9de7afc202117a7404
+          test "$(git rev-parse HEAD:CppProject/Function/PackCache.cpp)" = a476ec37dd48665c425f43b6aab685f76c9d8d56
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts42.cpp)" = b4380e53e7540070a2435e610a528c5a4a345bec
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts65.cpp)" = 80319a8bab4144a3996331d05b1c99045e1a3e6c
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts77.cpp)" = 61daa1421948d56f4502f510924cc687407c883a
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts79.cpp)" = ccb4fe7fa04689ae8ea612880c911e07c3a20f07
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts.hpp)" = 4765d65cac5bb444467b2c1386fe7aaed665fd77
+          test "$(git rev-parse HEAD:CppProject/Function/Util.cpp)" = 0e44d11782edff741b0fd331d49ae1f6c3c96e33
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts95.cpp)" = b712d37af0c21ec078a0083d94c0f6265460046f
+          test "$(git rev-parse HEAD:CppProject/Asset/Sprite.cpp)" = 3ade4c99250e3066b4b414908491c35e45bff8f4
+          test "$(git rev-parse HEAD:Assets/Data/Minecraft/1.21.5.midata)" = caf23049c8c061b2a5cd3e7d996c04eb4ede1f00
+          test "$(git rev-parse HEAD:Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git rev-parse HEAD:tests/native_sga_cache.py)" = bdb551c189dff22efb9036ea8bfa6df17f71433f
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=Debug \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: fetch actual format6 cache artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: native-planar-mirror-render
+          run-id: 53340160533
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/old-sga-format6
+
+      - name: native planar mirror sga stale cache product
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/planar-mirror-render.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+          cd "$GITHUB_WORKSPACE/build-editor"
+          for version in 26.4 1.21.5; do
+            cacheFile="$PWD/packcache/$version.zip.packcache"
+            sourceFile="$PWD/Data/Minecraft/$version.zip"
+            cacheEvidence="$run/evidence/cache-$version"
+            test ! -e "$cacheFile" && test -f "$sourceFile"
+            mapfile -t oldDirs < <(find "$RUNNER_TEMP/old-sga-format6" -type d -name "cache-$version")
+            test "${#oldDirs[@]}" = 1
+            old="${oldDirs[0]}"
+            if [ "$version" = 1.21.5 ]; then
+              expectedCache=5c680bccf95f871c4a5dc06ae375e8391854d02fba7957181f12c93c2b2ac62f
+              expectedSource=76d5768814c3c845663b86ddddb7e5321201316cd6d9374fc3707d4cc804308d
+              expectedMtime=1798915053423512505
+            else
+              expectedCache=e97f279166f47255ee686fe19df7f9726ecb3781c537aafd56e202f3c9b4e02a
+              expectedSource=8ad4c85d08cccd9ec1b5c9a3a1ed55b910300971f60c184d983ad154a8807bca
+              expectedMtime=1798915053427512540
+            fi
+            test "$(sha256sum "$old/cache.packcache" | cut -d' ' -f1)" = "$expectedCache"
+            grep -F "\"source_sha256\": \"$expectedSource\"" "$old/identity.json"
+            grep -F "\"source_mtime_ns\": $expectedMtime" "$old/identity.json"
+            python3 "$GITHUB_WORKSPACE/tests/native_sga_cache.py" restore --cache "$cacheFile" --source "$sourceFile" --evidence "$old" --format 6
+            for phase in cold warm; do
+              case="$run/evidence/$version-$phase"
+              mkdir -p "$case"/{home,config,cache,data,runtime}
+              chmod 700 "$case/runtime"
+              export HOME="$case/home" XDG_CONFIG_HOME="$case/config" XDG_CACHE_HOME="$case/cache"
+              export XDG_DATA_HOME="$case/data" XDG_RUNTIME_DIR="$case/runtime"
+              mkdir -p "$HOME/Mine-imator"
+              printf '{"format":29,"assets":{"lastknown":"26.4","version":"%s"}}\n' "$version" > "$HOME/Mine-imator/settings.midata"
+              export MINEIMATOR_NATIVE_PARTICLE_SGA_ROOT="$case"
+              export MINEIMATOR_NATIVE_PARTICLE_SGA_VERSION="$version"
+              export MINEIMATOR_NATIVE_PARTICLE_SGA_WARM=0 MINEIMATOR_NATIVE_PARTICLE_SGA_OLD=0
+              if [ "$phase" = warm ]; then export MINEIMATOR_NATIVE_PARTICLE_SGA_WARM=1; fi
+              timeout 180 xvfb-run -a -e "$case/xvfb.log" -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp --verbose-logs > "$case/review.log" 2>&1 || { cat "$case/review.log"; exit 1; }
+              cat "$case/review.log"
+              cp "$PWD/logs/latest.log" "$case/native.log"
+              grep -F 'native numeric particle atlas and UVs exact' "$case/review.log"
+              grep -F 'native all 26 source glyph sprites visibly present' "$case/review.log"
+              grep -F 'native SGA glyph atlas and UVs exact' "$case/review.log"
+              if [ "$phase" = cold ]; then
+                grep -F "Loading pack cache from $cacheFile" "$case/native.log"
+                grep -F 'Pack cache rejected: header' "$case/native.log"
+                action=capture
+              else
+                grep -F 'Pack cache loaded' "$case/native.log"
+                action=verify
+              fi
+              python3 "$GITHUB_WORKSPACE/tests/native_sga_cache.py" "$action" --cache "$cacheFile" --source "$sourceFile" --evidence "$cacheEvidence" --format 7
+              python3 -c 'from pathlib import Path; import sys; a,b=map(Path,sys.argv[1:3]); names={p.name for p in a.glob("*.png")}; assert names=={p.name for p in b.glob("*.png")} and len(names)==72; changed={n for n in names if (a/n).read_bytes()!=(b/n).read_bytes()}; expected={"sga-atlas.png","sga-atlas-cpu.png"} if sys.argv[3]=="1.21.5" else set(); assert changed==expected,(changed,expected); print("NATIVE_SGA_IMAGE_COMPARE",sys.argv[3],len(names),len(changed))' "$(dirname "$old")/$version-$phase" "$case" "$version"
+              test "$(sha256sum "$old/cache.packcache" | cut -d' ' -f1)" = "$expectedCache"
+            done
+          done
+
+      - name: save native review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-planar-mirror-render
+          path: |
+            ${{ runner.temp }}/planar-mirror-render.*/*.log
+            ${{ runner.temp }}/planar-mirror-render.*/evidence/**/*.log
+            ${{ runner.temp }}/planar-mirror-render.*/health.json
+            ${{ runner.temp }}/planar-mirror-render.*/evidence/**/*.png
+            ${{ runner.temp }}/planar-mirror-render.*/evidence/**/*.json
+            ${{ runner.temp }}/planar-mirror-render.*/evidence/cache-*/*.packcache
+          if-no-files-found: warn

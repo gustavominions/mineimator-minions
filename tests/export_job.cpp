@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 using namespace CppProject;
@@ -23,6 +24,39 @@ int main()
 	assert(ExportJob::FrameCount(0, 7.1, 25, 25) == 8);
 	assert(ExportJob::FrameCount(0, 2, 1e308, 1e308) == 2);
 	std::puts("native export count retains exact intervals and fractional ceilings");
+	assert(ExportJob::SampleFrame(.1, 1, 30, 100) == .4);
+	assert(ExportJob::FrameCount(.1, .4, 30, 100) == 1);
+	assert(ExportJob::FrameCount(.1, std::nextafter(.4, 1.0), 30, 100) == 2);
+	assert(ExportJob::SampleFrame(0, 7, 25, 25) == 7);
+	assert(ExportJob::SampleFrame(0, 2, 1e308, 1e308) == 2);
+	assert(ExportJob::FrameCount(0, 0, 25, 30) == 1);
+	assert(ExportJob::FrameCount(1, 0, 25, 30) == 1);
+	assert(ExportJob::FrameCount(0, 0x1p53, 1, 1) == 0);
+	assert(ExportJob::FrameCount(0, std::nextafter(0x1p53, 0.0), 1, 1) == (uint64_t(1) << 53) - 1);
+	assert(ExportJob::FrameCount(0, 1, std::numeric_limits<double>::denorm_min(), 1) == 0);
+	for (double start : {0.0, .1, .3, 1.125, 1024.1})
+		for (double tempo : {12.0, 24.0, 25.0, 30.0, 60.0})
+			for (double fps : {7.0, 24.0, 25.0, 30.0, 50.0, 60.0, 100.0, 240.0})
+				for (uint64_t n = 1; n <= 16; ++n)
+				{
+					const double marker = start + double(n) * tempo / fps;
+					assert(ExportJob::SampleFrame(start, n, tempo, fps) == marker);
+					for (double end : {std::nextafter(marker, start), marker, std::nextafter(marker, std::numeric_limits<double>::infinity())})
+					{
+						uint64_t expected = 0;
+						while (start + double(expected) * tempo / fps < end)
+							++expected;
+						assert(ExportJob::FrameCount(start, end, tempo, fps) == expected);
+					}
+				}
+	const double large = 1e15, nextLarge = std::nextafter(large, std::numeric_limits<double>::infinity());
+	uint64_t firstOutside = 1;
+	while (large + double(firstOutside) / 1e6 < nextLarge)
+		++firstOutside;
+	assert(ExportJob::FrameCount(large, nextLarge, 1, 1e6) == firstOutside);
+	assert(ExportJob::SampleFrame(large, firstOutside - 1, 1, 1e6) < nextLarge);
+	assert(ExportJob::SampleFrame(large, firstOutside, 1, 1e6) >= nextLarge);
+	std::puts("native export schedule and count share strict representable half-open samples");
 
 	job.Begin("video", "scene.mp4", 3);
 	assert(job.Active() && job.id == 1 && job.total == 3);

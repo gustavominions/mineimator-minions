@@ -186,6 +186,8 @@ PY
   grep -F 'native copy position preserves rotation consumers, translation, render and history' "$smoke/copy-position-rotation.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_copy_scale_rotation.py" --disposable-editor "$port" --output-directory "$smoke/copy-scale-rotation" | tee "$smoke/copy-scale-rotation.log"
   grep -F 'native copy scale preserves rotation consumers, actual scale, render and history' "$smoke/copy-scale-rotation.log"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_copy_rotation_disabled.py" --disposable-editor "$port" --output-directory "$smoke/copy-rotation-disabled" | tee "$smoke/copy-rotation-disabled.log"
+  grep -F 'native disabled copy rotation preserves rotation consumers, own geometry, render and history' "$smoke/copy-rotation-disabled.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_look_at_coincident.py" --disposable-editor "$port" --output-directory "$smoke/look-at-coincident" | tee "$smoke/look-at-coincident.log"
   grep -F 'native exact coincident look-at preserves effective authored orientation, crossing, limits, render and history' "$smoke/look-at-coincident.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik-continuity" | tee "$smoke/bend-ik-continuity.log"

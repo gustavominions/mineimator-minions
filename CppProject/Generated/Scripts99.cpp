@@ -1300,8 +1300,8 @@ namespace CppProject
 							sMat(matrix_rotation) = lookrot;
 						}
 					}
-					const bool rotationUpdate = (sBool(modifier_values_applied) && sVar(value).Value(e_value_ROT_TARGET) != null_) || lookatApplied || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied;
-					if (rotationUpdate || (sBool(modifier_values_applied) && (sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_)))
+					const bool rotationUpdate = lookatApplied || sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 || audioReactiveApplied;
+					if (rotationUpdate || (sBool(modifier_values_applied) && (sVar(value).Value(e_value_ROT_TARGET) != null_ || sVar(value).Value(e_value_POS_TARGET) != null_ || sVar(value).Value(e_value_SCALE_TARGET) != null_)))
 					{
 						sVar(world_pos) = matrix_position(sVar(matrix));
 						if (!copyrotation && rotationUpdate)

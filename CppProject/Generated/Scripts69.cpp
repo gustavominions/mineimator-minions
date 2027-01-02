@@ -884,7 +884,7 @@ namespace CppProject
 			render_world_start(global::depth_far);
 			mirror->planar_mirror_capture_matrix = matrix_multiply(global::view_proj_matrix, global::aa_matrix);
 			render_world_sky();
-			render_world(self, e_render_mode_COLOR_FOG_LIGHTS);
+			render_world(self, e_render_mode_COLOR_FOG_LIGHTS, &norm, &origin);
 			render_world_done();
 			surface_reset_target();
 			mirror->render_visible = old_visible;

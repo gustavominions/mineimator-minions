@@ -589,6 +589,7 @@ namespace CppProject
 			sVar(cam_work_angle_goal_z) = sVar(cam_work_angle_z);
 			sVar(cam_work_angle_goal_look_xy) = sVar(cam_work_angle_look_xy);
 			sVar(cam_work_angle_goal_look_z) = sVar(cam_work_angle_look_z);
+			sVec(cam_work_focus_last) = point3D_copy(sVar(cam_work_focus));
 			camera_work_set_from(self);
 		}
 		return 0.0;

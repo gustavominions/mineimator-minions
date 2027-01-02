@@ -811,12 +811,14 @@ namespace CppProject
 		gpu_set_texfilter(false);
 	}
 	
-	void render_world(ScopeAny self, IntType mode)
+	void render_world(ScopeAny self, IntType mode, const VecType* clip_normal, const VecType* clip_origin)
 	{
 		global::render_mode = mode;
 		global::render_depth_pass = (mode == e_render_mode_DEPTH || mode == e_render_mode_HIGH_LIGHT_SUN_DEPTH || mode == e_render_mode_HIGH_LIGHT_SPOT_DEPTH || mode == e_render_mode_HIGH_LIGHT_POINT_DEPTH);
 		global::render_fast_pass = (global::render_depth_pass || mode == e_render_mode_CLICK || mode == e_render_mode_SELECT || mode == e_render_mode_PLACE_SELECT || mode == e_render_mode_PLACE_PARENT);
-		if (mode == e_render_mode_COLOR && global::render_color_combined)
+		if (clip_normal && clip_origin)
+			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_planar_capture);
+		else if (mode == e_render_mode_COLOR && global::render_color_combined)
 			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_high_gbuffers_color);
 		else
 			if (mode == e_render_mode_G_BUFFERS && global::render_sun_combined)
@@ -832,6 +834,11 @@ namespace CppProject
 		withOne (Object, global::render_shader_obj, self->id)
 			shader_use(self);
 		
+		if (clip_normal && clip_origin)
+		{
+			render_set_uniform_vec3(e_uniform_PLANAR_CLIP_NORMAL, clip_normal->x, clip_normal->y, clip_normal->z);
+			render_set_uniform_vec3(e_uniform_PLANAR_CLIP_ORIGIN, clip_origin->x, clip_origin->y, clip_origin->z);
+		}
 		if (mode == e_render_mode_AUXILIARY && !global::render_auxiliary_material)
 			render_set_uniform_int(e_uniform_GLOW_PASS, global::render_glow);
 		global::shader_check_uniform = true;

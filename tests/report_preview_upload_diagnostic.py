@@ -27,14 +27,14 @@ for line in lines:
         require(n not in row,"duplicate upload pass")
         v=dict(zip(fields,values))
         require(v["generated"]==(9 if batched else (1,2,3,6,9)[n]) and 1<=v["changed"]<=2 and v["total"]>=v["baseline_upload"]>=v["delta"]>0,"invalid upload inventory")
-        require(v["cpu_upload"]==(v["delta"] if variant else v["baseline_upload"])+v["padding"] and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
+        require(v["cpu_upload"]==v["baseline_upload"] and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
         require(all(v[x]>0 for x in ("load_ns","mesh_ns","submit_ns","completion_ns")),"invalid measured timings")
         require(v["cpu_retained"]>=v["total"] and v["cpu_peak"]>=v["cpu_retained"],"wrong CPU capacity")
-        if variant==0 or batched:require(v["padding"]==v["cpu_zero"]==0 and v["cpu_retained"]==v["total"],"wrong exact CPU storage")
-        if variant==0:require(v["gpu_copy"]==0 and v["retained"]==v["total"],"wrong baseline storage")
+        if variant==0 or batched or n==0:require(v["padding"]==v["cpu_zero"]==0 and v["cpu_retained"]==v["total"],"wrong exact CPU storage")
+        require(v["gpu_copy"]==v["padding"]==v["cpu_zero"]==0 and v["retained"]==v["total"],"wrong exact GPU storage")
         if batched:require(v["retained"]==v["total"],"wrong complete upload storage")
         if n==0:require(v["cpu_upload"]==v["total"]+v["padding"] and v["allocated"]==v["retained"] and v["gpu_copy"]==0,"wrong initial upload")
-        if variant and n==0 and not batched:require(v["padding"]==v["cpu_zero"]==v["retained"]-v["total"],"wrong initial padding")
+        
         row[n]=v
     elif line.startswith("PREVIEW_UPLOAD_RESULT "):
         m=re.fullmatch(r"PREVIEW_UPLOAD_RESULT (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) final=(\d+) unique=(\d+) cpu_upload=(\d+) gpu_copy=(\d+) allocated=(\d+) retained=(\d+) peak=(\d+) padding=(\d+) cpu_allocated=(\d+) cpu_peak=(\d+) cpu_zero=(\d+) cpu_calls=(\d+) cpu_risk=(\d+) source=1 final_free=1 nochange=1 source_sha=([0-9a-f]{64}) geometry_sha=([0-9a-f]{64})",line)

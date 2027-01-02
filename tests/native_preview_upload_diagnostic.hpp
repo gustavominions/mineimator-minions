@@ -371,19 +371,19 @@ namespace CppProject
 			PreviewUploadWait();timer.restart();center->UpdateBuffers();const qint64 submitNs=timer.nsecsElapsed();
 			timer.restart();PreviewUploadWait();const qint64 completionNs=timer.nsecsElapsed();
 			const auto profile=center->uploadBenchmark;
-			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes==uint64_t(variant?delta:baselineUpload)+profile.paddingBytes&&
+			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes==uint64_t(baselineUpload)&&
 				profile.retainedBytes>=uint64_t(total)&&profile.peakBytes>=profile.retainedBytes,"preview upload profile inventory differs");
-			if(!variant)PreviewMeshCheck(!profile.deviceCopyBytes&&profile.retainedBytes==uint64_t(total),"preview baseline capacity differs");
+			PreviewMeshCheck(!profile.deviceCopyBytes&&!profile.paddingBytes&&profile.retainedBytes==uint64_t(total),"preview exact GPU capacity differs");
 			if(batched)PreviewMeshCheck(profile.retainedBytes==uint64_t(total),"preview complete upload capacity differs");
 			if(!pass)PreviewMeshCheck(profile.cpuBytes==uint64_t(total)+profile.paddingBytes&&!profile.deviceCopyBytes&&profile.allocatedBytes==profile.retainedBytes,"preview initial upload differs");
 			PreviewMeshCheck(cpuProfile.retainedBytes>=uint64_t(total)&&cpuProfile.peakBytes>=cpuProfile.retainedBytes,"preview CPU capacity differs");
-			if(!variant||batched)PreviewMeshCheck(!profile.paddingBytes&&!cpuProfile.zeroPaddingBytes&&cpuProfile.retainedBytes==uint64_t(total),"preview exact CPU upload control differs");
-			if(variant&&!pass&&!batched)PreviewMeshCheck(profile.paddingBytes==cpuProfile.zeroPaddingBytes&&profile.paddingBytes==profile.retainedBytes-uint64_t(total),"preview padded initial inventory differs");
+			if(!variant||batched||!pass)PreviewMeshCheck(!profile.paddingBytes&&!cpuProfile.zeroPaddingBytes&&cpuProfile.retainedBytes==uint64_t(total),"preview exact CPU upload control differs");
+			PreviewMeshCheck(!cpuProfile.zeroPaddingBytes,"preview CPU reserve must not clear unused space");
 			for(int m=0;m<Region::MeshTypeAmount;++m)
 			{
 				const auto& data=center->meshData[m];
 				PreviewMeshCheck(data.mesh.numVertices==data.numVertices&&data.mesh.numIndices==data.numIndices,"preview logical draw counts differ");
-				PreviewUploadReadback(center->meshData[m].mesh,current[m*2],current[m*2+1],data.uploadVertexCapacity,data.uploadIndexCapacity,variant&&!pass&&!batched);
+				PreviewUploadReadback(center->meshData[m].mesh,current[m*2],current[m*2+1],data.uploadVertexCapacity,data.uploadIndexCapacity,false);
 			}
 			previous=current;finalBytes=total;uploadedTotal+=profile.cpuBytes;suffixTotal+=delta;
 			copyTotal+=profile.deviceCopyBytes;allocationTotal+=profile.allocatedBytes;peak=std::max(peak,qint64(profile.peakBytes));

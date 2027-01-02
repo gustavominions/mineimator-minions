@@ -166,7 +166,7 @@ namespace CppProject
 		Timer tmr;
 		thread_task_begin();
 
-		#pragma OPENMP_FOR(1) reduction(+:numTimelines,loadErrors)
+		#pragma omp parallel for schedule(dynamic, 1) reduction(+:numTimelines,loadErrors)
 		for (IntType i = 0; i < numChunks; i++)
 		{
 			const RegionRecord& record = records.at(i);
@@ -345,7 +345,7 @@ namespace CppProject
 		// Generate chunk triangles
 		thread_task_begin();
 
-		#pragma OPENMP_FOR(1)
+		#pragma omp parallel for schedule(dynamic, 1)
 		for (IntType i = 0; i < REGION_CHUNKS; i++)
 		{
 			if (chunks[i] && !chunks[i]->error)

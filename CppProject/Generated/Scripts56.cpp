@@ -211,7 +211,7 @@ namespace CppProject
 		RealType perc;
 		time = (step - time) / 60.0;
 		if (startframe == endframe)
-			return startframe;
+			return IntType(0);
 		perc = (time * anispeed) / abs(startframe - endframe);
 		if (onend == IntType(0))
 			perc = min({ perc, IntType(1) });

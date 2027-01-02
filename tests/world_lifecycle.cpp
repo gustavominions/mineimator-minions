@@ -3921,6 +3921,65 @@ namespace CppProject
 			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));
 			const auto file=QDir(folder).filePath("region/r.0.0.mca");write(file,header+record);remember(file);return file;
 		};
+
+		auto legacyRegion=[&](const QString& file){
+			QByteArray data;QDataStream out(&data,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](quint8 type,const QByteArray& field){out<<type;name(field);};
+			auto integer=[&](const QByteArray& field,int value){tag(3,field);out<<qint32(value);};
+			auto array=[&](const QByteArray& field,const QByteArray& value){tag(7,field);out<<qint32(value.size());check(out.writeRawData(value.constData(),value.size())==value.size(),"native legacy region array write failed");};
+			tag(10,"");tag(10,"Level");integer("xPos",0);integer("zPos",0);
+			QByteArray blocks(32768,char(0));
+			for(int x=0;x<16;++x)for(int z=0;z<16;++z)for(int y=0;y<128;++y)
+				if(y==64)blocks[(x*16+z)*128+y]=char(1);else if(x==3&&z==4&&y==65)blocks[(x*16+z)*128+y]=char(87);
+			array("Blocks",blocks);array("Data",QByteArray(16384,char(0)));array("SkyLight",QByteArray(16384,char(255)));array("BlockLight",QByteArray(16384,char(0)));
+			tag(9,"TileEntities");out<<quint8(10)<<qint32(0);tag(9,"Entities");out<<quint8(10)<<qint32(0);
+			out<<quint8(0)<<quint8(0);check(out.status()==QDataStream::Ok,"native legacy region NBT write failed");
+			const auto compressed=qCompress(data,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+			QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+			QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));write(file,header+record);remember(file);
+		};
+		auto decoys=[&](const QString& path){
+			for(const QString file:{"backup.mca","backup.mcr","note.txt"})
+			{
+				const auto target=QDir(path).filePath(file);write(target,QByteArray("nonregion data"));remember(target);
+			}
+			for(const QString folder:{"r.2.2.mca","r.2.2.mcr"})check(QDir().mkpath(QDir(path).filePath(folder)),"native region decoy directory missing");
+		};
+		auto inventory=[&](const QString& label,const QString& world,const QString& expected){
+			const auto path=QDir(world).filePath("region");SaveInfo info{};
+			check(World::ReadSave(world,info,false),"native region discovery world metadata failed");
+			const auto filter=expected.endsWith(".mca")?QString("*.mca"):QString("*.mcr");
+			const bool discovery=info.dimDir.value("overworld").nameFilters()==QStringList{filter};
+			World::Open(QDir(path),QString("fixture:custom"));
+			QStringList names;bool custom=true;
+			for(auto* region:World::regions){names.append(QFileInfo(region->filename).fileName());custom=custom&&region->dimName=="fixture:custom";}
+			const bool exact=names==QStringList{expected}&&custom&&World::currentRegionsDir.nameFilters()==QStringList{filter};
+			std::fprintf(stderr,"GRASS_REGION_INVENTORY case=%s count=%d files=%s discovery=%d custom=%d exact=%d\n",qPrintable(label),int(names.size()),qPrintable(names.join(",")),int(discovery),int(custom),int(exact));std::fflush(stderr);
+			World::Close();check(discovery&&exact&&World::regions.isEmpty(),"native world region enumeration admitted nonregion or wrong extension");
+		};
+		{
+			const auto world=directory.filePath("legacy-fallback-world"),path=QDir(world).filePath("region");
+			check(QDir().mkpath(path),"native region fallback folder missing");
+			QByteArray bytes;QDataStream out(&bytes,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			auto name=[&](const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](quint8 type,const QByteArray& field){out<<type;name(field);};
+			auto integer=[&](const QByteArray& field,int value){tag(3,field);out<<qint32(value);};
+			tag(10,"");tag(10,"Data");tag(8,"LevelName");name("native region fallback");integer("version",19132);integer("SpawnX",8);integer("SpawnY",64);integer("SpawnZ",8);out<<quint8(0)<<quint8(0);
+			const auto levelFile=QDir(world).filePath("level.dat");check(Gzip::Compress(bytes,levelFile),"native fallback level write failed");remember(levelFile);
+			legacyRegion(QDir(path).filePath("r.0.0.mcr"));decoys(path);
+			const auto empty=QDir(path).filePath("r.0.0.mca");write(empty,QByteArray());remember(empty);
+			inventory("legacy-fallback",world,"r.0.0.mcr");
+			const auto source=directory.filePath("legacy-fallback.schematic");
+			World::ExportLocalSchematic(world,"overworld",WorldBox({2,64,3},{6,67,7}),source);
+			QByteArray raw;check(Gzip::Decompress(StringType(source),raw),"native legacy fallback export missing");
+			NbtStream stream(raw);NbtCompound output(stream);check(output.Short("Width")==4&&output.Short("Height")==3&&output.Short("Length")==4,"native legacy fallback dimensions differ");
+			const auto& data=output.ByteArray("Blocks");check(data.Size()==48,"native legacy fallback block count differs");
+			for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+				check(uint8_t(data.Value((y-64)*16+(z-3)*4+x-2))==(y==64?1:((y==65&&x==3&&z==4)?87:0)),"native legacy fallback coordinates differ");
+			remember(source);std::fprintf(stderr,"GRASS_REGION_FALLBACK raw=1 coordinates=1\n");std::fflush(stderr);
+		}
 		QMap<QString,QByteArray> referenceGeometry;QMap<QString,QImage> referenceImages;
 		QMap<QString,bool> previewPlant;
 		struct Fixture {QString label;QByteArray plant;int version;bool versionless=false,direct=false;};
@@ -3931,6 +3990,12 @@ namespace CppProject
 		for(const auto& fixture:fixtures)
 		{
 			project_reset(scope);const auto world=directory.filePath(fixture.label+"-world"),file=makeWorld(world,fixture.plant,fixture.version);
+			if(fixture.direct)
+			{
+				const auto path=QDir(world).filePath("region");
+				legacyRegion(QDir(path).filePath("r.0.0.mcr"));decoys(path);
+				inventory(fixture.label,world,"r.0.0.mca");
+			}
 			{
 				Region preview(file,"overworld");preview.Load();
 				check(preview.loadStatus==Region::LOADED&&preview.chunks[0]&&!preview.chunks[0]->error&&preview.generated[Region::FIRST],"native grass preview region failed");

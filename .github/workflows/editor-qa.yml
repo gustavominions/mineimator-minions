@@ -1704,6 +1704,12 @@ jobs:
           MINEIMATOR_NATIVE_GRASS_ALIAS_TEST=1 MINEIMATOR_RETAIN_GRASS_ALIAS=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
             "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
           grep -Fx 'GRASS_ALIAS_PREVIEW current_style=0 expected_block=0' "$run/editor.log"
+          grep -Fx 'GRASS_REGION_INVENTORY case=legacy-fallback count=1 files=r.0.0.mcr discovery=1 custom=1 exact=1' "$run/editor.log"
+          grep -Fx 'GRASS_REGION_FALLBACK raw=1 coordinates=1' "$run/editor.log"
+          for label in direct-air direct-short direct-old; do
+            grep -Fx "GRASS_REGION_INVENTORY case=$label count=1 files=r.0.0.mca discovery=1 custom=1 exact=1" "$run/editor.log"
+          done
+          test "$(grep -c '^GRASS_REGION_INVENTORY case=' "$run/editor.log")" = 4
           for prefix in '' direct-; do
             grep -Fx "GRASS_ALIAS_RENDER case=${prefix}air preview=0 geometry_short=0 pixels_short=0 geometry_air=1 pixels_air=1" "$run/editor.log"
             grep -Fx "GRASS_ALIAS_RENDER case=${prefix}short preview=0 geometry_short=1 pixels_short=1 geometry_air=0 pixels_air=0" "$run/editor.log"

@@ -1,0 +1,244 @@
+name: native windows particle angle corner product
+
+on:
+  push:
+    branches: [particle-cap-baseline]
+    paths:
+      - '.github/workflows/native-windows-particle-corner-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-particle-corner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact particle angle corner product
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "968ad7d32818a1ec9cf846e08ea014c4ad03d313") { throw "wrong baseline parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD)
+          if ($LASTEXITCODE -ne 0) { throw "failed to inspect changes" }
+          $expected=@(".github/workflows/native-particle-corner-stage.yml",".github/workflows/native-windows-particle-corner-stage.yml","CppProject/Generated/Scripts56.cpp","tests/editor_smoke.sh","tests/mcp_particle_corner.py")
+          if ($changes.Count -ne $expected.Count -or @($changes | Where-Object { $expected -cnotcontains $_ }).Count -ne 0 -or @($expected | Where-Object { $changes -cnotcontains $_ }).Count -ne 0) { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/mcp_particle_corner.py) -ne "cf429e25599f42c33f73c3fb884e03ecedf10cca") { throw "wrong native fixture" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts56.cpp) -ne "28e30c19acedeeb9414e36916da8e8d62afa57bb") { throw "wrong diagnostic source" }
+          if ((git rev-parse HEAD:tests/editor_smoke.sh) -ne "62da601e9ce367865a4ad0b99e8b4355353c0f9b") { throw "wrong permanent hook" }
+          if ((git rev-parse HEAD:Assets/Particles/Weather/Rain.miparticles) -ne "3c05b32296748faca448a2659d4073543507c009") { throw "wrong stock particle preset" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d particle angle corner
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-particle-corner"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:MINEIMATOR_NATIVE_PARTICLE_CORNER_TEST="1"
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
+              $ready=$false
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
+                if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
+                curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
+                  if ($null -ne $h -and $h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                    $ready=$true
+                    break
+                  }
+                }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_particle_corner.py"
+              $python=(Get-Command python.exe).Source
+              & $python $test --disposable-editor $port --output-directory $evidence --preset (Join-Path $env:GITHUB_WORKSPACE "Assets\Particles\Weather\Rain.miparticles") --native-log $stderr 2>&1 | Tee-Object -FilePath $review
+              if ($LASTEXITCODE -ne 0) { throw "native particle angle corner $phase fixture failed: $LASTEXITCODE" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native angle-only corner free motion, single walls, stationary, pre-contact, clear and reopen verified")) { throw "missing native positive controls" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native angle-only corner reflects both contacted axes and retains single impact damping")) { throw "missing native expiry evidence" }
+              $reference=Join-Path $run "corner-reference.json"
+              '{"corner":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"4ff16d0896734e9272d95ea7c57e0990c5661992ba8e4e89908746df0f65aaa0","6":"b29158d9c76b44d4bac90f953b98e2f9f7bb4748576d3dd1b154a577aafa793d","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.142135623730951,14.142135623730951,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"free":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"4ff16d0896734e9272d95ea7c57e0990c5661992ba8e4e89908746df0f65aaa0","6":"025144c48d4a9d88135d0932b4a63b5142bc4e06fbcdfd6b8064c3dc2b8d282f","7":"24791fe153d64dd2431bdf27a7c88ac5b608d4363287b3ac41f08d85260aff87","8":"b718f0a68467af2a2185a3dd95f530f42c1d5a32134e48364eaf86b29fbea7f7","9":"bd40662ce157e339101da625a80d55a8ad0ccf1428c7f4c68e974e577ee643fa","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","close":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.142135623730951,14.142135623730951,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"6":[1,0,28.284271247461902,28.284271247461902,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"7":[1,0,42.42640687119285,42.42640687119285,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"8":[1,0,56.568542494923804,56.568542494923804,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"9":[1,0,70.71067811865476,70.71067811865476,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"reference":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"13f43575a00c93f897f202662e2c8c6d94b978391dedeab68ea946c72c431d6e","6":"13f43575a00c93f897f202662e2c8c6d94b978391dedeab68ea946c72c431d6e","7":"13f43575a00c93f897f202662e2c8c6d94b978391dedeab68ea946c72c431d6e","8":"13f43575a00c93f897f202662e2c8c6d94b978391dedeab68ea946c72c431d6e","9":"13f43575a00c93f897f202662e2c8c6d94b978391dedeab68ea946c72c431d6e","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","close":"5295d28b62398c18fabf330930a25e211c18504e6041c00711e15161ffc55b6e"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"6":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"7":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"8":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"9":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"y-wall":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"4ff16d0896734e9272d95ea7c57e0990c5661992ba8e4e89908746df0f65aaa0","6":"8fca970da3c748ddb230f323810b9dd7d221a47f00e99d62fede88177214c4fa","7":"66edd760a0252e11bab633c7a6dfade177ced207a2a7fbff266c142d0b9161a4","8":"8a8ac884399b11e8868a6cfbc86d5c439970ea576e923d86414bebd57018c638","9":"7407b3d588e117255fab93dd5a20b1922b91dbbb9dd894393e28cf067be37d64","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","close":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.142135623730951,14.142135623730951,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"6":[1,0,20,28.284271247461902,0,0,0,1,1,0,-0.7071067811865476,0.7071067811865476,10],"7":[1,0,12.928932188134524,35.35533905932738,0,0,0,1,1,0,-0.7071067811865476,0.7071067811865476,10],"8":[1,0,5.857864376269049,42.42640687119285,0,0,0,1,1,0,-0.7071067811865476,0.7071067811865476,10],"9":[1,0,-1.2132034355964265,49.49747468305833,0,0,0,1,1,0,-0.7071067811865476,0.7071067811865476,10],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"z-wall":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"4ff16d0896734e9272d95ea7c57e0990c5661992ba8e4e89908746df0f65aaa0","6":"bc6a397479e96f889fcece03d971ff0a7004dac275ed4f5558f3a2146362cb7d","7":"636ba513416a9c0a65bab120199d6fd6025757e7ac015f9e368b34449f683843","8":"2d36dbde014a92808108cc55ed4b78057a06ccd1a4c730763b49b2ce7ddb9428","9":"24c9758e1df0d9887a7f0f377ea6a69250fa13efe2f793354996b1b7f9c3a952","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","close":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.142135623730951,14.142135623730951,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,20],"6":[1,0,28.284271247461902,20,0,0,0,1,1,0,0.7071067811865476,-0.7071067811865476,10],"7":[1,0,35.35533905932738,12.928932188134524,0,0,0,1,1,0,0.7071067811865476,-0.7071067811865476,10],"8":[1,0,42.42640687119285,5.857864376269049,0,0,0,1,1,0,0.7071067811865476,-0.7071067811865476,10],"9":[1,0,49.49747468305833,-1.2132034355964265,0,0,0,1,1,0,0.7071067811865476,-0.7071067811865476,10],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"zero":{"png":{"0":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","1":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","2":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","3":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","4":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","5":"2b27331dc07942a5e15692bf010ef070395d53c6218ceb9e1bc0103992e63b1a","6":"2b27331dc07942a5e15692bf010ef070395d53c6218ceb9e1bc0103992e63b1a","7":"2b27331dc07942a5e15692bf010ef070395d53c6218ceb9e1bc0103992e63b1a","8":"2b27331dc07942a5e15692bf010ef070395d53c6218ceb9e1bc0103992e63b1a","9":"2b27331dc07942a5e15692bf010ef070395d53c6218ceb9e1bc0103992e63b1a","10":"e6a3761c63c13b26746c8d24bb422da69fdfc867a39a91b901eca535966e7c5d","close":"caf6762d67988985f21c07c7295301caca187f3427b14ebc39e05a4ceb489579"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,0,0,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"6":[1,0,0,0,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"7":[1,0,0,0,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"8":[1,0,0,0,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"9":[1,0,0,0,0,0,0,1,1,0,0.7071067811865476,0.7071067811865476,0],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}}}' | Set-Content -Encoding ascii $reference
+              & $python -c 'import json,sys; actual=json.load(open(sys.argv[1],encoding="utf-8")); expected=json.load(open(sys.argv[2],encoding="utf-8")); assert all({k:actual[label][kind][k] for k in values}==values for label,entry in expected.items() for kind,values in entry.items()); print("same backend corner controls and pre-contact PNGs and traces exact")' (Join-Path $evidence "report.json") $reference
+              if ($LASTEXITCODE -ne 0) { throw "same backend corner control comparison failed" }
+              if ($proc.HasExited) { throw "native editor exited after fixture: $phase" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 particle angle corner $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-particle-corner
+          path: |
+            ${{ runner.temp }}/native-d3d-particle-corner/*/*.log
+            ${{ runner.temp }}/native-d3d-particle-corner/*/health.json
+            ${{ runner.temp }}/native-d3d-particle-corner/*/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-particle-corner/*/evidence/**/*.json
+          if-no-files-found: warn

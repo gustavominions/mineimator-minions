@@ -1,0 +1,227 @@
+name: native particle angle corner product
+
+on:
+  push:
+    branches: [particle-cap-baseline]
+    paths:
+      - '.github/workflows/native-particle-corner-stage.yml'
+      - 'tests/mcp_particle_corner.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-particle-corner-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      JOBS: "4"
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact particle angle corner product
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = 968ad7d32818a1ec9cf846e08ea014c4ad03d313
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/native-particle-corner-stage.yml,.github/workflows/native-windows-particle-corner-stage.yml,CppProject/Generated/Scripts56.cpp,tests/editor_smoke.sh,tests/mcp_particle_corner.py"
+          test "$(git rev-parse HEAD:tests/mcp_particle_corner.py)" = cf429e25599f42c33f73c3fb884e03ecedf10cca
+          test "$(git rev-parse HEAD:CppProject/Generated/Scripts56.cpp)" = 28e30c19acedeeb9414e36916da8e8d62afa57bb
+          test "$(git rev-parse HEAD:tests/editor_smoke.sh)" = 62da601e9ce367865a4ad0b99e8b4355353c0f9b
+          test "$(git rev-parse HEAD:Assets/Particles/Weather/Rain.miparticles)" = 3c05b32296748faca448a2659d4073543507c009
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=Debug \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native particle angle corner product
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/shot-meter.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_NATIVE_POT_EXPORT_ROOT
+          export MINEIMATOR_NATIVE_PARTICLE_CORNER_TEST=1
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
+            sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
+          wrapper=$!
+          cleanup() {
+            if kill -0 "$wrapper" 2>/dev/null; then
+              if [ -f "$run/editor.pid" ]; then
+                kill "$(cat "$run/editor.pid")" 2>/dev/null || true
+              else
+                kill "$wrapper" 2>/dev/null || true
+              fi
+            fi
+            wait "$wrapper" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=0
+          seen_live=0
+          started=$SECONDS
+          limit=240
+          while ((SECONDS - started < limit)); do
+            if ! kill -0 "$wrapper" 2>/dev/null; then
+              tail -120 "$run/editor.log"
+              exit 1
+            fi
+            if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$run/health.json"; then
+              if state=$(python3 - "$run/health.json" "$port" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              health = json.load(f)
+          live = health.get("ok") is True and health.get("app") == "Mine-imator"
+          live = live and health.get("port") == int(sys.argv[2])
+          if not live:
+              sys.exit(1)
+          ready = health.get("assets_ready") is True and health.get("window_state") == ""
+          print("ready" if ready else "live")
+          PY
+              ); then
+                if [ "$seen_live" = 0 ]; then
+                  printf 'editor liveness after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  seen_live=1
+                fi
+                if [ "$state" = ready ]; then
+                  printf 'editor scene ready after %ss: ' "$((SECONDS - started))"
+                  cat "$run/health.json"
+                  printf '\n'
+                  ready=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "editor scene readiness timed out after ${limit}s" >&2
+            tail -120 "$run/editor.log"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/tests/mcp_particle_corner.py" --disposable-editor "$port" --output-directory "$run/evidence" --preset "$GITHUB_WORKSPACE/Assets/Particles/Weather/Rain.miparticles" --native-log "$run/editor.log" 2>&1 | tee "$run/review.log"
+          grep -F 'native angle-only corner free motion, single walls, stationary, pre-contact, clear and reopen verified' "$run/review.log"
+          grep -F 'native angle-only corner reflects both contacted axes and retains single impact damping' "$run/review.log"
+          python3 - "$run/evidence/report.json" <<'PY'
+          import json,sys
+          actual=json.load(open(sys.argv[1],encoding="utf-8"))
+          expected=json.loads(r'''{"corner":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"91c82ad4d9eff782dc798de9754eb4d0a2e017419f8515da21ddde1bd8a022d1","6":"59c90c4390ad57f6c9f277e429c585ebfe06b466863a0f5a3bc1f65bde69e211","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.14213562373095,14.142135623730951,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"free":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"91c82ad4d9eff782dc798de9754eb4d0a2e017419f8515da21ddde1bd8a022d1","6":"281611a78432c5bf5a3d163bbe76d9c992fa4a717a7d8394aa2e7371b566db67","7":"84c4fe6fd0c91411969750def20d118bd3d39abaff5543bb85f61fadf6a75a7b","8":"a6c8a78c788adbe82db6a84e89f7ce081c1fbf0489c9d736de7e4f95f2d33d5a","9":"57f29e89f9bdca22483f6bd2d9a127d1a0991c1fc368de660097a45db57a9399","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","close":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.14213562373095,14.142135623730951,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"6":[1,0,28.2842712474619,28.284271247461902,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"7":[1,0,42.426406871192846,42.42640687119285,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"8":[1,0,56.5685424949238,56.568542494923804,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"9":[1,0,70.71067811865474,70.71067811865476,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"reference":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"2022a93f566726be48e208ec428971ad9126d0e268fcb6340e05667e94d9be01","6":"2022a93f566726be48e208ec428971ad9126d0e268fcb6340e05667e94d9be01","7":"2022a93f566726be48e208ec428971ad9126d0e268fcb6340e05667e94d9be01","8":"2022a93f566726be48e208ec428971ad9126d0e268fcb6340e05667e94d9be01","9":"2022a93f566726be48e208ec428971ad9126d0e268fcb6340e05667e94d9be01","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","close":"76007790757470905a1891c1765642453b19d6426f2f8d1360a9d65f36b48b30"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"6":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"7":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"8":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"9":[1,0,-1.2132,-1.2132,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"y-wall":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"91c82ad4d9eff782dc798de9754eb4d0a2e017419f8515da21ddde1bd8a022d1","6":"cd9a1905a63b84e17a3c52b1083a59175a4ccf618fb6dfc779a9830bda00a3d9","7":"2e4c36b6ad46a4ac4da2e345e8e8d81bb9bac4ef5805f5c8c9a9643fc71b05c5","8":"6890ae78fc775005779c948d05bf9ff108fe7ebaa3994c2ac51ebed7291ecd17","9":"618a34e109bf2cbc414127fc845e48b17f453e9d8c2f5799e98effcfb640ebac","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","close":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.14213562373095,14.142135623730951,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"6":[1,0,20,28.284271247461902,0,0,0,1,1,0,-0.7071067811865475,0.7071067811865476,10],"7":[1,0,12.928932188134524,35.35533905932738,0,0,0,1,1,0,-0.7071067811865475,0.7071067811865476,10],"8":[1,0,5.85786437626905,42.42640687119285,0,0,0,1,1,0,-0.7071067811865475,0.7071067811865476,10],"9":[1,0,-1.2132034355964247,49.49747468305833,0,0,0,1,1,0,-0.7071067811865475,0.7071067811865476,10],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"z-wall":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"91c82ad4d9eff782dc798de9754eb4d0a2e017419f8515da21ddde1bd8a022d1","6":"4b7ffeec7366e1bfa34227453352fa589a38c67599ba5477539fb7038830b67c","7":"792fd8fad71cbb48c892e09177e2d3c7b03ab14a5db0a8d5f11bde81a3b2ff25","8":"7e2e0ec5f0cb7d12f486edf0e12d27f97489276beb8c7555938b61e8862d2b8a","9":"5d812ef0be6f68a894cbcc75d55dabff957b181a420b6a572733af6bce648dcd","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","close":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,14.14213562373095,14.142135623730951,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,20],"6":[1,0,28.2842712474619,20,0,0,0,1,1,0,0.7071067811865475,-0.7071067811865476,10],"7":[1,0,35.35533905932737,12.928932188134524,0,0,0,1,1,0,0.7071067811865475,-0.7071067811865476,10],"8":[1,0,42.426406871192846,5.857864376269049,0,0,0,1,1,0,0.7071067811865475,-0.7071067811865476,10],"9":[1,0,49.49747468305832,-1.2132034355964265,0,0,0,1,1,0,0.7071067811865475,-0.7071067811865476,10],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}},"zero":{"png":{"0":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","1":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","2":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","3":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","4":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","5":"fc85c6b9492a0c1475b23a21a4f4182b24e9fa14b510af54de79a1fc81fe5f6f","6":"fc85c6b9492a0c1475b23a21a4f4182b24e9fa14b510af54de79a1fc81fe5f6f","7":"fc85c6b9492a0c1475b23a21a4f4182b24e9fa14b510af54de79a1fc81fe5f6f","8":"fc85c6b9492a0c1475b23a21a4f4182b24e9fa14b510af54de79a1fc81fe5f6f","9":"fc85c6b9492a0c1475b23a21a4f4182b24e9fa14b510af54de79a1fc81fe5f6f","10":"5ccacd6d315b55cd725f8bdace8454bbfce70ecb5dc6073735537593b0350225","close":"129a1ba37fbc3af8c0fbd51688b213385b6368e595e250fd3c2cad3027988a01"},"trace":{"1":[0,0,0,0,0,0,0,0,0,0,0,0,0],"2":[0,0,0,0,0,0,0,0,0,0,0,0,0],"3":[0,0,0,0,0,0,0,0,0,0,0,0,0],"4":[0,0,0,0,0,0,0,0,0,0,0,0,0],"5":[1,0,0,0,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"6":[1,0,0,0,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"7":[1,0,0,0,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"8":[1,0,0,0,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"9":[1,0,0,0,0,0,0,1,1,0,0.7071067811865475,0.7071067811865476,0],"10":[0,0,0,0,0,0,0,0,0,0,0,0,0]}}}''')
+          assert all({k:actual[label][kind][k] for k in values}==values for label,entry in expected.items() for kind,values in entry.items())
+          print("same backend corner controls and pre-contact PNGs and traces exact")
+          PY
+
+      - name: save native review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-particle-corner
+          path: |
+            ${{ runner.temp }}/shot-meter.*/*.log
+            ${{ runner.temp }}/shot-meter.*/health.json
+            ${{ runner.temp }}/shot-meter.*/evidence/**/*.png
+            ${{ runner.temp }}/shot-meter.*/evidence/**/*.json
+          if-no-files-found: warn

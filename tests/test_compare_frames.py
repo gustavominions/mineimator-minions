@@ -35,6 +35,50 @@ class CompareFramesTest(unittest.TestCase):
     def compare(self, threshold=None):
         return compare_frames(self.report,self.pngs.__getitem__,REGIONS,threshold)
 
+    def test_explicit_pass_temporal_and_default_isolation(self):
+        legacy = self.compare(.3)
+        self.report["render_passes"] = {
+            "requested": ["depth"], "method": "separate native renders at the same explicit camera id, frame and requested render settings",
+            "encoding": "native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers",
+            "frames": [{"frame": frame, "passes": [{"pass": "depth", "file": f"frame-{i+1:02}-depth.png",
+                        "sha256": row["sha256"], "native": {**row["native"], "render_pass": "depth"}}]}
+                       for i,(frame,row) in enumerate(zip(self.report["requested_frames"],self.report["frames"]))]}
+        for i in range(1,4):
+            self.pngs[f"frame-{i:02}-depth.png"]=self.pngs[f"frame-{i:02}.png"]
+        before=copy.deepcopy(self.report)
+        self.assertEqual(self.compare(.3),legacy)
+        result=compare_frames(self.report,self.pngs.__getitem__,REGIONS,.3,("depth",))
+        self.assertEqual({k:v for k,v in result.items() if k!="render_passes"},legacy)
+        self.assertEqual(self.report,before)
+        first,second=result["render_passes"]["intervals"]
+        self.assertEqual((first["from_frame"],first["to_frame"],first["frame_delta"]),(0.0,.5,.5))
+        self.assertEqual((second["from_frame"],second["to_frame"],second["frame_delta"]),(.5,2,1.5))
+        patch,empty=first["passes"][0]["regions"]
+        self.assertEqual(patch["changed_pixels"],4)
+        self.assertEqual(patch["changed_bbox"],[0,0,4,1])
+        self.assertEqual(patch["absolute_rgb_code_sum"],[17,9,7])
+        self.assertEqual(patch["alpha_changed_pixels"],2)
+        self.assertEqual(patch["normalized_mean_absolute_rgb_code_delta"],[v/(8*255) for v in [17,9,7]])
+        self.assertNotIn("above_changed_fraction_limit",patch)
+        self.assertEqual(empty["changed_pixels"],0)
+        self.assertEqual(second["passes"][0]["regions"][0]["changed_pixels"],0)
+        for change in (
+            lambda d:d["render_passes"]["frames"][0]["passes"][0].update(sha256="0"*64),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0].update(file="../depth.png"),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(render_pass="normal"),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(samples=2),
+            lambda d:d["render_passes"]["frames"][0]["passes"][0]["native"].update(region=[0,0,1,1]),
+            lambda d:d.pop("render_passes"),
+        ):
+            bad=copy.deepcopy(before);change(bad)
+            self.assertEqual(compare_frames(bad,self.pngs.__getitem__,REGIONS,.3),legacy)
+            with self.assertRaises((KeyError,ValueError)):
+                compare_frames(bad,self.pngs.__getitem__,REGIONS,.3,("depth",))
+        with self.assertRaises(ValueError):
+            compare_frames(self.report,self.pngs.__getitem__,REGIONS,.3,("normal",))
+        with self.assertRaises(ValueError):
+            compare_frames(self.report,self.pngs.__getitem__,REGIONS,.3,("depth","depth"))
+
     def test_exact_temporal_rgb_alpha_and_labels(self):
         before=copy.deepcopy(self.report)
         result=self.compare(.3)
@@ -157,6 +201,34 @@ class CompareFramesTest(unittest.TestCase):
             if alias is not None:
                 run(alias,False)
             self.assertEqual({p:p.read_bytes() for p in review.iterdir()},original)
+            pass_report=copy.deepcopy(self.report)
+            pass_report["render_passes"]={
+                "requested":["depth"],
+                "method":"separate native renders at the same explicit camera id, frame and requested render settings",
+                "encoding":"native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers",
+                "frames":[{"frame":frame,"passes":[{"pass":"depth","file":f"frame-{i+1:02}-depth.png",
+                          "sha256":row["sha256"],"native":{**row["native"],"render_pass":"depth"}}]}
+                          for i,(frame,row) in enumerate(zip(pass_report["requested_frames"],pass_report["frames"]))]}
+            manifest.write_text(json.dumps(pass_report),encoding="utf-8")
+            for i in range(1,4):
+                (review/f"frame-{i:02}-depth.png").write_bytes(self.pngs[f"frame-{i:02}.png"])
+            pass_original={path:path.read_bytes() for path in review.iterdir()}
+            enhanced=json.loads(run(manifest,True,("--render-pass","depth")).stdout)
+            self.assertEqual({k:v for k,v in enhanced.items() if k!="render_passes"},json.loads(actual.stdout))
+            self.assertEqual(enhanced["render_passes"]["intervals"][0]["passes"][0]["regions"][0]["changed_pixels"],4)
+            self.assertEqual(run(manifest,True).stdout,actual.stdout)
+            self.assertEqual({p:p.read_bytes() for p in review.iterdir()},pass_original)
+            run(manifest,False,("--render-pass","depth","--render-pass","depth"))
+            run(manifest,False,("--render-pass","combined"))
+            depth=review/"frame-01-depth.png"
+            depth.write_bytes(b"bad")
+            run(manifest,False,("--render-pass","depth"))
+            self.assertEqual(run(manifest,True).stdout,actual.stdout)
+            depth.unlink()
+            run(manifest,False,("--render-pass","depth"))
+            self.assertEqual(run(manifest,True).stdout,actual.stdout)
+            depth.write_bytes(pass_original[depth])
+            self.assertEqual({p:p.read_bytes() for p in review.iterdir()},pass_original)
 
 
 if __name__=="__main__":

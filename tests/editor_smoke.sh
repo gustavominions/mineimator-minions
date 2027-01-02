@@ -190,6 +190,8 @@ PY
   grep -F 'native exact coincident look-at preserves effective authored orientation, crossing, limits, render and history' "$smoke/look-at-coincident.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik-continuity" | tee "$smoke/bend-ik-continuity.log"
   grep -F 'native Bend-IK blended authored bend continuity exact' "$smoke/bend-ik-continuity.log"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_ik_zero_blend.py" --disposable-editor "$port" --output-directory "$smoke/ik-zero-blend" | tee "$smoke/ik-zero-blend.log"
+  grep -F 'native zero IK blend preserves authored rotations, bend, animated transitions, render and history' "$smoke/ik-zero-blend.log"
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order.py" --disposable-editor "$port" | tee "$smoke/sparse-order.log"

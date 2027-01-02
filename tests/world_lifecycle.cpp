@@ -16793,6 +16793,10 @@ static bool RunNativePlainFrameTest()
 		static IntType templates=0,timelines=0,resources=0,historyBefore=0;
 		static QMap<QString,QString> savedIds;
 		static QString authoredId,authoredTemplateId;
+		static QString rigPath,originalSceneId,copiedSceneId,copiedAuthoredId,copiedAuthoredTemplateId;
+		static QByteArray rigBytes;
+		static IntType rigBeforeHistory=0,rigBeforeTimelines=0,rigBeforeTemplates=0;
+		static QMap<QString,QString> remappedIds;
 		if(root.isEmpty())return false;if(phase<0)return true;
 		if(!deadline.isValid())deadline.start();
 		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
@@ -16955,6 +16959,86 @@ static bool RunNativePlainFrameTest()
 				const auto* child=ObjTypeOpt(obj_timeline,save_id_find(StringType(authoredId)).ToInt());
 				check(child&&child->parent==scene()->id&&!SceneryAttachment::Owner(const_cast<obj_timeline*>(child))&&sid(ObjTypeOpt(obj_template,child->temp.ToInt()))==authoredTemplateId,"native mixed authored diamond changed or lost");
 				std::fprintf(stderr,"PLAIN_FRAME_EXTENDED case=%s filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1\n",label);std::fflush(stderr);
+				originalSceneId=sid(scene());copiedSceneId.clear();copiedAuthoredId.clear();copiedAuthoredTemplateId.clear();remappedIds.clear();
+				rigPath=QDir(QFileInfo(file).absolutePath()).filePath("mixed-frame.miobject");check(!QFileInfo::exists(rigPath),"mixed frame rig already exists");
+				global::save_folder=filename_dir(StringType(rigPath));global::load_folder=global::_app->project_folder;
+				project_save_start(StringType(rigPath),false);tl_save(ScopeAny(scene()->id));project_save_objects(scope);project_save_done();
+				rigBytes=bytes(rigPath);const auto rig=QJsonDocument::fromJson(rigBytes).object();
+				QMap<QString,QString> associations;QSet<QString> templatesSaved,childrenSaved;
+				for(const auto& entry:rig["templates"].toArray())
+				{
+					const auto row=entry.toObject();templatesSaved.insert(row["id"].toString());
+					if(row.contains("generated_apple_template")) { check(associations.isEmpty(),"multiple mixed rig scenery links");associations["apple"]=row["generated_apple_template"].toString();
+						const auto extra=row["generated_frame_templates"].toObject();check(extra.size()==1&&extra.contains("diamond"),"mixed rig generic map differs");associations["diamond"]=extra["diamond"].toString(); }
+				}
+				for(const auto& entry:rig["timelines"].toArray())
+				{
+					const auto row=entry.toObject();const auto id=row["id"].toString();
+					for(const auto& name:{"item/apple","item/diamond"}) if(id==savedIds[name].split('/').at(0))
+					{
+						check(row["generated_attachment_owner"].toString()==savedIds[name].split('/').at(2),"mixed rig child owner omitted");childrenSaved.insert(id);
+					}
+					if(id==authoredId) check(!row.contains("generated_attachment_owner"),"mixed rig authored provenance appeared");
+				}
+				check(childrenSaved.size()==2&&associations.size()==2&&associations["apple"]==savedIds["item/apple"].split('/').at(1)&&associations["diamond"]==savedIds["item/diamond"].split('/').at(1)&&templatesSaved.contains(associations["apple"])&&templatesSaved.contains(associations["diamond"])&&templatesSaved.contains(authoredTemplateId),"mixed rig linked templates omitted");
+				std::fprintf(stderr,"PLAIN_RIG_EXPORT case=%s links=2 children=2 authored=1 source=1\n",label);std::fflush(stderr);
+				rigBeforeHistory=app->history_amount-app->history_pos;rigBeforeTimelines=Object::GetAll(ID_obj_timeline).size();rigBeforeTemplates=Object::GetAll(ID_obj_template).size();
+				check(asset_load(scope,StringType(rigPath))&&app->history_amount==rigBeforeHistory+1,"mixed selected-object import failed");phase=9;
+			}
+			else if(phase>=9 && phase<=11)
+			{
+				update();auto live=[](const QString& id){return ObjTypeOpt(obj_timeline,save_id_find(StringType(id)).ToInt());};
+				auto tpl=[](const QString& id){return ObjTypeOpt(obj_template,save_id_find(StringType(id)).ToInt());};
+				auto* original=live(originalSceneId);obj_timeline* copy=nullptr;
+				for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY&&sid(row)!=originalSceneId){check(!copy,"mixed rig duplicate roots ambiguous");copy=row;}
+				if(!original||!copy)return true;
+				auto* copiedOwner=ObjTypeOpt(obj_template,copy->temp.ToInt());auto* originalOwner=ObjTypeOpt(obj_template,original->temp.ToInt());
+				const auto* copiedResource=copiedOwner?ObjTypeOpt(obj_resource,copiedOwner->scenery.ToInt()):nullptr;
+				const auto* originalResource=originalOwner?ObjTypeOpt(obj_resource,originalOwner->scenery.ToInt()):nullptr;
+				if(!copiedResource||!originalResource||!copiedResource->ready||!originalResource->ready)return true;
+				check(copiedOwner->generated_frame_templates.size()==2 && originalOwner->generated_frame_templates.size()==2,"mixed rig links missing");
+				QMap<QString,QString> ids;QString manual,manualTemplate;int copiedFrames=0;
+				for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))
+				{
+					if(row->part_of==copy->id&&row->type==e_tl_type_SPECIAL_BLOCK&&row->model_name==StringType("item_frame"))++copiedFrames;
+					if(row->type!=e_tl_type_ITEM)continue;
+					if(auto* frame=SceneryAttachment::Owner(row);frame&&frame->part_of==copy->id)
+					{
+						auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());check(temp,"mixed rig copied item template missing");
+						const auto name=slotName(temp->item_slot.ToInt());check(savedIds.contains(name)&&!ids.contains(name)&&name!="empty","mixed rig unexpected copied item");
+						const auto old=savedIds[name].split('/');const auto shortName=name.mid(5);
+						check(sid(row)!=old.at(0)&&sid(temp)!=old.at(1)&&sid(frame)!=old.at(2)&&row->generated_attachment_owner==sid(frame)&&SceneryAttachment::LinkedItem(copiedOwner,shortName)==temp&&temp->count==1&&row->value_default.Value(e_value_ROT_Y)==(name=="item/apple"?-135:-225)&&temp->item_vbuffer!=null_&&row->part_of==null_&&row->parent==DsList(frame->part_list).Value(0),"mixed rig copied item remap/mount differs");
+						ids[name]=sid(row)+"/"+sid(temp)+"/"+sid(frame);
+					}
+					else if(row->parent==copy->id)
+					{
+						check(manual.isEmpty()&&row->generated_attachment_owner.isEmpty()&&sid(row)!=authoredId,"mixed rig copied authored item invalid");
+						auto* temp=ObjTypeOpt(obj_template,row->temp.ToInt());check(temp&&sid(temp)!=authoredTemplateId&&slotName(temp->item_slot.ToInt())=="item/diamond","mixed rig copied authored template invalid");manual=sid(row);manualTemplate=sid(temp);
+					}
+				}
+				check(copiedFrames==3&&ids.size()==2&&!manual.isEmpty()&&bytes(rigPath)==rigBytes&&bytes(source)==sourceBytes,"mixed rig copy/source inventory differs");
+				for(const auto& name:{"item/apple","item/diamond"})
+				{
+					const auto old=savedIds[name].split('/');auto* child=live(old.at(0));auto* temp=tpl(old.at(1));auto* frame=live(old.at(2));
+					check(child&&temp&&frame&&SceneryAttachment::Owner(child)==frame&&frame->part_of==original->id&&child->temp==temp->id&&temp->count==1&&SceneryAttachment::LinkedItem(originalOwner,QString(name).mid(5))==temp,"mixed rig original ownership changed");
+				}
+				check(live(authoredId)&&live(authoredId)->parent==original->id&&!SceneryAttachment::Owner(live(authoredId))&&sid(ObjTypeOpt(obj_template,live(authoredId)->temp.ToInt()))==authoredTemplateId,"mixed rig original authored item changed");
+				if(phase==9){remappedIds=ids;copiedSceneId=sid(copy);copiedAuthoredId=manual;copiedAuthoredTemplateId=manualTemplate;}
+				else check(remappedIds==ids&&copiedSceneId==sid(copy)&&copiedAuthoredId==manual&&copiedAuthoredTemplateId==manualTemplate,"mixed rig redo/reopen IDs differ");
+				if(phase==9)
+				{
+					action_toolbar_undo(scope);
+					check(!live(copiedSceneId)&&!live(copiedAuthoredId)&&!tpl(copiedAuthoredTemplateId)&&Object::GetAll(ID_obj_timeline).size()==rigBeforeTimelines&&Object::GetAll(ID_obj_template).size()==rigBeforeTemplates,"mixed rig undo leaked copy");
+					for(auto it=ids.cbegin();it!=ids.cend();++it){const auto saved=it.value().split('/');check(!live(saved.at(0))&&!tpl(saved.at(1))&&!live(saved.at(2)),"mixed rig undo leaked item");}
+					check(observe("rig-undo")==savedIds,"mixed rig undo changed original");
+					action_toolbar_redo(scope);phase=10;return true;
+				}
+				if(phase==10)
+				{
+					std::fprintf(stderr,"PLAIN_RIG_REDO case=%s linked=2 remapped=2 children=2 authored=1 original=1 source=1\n",label);std::fflush(stderr);
+					check(project_save(scope)&&project_load(scope,StringType(file),true),"mixed rig copied project reopen failed");phase=11;return true;
+				}
+				std::fprintf(stderr,"PLAIN_RIG_REOPEN case=%s linked=2 remapped=2 children=2 authored=1 original=1 source=1\n",label);std::fflush(stderr);
 				if(!layout){layout=1;phase=0;return true;}
 				std::fprintf(stderr,"PLAIN_FRAME_RESULT exact=%d\n",int(allExact));std::fflush(stderr);
 				check(allExact,"native plain diamond frame unsupported");phase=-1;std::fprintf(stderr,"native plain frame actual import and lifecycle exact passed\n");std::fflush(stderr);qApp->exit(0);

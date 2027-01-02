@@ -440,16 +440,19 @@ jobs:
           if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
           test "$status" = 0 || exit "$status"
           for layout in sync async; do
-            for stage in import redo reopen filter-undo re-extract duplicate-undo final-reopen; do
+            for stage in import redo reopen filter-undo re-extract duplicate-undo final-reopen rig-undo; do
               test "$(grep -Fxc "PLAIN_FRAME case=$layout stage=$stage frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1" "$root/bench.log")" = 1
             done
             test "$(grep -Fxc "PLAIN_FRAME_UNDO case=$layout counts=1" "$root/bench.log")" = 1
             test "$(grep -Fxc "PLAIN_FRAME_REOPEN case=$layout ids=1 source=1" "$root/bench.log")" = 1
             test "$(grep -Fxc "PLAIN_FRAME_EXTENDED case=$layout filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1" "$root/bench.log")" = 1
+            test "$(grep -Fxc "PLAIN_RIG_EXPORT case=$layout links=2 children=2 authored=1 source=1" "$root/bench.log")" = 1
+            test "$(grep -Fxc "PLAIN_RIG_REDO case=$layout linked=2 remapped=2 children=2 authored=1 original=1 source=1" "$root/bench.log")" = 1
+            test "$(grep -Fxc "PLAIN_RIG_REOPEN case=$layout linked=2 remapped=2 children=2 authored=1 original=1 source=1" "$root/bench.log")" = 1
           done
           test "$(grep -Fxc 'PLAIN_FRAME_RESULT exact=1' "$root/bench.log")" = 1
           test "$(grep -Fxc 'native plain frame actual import and lifecycle exact passed' "$root/bench.log")" = 1
-          test "$(grep -c '^PLAIN_FRAME case=' "$root/bench.log")" = 14
+          test "$(grep -c '^PLAIN_FRAME case=' "$root/bench.log")" = 16
 
       - name: native smoke bake failure and recovery
         if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
@@ -1287,6 +1290,7 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/tests/mcp_ik_convergence.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
           grep -F 'native two-link IK near-extension converges with exact legacy controls and reopen' "$run/review.log"
+          grep -F 'native explicit-pole near-extension precision preserves target, lengths, pole and reopen' "$run/review.log"
 
       - name: native gobo roll
         if: env.QA_SCOPE == 'full'

@@ -1,4 +1,5 @@
 #include "World.hpp"
+#include <QElapsedTimer>
 #include "Schematic.hpp"
 #include "RegionFile.hpp"
 #include "RegionMesh.hpp"
@@ -366,6 +367,9 @@ namespace CppProject
 	{
 		if (updateBuffers)
 			return;
+		previewAggregateProfile={};
+		const bool profile=Chunk::PreviewTriangleProfiling();
+		QElapsedTimer timer;
 
 		for (uint8_t m = 0; m < MeshTypeAmount; m++)
 		{
@@ -374,6 +378,7 @@ namespace CppProject
 			const IntType oldVertices = mData.numVertices;
 			const IntType oldIndices = mData.numIndices;
 
+			if(profile)timer.start();
 			// Get new region mesh size and apply offsets to chunk meshes
 			for (Chunk* chunk : chunks)
 			{
@@ -391,32 +396,77 @@ namespace CppProject
 				mData.changed = true;
 			}
 
+			if(profile)previewAggregateProfile.inventoryNs+=uint64_t(timer.nsecsElapsed());
 			// Allocate new size
 			if (mData.changed)
 			{
-				mData.mesh.vertexData.Alloc(mData.numVertices, false);
-				mData.mesh.indexData.Alloc(mData.numIndices, false);
+				if(profile)
+				{
+					auto alloc=[&](auto& heap,IntType n) {
+						const auto old=reinterpret_cast<uintptr_t>(heap.data);const uint64_t capacity=heap.SizeInBytes();
+						timer.start();heap.Alloc(n,false);previewAggregateProfile.allocNs+=uint64_t(timer.nsecsElapsed());
+						++previewAggregateProfile.allocCalls;previewAggregateProfile.requested+=uint64_t(heap.SizeInBytes());
+						previewAggregateProfile.oldCapacity+=capacity;
+						if(old&&old!=reinterpret_cast<uintptr_t>(heap.data)){++previewAggregateProfile.allocMoves;previewAggregateProfile.movedUsed+=capacity;}
+					};
+					alloc(mData.mesh.vertexData,mData.numVertices);alloc(mData.mesh.indexData,mData.numIndices);
+				}
+				else
+				{
+					mData.mesh.vertexData.Alloc(mData.numVertices, false);
+					mData.mesh.indexData.Alloc(mData.numIndices, false);
+				}
 			}
 
 			// Copy chunk data to region mesh
 			const IntType copyBytes = (mData.numVertices - oldVertices) * IntType(sizeof(WorldVertex)) +
 				(mData.numIndices - oldIndices) * IntType(sizeof(uint32_t));
 			const int copyThreads = std::min(omp_get_max_threads(), 4);
-			#pragma omp parallel for schedule(static) if(copyBytes >= 4 * 1024 * 1024 && copyThreads > 1) num_threads(copyThreads)
-			for (int16_t i = 0; i < REGION_CHUNKS; i++)
+			if(profile)
 			{
-				Chunk* chunk = chunks[i];
-				if (!chunk)
-					continue;
-
-				Chunk::Mesh& chunkMesh = chunk->meshes[m];
-				if (chunkMesh.indices.Size())
+				uint64_t vertexBytes=0,indexBytes=0,copyWorkerNs=0,clearWorkerNs=0;
+				if(profile)timer.start();
+				#pragma omp parallel for schedule(static) if(copyBytes >= 4 * 1024 * 1024 && copyThreads > 1) num_threads(copyThreads) reduction(+:vertexBytes,indexBytes,copyWorkerNs,clearWorkerNs)
+				for (int16_t i = 0; i < REGION_CHUNKS; i++)
 				{
-					CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
-						chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
-						chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
-					chunkMesh.vertices.Clear();
-					chunkMesh.indices.Clear();
+					Chunk* chunk = chunks[i];
+					if (!chunk)
+						continue;
+
+					Chunk::Mesh& chunkMesh = chunk->meshes[m];
+					if (chunkMesh.indices.Size())
+					{
+						QElapsedTimer local;
+						if(profile){vertexBytes+=uint64_t(chunkMesh.vertices.Size())*sizeof(WorldVertex);indexBytes+=uint64_t(chunkMesh.indices.Size())*sizeof(uint32_t);local.start();}
+						CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
+							chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
+							chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
+						if(profile){copyWorkerNs+=uint64_t(local.nsecsElapsed());local.start();}
+						chunkMesh.vertices.Clear();
+						chunkMesh.indices.Clear();
+						if(profile)clearWorkerNs+=uint64_t(local.nsecsElapsed());
+					}
+				}
+				if(profile){previewAggregateProfile.copyWallNs+=uint64_t(timer.nsecsElapsed());previewAggregateProfile.copyWorkerNs+=copyWorkerNs;previewAggregateProfile.clearWorkerNs+=clearWorkerNs;previewAggregateProfile.vertexBytes+=vertexBytes;previewAggregateProfile.indexBytes+=indexBytes;}
+			}
+			else
+			{
+				#pragma omp parallel for schedule(static) if(copyBytes >= 4 * 1024 * 1024 && copyThreads > 1) num_threads(copyThreads)
+				for (int16_t i = 0; i < REGION_CHUNKS; i++)
+				{
+					Chunk* chunk = chunks[i];
+					if (!chunk)
+						continue;
+
+					Chunk::Mesh& chunkMesh = chunk->meshes[m];
+					if (chunkMesh.indices.Size())
+					{
+						CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
+							chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
+							chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
+						chunkMesh.vertices.Clear();
+						chunkMesh.indices.Clear();
+					}
 				}
 			}
 			for (int16_t i = 0; i < REGION_CHUNKS; i++)
@@ -425,11 +475,13 @@ namespace CppProject
 		}
 
 
+		if(profile)timer.start();
 		// Free unused data
 		for (Chunk* chunk : chunks)
 			if (chunk)
 				chunk->FreePreviewData();
 
+		if(profile)previewAggregateProfile.cleanupNs=uint64_t(timer.nsecsElapsed());
 		meshStatus = UPDATE_BUFFERS;
 	}
 

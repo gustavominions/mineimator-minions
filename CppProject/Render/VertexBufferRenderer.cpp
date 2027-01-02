@@ -266,6 +266,9 @@ namespace CppProject
 				}
 			}
 
+			const bool profileMerged=Profile::SceneEnabled();
+			const bool created=submitBatch==nullptr;
+			const auto createStart=profileMerged&&created?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
 			// Use the current batch
 			if (!submitBatch)
 			{
@@ -278,6 +281,62 @@ namespace CppProject
 				cacheBytes += submitBatch->GetSizeBytes();
 			}
 
+			if(profileMerged)
+			{
+				if(created)
+				{
+					Profile::SceneIncrement(Profile::MergedCreated);
+					Profile::SceneAdd(Profile::MergedCreateNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-createStart).count());
+				}
+				const auto probeStart=std::chrono::steady_clock::now();
+				const auto count=currentBatch->numObjects;
+				uint64_t runs=1,singleRuns=0,runLength=1;
+				for(IntType i=1;i<count;++i)
+				{
+					if(currentBatch->objects[i]==currentBatch->objects[i-1])++runLength;
+					else {++runs;if(runLength==1)++singleRuns;runLength=1;}
+				}
+				if(runLength==1)++singleRuns;
+				Profile::SceneAdd(Profile::MergedIdRuns,runs);
+				Profile::SceneAdd(Profile::MergedSingletonRuns,singleRuns);
+				if(runs==1)
+				{
+					Profile::SceneIncrement(Profile::HomogeneousDraws);
+					Profile::SceneAdd(Profile::HomogeneousObjects,count);
+					const auto* source=FindVertexBuffer(currentBatch->objects[0]);
+					if(source&&source->valid&&source->completed&&source->numVertices>0&&source->numIndices>0&&
+						uint64_t(source->numVertices)*count==uint64_t(submitBatch->mesh.numVertices)&&
+						uint64_t(source->numIndices)*count==uint64_t(submitBatch->mesh.numIndices))
+					{
+						const uint64_t duplicateVertices=uint64_t(source->numVertices)*(count-1);
+						const uint64_t duplicateIndices=uint64_t(source->numIndices)*(count-1);
+						Profile::SceneAdd(Profile::HomogeneousDuplicateVertices,duplicateVertices);
+						Profile::SceneAdd(Profile::HomogeneousDuplicateIndices,duplicateIndices);
+						const auto* shader=GFX->shader;
+						bool eligible=shader->useBatching&&shader->vertexFormat==Shader::VERTEX_BUFFER&&
+							shader->batchBufferData&&shader->batchBufferObjectSize>0&&shader->batchBufferMaxObjects>0&&
+							count<=shader->batchBufferMaxObjects&&shader->batchBufferObjectIndex==std::min(count,shader->batchBufferMaxObjects-1)&&
+							sceneProbe.serial==Profile::SceneSerial()&&sceneProbe.observed==uint64_t(count)&&ProbeFrustumMatches(&sceneProbe)&&
+							sceneProbe.classes[0]==uint64_t(submitBatch->mesh.numIndices)&&sceneProbe.classes[4]==0&&
+							!source->bendBuffer.HasBuffer()&&!source->bendData.Size()&&!submitBatch->bendBuffer.HasBuffer()&&
+							source->vertexData.Data()&&source->vertexData.Size()==source->numVertices&&
+							source->indexData.Data()&&source->indexData.Size()==source->numIndices;
+						for(IntType i=0;eligible&&i<source->numVertices;++i)
+							eligible=(source->vertexData.Value(i).data2>>16)==0;
+						for(IntType i=0;eligible&&i<source->numIndices;++i)
+							eligible=uint64_t(source->indexData.Value(i))<uint64_t(source->numVertices);
+						if(eligible)
+						{
+							Profile::SceneIncrement(Profile::HomogeneousEligibleDraws);
+							Profile::SceneAdd(Profile::HomogeneousEligibleObjects,count);
+							Profile::SceneAdd(Profile::HomogeneousEligibleDuplicateVertices,duplicateVertices);
+							Profile::SceneAdd(Profile::HomogeneousEligibleDuplicateIndices,duplicateIndices);
+							if(created)Profile::SceneIncrement(Profile::HomogeneousEligibleCreated);
+						}
+					}
+				}
+				Profile::SceneAdd(Profile::HomogeneousProbeNs,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-probeStart).count());
+			}
 			submitBatch->mesh.BeginUse();
 			submitBatch->bendBuffer.Begin(GFX->shader, submitBatch->mesh.glVertexBuffer);
 			GFX->shader->SubmitVertices(Shader::TRIANGLE_LIST, submitBatch->mesh.numIndices);

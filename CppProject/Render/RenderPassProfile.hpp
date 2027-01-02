@@ -83,7 +83,8 @@ namespace CppProject
 			InstanceCulledObjects,InstanceCulledVertices,InstanceCulledIndices,DirectNotSubmitted,
 			ListCalls,ListRows,ListVisible,TransparentRows,
 			ClassRigidIndices,ClassWindIndices,ClassBendIndices,ClassUnknownIndices,ClassWaveIndices,
-			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,SceneCount
+			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,
+			MergedCreated,MergedCreateNs,MergedIdRuns,MergedSingletonRuns,HomogeneousDraws,HomogeneousObjects,HomogeneousDuplicateVertices,HomogeneousDuplicateIndices,HomogeneousEligibleDraws,HomogeneousEligibleObjects,HomogeneousEligibleDuplicateVertices,HomogeneousEligibleDuplicateIndices,HomogeneousEligibleCreated,HomogeneousProbeNs,SceneCount
 		};
 		static constexpr const char* sceneNames[SceneCount] = {
 			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
@@ -94,7 +95,8 @@ namespace CppProject
 			"instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
 			"list_calls","list_rows","list_visible","transparent_rows",
 			"class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
-			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices"
+			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
+			"merged_created","merged_create_ns","merged_id_runs","merged_singleton_runs","homogeneous_draws","homogeneous_objects","homogeneous_duplicate_vertices","homogeneous_duplicate_indices","homogeneous_eligible_draws","homogeneous_eligible_objects","homogeneous_eligible_duplicate_vertices","homogeneous_eligible_duplicate_indices","homogeneous_eligible_created","homogeneous_probe_ns"
 		};
 		static bool SceneEnabled() { return active && active->sceneProbe; }
 		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }
@@ -138,6 +140,10 @@ namespace CppProject
 			if(!SceneEnabled())return;
 			auto& values=active->ScenePending();
 			values[first]+=objects;values[first+1]+=vertices;values[first+2]+=indices;
+		}
+		static void SceneAdd(SceneField field,std::uint64_t value)
+		{
+			if(SceneEnabled())active->ScenePending()[field]+=value;
 		}
 		static void SceneIncrement(SceneField field)
 		{

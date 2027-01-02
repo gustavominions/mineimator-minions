@@ -1040,6 +1040,105 @@ namespace CppProject
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 			check((!dialog || !dialog->isVisible()) && (!shotDialog || !shotDialog->isVisible()), "Project reset did not close camera dialogs");
 			std::fprintf(stderr, "native existing camera lens panel controls and project reset passed\n");
+			auto* focusCamera = createCamera();
+			auto* firstFocus = createCamera();
+			action_tl_keyframe_create(scope, focusCamera->id, IntType(0));
+			const VecType focusOrigin=point3D_copy(focusCamera->world_pos);
+			const VecType focusAhead=point3D_mul_matrix(point3D(IntType(0),IntType(1),IntType(0)),focusCamera->matrix);
+			const VecType focusDirection=vec3_normalize(vec3_sub(focusAhead,focusOrigin));
+			auto placeFocus = [&](obj_timeline* object, IntType depth) {
+				const VecType pos=vec3_add(focusOrigin,vec3_mul(focusDirection,depth));
+				tl_value_set_vec3(ScopeAny(object->id),e_value_POS_X,pos);
+				tl_value_set_vec3(ScopeAny(object->id),e_value_POS_X,pos,true);
+				tl_update_values(ScopeAny(object->id));
+				object->update_matrix=true;
+				tl_update_matrix(ScopeAny(object->id));
+			};
+			placeFocus(firstFocus,100);
+			tl_deselect_all();
+			tl_select(ScopeAny(focusCamera->id));
+			app_update_tl_edit(scope);
+			check(action_tl_camera_effect_add(scope,e_cam_fx_DOF),"Focus picker fixture DOF creation failed");
+			obj_timeline* pickerDof=nullptr;
+			if (const auto* children=FindList(focusCamera->tree_list))
+				for (const auto& item : children->vec)
+					if (auto* child=ObjTypeOpt(obj_timeline,item.value.ToInt()); child && child->type==e_tl_type_CAMERA_EFFECT && child->camera_effect_type==e_cam_fx_DOF)
+						pickerDof=child;
+			check(pickerDof,"Focus picker fixture DOF missing");
+			action_tl_keyframe_create(scope,pickerDof->id,IntType(0));
+			tl_camera_effects_reset();
+			global::_app->timeline_marker=0;
+			tl_deselect_all();
+			tl_select(ScopeAny(firstFocus->id));
+			app_update_tl_edit(scope);
+			dialog=CameraLens::OpenEditor(focusCamera,0);
+			check(dialog && dialog->isVisible(),"Focus picker fixture dialog missing");
+			auto* picker=dialog->findChild<QComboBox*>("cameraFocusTarget");
+			auto* pickerApply=dialog->findChild<QPushButton*>("cameraFocusApply");
+			check(picker && pickerApply && !pickerApply->isEnabled(),"Focus picker fixture controls missing");
+			const QString firstFocusId=firstFocus->save_id.ToStr().QStr();
+			picker->setCurrentIndex(picker->findData(firstFocusId));
+			check(picker->currentData().toString()==firstFocusId && pickerApply->isEnabled(),"Initial focus target missing");
+			pickerApply->click();
+			CameraLens::FocusReading pickerReading;
+			check(CameraLens::ReadFocus(focusCamera,firstFocus,pickerReading,error) && pickerReading.previousDepth==100,"Initial focus control failed");
+			auto* secondFocus=createCamera();
+			placeFocus(secondFocus,160);
+			const QString secondFocusId=secondFocus->save_id.ToStr().QStr();
+			tl_deselect_all();
+			tl_select(ScopeAny(firstFocus->id));
+			app_update_tl_edit(scope);
+			check(CameraLens::ReadFocus(focusCamera,secondFocus,pickerReading,error) && pickerReading.depth==160 && pickerReading.previousDepth==100,"New focus target geometry control failed");
+			QJsonObject pickerBefore,pickerAfter;
+			check(CameraLens::ConfigureDof(focusCamera,0,{},pickerBefore,error),"Focus picker initial DOF snapshot failed");
+			action_tl_name(scope,StringType("focus renamed"));
+			const QString renamedFocus=firstFocus->display_name.ToStr().QStr();
+			check(renamedFocus.contains("focus renamed"),"Focus picker native rename failed");
+			const auto pickerHistory=global::_app->history_amount;
+			const auto pickerCursor=global::_app->history_pos;
+			const auto pickerDirty=global::_app->project_changed;
+			const auto pickerEditing=global::tl_edit;
+			check(CameraLens::OpenEditor(focusCamera,0)==dialog &&
+				CameraLens::ConfigureDof(focusCamera,0,{},pickerAfter,error) && pickerAfter==pickerBefore &&
+				global::_app->history_amount==pickerHistory && global::_app->history_pos==pickerCursor &&
+				global::_app->project_changed==pickerDirty && global::tl_edit==pickerEditing &&
+				firstFocus->selected && !secondFocus->selected && !focusCamera->selected &&
+				picker->currentData().toString()==firstFocusId && pickerApply->isEnabled(),"Focus picker refresh mutated native state or chosen target");
+
+			const int newTargetIndex=picker->findData(secondFocusId);
+			const bool renamed=picker->currentText()==renamedFocus;
+			const auto firstFocusObjectId=firstFocus->id;
+			action_tl_remove_inline(scope,firstFocusObjectId);
+			check(save_id_find(StringType(firstFocusId))==null_,"Focus picker native delete failed");
+			tl_deselect_all();
+			tl_select(ScopeAny(secondFocus->id));
+			app_update_tl_edit(scope);
+			const auto deleteHistory=global::_app->history_amount;
+			const auto deleteCursor=global::_app->history_pos;
+			const auto deleteDirty=global::_app->project_changed;
+			const auto deleteEditing=global::tl_edit;
+			check(CameraLens::OpenEditor(focusCamera,0)==dialog &&
+				CameraLens::ConfigureDof(focusCamera,0,{},pickerAfter,error) && pickerAfter==pickerBefore &&
+				global::_app->history_amount==deleteHistory && global::_app->history_pos==deleteCursor &&
+				global::_app->project_changed==deleteDirty && global::tl_edit==deleteEditing &&
+				secondFocus->selected && !focusCamera->selected,"Deleted focus picker refresh mutated state");
+			const bool removed=picker->findData(firstFocusId)<0 && picker->currentIndex()==0 && !pickerApply->isEnabled();
+			std::fprintf(stderr,"native focus picker refresh renamed %d new %d deleted %d expected depth %.17g\n",
+				int(renamed),newTargetIndex,int(removed),pickerReading.depth);
+			check(renamed && newTargetIndex>0 && removed,"Reopened focus picker omitted scene changes");
+			picker->setCurrentIndex(picker->findData(secondFocusId));
+			pickerApply->click();
+			check(CameraLens::ReadFocus(focusCamera,secondFocus,pickerReading,error) && pickerReading.previousDepth==160 &&
+				global::_app->history_amount==deleteHistory+1 && secondFocus->selected && !focusCamera->selected,
+				"New focus target apply failed");
+			action_toolbar_undo(scope);
+			check(CameraLens::ConfigureDof(focusCamera,0,{},pickerAfter,error) && pickerAfter==pickerBefore,"New focus target undo failed");
+			action_toolbar_redo(scope);
+			check(CameraLens::ReadFocus(focusCamera,secondFocus,pickerReading,error) && pickerReading.previousDepth==160,"New focus target redo failed");
+			std::fprintf(stderr,"native focus picker refresh preserves selected target and exposes new spatial target with exact history\n");
+			project_reset(scope);
+			qApp->processEvents();
+
 			check(rawIdentity, "Untouched exposure panel changed raw native multiplier or history");
 			std::fprintf(stderr, "native camera lens UI checks passed\n");
 			std::fflush(stderr);

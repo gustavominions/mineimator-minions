@@ -1,0 +1,578 @@
+name: native plain frame structure
+
+on:
+  push:
+    branches: [export-integration]
+    paths:
+      - '.github/workflows/native-plain-frame-structure-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+
+env:
+  PINNED_SOURCE_SHA: '060041a8cd59c6153cefcfdd424e70c5291c6d37'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-plain-frame-structure-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      SOURCE_MEDIA_KIT: 'false'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 2e0717bd58548a5210542737a7dee9c8717f0e9a
+          test "$(git hash-object tests/native_plain_frame_fixture.py)" = ca88d18f573211d55f5e3ab60110330301ddbb7f
+          test "$(git hash-object tests/native_filled_frame_fixture.py)" = c9759a395083cba96835b6ffb1e4f6fcf68dd1c1
+          test "$(git hash-object tests/mcp_world_export.py)" = e9c3a906b7169c90f3e0c1bb35c320ff6fd823b8
+          test "$(git hash-object CppProject/World/SceneryAttachmentOwnership.hpp)" = b5882ebbaba0eedd34f4febc4125c87d28fcea11
+          test "$(git hash-object CppProject/Generated/Scripts.hpp)" = 27be9267181e3892db75bf6ee5b239b4186daca6
+          test "$(git hash-object CppProject/Generated/Scripts10.cpp)" = e4410aad76ca4ab1391d38dd126ff2950e4535c3
+          test "$(git hash-object CppProject/Generated/Scripts30.cpp)" = 81c9813f4f50d9f77d7ad81465168e00fa7ff957
+          test "$(git hash-object CppProject/Generated/Scripts36.cpp)" = e7d29d6ac91ee1813bfe23e0de7b61bb800173a1
+          test "$(git hash-object CppProject/Generated/Scripts60.cpp)" = f72e5025b85cab0b385832d8f09dad0dfb767b22
+          test "$(git hash-object CppProject/Generated/Scripts62.cpp)" = 00a2ae0dbcab3245f113c48b4e38bdd0d3bd3e6f
+          test "$(git hash-object CppProject/Generated/Scripts64.cpp)" = c3dffc5c86c0da15e7b8e50f9a2866bc0d6f525d
+          test "$(git hash-object CppProject/Generated/Scripts77.cpp)" = 1bca5c26361549d72b4c4915269ef268e4e10e6a
+          test "$(git hash-object CppProject/Generated/Scripts91.cpp)" = ea58c5fee3094cee1968c482a31c117f5c6991d8
+          test "$(git hash-object CppProject/Generated/Scripts98.cpp)" = b9e39a344dab9c5f1157c50816bb63c6702cea6a
+          test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git hash-object .github/workflows/editor-qa.yml)" = 8a44e0bc1dd2e29791f79ebbec89e137f21ded70
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
+          #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          build_type=RelWithDebInfo
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
+          fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native apple ownership and plain frame structure
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build-editor"
+          for kind in filled plain structure; do
+            root="$RUNNER_TEMP/native-plain-frame/$kind"
+            mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+            chmod 700 "$root/runtime"
+            fixture="$kind"
+            if [ "$kind" = structure ]; then
+              fixture=plain
+              python3 "$GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root" structure
+              export MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT=structure
+            else
+              python3 "$GITHUB_WORKSPACE/tests/native_${kind}_frame_fixture.py" "$root"
+              unset MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT
+            fi
+            export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+            export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+            export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+            export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+            export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+            unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+            status=0
+            env MINEIMATOR_NATIVE_${fixture^^}_FRAME_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
+              -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+            cat "$root/bench.log"
+            if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+            if [ "$kind" = filled ]; then
+              test "$status" = 0
+              test "$(grep -Fxc 'native filled frame sync actual import one undo restores exact object counts' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame sync redo regenerated actual apple' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame sync re-extracted actual apple and authored child preserved after reopen' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame sync older import history slot and later independent replay exact' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame sync whole scenery duplicate remaps generated ownership and exact undo redo IDs' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame sync selected-object collision remaps both save IDs and preserves original through undo redo' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async actual import one undo restores exact object counts' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async redo regenerated actual apple' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async re-extracted actual apple and authored child preserved after reopen' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async older import history slot and later independent replay exact' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async whole scenery duplicate remaps generated ownership and exact undo redo IDs' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame async selected-object collision remaps both save IDs and preserves original through undo redo' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native filled frame actual import redo, filter, re-extract and reopen passed' "$root/bench.log")" = 1
+            else
+              test "$status" = 0
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=import frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=redo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=filter-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=re-extract frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=duplicate-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=final-reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_UNDO case=sync counts=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_REOPEN case=sync ids=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_EXTENDED case=sync filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=import frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=redo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=filter-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=re-extract frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=duplicate-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=final-reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_UNDO case=async counts=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_REOPEN case=async ids=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_EXTENDED case=async filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_EXPORT case=sync links=2 children=2 authored=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=sync stage=rig-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_REDO case=sync linked=2 remapped=2 children=2 authored=1 original=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_REOPEN case=sync linked=2 remapped=2 children=2 authored=1 original=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_EXPORT case=async links=2 children=2 authored=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME case=async stage=rig-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_REDO case=async linked=2 remapped=2 children=2 authored=1 original=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_RIG_REOPEN case=async linked=2 remapped=2 children=2 authored=1 original=1 source=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'PLAIN_FRAME_RESULT exact=1' "$root/bench.log")" = 1
+              test "$(grep -Fxc 'native plain frame actual import and lifecycle exact passed' "$root/bench.log")" = 1
+              format=sponge
+              if [ "$kind" = structure ]; then format=structure; fi
+              for layout in sync async; do
+                test "$(grep -Fxc "PLAIN_FRAME_FORMAT case=$layout kind=$format typed=1 source=1" "$root/bench.log")" = 1
+              done
+              test "$(grep -c '^PLAIN_FRAME case=' "$root/bench.log")" = 16
+              ! grep -q '^native plain frame failed:' "$root/bench.log"
+            fi
+          done
+      - name: save native gl plain frame evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-plain-frame-structure
+          path: |
+            ${{ runner.temp }}/native-plain-frame/**/*.log
+            ${{ runner.temp }}/native-plain-frame/**/*.schem
+            ${{ runner.temp }}/native-plain-frame/**/*.nbt
+            ${{ runner.temp }}/native-plain-frame/**/*.miproject
+            ${{ runner.temp }}/native-plain-frame/**/*.miobject
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((git rev-parse HEAD) -ne $env:PINNED_SOURCE_SHA) { throw "wrong pinned source commit" }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '2e0717bd58548a5210542737a7dee9c8717f0e9a') { throw "wrong exact source: tests/world_lifecycle.cpp" }
+          if ((git hash-object tests/native_plain_frame_fixture.py) -ne 'ca88d18f573211d55f5e3ab60110330301ddbb7f') { throw "wrong exact source: tests/native_plain_frame_fixture.py" }
+          if ((git hash-object tests/native_filled_frame_fixture.py) -ne 'c9759a395083cba96835b6ffb1e4f6fcf68dd1c1') { throw "wrong exact source: tests/native_filled_frame_fixture.py" }
+          if ((git hash-object tests/mcp_world_export.py) -ne 'e9c3a906b7169c90f3e0c1bb35c320ff6fd823b8') { throw "wrong exact source: tests/mcp_world_export.py" }
+          if ((git hash-object CppProject/World/SceneryAttachmentOwnership.hpp) -ne 'b5882ebbaba0eedd34f4febc4125c87d28fcea11') { throw "wrong exact source: CppProject/World/SceneryAttachmentOwnership.hpp" }
+          if ((git hash-object CppProject/Generated/Scripts.hpp) -ne '27be9267181e3892db75bf6ee5b239b4186daca6') { throw "wrong exact source: CppProject/Generated/Scripts.hpp" }
+          if ((git hash-object CppProject/Generated/Scripts10.cpp) -ne 'e4410aad76ca4ab1391d38dd126ff2950e4535c3') { throw "wrong exact source: CppProject/Generated/Scripts10.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts30.cpp) -ne '81c9813f4f50d9f77d7ad81465168e00fa7ff957') { throw "wrong exact source: CppProject/Generated/Scripts30.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts36.cpp) -ne 'e7d29d6ac91ee1813bfe23e0de7b61bb800173a1') { throw "wrong exact source: CppProject/Generated/Scripts36.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts60.cpp) -ne 'f72e5025b85cab0b385832d8f09dad0dfb767b22') { throw "wrong exact source: CppProject/Generated/Scripts60.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts62.cpp) -ne '00a2ae0dbcab3245f113c48b4e38bdd0d3bd3e6f') { throw "wrong exact source: CppProject/Generated/Scripts62.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts64.cpp) -ne 'c3dffc5c86c0da15e7b8e50f9a2866bc0d6f525d') { throw "wrong exact source: CppProject/Generated/Scripts64.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts77.cpp) -ne '1bca5c26361549d72b4c4915269ef268e4e10e6a') { throw "wrong exact source: CppProject/Generated/Scripts77.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts91.cpp) -ne 'ea58c5fee3094cee1968c482a31c117f5c6991d8') { throw "wrong exact source: CppProject/Generated/Scripts91.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts98.cpp) -ne 'b9e39a344dab9c5f1157c50816bb63c6702cea6a') { throw "wrong exact source: CppProject/Generated/Scripts98.cpp" }
+          if ((git hash-object Assets/Data/Minecraft/26.4.midata) -ne 'd0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec') { throw "wrong exact source: Assets/Data/Minecraft/26.4.midata" }
+          if ((git hash-object .github/workflows/editor-qa.yml) -ne '8a44e0bc1dd2e29791f79ebbec89e137f21ded70') { throw "wrong exact source: .github/workflows/editor-qa.yml" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d apple ownership and plain frame structure
+        timeout-minutes: 75
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "$env:RUNNER_TEMP\native-plain-frame"
+          foreach ($kind in @("filled","plain","structure")) {
+            $root = Join-Path $base $kind
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            $fixture=$kind
+            if ($kind -eq "structure") {
+              $fixture="plain"
+              python "$env:GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root" structure
+              $env:MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT="structure"
+            } else {
+              python "$env:GITHUB_WORKSPACE/tests/native_${kind}_frame_fixture.py" "$root"
+              Remove-Item Env:MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT -ErrorAction SilentlyContinue
+            }
+            if ($LASTEXITCODE -ne 0) { throw "fixture generation failed" }
+            $install = Join-Path $root "install"
+            Copy-Item -LiteralPath "$env:RUNNER_TEMP\editor-install" -Destination $install -Recurse
+            $app = Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+            $profile = Join-Path $root "profile"
+            $env:HOME = $profile
+            $env:USERPROFILE = $profile
+            $env:APPDATA = Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+            $env:TEMP = Join-Path $profile "temp"
+            $env:TMP = $env:TEMP
+            $env:HOMEDRIVE = [System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH = $profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            }
+            $env:QT_HASH_SEED = "0"
+            $env:QT_SCALE_FACTOR = "1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+            $env:ALSOFT_DRIVERS = "null"
+            Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+            $name = "MINEIMATOR_NATIVE_$($fixture.ToUpperInvariant())_FRAME_ROOT"
+            Set-Item -Path "Env:$name" -Value $root
+            $stderr=Join-Path $root "editor-error.log"
+            $stdout=Join-Path $root "editor-out.log"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $startupLog = Join-Path $install "logs\latest.log"
+              $startupDeadline = [Diagnostics.Stopwatch]::StartNew()
+              $ready = $false
+              do {
+                if (Test-Path -LiteralPath $startupLog) {
+                  $snapshot = Get-Content -Raw -LiteralPath $startupLog -ErrorAction SilentlyContinue
+                  if ($snapshot -match 'Graphics API: D3D11' -and $snapshot -match 'Resources loaded') { $ready = $true; break }
+                }
+                if ($proc.HasExited) { break }
+                Start-Sleep -Milliseconds 500
+              } while ($startupDeadline.ElapsedMilliseconds -lt 1200000)
+              if (!$ready) { throw "native $kind frame did not complete D3D11 startup" }
+              Write-Output "D3D11 resources ready for $kind frame after $($startupDeadline.ElapsedMilliseconds) ms"
+              if (!$proc.WaitForExit(240000)) { throw "native $kind frame timed out after resources ready" }
+              $records=(Get-Content -Raw -LiteralPath $stderr) -split '\r?\n'
+              if ($kind -eq "filled") {
+                if ($proc.ExitCode -ne 0) { throw "apple ownership failed: $($proc.ExitCode)" }
+                foreach ($marker in @(
+                  'native filled frame sync actual import one undo restores exact object counts',
+                  'native filled frame sync redo regenerated actual apple',
+                  'native filled frame sync re-extracted actual apple and authored child preserved after reopen',
+                  'native filled frame sync older import history slot and later independent replay exact',
+                  'native filled frame sync whole scenery duplicate remaps generated ownership and exact undo redo IDs',
+                  'native filled frame sync selected-object collision remaps both save IDs and preserves original through undo redo',
+                  'native filled frame async actual import one undo restores exact object counts',
+                  'native filled frame async redo regenerated actual apple',
+                  'native filled frame async re-extracted actual apple and authored child preserved after reopen',
+                  'native filled frame async older import history slot and later independent replay exact',
+                  'native filled frame async whole scenery duplicate remaps generated ownership and exact undo redo IDs',
+                  'native filled frame async selected-object collision remaps both save IDs and preserves original through undo redo',
+                  'native filled frame actual import redo, filter, re-extract and reopen passed'
+                )) {
+                  if (($records -ceq $marker).Count -ne 1) { throw "missing or duplicate apple marker $marker" }
+                }
+              } else {
+                if ($proc.ExitCode -ne 0) { throw "wrong plain frame structure exit: $($proc.ExitCode)" }
+                foreach ($marker in @(
+                  'PLAIN_FRAME case=sync stage=import frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=redo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=filter-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=re-extract frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=duplicate-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=sync stage=final-reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME_UNDO case=sync counts=1',
+                  'PLAIN_FRAME_REOPEN case=sync ids=1 source=1',
+                  'PLAIN_FRAME_EXTENDED case=sync filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1',
+                  'PLAIN_FRAME case=async stage=import frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=redo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=filter-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=re-extract frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=duplicate-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME case=async stage=final-reopen frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_FRAME_UNDO case=async counts=1',
+                  'PLAIN_FRAME_REOPEN case=async ids=1 source=1',
+                  'PLAIN_FRAME_EXTENDED case=async filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1',
+                  'PLAIN_RIG_EXPORT case=sync links=2 children=2 authored=1 source=1',
+                  'PLAIN_FRAME case=sync stage=rig-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_RIG_REDO case=sync linked=2 remapped=2 children=2 authored=1 original=1 source=1',
+                  'PLAIN_RIG_REOPEN case=sync linked=2 remapped=2 children=2 authored=1 original=1 source=1',
+                  'PLAIN_RIG_EXPORT case=async links=2 children=2 authored=1 source=1',
+                  'PLAIN_FRAME case=async stage=rig-undo frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1',
+                  'PLAIN_RIG_REDO case=async linked=2 remapped=2 children=2 authored=1 original=1 source=1',
+                  'PLAIN_RIG_REOPEN case=async linked=2 remapped=2 children=2 authored=1 original=1 source=1',
+                  'PLAIN_FRAME_RESULT exact=1',
+                  'native plain frame actual import and lifecycle exact passed'
+                )) {
+                  if (($records -ceq $marker).Count -ne 1) { throw "missing or duplicate plain frame marker $marker" }
+                }
+                $format=if ($kind -eq "structure") {"structure"} else {"sponge"}
+                foreach ($layout in @("sync","async")) {
+                  $marker="PLAIN_FRAME_FORMAT case=$layout kind=$format typed=1 source=1"
+                  if (($records -ceq $marker).Count -ne 1) { throw "missing typed source-format marker $marker" }
+                }
+                if (($records -cmatch '^PLAIN_FRAME case=').Count -ne 16 -or ($records -cmatch '^native plain frame failed:').Count -ne 0) { throw "wrong plain frame inventory" }
+              }
+              $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            } finally {
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              $proc.WaitForExit()
+              Remove-Item -Path "Env:$name"
+              Get-Content -LiteralPath $stderr -Tail 240 -ErrorAction SilentlyContinue
+              if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+                Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+              }
+            }
+          }
+      - name: save native d3d plain frame evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-plain-frame-structure
+          path: |
+            ${{ runner.temp }}/native-plain-frame/*/*.log
+            ${{ runner.temp }}/native-plain-frame/**/*.schem
+            ${{ runner.temp }}/native-plain-frame/**/*.nbt
+            ${{ runner.temp }}/native-plain-frame/**/*.miproject
+            ${{ runner.temp }}/native-plain-frame/**/*.miobject
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

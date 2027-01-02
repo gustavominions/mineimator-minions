@@ -362,6 +362,46 @@ namespace CppProject
 		generatedAmount++;
 	}
 
+	static void CopyRegionMeshBalanced(Region::MeshData& mData, Chunk* const (&chunks)[REGION_CHUNKS], uint8_t m,
+		IntType oldVertices, IntType oldIndices, IntType copyBytes, int copyThreads)
+	{
+		Chunk::Mesh* work[REGION_CHUNKS];
+		size_t count = 0;
+		for (Chunk* chunk : chunks)
+			if (chunk && chunk->meshes[m].indices.Size())
+				work[count++] = &chunk->meshes[m];
+
+		const auto prefix = [&](const Chunk::Mesh* part) {
+			return uint64_t(part->vertexOffset - oldVertices) * sizeof(WorldVertex) +
+				uint64_t(part->indexOffset - oldIndices) * sizeof(uint32_t);
+		};
+		const auto cut = [&](int worker, int team) -> size_t {
+			if (!worker) return 0;
+			if (worker == team) return count;
+			const uint64_t total = uint64_t(copyBytes);
+			const uint64_t target = (total / team) * worker + (total % team) * worker / team;
+			size_t pos = std::lower_bound(work, work + count, target,
+				[&](const Chunk::Mesh* part, uint64_t value) { return prefix(part) < value; }) - work;
+			if (pos && target - prefix(work[pos - 1]) <= (pos == count ? total : prefix(work[pos])) - target)
+				--pos;
+			return pos;
+		};
+		#pragma omp parallel num_threads(copyThreads)
+		{
+			const int worker = omp_get_thread_num(), team = omp_get_num_threads();
+			const size_t end = cut(worker + 1, team);
+			for (size_t i = cut(worker, team); i < end; ++i)
+			{
+				Chunk::Mesh& chunkMesh = *work[i];
+				CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
+					chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
+					chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
+				chunkMesh.vertices.Clear();
+				chunkMesh.indices.Clear();
+			}
+		}
+	}
+
 	void Region::UpdateMesh()
 	{
 		if (updateBuffers)
@@ -402,6 +442,10 @@ namespace CppProject
 			const IntType copyBytes = (mData.numVertices - oldVertices) * IntType(sizeof(WorldVertex)) +
 				(mData.numIndices - oldIndices) * IntType(sizeof(uint32_t));
 			const int copyThreads = std::min(omp_get_max_threads(), 4);
+			if (copyBytes >= 4 * 1024 * 1024 && copyThreads > 1)
+				CopyRegionMeshBalanced(mData, chunks, m, oldVertices, oldIndices, copyBytes, copyThreads);
+			else
+			{
 			#pragma omp parallel for schedule(static) if(copyBytes >= 4 * 1024 * 1024 && copyThreads > 1) num_threads(copyThreads)
 			for (int16_t i = 0; i < REGION_CHUNKS; i++)
 			{
@@ -418,6 +462,7 @@ namespace CppProject
 					chunkMesh.vertices.Clear();
 					chunkMesh.indices.Clear();
 				}
+			}
 			}
 			for (int16_t i = 0; i < REGION_CHUNKS; i++)
 				if (chunks[i])

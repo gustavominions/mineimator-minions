@@ -221,8 +221,14 @@ namespace CppProject
 					
 					if (static_cast<obj_particle_template*>(Obj(ptemp))->animated > 0)
 					{
-						for (IntType j = IntType(0); j < static_cast<obj_particle_template*>(Obj(ptemp))->frames; j++)
-							ds_list_add({ static_cast<obj_particle_template*>(Obj(ptemp))->texture_list, static_cast<obj_particle_template*>(Obj(ptemp))->texture_name + /*"_"*/ STR(22) + string(j) });
+						auto* particle = static_cast<obj_particle_template*>(Obj(ptemp));
+						const bool letterSuffix = value_get_real(DsMap(tempmap).Value(StringType("letter_suffix")), false) > 0 &&
+							particle->frames <= IntType(26);
+						for (IntType j = IntType(0); j < particle->frames; j++)
+						{
+							const StringType suffix = letterSuffix ? StringType(QString(QChar('a' + int(j)))) : string(j);
+							ds_list_add({ particle->texture_list, particle->texture_name + /*"_"*/ STR(22) + suffix });
+						}
 					}
 					else
 						ds_list_add({ static_cast<obj_particle_template*>(Obj(ptemp))->texture_list, static_cast<obj_particle_template*>(Obj(ptemp))->texture_name });

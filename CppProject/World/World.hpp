@@ -565,6 +565,12 @@ namespace CppProject
 			IntType vertexOffset, indexOffset; // Offset in region mesh
 		} meshes[Region::MeshTypeAmount];
 
+		struct PreviewMeshProfile
+		{
+			uint64_t prepNs = 0, faceNs = 0, triangleNs = 0, inspectNs = 0;
+			uint64_t faceBytes = 0, vertexBytes = 0, deadFaceBytes = 0, deadVertexBytes = 0;
+		} previewMeshProfile;
+
 		IntType faceDataSizeX, faceDataSizeXZ, faceDataSizeTotal;
 		IntType vertexDataSizeX, vertexDataSizeXZ, vertexDataSizeTotal;
 	};
@@ -590,6 +596,8 @@ namespace CppProject
 
 		// Generate the faces of a solid/transparent block in the section.
 		void GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
+		static void SetPreviewFaceMasksBenchmark(bool packed);
+		void GenerateFacesScalar(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Returns the preview state of a block in the section or region.
 		PreviewState GetPreviewState(const WorldVec& pos, Region::GenerateMode mode);

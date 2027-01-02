@@ -2,6 +2,7 @@
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
+#include <chrono>
 
 namespace CppProject
 {
@@ -274,6 +275,12 @@ namespace CppProject
 
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		previewMeshProfile = {};
+		using ProfileClock = std::chrono::steady_clock;
+		auto elapsed = [](ProfileClock::time_point begin, ProfileClock::time_point end) {
+			return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
+		};
+		const auto prepBegin = ProfileClock::now();
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -404,22 +411,44 @@ namespace CppProject
 					if (section->preview.hasBlocks && (m != Region::TRANSPARENT || section->preview.hasTransparent))
 					{
 						mesh.faceData[s] = PreparePreviewData(scratch[m].faceData[s], faceDataSizeTotal);
+						previewMeshProfile.faceBytes += uint64_t(faceDataSizeTotal) * sizeof(FaceData);
 
 						// Allocate vertex data for this section and next (to support Y=16 vertices outside section)
 						if (!mesh.vertexData[s])
+						{
 							mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
+							previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
+						}
 
 						mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
+						previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
 					}
 				}
 			}
 		}
 
+		const auto faceBegin = ProfileClock::now();
+		previewMeshProfile.prepNs = elapsed(prepBegin, faceBegin);
 		// Generate block faces
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
 				if (section->preview.hasBlocks)
 					section->GenerateFaces(mode, startPos, endPos);
+
+		const auto inspectBegin = ProfileClock::now();
+		previewMeshProfile.faceNs = elapsed(faceBegin, inspectBegin);
+		for (const Mesh& mesh : meshes)
+		{
+			for (int s = 0; s < CHUNK_SECTIONS; ++s)
+				if (mesh.faceData[s] && !mesh.faceDirections[s])
+					previewMeshProfile.deadFaceBytes += uint64_t(faceDataSizeTotal) * sizeof(FaceData);
+			for (int s = 0; s <= CHUNK_SECTIONS; ++s)
+				if (mesh.vertexData[s] && !(s < CHUNK_SECTIONS && mesh.faceDirections[s]) &&
+					!(s > 0 && mesh.faceDirections[s - 1]))
+					previewMeshProfile.deadVertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
+		}
+		const auto triangleBegin = ProfileClock::now();
+		previewMeshProfile.inspectNs = elapsed(inspectBegin, triangleBegin);
 
 		for (Mesh& mesh : meshes)
 		{
@@ -453,6 +482,7 @@ namespace CppProject
 			for (VertexData*& data : mesh.vertexData)
 				data = nullptr;
 		}
+		previewMeshProfile.triangleNs = elapsed(triangleBegin, ProfileClock::now());
 	}
 
 	void Chunk::GenerateFaceTriangles(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)

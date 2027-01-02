@@ -430,6 +430,7 @@ namespace CppProject
 			new_shader(/*"shader_color_camera"*/ STR(3865));
 			new_shader(/*"shader_color_fog"*/ STR(3866));
 			new_shader(/*"shader_color_fog_lights"*/ STR(3867));
+			new_shader(StringType("shader_planar_capture"));
 			new_shader(/*"shader_depth"*/ STR(3868));
 			new_shader(/*"shader_depth_ortho"*/ STR(3869));
 			new_shader(/*"shader_depth_point"*/ STR(3870));
@@ -596,24 +597,33 @@ namespace CppProject
 			new_shader_uniform(self, e_uniform_GAMMA);
 		}
 		
-		withOne (obj_shader, DsMap(global::shader_map).Value(ID_shader_color_fog_lights), self->id)
+		for (const IntType shaderId : { ID_shader_color_fog_lights, ID_shader_planar_capture })
 		{
-			shader_startup_material_uniforms(ScopeAny(self));
-			new_shader_sampler(ScopeAny(self), e_sampler_GLINT_TEXTURE);
-			new_shader_uniform(self, e_uniform_GLINT_OFFSET);
-			new_shader_uniform(self, e_uniform_GLINT_SIZE);
-			new_shader_uniform(self, e_uniform_GLINT_ENABLED);
-			new_shader_uniform(self, e_uniform_GLINT_STRENGTH);
-			new_shader_uniform(self, e_uniform_IS_GROUND);
-			new_shader_uniform(self, e_uniform_IS_SKY);
-			new_shader_uniform(self, e_uniform_LIGHT_AMOUNT);
-			new_shader_uniform(self, e_uniform_SUN_DIRECTION);
-			new_shader_uniform(self, e_uniform_LIGHT_DATA);
-			new_shader_uniform(self, e_uniform_AMBIENT_COLOR);
-			new_shader_uniform(self, e_uniform_FALLBACK_COLOR);
-			new_shader_uniform(self, e_uniform_TONEMAPPER);
-			new_shader_uniform(self, e_uniform_EXPOSURE);
-			new_shader_uniform(self, e_uniform_GAMMA);
+			withOne (obj_shader, DsMap(global::shader_map).Value(shaderId), self->id)
+			{
+				shader_startup_material_uniforms(ScopeAny(self));
+				new_shader_sampler(ScopeAny(self), e_sampler_GLINT_TEXTURE);
+				new_shader_uniform(self, e_uniform_GLINT_OFFSET);
+				new_shader_uniform(self, e_uniform_GLINT_SIZE);
+				new_shader_uniform(self, e_uniform_GLINT_ENABLED);
+				new_shader_uniform(self, e_uniform_GLINT_STRENGTH);
+				new_shader_uniform(self, e_uniform_IS_GROUND);
+				new_shader_uniform(self, e_uniform_IS_SKY);
+				new_shader_uniform(self, e_uniform_LIGHT_AMOUNT);
+				new_shader_uniform(self, e_uniform_SUN_DIRECTION);
+				new_shader_uniform(self, e_uniform_LIGHT_DATA);
+				new_shader_uniform(self, e_uniform_AMBIENT_COLOR);
+				new_shader_uniform(self, e_uniform_FALLBACK_COLOR);
+				new_shader_uniform(self, e_uniform_TONEMAPPER);
+				new_shader_uniform(self, e_uniform_EXPOSURE);
+				new_shader_uniform(self, e_uniform_GAMMA);
+				if (shaderId == ID_shader_planar_capture)
+				{
+					self->script = ID_shader_color_fog_lights_set;
+					new_shader_uniform(self, e_uniform_PLANAR_CLIP_NORMAL);
+					new_shader_uniform(self, e_uniform_PLANAR_CLIP_ORIGIN);
+				}
+			}
 		}
 		
 		withOne (obj_shader, DsMap(global::shader_map).Value(ID_shader_depth), self->id)

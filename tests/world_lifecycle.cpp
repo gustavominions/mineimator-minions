@@ -15866,6 +15866,121 @@ namespace CppProject
 		}
 	}
 
+	static void RunNativeLegacySkinMapProbe()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_LEGACY_SKIN_ROOT");
+		if (root.isEmpty() || !global::_app || load_active() || global::_app->window_state!="")
+			return;
+		const QDir directory(root);
+		try
+		{
+			for (const char* pack:{"legacy","modern","squareblank"})
+			for (const char* phase:{"cold","reopen"})
+			{
+				const QString label=QString(pack)+"-"+phase;
+				const QString report=directory.filePath(label+".json");
+				if (!QFileInfo::exists(directory.filePath(label+".request")) || QFileInfo::exists(report))
+					continue;
+				obj_resource* resource=nullptr;
+				const QString filename=QString(pack)+".zip";
+				for (IntType id:Object::GetAll(ID_obj_resource))
+				{
+					auto* candidate=ObjTypeOpt(obj_resource,id);
+					if (candidate && candidate->type==e_res_type_PACK && candidate->filename.ToStr().QStr()==filename)
+					{
+						if (resource) throw QString("duplicate legacy skin fixture pack");
+						resource=candidate;
+					}
+				}
+				if (!resource || !resource->ready) continue;
+				obj_resource* skin=nullptr;
+				for (IntType id:Object::GetAll(ID_obj_resource))
+				{
+					auto* candidate=ObjTypeOpt(obj_resource,id);
+					if (candidate && candidate->type==e_res_type_SKIN && candidate->filename.ToStr().QStr()==QString(pack)+".png")
+					{
+						if (skin) throw QString("duplicate native standalone skin");
+						skin=candidate;
+					}
+				}
+				if (!skin || !skin->ready) continue;
+				if (!(skin->player_skin>0)) throw QString("standalone native player_skin conversion not authored");
+				const bool legacy=QString(pack)=="legacy";
+				const bool squareblank=QString(pack)=="squareblank";
+				QImage input(directory.filePath(QString(pack)+".png"));
+				input=input.convertToFormat(QImage::Format_RGBA8888);
+				if (input.size()!=QSize(64,legacy?32:64)) throw QString("invalid fixture skin source");
+				QImage expected(64,64,QImage::Format_RGBA8888);
+				expected.fill(Qt::transparent);
+				for (int y=0;y<input.height();++y)
+					for (int x=0;x<64;++x) expected.setPixelColor(x,y,input.pixelColor(x,y));
+				const QImage unconverted=expected.copy();
+				if (legacy || squareblank)
+				{
+					const int rects[][6]={
+						{28,52,0,20,4,12},{24,52,4,20,4,12},{20,52,8,20,4,12},{32,52,12,20,4,12},
+						{24,48,4,16,4,4},{28,48,8,16,4,4},
+						{44,52,40,20,4,12},{40,52,44,20,4,12},{36,52,48,20,4,12},{48,52,52,20,4,12},
+						{40,48,44,16,4,4},{44,48,48,16,4,4}};
+					for (const auto& rect:rects)
+						for (int y=0;y<rect[5];++y)
+							for (int x=0;x<rect[4];++x)
+								expected.setPixelColor(rect[0]-1-x,rect[1]+y,input.pixelColor(rect[2]+x,rect[3]+y));
+				}
+				QJsonObject result{{"pack",filename},{"phase",QString(phase)},{"save_id",resource->save_id.ToStr().QStr()},
+					{"cache",bool(resource->pack_cache_loaded)},{"skin_id",skin->save_id.ToStr().QStr()}};
+				const IntType maps[]={resource->model_texture_map,resource->model_texture_material_map,resource->model_texture_normal_map};
+				const char* names[]={"diffuse","material","normal","standalone","ordinary"};
+				IntType ids[5];
+				for (int k=0;k<5;++k)
+				{
+					const IntType id=k==3?IntType(skin->model_texture):
+						k==4?DsMap(maps[0]).Value(StringType("entity/zombie/zombie")).ToInt():
+						DsMap(maps[k]).Value(StringType("entity/player/wide/steve")).ToInt();
+					ids[k]=id;
+					const QImage& oracle=(k==4 || (squareblank && k<3))?unconverted:expected;
+					if (!sprite_exists(id)) throw QString("native legacy skin map missing: ")+names[k];
+					const QString path=directory.filePath(label+"-"+names[k]+".png");
+					if (QFileInfo::exists(path)) throw QString("native skin output already exists: ")+path;
+					texture_export(id,StringType(path));
+					QImage image(path);
+					image=image.convertToFormat(QImage::Format_RGBA8888);
+					if (image.isNull()) throw QString("native skin output unreadable");
+					int mismatch=0,lower=0,lowerMismatch=0;
+					if (image.size()!=oracle.size()) mismatch=lowerMismatch=-1;
+					else for (int y=0;y<64;++y)
+						for (int x=0;x<64;++x)
+						{
+							const bool differs=image.pixelColor(x,y)!=oracle.pixelColor(x,y);
+							if (differs) ++mismatch;
+							if (y>=32)
+							{
+								if (image.pixelColor(x,y).alpha()>0) ++lower;
+								if (differs) ++lowerMismatch;
+							}
+						}
+					result[QString(names[k])]=QJsonObject{{"width",image.width()},{"height",image.height()},
+						{"mismatch",mismatch},{"lower_nonzero",lower},{"lower_mismatch",lowerMismatch}};
+				}
+				result["shared_pack_maps"]=ids[0]==ids[1] && ids[0]==ids[2];
+				result["ordinary_shared_with_pack"]=ids[0]==ids[4];
+				QFile out(report);
+				const QByteArray bytes=QJsonDocument(result).toJson(QJsonDocument::Compact);
+				if (!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size())
+					throw QString("cannot write native skin report");
+				out.close();
+				std::fprintf(stderr,"native legacy skin map case %s %s\n",qPrintable(label),bytes.constData());
+				std::fflush(stderr);
+			}
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native legacy skin map fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+	}
+
 	static void RunNativeTrimPaletteProbe()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT");
@@ -17665,6 +17780,7 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeScenerySelectionLifecycleTest())
 			return;
 		RunNativeTrimPaletteProbe();
+		RunNativeLegacySkinMapProbe();
 		RunNativeAuthoredPotExportProbe();
 		if (RunNativeSmokeBakeDirtyTest())
 			return;

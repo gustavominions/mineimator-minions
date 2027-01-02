@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QImageReader>
 #include <QStringBuilder>
 #include <QtEndian>
 
@@ -504,27 +505,36 @@ namespace CppProject
 		}
 	}
 
-	IntType res_load_pack_model_texture(StringType filename, IntType sharedTextures)
+	IntType res_load_pack_model_texture(StringType filename, IntType sharedTextures, BoolType wideSkin)
 	{
+		const QSize size = wideSkin ? QImageReader(filename.QStr()).size() : QSize();
+		const bool convert = wideSkin && size.width() >= 64 && size.width() % 64 == 0 &&
+			size.height() == size.width() / 2;
+		auto load = [&]() { return convert ? res_load_player_skin(filename) : texture_create_square(filename); };
 		Map* textures = FindMap(sharedTextures);
 		QFile file(filename.QStr());
 		QCryptographicHash hash(QCryptographicHash::Sha256);
 		if (!textures || !file.open(QIODevice::ReadOnly) || !hash.addData(&file))
-			return texture_create_square(filename);
+			return load();
 
 		file.close();
 
 		// Load byte-identical model textures once per pack
-		const StringType key(QString::fromLatin1(hash.result().toHex()));
+		const StringType key((convert ? QStringLiteral("player:") : QString()) + QString::fromLatin1(hash.result().toHex()));
 		const auto existing = textures->map.constFind(key);
 		if (existing != textures->map.constEnd())
 			return existing.value().value.ToInt();
 
-		const IntType sprite = texture_create_square(filename);
+		const IntType sprite = load();
 		if (sprite_exists(sprite))
 			textures->Set(key, { sprite, 0 });
 
 		return sprite;
+	}
+
+	IntType res_load_pack_model_texture(StringType filename, IntType sharedTextures)
+	{
+		return res_load_pack_model_texture(filename, sharedTextures, false);
 	}
 
 	BoolType zip_is_resource_pack(StringType filename)

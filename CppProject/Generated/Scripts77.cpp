@@ -352,6 +352,7 @@ namespace CppProject
 			StringType fname, matfname, norfname;
 			IntType tex;
 			name = DsList(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->model_texture_list).Value(t);
+			const bool wideSkin = name == StringType("entity/player/wide/steve");
 			fname = global::load_assets_dir + mc_textures_directory + name + /*".png"*/ STR(15);
 			if (legacyTrimPalettes)
 			{
@@ -375,7 +376,7 @@ namespace CppProject
 				if (name == /*"entity/steve"*/ STR(3680))
 					tex = res_load_player_skin(fname);
 				else
-					tex = res_load_pack_model_texture(fname, sharedtextures);
+					tex = res_load_pack_model_texture(fname, sharedtextures, wideSkin);
 				
 			}
 			else
@@ -395,7 +396,7 @@ namespace CppProject
 				if (matfname == /*"entity/steve_s"*/ STR(3682))
 					tex = res_load_player_skin(matfname);
 				else
-					tex = res_load_pack_model_texture(matfname, sharedtextures);
+					tex = res_load_pack_model_texture(matfname, sharedtextures, wideSkin);
 				
 				sBool(pack_has_materials) = true;
 			}
@@ -408,7 +409,7 @@ namespace CppProject
 				if (norfname == /*"entity/steve_n"*/ STR(3683))
 					tex = res_load_player_skin(norfname);
 				else
-					tex = res_load_pack_model_texture(norfname, sharedtextures);
+					tex = res_load_pack_model_texture(norfname, sharedtextures, wideSkin);
 				
 				sBool(pack_has_normals) = true;
 			}

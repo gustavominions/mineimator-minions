@@ -36,12 +36,12 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
-          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne '5234e54d457a7baec67fcd1ef931668e94fa09af') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
+          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne 'af07ceeaf32e17a6bf03cdded1dc37ac249b860b') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
           if ((git hash-object CppProject/Render/VertexBufferRenderer.hpp) -ne '42653f18e585bf31b277b0a19132d3f46fafaad8') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.hpp" }
-          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne '06c2c5ceb4a6b38823634aaad65592f6e3902ada') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
+          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne '702d1a8cb96dcfbf0bea9e8f7390ffa717d91db9') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
           if ((git hash-object CppProject/Generated/Scripts73.cpp) -ne 'ae67f7a6f01de871e832d08f013acbf814383918') { throw "wrong stage source: CppProject/Generated/Scripts73.cpp" }
           if ((git hash-object tests/mcp_scene_geometry_profile.py) -ne '149250a40b40fed02d4a2b478290ecfaa060944f') { throw "wrong stage source: tests/mcp_scene_geometry_profile.py" }
-          if ((git hash-object tests/scene_geometry_profile_report.py) -ne 'f6a8fd56e4e51d105f315e041724b68d1d7c1a9a') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
+          if ((git hash-object tests/scene_geometry_profile_report.py) -ne 'de908833aa461168b0de0fd6aa361de961cbb2af') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
           if ((git hash-object CppProject/Render/GraphicsApiHandler.cpp) -ne '97c574350c2565bea479b91ce38ba30a7f9ac0db') { throw "wrong stage source: CppProject/Render/GraphicsApiHandler.cpp" }
           if ((git hash-object CppProject/Asset/VertexBuffer.cpp) -ne '140ee2713759eebf324cb84773e0cf428c5b0a68') { throw "wrong stage source: CppProject/Asset/VertexBuffer.cpp" }
           if ((git hash-object CppProject/Asset/Shader.cpp) -ne '130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3') { throw "wrong stage source: CppProject/Asset/Shader.cpp" }

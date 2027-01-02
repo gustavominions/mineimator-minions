@@ -19,7 +19,8 @@ FIELDS=("direct_draws","direct_objects","direct_vertices","direct_indices","dire
         "list_calls","list_rows","list_visible","transparent_rows",
         "class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
         "class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
-        "merged_created","merged_create_ns","merged_id_runs","merged_singleton_runs","homogeneous_draws","homogeneous_objects","homogeneous_duplicate_vertices","homogeneous_duplicate_indices","homogeneous_eligible_draws","homogeneous_eligible_objects","homogeneous_eligible_duplicate_vertices","homogeneous_eligible_duplicate_indices","homogeneous_eligible_created","homogeneous_probe_ns")
+        "merged_created","merged_create_ns","merged_id_runs","merged_singleton_runs","homogeneous_draws","homogeneous_objects","homogeneous_duplicate_vertices","homogeneous_duplicate_indices","homogeneous_eligible_draws","homogeneous_eligible_objects","homogeneous_eligible_duplicate_vertices","homogeneous_eligible_duplicate_indices","homogeneous_eligible_created","homogeneous_probe_ns",
+        "content_id_runs","content_singleton_runs","content_distinct_equal_adjacent","content_compare_calls","content_compare_requested_bytes","content_homogeneous_draws","content_homogeneous_objects","content_duplicate_vertices","content_duplicate_indices","content_eligible_draws","content_eligible_objects","content_eligible_duplicate_vertices","content_eligible_duplicate_indices","content_eligible_created","content_probe_ns")
 STAGES=("setup","jitter","prepasses","gbuffers","shadows","indirect_ssao","lighting","atmosphere","effects",
         "sample_output","resolve_post","outside_render_high")
 headers={}
@@ -65,6 +66,15 @@ for line in raw.decode("utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) els
         assert values["homogeneous_eligible_created"]<=min(values["merged_created"],values["homogeneous_eligible_draws"])
         for kind in ("vertices","indices"):
             assert values["homogeneous_eligible_duplicate_"+kind]<=values["homogeneous_duplicate_"+kind]<=values["merged_"+kind]
+        assert values["merged_draws"]<=values["content_id_runs"]<=values["merged_objects"]
+        assert values["content_singleton_runs"]<=values["content_id_runs"]
+        assert values["content_distinct_equal_adjacent"]<=values["merged_objects"]-values["merged_draws"]
+        assert values["content_eligible_draws"]<=values["content_homogeneous_draws"]<=values["merged_draws"]
+        assert values["content_eligible_objects"]<=values["content_homogeneous_objects"]<=values["merged_objects"]
+        assert values["content_eligible_created"]<=min(values["merged_created"],values["content_eligible_draws"])
+        for kind in ("vertices","indices"):
+            assert values["content_eligible_duplicate_"+kind]<=values["content_duplicate_"+kind]<=values["merged_"+kind]
+            assert values["homogeneous_eligible_duplicate_"+kind]<=values["content_eligible_duplicate_"+kind]
         ledger[key]=values
 
 all_samples=[sample for case in source["cases"] for sample in case["samples"]]
@@ -124,7 +134,9 @@ for case in source["cases"]:
                        "logical_index_bytes":indices*isize,"logical_vertex_bytes":vertices*vsize,"logical_bend_stream_bytes":bend*bsize,
                        "logical_geometry_bytes":logical,
                        "homogeneous_duplicate_geometry_bytes":stats["homogeneous_duplicate_vertices"]*vsize+stats["homogeneous_duplicate_indices"]*isize,
-                       "homogeneous_eligible_duplicate_geometry_bytes":stats["homogeneous_eligible_duplicate_vertices"]*vsize+stats["homogeneous_eligible_duplicate_indices"]*isize,"logical_rejected_bytes_if_probe_valid":rejected if valid else None,
+                       "homogeneous_eligible_duplicate_geometry_bytes":stats["homogeneous_eligible_duplicate_vertices"]*vsize+stats["homogeneous_eligible_duplicate_indices"]*isize,
+                       "content_duplicate_geometry_bytes":stats["content_duplicate_vertices"]*vsize+stats["content_duplicate_indices"]*isize,
+                       "content_eligible_duplicate_geometry_bytes":stats["content_eligible_duplicate_vertices"]*vsize+stats["content_eligible_duplicate_indices"]*isize,"logical_rejected_bytes_if_probe_valid":rejected if valid else None,
                        "rejected_index_fraction_if_probe_valid":stats["rejected_indices"]/indices if valid and indices else None,
                        "required_logical_payload_gb_per_s_at_60_frames":logical*60/1e9,
                        "conditional_cpu_copy_equivalent_ms":logical/bw*1000}
@@ -163,6 +175,9 @@ for row in results:
               "id_runs",s["counts_median"]["merged_id_runs"],"singleton_runs",s["counts_median"]["merged_singleton_runs"],
               "eligible_duplicate_bytes",s["homogeneous_eligible_duplicate_geometry_bytes"],"created",s["counts_median"]["merged_created"],
               "create_ns",s["counts_median"]["merged_create_ns"],"probe_ns",s["counts_median"]["homogeneous_probe_ns"],
+              "content_runs",s["counts_median"]["content_id_runs"],"content_distinct_equal_adjacent",s["counts_median"]["content_distinct_equal_adjacent"],
+              "content_homogeneous",s["counts_median"]["content_homogeneous_draws"],"content_eligible",s["counts_median"]["content_eligible_draws"],
+              "content_eligible_duplicate_bytes",s["content_eligible_duplicate_geometry_bytes"],"content_probe_ns",s["counts_median"]["content_probe_ns"],
               flush=True)
 assert all(positive.values()) and wind_off and max(wind_off)==0,("missing actual renderer path",positive,wind_off)
 print("native geometry profile verified paired exact images, all positive submission paths and diagnostic work ledgers")

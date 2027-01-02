@@ -84,7 +84,8 @@ namespace CppProject
 			ListCalls,ListRows,ListVisible,TransparentRows,
 			ClassRigidIndices,ClassWindIndices,ClassBendIndices,ClassUnknownIndices,ClassWaveIndices,
 			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,
-			MergedCreated,MergedCreateNs,MergedIdRuns,MergedSingletonRuns,HomogeneousDraws,HomogeneousObjects,HomogeneousDuplicateVertices,HomogeneousDuplicateIndices,HomogeneousEligibleDraws,HomogeneousEligibleObjects,HomogeneousEligibleDuplicateVertices,HomogeneousEligibleDuplicateIndices,HomogeneousEligibleCreated,HomogeneousProbeNs,SceneCount
+			MergedCreated,MergedCreateNs,MergedIdRuns,MergedSingletonRuns,HomogeneousDraws,HomogeneousObjects,HomogeneousDuplicateVertices,HomogeneousDuplicateIndices,HomogeneousEligibleDraws,HomogeneousEligibleObjects,HomogeneousEligibleDuplicateVertices,HomogeneousEligibleDuplicateIndices,HomogeneousEligibleCreated,HomogeneousProbeNs,
+			ContentIdRuns,ContentSingletonRuns,ContentDistinctEqualAdjacent,ContentCompareCalls,ContentCompareRequestedBytes,ContentHomogeneousDraws,ContentHomogeneousObjects,ContentDuplicateVertices,ContentDuplicateIndices,ContentEligibleDraws,ContentEligibleObjects,ContentEligibleDuplicateVertices,ContentEligibleDuplicateIndices,ContentEligibleCreated,ContentProbeNs,SceneCount
 		};
 		static constexpr const char* sceneNames[SceneCount] = {
 			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
@@ -96,7 +97,8 @@ namespace CppProject
 			"list_calls","list_rows","list_visible","transparent_rows",
 			"class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
 			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
-			"merged_created","merged_create_ns","merged_id_runs","merged_singleton_runs","homogeneous_draws","homogeneous_objects","homogeneous_duplicate_vertices","homogeneous_duplicate_indices","homogeneous_eligible_draws","homogeneous_eligible_objects","homogeneous_eligible_duplicate_vertices","homogeneous_eligible_duplicate_indices","homogeneous_eligible_created","homogeneous_probe_ns"
+			"merged_created","merged_create_ns","merged_id_runs","merged_singleton_runs","homogeneous_draws","homogeneous_objects","homogeneous_duplicate_vertices","homogeneous_duplicate_indices","homogeneous_eligible_draws","homogeneous_eligible_objects","homogeneous_eligible_duplicate_vertices","homogeneous_eligible_duplicate_indices","homogeneous_eligible_created","homogeneous_probe_ns",
+			"content_id_runs","content_singleton_runs","content_distinct_equal_adjacent","content_compare_calls","content_compare_requested_bytes","content_homogeneous_draws","content_homogeneous_objects","content_duplicate_vertices","content_duplicate_indices","content_eligible_draws","content_eligible_objects","content_eligible_duplicate_vertices","content_eligible_duplicate_indices","content_eligible_created","content_probe_ns"
 		};
 		static bool SceneEnabled() { return active && active->sceneProbe; }
 		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }

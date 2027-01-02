@@ -1,0 +1,267 @@
+name: native grass alias baseline
+
+on:
+  push:
+    branches: [export-integration]
+    paths:
+      - '.github/workflows/native-grass-alias-baseline-stage.yml'
+      - 'tests/world_lifecycle.cpp'
+
+env:
+  PINNED_SOURCE_SHA: 'cc8f82e203127b3ea54c038e462fd4b3cd4dbfe0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-grass-alias-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      SOURCE_MEDIA_KIT: 'false'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object tests/world_lifecycle.cpp)" = f7db29b99ee4be34ac6f2696dfde4b4e4c032b09
+          test "$(git hash-object CppProject/Generated/Scripts50.cpp)" = 29d4898136973841951f9a2e8b28e7e14b18c084
+          test "$(git hash-object CppProject/Generated/Scripts36.cpp)" = e03326e89da206f790897902e63488bc2493f3cc
+          test "$(git hash-object CppProject/World/World.cpp)" = 47e9d59444e0455a91af31d131e5c9a098acfdf2
+          test "$(git hash-object CppProject/World/Section.cpp)" = e70cee6140eb96fc385ab2c289107879e486b621
+          test "$(git hash-object CppProject/World/Chunk.cpp)" = de935ff705ac3bbce86c27c94e2268aa5be8794e
+          test "$(git hash-object CppProject/World/Region.cpp)" = 3548bda698c3c20b41dc257a09d0d953345e6f96
+          test "$(git hash-object CppProject/World/Schematic.cpp)" = 33311ab53c7f09a3e9a8991634f1b2567768ecba
+          test "$(git hash-object .github/workflows/editor-qa.yml)" = 1cbdfb2ac20518ad5ab100f920796a7646b03181
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: verify and build pinned media libraries
+        if: env.SOURCE_MEDIA_KIT == 'true'
+        run: |
+          set -euo pipefail
+          case "$QA_SCOPE" in full|render-export) ;; *) echo 'source media kit requires full or render-export QA' >&2; exit 1;; esac
+          test "$(uname -m)" = x86_64
+          sudo apt-get install -y --no-install-recommends nasm yasm gnupg curl
+          uname -m
+          cc --version
+          cc -dumpmachine
+          gcc --version
+          gcc -dumpmachine
+          make --version
+          pkg-config --version
+          nasm -v
+          yasm --version
+          git rev-parse HEAD
+          sources=CppProject/External/Sources
+          ffmpeg="$sources/ffmpeg-5.1.10.tar.xz"
+          x264="$sources/x264-master-0480cb05.tar.bz2"
+          test "$(git hash-object "$ffmpeg")" = 6bc4dac39fe2e6e33f8dd923157024a99bdd927a
+          test "$(git hash-object "$x264")" = 494b312e6a95637202b033f28363b592c1c39aab
+          keyring=$(mktemp -d)
+          trap 'rm -rf -- "$keyring"' EXIT
+          chmod 700 "$keyring"
+          curl --fail --silent --show-error --location https://ffmpeg.org/ffmpeg-devel.asc -o "$keyring/release.asc"
+          curl --fail --silent --show-error --location https://ffmpeg.org/releases/ffmpeg-5.1.10.tar.xz.asc -o "$keyring/release.sig"
+          gpg --homedir "$keyring" --batch --import "$keyring/release.asc"
+          gpg --homedir "$keyring" --batch --status-fd 1 --verify "$keyring/release.sig" "$ffmpeg" | tee "$keyring/verify.log"
+          awk '$2=="VALIDSIG" && ($3=="FCF986EA15E6E293A5644F10B4322F04D67658D8" || $NF=="FCF986EA15E6E293A5644F10B4322F04D67658D8") {ok=1} END {exit !ok}' "$keyring/verify.log"
+          sha256sum "$ffmpeg" "$x264"
+          media_root="$RUNNER_TEMP/media-kit"
+          MINEIMATOR_MEDIA_ROOT="$media_root" sh Setup.sh FFmpeg
+          external="$media_root/lib"
+          cat > "$RUNNER_TEMP/media-probe.c" <<'C'
+          #include <stdio.h>
+          #include <libavcodec/avcodec.h>
+          #include <libavcodec/version.h>
+          #include <libavformat/avformat.h>
+          #include <libavformat/version.h>
+          #include <libavutil/avutil.h>
+          #include <libavutil/version.h>
+          #include <libswscale/swscale.h>
+          #include <libswscale/version.h>
+          #include <libswresample/swresample.h>
+          #include <libswresample/version.h>
+          int main(void) {
+              const AVCodec* decoder=avcodec_find_decoder(AV_CODEC_ID_H264);
+              const AVCodec* encoder=avcodec_find_encoder(AV_CODEC_ID_H264);
+              const AVCodec* audio_decoder=avcodec_find_decoder(AV_CODEC_ID_AAC);
+              const AVCodec* audio_encoder=avcodec_find_encoder(AV_CODEC_ID_AAC);
+              if (!decoder || !encoder || !audio_decoder || !audio_encoder || !av_find_input_format("mov") || !av_guess_format("mp4",NULL,NULL)) return 1;
+              if (avcodec_version()!=LIBAVCODEC_VERSION_INT || avformat_version()!=LIBAVFORMAT_VERSION_INT) return 1;
+              if (avutil_version()!=LIBAVUTIL_VERSION_INT || swscale_version()!=LIBSWSCALE_VERSION_INT || swresample_version()!=LIBSWRESAMPLE_VERSION_INT) return 1;
+              printf("pinned media linked h264 decoder=%s encoder=%s mov=1 mp4=1\n",decoder->name,encoder->name);
+              printf("pinned media linked aac decoder=%s encoder=%s\n",audio_decoder->name,audio_encoder->name);
+              puts(avcodec_configuration());
+              return 0;
+          }
+          C
+          cc -O2 -I "$media_root/include" "$RUNNER_TEMP/media-probe.c" \
+            -Wl,--start-group "$external/libavformat.a" "$external/libavcodec.a" "$external/libswresample.a" "$external/libswscale.a" "$external/libavutil.a" "$external/libx264.a" -Wl,--end-group \
+            -lm -pthread -ldl -lz -o "$RUNNER_TEMP/media-probe"
+          "$RUNNER_TEMP/media-probe"
+          git diff --exit-code -- CppProject/External/Linux
+          test -z "$(git status --porcelain -- CppProject/External/Linux)"
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          build_type=RelWithDebInfo
+          media_args=()
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            media_root="$RUNNER_TEMP/media-kit"
+            media_args=(-DMINEIMATOR_MEDIA_ROOT="$media_root")
+          fi
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS" "${media_args[@]}"
+          if [ "$SOURCE_MEDIA_KIT" = true ]; then
+            grep -F "$media_root/include" build-editor/CMakeFiles/Mine-imator.dir/flags.make
+            for library in libavformat.a libavcodec.a libavutil.a libswscale.a libswresample.a libx264.a; do
+              grep -Fq "$media_root/lib/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt
+              if grep -Fq "CppProject/External/Linux/$library" build-editor/CMakeFiles/Mine-imator.dir/link.txt; then
+                echo "legacy archive mixed into source media link: $library" >&2
+                exit 1
+              fi
+            done
+            echo "native media root uses matching headers and all six source archives"
+          fi
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native grass alias baseline
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/grass-alias-baseline.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          status=0
+          MINEIMATOR_NATIVE_GRASS_ALIAS_TEST=1 MINEIMATOR_RETAIN_GRASS_ALIAS=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || status=$?
+          tail -240 "$run/editor.log"
+          test "$status" = 1
+          grep -Fx 'GRASS_ALIAS_RENDER case=air preview=0 geometry_short=0 pixels_short=0 geometry_air=1 pixels_air=1' "$run/editor.log"
+          grep -Fx 'GRASS_ALIAS_RENDER case=short preview=1 geometry_short=1 pixels_short=1 geometry_air=0 pixels_air=0' "$run/editor.log"
+          grep -Fx 'GRASS_ALIAS_RENDER case=old preview=0 geometry_short=0 pixels_short=0 geometry_air=1 pixels_air=1' "$run/editor.log"
+          for label in air short old; do
+            grep -Fx "GRASS_ALIAS_LIFECYCLE case=$label coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1" "$run/editor.log"
+          done
+          test "$(grep -c '^GRASS_ALIAS_RENDER case=' "$run/editor.log")" = 3
+          test "$(grep -c '^GRASS_ALIAS_LIFECYCLE case=' "$run/editor.log")" = 3
+          grep -Fx 'GRASS_ALIAS_RESULT exact=0' "$run/editor.log"
+          grep -Fx 'native grass alias failed: native historical grass block lost' "$run/editor.log"
+      - name: save native gl grass evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-grass-alias-baseline
+          path: |
+            ${{ runner.temp }}/grass-alias-baseline.*/*.log
+            ${{ runner.temp }}/grass-alias-baseline.*/fixtures/grass-alias-*/**/*.schem
+            ${{ runner.temp }}/grass-alias-baseline.*/fixtures/grass-alias-*/**/*.mca
+            ${{ runner.temp }}/grass-alias-baseline.*/fixtures/grass-alias-*/**/*.miproject
+            ${{ runner.temp }}/grass-alias-baseline.*/fixtures/grass-alias-*/**/*.png
+            ${{ runner.temp }}/grass-alias-baseline.*/fixtures/grass-alias-*/**/level.dat
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+

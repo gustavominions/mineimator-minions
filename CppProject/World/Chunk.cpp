@@ -2,6 +2,7 @@
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
+#include <new>
 
 namespace CppProject
 {
@@ -526,6 +527,13 @@ namespace CppProject
 		if (mesh.indices.heap.Size() < mesh.indices.Size() + 6)
 			mesh.indices.heap.Alloc(std::max(mesh.indices.Size() + 6, std::max(IntType(384), mesh.indices.heap.Size() * 2)), false);
 
+		auto appendVertex = [&](const WorldVec& vertPos) {
+			const IntType index = mesh.vertices.size;
+			new (mesh.vertices.heap.data + index) WorldVertex(regionPos + vertPos, blockData);
+			++mesh.vertices.size;
+			return uint32_t(index);
+		};
+
 		// Add vertices of face
 		uint32_t index[4];
 		WorldVec faceSize = faceOffset + 1;
@@ -539,13 +547,13 @@ namespace CppProject
 			if (!vertexData.blockData) // First use of vertex
 			{
 				vertexData.blockData = blockData;
-				vertexData.index = index[c] = mesh.vertices.Append({ regionPos + vertPos, blockData });
+				vertexData.index = index[c] = appendVertex(vertPos);
 			}
 			else if (vertexData.blockData == blockData) // Re-use vertex
 				index[c] = vertexData.index;
 
 			else // Unique, add new
-				index[c] = mesh.vertices.Append({ regionPos + vertPos, blockData });
+				index[c] = appendVertex(vertPos);
 		}
 
 		// Add indices for two triangles

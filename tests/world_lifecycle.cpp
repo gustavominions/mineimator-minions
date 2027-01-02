@@ -213,7 +213,15 @@ namespace CppProject
 			probe.vertexData[0] = vertices;
 			faces[0].blockData[Chunk::TOP] = top;
 			faces[0].blockData[Chunk::RIGHT] = right;
+			probe.vertices.heap.Alloc(4, false);
+			probe.indices.heap.Alloc(6, false);
+			const WorldVertex* vertexStorage = probe.vertices.heap.Data();
+			const uint32_t* indexStorage = probe.indices.heap.Data();
 			chunk.GenerateFaceTriangles(probe, Chunk::TOP, faces[0], 0, 0, 0, begin, end);
+			if (probe.vertices.heap.Data() != vertexStorage || probe.indices.heap.Data() != indexStorage ||
+				probe.vertices.heap.Size() != 4 || probe.indices.heap.Size() != 6 ||
+				probe.vertices.Size() != 4 || probe.indices.Size() != 6)
+				throw QString("preview reserved quad storage changed");
 			chunk.GenerateFaceTriangles(probe, Chunk::RIGHT, faces[0], 0, 0, 0, begin, end);
 			if (probe.indices.Size() != 12)
 				throw QString("preview packed key changed triangle count");

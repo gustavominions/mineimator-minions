@@ -1,0 +1,258 @@
+name: native shadow compact stage
+
+on:
+  push:
+    branches: [page-mesh-integration]
+    paths:
+      - '.github/workflows/shadow-compact-stage.yml'
+      - 'CppProject/Render/RenderPassProfile.hpp'
+      - 'CppProject/Render/VertexBufferRenderer.hpp'
+      - 'CppProject/Render/VertexBufferRenderer.cpp'
+      - 'CppProject/Generated/Scripts73.cpp'
+      - 'tests/mcp_shadow_compact_bench.py'
+      - 'tests/shadow_compact_report.py'
+      - 'CppProject/Render/ShadowClipIntervalProbe.hpp'
+      - 'tests/shadow_clip_interval_probe.cpp'
+      - 'CppProject/Render/ShadowClipFastProbe.hpp'
+      - 'CppProject/Render/Bounds.hpp'
+      - 'CppProject/Render/Bounds.cpp'
+      - 'CppProject/Asset/VertexBuffer.hpp'
+      - 'CppProject/Asset/VertexBuffer.cpp'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadow-compact-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: true
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = 0b93f17dc2c0b5d3d4104ec4c832ac819340ff46
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 6534ffe766cbc7c7d6a28fe7644fef75bbd4bc71
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 2181a7843d2cd2b65bfb52a225b3a3c0a93c7a0b
+          test "$(git hash-object CppProject/Generated/Scripts73.cpp)" = a741b66f0d2af4cc1242c3a63273ddc96b7c56f7
+          test "$(git hash-object tests/mcp_shadow_compact_bench.py)" = 34ed0aeefa2dc6b5db074f45c9d89077a91f543a
+          test "$(git hash-object tests/shadow_compact_report.py)" = 9ff4324b7c6f950139966b278f73556319d1380d
+          test "$(git hash-object CppProject/Render/GraphicsApiHandler.cpp)" = 97c574350c2565bea479b91ce38ba30a7f9ac0db
+          test "$(git hash-object CppProject/Asset/VertexBuffer.cpp)" = 2dd0741229b8d5d631296954dd6d1c28084198af
+          test "$(git hash-object CppProject/Asset/Shader.cpp)" = 130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3
+          test "$(git hash-object CppProject/Generated/Scripts68.cpp)" = a766e549bbadd4a9b5e85208e6d91a250d102f65
+          test "$(git hash-object CppProject/Generated/Scripts74.cpp)" = 328d26343f58d155f1e7fbf18fe132758ba3245b
+          test "$(git hash-object CppProject/Generated/Scripts.hpp)" = 87dbe65b65cf63d6eea538e288d30728c032dcb9
+          test "$(git hash-object CppProject/Mcp/McpServer.cpp)" = 9f8b3e438200f4b44a82c4610559f2d268479151
+          test "$(git hash-object tests/mcp_world_export.py)" = 7aa98c05e51aa8a0d9f4efe353a5ff9e2b125383
+          test "$(git hash-object Assets/Data/Minecraft/1.21.5.midata)" = caf23049c8c061b2a5cd3e7d996c04eb4ede1f00
+          test "$(git hash-object Assets/Data/Minecraft/26.3.midata)" = 5b44fad0c0d5ac7555c03b1037586b755d004493
+          test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git hash-object CppProject/Asset/Shader.hpp)" = 56090e6738f58b01f3f7ebc7a217a7010503b778
+          test "$(git hash-object CppProject/Asset/Shaders/common_position.vsh)" = 5062c5961249c876dad580a3c36a20806978fc81
+          test "$(git hash-object CppProject/Render/Mesh.hpp)" = 6df9aeab3ff92f3dfa090558c7b000df16fcdb0c
+          test "$(git hash-object CppProject/Render/Vertex.hpp)" = 3290d39c221b9fa3d8fbd327a8b3e2e91dc6d65a
+          test "$(git hash-object CppProject/Render/Bounds.hpp)" = 9d12b2cec4921789d0b4f7c0445a31081f8f9ad8
+          test "$(git hash-object CppProject/Render/Bounds.cpp)" = b7a5cb2e46893859d8fb2c9fbcbf61447f48630f
+          test "$(git hash-object CppProject/Asset/VertexBuffer.hpp)" = c7e7f57ce7554e306cf1edbb8786ffcf94bb9f60
+          test "$(git hash-object CppProject/Render/ShadowClipFastProbe.hpp)" = e2052b0f24e40310ffb64db9050180dc983c6d99
+          test "$(git hash-object CppProject/Asset/ShaderLoadD3D11.cpp)" = 0aa8bbe9f7df8837c5202c008ba589e06e75c4bf
+          test "$(git hash-object CppProject/Asset/ShaderLoadOpenGL.cpp)" = 69f54b0e6c99ef54fe87335cf7946ef56a4a5643
+          test "$(git hash-object CppProject/Asset/Shaders/common_bend.vsh)" = f44ef12cb9e488aed3f70c5e1e89a1e20dcb64b2
+          test "$(git hash-object CppProject/Asset/Shaders/common_material.fsh)" = 652d2a877e8e8f128667865396b117e838dd79d2
+          test "$(git hash-object CppProject/Asset/Shaders/shader_depth_point.fsh)" = 328539e62dcfff620c4ff2c1808e47e032caf856
+          test "$(git hash-object CppProject/Asset/Shaders/shader_depth_point.gsh.glsl)" = 0ac0964bccbcd90bb7b7c08a1262c70f4d23bb19
+          test "$(git hash-object CppProject/Asset/Shaders/shader_depth_point.gsh.hlsl)" = fdafba74ea7295206c0371499fa2cc34ddd43ee3
+          test "$(git hash-object CppProject/Asset/Shaders/shader_depth_point.vsh)" = 7520f82e42c90fd07d5199e959c19dfbce112e18
+          test "$(git hash-object CppProject/Function/Render.cpp)" = 6bb1f2d65ef0c37f4cf8d1d49b2f3dfff992347f
+          test "$(git hash-object CppProject/Generated/Scripts81.cpp)" = 340f508fa775b325b1c2481870810aac3b6e40f2
+          test "$(git hash-object CppProject/Render/Matrix.cpp)" = 5ac66ffa9cd16992e76f5c4a777c51b79efb3a74
+          test "$(git hash-object CppProject/Render/ShadowClipIntervalProbe.hpp)" = 384f4b3aebb5b2f1328fb6b610046f3e177c71fd
+          test "$(git hash-object tests/shadow_clip_interval_probe.cpp)" = 8236fea7271ef99abc75a844155d09481a6f0ae4
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: verify strict shadow clip arithmetic
+        run: |
+          g++ -std=c++17 -O3 -I CppProject tests/shadow_clip_interval_probe.cpp -o "$RUNNER_TEMP/shadow-clip-probe"
+          "$RUNNER_TEMP/shadow-clip-probe"
+
+      - name: build editor with native fixture
+        run: |
+          build_type=RelWithDebInfo
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE="$build_type" \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native shadow compact
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/shadow-compact-native"
+          mkdir "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          app="$PWD/Mine-imator"
+          port=47321
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          lscpu -J | tee "$root/cpu.json"
+          free -b | tee "$root/memory.log"
+          xvfb-run -a -s "$display_args" glxinfo -B | tee "$root/graphics.log"
+          grep -F 'llvmpipe' "$root/graphics.log"
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_SMOKE_BAKE_OWNED_ROOT
+          export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+          run_phase() (
+            set -euo pipefail
+            phase="$1"
+            smoke="$root/$phase"
+            projects="$smoke/fixture-projects"
+            mkdir -p "$smoke"/{home,config,cache,data,runtime,tmp}
+            chmod 700 "$smoke/runtime"
+            export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
+            export XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data"
+            export XDG_RUNTIME_DIR="$smoke/runtime" TMPDIR="$smoke/tmp"
+            xvfb-run -a -e "$smoke/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; shift; exec "$@"' \
+              sh "$smoke/editor.pid" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$smoke/editor.log" 2>&1 &
+            wrapper=$!
+            cleanup() {
+              if kill -0 "$wrapper" 2>/dev/null; then
+                if [ -f "$smoke/editor.pid" ]; then kill "$(cat "$smoke/editor.pid")" 2>/dev/null || true
+                else kill "$wrapper" 2>/dev/null || true; fi
+              fi
+              wait "$wrapper" 2>/dev/null || true
+              if [ -f "$smoke/editor.pid" ] && kill -0 "$(cat "$smoke/editor.pid")" 2>/dev/null; then echo "owned native editor still alive before project cleanup" >&2; exit 1; fi
+              if [ -d "$projects" ]; then python3 -c 'import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); shutil.rmtree(p); assert not p.exists()' "$projects" || exit 1; fi
+              if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
+            }
+            trap cleanup EXIT
+            ready=0
+            started=$SECONDS
+            while ((SECONDS - started < 240)); do
+              if ! kill -0 "$wrapper" 2>/dev/null; then tail -100 "$smoke/editor.log"; exit 1; fi
+              if curl --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o "$smoke/health.json" &&
+                python3 -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(not (h.get("ok") is True and h.get("app") == "Mine-imator" and h.get("port") == int(sys.argv[2]) and h.get("assets_ready") is True and h.get("window_state") == ""))' "$smoke/health.json" "$port"; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1 || exit 1
+            python3 -u "$GITHUB_WORKSPACE/tests/mcp_shadow_compact_bench.py" --disposable-editor "$port" \
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --output-directory "$smoke/evidence" --project-root "$projects" | tee "$smoke/bench.log" || exit 1
+            python3 -u "$GITHUB_WORKSPACE/tests/shadow_compact_report.py" --editor-log "$smoke/editor.log" \
+              --fixture "$smoke/evidence/shadow-compact.json" --output "$smoke/evidence/work-ledger.json" | tee "$smoke/work-ledger.log" || exit 1
+          )
+          status=0
+          run_phase geometry || status=$?
+          test "$status" = 0 || exit "$status"
+          test "$(grep -c '^native shadow compact case ' "$root/geometry/bench.log")" = 2
+          grep -F 'native shadow compact exact paired scene oracle passed' "$root/geometry/bench.log"
+          grep -F 'native shadow compact verified exact paired renders, cold/warm batch ledger and binding ownership' "$root/geometry/work-ledger.log"
+
+      - name: save isolated native contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-shadow-compact
+          path: |
+            ${{ runner.temp }}/shadow-compact-native/*.json
+            ${{ runner.temp }}/shadow-compact-native/*.log
+            ${{ runner.temp }}/shadow-compact-native/*/*.log
+            ${{ runner.temp }}/shadow-compact-native/*/health.json
+            ${{ runner.temp }}/shadow-compact-native/*/evidence/*.png
+            ${{ runner.temp }}/shadow-compact-native/*/evidence/*.json
+            ${{ runner.temp }}/shadow-compact-native/*/evidence/*.miproject
+            ${{ runner.temp }}/shadow-compact-native/*/evidence/*.nbt
+          if-no-files-found: error

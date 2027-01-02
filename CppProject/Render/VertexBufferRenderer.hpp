@@ -1,5 +1,6 @@
 #pragma once
 #include "Asset/Shader.hpp"
+#include "ShadowClipFastProbe.hpp"
 #include "Asset/VertexBuffer.hpp"
 #include "Type/MatrixType.hpp"
 #include <list>
@@ -64,6 +65,33 @@ namespace CppProject
 			bool isInCurrentFrame = false;
 			bool isInstanced = false;
 		};
+
+		struct CompactSelection
+		{
+			uint64_t serial=0;
+			Shader* shader=nullptr;
+			bool prepared=false,valid=false,point=false;
+			IntType windOffset[3]={-1,-1,-1},modelOffset=-1;
+			Matrix view,projection;
+			float pointParameters[12]={};
+			ShadowClipProbe::FastPass pass;
+			uint8_t omit[MAX_BATCH_OBJECTS];
+			IntType omitted=0;
+		};
+		CompactSelection selection;
+		uint64_t compactRunSerial=0;
+		bool compactRunReady=false;
+		QOpenGLBuffer* compactGl=nullptr;
+	#if OS_WINDOWS
+		ID3D11Buffer* compactD3d=nullptr;
+	#endif
+		void BeginCompactRun();
+		void ReleaseCompactScratch();
+		bool PrepareCompactSelection();
+		bool CompactStateMatches() const;
+		bool CompactReject(VertexBuffer* buffer,const Bounds& world,bool bendActive);
+		IntType CompactDrawIndices(Batch* batch);
+		bool RestoreCompactBinding(Batch* batch);
 
 		Batch* currentBatch = nullptr;
 		Batch* submitBatch = nullptr;

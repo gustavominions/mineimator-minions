@@ -1,14 +1,21 @@
 #include "Bounds.hpp"
 #include "BlockPos.hpp"
+#include <cmath>
 
 namespace CppProject
 {
-	Bounds::Bounds(const Heap<Vertex>& vertexData)
+	Bounds::Bounds(const Heap<Vertex>& vertexData,VertexBoundsInfo* info)
 	{
+		if(info){info->waveMask=0;info->finitePositions=vertexData.Size()>0;}
 		for (IntType i = 0; i < vertexData.Size(); i++)
 		{
 			const Vertex& vertex = vertexData.Value(i);
 			AddPoint({ vertex.x, vertex.y, vertex.z });
+			if(info)
+			{
+				info->waveMask|=vertex.data2&3u;
+				info->finitePositions&=std::isfinite(vertex.x)&&std::isfinite(vertex.y)&&std::isfinite(vertex.z);
+			}
 		}
 	}
 

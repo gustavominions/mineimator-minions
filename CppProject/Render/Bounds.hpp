@@ -7,12 +7,18 @@ namespace CppProject
 {
 	struct BlockPos;
 
+	struct VertexBoundsInfo
+	{
+		uint32_t waveMask=0;
+		bool finitePositions=false;
+	};
+
 	// Axis-aligned bounding box defined by 2 points.
 	struct Bounds
 	{
 		Bounds() {}
 		Bounds(VecType minPoint, VecType maxPoint) : minPoint(minPoint), maxPoint(maxPoint), empty(false) {}
-		Bounds(const Heap<Vertex>& vertexData);
+		Bounds(const Heap<Vertex>& vertexData,VertexBoundsInfo* info=nullptr);
 
 		// Reset the bounds.
 		void Reset() { empty = true; }

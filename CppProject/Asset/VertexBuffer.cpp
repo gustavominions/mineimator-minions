@@ -111,7 +111,7 @@ namespace CppProject
 
 			numVertices = numVert;
 			numIndices = numInd;
-			bounds = Bounds(vertexData);
+			bounds = Bounds(vertexData,&boundsInfo);
 
 			CreateBuffers(false);
 		}
@@ -438,7 +438,7 @@ namespace CppProject
 		if (updateTangents)
 			UpdateTangents();
 
-		bounds = Bounds(vertexData);
+		bounds = Bounds(vertexData,&boundsInfo);
 
 		if (bend.enabled)
 		{
@@ -544,6 +544,7 @@ namespace CppProject
 		copy->numVertices = numVertices;
 		copy->numIndices = numIndices;
 		copy->bounds = bounds;
+		copy->boundsInfo=boundsInfo;
 		copy->blockPosOrigin = blockPosOrigin;
 		
 		if (triangleBlockPos.Size())
@@ -602,7 +603,7 @@ namespace CppProject
 
 		UpdateTangents(firstIndex);
 
-		bounds = Bounds(vertexData);
+		bounds = Bounds(vertexData,&boundsInfo);
 
 		Mesh<Vertex>::UpdateBuffers();
 		completed = true;

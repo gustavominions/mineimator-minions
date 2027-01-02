@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace CppProject
 {
@@ -24,12 +25,23 @@ namespace CppProject
 		explicit RenderPassProfile(bool enabled) : previous(active)
 		{
 			active = enabled ? this : nullptr;
+			if(enabled)compactSerial=++compactSequence;
 		}
 		~RenderPassProfile() { Stop(); }
 		void Stop()
 		{
 			if (capturing)
 			{
+				if(compactSerial)
+				{
+					std::fprintf(stderr,"SCENE_COMPACT serial=%llu candidate=%d cold=%d warmup=%d\n",static_cast<unsigned long long>(compactSerial),int(Candidate()),int(Cold()),int(Warmup()));
+					for(std::size_t stage=0;stage<=Count;++stage)
+					{
+						std::fprintf(stderr,"SCENE_COMPACT_STAGE serial=%llu stage=%s",static_cast<unsigned long long>(compactSerial),stage==Count?"outside_render_high":names[stage]);
+						for(std::size_t f=0;f<CompactCount;++f)std::fprintf(stderr," %s=%llu",compactNames[f],static_cast<unsigned long long>(compact[stage][f]));
+						std::fprintf(stderr,"\n");
+					}
+				}
 				active = previous;
 				capturing = false;
 			}
@@ -49,6 +61,16 @@ namespace CppProject
 			}
 		}
 		std::uint64_t pointShadowPasses = 0, pointMultiviewPasses = 0;
+
+		enum CompactField : std::size_t { ResetCalls,ResetEvictedBatches,ResetEvictedBytes,ResetNs,ResetBad,ResetDeferredDeleted,ScratchReleased,DirectDraws,DirectIndices,InstancedDraws,InstancedIndices,MergedDraws,OriginalMergedIndices,ActualMergedIndices,MergedObjects,BendMergedDraws,CacheCreated,CacheReused,ProofAttempts,ProofIndices,PrepNs,ProofNs,StrictIndices,OmitMatchedIndices,StateRejectedIndices,CompactDraws,CompactIndices,CompactRemoved,AllOmittedFallback,InvalidSourceFallback,ScratchCreated,ScratchAllocNs,MapNs,PackNs,UnmapNs,BindVerifyNs,RestoreNs,ScratchFailures,BindingRestores,OpaqueCompact,AlphaCompact,StateVerifyNs,PlanNs,CompactCount };
+		static constexpr const char* compactNames[CompactCount]={"reset_calls","reset_evicted_batches","reset_evicted_bytes","reset_ns","reset_bad","reset_deferred_deleted","scratch_released","direct_draws","direct_indices","instanced_draws","instanced_indices","merged_draws","original_merged_indices","actual_merged_indices","merged_objects","bend_merged_draws","cache_created","cache_reused","proof_attempts","proof_indices","prep_ns","proof_ns","strict_indices","omit_matched_indices","state_rejected_indices","compact_draws","compact_indices","compact_removed","all_omitted_fallback","invalid_source_fallback","scratch_created","scratch_alloc_ns","map_ns","pack_ns","unmap_ns","bind_verify_ns","restore_ns","scratch_failures","binding_restores","opaque_compact","alpha_compact","state_verify_ns","plan_ns"};
+		static std::uint64_t CompactSerial(){return active?active->compactSerial:0;}
+		static bool CompactCandidate(){return active&&active->Candidate();}
+		static bool CompactCold(){return active&&active->Cold();}
+		static void CompactAdd(CompactField field,std::uint64_t amount=1)
+		{
+			if(active)(active->depth?active->pendingCompact:active->compact[Count])[field]+=amount;
+		}
 
 		struct StorageStats
 		{
@@ -136,8 +158,18 @@ namespace CppProject
 		{
 			storage[stage].Add(pendingStorage);
 			pendingStorage = {};
+			for(std::size_t f=0;f<CompactCount;++f)compact[stage][f]+=pendingCompact[f];
+			pendingCompact={};
 		}
 
+		using CompactValues=std::array<std::uint64_t,CompactCount>;
+		inline static thread_local std::uint64_t compactSequence=0;
+		std::uint64_t compactSerial=0;
+		bool Candidate()const{if(!compactSerial)return false;const auto i=(compactSerial-1)%9;return i==1||i==2||i==4||i==6||i==7;}
+		bool Cold()const{return compactSerial&&(compactSerial-1)%9<4;}
+		bool Warmup()const{return compactSerial&&(compactSerial-1)%9==4;}
+		std::array<CompactValues,Count+1> compact{};
+		CompactValues pendingCompact{};
 		inline static thread_local RenderPassProfile* active = nullptr;
 		RenderPassProfile* previous;
 		bool capturing = true;

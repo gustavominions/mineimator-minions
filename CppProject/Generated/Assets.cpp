@@ -139,7 +139,7 @@ namespace CppProject
 		AddShader(shader_final_lighting_apply);
 		AddShader(shader_final_material);
 		AddShader(shader_final_outline);
-		AddShader(shader_final_planar_mirror);
+		new Shader("shader_final_planar_mirror", ID_shader_final_planar_mirror, Shader::VERTEX_BUFFER);
 		AddShader(shader_final_raytrace_resolve_torch);
 		AddShader(shader_final_raytrace_torch);
 		AddShader(shader_final_samples_add);

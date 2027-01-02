@@ -1,0 +1,289 @@
+name: native windows planar mirror rendering product
+
+on:
+  push:
+    branches: [planar-mirror-history-integration]
+    paths:
+      - '.github/workflows/native-windows-planar-mirror-render-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-planar-mirror-render-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact planar mirror source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "2b040e12231e3c538d0c12c0a0d526d2c70cae38") { throw "wrong baseline parent" }
+          $changes=[string[]]@(git diff --name-only HEAD^1 HEAD)
+          [Array]::Sort($changes,[StringComparer]::Ordinal)
+          if (($changes -join ",") -ne ".github/workflows/native-planar-mirror-render-stage.yml,.github/workflows/native-windows-planar-mirror-render-stage.yml,CppProject/Asset/Shader.cpp,CppProject/Asset/Shader.hpp,CppProject/Generated/Assets.cpp,CppProject/Generated/Scripts.hpp,CppProject/Generated/Scripts67.cpp,CppProject/Generated/Scripts69.cpp,CppProject/Generated/Scripts80.cpp,CppProject/Generated/Scripts81.cpp,CppProject/Generated/Scripts96.cpp,tests/editor_smoke.sh,tests/mcp_planar_mirror_render.py") { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/mcp_planar_mirror_render.py) -ne "47fafaf52d9a0cdcfa0f192ce8ce93c570392025") { throw "wrong source: tests/mcp_planar_mirror_render.py" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts.hpp) -ne "f4aaa6f059dbe4d0887be80d6610f4a19a8f254c") { throw "wrong source: CppProject/Generated/Scripts.hpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts55.cpp) -ne "7b3555be7267eae62a1c5b6b383793e733bd234a") { throw "wrong source: CppProject/Generated/Scripts55.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts64.cpp) -ne "f6571d12738cfc4b192aeb204b07020bbbe5ad0b") { throw "wrong source: CppProject/Generated/Scripts64.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts67.cpp) -ne "7d1c91b78d69b3fa5e8b95bd59167b84d3c19c7b") { throw "wrong source: CppProject/Generated/Scripts67.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts69.cpp) -ne "8cbe113fcb4d8382c252e7e24a3c01563f87cc51") { throw "wrong source: CppProject/Generated/Scripts69.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts73.cpp) -ne "a741b66f0d2af4cc1242c3a63273ddc96b7c56f7") { throw "wrong source: CppProject/Generated/Scripts73.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts80.cpp) -ne "4ce7835c652b4e79eb880149055ac4282e10e00f") { throw "wrong source: CppProject/Generated/Scripts80.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts81.cpp) -ne "2441e4f1c78f11abe337981f7e0d80909ce57e1b") { throw "wrong source: CppProject/Generated/Scripts81.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts83.cpp) -ne "e08ba1dcc1dac3b887920e633d021dea2833045c") { throw "wrong source: CppProject/Generated/Scripts83.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts96.cpp) -ne "aa0032850f3972e30e58479287b5ad5d6e5753a2") { throw "wrong source: CppProject/Generated/Scripts96.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts97.cpp) -ne "634876821f133d0c60128f4d524e126498acf414") { throw "wrong source: CppProject/Generated/Scripts97.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts104.cpp) -ne "9e9a56e44cf45fa0a8ebbead02206ef1c38af47b") { throw "wrong source: CppProject/Generated/Scripts104.cpp" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shader.cpp) -ne "8e4c80f4744c2fea8040ff31ee6f4bbfa307450d") { throw "wrong source: CppProject/Asset/Shader.cpp" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shaders/shader_final_planar_mirror.fsh) -ne "3d92995925a974e555002265777d7f6f6eb2d3cf") { throw "wrong source: CppProject/Asset/Shaders/shader_final_planar_mirror.fsh" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shaders/shader_final_planar_mirror.vsh) -ne "e6499f2f5ada7410dc9c851b2daea15bdc0d8f2f") { throw "wrong source: CppProject/Asset/Shaders/shader_final_planar_mirror.vsh" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shaders/Compiled/shader_final_planar_mirror.fsh.d3d) -ne "4b64bd152b01d46d2863f7ef713512e2d377a3e8") { throw "wrong source: CppProject/Asset/Shaders/Compiled/shader_final_planar_mirror.fsh.d3d" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shaders/Compiled/shader_final_planar_mirror.vsh.d3d) -ne "9bda91aaa67ee59b1715d8e5eaf939cffac81c55") { throw "wrong source: CppProject/Asset/Shaders/Compiled/shader_final_planar_mirror.vsh.d3d" }
+          if ((git rev-parse HEAD:tests/editor_smoke.sh) -ne "a999107b07117aa1f4f22f17735d89550792f8be") { throw "wrong source: tests/editor_smoke.sh" }
+          if ((git rev-parse HEAD:CppProject/Asset/Shader.hpp) -ne "657468d46f171dba5e9b367fefdc9a235c324cea") { throw "wrong source: CppProject/Asset/Shader.hpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Assets.cpp) -ne "307ec7715e69e537ef69429e4875957894371470") { throw "wrong source: CppProject/Generated/Assets.cpp" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d planar mirror rendering
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-planar-mirror-render"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $compiled=Join-Path $env:GITHUB_WORKSPACE "CppProject\Asset\Shaders\Compiled"
+            $mirrorStages=@{"vs"="shader_final_planar_mirror.vsh.d3d";"ps"="shader_final_planar_mirror.fsh.d3d"}
+            foreach ($stage in @("vs","ps")) {
+              $cache=Join-Path $compiled $mirrorStages[$stage]
+              if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { throw "missing original mirror bytecode" }
+              Remove-Item -LiteralPath $cache
+              if (Test-Path -LiteralPath $cache) { throw "mirror cache did not clear" }
+            }
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
+              $ready=$false
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
+                if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
+                curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
+                  if ($null -ne $h -and $h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                    $ready=$true
+                    break
+                  }
+                }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+              foreach ($stage in @("vs","ps")) {
+                $cache=Join-Path $compiled $mirrorStages[$stage]
+                if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { throw "mirror bytecode was not regenerated: $stage" }
+                $bytes=[System.IO.File]::ReadAllBytes($cache)
+                if ($bytes.Length -lt 32 -or [System.Text.Encoding]::ASCII.GetString($bytes,0,4) -ne "DXBC") { throw "invalid regenerated mirror bytecode: $stage" }
+                $sha=(Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant()
+                $gitHash=git hash-object $cache
+                if ($LASTEXITCODE -ne 0) { throw "mirror blob hash failed" }
+                Copy-Item -LiteralPath $cache -Destination (Join-Path $evidence $mirrorStages[$stage])
+                Write-Host "PLANAR_MIRROR_DXBC kind=$stage bytes=$($bytes.Length) sha256=$sha git=$gitHash"
+                $b64=[Convert]::ToBase64String($bytes)
+                for ($offset=0; $offset -lt $b64.Length; $offset+=768) {
+                  $part=$b64.Substring($offset,[Math]::Min(768,$b64.Length-$offset))
+                  Write-Host "PLANAR_MIRROR_DXBC_DATA kind=$stage offset=$offset data=$part"
+                }
+              }
+              $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_planar_mirror_render.py"
+              $python=(Get-Command python.exe).Source
+              & $python $test --disposable-editor $port --output-directory $evidence 2>&1 | Tee-Object -FilePath $review
+              if ($LASTEXITCODE -ne 0) { throw "native planar mirror rendering fixture failed: $LASTEXITCODE" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native mirror visible surfaces, off controls and saved project reopen verified")) { throw "missing native mirror controls" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native planar mirrors projected independent RGB reflections in both views and renderers")) { throw "missing native planar mirror rendering evidence" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native mirror capture deletion, undo and redo recreated exact scenes")) { throw "missing mirror lifecycle evidence" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native mirror own, inherited and renderer visibility exact")) { throw "missing mirror visibility evidence" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native planar reflection retained RGB under nonuniform parent and local rotation")) { throw "missing transformed mirror evidence" }
+              $reference=Join-Path $run "baseline-off.json"
+              '[["standard","front","9927e1bcfdfaaf9c2b2b3522b758296ce3269a5c22e521d657a9caa470735a6c"],["standard","oblique","63da7c0c813ce505a672fe93822659cd7b4f2e7080110c6edc46546bad6d647f"],["realistic","front","3b9a5628c3245c4ded449f3a7ebc534ac612d743d49366c5b14491883de3c166"],["realistic","oblique","e5a7c506207d181a4029125fb223a601c94c9d98c1da4dc190a00d0863ab1645"]]' | Set-Content -Encoding ascii $reference
+              $report=Join-Path $evidence "report.json"
+              & $python -c 'import json,sys; rows=json.load(open(sys.argv[1],encoding="utf-8")); expected=json.load(open(sys.argv[2],encoding="utf-8")); assert [[r["mode"],r["camera"],r["off_sha256"]] for r in rows]==expected,rows; print("native same-backend nonmirror images byte identical to baseline")' $report $reference
+              if ($LASTEXITCODE -ne 0) { throw "same backend nonmirror frame comparison failed" }
+              if ($proc.HasExited) { throw "native editor exited after fixture: $phase" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 planar mirror rendering $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-planar-mirror-render
+          path: |
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/*.log
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/health.json
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/evidence/**/*.json
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/evidence/*.d3d
+          if-no-files-found: warn

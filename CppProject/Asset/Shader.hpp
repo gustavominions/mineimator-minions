@@ -30,6 +30,7 @@ namespace CppProject
 		enum RenderMode : int;
 
 		Shader(QString name, IntType subAssetId);
+		Shader(QString name, IntType subAssetId, VertexFormat format);
 		Shader(QString name, VertexFormat format, BoolType useBatching = false);
 
 		// Loads the vertex & fragment shader from filesystem or memory.

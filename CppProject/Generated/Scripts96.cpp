@@ -323,6 +323,7 @@ namespace CppProject
 		sVar(planar_mirror_roughness) = 0.05;
 		sVar(planar_mirror_tint) = c_white;
 		sVar(planar_mirror_capture) = null_;
+		static_cast<obj_timeline*>(Obj(self->id))->planar_mirror_capture_matrix = null_;
 		sVar(smoke_sim_enabled) = false;
 		sVar(smoke_sim_emit) = true;
 		sVar(smoke_sim_live_preview) = true;
@@ -612,6 +613,9 @@ namespace CppProject
 	void tl_event_destroy(ScopeAny self)
 	{
 		plane_video_free(Scope<obj_timeline>(self));
+		if (surface_exists(sVar(planar_mirror_capture).ToInt()))
+			surface_free(sVar(planar_mirror_capture).ToInt());
+		sVar(planar_mirror_capture) = null_;
 		if (sInt(frame_editor_textboxes) != null_)
 		{
 			for (VarType key = ds_map_find_first(sInt(frame_editor_textboxes)); !is_undefined(key); key = ds_map_find_next(sInt(frame_editor_textboxes), key))

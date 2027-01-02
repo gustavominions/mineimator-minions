@@ -792,30 +792,12 @@ namespace CppProject
 							
 							if (boxstart != null_)
 							{
-								VarType normal = null_;
-								if (idVar(pt, pos).Value(X_) < boxstart.Value(X_))
-									normal = vec3(IntType(1), IntType(0), IntType(0));
-								if (idVar(pt, pos).Value(X_) > boxend.Value(X_))
-									normal = vec3(-IntType(1), IntType(0), IntType(0));
-								if (idVar(pt, pos).Value(Y_) < boxstart.Value(Y_))
-									normal = vec3(IntType(0), IntType(1), IntType(0));
-								if (idVar(pt, pos).Value(Y_) > boxend.Value(Y_))
-									normal = vec3(IntType(0), -IntType(1), IntType(0));
-								if (idVar(pt, pos).Value(Z_) < boxstart.Value(Z_))
-									normal = vec3(IntType(0), IntType(0), IntType(1));
-								if (idVar(pt, pos).Value(Z_) > boxend.Value(Z_))
-									normal = vec3(IntType(0), IntType(0), -IntType(1));
-								if (normal != null_)
-								{
-									hitboundingbox = true;
-									idVar(pt, angle) = vec3_reflect(idVar(pt, angle), normal);
-									idVar(pt, angle_speed) *= idVar(idVar(pt, type), bounce_factor);
-								}
 								for (IntType a = X_; a <= Z_; a++)
 								{
 									if (idVar(pt, pos).Value(a) < boxstart.Value(a) || idVar(pt, pos).Value(a) > boxend.Value(a))
 									{
 										hitboundingbox = true;
+										idVar(pt, angle)[a] *= -1.0;
 										idVar(pt, pos)[a] = clamp(idVar(pt, pos).Value(a), boxstart.Value(a), boxend.Value(a));
 										if (idVar(idVar(pt, type), bounce) > 0)
 										{
@@ -827,6 +809,8 @@ namespace CppProject
 										}
 									}
 								}
+								if (hitboundingbox)
+									idVar(pt, angle_speed) *= idVar(idVar(pt, type), bounce_factor);
 							}
 						}
 						
@@ -838,6 +822,30 @@ namespace CppProject
 						continue;
 					}
 				}
+			}
+			if (sBool(is_timeline) && !realtime && std::getenv("MINEIMATOR_NATIVE_PARTICLE_CORNER_TEST"))
+			{
+				const IntType count = ds_list_size(sInt(particle_list));
+				double x=0,y=0,z=0,vx=0,vy=0,vz=0,mx=0,my=0,ax=0,ay=0,az=0,aspeed=0;
+				if (count > 0)
+				{
+					const VarType pt = DsList(sInt(particle_list)).Value(0);
+					x=idVar(pt,pos).Value(X_).ToReal();
+					y=idVar(pt,pos).Value(Y_).ToReal();
+					z=idVar(pt,pos).Value(Z_).ToReal();
+					vx=idVar(pt,spd).Value(X_).ToReal();
+					vy=idVar(pt,spd).Value(Y_).ToReal();
+					vz=idVar(pt,spd).Value(Z_).ToReal();
+					mx=idVar(pt,spd_mul).Value(X_).ToReal();
+					my=idVar(pt,spd_mul).Value(Y_).ToReal();
+					ax=idVar(pt,angle).Value(X_).ToReal();
+					ay=idVar(pt,angle).Value(Y_).ToReal();
+					az=idVar(pt,angle).Value(Z_).ToReal();
+					aspeed=idVar(pt,angle_speed).ToReal();
+				}
+				std::fprintf(stderr, "NATIVE_PARTICLE_CORNER_STEP marker=%.0f step=%.0f count=%lld x=%.17g y=%.17g z=%.17g vx=%.17g vy=%.17g vz=%.17g mx=%.17g my=%.17g ax=%.17g ay=%.17g az=%.17g aspeed=%.17g\n",
+					global::_app->timeline_marker.ToReal(), double(s + 1), static_cast<long long>(count), x,y,z,vx,vy,vz,mx,my,ax,ay,az,aspeed);
+				std::fflush(stderr);
 			}
 		}
 		sReal(spawn_laststep) = sReal(spawn_currentstep);

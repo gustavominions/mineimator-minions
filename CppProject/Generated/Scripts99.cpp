@@ -1381,7 +1381,7 @@ namespace CppProject
 						sVar(value).Value(e_value_BEND_IK_INFLUENCE) != IntType(0))
 					{
 						ArrType targetrot, bendik;
-						targetrot = matrix_copy(idVar(sVar(value).Value(e_value_BEND_IK_TARGET), matrix));
+						targetrot = matrix_copy(idMat(sVar(value).Value(e_value_BEND_IK_TARGET), matrix_rotation));
 						targetrot[MAT_X] = IntType(0);
 						targetrot[MAT_Y] = IntType(0);
 						targetrot[MAT_Z] = IntType(0);

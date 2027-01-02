@@ -1299,6 +1299,7 @@ namespace CppProject
 			new_shader_sampler(ScopeAny(self), e_sampler_CAPTURE);
 			new_shader_sampler(ScopeAny(self), e_sampler_DEPTH_BUFFER);
 			new_shader_sampler(ScopeAny(self), e_sampler_BASE_EMISSION);
+			new_shader_uniform(self, e_uniform_CAPTURE_VIEW_PROJECTION);
 			new_shader_uniform(self, e_uniform_CAPTURE_TEXEL);
 			new_shader_uniform(self, e_uniform_SCREEN_SIZE);
 			new_shader_uniform(self, e_uniform_TINT);

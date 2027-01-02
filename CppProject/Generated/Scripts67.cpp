@@ -935,7 +935,7 @@ namespace CppProject
 				render_high_godray(finalsurf);
 			if (global::render_reflections)
 				render_high_reflections(finalsurf);
-			if (ds_list_size(global::render_planar_mirror_list) > IntType(0))
+			if (global::_app->project_render_planar_mirrors > 0 && ds_list_size(global::render_planar_mirror_list) > IntType(0))
 				finalsurf = render_planar_mirrors_composite(finalsurf);
 			if (sVar(env_fog_show) > 0 && global::renderer_current != e_renderer_STANDARD)
 				render_high_fog(finalsurf);

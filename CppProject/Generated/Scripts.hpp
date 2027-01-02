@@ -1864,6 +1864,7 @@ namespace CppProject
 		e_uniform_GRADE_GAIN_COLOR,
 		e_uniform_GRADE_CONTRAST,
 		e_uniform_GRADE_PIVOT,
+		e_uniform_CAPTURE_VIEW_PROJECTION,
 		e_uniform_amount
 	};
 	
@@ -8013,6 +8014,7 @@ namespace CppProject
 		VarType planar_mirror_roughness;
 		VarType planar_mirror_tint;
 		VarType planar_mirror_capture;
+		VarType planar_mirror_capture_matrix;
 		VarType smoke_sim_enabled;
 		VarType smoke_sim_emit;
 		VarType smoke_sim_live_preview;

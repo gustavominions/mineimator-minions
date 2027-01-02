@@ -12,6 +12,7 @@
 #include <optional>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
 #include <functional>
@@ -175,6 +176,10 @@ namespace CppProject
 			const bool noPoleFull = !haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1);
 			const double noPoleLength0 = noPoleFull ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(0)))) : 0.0;
 			const double noPoleLength1 = noPoleFull ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(2)), jointpos.ValueRef(IntType(1)))) : 0.0;
+			const bool traceLengths = haspole && std::abs(jointlength.Value(IntType(0)).ToReal() - 6.0) < 0.01 &&
+				std::abs(jointlength.Value(IntType(1)).ToReal() - 6.0) < 0.01;
+			const double traceL0 = traceLengths ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(1)), jointpos.ValueRef(IntType(0)))) : 0.0;
+			const double traceL1 = traceLengths ? vec3_length(point3D_sub(jointpos.ValueRef(IntType(2)), jointpos.ValueRef(IntType(1)))) : 0.0;
 			if (!(idArr(sVar(model_part), bend_invert).RealValue(X_) > 0))
 			{
 				jointpos[IntType(1)] = point3D_add(jointpos.ValueRef(IntType(0)), vec3_mul(point3D_sub(jointpos.ValueRef(IntType(0)), jointpos.ValueRef(IntType(1))), IntType(1)));
@@ -216,6 +221,11 @@ namespace CppProject
 					const double l0 = haspole ? jointlength.Value(IntType(0)).ToReal() : noPoleLength0;
 					const double l1 = haspole ? jointlength.Value(IntType(1)).ToReal() : noPoleLength1;
 					const double error = haspole ? point3D_distance(jointpos.ValueRef(IntType(2)), target) : vec3_length(point3D_sub(jointpos.ValueRef(IntType(2)), target));
+					const bool guardTrace = haspole && d > 11.0 && d < 12.01 && std::abs(l0 - 6.0) < 0.01 && std::abs(l1 - 6.0) < 0.01;
+					const char* guardReason = "input";
+					double gx = 0.0, gy = 0.0, gz = 0.0, gxy = 0.0, gxz = 0.0, gyz = 0.0, gdet = 0.0;
+					double radialTrace = 0.0, poleTrace = 0.0, heightTrace = 0.0;
+					double firstTrace = 0.0, secondTrace = 0.0, firstVecTrace = 0.0, secondVecTrace = 0.0, lengthTrace = 0.0;
 					if (std::isfinite(d) && std::isfinite(l0) && std::isfinite(l1) && std::isfinite(error) &&
 						l0 > 0.0 && l1 > 0.0 && d > std::abs(l0 - l1) && d > 0.0 && d < l0 + l1 && error > 0.01)
 					{
@@ -225,6 +235,13 @@ namespace CppProject
 						const double xx = vec3_dot(bx, bx), yy = vec3_dot(by, by), zz = vec3_dot(bz, bz);
 						const double scale = std::max({xx, yy, zz});
 						const double tolerance = scale * 1e-10;
+						guardReason = "matrix";
+						if (guardTrace)
+						{
+							gx = xx; gy = yy; gz = zz;
+							gxy = vec3_dot(bx, by); gxz = vec3_dot(bx, bz); gyz = vec3_dot(by, bz);
+							gdet = vec3_dot(vec3_cross(bx, by), bz);
+						}
 						if (std::isfinite(xx) && std::isfinite(yy) && std::isfinite(zz) && scale > 0.0 &&
 							std::abs(xx - yy) <= tolerance && std::abs(xx - zz) <= tolerance &&
 							std::abs(vec3_dot(bx, by)) <= tolerance && std::abs(vec3_dot(bx, bz)) <= tolerance &&
@@ -239,6 +256,8 @@ namespace CppProject
 							const double poleLength = vec3_length(poleDelta);
 							const double along = (l0 * l0 - l1 * l1 + d * d) / (2.0 * d);
 							const double heightSquared = l0 * l0 - along * along;
+							guardReason = "plane";
+							radialTrace = radialLength; poleTrace = poleLength; heightTrace = heightSquared;
 							if (definedPlane && std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
 								std::isfinite(heightSquared) && radialLength > 1e-8 * std::max(d, poleLength) && heightSquared > 0.0)
 							{
@@ -247,15 +266,28 @@ namespace CppProject
 								const double first = haspole ? point3D_distance(origin, knee) : vec3_length(point3D_sub(knee, origin));
 								const double second = haspole ? point3D_distance(knee, target) : vec3_length(point3D_sub(target, knee));
 								const double lengthTolerance = 1e-8 * std::max(l0, l1);
+								guardReason = "length";
+								firstTrace = first; secondTrace = second; lengthTrace = lengthTolerance;
+								if (guardTrace)
+								{
+									firstVecTrace = vec3_length(point3D_sub(knee, origin));
+									secondVecTrace = vec3_length(point3D_sub(target, knee));
+								}
 								if (std::isfinite(first) && std::isfinite(second) &&
 									std::abs(first - l0) <= lengthTolerance && std::abs(second - l1) <= lengthTolerance)
 								{
+									guardReason = "solved";
 									jointpos[IntType(1)] = knee;
 									jointpos[IntType(2)] = target;
 								}
 							}
 						}
 					}
+					if (guardTrace)
+						std::fprintf(stderr, "native ik settle guard reason=%s d=%.17g dvec=%.17g l0=%.17g l1=%.17g l0vec=%.17g l1vec=%.17g err=%.17g gram=%.17g,%.17g,%.17g,%.17g,%.17g,%.17g det=%.17g radial=%.17g pole=%.17g height2=%.17g first=%.17g second=%.17g firstvec=%.17g secondvec=%.17g ltol=%.17g\n",
+							guardReason, d, vec3_length(point3D_sub(target, origin)), l0, l1, traceL0, traceL1, error,
+							gx, gy, gz, gxy, gxz, gyz, gdet, radialTrace, poleTrace, heightTrace,
+							firstTrace, secondTrace, firstVecTrace, secondVecTrace, lengthTrace);
 				}
 				nobend = false;
 			}

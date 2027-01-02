@@ -7,6 +7,8 @@
 */
 
 #include "Scripts.hpp"
+#include "Asset/Buffer.hpp"
+#include <QCryptographicHash>
 
 namespace CppProject
 {
@@ -93,6 +95,15 @@ namespace CppProject
 		return true;
 	}
 	
+	static QByteArray scenery_source_buffer_digest(IntType id)
+	{
+		const Buffer* buffer = FindBuffer(id);
+		if (!buffer || !buffer->data.Size() || buffer->data.Size() > std::numeric_limits<int>::max())
+			return {};
+		return QCryptographicHash::hash(QByteArray::fromRawData(reinterpret_cast<const char*>(buffer->data.Data()),
+			int(buffer->data.Size())), QCryptographicHash::Sha256);
+	}
+
 	BoolType res_load_scenery_file(ScopeAny self, StringType fn, BoolType blocksonly)
 	{
 		StringType ext;
@@ -101,6 +112,9 @@ namespace CppProject
 		BoolType valid;
 		ext = filename_ext(fn);
 		valid = true;
+		auto* resource = ObjTypeOpt(obj_resource, self->id);
+		if (resource && !blocksonly)
+			resource->scenery_source_digest.clear();
 		if (!file_exists_lib(fn))
 			return false;
 		static_cast<obj_builder*>(Obj(global::mc_builder))->sch_entities = ArrType::From({});
@@ -109,6 +123,7 @@ namespace CppProject
 		if (ext == /*".blocks"*/ STR(1115))
 		{
 			global::buffer_current = buffer_load_lib(fn);
+			const QByteArray digest = resource && !blocksonly ? scenery_source_buffer_digest(global::buffer_current) : QByteArray();
 			withOne (obj_builder, global::mc_builder, self->id)
 			{
 				self->builder_scenery_legacy = true;
@@ -119,6 +134,8 @@ namespace CppProject
 			sVar(scenery_structure) = false;
 			sVar(scenery_palette_size) = IntType(0);
 			valid = res_load_scenery_block_map(self, blocksonly);
+			if (valid && resource && !blocksonly)
+				resource->scenery_source_digest = digest;
 			if (blocksonly || !valid)
 				withOne (obj_builder, global::mc_builder, self->id)
 					builder_done(self);
@@ -133,6 +150,7 @@ namespace CppProject
 			return false;
 		}
 		global::buffer_current = buffer_load(temp_file);
+		const QByteArray digest = resource && !blocksonly ? scenery_source_buffer_digest(global::buffer_current) : QByteArray();
 		rootmap = nbt_read_tag_compound();
 		if (rootmap == null_)
 		{
@@ -176,6 +194,8 @@ namespace CppProject
 		
 		buffer_delete(global::buffer_current);
 		ds_map_destroy(rootmap);
+		if (valid && resource && !blocksonly)
+			resource->scenery_source_digest = digest;
 		if (blocksonly || !valid)
 			withOne (obj_builder, global::mc_builder, self->id)
 				builder_done(self);

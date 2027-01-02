@@ -4872,9 +4872,12 @@ namespace CppProject
 			while(!QFileInfo(probeCache).isFile()&&cacheWait.elapsed()<10000)QThread::msleep(5);
 			QByteArray cacheRaw;check(Zstd::Decompress(probeCache,cacheRaw),"native cache probe missing");
 			QDataStream cacheHeader(&cacheRaw,QIODevice::ReadOnly);uchar cacheFormat=0;quint16 assetBytes=0;quint64 packHash=0;
-			cacheHeader>>cacheFormat>>assetBytes;check(cacheFormat==4&&assetBytes&&cacheHeader.skipRawData(assetBytes)==assetBytes,"native cache format identity missing");
+			cacheHeader>>cacheFormat>>assetBytes;check(cacheFormat==5&&assetBytes&&cacheHeader.skipRawData(assetBytes)==assetBytes,"native cache format identity missing");
 			cacheHeader>>packHash;const int settingsOffset=int(cacheHeader.device()->pos());quint32 settingsBytes=0;cacheHeader>>settingsBytes;
 			check(settingsBytes>0&&settingsBytes<quint32(cacheRaw.size())&&cacheHeader.skipRawData(int(settingsBytes))==int(settingsBytes),"native cache settings identity missing");
+			const int digestOffset=int(cacheHeader.device()->pos());quint8 digestBytes=0;cacheHeader>>digestBytes;
+			QByteArray sourceDigest(digestBytes,'\0');
+			check(digestBytes==32&&cacheHeader.readRawData(sourceDigest.data(),digestBytes)==digestBytes&&sourceDigest==Gzip::Digest(probeSource)&&sourceDigest==resource()->scenery_source_digest,"native cache source digest missing");
 			auto* cached=resource();const auto cacheGeometry=meshSnapshot();
 			auto reject=[&]{check(!res_load_block_cache(Scope<obj_resource>(cached),StringType(probeCache),true)&&meshSnapshot()==cacheGeometry,"native cache accepted differing settings or changed mesh");};
 			const auto enabled=cached->scenery_filter_enabled,mode=cached->scenery_filter_mode,integrity=cached->scenery_integrity,paletteSetting=cached->scenery_palette,
@@ -4899,7 +4902,13 @@ namespace CppProject
 			check(!QFileInfo(orphanSource).exists(),"native orphan source unexpectedly exists");Zstd::WriteCompressed(oldCache,orphanCache);
 			check(res_load_block_cache(Scope<obj_resource>(cached),StringType(orphanCache),QFileInfo(orphanSource).isFile())&&meshSnapshot()==cacheGeometry,"native absent-source legacy cache recovery failed");
 			update();check(draw("cache-legacy-recovery")==correctedImage&&read(probeSource)==sourceBytes&&read(legacySource)==sourceBytes&&read(source)==sourceBytes&&read(project)==saved,"native legacy recovery pixels/source changed");
+			QByteArray settingsOnly=cacheRaw.left(digestOffset)+cacheRaw.mid(int(cacheHeader.device()->pos()));settingsOnly[0]=char(4);
+			const auto v4Source=QDir(folder).filePath("cache-settings-present.schem"),v4Cache=v4Source+".meshcache";write(v4Source,sourceBytes);Zstd::WriteCompressed(settingsOnly,v4Cache);
+			check(!res_load_block_cache(Scope<obj_resource>(cached),StringType(v4Cache),true)&&meshSnapshot()==cacheGeometry,"native source-unkeyed v4 accepted");
+			const auto orphanV4=QDir(folder).filePath("cache-settings-absent.schem.meshcache");check(!QFileInfo(QDir(folder).filePath("cache-settings-absent.schem")).exists(),"native v4 orphan source unexpectedly exists");Zstd::WriteCompressed(settingsOnly,orphanV4);
+			check(res_load_block_cache(Scope<obj_resource>(cached),StringType(orphanV4),false)&&meshSnapshot()==cacheGeometry,"native absent-source v4 recovery failed");update();check(draw("cache-v4-recovery")==correctedImage,"native v4 recovery pixels changed");
 			std::fprintf(stderr,"FILTER_VERSION_CACHE exact_hit=1 distinct=8 unkeyed_rejected=1 absent_source_recovery=1 geometry=1 pixels=1 source=1\n");std::fflush(stderr);
+			std::fprintf(stderr,"FILTER_VERSION_CACHE_V4 unkeyed_rejected=1 absent_source_recovery=1 geometry=1 pixels=1\n");std::fflush(stderr);
 		}
 		for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native version source world modified");
 		std::fprintf(stderr,"native filter version exact passed\n");std::fflush(stderr);
@@ -4918,6 +4927,246 @@ namespace CppProject
 		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeFilterVersion(scope);project_reset(scope);qApp->exit(0);}
 		catch(const QString& error){std::fprintf(stderr,"native filter version failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
 		catch(const std::exception& error){std::fprintf(stderr,"native filter version failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
+
+	static void CheckNativeCacheSource(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& msg){if(!ok)throw msg;};
+		QTemporaryDir directory(QDir::tempPath()+QString("/cache-source-XXXXXX"));
+		check(directory.isValid(),"native source cache directory missing");
+		if(qEnvironmentVariableIntValue("MINEIMATOR_RETAIN_CACHE_SOURCE")==1)directory.setAutoRemove(false);
+		auto read=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native source cache read failed");return f.readAll();};
+		auto write=[&](const QString& path,const QByteArray& bytes){check(QDir().mkpath(QFileInfo(path).absolutePath()),"native source cache folder missing");QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.write(bytes)==bytes.size(),"native source cache write failed");};
+		QMap<QString,QByteArray> sources;auto remember=[&](const QString& path){sources[path]=read(path);};
+		const QString folder=directory.filePath("project"),source=QDir(folder).filePath("selection.schem"),project=QDir(folder).filePath("selection.miproject"),cache=source+".meshcache";
+		check(QDir().mkpath(folder),"native source cache project folder failed");
+		auto blockIndex=[](int x,int y,int z,bool changed){return y==64?1:((y==65&&z==4&&x>=2&&x<=3)?(changed&&x==2?1:x):0);};
+		auto makeWorld=[&](const QString& folder,int version,bool changed){
+			auto name=[](QDataStream& out,const QByteArray& value){out<<quint16(value.size());if(!value.isEmpty())out.writeRawData(value.constData(),value.size());};
+			auto tag=[&](QDataStream& out,quint8 type,const QByteArray& field){out<<type;name(out,field);};
+			auto integer=[&](QDataStream& out,const QByteArray& field,int value){tag(out,3,field);out<<qint32(value);};
+			auto string=[&](QDataStream& out,const QByteArray& field,const QByteArray& value){tag(out,8,field);name(out,value);};
+			QByteArray level;QDataStream out(&level,QIODevice::WriteOnly);out.setByteOrder(QDataStream::BigEndian);
+			tag(out,10,"");tag(out,10,"Data");string(out,"LevelName","native source cache filter");integer(out,"version",19133);integer(out,"DataVersion",version);
+			integer(out,"SpawnX",8);integer(out,"SpawnY",64);integer(out,"SpawnZ",8);out<<quint8(0)<<quint8(0);
+			const QString levelFile=QDir(folder).filePath("level.dat");
+			check(QDir().mkpath(folder)&&Gzip::Compress(level,levelFile),"native source cache level write failed");remember(levelFile);
+			QByteArray data;QDataStream chunk(&data,QIODevice::WriteOnly);chunk.setByteOrder(QDataStream::BigEndian);
+			tag(chunk,10,"");integer(chunk,"DataVersion",version);integer(chunk,"xPos",0);integer(chunk,"zPos",0);integer(chunk,"yPos",0);string(chunk,"Status","full");
+			tag(chunk,9,"sections");chunk<<quint8(10)<<qint32(1);tag(chunk,1,"Y");chunk<<qint8(4);
+			tag(chunk,10,"block_states");tag(chunk,9,"palette");chunk<<quint8(10)<<qint32(4);
+			for(const auto& id:QVector<QByteArray>{"minecraft:air","minecraft:stone","minecraft:gold_block","minecraft:red_mushroom"}){string(chunk,"Name",id);chunk<<quint8(0);}
+			QVector<quint64> words(256,0);for(int y=64;y<80;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){const int i=(y-64)*256+z*16+x;words[i/16]|=quint64(blockIndex(x,y,z,changed))<<(4*(i%16));}
+			tag(chunk,12,"data");chunk<<qint32(words.size());for(quint64 word:words)chunk<<word;
+			chunk<<quint8(0);tag(chunk,10,"biomes");tag(chunk,9,"palette");chunk<<quint8(8)<<qint32(1);name(chunk,"minecraft:plains");chunk<<quint8(0);
+			tag(chunk,7,"SkyLight");chunk<<qint32(2048);QByteArray light(2048,char(255));check(chunk.writeRawData(light.constData(),light.size())==light.size(),"native source cache sky write failed");
+			chunk<<quint8(0);tag(chunk,9,"block_entities");chunk<<quint8(10)<<qint32(0);chunk<<quint8(0);
+			check(out.status()==QDataStream::Ok&&chunk.status()==QDataStream::Ok,"native source cache world NBT write failed");
+			const auto compressed=qCompress(data,9).mid(4);const int sectors=(compressed.size()+5+4095)/4096;
+			QByteArray header(8192,char(0));QDataStream locations(&header,QIODevice::ReadWrite);locations.setByteOrder(QDataStream::BigEndian);locations<<quint32((2<<8)|sectors);
+			QByteArray record;QDataStream payload(&record,QIODevice::WriteOnly);payload.setByteOrder(QDataStream::BigEndian);payload<<quint32(compressed.size()+1)<<quint8(2);
+			record.append(compressed);record.append(QByteArray(sectors*4096-record.size(),char(0)));
+			const auto file=QDir(folder).filePath("region/r.0.0.mca");write(file,header+record);remember(file);return file;
+		};
+
+
+
+		QVector<QByteArray> rawVersions;
+		for(bool changed:{false,true})
+		{
+			const auto world=directory.filePath(changed?"world-b":"world-a");makeWorld(world,2975,changed);
+			const auto exported=directory.filePath(changed?"export-b.schem":"export-a.schem");
+			World::ExportLocalSchematic(world,"overworld",WorldBox({2,64,3},{6,67,7}),exported);remember(exported);
+			QByteArray raw;check(Gzip::Decompress(StringType(exported),raw),"native source cache exported gzip failed");
+			NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=doc.Compound("Schematic");
+			check(sch->Short("Width")==4&&sch->Short("Height")==3&&sch->Short("Length")==4&&sch->Int("DataVersion")==2975,"native source cache dimensions/version differ");
+			auto* blocks=sch->Compound("Blocks");auto* palette=blocks->Compound("Palette");const auto& data=blocks->ByteArray("Data");
+			check(data.Size()==48&&palette->value.size()==4,"native source cache palette invalid");
+			for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+			{
+				const StringType id=y==64?"minecraft:stone":((y==65&&z==4&&x==2)?(changed?"minecraft:stone":"minecraft:gold_block"):((y==65&&z==4&&x==3)?"minecraft:red_mushroom":"minecraft:air"));
+				check(uint8_t(data.Value((y-64)*16+(z-3)*4+x-2))==palette->Int(id),"native source cache raw block differs");
+			}
+			rawVersions.append(raw);
+		}
+		check(rawVersions[0]!=rawVersions[1]&&rawVersions[0].size()==rawVersions[1].size(),"native source cache raw length control failed");
+		const auto replacement=directory.filePath("replacement.schem");
+		Gzip::WriteCompressed(rawVersions[0],source,0);Gzip::WriteCompressed(rawVersions[1],replacement,0);remember(replacement);
+		const auto bytesA=read(source),bytesB=read(replacement);check(bytesA!=bytesB&&bytesA.size()==bytesB.size(),"native source cache compressed length control failed");
+		global::_app->project_folder=StringType(folder);global::_app->project_file=StringType(project);global::_app->project_name=StringType("source cache");
+		auto* res=ObjTypeOpt(obj_resource,new_res(scope,StringType(source),e_res_type_SCHEMATIC));check(res,"native source cache resource missing");
+		res->loaded=true;res->scenery_tl_set=true;res->scenery_tl_all_types=true;res_load(ScopeAny(res->id));project_reset_loaded(scope);
+		check(res->ready&&res->block_meshes.Size()>0,"native source cache mesh missing");const VarType resSave=res->save_id;
+		auto* bench=ObjTypeOpt(obj_bench_settings,global::_app->bench_settings);check(bench,"native source cache bench missing");
+		const VarType tab=global::_app->bench_tab,place=global::_app->setting_place_new,old=bench->scenery,replace=global::_app->setting_scenery_replace_ground;
+		const auto before=Object::GetAll(ID_obj_timeline);
+		bench->scenery=res->id;global::_app->bench_tab=e_bench_tab_SCHEMATIC;global::_app->setting_place_new=false;global::_app->setting_scenery_replace_ground=false;
+		action_bench_create(scope,e_bench_button_CREATE,false);
+		global::_app->bench_tab=tab;global::_app->setting_place_new=place;bench->scenery=old;global::_app->setting_scenery_replace_ground=replace;
+		obj_timeline* root=nullptr;
+		for(IntType id:Object::GetAll(ID_obj_timeline))if(!before.contains(id))
+			if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY)root=row;
+		check(root,"native source cache scenery root missing");const VarType rootSave=root->save_id;
+		auto lookup=[&]{auto* row=ObjTypeOpt(obj_timeline,save_id_find(rootSave).ToInt());check(row,"native source cache root identity missing");return row;};
+		auto resource=[&]{auto* row=ObjTypeOpt(obj_resource,save_id_find(resSave).ToInt());check(row&&row->ready,"native source cache resource identity missing");return row;};
+				auto update=[&]{tl_deselect_all();tl_update_list(scope);tl_update_length();project_update_counts();for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id))row->update_matrix=true;tl_update_matrix(scope);app_update_animate(scope,false,null_,true);};
+				auto meshSnapshot=[&](const obj_resource* target=nullptr){
+				QByteArray result;QDataStream out(&result,QIODevice::WriteOnly);
+				auto vertexKey=[](const Vertex& v){
+					static_assert(sizeof(Vertex)==32,"unexpected native source cache vertex layout");
+					QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+					for(float value:{v.x,v.y,v.z,v.u,v.v}){quint32 bits;std::memcpy(&bits,&value,sizeof(bits));stream<<bits;}
+					stream<<quint32(v.data1)<<quint32(v.data2)<<quint32(v.tangent);return key;
+				};
+				const auto* res=target?target:resource();qint64 vertices=0,indices=0;
+				out<<qint64(res->block_meshes.Size());
+				for(IntType m=0;m<res->block_meshes.Size();++m)
+				{
+					const auto* mesh=ObjTypeOpt(obj_block_mesh,res->block_meshes.Value(m).ToInt());
+					out<<quint8(mesh!=nullptr);if(!mesh)continue;
+					out<<qint64(mesh->block_vbuffer_render_order.Size());
+					for(IntType i=0;i<mesh->block_vbuffer_render_order.Size();++i)
+					{
+						const IntType index=mesh->block_vbuffer_render_order.Value(i).ToInt();
+						const auto* vb=FindVertexBuffer(mesh->block_vbuffer.Value(index).ToInt());
+						check(vb&&vb->valid&&vb->completed&&vb->numVertices>0&&vb->numIndices>0&&vb->numIndices%3==0&&
+							vb->vertexData.Size()>=vb->numVertices&&vb->indexData.Size()>=vb->numIndices,
+							"native source cache actual vertex buffer missing");
+						out<<qint64(index)<<qint64(vb->numVertices)<<qint64(vb->numIndices);
+						QVector<QByteArray> ordered,triangles,vertexKeys;
+						ordered.reserve(vb->numVertices);triangles.reserve(vb->numIndices/3);
+						for(IntType j=0;j<vb->numVertices;++j)ordered.append(vertexKey(vb->vertexData.Value(j)));
+						vertexKeys=ordered;
+						for(IntType j=0;j<vb->numIndices;j+=3)
+						{
+							QByteArray key;QDataStream stream(&key,QIODevice::WriteOnly);
+							const auto block=vb->GetTriangleBlockPos(j/3);
+							stream<<quint8(block.IsValid());
+							if(block.IsValid())stream<<qint32(block.x)<<qint32(block.y)<<qint32(block.z)<<quint8(block.doubleBlock);
+							for(IntType c=0;c<3;++c)
+							{
+								const IntType v=vb->indexData.Value(j+c);check(v>=0&&v<vb->numVertices,"native source cache mesh index invalid");
+								stream.writeRawData(ordered[v].constData(),32);
+							}
+							triangles.append(key);
+						}
+						std::sort(vertexKeys.begin(),vertexKeys.end());std::sort(triangles.begin(),triangles.end());
+						for(const auto& key:vertexKeys)out<<key;
+						for(const auto& key:triangles)out<<key;
+						vertices+=vb->numVertices;indices+=vb->numIndices;
+					}
+				}
+				check(vertices>0&&indices>0,"native source cache floor geometry missing");
+				return result;
+			};
+			auto draw=[&](const QString& label){
+					const VarType oldFrom=global::_app->cam_work_from,oldXY=global::_app->cam_work_angle_look_xy,oldZ=global::_app->cam_work_angle_look_z,
+						oldRoll=global::_app->cam_work_roll,oldFov=global::_app->setting_work_camera_fov;
+					VecType center=point3D_mul_matrix(point3D(32,32,24),lookup()->matrix),dir(0,1,0),from=center-dir*112;
+					int angle=-1;for(int test:{0,90,180,270})if(std::abs(lengthdir_x(1.0,test+180)-dir.Real(X_))<.001&&std::abs(lengthdir_y(1.0,test+180)-dir.Real(Y_))<.001)angle=test;
+					check(angle>=0,"native source cache camera direction missing");
+					global::_app->cam_work_from=point3D(from.Real(X_),from.Real(Y_),from.Real(Z_));global::_app->cam_work_angle_look_xy=angle;
+					global::_app->cam_work_angle_look_z=0;global::_app->cam_work_roll=0;global::_app->setting_work_camera_fov=45;
+					const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;const IntType oldView=global::render_view_current;
+					global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+					global::render_lights=true;global::render_particles=false;global::render_effects=false;global::render_background=true;global::render_watermark=false;global::render_hidden=false;
+					app_update_cameras(e_renderer_STANDARD,false);const IntType surf=surface_require(null_,320,180);render_start(scope,surf,null_,StringType("image"),320,180);
+					const VecType actualFrom=point3D(global::cam_from.Value(X_),global::cam_from.Value(Y_),global::cam_from.Value(Z_));
+					const VecType actualTo=point3D(global::cam_to.Value(X_),global::cam_to.Value(Y_),global::cam_to.Value(Z_));
+					check((actualFrom-from).GetLength()<.001&&(actualTo-actualFrom-dir).GetLength()<.001,"native source cache actual camera transform differs");
+					render_high(scope);const IntType rendered=render_done();const QString png=QDir(folder).filePath(label+".png");
+					check(surface_save(rendered,StringType(png)),"native source cache render save failed");surface_free(rendered);
+					QImage image(png);check(image.size()==QSize(320,180),"native source cache render dimensions differ");
+					global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;
+					global::_app->cam_work_from=oldFrom;global::_app->cam_work_angle_look_xy=oldXY;global::_app->cam_work_angle_look_z=oldZ;global::_app->cam_work_roll=oldRoll;global::_app->setting_work_camera_fov=oldFov;
+					return image.convertToFormat(QImage::Format_RGBA8888);
+				};
+
+
+		update();draw("a-warm");const auto geometryA=meshSnapshot();const auto imageA=draw("a-reference");
+		check(draw("a-repeat")==imageA,"native source cache repeated render differs");
+		history_clear(scope);check(project_save(scope),"native source cache initial project save failed");const auto projectBytes=read(project);
+		QElapsedTimer timer;timer.start();while(!QFileInfo(cache).isFile()&&timer.elapsed()<10000)QThread::msleep(5);
+		QByteArray cacheRaw;check(Zstd::Decompress(cache,cacheRaw)&&!cacheRaw.isEmpty()&&uint8_t(cacheRaw[0])==5,"native source cache real keyed cache missing");
+		const auto originalCache=read(cache);
+		check(project_load(scope,StringType(project),true),"native source cache unchanged reopen failed");update();draw("a-reopen-warm");
+		check(meshSnapshot()==geometryA&&draw("a-reopen")==imageA&&read(source)==bytesA&&read(project)==projectBytes,"native source cache unchanged reopen differs");
+		const QByteArray digestA=resource()->scenery_source_digest;
+		check(digestA.size()==32&&digestA==Gzip::Digest(source),"native source cache A provenance missing");
+		const auto repacked=directory.filePath("repacked.schem"),repackedCache=repacked+".meshcache";
+		Gzip::WriteCompressed(rawVersions[0],repacked,9);write(repackedCache,originalCache);
+		check(read(repacked)!=bytesA&&Gzip::Digest(repacked)==digestA,"native source cache equivalent compression control failed");
+		QElapsedTimer hitTimer;hitTimer.start();
+		check(res_load_block_cache(Scope<obj_resource>(resource()),StringType(repackedCache),true),"native source cache decoded-equivalent hit rejected");
+		const qint64 hitNs=hitTimer.nsecsElapsed();update();
+		check(meshSnapshot()==geometryA&&draw("a-repacked")==imageA&&resource()->scenery_source_digest==digestA,"native source cache decoded-equivalent hit changed geometry or pixels");
+		const auto raceSource=directory.filePath("different-source.schem"),raceCache=raceSource+".meshcache";write(raceSource,bytesB);
+		res_save_block_cache(Scope<obj_resource>(resource()),StringType(raceCache));
+		QElapsedTimer raceWait;raceWait.start();while(!QFileInfo(raceCache).isFile()&&raceWait.elapsed()<10000)QThread::msleep(5);
+		check(QFileInfo(raceCache).isFile()&&!res_load_block_cache(Scope<obj_resource>(resource()),StringType(raceCache),true)&&meshSnapshot()==geometryA,"native source cache write mislabeled prior geometry");
+		std::fprintf(stderr,"CACHE_SOURCE_PROVENANCE decoded_equivalent_hit=1 save_race_rejected=1 geometry=1 pixels=1\n");std::fflush(stderr);
+		const QDateTime modified=QFileInfo(source).lastModified();
+		write(source,bytesB);
+		{
+			QFile file(source);check(file.open(QIODevice::ReadWrite)&&file.setFileTime(modified,QFileDevice::FileModificationTime),"native source cache restore timestamp failed");
+		}
+		check(read(source)==bytesB&&QFileInfo(source).size()==bytesA.size()&&QFileInfo(source).lastModified()==modified&&read(cache)==originalCache,"native source cache edit identity control failed");
+		std::fprintf(stderr,"CACHE_SOURCE_EDIT same_size=1 same_mtime=1 bytes_changed=1 old_cache_retained=1\n");std::fflush(stderr);
+		check(!res_load_block_cache(Scope<obj_resource>(resource()),StringType(cache),true)&&meshSnapshot()==geometryA,"native source cache accepted edited bytes");
+		check(project_load(scope,StringType(project),true),"native source cache changed reopen failed");update();draw("b-reopen-warm");
+		const auto reopenedGeometry=meshSnapshot();const auto reopenedImage=draw("b-reopen");
+		const QByteArray digestB=resource()->scenery_source_digest;
+		check(digestB.size()==32&&digestB!=digestA&&digestB==Gzip::Digest(source),"native source cache B provenance missing");
+		auto* changedResource=resource();global::res_edit=changedResource->id;QElapsedTimer reloadTimer;reloadTimer.start();
+		action_res_block_settings(scope,changedResource->scenery_tl_all_types,changedResource->scenery_tl_types,changedResource->scenery_integrity,changedResource->scenery_palette,changedResource->scenery_randomize,changedResource->scenery_filter_enabled,changedResource->scenery_filter_mode,array_copy_1d(changedResource->scenery_filter_array));
+		check(resource()==changedResource&&!load_active(),"native source cache explicit native reload failed");
+		const qint64 reloadNs=reloadTimer.nsecsElapsed();update();draw("b-reload-warm");
+		std::fprintf(stderr,"CACHE_SOURCE_TIMING decoded_equivalent_hit_ns=%lld explicit_reload_ns=%lld source_bytes=%lld\n",(long long)hitNs,(long long)reloadNs,(long long)bytesA.size());std::fflush(stderr);
+		const auto correctedGeometry=meshSnapshot();const auto correctedImage=draw("b-reload");
+		check(correctedGeometry!=geometryA&&correctedImage!=imageA&&read(source)==bytesB&&read(project)==projectBytes,"native source cache changed source positive missing");
+		for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native source cache authored fixture changed");
+		const bool exact=reopenedGeometry==correctedGeometry&&reopenedImage==correctedImage;
+		std::fprintf(stderr,"CACHE_SOURCE_RESULT geometry_a=%d pixels_a=%d geometry_b=%d pixels_b=%d raw_project=1 source=1 exact=%d\n",int(reopenedGeometry==geometryA),int(reopenedImage==imageA),int(reopenedGeometry==correctedGeometry),int(reopenedImage==correctedImage),int(exact));std::fflush(stderr);
+		check(exact,"native source-backed cache retained stale geometry");
+		const auto directId=action_res_import_world(scope,StringType("source-cache-direct"),StringType(QDir(directory.filePath("world-a")).filePath("region")),
+			point3D(2,64,3),point3D(6,67,7),false,e_block_filter_REMOVE,ArrType(),StringType(".schem"));
+		auto* direct=ObjTypeOpt(obj_resource,directId);check(direct&&direct->type==e_res_type_FROM_WORLD,"native cache direct world resource missing");
+		QElapsedTimer deferred;deferred.start();int steps=0;
+		auto* popup=ObjTypeOpt(obj_popup,global::_app->popup_loading);check(popup,"native cache direct popup missing");
+		while(popup->load_script!=null_)
+		{
+			check(deferred.elapsed()<30000&&steps<256&&popup->load_object==directId&&!popup->load_wait,"native cache direct deferred owner/prompt/timeout");
+			auto* owner=ObjTypeOpt(obj_resource,directId);check(owner,"native cache direct owner missing");
+			global::load_folder=owner->load_directory;
+			script_execute(ScopeAny(owner->id),{popup->load_script});++steps;
+		}
+		check(!load_active()&&steps>0&&direct->ready&&direct->block_meshes.Size()>0,"native cache direct deferred build failed");
+		const auto snapshot=QDir(folder).filePath(direct->filename.ToStr().QStr()),snapshotCache=snapshot+".meshcache";
+		QElapsedTimer writes;writes.start();
+		while((!QFileInfo(snapshot).isFile()||!QFileInfo(snapshotCache).isFile())&&writes.elapsed()<10000)QThread::msleep(5);
+		const QByteArray asyncDigest=Gzip::Digest(snapshot);const auto snapshotBytes=read(snapshot);
+		check(asyncDigest.size()==32&&direct->scenery_source_digest==asyncDigest&&QFileInfo(snapshotCache).isFile(),"native cache async snapshot provenance missing");
+		const auto directGeometry=meshSnapshot(direct);
+		check(res_load_block_cache(Scope<obj_resource>(direct),StringType(snapshotCache),true)&&meshSnapshot(direct)==directGeometry&&direct->scenery_source_digest==asyncDigest&&read(snapshot)==snapshotBytes&&read(source)==bytesB&&read(project)==projectBytes,"native cache async source-backed hit changed geometry/source");
+		std::fprintf(stderr,"CACHE_SOURCE_ASYNC_WORLD digest=1 keyed_hit=1 geometry=1 source=1\n");std::fflush(stderr);
+		std::fprintf(stderr,"native source-backed cache freshness exact passed\n");std::fflush(stderr);
+	}
+
+	static bool RunNativeCacheSourceTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_CACHE_SOURCE_TEST")==1;
+		static bool done=false;static QElapsedTimer deadline;
+		if(!enabled)return false;if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>90000){done=true;std::fprintf(stderr,"native cache source startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||Region::loader->IsActive()||load_active()||global::_app->window_state!=""||global::mc_res==null_||!World::preview)return true;
+		auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		try{ScopeAny scope(global::_app->id);popup_close(scope);project_reset(scope);CheckNativeCacheSource(scope);project_reset(scope);qApp->exit(0);}
+		catch(const QString& error){std::fprintf(stderr,"native cache source failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native cache source failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
 		return true;
 	}
 
@@ -17262,6 +17511,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeWaterFilterTest())
 			return;
 		if (RunNativeFilterVersionTest())
+			return;
+		if (RunNativeCacheSourceTest())
 			return;
 		if (RunNativeCustomDepthSortTest())
 			return;

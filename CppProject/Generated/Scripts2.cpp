@@ -911,6 +911,7 @@ namespace CppProject
 				idInt(res, scenery_tl_list) = null_;
 			}
 			
+			self->scenery_source_digest = ObjType(obj_resource, res)->scenery_source_digest;
 			self->block_meshes = idArr(res, block_meshes);
 			self->block_meshes_num = idVec(res, block_meshes_num);
 			self->block_meshes_active = idArr(res, block_meshes_active);

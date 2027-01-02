@@ -992,6 +992,8 @@ namespace CppProject
 		if (Builder::sections.Size())
 			return true;
 
+		self->scenery_source_digest.clear();
+
 		// Missing world
 		if (!QDir(StringType(self->world_regions_dir).QStr()).exists())
 			return false;

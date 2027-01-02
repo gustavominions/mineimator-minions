@@ -7,7 +7,6 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
-#include <QFileInfo>
 #include <QtEndian>
 #include <algorithm>
 #include <cstring>
@@ -16,7 +15,8 @@
 
 namespace CppProject
 {
-	static constexpr uchar BLOCK_MESH_CACHE_FORMAT = 4;
+	static constexpr uchar BLOCK_MESH_CACHE_FORMAT = 5;
+	static constexpr uchar BLOCK_MESH_CACHE_FORMAT_SETTINGS = 4;
 	static constexpr uchar BLOCK_MESH_CACHE_FORMAT_UNKEYED = 3;
 
 	// 2.0 mesh cache uses untransformed vertices and the original block sheets
@@ -131,12 +131,9 @@ namespace CppProject
 			return;
 
 		QByteArray assetsVersion = VarGetStr(global::_app->setting_minecraft_assets_version).QStr().toUtf8();
-		QString source = filename.QStr();
-		const bool sourceKnown = source.endsWith(".meshcache");
-		if (sourceKnown)
-			source.chop(10);
-		const QByteArray settings = sourceKnown && QFileInfo(source).isFile() ? BlockMeshCacheSettings(res) : QByteArray();
-		qint64 totalBytes = sizeof(uchar) + sizeof(quint16) + assetsVersion.size() + sizeof(quint64) + sizeof(quint32) + settings.size() + sizeof(qint64) * 3 + sizeof(qint32) * 3;
+		const QByteArray settings = BlockMeshCacheSettings(res);
+		const QByteArray digest = res->scenery_source_digest.size() == 32 ? res->scenery_source_digest : QByteArray();
+		qint64 totalBytes = sizeof(uchar) + sizeof(quint16) + assetsVersion.size() + sizeof(quint64) + sizeof(quint32) + settings.size() + sizeof(quint8) + digest.size() + sizeof(qint64) * 3 + sizeof(qint32) * 3;
 
 		for (IntType s = 0; s < res->block_meshes.Size(); s++)
 		{
@@ -186,6 +183,8 @@ namespace CppProject
 		out << currentPackHash;
 		out << quint32(settings.size());
 		out.writeRawData(settings.constData(), settings.size());
+		out << quint8(digest.size());
+		out.writeRawData(digest.constData(), digest.size());
 
 		// Save size
 		out << (qint64)res->scenery_size.Value(X_).ToInt();
@@ -225,6 +224,21 @@ namespace CppProject
 
 		// Asyncronous Zstd compression
 		Zstd::WriteAsync(std::move(data), filename.QStr(), "Block mesh cache", 3);
+	}
+
+	static QByteArray BlockMeshSourceDigest(QString cachePath)
+	{
+		if (!cachePath.endsWith(".meshcache"))
+			return {};
+		cachePath.chop(10);
+		if (!cachePath.endsWith(".blocks"))
+			return Gzip::Digest(cachePath);
+
+		QFile file(cachePath);
+		if (!file.open(QIODevice::ReadOnly))
+			return {};
+		QCryptographicHash hash(QCryptographicHash::Sha256);
+		return hash.addData(&file) ? hash.result() : QByteArray();
 	}
 
 	static BoolType LoadLegacyBlockCache(Scope<obj_resource> self, QDataStream& in);
@@ -273,16 +287,19 @@ namespace CppProject
 
 			BoolType loaded = LoadLegacyBlockCache(self, in);
 			if (loaded)
+			{
+				self->scenery_source_digest.clear();
 				tmr.Print("Load legacy block mesh cache");
+			}
 			else
 				WARNING("Could not load legacy block mesh cache " + filename.QStr());
 
 			return loaded;
 		}
 
-		if (legacy || (format != BLOCK_MESH_CACHE_FORMAT && format != BLOCK_MESH_CACHE_FORMAT_UNKEYED))
+		if (legacy || (format != BLOCK_MESH_CACHE_FORMAT && format != BLOCK_MESH_CACHE_FORMAT_SETTINGS && format != BLOCK_MESH_CACHE_FORMAT_UNKEYED))
 			return false;
-		if (hasSource && format == BLOCK_MESH_CACHE_FORMAT_UNKEYED)
+		if (hasSource && format != BLOCK_MESH_CACHE_FORMAT)
 			return false;
 
 		quint16 assetsVersionSize = 0;
@@ -304,7 +321,7 @@ namespace CppProject
 		if (hasSource && packHash != currentPackHash)
 			return false;
 
-		if (format == BLOCK_MESH_CACHE_FORMAT)
+		if (format >= BLOCK_MESH_CACHE_FORMAT_SETTINGS)
 		{
 			quint32 settingsSize = 0;
 			in >> settingsSize;
@@ -320,6 +337,21 @@ namespace CppProject
 					return false;
 			}
 			if (in.skipRawData(int(settingsSize)) != int(settingsSize))
+				return false;
+		}
+
+		QByteArray digest;
+		if (format == BLOCK_MESH_CACHE_FORMAT)
+		{
+			quint8 digestSize = 0;
+			in >> digestSize;
+			if (in.status() != QDataStream::Ok || (digestSize != 0 && digestSize != 32) ||
+				digestSize > in.device()->bytesAvailable())
+				return false;
+			digest.resize(digestSize);
+			if (digestSize && in.readRawData(digest.data(), digestSize) != digestSize)
+				return false;
+			if (hasSource && (digest.size() != 32 || digest != BlockMeshSourceDigest(filename.QStr())))
 				return false;
 		}
 
@@ -452,6 +484,7 @@ namespace CppProject
 		self->block_meshes = meshes;
 		self->block_meshes_active = meshActive;
 		self->block_meshes_transparent = transparent;
+		self->scenery_source_digest = digest;
 
 		tmr.Print("Read block mesh cache");
 		

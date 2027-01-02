@@ -10,6 +10,7 @@
 #include "GmlFunc.hpp"
 #include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDocument.hpp"
+#include <QByteArray>
 #include <memory>
 
 class QJsonObject;
@@ -7365,6 +7366,7 @@ namespace CppProject
 		BoolType scenery_tl_types_count_ready;
 		VarType scenery_filter_enabled;
 		VarType scenery_filter_mode;
+		QByteArray scenery_source_digest;
 		ArrType scenery_filter_array;
 		ArrType scenery_filter_mask;
 		VarType scenery_download_skins;

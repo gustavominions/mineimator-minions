@@ -4,6 +4,7 @@
 
 #include "Asset/DataStructure.hpp"
 #include "Asset/Buffer.hpp"
+#include <QCryptographicHash>
 
 namespace CppProject
 {
@@ -270,6 +271,7 @@ namespace CppProject
 			QString folder = StringType(global::_app->project_folder).QStr();
 			QString filename = StringType(res_get_world_filename(ScopeAny(global::_app->id), resource->world_name, Extension(), resource->id)).QStr();
 			resource->filename = filename;
+			resource->scenery_source_digest = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
 
 			Gzip::WriteAsync(std::move(data), QDir(folder).filePath(filename), "schematic");
 		}

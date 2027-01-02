@@ -681,7 +681,7 @@ namespace CppProject
 									for (IntType b = X_; b <= Z_; b++)
 										idVar(pt, rot_spd)[b] *= -0.5;
 									idVar(pt, spd_mul)[X_] *= 0.995;
-									idVar(pt, spd_mul)[X_] *= 0.995;
+									idVar(pt, spd_mul)[Y_] *= 0.995;
 									idVar(pt, angle) = vec3_reflect(idVar(pt, angle), vec3(IntType(0), IntType(0), IntType(1)));
 									idVar(pt, angle_speed) *= idVar(idVar(pt, type), bounce_factor);
 								}

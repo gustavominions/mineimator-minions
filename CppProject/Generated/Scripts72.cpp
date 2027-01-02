@@ -12,9 +12,76 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <cstring>
+#include "Asset/Surface.hpp"
+#include "Render/HdrExrWriter.hpp"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
 
 namespace CppProject
 {
+
+	static void fog_hdr_diagnostic(IntType surfaceId,IntType admitted)
+	{
+		const QByteArray file=qgetenv("MINEIMATOR_FOG_HDR_DIAGNOSTIC");
+		if (file.isEmpty() || global::render_width!=IntType(160) || global::render_height!=IntType(120))
+			return;
+		auto* surface=FindSurface(surfaceId);
+		if (!surface || !surface->frameBuffer || surface->size!=QSize(160,120))
+			return;
+		auto* fb=surface->frameBuffer;
+		const bool half=fb->format==surface_rgba16float;
+		if (!half && fb->format!=surface_rgba32float)
+			return;
+		const int pixelBytes=half?8:16;
+		if (fb->GetPixelSize(true)!=pixelBytes)
+			return;
+		QByteArray raw(160*120*pixelBytes,char(0xff));
+		fb->CopyData(true,reinterpret_cast<uchar*>(raw.data()));
+		auto read=[&](int index) {
+			if (half)
+			{
+				std::uint16_t bits;
+				std::memcpy(&bits,raw.constData()+index*2,2);
+				return Render::DecodeHalfToFloat(bits);
+			}
+			float f;
+			std::memcpy(&f,raw.constData()+index*4,4);
+			return f;
+		};
+		QJsonArray roi;
+		int finite=0;
+		double minimum=std::numeric_limits<double>::infinity(),maximum=-minimum;
+		for (int y=56;y<65;++y)
+			for (int x=76;x<85;++x)
+				for (int c=0;c<3;++c)
+				{
+					const float value=read((y*160+x)*4+c);
+					if (std::isfinite(value))
+					{
+						++finite;
+						minimum=std::min(minimum,double(value));
+						maximum=std::max(maximum,double(value));
+						roi.append(double(value));
+					}
+					else
+						roi.append(QJsonValue(QJsonValue::Null));
+				}
+		QJsonObject record{{"mode",qint64(global::renderer_current.ToInt())},
+			{"sample",global::render_sample_current},{"pool",QString::number(qint64(global::render_surface_pool_current.ToInt()))},
+			{"surface",QString::number(qint64(surfaceId))},{"hdr0",QString::number(qint64(global::render_surface_hdr.Value(IntType(0)).ToInt()))},
+			{"tex",QString::number(qint64(fb->GetColorTexId()))},{"format",half?"float16":"float32"},{"admitted",qint64(admitted)},
+			{"finite",finite},{"min",minimum},{"max",maximum},{"roi",roi}};
+		QFile output(QString::fromUtf8(file));
+		if (output.open(QIODevice::WriteOnly|QIODevice::Append))
+		{
+			output.write(QJsonDocument(record).toJson(QJsonDocument::Compact));
+			output.write("\n");
+		}
+	}
+
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -418,6 +485,8 @@ namespace CppProject
 			return basesurf;
 		RealType fogLightMax = IntType(31);
 		IntType fogLightAmount = IntType(0);
+		IntType fogLightTotal = IntType(0);
+		std::vector<std::pair<ArrType,IntType>> fogLightPages;
 		ArrType fogLightData = array_create({ fogLightMax * IntType(20), IntType(0) });
 		const RealType gamma = global::render_gamma.ToReal();
 		const bool finitePositiveGamma = std::isfinite(gamma) && gamma >= std::numeric_limits<float>::min() && gamma <= std::numeric_limits<float>::max();
@@ -426,8 +495,6 @@ namespace CppProject
 			VarType light = DsList(global::_app->project_timeline_list).Value(i);
 			if (!type_is_light(idVar(light, type)) || !idArr(light, value_inherit).Value(e_value_VISIBLE) || idVar(light, hide) > 0 || !idArr(light, mode_visible).Value(global::renderer_current) || idArr(light, value_inherit).ValueRef(e_value_ALPHA) <= IntType(0))
 				continue;
-			if (fogLightAmount >= fogLightMax)
-				break;
 			VarType range = idVar(light, value).Value(e_value_LIGHT_RANGE);
 			RealType strength = idVar(light, value).Value(e_value_LIGHT_STRENGTH) * idVar(light, value).Value(e_value_LIGHT_VOLUME_STRENGTH);
 			if (range <= IntType(0) || strength <= IntType(0))
@@ -467,6 +534,12 @@ namespace CppProject
 				}
 				
 			}
+			if (fogLightAmount == fogLightMax)
+			{
+				fogLightPages.emplace_back(fogLightData,fogLightAmount);
+				fogLightData = array_create({ fogLightMax * IntType(20), IntType(0) });
+				fogLightAmount = 0;
+			}
 			RealType offset = fogLightAmount * IntType(20);
 			fogLightData[offset] = idVar(light, world_pos).Value(X_);
 			fogLightData[offset + IntType(1)] = idVar(light, world_pos).Value(Y_);
@@ -489,7 +562,9 @@ namespace CppProject
 			fogLightData[offset + IntType(18)] = areaAxis.Real(Z_);
 			fogLightData[offset + IntType(19)] = areaHalfZ;
 			fogLightAmount++;
+			fogLightTotal++;
 		}
+		fogLightPages.emplace_back(fogLightData,fogLightAmount);
 		global::render_surface_volume_front = surface_require(global::render_surface_volume_front, global::render_width, global::render_height, true, surface_r32float);
 		global::render_surface_volume_back = surface_require(global::render_surface_volume_back, global::render_width, global::render_height, true, surface_r32float);
 		const auto order = fog_depth_order();
@@ -587,9 +662,18 @@ namespace CppProject
 			gpu_set_blendmode(bm_normal);
 		}
 			surface_reset_target();
-			surface_set_target((IntType)(basesurf));
+			for (size_t page=0; page<fogLightPages.size(); ++page)
+			{
+				if (page != 0)
+				{
+					surface_set_target((IntType)(prevsurf));
+					draw_clear_alpha(c_black, 0.0);
+					surface_reset_target();
+				}
+				surface_set_target((IntType)(basesurf));
 		{
-			draw_clear_alpha(c_black, 0.0);
+			if (page == 0)
+				draw_clear_alpha(c_black, 0.0);
 			global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_volumetric_fog);
 			withOne (Object, global::render_shader_obj, global::_app->id)
 			{
@@ -614,9 +698,9 @@ namespace CppProject
 				render_set_uniform(e_uniform_FOG_VOLUME_ANISOTROPY, idVar(tl, value).Value(e_value_FOG_VOLUME_ANISOTROPY));
 				render_set_uniform_vec3(e_uniform_LIGHT_DIRECTION, global::_app->env_sun_direction.Real(X_), global::_app->env_sun_direction.Real(Y_), global::_app->env_sun_direction.Real(Z_));
 				RealType sunVolumeStrength = (global::_app->env_sunlight_color != c_black ? VarType(global::_app->env_sunlight_strength * global::_app->env_sunlight_volume_strength) : VarType(0.0));
-				render_set_uniform_color(e_uniform_LIGHT_COLOR, global::_app->env_sunlight_color_final, sunVolumeStrength);
-				render_set_uniform_int(e_uniform_LIGHT_AMOUNT, fogLightAmount);
-				render_set_uniform(e_uniform_LIGHT_DATA, fogLightData);
+				render_set_uniform_color(e_uniform_LIGHT_COLOR, global::_app->env_sunlight_color_final, page == 0 ? sunVolumeStrength : RealType(0));
+				render_set_uniform_int(e_uniform_LIGHT_AMOUNT, fogLightPages[page].second);
+				render_set_uniform(e_uniform_LIGHT_DATA, fogLightPages[page].first);
 				render_set_uniform_vec3(e_uniform_FOG_NOISE_OFFSET, idVar(tl, value).Value(e_value_FOG_NOISE_OFFSET_X), idVar(tl, value).Value(e_value_FOG_NOISE_OFFSET_Y), idVar(tl, value).Value(e_value_FOG_NOISE_OFFSET_Z));
 				render_set_uniform(e_uniform_FOG_NOISE_SCALE, idVar(tl, value).Value(e_value_FOG_NOISE_SCALE));
 				render_set_uniform(e_uniform_FOG_NOISE_STRENGTH, idVar(tl, value).Value(e_value_FOG_NOISE_STRENGTH));
@@ -644,7 +728,7 @@ namespace CppProject
 				render_set_uniform(e_uniform_FOG_VOLUME_MATRIX, is_array(idVar(tl, matrix)) ? MatrixType(matrix_inverse_ext(idVar(tl, matrix))) : MatrixType(MAT_IDENTITY));
 				render_set_uniform_vec3(e_uniform_FOG_VOLUME_SCALE, abs(idArr(tl, value_inherit).ValueRef(e_value_SCA_X)), abs(idArr(tl, value_inherit).ValueRef(e_value_SCA_Y)), abs(idArr(tl, value_inherit).ValueRef(e_value_SCA_Z)));
 				render_set_uniform_color(e_uniform_FOG_EMISSIVE_COLOR, idVar(tl, value).Value(e_value_FOG_EMISSIVE_COLOR), IntType(1));
-				render_set_uniform(e_uniform_FOG_EMISSIVE_STRENGTH, idVar(tl, value).Value(e_value_FOG_EMISSIVE_STRENGTH));
+				render_set_uniform(e_uniform_FOG_EMISSIVE_STRENGTH, page == 0 ? VarType(idVar(tl, value).Value(e_value_FOG_EMISSIVE_STRENGTH)) : VarType(0.0));
 				render_set_uniform(e_uniform_FOG_EMISSIVE_THRESHOLD, idVar(tl, value).Value(e_value_FOG_EMISSIVE_THRESHOLD));
 				render_set_uniform(e_uniform_FOG_EMISSIVE_SOFTNESS, idVar(tl, value).Value(e_value_FOG_EMISSIVE_SOFTNESS));
 				render_set_uniform(e_uniform_FOG_WIND_ENABLED, idVar(tl, value).Value(e_value_FOG_WIND_ENABLED));
@@ -690,7 +774,10 @@ namespace CppProject
 				render_set_uniform(e_uniform_GAMMA, global::render_gamma);
 			}
 			
-			gpu_set_blendmode_ext(bm_one, bm_zero);
+			if (page == 0)
+				gpu_set_blendmode_ext(bm_one, bm_zero);
+			else
+				gpu_set_blendmode_ext_sepalpha(bm_one,bm_one,bm_zero,bm_one);
 			draw_surface_exists(prevsurf, IntType(0), IntType(0));
 			gpu_set_blendmode(bm_normal);
 			withOne (Object, global::render_shader_obj, global::_app->id)
@@ -698,8 +785,10 @@ namespace CppProject
 			
 		}
 			surface_reset_target();
+			}
 		}
 		global::render_volumetric_tl = null_;
+		fog_hdr_diagnostic(basesurf.ToInt(),fogLightTotal);
 		return basesurf;
 	}
 	

@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "ExportJob.hpp"
+#include "Render/GraphicsApiHandler.hpp"
 #include <cmath>
 
 namespace CppProject
@@ -789,7 +790,7 @@ namespace CppProject
 			return false;
 		withAll (obj_timeline, noone)
 		{
-			if (self->type == e_tl_type_SURFACE && self->planar_mirror > 0 && !(self->hide > 0) && self->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
+			if (self->type == e_tl_type_SURFACE && self->planar_mirror > 0 && self->render_visible > 0 && self->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
 				return true;
 		}
 		
@@ -804,48 +805,131 @@ namespace CppProject
 		global::render_planar_capturing = true;
 		RealType capw = max({ IntType(64), floor(global::render_width * 0.5) });
 		RealType caph = max({ IntType(64), floor(global::render_height * 0.5) });
-		ArrType save_from = global::cam_from;
-		ArrType save_to = global::cam_to;
-		VecType save_up = global::cam_up;
-		VarType save_w = global::render_width;
-		VarType save_h = global::render_height;
+		const auto save_from = global::cam_from;
+		const auto save_to = global::cam_to;
+		const auto save_up = global::cam_up;
+		const auto save_w = global::render_width;
+		const auto save_h = global::render_height;
+		const auto save_far = global::cam_far;
+		const auto save_proj_from = global::proj_from;
+		const auto save_render_proj_from = global::render_proj_from;
+		const auto save_proj = global::proj_matrix;
+		const auto save_view = global::view_matrix;
+		const auto save_vp = global::view_proj_matrix;
+		const auto save_depth_near = global::proj_depth_near;
+		const auto save_depth_far = global::proj_depth_far;
+		const auto save_bounds_owner = global::render_world_bounds_owner;
+		const auto save_render_mode = global::render_mode;
+		const auto save_shader_obj = global::render_shader_obj;
+		const auto save_depth_pass = global::render_depth_pass;
+		const auto save_fast_pass = global::render_fast_pass;
+		const auto save_check_uniform = global::shader_check_uniform;
+		const auto save_pack = global::render_pack_current;
+		const auto save_alpha_hash = global::render_alpha_hash;
+		const auto save_alpha_force = global::render_alpha_hash_force;
+		const auto save_transparent = global::render_world_blocks_transparent;
+		const Matrix old_world = GFX->matrixM, old_view = GFX->matrixV, old_proj = GFX->matrixP;
+		const auto old_depth_test = GFX->depthTest, old_depth_write = GFX->depthMask;
+		const auto old_depth_func = GFX->depthFunc;
+		const auto old_culling = GFX->culling, old_cull_front = GFX->cullFront;
+		const auto old_blend = GFX->blend;
+		const auto old_src = GFX->blendSrcFactor, old_dst = GFX->blendDstFactor;
+		const auto old_alpha_src = GFX->blendAlphaSrcFactor, old_alpha_dst = GFX->blendAlphaDstFactor;
+		const auto old_color_mask = GFX->colorWriteMask;
+		const auto old_tex_filter = GFX->texFilter, old_tex_repeat = GFX->texRepeat, old_mip = GFX->mipMap;
+		const auto old_lod = GFX->lodBias, old_max_mip = GFX->maxMip;
+		const auto old_color = draw_get_color();
+		const auto old_alpha = draw_get_alpha();
+		global::render_world_bounds_owner = null_;
 		for (IntType i = IntType(0); i < count; i++)
 		{
-			IntType tl = DsList(global::render_planar_mirror_list).Value(i);
-			if (!instance_exists(tl))
+			auto* mirror = ObjTypeOpt(obj_timeline, DsList(global::render_planar_mirror_list).Value(i).ToInt());
+			if (!mirror)
 				continue;
-			VecType orig = point3D(static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(MAT_X), static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(MAT_Y), static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(MAT_Z));
-			VecType norm = vec3_normalize(vec3(static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(IntType(8)), static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(IntType(9)), static_cast<obj_timeline*>(Obj(tl))->matrix_render.Real(IntType(10))));
-			VecType to_cam = vec3_sub(save_from, orig);
-			if (vec3_dot(to_cam, norm) < IntType(0))
+			mirror->planar_mirror_capture_matrix = null_;
+			const Matrix& m = mirror->matrix_render.matrix;
+			const VecType origin = point3D(m.m[MAT_X], m.m[MAT_Y], m.m[MAT_Z]);
+			const VecType tangent_x = vec3(m.m[0], m.m[1], m.m[2]);
+			const VecType tangent_z = vec3(m.m[8], m.m[9], m.m[10]);
+			VecType norm = vec3_cross(tangent_z, tangent_x);
+			const RealType length = vec3_length(norm);
+			if (!std::isfinite(length) || length <= 0.0)
+				continue;
+			norm = vec3_div(norm, length);
+			if (vec3_dot(vec3_sub(save_from, origin), norm) < IntType(0))
 				norm = vec3_mul(norm, -IntType(1));
-			VecType refl_from = render_planar_reflect_point(save_from, orig, norm);
-			VecType refl_to = render_planar_reflect_point(save_to, orig, norm);
-			VecType refl_up = render_planar_reflect_vector(save_up, norm);
-			static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture = surface_require(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture, capw, caph, false, true);
-			VarType old_hide = static_cast<obj_timeline*>(Obj(tl))->hide;
-			static_cast<obj_timeline*>(Obj(tl))->hide = true;
+			const VecType refl_from = render_planar_reflect_point(save_from, origin, norm);
+			const VecType refl_to = render_planar_reflect_point(save_to, origin, norm);
+			const VecType refl_up = render_planar_reflect_vector(save_up, norm);
+			mirror->planar_mirror_capture = surface_require(mirror->planar_mirror_capture, capw, caph, true, surface_rgba8unorm);
+			const IntType target = mirror->planar_mirror_capture.ToInt();
+			if (!surface_exists(target) || !surface_get_depth_enabled(target) || surface_get_width(target) != capw || surface_get_height(target) != caph)
+				continue;
+			if (surface_set_target(target) != IntType(1))
+			{
+				if (surface_get_target() == target)
+					surface_reset_target();
+				continue;
+			}
+			const VarType old_visible = mirror->render_visible;
+			mirror->render_visible = false;
 			global::cam_from = refl_from;
 			global::cam_to = refl_to;
 			global::cam_up = refl_up;
 			global::render_width = capw;
 			global::render_height = caph;
-			surface_set_target((IntType)(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture));
-		{
+			gpu_set_zwriteenable(true);
+			gpu_set_zfunc(cmpfunc_lessequal);
 			draw_clear_alpha(global::_app->env_sky_color_final, 1.0);
 			render_world_start(global::depth_far);
+			mirror->planar_mirror_capture_matrix = matrix_multiply(global::view_proj_matrix, global::aa_matrix);
 			render_world_sky();
 			render_world(self, e_render_mode_COLOR_FOG_LIGHTS);
 			render_world_done();
-		}
 			surface_reset_target();
-			static_cast<obj_timeline*>(Obj(tl))->hide = old_hide;
+			mirror->render_visible = old_visible;
 		}
 		global::cam_from = save_from;
 		global::cam_to = save_to;
 		global::cam_up = save_up;
 		global::render_width = save_w;
 		global::render_height = save_h;
+		global::cam_far = save_far;
+		global::proj_from = save_proj_from;
+		global::render_proj_from = save_render_proj_from;
+		global::proj_matrix = save_proj;
+		global::view_matrix = save_view;
+		global::view_proj_matrix = save_vp;
+		global::proj_depth_near = save_depth_near;
+		global::proj_depth_far = save_depth_far;
+		global::render_world_bounds_owner = save_bounds_owner;
+		global::render_mode = save_render_mode;
+		global::render_shader_obj = save_shader_obj;
+		global::render_depth_pass = save_depth_pass;
+		global::render_fast_pass = save_fast_pass;
+		global::shader_check_uniform = save_check_uniform;
+		global::render_pack_current = save_pack;
+		global::render_alpha_hash = save_alpha_hash;
+		global::render_alpha_hash_force = save_alpha_force;
+		global::render_world_blocks_transparent = save_transparent;
+		GFX->SetMatrix(matrix_world, old_world);
+		GFX->SetMatrix(matrix_view, old_view);
+		GFX->SetMatrix(matrix_projection, old_proj);
+		GFX->SetDepthTest(old_depth_test);
+		GFX->SetDepthWrite(old_depth_write);
+		GFX->SetDepthFunc(old_depth_func);
+		GFX->SetCulling(old_culling);
+		GFX->SetCullFrontFace(old_cull_front);
+		GFX->SetBlendingFuncs(old_src, old_dst, old_alpha_src, old_alpha_dst);
+		GFX->SetBlending(old_blend);
+		GFX->SetColorWrite((old_color_mask & 1) != 0, (old_color_mask & 2) != 0, (old_color_mask & 4) != 0, (old_color_mask & 8) != 0);
+		gpu_set_texfilter(old_tex_filter);
+		gpu_set_texrepeat(old_tex_repeat);
+		gpu_set_tex_mip_enable(old_mip ? mip_on : mip_off);
+		GFX->SetLODBias(old_lod);
+		GFX->SetMaxMip(old_max_mip);
+		draw_set_color(old_color);
+		draw_set_alpha(old_alpha);
 		global::render_planar_capturing = false;
 		return 0.0;
 	}
@@ -857,7 +941,7 @@ namespace CppProject
 			return IntType(0);
 		withAll (obj_timeline, noone)
 		{
-			if (self->type == e_tl_type_SURFACE && self->planar_mirror > 0 && !(self->hide > 0) && self->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
+			if (self->type == e_tl_type_SURFACE && self->planar_mirror > 0 && self->render_visible > 0 && self->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
 			{
 				if (ds_list_size(global::render_planar_mirror_list) < IntType(4))
 					ds_list_add({ global::render_planar_mirror_list, self->id });
@@ -872,6 +956,7 @@ namespace CppProject
 		IntType count = ds_list_size(global::render_planar_mirror_list);
 		if (count <= IntType(0) || global::render_planar_capturing)
 			return finalsurf;
+		const auto old_culling = GFX->culling, old_cull_front = GFX->cullFront;
 		surface_set_target((IntType)(finalsurf));
 	{
 		render_world_start(global::depth_far);
@@ -881,15 +966,15 @@ namespace CppProject
 		global::render_shader_obj = DsMap(global::shader_map).Value(ID_shader_final_planar_mirror);
 		for (IntType i = IntType(0); i < count; i++)
 		{
-			IntType tl = DsList(global::render_planar_mirror_list).Value(i);
-			if (!instance_exists(tl) || !surface_exists((IntType)(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture)) || static_cast<obj_timeline*>(Obj(tl))->temp == null_ || idVar(static_cast<obj_timeline*>(Obj(tl))->temp, shape_vbuffer) == null_)
+			auto* mirror = ObjTypeOpt(obj_timeline, DsList(global::render_planar_mirror_list).Value(i).ToInt());
+			if (!mirror || !mirror->planar_mirror_capture_matrix.IsMatrix() || !surface_exists(mirror->planar_mirror_capture.ToInt()) || mirror->temp == null_ || idVar(mirror->temp, shape_vbuffer) == null_)
 				continue;
-			IntType capw = surface_get_width((IntType)(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture));
-			IntType caph = surface_get_height((IntType)(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture));
+			IntType capw = surface_get_width(mirror->planar_mirror_capture.ToInt());
+			IntType caph = surface_get_height(mirror->planar_mirror_capture.ToInt());
 			withOne (Object, global::render_shader_obj, noone)
 			{
 				shader_use(self);
-				texture_set_stage(sArr(sampler_handle).IntValue(e_sampler_CAPTURE), surface_get_texture((IntType)(static_cast<obj_timeline*>(Obj(tl))->planar_mirror_capture)));
+				texture_set_stage(sArr(sampler_handle).IntValue(e_sampler_CAPTURE), surface_get_texture((IntType)(mirror->planar_mirror_capture)));
 				gpu_set_texfilter_ext(sArr(sampler_handle).IntValue(e_sampler_CAPTURE), true);
 				if (surface_exists((IntType)(global::render_surface_depth)))
 				{
@@ -901,11 +986,12 @@ namespace CppProject
 					texture_set_stage(sArr(sampler_handle).IntValue(e_sampler_BASE_EMISSION), surface_get_texture((IntType)(global::render_surface_glow)));
 					gpu_set_texfilter_ext(sArr(sampler_handle).IntValue(e_sampler_BASE_EMISSION), false);
 				}
+				render_set_uniform(e_uniform_CAPTURE_VIEW_PROJECTION, mirror->planar_mirror_capture_matrix);
 				render_set_uniform_vec2(e_uniform_CAPTURE_TEXEL, 1.0 / max({ IntType(1), capw }), 1.0 / max({ IntType(1), caph }));
 				render_set_uniform_vec2(e_uniform_SCREEN_SIZE, global::render_width, global::render_height);
-				render_set_uniform_color(e_uniform_TINT, static_cast<obj_timeline*>(Obj(tl))->planar_mirror_tint, IntType(1));
-				render_set_uniform(e_uniform_ROUGHNESS, static_cast<obj_timeline*>(Obj(tl))->planar_mirror_roughness);
-				render_set_uniform(e_uniform_MIX, static_cast<obj_timeline*>(Obj(tl))->planar_mirror_mix);
+				render_set_uniform_color(e_uniform_TINT, mirror->planar_mirror_tint, IntType(1));
+				render_set_uniform(e_uniform_ROUGHNESS, mirror->planar_mirror_roughness);
+				render_set_uniform(e_uniform_MIX, mirror->planar_mirror_mix);
 				render_set_uniform(e_uniform_NEAR, global::depth_near);
 				render_set_uniform(e_uniform_FAR, global::depth_far);
 				render_set_uniform(e_uniform_HDR_RANGE, IntType(1));
@@ -913,13 +999,16 @@ namespace CppProject
 				render_set_uniform_int(e_uniform_USE_PACKED_HDR, IntType(0));
 			}
 			
-			matrix_set(matrix_world, static_cast<obj_timeline*>(Obj(tl))->matrix_render);
-			vbuffer_render(idVar(static_cast<obj_timeline*>(Obj(tl))->temp, shape_vbuffer));
+			render_set_culling(!(mirror->backfaces > 0));
+			matrix_set(matrix_world, mirror->matrix_render);
+			vbuffer_render(idVar(mirror->temp, shape_vbuffer));
 			withOne (Object, global::render_shader_obj, noone)
 				shader_clear();
 			
 		}
 		matrix_world_reset();
+		GFX->SetCulling(old_culling);
+		GFX->SetCullFrontFace(old_cull_front);
 		gpu_set_zwriteenable(true);
 		render_world_done();
 	}
@@ -943,6 +1032,7 @@ namespace CppProject
 			if (surface_exists((IntType)(self->planar_mirror_capture)))
 				surface_free((IntType)(self->planar_mirror_capture));
 			self->planar_mirror_capture = null_;
+			self->planar_mirror_capture_matrix = null_;
 		}
 		
 		ds_list_clear(global::render_planar_mirror_list);

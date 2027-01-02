@@ -75,11 +75,16 @@ namespace CppProject
 	BoolType Shader::glPointMultiviewSupported = false;
 	QOpenGLFunctions_4_3_Core* Shader::gl43Core = nullptr;
 
-	Shader::Shader(QString name, IntType subAssetId) : Asset(ID_Shader, subAssetId, name)
+	Shader::Shader(QString name, IntType subAssetId) : Shader(name, subAssetId, UNKNOWN)
+	{
+	}
+
+	Shader::Shader(QString name, IntType subAssetId, VertexFormat format) : Asset(ID_Shader, subAssetId, name)
 	{
 		allShaders.append(this);
 
 		this->name = name;
+		this->vertexFormat = format;
 
 		Load();
 	}

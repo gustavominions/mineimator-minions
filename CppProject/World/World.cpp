@@ -179,7 +179,7 @@ namespace CppProject
 			}, Qt::QueuedConnection);
 	}
 
-	void World::Open(QDir regionsDir)
+	void World::Open(QDir regionsDir, const QString& dimension)
 	{
 		DEBUG("Open world " + regionsDir.path());
 
@@ -194,7 +194,7 @@ namespace CppProject
 		{
 			QString filename = it.next();
 			if (QFile(filename).size())
-				World::regions.append(new Region(filename));
+				World::regions.append(new Region(filename, dimension));
 		}
 
 		StringType::qThreadActive = true;
@@ -677,7 +677,7 @@ namespace CppProject
 		for (Region* source : regions)
 		{
 			// Temporary data leaves preview and builder caches untouched
-			std::unique_ptr<Region> region(new Region(source->filename));
+			std::unique_ptr<Region> region(new Region(source->filename, source->dimName));
 			region->Load(schematic.box, &schematic);
 			if (region->loadStatus == Region::LOAD_ERROR)
 				throw QString("Could not load region " + source->filename);
@@ -733,7 +733,7 @@ namespace CppProject
 					throw QString("Could not read world region");
 				if (source.size() > 256 * 1024 * 1024)
 					throw QString("Region exceeds 256 MiB export limit");
-				Region region(path);
+				Region region(path, dimension);
 				region.Load(schematic.box, &schematic);
 				if (region.loadStatus == Region::LOAD_ERROR)
 					throw QString("Could not load region " + path);

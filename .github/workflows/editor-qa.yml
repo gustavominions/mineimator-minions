@@ -1639,3 +1639,48 @@ jobs:
             ${{ runner.temp }}/dimension-region-formats-clean.*/fixtures/dimension-region-formats-*/**/*.miproject
             ${{ runner.temp }}/dimension-region-formats-clean.*/fixtures/dimension-region-formats-*/**/*.png
           if-no-files-found: warn
+
+      - name: native dimension preview identity validation
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/dimension-preview-identity-clean.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_DIMENSION_PREVIEW_IDENTITY_TEST=1 MINEIMATOR_RETAIN_DIMENSION_PREVIEW_IDENTITY=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
+          for format in legacy modern; do
+            for variant in control ancestor; do
+              for dim in overworld the_nether the_end; do
+                upper=12
+                if [[ "$dim" == the_nether ]]; then upper=0; fi
+                grep -Fx "DIMENSION_PREVIEW_MESH case=$format-$variant dim=$dim inferred=$dim lower_bedrock=0 lower_stone=12 upper_bedrock=$upper upper_stone=12 same=1 exact=1" "$run/editor.log"
+                grep -Fx "DIMENSION_PREVIEW_EXPORT case=$format-$variant dim=$dim blocks=4 coordinates=1 exact=1 source=1 closed=1 typed_nbt=1" "$run/editor.log"
+              done
+            done
+          done
+          test "$(grep -c '^DIMENSION_PREVIEW_MESH case=' "$run/editor.log")" = 12
+          test "$(grep -c '^DIMENSION_PREVIEW_EXPORT case=' "$run/editor.log")" = 12
+          grep -Fx 'DIMENSION_PREVIEW_RESULT exact=1' "$run/editor.log"
+          grep -Fx 'native selected dimension preview mesh export and async close passed' "$run/editor.log"
+          ! grep -F 'native dimension preview identity failed:' "$run/editor.log"
+      - name: save native gl dimension evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-dimension-preview-identity-clean
+          path: |
+            ${{ runner.temp }}/dimension-preview-identity-clean.*/*.log
+            ${{ runner.temp }}/dimension-preview-identity-clean.*/fixtures/dimension-preview-identity-*/**/*.schem
+            ${{ runner.temp }}/dimension-preview-identity-clean.*/fixtures/dimension-preview-identity-*/**/*.mca
+            ${{ runner.temp }}/dimension-preview-identity-clean.*/fixtures/dimension-preview-identity-*/**/level.dat
+          if-no-files-found: warn

@@ -377,6 +377,69 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	static bool AppendStaticSignArgument(VarType argument,QString& output)
+	{
+		if (is_string(argument))
+		{
+			output+=argument.ToStr().QStr();
+			return true;
+		}
+		if (ds_list_valid(argument))
+		{
+			for (IntType i=0;i<ds_list_size(argument.ToInt());++i)
+				if (!AppendStaticSignArgument(DsList(argument).Value(i),output))
+					return false;
+			return true;
+		}
+		if (!ds_map_valid(argument))
+			return false;
+		const auto& map=DsMap(argument.ToInt());
+		const auto wrapped=map.Value(StringType(""));
+		if (!is_undefined(wrapped))
+			return AppendStaticSignArgument(wrapped,output);
+		const auto text=map.Value(StringType("text"));
+		if (!is_string(text))
+			return false;
+		output+=text.ToStr().QStr();
+		const auto extra=map.Value(StringType("extra"));
+		return is_undefined(extra) || (ds_list_valid(extra) && AppendStaticSignArgument(extra,output));
+	}
+
+	static StringType FormatSignFallback(const StringType& fallback,VarType arguments)
+	{
+		const auto source=fallback.QStr();
+		const IntType count=ds_list_valid(arguments)?ds_list_size(arguments.ToInt()):0;
+		QString output;
+		output.reserve(source.size());
+		IntType next=0;
+		for (int i=0;i<source.size();++i)
+		{
+			if (source[i]!='%') { output+=source[i]; continue; }
+			if (++i>=source.size()) return fallback;
+			if (source[i]=='%') { output+='%'; continue; }
+			IntType index=next;
+			if (source[i]=='s')
+				++next;
+			else
+			{
+				index=0;
+				for (;i<source.size() && source[i]>='0' && source[i]<='9';++i)
+				{
+					const IntType digit=source[i].unicode()-'0';
+					if (digit>count || index>(count-digit)/10) return fallback;
+					index=index*10+digit;
+				}
+				if (index<=0 || i+1>=source.size() || source[i]!='$' || source[i+1]!='s')
+					return fallback;
+				--index;
+				++i;
+			}
+			if (index<0 || index>=count || !AppendStaticSignArgument(DsList(arguments).Value(index),output))
+				return fallback;
+		}
+		return StringType(output);
+	}
+
 	VarType block_tile_entity_sign_component(VarType component, BoolType parsejson)
 	{
 		VarType result;
@@ -416,7 +479,14 @@ namespace CppProject
 			if (is_string(DsMap(component).Value(/*"default"*/ STR(1527))))
 				result = value_get_string(DsMap(component).Value(/*"default"*/ STR(1527)));
 			else
-				result = value_get_string(DsMap(component).Value(/*"fallback"*/ STR(1528)), value_get_string(DsMap(component).Value(/*"translate"*/ STR(1529))));
+			{
+				const auto fallback=DsMap(component).Value(/*"fallback"*/ STR(1528));
+				const auto translate=DsMap(component).Value(/*"translate"*/ STR(1529));
+				if (is_string(fallback) && is_string(translate))
+					result=FormatSignFallback(fallback.ToStr(),DsMap(component).Value(StringType("with")));
+				else
+					result=value_get_string(fallback,value_get_string(translate));
+			}
 		
 		
 		VarType extra = DsMap(component).Value(/*"extra"*/ STR(1530));

@@ -16785,6 +16785,7 @@ namespace CppProject
 static bool RunNativePlainFrameTest()
 	{
 		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_ROOT");
+		static const bool structure=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_FORMAT")=="structure";
 		static QElapsedTimer deadline;
 		static int phase=0,layout=0;
 		static bool allExact=true;
@@ -16856,21 +16857,30 @@ static bool RunNativePlainFrameTest()
 			{
 				popup_close(scope);project_reset(scope);
 				const auto folder=QDir(root).filePath(QString("project-")+label);check(QDir().mkpath(folder),"native plain frame folder failed");
-				file=QDir(folder).filePath("plain.miproject");source=QDir(root).filePath(QString(label)+".schem");sourceBytes=bytes(source);
+				file=QDir(folder).filePath("plain.miproject");source=QDir(root).filePath(QString(label)+(structure?".nbt":".schem"));sourceBytes=bytes(source);
 				check((sourceBytes.size()>50*1024)==bool(layout),"native plain frame size class differs");
 				QByteArray raw;check(Gzip::Decompress(StringType(source),raw),"native plain frame gzip failed");
-				NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=doc.Compound("Schematic");
-				const auto ents=sch->List<TAG_COMPOUND,NbtCompound>("Entities");check(ents.size()==10&&sch->Int("DataVersion")== (layout?5009:3700),"native plain source entity/version differs");
+				NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=structure?&doc:doc.Compound("Schematic");
+				if(structure)
+				{
+					const auto size=sch->List<TAG_INT,NbtInt>("size");check(size.size()==3&&size[0]->value==16&&size[1]->value==26&&size[2]->value==16,"native structure dimensions differ");
+					if(layout){const auto palette=sch->List<TAG_STRING,NbtString>("palette");check(palette.size()==1&&palette[0]->value=="minecraft:stone","native compact structure palette differs");}
+					else {const auto palette=sch->List<TAG_COMPOUND,NbtCompound>("palette");check(palette.size()==1&&palette[0]->String("Name")=="minecraft:stone","native legacy structure palette differs");}
+					const auto blocks=sch->List<TAG_COMPOUND,NbtCompound>("blocks");check(blocks.size()==265,"native structure block count differs");
+					for(auto* block:blocks){const auto pos=block->List<TAG_INT,NbtInt>("pos");check(pos.size()==3&&block->Int("state")==0,"native structure block position/index differs");}
+				}
+				const auto ents=sch->List<TAG_COMPOUND,NbtCompound>(structure?"entities":"Entities");check(ents.size()==10&&sch->Int("DataVersion")== (layout?5009:3700),"native plain source entity/version differs");
 				for(int i=0;i<3;++i)
 				{
-					auto* entity=ents[i];auto* data=entity->Compound("Data");const auto pos=entity->List<TAG_DOUBLE,NbtDouble>("Pos");
-					check(entity->String("Id")=="minecraft:item_frame"&&data->String("id")=="minecraft:item_frame"&&data->GetType("Facing")==TAG_BYTE&&data->Byte("Facing")==3&&pos.size()==3&&pos[0]->value==5.5+3*i&&pos[1]->value==16.5&&pos[2]->value==10.03125,"native plain typed frame source differs");
+					auto* entity=ents[i];auto* data=entity->Compound(structure?"nbt":"Data");const auto pos=entity->List<TAG_DOUBLE,NbtDouble>(structure?"pos":"Pos");
+					if(structure){const auto blockPos=entity->List<TAG_INT,NbtInt>("blockPos");check(blockPos.size()==3&&blockPos[0]->value==5+3*i&&blockPos[1]->value==16&&blockPos[2]->value==10&&!entity->HasKey("Id"),"native structure entity wrapper differs");}
+					check((structure||entity->String("Id")=="minecraft:item_frame")&&data->String("id")=="minecraft:item_frame"&&data->GetType("Facing")==TAG_BYTE&&data->Byte("Facing")==3&&pos.size()==3&&pos[0]->value==5.5+3*i&&pos[1]->value==16.5&&pos[2]->value==10.03125,"native plain typed frame source differs");
 					if(i<2){auto* stack=data->Compound("Item");const StringType count=layout?"count":"Count";check(stack->String("id")==StringType(i?"minecraft:diamond":"minecraft:apple")&&stack->GetType(count)==(layout?TAG_INT:TAG_BYTE)&&(layout?stack->Int(count):stack->Byte(count))==1&&data->GetType("ItemRotation")==TAG_BYTE&&data->Byte("ItemRotation")==3+2*i,"native plain typed stack source differs");}
 					else check(!data->HasKey("Item"),"native empty frame fixture filled");
 				}
 				for (int k=3;k<ents.size();++k)
 				{
-					auto* data=ents[k]->Compound("Data");auto* stack=data->Compound("Item");
+					auto* data=ents[k]->Compound(structure?"nbt":"Data");auto* stack=data->Compound("Item");
 					check(stack->GetType("id")==TAG_STRING&&stack->String("id")=="minecraft:diamond","native unsupported typed item source differs");
 					if (k==3) check((layout?stack->Int("count"):stack->Byte("Count"))==2,"native count control differs");
 					if (k==4) check(stack->GetType(layout?"count":"Count")!=(layout?TAG_INT:TAG_BYTE),"native count type control differs");
@@ -16885,7 +16895,10 @@ static bool RunNativePlainFrameTest()
 			}
 			else if(phase==1)
 			{
-				if(!scene()||!liveResource()->ready)return true;observe("import");
+				if(!scene()||!liveResource()->ready)return true;
+				if(structure)check(liveResource()->scenery_structure>0,"native vanilla structure importer was not selected");
+				observe("import");
+				std::fprintf(stderr,"PLAIN_FRAME_FORMAT case=%s kind=%s typed=1 source=1\n",label,structure?"structure":"sponge");std::fflush(stderr);
 				action_toolbar_undo(scope);check(!scene()&&Object::GetAll(ID_obj_template).size()==templates&&Object::GetAll(ID_obj_timeline).size()==timelines&&Object::GetAll(ID_obj_resource).size()==resources,"native plain frame undo object counts differ");
 				std::fprintf(stderr,"PLAIN_FRAME_UNDO case=%s counts=1\n",label);std::fflush(stderr);action_toolbar_redo(scope);phase=2;
 			}

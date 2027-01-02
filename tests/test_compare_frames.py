@@ -79,6 +79,16 @@ class CompareFramesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_frames(self.report,self.pngs.__getitem__,REGIONS,.3,("depth","depth"))
 
+    def test_requested_background_metadata(self):
+        legacy=self.compare()
+        self.report["render"]["remove_background"]=True
+        actual=self.compare()
+        self.assertTrue(actual["render"].pop("remove_background"))
+        self.assertEqual(actual,legacy)
+        self.report["render"]["remove_background"]="true"
+        with self.assertRaises(ValueError):
+            self.compare()
+
     def test_exact_temporal_rgb_alpha_and_labels(self):
         before=copy.deepcopy(self.report)
         result=self.compare(.3)

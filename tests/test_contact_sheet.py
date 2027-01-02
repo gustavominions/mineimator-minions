@@ -84,6 +84,21 @@ class ContactSheetTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_sheet(self.report,read,2,"depth")
 
+    def test_requested_background_metadata(self):
+        old,old_layout=open_sheet(self.make(2))
+        self.report["render"]["remove_background"]=True
+        image,layout=open_sheet(self.make(2))
+        self.assertTrue(layout["render"]["remove_background"])
+        for a,b in zip(old_layout["tiles"],layout["tiles"]):
+            self.assertEqual(old.crop(tuple(a["image_rect"])).tobytes(),image.crop(tuple(b["image_rect"])).tobytes())
+        self.report["render"]["remove_background"]="true"
+        with self.assertRaises(ValueError):
+            self.make(2)
+        self.report["render"]["remove_background"]=True
+        self.report["render_passes"]={}
+        with self.assertRaises(ValueError):
+            self.make(2)
+
     def test_exact_labels_and_alpha(self):
         camera = "native-camera-" + "M" * 120
         frames = [0.125, 9007199254740991]

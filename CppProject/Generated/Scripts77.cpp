@@ -184,7 +184,7 @@ namespace CppProject
 				{
 					RealType wid, hei, scale;
 					wid = texture_width(tex);
-					hei = texture_height(tex);
+					hei = min({ texture_height(tex), wid });
 					scale = staticitemsize / wid;
 					draw_texture_part(tex, dx, dy, IntType(0), IntType(0), wid, hei, scale, scale);
 				}

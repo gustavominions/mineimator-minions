@@ -15153,11 +15153,7 @@ namespace CppProject
 			check(project_save(scope) && !global::_app->project_changed,"native disabled baked free save failed");
 			const QByteArray disabledCleared=read(source);
 			QJsonObject wantedCleared=wantedDisabled;
-			const QStringList smokeKeys={"smoke_sim_enabled","smoke_sim_emit","smoke_sim_live_preview","smoke_sim_density",
-				"smoke_sim_buoyancy","smoke_sim_dissipation","smoke_sim_emission_strength","smoke_sim_resolution",
-				"smoke_sim_baked","smoke_sim_affect_simulations"};
-			for (const auto& key:smokeKeys)
-				wantedCleared.remove(key);
+			wantedCleared["smoke_sim_baked"]=false;
 			check(row(disabledCleared,cubeId)==wantedCleared && row(disabledCleared,sourceCamera)==sourceCameraRow &&
 				read(target)==targetBytes,"native cleared disabled bake serialization differs");
 			check(project_load(scope,StringType(source),true),"native cleared disabled bake reopen failed");
@@ -15182,6 +15178,39 @@ namespace CppProject
 				"native repeated disabled unbaked free changed editor or persisted state");
 			exactCache();
 			std::fprintf(stderr,"native smoke bake dirty disabled free stayed clean\n");
+			auto exactSettings = [&]() {
+				check((cube->smoke_sim_emit>0)==sourceCube["smoke_sim_emit"].toBool() &&
+					(cube->smoke_sim_live_preview>0)==sourceCube["smoke_sim_live_preview"].toBool() &&
+					cube->smoke_sim_density==sourceCube["smoke_sim_density"].toDouble() &&
+					cube->smoke_sim_buoyancy==sourceCube["smoke_sim_buoyancy"].toDouble() &&
+					cube->smoke_sim_dissipation==sourceCube["smoke_sim_dissipation"].toDouble() &&
+					cube->smoke_sim_emission_strength==sourceCube["smoke_sim_emission_strength"].toDouble() &&
+					cube->smoke_sim_resolution==IntType(sourceCube["smoke_sim_resolution"].toInt()) &&
+					(cube->smoke_sim_affect_simulations>0)==sourceCube["smoke_sim_affect_simulations"].toBool(),
+					"native cleared bake altered authored smoke settings");
+			};
+			exactSettings();
+			action_tl_frame_smoke_enabled(scope,true);
+			check(cube->smoke_sim_enabled>0,"native cleared bake reenable failed");
+			checkState(disabledCleared,false,freeCount,freePos,true,"cleared bake reenable");
+			exactSettings();
+			check(project_save(scope) && !global::_app->project_changed &&
+				row(read(source),cubeId)==sourceCube && row(read(source),sourceCamera)==sourceCameraRow &&
+				read(target)==targetBytes,"native cleared bake reenable serialization differs");
+			exactCache();
+			action_tl_frame_smoke_enabled(scope,false);
+			check(!(cube->smoke_sim_enabled>0) && project_save(scope) && !global::_app->project_changed &&
+				row(read(source),cubeId)==wantedCleared && row(read(source),sourceCamera)==sourceCameraRow &&
+				read(target)==targetBytes,"native cleared bake restored disabled serialization differs");
+			check(project_load(scope,StringType(source),true),"native restored cleared bake reopen failed");
+			cube=select();
+			global::_app->timeline_marker=IntType(1);
+			check(!(cube->smoke_sim_enabled>0) && !(cube->smoke_sim_baked>0) &&
+				!global::_app->project_changed && volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id)==0,
+				"native restored disabled cleared bake state differs");
+			exactSettings();
+			exactCache();
+			std::fprintf(stderr,"native smoke bake clear preserves authored settings through reenable and reopen\n");
 			std::fprintf(stderr,"native smoke bake/reset/free preserve authored changes on cancel and reopen; owned cache unchanged\n");
 			std::fflush(stderr);
 			qApp->exit(0);

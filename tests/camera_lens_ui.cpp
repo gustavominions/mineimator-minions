@@ -722,6 +722,69 @@ namespace CppProject
 			action_toolbar_redo(scope);
 			check(CameraLens::ConfigureDof(camera, 0, {}, shapedDof, error) && shapedDof["blades"].toInt() == 6, "Native bokeh redo failed");
 			std::fprintf(stderr, "native camera bokeh shape preset panel and grouped history passed\n");
+			auto* reopenedExposure = dialog->findChild<QLineEdit*>("cameraExposureStops");
+			auto* reopenedApply = dialog->findChild<QPushButton*>("cameraExposureApply");
+			check(reopenedExposure && reopenedApply, "Native paired effect controls missing");
+			const QString oldStops = reopenedExposure->text();
+			const int oldBlades = bokeh->currentData().toInt();
+			QJsonObject freshExposure, freshDof, edited;
+			check(CameraLens::ApplyExposures({{camera,0,1.25}}, edited, error) &&
+				CameraLens::ReadExposure(camera,0,freshExposure,error) &&
+				CameraLens::ConfigureDof(camera,0,QJsonObject{{"blades",8}},edited,error) &&
+				CameraLens::ConfigureDof(camera,0,{},freshDof,error), "Native external camera effect edits failed");
+			const auto freshState = exposureState();
+			const auto freshValues = exposureValues();
+			check(freshExposure["stops"].isDouble() && freshExposure["stops"].toDouble() != oldStops.toDouble() &&
+				oldBlades == 6 && freshDof["blades"].toInt() == 8, "Native effect refresh fixture lacks distinct values");
+			check(CameraLens::OpenEditor(camera,0)==dialog && exposureState()==freshState &&
+				exposureValues()==freshValues && other->selected && !camera->selected,
+				"Native effect panel reopen mutated authored state or selection");
+			const QString currentStops = reopenedExposure->text();
+			const int currentBlades = bokeh->currentData().toInt();
+			reopenedApply->click();
+			bokehApply->click();
+			QJsonObject afterExposure, afterDof;
+			check(CameraLens::ReadExposure(camera,0,afterExposure,error) &&
+				CameraLens::ConfigureDof(camera,0,{},afterDof,error), "Native reopened effect readback failed");
+			const bool refreshed = currentStops.toDouble()==freshExposure["stops"].toDouble() &&
+				currentBlades==8 && afterExposure==freshExposure && afterDof==freshDof &&
+				exposureState()==freshState && exposureValues()==freshValues;
+			std::fprintf(stderr,"native reopened effects exposure old %s expected %.17g displayed %s after %.17g blades old %d displayed %d after %d exact %d\n",
+				qPrintable(oldStops),freshExposure["stops"].toDouble(),qPrintable(currentStops),
+				afterExposure["multiplier"].toDouble(),oldBlades,currentBlades,afterDof["blades"].toInt(),int(refreshed));
+			check(refreshed,"Untouched reopened camera effects overwrote external edits or history");
+			reopenedExposure->setText("0.75");
+			bokeh->setCurrentIndex(bokeh->findData(5));
+			check(CameraLens::ApplyExposures({{camera,0,-0.5}}, edited, error) &&
+				CameraLens::ReadExposure(camera,0,freshExposure,error) &&
+				CameraLens::ConfigureDof(camera,0,QJsonObject{{"blades",0}},edited,error) &&
+				CameraLens::ConfigureDof(camera,0,{},freshDof,error), "Native external edits with drafts failed");
+			const auto draftState = exposureState();
+			const auto draftValues = exposureValues();
+			check(CameraLens::OpenEditor(camera,0)==dialog && reopenedExposure->text()=="0.75" &&
+				bokeh->currentData().toInt()==5 && exposureState()==draftState && exposureValues()==draftValues,
+				"Reopening discarded an exposure or bokeh draft");
+			reopenedExposure->setText(currentStops);
+			bokeh->setCurrentIndex(bokeh->findData(8));
+			check(CameraLens::OpenEditor(camera,0)==dialog && reopenedExposure->text().toDouble()==freshExposure["stops"].toDouble() &&
+				bokeh->currentData().toInt()==0 && exposureState()==draftState && exposureValues()==draftValues,
+				"Restoring committed effect controls did not resume refresh");
+			reopenedApply->click();
+			bokehApply->click();
+			check(CameraLens::ReadExposure(camera,0,afterExposure,error) && afterExposure==freshExposure &&
+				CameraLens::ConfigureDof(camera,0,{},afterDof,error) && afterDof==freshDof &&
+				exposureState()==draftState && exposureValues()==draftValues,
+				"Refreshed effect no-op changed native state");
+			check(CameraLens::ConfigureDof(camera,0,QJsonObject{{"blades",7}},edited,error) &&
+				CameraLens::ConfigureDof(camera,0,{},freshDof,error), "Native custom bokeh fixture failed");
+			const auto customState=exposureState();
+			check(CameraLens::OpenEditor(camera,0)==dialog && bokeh->currentData().toInt()==-1,
+				"Reopening a nonpreset native blade count retained a stale preset");
+			bokehApply->click();
+			check(CameraLens::ConfigureDof(camera,0,{},afterDof,error) && afterDof==freshDof &&
+				exposureState()==customState && other->selected && !camera->selected,
+				"Custom bokeh refresh authored a stale preset");
+			std::fprintf(stderr,"native camera effect reopen refresh preserves exact external values and deliberate drafts\n");
 			CameraLens::CloseEditor();
 			qApp->processEvents();
 			QJsonObject cut;

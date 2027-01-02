@@ -1,0 +1,175 @@
+name: native windows camera effects refresh baseline
+
+on:
+  push:
+    branches: [camera-preflight-integration]
+    paths:
+      - '.github/workflows/native-windows-camera-effects-refresh-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-camera-effects-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify camera effects baseline
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "e0e20a1b5fa1941e3348b24c8c8df71c30f49a00") { throw "wrong camera effects parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD | Sort-Object)
+          if (($changes -join ",") -ne ".github/workflows/native-camera-effects-refresh-stage.yml,.github/workflows/native-windows-camera-effects-refresh-stage.yml,tests/camera_lens_ui.cpp") { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/camera_lens_ui.cpp) -ne "765dae488cca7f8c0f2f6f167de40a73b69bf83d") { throw "wrong tests/camera_lens_ui.cpp" }
+          if ((git rev-parse HEAD:CppProject/Render/CameraLensService.cpp) -ne "d7c5116001c83d9a0286851e299bb2092b0a01fe") { throw "wrong CppProject/Render/CameraLensService.cpp" }
+          if ((git rev-parse HEAD:CppProject/Render/CameraLensService.hpp) -ne "713757b67effffabe2478acdca3f1489d982c171") { throw "wrong CppProject/Render/CameraLensService.hpp" }
+          if ((git rev-parse HEAD:CppProject/Mcp/McpServer.cpp) -ne "9f8b3e438200f4b44a82c4610559f2d268479151") { throw "wrong CppProject/Mcp/McpServer.cpp" }
+          if ((git rev-parse HEAD:.github/workflows/editor-qa.yml) -ne "1cbdfb2ac20518ad5ab100f920796a7646b03181") { throw "wrong .github/workflows/editor-qa.yml" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual native d3d camera effects dialog
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=Join-Path $env:RUNNER_TEMP "native-d3d-camera-effects-baseline"
+          if (Test-Path -LiteralPath $run) { throw "fixture root exists" }
+          New-Item -ItemType Directory -Path $run | Out-Null
+          $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-clean"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile=Join-Path $run "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $env:MINEIMATOR_NATIVE_CAMERA_LENS_TEST="1"
+          $out=Join-Path $run "editor-out.log"
+          $err=Join-Path $run "editor-error.log"
+          $native=Join-Path $install "logs\latest.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          try {
+            if (!$proc.WaitForExit(600000)) { throw "native camera effects editor did not complete" }
+            $text=(Get-Content -Raw -LiteralPath $out)+(Get-Content -Raw -LiteralPath $err)
+            Write-Host $text
+            if ($proc.ExitCode -ne 0) { throw "native camera effects failed: $($proc.ExitCode)" }
+            if (!$text.Contains("native camera effect reopen refresh preserves exact external values and deliberate drafts") -or !$text.Contains("native camera lens UI checks passed")) { throw "native camera effects marker absent" }
+            $startup=Get-Content -Raw -LiteralPath $native
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup" }
+          } finally {
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+          }
+
+      - name: save native d3d camera effects evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-camera-effects-baseline
+          path: ${{ runner.temp }}/native-d3d-camera-effects-baseline/*.log
+          if-no-files-found: warn

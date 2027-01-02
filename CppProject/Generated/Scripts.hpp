@@ -1865,6 +1865,8 @@ namespace CppProject
 		e_uniform_GRADE_CONTRAST,
 		e_uniform_GRADE_PIVOT,
 		e_uniform_CAPTURE_VIEW_PROJECTION,
+		e_uniform_PLANAR_CLIP_NORMAL,
+		e_uniform_PLANAR_CLIP_ORIGIN,
 		e_uniform_amount
 	};
 	
@@ -10769,7 +10771,7 @@ namespace CppProject
 	VarType render_volumetric_fog(ScopeAny self, VarType basesurf, VarType scenedepth);
 	void render_wait_gpu();
 	void render_watermark_image(VarType xx = IntType(0), VarType yy = IntType(0), VarType wid = null_, VarType hei = null_);
-	void render_world(ScopeAny self, IntType mode);
+	void render_world(ScopeAny self, IntType mode, const VecType* clip_normal = nullptr, const VecType* clip_origin = nullptr);
 	RealType render_world_background();
 	RealType render_world_block_map(IntType modelmap, VarType res);
 	RealType render_world_block_meshes(VarType obj, VarType resdif, VarType resnorm, VarType resmat, RealType meshoffset = IntType(0), VarType meshcount = null_);
@@ -11795,6 +11797,7 @@ namespace CppProject
 	#define ID_shader_color_correction IntType(170)
 	#define ID_shader_color_fog IntType(171)
 	#define ID_shader_color_fog_lights IntType(172)
+	#define ID_shader_planar_capture IntType(3309)
 	#define ID_shader_curves IntType(173)
 	#define ID_shader_depth IntType(174)
 	#define ID_shader_depth_ortho IntType(175)

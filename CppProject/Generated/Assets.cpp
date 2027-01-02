@@ -109,6 +109,7 @@ namespace CppProject
 		AddShader(shader_color_correction);
 		AddShader(shader_color_fog);
 		AddShader(shader_color_fog_lights);
+		AddShader(shader_planar_capture);
 		AddShader(shader_curves);
 		AddShader(shader_depth);
 		AddShader(shader_depth_ortho);

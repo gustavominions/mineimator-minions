@@ -649,6 +649,7 @@ namespace CppProject
 						withOne (Object, pt, self->id)
 							instance_destroy(self);
 						
+						--i;
 						continue;
 					}
 					idVar(pt, alpha) += idVar(pt, alpha_add);

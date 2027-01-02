@@ -151,7 +151,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/build-editor"
           app="$PWD/Mine-imator"
           xvfb-run -a -e "$run/xvfb.log" -s "$display_args" sh -c 'echo $$ > "$1"; printf "%s\n%s\n" "$DISPLAY" "$XAUTHORITY" > "$2"; shift 2; exec "$@"' \
-            sh "$run/editor.pid" "$run/display.env" "$app" --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
+            sh "$run/editor.pid" "$run/display.env" "$app" --verbose-logs --gfx gl --mcp-port "$port" > "$run/editor.log" 2>&1 &
           wrapper=$!
           cleanup() {
             if kill -0 "$wrapper" 2>/dev/null; then
@@ -211,7 +211,9 @@ jobs:
           fi
           python3 -u "$GITHUB_WORKSPACE/tests/mcp_item_slot_load_bench.py" --disposable-editor "$port" --output-directory "$run/evidence" 2>&1 | tee "$run/review.log"
           grep -F 'native item keyframe load indexed and legacy documents and renders exact' "$run/review.log"
-          python3 "$GITHUB_WORKSPACE/tests/item_slot_bench_report.py" "$run/editor.log" "$run/evidence/report.json" | tee "$run/item-slot-bench.log"
+          test -f "$PWD/logs/latest.log"
+          cp "$PWD/logs/latest.log" "$run/native.log"
+          python3 "$GITHUB_WORKSPACE/tests/item_slot_bench_report.py" "$run/native.log" "$run/evidence/report.json" | tee "$run/item-slot-bench.log"
 
       - name: save native review evidence
         if: always()

@@ -1,4 +1,5 @@
 #include "../CppProject/World/PreviewFaceScan.hpp"
+#include "../CppProject/World/PreviewFaceMasks.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -26,8 +27,71 @@ static unsigned Signature(const Visit& v)
 	return (group << 13) | (plane << 9) | (row << 5) | (column << 1) | (v.d & 1);
 }
 
+static uint8_t ScalarMask(const uint8_t* p)
+{
+	const unsigned center = *p;
+	if (!(center & 16))
+		return center & 64 ? PREVIEW_FACE_MASK_SCALAR : 0;
+	const int offsets[] = {1, -1, 256, -256, 16, -16};
+	uint8_t directions = 0;
+	for (unsigned dir = 0; dir < 6; ++dir)
+	{
+		const unsigned neighbor = p[offsets[dir]];
+		if (!(neighbor & 32) && ((center & 32) || !(neighbor & 80)))
+			directions |= 1 << dir;
+	}
+	return directions;
+}
+
+static bool CheckPackedMasks()
+{
+	std::array<uint8_t, 4096> states{};
+	const int offsets[] = {0, 1, -1, 256, -256, 16, -16};
+	for (unsigned key = 0; key < (1u << 21); ++key)
+	{
+		unsigned bits = key;
+		auto* p = states.data() + 7 * 256 + 8 * 16 + 7;
+		for (int off : offsets)
+		{
+			p[off] = ((bits & 7) << 4) | ((key + off) & 15);
+			bits >>= 3;
+		}
+		uint8_t masks[16];
+		PreviewFaceMasks(p - 7, masks);
+		if (masks[7] != ScalarMask(p))
+			return false;
+	}
+
+	uint32_t rng = 0x92b73a41;
+	for (int section = 0; section < 512; ++section)
+	{
+		for (auto& state : states)
+		{
+			rng ^= rng << 13;
+			rng ^= rng >> 17;
+			rng ^= rng << 5;
+			state = uint8_t(rng);
+		}
+		for (int y = 1; y < 15; ++y)
+		for (int z = 1; z < 15; ++z)
+		{
+			const uint8_t* row = states.data() + y * 256 + z * 16;
+			uint8_t masks[16];
+			PreviewFaceMasks(row, masks);
+			if (masks[0] != PREVIEW_FACE_MASK_SCALAR || masks[15] != PREVIEW_FACE_MASK_SCALAR)
+				return false;
+			for (int x = 1; x < 15; ++x)
+				if (masks[x] != ScalarMask(row + x))
+					return false;
+		}
+	}
+	return true;
+}
+
 int main()
 {
+	if (!CheckPackedMasks())
+		return 1;
 	for (int mode = 0; mode < 5; ++mode)
 	for (int chunkX = 0; chunkX < 2; ++chunkX)
 	for (auto xr : std::array<std::array<int, 2>, 5>{{{0,16},{1,15},{0,1},{15,16},{1,16}}})

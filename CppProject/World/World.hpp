@@ -590,6 +590,8 @@ namespace CppProject
 
 		// Generate the faces of a solid/transparent block in the section.
 		void GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
+		static void SetPreviewFaceMasksBenchmark(bool packed);
+		void GenerateFacesScalar(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Returns the preview state of a block in the section or region.
 		PreviewState GetPreviewState(const WorldVec& pos, Region::GenerateMode mode);

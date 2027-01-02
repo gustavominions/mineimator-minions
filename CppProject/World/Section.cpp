@@ -2,9 +2,11 @@
 #include "NBT.hpp"
 #include "PackedPalette.hpp"
 #include "PreviewLight.hpp"
+#include "PreviewFaceMasks.hpp"
 #include "LegacyChunk.hpp"
 
 #include <bitset>
+#include <atomic>
 
 namespace CppProject
 {
@@ -640,7 +642,14 @@ namespace CppProject
 			throw QString("Missing section block indices");
 	}
 
-	void Section::GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
+	static std::atomic_bool previewPackedFaces{true};
+
+	void Section::SetPreviewFaceMasksBenchmark(bool packed)
+	{
+		previewPackedFaces.store(packed, std::memory_order_relaxed);
+	}
+
+	void Section::GenerateFacesScalar(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
 	{
 		BoolType uniform = !preview.blockStyleIndices.Size();
 		const BoolType uniformState = !preview.states.Size();
@@ -758,6 +767,156 @@ namespace CppProject
 					// Store block data of face
 					uint16_t texPos = (dir == Chunk::FaceDirection::TOP ? style->topPos : style->sidePos) + biomeIndex;
 					uint8_t light = std::max(state.GetLight(), blockFaceBaseLight[dir]) + std::min(states[dir].GetLight() * 2.5, 37.0);
+
+					faceData.blockData[dir] = (texPos << 6) | light;
+				}
+			}
+		}
+	}
+
+	void Section::GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
+	{
+		if (!previewPackedFaces.load(std::memory_order_relaxed))
+		{
+			GenerateFacesScalar(mode, startPos, endPos);
+			return;
+		}
+
+		BoolType uniform = !preview.blockStyleIndices.Size();
+		const BoolType uniformState = !preview.states.Size();
+		IntType waterIndex = -1;
+
+		// Match the array layout, visiting only boundary blocks for uniform sections
+		for (uint8_t y = 0; y < SECTION_SIZE; y++)
+		for (uint8_t z = startPos.z; z < endPos.z; z++)
+		{
+			uint8_t startX = startPos.x, stepX = 1;
+			if (uniform && y > 0 && y < SECTION_SIZEM1 && z > 0 && z < SECTION_SIZEM1)
+			{
+				// Only the X boundary blocks can contribute faces on these rows
+				if (startX > 0)
+					startX = SECTION_SIZEM1;
+
+				stepX = SECTION_SIZEM1;
+			}
+
+			const bool packed = !uniform && !uniformState && y > 0 && y < SECTION_SIZEM1 &&
+				z > 0 && z < SECTION_SIZEM1 && startX < SECTION_SIZEM1 && endPos.x > 1;
+			uint8_t masks[SECTION_SIZE];
+			if (packed)
+			{
+				static_assert(SECTION_SIZE == 16 && sizeof(PreviewState) == 1);
+				PreviewFaceMasks(reinterpret_cast<const uint8_t*>(preview.states.Data() + y * SECTION_SIZE2 + z * SECTION_SIZE), masks);
+			}
+
+			for (uint8_t x = startX; x < endPos.x; x += stepX)
+			{
+				const uint8_t mask = packed ? masks[x] : PREVIEW_FACE_MASK_SCALAR;
+				if (!mask)
+					continue;
+
+				uint16_t blockIndex = y * SECTION_SIZE2 + z * SECTION_SIZE + x; // YZX order
+
+				PreviewState state;
+				if (uniformState)
+					state = preview.singleState;
+				else
+					state = preview.states[blockIndex];
+
+				// Skip ordinary air before looking up its style
+				if (!state.IsBlock() && !state.IsWaterlogged())
+					continue;
+
+				BlockStyle* style;
+				// Waterlogged air as water
+				if (state.IsWaterlogged() && !state.IsBlock())
+				{
+					if (waterIndex < 0)
+						waterIndex = Preview::filteredMcBlockIdStyleIndexMap.value("water", 0);
+
+					style = BlockStyle::blockStyles.Value(waterIndex);
+					state = BlockStyle::blockPreviewStates.Value(waterIndex);
+				}
+				else
+				{
+					if (uniform)
+						style = preview.singleBlockStyle;
+					else
+						style = BlockStyle::blockStyles.Value(preview.blockStyleIndices.Value(blockIndex));
+
+					if (preview.hideBedrock && style == BlockStyle::bedrockStyle)
+						continue;
+				}
+
+				PreviewState states[Chunk::FaceDirectionAmount];
+				const BoolType solid = state.IsSolid();
+				uint8_t directions = mask;
+				const bool scalar = mask == PREVIEW_FACE_MASK_SCALAR;
+				if (scalar)
+				{
+					if (!uniform && x > 0 && x < SECTION_SIZEM1 && y > 0 && y < SECTION_SIZEM1 && z > 0 && z < SECTION_SIZEM1)
+					{
+						states[Chunk::RIGHT] = preview.states[blockIndex + 1];
+						states[Chunk::LEFT] = preview.states[blockIndex - 1];
+						states[Chunk::TOP] = preview.states[blockIndex + SECTION_SIZE2];
+						states[Chunk::BOTTOM] = preview.states[blockIndex - SECTION_SIZE2];
+						states[Chunk::FRONT] = preview.states[blockIndex + SECTION_SIZE];
+						states[Chunk::BACK] = preview.states[blockIndex - SECTION_SIZE];
+					}
+					else
+					{
+						states[Chunk::RIGHT] = GetPreviewState({ x + 1, y, z }, mode);
+						states[Chunk::LEFT] = GetPreviewState({ x - 1, y, z }, mode);
+						states[Chunk::TOP] = GetPreviewState({ x, y + 1, z }, mode);
+						states[Chunk::BOTTOM] = GetPreviewState({ x, y - 1, z }, mode);
+						states[Chunk::FRONT] = GetPreviewState({ x, y, z + 1 }, mode);
+						states[Chunk::BACK] = GetPreviewState({ x, y, z - 1 }, mode);
+					}
+
+					directions = 0;
+					for (uint8_t dir = 0; dir < Chunk::FaceDirectionAmount; dir++)
+					{
+						const PreviewState& dirState = states[dir];
+						if (dirState.IsSolid())
+							continue;
+
+						if (!solid && ((dirState.IsBlock() && !dirState.IsSolid()) || dirState.IsWaterlogged()))
+							continue;
+
+						directions |= 1 << dir;
+					}
+				}
+
+				if (!directions)
+					continue;
+
+				uint16_t biomeIndex = 0;
+				if (style->tint)
+				{
+					if (preview.biomeIndices.Size())
+						biomeIndex = preview.biomeIndices.Value(BiomeSampleIndex(preview.biomeIndices.Size(), x, y, z));
+					else
+						biomeIndex = preview.singleBiomeIndex;
+				}
+
+				Region::MeshType meshType = (solid ? Region::DEFAULT : Region::TRANSPARENT);
+				Chunk::Mesh& mesh = chunk->meshes[meshType];
+				IntType faceDataIndex = y * chunk->faceDataSizeXZ + (z - startPos.z) * chunk->faceDataSizeX + (x - startPos.x);
+				Chunk::FaceData& faceData = mesh.faceData[chunkIndex][faceDataIndex];
+				mesh.faceDirections[chunkIndex] |= directions;
+
+				for (uint8_t dir = 0; dir < Chunk::FaceDirectionAmount; dir++)
+				{
+					if (!(directions & (1 << dir)))
+						continue;
+
+					// Store block data of face
+					uint16_t texPos = (dir == Chunk::FaceDirection::TOP ? style->topPos : style->sidePos) + biomeIndex;
+					constexpr int offsets[] = { 1, -1, SECTION_SIZE2, -SECTION_SIZE2, SECTION_SIZE, -SECTION_SIZE };
+					static_assert(Chunk::RIGHT == 0 && Chunk::LEFT == 1 && Chunk::TOP == 2 &&
+						Chunk::BOTTOM == 3 && Chunk::FRONT == 4 && Chunk::BACK == 5);
+					const PreviewState neighbor = scalar ? states[dir] : preview.states[blockIndex + offsets[dir]];
+					uint8_t light = std::max(state.GetLight(), blockFaceBaseLight[dir]) + std::min(neighbor.GetLight() * 2.5, 37.0);
 
 					faceData.blockData[dir] = (texPos << 6) | light;
 				}

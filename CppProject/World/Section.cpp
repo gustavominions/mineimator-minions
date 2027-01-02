@@ -765,6 +765,132 @@ namespace CppProject
 		}
 	}
 
+	void Section::GenerateFacesPairs(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos)
+	{
+		BoolType uniform = !preview.blockStyleIndices.Size();
+		const BoolType uniformState = !preview.states.Size();
+		IntType waterIndex = -1;
+		const PreviewFacePairLayout layout(endPos.x-startPos.x,endPos.z-startPos.z);
+
+		// Match the array layout, visiting only boundary blocks for uniform sections
+		for (uint8_t y = 0; y < SECTION_SIZE; y++)
+		for (uint8_t z = startPos.z; z < endPos.z; z++)
+		{
+			uint8_t startX = startPos.x, stepX = 1;
+			if (uniform && y > 0 && y < SECTION_SIZEM1 && z > 0 && z < SECTION_SIZEM1)
+			{
+				// Only the X boundary blocks can contribute faces on these rows
+				if (startX > 0)
+					startX = SECTION_SIZEM1;
+
+				stepX = SECTION_SIZEM1;
+			}
+
+			for (uint8_t x = startX; x < endPos.x; x += stepX)
+			{
+				uint16_t blockIndex = y * SECTION_SIZE2 + z * SECTION_SIZE + x; // YZX order
+
+				PreviewState state;
+				if (uniformState)
+					state = preview.singleState;
+				else
+					state = preview.states[blockIndex];
+
+				// Skip ordinary air before looking up its style
+				if (!state.IsBlock() && !state.IsWaterlogged())
+					continue;
+
+				BlockStyle* style;
+				// Waterlogged air as water
+				if (state.IsWaterlogged() && !state.IsBlock())
+				{
+					if (waterIndex < 0)
+						waterIndex = Preview::filteredMcBlockIdStyleIndexMap.value("water", 0);
+
+					style = BlockStyle::blockStyles.Value(waterIndex);
+					state = BlockStyle::blockPreviewStates.Value(waterIndex);
+				}
+				else
+				{
+					if (uniform)
+						style = preview.singleBlockStyle;
+					else
+						style = BlockStyle::blockStyles.Value(preview.blockStyleIndices.Value(blockIndex));
+
+					if (preview.hideBedrock && style == BlockStyle::bedrockStyle)
+						continue;
+				}
+
+				PreviewState states[Chunk::FaceDirectionAmount];
+				if (!uniform && x > 0 && x < SECTION_SIZEM1 && y > 0 && y < SECTION_SIZEM1 && z > 0 && z < SECTION_SIZEM1)
+				{
+					// Interior blocks use direct offsets in the section array
+					states[Chunk::RIGHT] = preview.states[blockIndex + 1];
+					states[Chunk::LEFT] = preview.states[blockIndex - 1];
+					states[Chunk::TOP] = preview.states[blockIndex + SECTION_SIZE2];
+					states[Chunk::BOTTOM] = preview.states[blockIndex - SECTION_SIZE2];
+					states[Chunk::FRONT] = preview.states[blockIndex + SECTION_SIZE];
+					states[Chunk::BACK] = preview.states[blockIndex - SECTION_SIZE];
+				}
+				else
+				{
+					// Preserve region boundaries and uniform section lookup
+					states[Chunk::RIGHT] = GetPreviewState({ x + 1, y, z }, mode);
+					states[Chunk::LEFT] = GetPreviewState({ x - 1, y, z }, mode);
+					states[Chunk::TOP] = GetPreviewState({ x, y + 1, z }, mode);
+					states[Chunk::BOTTOM] = GetPreviewState({ x, y - 1, z }, mode);
+					states[Chunk::FRONT] = GetPreviewState({ x, y, z + 1 }, mode);
+					states[Chunk::BACK] = GetPreviewState({ x, y, z - 1 }, mode);
+				}
+
+				// Resolve visibility before biome and texture lookups
+				BoolType solid = state.IsSolid();
+				uint8_t directions = 0;
+				for (uint8_t dir = 0; dir < Chunk::FaceDirectionAmount; dir++)
+				{
+					const PreviewState& dirState = states[dir];
+					if (dirState.IsSolid()) // Skip colliding faces
+						continue;
+
+					if (!solid && ((dirState.IsBlock() && !dirState.IsSolid()) || dirState.IsWaterlogged())) // Merge transparent blocks
+						continue;
+
+					directions |= 1 << dir;
+				}
+
+				if (!directions)
+					continue;
+
+				uint16_t biomeIndex = 0;
+				if (style->tint)
+				{
+					if (preview.biomeIndices.Size())
+						biomeIndex = preview.biomeIndices.Value(BiomeSampleIndex(preview.biomeIndices.Size(), x, y, z));
+					else
+						biomeIndex = preview.singleBiomeIndex;
+				}
+
+				Region::MeshType meshType = (solid ? Region::DEFAULT : Region::TRANSPARENT);
+				Chunk::Mesh& mesh = chunk->meshes[meshType];
+				PreviewFacePair* pairs = mesh.pairData[chunkIndex];
+				mesh.faceDirections[chunkIndex] |= directions;
+
+				for (uint8_t dir = 0; dir < Chunk::FaceDirectionAmount; dir++)
+				{
+					if (!(directions & (1 << dir)))
+						continue;
+
+					// Store block data of face
+					uint16_t texPos = (dir == Chunk::FaceDirection::TOP ? style->topPos : style->sidePos) + biomeIndex;
+					uint8_t light = std::max(state.GetLight(), blockFaceBaseLight[dir]) + std::min(states[dir].GetLight() * 2.5, 37.0);
+
+					const auto index = layout.Index(dir>>1,x-startPos.x,y,z-startPos.z);
+					pairs[index].blockData[dir&1] = (texPos << 6) | light;
+				}
+			}
+		}
+	}
+
 	void Section::ParsePaletteIndices(const Heap<int64_t>& dataArray, Heap<uint16_t>& paletteIndices, IntType paletteSize, Chunk::Format format, IntType minBits)
 	{
 		if (!DecodePaletteIndices(dataArray.Data(), dataArray.Size(), paletteIndices.data, paletteIndices.Size(),

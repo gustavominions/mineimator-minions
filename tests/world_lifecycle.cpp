@@ -16966,6 +16966,143 @@ namespace CppProject
 		return true;
 	}
 
+static bool RunNativeSkullIdentityTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_SKULL_PROFILE_ROOT");
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if(root.isEmpty())return false;
+		if(done)return true;
+		if(!deadline.isValid())deadline.start();
+		if(deadline.elapsed()>180000){done=true;std::fprintf(stderr,"native skull startup timeout\n");qApp->exit(1);return true;}
+		if(!global::_app||!Region::loader||load_active()||global::_app->window_state!=""||global::mc_res==null_)return true;
+		const auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());if(!mc||!mc->ready)return true;
+		done=true;
+		auto check=[](bool ok,const QString& error){if(!ok)throw error;};
+		auto bytes=[&](const QString& path){QFile f(path);check(f.open(QIODevice::ReadOnly),"native skull read failed: "+path);return f.readAll();};
+		auto sid=[](const auto* obj){return obj->save_id.ToStr().QStr();};
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			const auto skinBytes=bytes(QDir(root).filePath("skin.png"));
+			const QString digest=QString::fromLatin1(QCryptographicHash::hash(skinBytes,QCryptographicHash::Sha256).toHex());
+			const QString filename=digest+".png";
+			const QString skinPath=QDir(skins_directory_get().QStr()).filePath(filename);
+			check(QImage::fromData(skinBytes).size()==QSize(64,64),"native local skin dimensions differ");
+			check(QDir().mkpath(QFileInfo(skinPath).absolutePath())&&!QFileInfo::exists(skinPath),"native owned skin destination is not fresh");
+			{QFile out(skinPath);check(out.open(QIODevice::WriteOnly|QIODevice::NewOnly)&&out.write(skinBytes)==skinBytes.size(),"native owned skin write failed");}
+			const QString url="https://textures.minecraft.net/texture/"+digest;
+			const VarType networkBefore=global::_app->http_downloadskin;
+			bool allBindings=true;QImage initialReference,manualReference;
+			for(const auto& label:QStringList{"legacy","ordered","reordered"})
+			{
+				popup_close(scope);project_reset(scope);
+				const QString folder=QDir(root).filePath(label+"-project"),file=QDir(folder).filePath("head.miproject"),source=QDir(root).filePath(label+".schem");
+				check(QDir().mkpath(folder),"native skull project folder failed");
+				const auto sourceBytes=bytes(source);check(sourceBytes.size()<50*1024,"native skull fixture deferred");
+				QByteArray raw;check(Gzip::Decompress(StringType(source),raw),"native skull gzip failed");
+				NbtStream input(raw);input.stripNamespace=false;NbtCompound doc(input);auto* sch=doc.Compound("Schematic");
+				const auto entities=sch->Compound("Blocks")->List<TAG_COMPOUND,NbtCompound>("BlockEntities");
+				check(entities.size()==1&&entities[0]->String("Id")=="minecraft:skull"&&sch->Int("DataVersion")== (label=="legacy"?3700:5009),"native skull source version/entity differs");
+				auto* data=entities[0]->Compound("Data");QString encoded;
+				if(label=="legacy")
+				{
+					const auto props=data->Compound("SkullOwner")->Compound("Properties")->List<TAG_COMPOUND,NbtCompound>("textures");
+					check(props.size()==1,"native legacy skull textures differ");encoded=props[0]->String("Value").QStr();
+				}
+				else
+				{
+					const auto props=data->Compound("profile")->List<TAG_COMPOUND,NbtCompound>("properties");
+					check(props.size()==(label=="ordered"?1:2)&&props.back()->String("name")=="textures","native modern skull property order differs");
+					if(label=="reordered")check(props[0]->String("name")=="fixture"&&QByteArray::fromBase64(props[0]->String("value").QStr().toLatin1())=="owned fixture property","native unrelated skull property differs");
+					encoded=props.back()->String("value").QStr();
+				}
+				const auto decoded=QJsonDocument::fromJson(QByteArray::fromBase64(encoded.toLatin1())).object();
+				check(decoded["textures"].toObject()["SKIN"].toObject()["url"].toString()==url,"native skull canonical metadata differs");
+				auto* builder=ObjTypeOpt(obj_builder,global::mc_builder);
+				check(builder&&ds_map_valid(builder->block_skull_map)&&ds_map_valid(builder->block_skull_texture_map),"native skull parser maps missing");
+				const auto ownerKey=StringType("./"+digest);
+				check(filename_change_ext(filename_name(StringType(url)),StringType(""))==ownerKey,"native filename helper identity differs");
+				const IntType probeIndex=12345;check(is_undefined(DsMap(builder->block_skull_map).Value(probeIndex))&&is_undefined(DsMap(builder->block_skull_texture_map).Value(ownerKey)),"native skull parser probe not fresh");
+				auto* thread=new obj_builder_thread;thread->build_pos_index=probeIndex;auto* typed=data->ToMap();
+				block_tile_entity_skull(Scope<obj_builder_thread>(thread->id),typed->id);
+				const auto parsedOwner=DsMap(builder->block_skull_map).Value(probeIndex);
+				const auto parsedUrl=DsMap(builder->block_skull_texture_map).Value(ownerKey);
+				const bool parsed=parsedOwner==ownerKey&&parsedUrl==StringType(url);
+				std::fprintf(stderr,"SKULL_PROFILE_OWNER case=%s owner_key=%d url=%d missing=%d\n",qPrintable(label),int(parsedOwner==ownerKey),int(parsedUrl==StringType(url)),int(is_undefined(parsedOwner)));std::fflush(stderr);
+				delete typed;instance_destroy(ScopeAny(thread->id));
+				ds_map_delete(builder->block_skull_map,probeIndex);ds_map_delete(builder->block_skull_texture_map,ownerKey);
+				check(label=="reordered"||parsed,"native skull parser ordered/legacy positive missing");
+				std::fprintf(stderr,"SKULL_PROFILE_PARSE case=%s typed=1 parsed=%d source=1\n",qPrintable(label),int(parsed));std::fflush(stderr);
+				global::_app->project_folder=StringType(folder);global::_app->project_file=StringType(file);global::_app->project_name=StringType("owned skull");project_reset_loaded(scope);
+				const IntType skinId=new_res(scope,StringType(skinPath),e_res_type_DOWNLOADED_SKIN);
+				auto* skin=ObjTypeOpt(obj_resource,skinId);check(skin,"native downloaded-skin resource missing");skin->player_skin=true;skin->loaded=true;res_load(ScopeAny(skinId));project_reset_loaded(scope);
+				check(skin->ready&&skin->model_texture!=null_&&sprite_exists(skin->model_texture)&&skin->filename==StringType(filename)&&bytes(QDir(folder).filePath(filename))==skinBytes,"native downloaded-skin basename/source positive failed");
+				const QString skinSave=sid(skin);const auto beforeHistory=global::_app->history_amount;const auto beforeRows=Object::GetAll(ID_obj_timeline).size();
+				check(asset_load(scope,StringType(source))&&global::_app->history_amount==beforeHistory+1&&global::_app->http_downloadskin==networkBefore,"native skull actual import failed or HTTP changed");
+				auto scene=[&]()->obj_timeline*{obj_timeline* found=nullptr;for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->type==e_tl_type_SCENERY){check(!found,"native skull ambiguous scenery");found=row;}return found;};
+				auto head=[&]()->obj_timeline*{auto* parent=scene();check(parent,"native skull scenery missing");obj_timeline* found=nullptr;for(IntType id:Object::GetAll(ID_obj_timeline))if(auto* row=ObjTypeOpt(obj_timeline,id);row&&row->part_of==parent->id&&row->type==e_tl_type_SPECIAL_BLOCK){check(!found,"native skull ambiguous model");found=row;}check(found&&found->model_file!=null_,"native skull model missing");return found;};
+				auto skinLive=[&](){return ObjTypeOpt(obj_resource,save_id_find(StringType(skinSave)).ToInt());};
+				auto update=[&]{tl_update_list(scope);tl_update_matrix(scope);project_update_counts();app_update_animate(scope,false,null_,true);};
+				auto synchronous=[&]{auto* scenery=scene();auto* temp=ObjTypeOpt(obj_template,scenery->temp.ToInt());auto* resource=temp?ObjTypeOpt(obj_resource,temp->scenery.ToInt()):nullptr;
+					check(resource&&resource->ready&&resource->scenery_import_hobj==null_&&global::_app->http_downloadskin==networkBefore&&!load_active(),"native skull not synchronous or HTTP changed");};
+				auto bound=[&]{auto* current=skinLive();check(current&&current->ready&&current->filename==StringType(filename)&&current->model_texture!=null_,"native local downloaded resource lost");return head()->value_default.Value(e_value_TEXTURE_OBJ)==current->id;};
+				auto draw=[&](const QString& name){
+					const VarType oldFrom=global::_app->cam_work_from,oldXY=global::_app->cam_work_angle_look_xy,oldZ=global::_app->cam_work_angle_look_z,oldRoll=global::_app->cam_work_roll,oldFov=global::_app->setting_work_camera_fov;
+					VecType center=point3D_mul_matrix(point3D(8,8,4),scene()->matrix),dir(0,1,0),from=center-dir*40;
+					int angle=-1;for(int test:{0,90,180,270})if(std::abs(lengthdir_x(1.0,test+180)-dir.Real(X_))<.001&&std::abs(lengthdir_y(1.0,test+180)-dir.Real(Y_))<.001)angle=test;
+					check(angle>=0,"native skull camera direction missing");
+					global::_app->cam_work_from=point3D(from.Real(X_),from.Real(Y_),from.Real(Z_));global::_app->cam_work_angle_look_xy=angle;global::_app->cam_work_angle_look_z=0;global::_app->cam_work_roll=0;global::_app->setting_work_camera_fov=45;
+					const VarType oldPass=global::_app->project_render_pass,oldActive=global::render_active;const IntType oldView=global::render_view_current;
+					global::_app->project_render_pass=e_render_pass_COMBINED;global::render_active=StringType("image");global::render_view_current=null_;global::renderer_current=e_renderer_STANDARD;
+					global::render_lights=true;global::render_particles=false;global::render_effects=false;global::render_background=false;global::render_watermark=false;global::render_hidden=false;
+					app_update_cameras(e_renderer_STANDARD,false);const IntType surf=surface_require(null_,320,180);render_start(scope,surf,null_,StringType("image"),320,180);
+					const VecType actualFrom=point3D(global::cam_from.Value(X_),global::cam_from.Value(Y_),global::cam_from.Value(Z_)),actualTo=point3D(global::cam_to.Value(X_),global::cam_to.Value(Y_),global::cam_to.Value(Z_));
+					check((actualFrom-from).GetLength()<.001&&(actualTo-actualFrom-dir).GetLength()<.001,"native skull actual camera differs");
+					render_high(scope);const IntType rendered=render_done();const QString png=QDir(folder).filePath(name+".png");
+					check(surface_save(rendered,StringType(png)),"native skull render save failed");surface_free(rendered);
+					QImage image(png);check(image.size()==QSize(320,180),"native skull render dimensions differ");
+					global::_app->project_render_pass=oldPass;global::render_active=oldActive;global::render_view_current=oldView;global::_app->cam_work_from=oldFrom;global::_app->cam_work_angle_look_xy=oldXY;global::_app->cam_work_angle_look_z=oldZ;global::_app->cam_work_roll=oldRoll;global::_app->setting_work_camera_fov=oldFov;
+					return image.convertToFormat(QImage::Format_RGBA8888);
+				};
+				synchronous();update();const bool initialBound=bound();const auto initial=draw("import");check(draw("repeat")==initial,"native skull repeated render differs");
+				action_tl_hide(scope,scene()->id);update();check(draw("hidden")!=initial,"native skull geometry invisible");action_tl_hide(scope,scene()->id);update();check(draw("restored")==initial,"native skull visibility restore differs");
+				// Record import undo/redo before authored texture reference.
+				check(project_save(scope),"native skull initial save failed");const auto headSave=sid(head());
+				check(project_load(scope,StringType(file),true),"native skull reopen failed");synchronous();update();
+				check(sid(head())==headSave&&bound()==initialBound&&draw("reopen")==initial&&bytes(source)==sourceBytes&&bytes(skinPath)==skinBytes,"native skull reopen/source differs");
+				auto* row=head();auto* selectedSkin=skinLive();check(selectedSkin,"native selected skin missing");
+				tl_deselect_all();tl_select(ScopeAny(row->id));check(row->selected,"native skull timeline UI selection failed");
+				action_tl_frame_texture_obj(scope,selectedSkin->id);update();
+				check(row->value.Value(e_value_TEXTURE_OBJ)==selectedSkin->id,"native skull UI texture edit not effective");
+				int inheritedParts=0,renderedShapes=0;
+				for(IntType id:Object::GetAll(ID_obj_timeline))
+					if(const auto* part=ObjTypeOpt(obj_timeline,id);part&&part->type==e_tl_type_MODEL_PART&&part->part_of==row->id)
+					{
+						if(part->value_inherit.Value(e_value_TEXTURE_OBJ)!=selectedSkin->id)continue;
+						++inheritedParts;
+						for(IntType n=0;n<array_length(part->model_part_shape_tex);++n)
+							if(part->model_part_shape_tex.Value(n)==selectedSkin->model_texture)++renderedShapes;
+					}
+				std::fprintf(stderr,"SKULL_MANUAL_BIND case=%s effective=1 inherited_parts=%d rendered_shapes=%d\n",qPrintable(label),inheritedParts,renderedShapes);std::fflush(stderr);
+				check(inheritedParts>0&&renderedShapes>0,"native skull UI texture edit did not reach native model shapes");
+				tl_deselect_all();update();
+				const auto manual=draw("manual-reference");check(draw("manual-repeat")==manual,"native manual skull reference differs");
+				if(label=="legacy"){initialReference=initial;manualReference=manual;}
+				else check(manual==manualReference,"native manual skin reference differs by profile");
+				const bool pixels=initial==manual;check(initialBound==pixels,"native skull bind/pixel evidence disagrees");
+				check(bytes(source)==sourceBytes&&bytes(skinPath)==skinBytes&&global::_app->http_downloadskin==networkBefore,"native skull source or HTTP changed");
+				std::fprintf(stderr,"SKULL_IDENTITY case=%s loaded=1 basename=1 parsed=%d bound=%d pixels=%d manual=1 reopen=1 source=1 http=0\n",qPrintable(label),int(parsed),int(initialBound),int(pixels));std::fflush(stderr);
+				if(label!="reordered")allBindings&=initialBound&&pixels;
+			}
+			std::fprintf(stderr,"SKULL_IDENTITY_RESULT exact=%d\n",int(allBindings));std::fflush(stderr);
+			check(allBindings,"native downloaded skull skin identity mismatch");qApp->exit(0);
+		}
+		catch(const QString& error){std::fprintf(stderr,"native skull identity failed: %s\n",qPrintable(error));std::fflush(stderr);qApp->exit(1);}
+		catch(const std::exception& error){std::fprintf(stderr,"native skull identity failed: %s\n",error.what());std::fflush(stderr);qApp->exit(1);}
+		return true;
+	}
+
 static bool RunNativePlainFrameTest()
 	{
 		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PLAIN_FRAME_ROOT");
@@ -17962,6 +18099,8 @@ static bool RunNativeFilledFrameTest()
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativeSkullIdentityTest())
+			return;
 		if (RunNativePlainFrameTest())
 			return;
 		if (RunNativeFilledFrameTest())

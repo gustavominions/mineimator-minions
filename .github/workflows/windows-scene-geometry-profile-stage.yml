@@ -11,6 +11,8 @@ on:
       - 'CppProject/Generated/Scripts73.cpp'
       - 'tests/mcp_scene_geometry_profile.py'
       - 'tests/scene_geometry_profile_report.py'
+      - 'CppProject/Render/ShadowClipIntervalProbe.hpp'
+      - 'tests/shadow_clip_interval_probe.cpp'
 
 permissions:
   contents: read
@@ -36,12 +38,12 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
-          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne '4357746738231252f5f93614e3a1517fd96d020c') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
-          if ((git hash-object CppProject/Render/VertexBufferRenderer.hpp) -ne '42653f18e585bf31b277b0a19132d3f46fafaad8') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.hpp" }
-          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne '9bb79f822767f47bb735371748a62e775f192f5c') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
+          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne 'd77f6df87df8e6108aa886206d3631844bc987b0') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
+          if ((git hash-object CppProject/Render/VertexBufferRenderer.hpp) -ne '6dfb4ecf056b6f806811b7c7113f83b69d7ffb0f') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.hpp" }
+          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne '23d8454bd2edb341df80c2c62b75d4f4704ce1d7') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
           if ((git hash-object CppProject/Generated/Scripts73.cpp) -ne 'ae67f7a6f01de871e832d08f013acbf814383918') { throw "wrong stage source: CppProject/Generated/Scripts73.cpp" }
           if ((git hash-object tests/mcp_scene_geometry_profile.py) -ne '149250a40b40fed02d4a2b478290ecfaa060944f') { throw "wrong stage source: tests/mcp_scene_geometry_profile.py" }
-          if ((git hash-object tests/scene_geometry_profile_report.py) -ne 'c0ffc8011e7cb5e5cbe64c1a8cd57f69e3e280f5') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
+          if ((git hash-object tests/scene_geometry_profile_report.py) -ne '741115563e5bcc50e5a5952a7cb965d634535f05') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
           if ((git hash-object CppProject/Render/GraphicsApiHandler.cpp) -ne '97c574350c2565bea479b91ce38ba30a7f9ac0db') { throw "wrong stage source: CppProject/Render/GraphicsApiHandler.cpp" }
           if ((git hash-object CppProject/Asset/VertexBuffer.cpp) -ne '140ee2713759eebf324cb84773e0cf428c5b0a68') { throw "wrong stage source: CppProject/Asset/VertexBuffer.cpp" }
           if ((git hash-object CppProject/Asset/Shader.cpp) -ne '130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3') { throw "wrong stage source: CppProject/Asset/Shader.cpp" }
@@ -57,6 +59,19 @@ jobs:
           if ((git hash-object CppProject/Asset/Shaders/common_position.vsh) -ne '5062c5961249c876dad580a3c36a20806978fc81') { throw "wrong stage source: CppProject/Asset/Shaders/common_position.vsh" }
           if ((git hash-object CppProject/Render/Mesh.hpp) -ne '6df9aeab3ff92f3dfa090558c7b000df16fcdb0c') { throw "wrong stage source: CppProject/Render/Mesh.hpp" }
           if ((git hash-object CppProject/Render/Vertex.hpp) -ne '3290d39c221b9fa3d8fbd327a8b3e2e91dc6d65a') { throw "wrong stage source: CppProject/Render/Vertex.hpp" }
+          if ((git hash-object CppProject/Asset/ShaderLoadD3D11.cpp) -ne '0aa8bbe9f7df8837c5202c008ba589e06e75c4bf') { throw "wrong stage source: CppProject/Asset/ShaderLoadD3D11.cpp" }
+          if ((git hash-object CppProject/Asset/ShaderLoadOpenGL.cpp) -ne '69f54b0e6c99ef54fe87335cf7946ef56a4a5643') { throw "wrong stage source: CppProject/Asset/ShaderLoadOpenGL.cpp" }
+          if ((git hash-object CppProject/Asset/Shaders/common_bend.vsh) -ne 'f44ef12cb9e488aed3f70c5e1e89a1e20dcb64b2') { throw "wrong stage source: CppProject/Asset/Shaders/common_bend.vsh" }
+          if ((git hash-object CppProject/Asset/Shaders/common_material.fsh) -ne '652d2a877e8e8f128667865396b117e838dd79d2') { throw "wrong stage source: CppProject/Asset/Shaders/common_material.fsh" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_depth_point.fsh) -ne '328539e62dcfff620c4ff2c1808e47e032caf856') { throw "wrong stage source: CppProject/Asset/Shaders/shader_depth_point.fsh" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_depth_point.gsh.glsl) -ne '0ac0964bccbcd90bb7b7c08a1262c70f4d23bb19') { throw "wrong stage source: CppProject/Asset/Shaders/shader_depth_point.gsh.glsl" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_depth_point.gsh.hlsl) -ne 'fdafba74ea7295206c0371499fa2cc34ddd43ee3') { throw "wrong stage source: CppProject/Asset/Shaders/shader_depth_point.gsh.hlsl" }
+          if ((git hash-object CppProject/Asset/Shaders/shader_depth_point.vsh) -ne '7520f82e42c90fd07d5199e959c19dfbce112e18') { throw "wrong stage source: CppProject/Asset/Shaders/shader_depth_point.vsh" }
+          if ((git hash-object CppProject/Function/Render.cpp) -ne '6bb1f2d65ef0c37f4cf8d1d49b2f3dfff992347f') { throw "wrong stage source: CppProject/Function/Render.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts81.cpp) -ne '340f508fa775b325b1c2481870810aac3b6e40f2') { throw "wrong stage source: CppProject/Generated/Scripts81.cpp" }
+          if ((git hash-object CppProject/Render/Matrix.cpp) -ne '5ac66ffa9cd16992e76f5c4a777c51b79efb3a74') { throw "wrong stage source: CppProject/Render/Matrix.cpp" }
+          if ((git hash-object CppProject/Render/ShadowClipIntervalProbe.hpp) -ne '6a00e5bcc279d620f3419af8672d0a26548bc6ed') { throw "wrong stage source: CppProject/Render/ShadowClipIntervalProbe.hpp" }
+          if ((git hash-object tests/shadow_clip_interval_probe.cpp) -ne '79e5dc525e28a8e216baffe691a3d03061a359a5') { throw "wrong stage source: tests/shadow_clip_interval_probe.cpp" }
 
       - uses: actions/setup-python@v5
         with:
@@ -112,6 +127,19 @@ jobs:
             ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
             ${{ env.DEV_DIR }}/Qt/5.15.19/install
           key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: verify strict shadow clip arithmetic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $exe=Join-Path $env:RUNNER_TEMP "shadow-clip-probe.exe"
+          $obj=Join-Path $env:RUNNER_TEMP "shadow-clip-probe.obj"
+          & cl.exe /nologo /std:c++17 /O2 /EHsc /I CppProject tests/shadow_clip_interval_probe.cpp "/Fe$exe" "/Fo$obj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: build and test editor
         shell: pwsh

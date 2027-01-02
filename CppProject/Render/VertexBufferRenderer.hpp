@@ -69,6 +69,9 @@ namespace CppProject
 		{
 			uint64_t serial=0,observed=0,rejectedObjects=0,rejectedVertices=0,rejectedIndices=0,deformedObjects=0,deformedIndices=0;
 			uint64_t classes[5]={},rejectedClasses[5]={};
+			uint64_t clipAttempted=0,clipStrict=0;
+			bool clipMode=false;
+			float clipView[16]={},clipProjection[16]={},clipPoint[12]={};
 			Shader* shader=nullptr;
 			IntType mode=0;
 			bool pointMultiview=false;

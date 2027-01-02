@@ -18,7 +18,8 @@ FIELDS=("direct_draws","direct_objects","direct_vertices","direct_indices","dire
         "instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
         "list_calls","list_rows","list_visible","transparent_rows",
         "class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
-        "class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices")
+        "class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
+        "clip_attempt_objects","clip_attempt_indices","clip_attempt_ns","clip_matched_indices","clip_strict_indices","clip_state_unknown_indices","clip_verify_ns")
 STAGES=("setup","jitter","prepasses","gbuffers","shadows","indirect_ssao","lighting","atmosphere","effects",
         "sample_output","resolve_post","outside_render_high")
 headers={}
@@ -56,6 +57,8 @@ for line in raw.decode("utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) els
             for prefix,total in (("class_","merged_indices"),("class_rejected_","rejected_indices")):
                 counts=[values[prefix+k+"_indices"] for k in ("rigid","wind","bend","unknown")]
                 assert sum(counts)>=values[total] and counts[0]+max(counts[1:])<=values[total]
+        assert values['clip_strict_indices']+values['clip_state_unknown_indices']<=values['clip_matched_indices']<=values['class_rejected_rigid_indices']
+        assert values['clip_matched_indices']<=values['clip_attempt_indices']
         ledger[key]=values
 
 all_samples=[sample for case in source["cases"] for sample in case["samples"]]
@@ -77,7 +80,7 @@ vsize,isize,bsize=next(iter(layouts))
 bw=source["hardware"]["memory_copy"]["payload_bytes_per_second"]
 assert bw>0
 results=[]
-positive={"merged":False,"instanced":False,"bend_stream":False,"active_bend":False,"wave_on":False,"wave_off":False,"active_wind_on":False}
+positive={"merged":False,"instanced":False,"bend_stream":False,"active_bend":False,"wave_on":False,"wave_off":False,"active_wind_on":False,"strict_shadow_sparse":False}
 wind_off=[]
 for case in source["cases"]:
     assert case["source_exact"] and case["project_state_exact"]
@@ -116,7 +119,11 @@ for case in source["cases"]:
                        "logical_geometry_bytes":logical,"logical_rejected_bytes_if_probe_valid":rejected if valid else None,
                        "rejected_index_fraction_if_probe_valid":stats["rejected_indices"]/indices if valid and indices else None,
                        "required_logical_payload_gb_per_s_at_60_frames":logical*60/1e9,
-                       "conditional_cpu_copy_equivalent_ms":logical/bw*1000}
+                       "conditional_cpu_copy_equivalent_ms":logical/bw*1000,
+                       "strict_clip_rejected_index_fraction":stats["clip_strict_indices"]/indices if valid and indices else None,
+                       "strict_clip_proof_cpu_ms":stats["clip_attempt_ns"]/1e6,
+                       "strict_clip_state_verify_ms":stats["clip_verify_ns"]/1e6,
+                       "conditional_compact_index_copy_ms":(indices-stats["clip_strict_indices"])*isize/bw*1000 if valid else None}
                 if stage!="outside_render_high":
                     value["timing_only_A_stage_ms"]=statistics.median(s["render_pass_ms"][stage] for s in group if s["phase"]=="A")
                     value["diagnostic_B_stage_ms"]=statistics.median(s["render_pass_ms"][stage] for s in group if s["phase"]=="B")
@@ -128,14 +135,16 @@ for case in source["cases"]:
                     positive["wave_"+wind_mode]|=stats["class_wave_indices"]>0
                     if wind_mode=="on":positive["active_wind_on"]|=stats["class_wind_indices"]>0
                     else:wind_off.append(stats["class_wind_indices"])
-                if case["name"]=="sparse512":positive["merged"]|=stats["merged_draws"]>0
+                if case["name"]=="sparse512":
+                    positive["merged"]|=stats["merged_draws"]>0
+                    if stage=="shadows":positive["strict_shadow_sparse"]|=valid and stats["clip_strict_indices"]>0
             entry["stages"]=stages
             results.append(entry)
 report={"revision":source["revision"],"graphics":source["graphics"],"hardware":source["hardware"],
         "layout_bytes":{"vertex":vsize,"index":isize,"bend":bsize},"positive_paths":positive,
-        "method":"A/B/B/A same optimized binary; A existing render profile plus inactive scene counters; B adds exact frustum comparisons and counters, no new culling. B timings overhead only, not candidate gains.",
+        "method":"A/B/B/A same optimized binary; A existing render profile plus inactive scene counters; B adds exact frustum comparisons and counters, plus strict clip interval proof and GL AA state verification. No new culling. B timings overhead only, not candidate gains.",
         "byte_model":"Logical vertex/index equivalents incl instances and allocated bend stream, not actual unique shaders, resident reads, physical DRAM/VRAM traffic or upload. Conditional copy equivalent uses measured single-process CPU payload rate, not GPU bandwidth or a universal lower bound. Only a planning bound if every logical byte streams once at that rate.",
-        "correctness":"Exact PNG bytes repeated in each native frame plus changed animation positive, unchanged live state and source, full parsed project equality; bounds rejection counts diagnostic only; rigid means no detected wind branch and no renderer active bend for the actual per-object uniform/mesh state, not proof of all-shader spatial culling safety. Wind/bend/unknown classes may overlap.",
+        "correctness":"Exact PNG bytes repeated in each native frame plus changed animation positive, unchanged live state and source, full parsed project equality; bounds rejection counts diagnostic only; rigid means no detected wind branch and no renderer active bend for the actual per-object uniform/mesh state, not proof of all-shader spatial culling safety. Wind/bend/unknown classes may overlap. Strict clip subset is source-backed finite Float32 interval proof for point depth shader only, GL single-view XY or six-face explicit geometry shader inequalities; no changes to actual indices. Proof attempt CPU cost includes attempts in union-culled batches; GL AA verification cost separate.",
         "results":results}
 opts.output.write_text(json.dumps(report,indent=2),encoding="utf-8")
 for row in results:
@@ -148,6 +157,8 @@ for row in results:
               "valid",s["probe_frustum_shader_mode_consistent"],"conditional_bytes",s["logical_geometry_bytes"],
               "rigid_rejected",s["counts_median"]["class_rejected_rigid_indices"],"wind_rejected",s["counts_median"]["class_rejected_wind_indices"],
               "bend_rejected",s["counts_median"]["class_rejected_bend_indices"],"unknown_rejected",s["counts_median"]["class_rejected_unknown_indices"],
+              "clip_strict",s["counts_median"]["clip_strict_indices"],"clip_cpu_ms",round(s["strict_clip_proof_cpu_ms"],3),
+              "clip_verify_ms",round(s["strict_clip_state_verify_ms"],3),
               flush=True)
 assert all(positive.values()) and wind_off and max(wind_off)==0,("missing actual renderer path",positive,wind_off)
 print("native geometry profile verified paired exact images, all positive submission paths and diagnostic work ledgers")

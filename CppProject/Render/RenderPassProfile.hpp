@@ -83,7 +83,8 @@ namespace CppProject
 			InstanceCulledObjects,InstanceCulledVertices,InstanceCulledIndices,DirectNotSubmitted,
 			ListCalls,ListRows,ListVisible,TransparentRows,
 			ClassRigidIndices,ClassWindIndices,ClassBendIndices,ClassUnknownIndices,ClassWaveIndices,
-			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,SceneCount
+			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,
+			ClipAttemptObjects,ClipAttemptIndices,ClipAttemptNs,ClipMatchedIndices,ClipStrictIndices,ClipStateUnknownIndices,ClipVerifyNs,SceneCount
 		};
 		static constexpr const char* sceneNames[SceneCount] = {
 			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
@@ -94,7 +95,8 @@ namespace CppProject
 			"instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
 			"list_calls","list_rows","list_visible","transparent_rows",
 			"class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
-			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices"
+			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
+			"clip_attempt_objects","clip_attempt_indices","clip_attempt_ns","clip_matched_indices","clip_strict_indices","clip_state_unknown_indices","clip_verify_ns"
 		};
 		static bool SceneEnabled() { return active && active->sceneProbe; }
 		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }
@@ -132,6 +134,18 @@ namespace CppProject
 				values[ClassRigidIndices+i]+=all[i];
 				values[ClassRejectedRigidIndices+i]+=rejected[i];
 			}
+		}
+		static void SceneClipAttempt(std::uint64_t indices,std::uint64_t ns)
+		{
+			if(!SceneEnabled())return;
+			auto& v=active->ScenePending();++v[ClipAttemptObjects];v[ClipAttemptIndices]+=indices;v[ClipAttemptNs]+=ns;
+		}
+		static void SceneClipMatched(std::uint64_t attempted,std::uint64_t strict,bool stateKnown,std::uint64_t ns)
+		{
+			if(!SceneEnabled())return;
+			auto& v=active->ScenePending();v[ClipMatchedIndices]+=attempted;v[ClipVerifyNs]+=ns;
+			if(stateKnown)v[ClipStrictIndices]+=strict;
+			else v[ClipStateUnknownIndices]+=strict;
 		}
 		static void SceneCulled(SceneField first,std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices)
 		{

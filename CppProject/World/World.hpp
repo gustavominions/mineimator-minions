@@ -96,6 +96,7 @@ namespace CppProject
 	struct WorldVertex
 	{
 		WorldVertex(const WorldVec& regionPos, uint32_t blockData);
+		WorldVertex(uint32_t packedPos, uint32_t blockData) noexcept : pos(packedPos), data(blockData) {}
 
 		// Setup shader attributes
 		static void SetAttributes();
@@ -498,6 +499,9 @@ namespace CppProject
 		struct Mesh;
 		struct FaceData;
 		void GenerateFaceTriangles(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
+		template<bool Greedy, bool Direct> void GenerateFaceTrianglesTrial(Mesh& mesh, FaceDirection dir, const FaceData& face,
+			uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
+		static void SetPreviewTriangleBenchmark(int variant);
 
 		// Free unused preview data.
 		void FreePreviewData();
@@ -564,6 +568,12 @@ namespace CppProject
 			FastVector<uint32_t> indices;
 			IntType vertexOffset, indexOffset; // Offset in region mesh
 		} meshes[Region::MeshTypeAmount];
+
+		struct PreviewMeshProfile
+		{
+			uint64_t prepNs = 0, faceNs = 0, triangleNs = 0, inspectNs = 0;
+			uint64_t faceBytes = 0, vertexBytes = 0, deadFaceBytes = 0, deadVertexBytes = 0;
+		} previewMeshProfile;
 
 		IntType faceDataSizeX, faceDataSizeXZ, faceDataSizeTotal;
 		IntType vertexDataSizeX, vertexDataSizeXZ, vertexDataSizeTotal;

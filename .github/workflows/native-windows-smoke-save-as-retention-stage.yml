@@ -1,0 +1,189 @@
+name: native windows smoke save as retention
+
+on:
+  push:
+    branches: [particle-cap-baseline]
+    paths:
+      - '.github/workflows/native-windows-smoke-save-as-retention-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-smoke-save-as-retention-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact smoke save as retention
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "8b4e2d688a570d3270a7396538b3892ee5c99059") { throw "wrong baseline parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD)
+          if ($LASTEXITCODE -ne 0) { throw "failed to inspect changes" }
+          $expected=@(".github/workflows/native-smoke-save-as-retention-stage.yml",".github/workflows/native-windows-smoke-save-as-retention-stage.yml","tests/world_lifecycle.cpp")
+          if ($changes.Count -ne $expected.Count -or @($changes | Where-Object { $expected -cnotcontains $_ }).Count -ne 0 -or @($expected | Where-Object { $changes -cnotcontains $_ }).Count -ne 0) { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/world_lifecycle.cpp) -ne "41f1faef4b97990b71830f4e79a9117e0a7a6772") { throw "wrong native fixture" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual d3d smoke Save As authored retention
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-smoke-save-as-retention"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-clean"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile=Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS","MINEIMATOR_SMOKE_BAKE_OWNED_ROOT")) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $env:MINEIMATOR_NATIVE_SMOKE_BAKE_PATH_TEST="1"
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $native=Join-Path $install "logs\latest.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(600000)) { throw "native smoke fixture timed out" }
+            $proc.Refresh()
+            Get-Content -LiteralPath $stderr
+            Get-Content -LiteralPath $stdout
+            if ($proc.ExitCode -ne 0) { throw "native smoke fixture failed: $($proc.ExitCode)" }
+            $startup=Get-Content -Raw -LiteralPath $native
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup" }
+            $evidence=(Get-Content -Raw -LiteralPath $stderr)+(Get-Content -Raw -LiteralPath $stdout)
+            foreach ($marker in @(
+              "native smoke bake verified project-owned frames=3 ",
+              "native smoke bake isolated same-id projects and retained legacy fixture=0",
+              "native smoke bake stores project-owned cache and rebakes copied project independently",
+              "native smoke Save As atlas strict=0 copied=3 cache_exact=1 active=1 atlas_equal=1",
+              "native smoke Save As atlas strict=1 copied=3 cache_exact=1 active=1 atlas_equal=1",
+              "native Save As freed disabled smoke settings retained through reenable and reopen",
+              "native latent bake save, reenable, reset and free controls passed",
+              "native smoke Save As failure rollback, partial cache and same-folder controls passed",
+              "native smoke Save As preserves actual baked atlas in both modes"
+            )) {
+              if (!$evidence.Contains($marker)) { throw "missing native smoke evidence: $marker" }
+            }
+          } finally {
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $root "native.log") }
+            Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+          }
+
+      - name: save native d3d evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-smoke-save-as-retention
+          path: ${{ runner.temp }}/native-d3d-smoke-save-as-retention/*.log
+          if-no-files-found: warn

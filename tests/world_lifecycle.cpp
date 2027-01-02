@@ -15776,22 +15776,73 @@ namespace CppProject
 			check(!(cube->smoke_sim_baked > 0) && global::_app->project_changed > 0 &&
 				read(latentSourceFile) == latentBytes && project_save(scope),
 				"native disabled bake free did not dirty and explicitly save");
-			const QJsonObject freed = smokeRow(read(latentSourceFile));
-			for (const auto& key : smokeKeys)
-				check(!freed.contains(key), "native disabled no-bake serialization changed: " + key);
+			const QByteArray freedBytes = read(latentSourceFile);
+			const QJsonObject freed = smokeRow(freedBytes);
+			QJsonObject expectedFreed = latentRow;
+			expectedFreed["smoke_sim_baked"] = false;
+			auto exactSmokeRow = [&](const QJsonObject& actual, const QJsonObject& expected) {
+				for (const auto& key : smokeKeys)
+					check(actual.contains(key) && expected.contains(key) && actual[key] == expected[key],
+						"native retained smoke serialization differs: " + key);
+			};
+			exactSmokeRow(freed,expectedFreed);
+			auto exactRuntimeSettings = [&]() {
+				check(cube && (cube->smoke_sim_emit > 0) == freed["smoke_sim_emit"].toBool() &&
+					(cube->smoke_sim_live_preview > 0) == freed["smoke_sim_live_preview"].toBool() &&
+					cube->smoke_sim_density == freed["smoke_sim_density"].toDouble() &&
+					cube->smoke_sim_buoyancy == freed["smoke_sim_buoyancy"].toDouble() &&
+					cube->smoke_sim_dissipation == freed["smoke_sim_dissipation"].toDouble() &&
+					cube->smoke_sim_emission_strength == freed["smoke_sim_emission_strength"].toDouble() &&
+					cube->smoke_sim_resolution == IntType(freed["smoke_sim_resolution"].toInt()) &&
+					(cube->smoke_sim_affect_simulations > 0) == freed["smoke_sim_affect_simulations"].toBool(),
+					"native freed bake altered authored settings");
+			};
+			auto exactOwnedCache = [&]() {
+				check(read(latentDir + "/frame_0.vxsmoke") == cache[0] &&
+					read(latentDir + "/frame_1.vxsmoke") == cache[1] &&
+					read(partialCopyDir + "/frame_0.vxsmoke") == cache[0] &&
+					read(partialCopyDir + "/frame_1.vxsmoke") == cache[1] &&
+					!QFileInfo(latentDir + "/frame_2.vxsmoke").exists() &&
+					!QFileInfo(partialCopyDir + "/frame_2.vxsmoke").exists(),
+					"native freed bake modified authored cache");
+			};
 			check(project_load(scope,StringType(latentSourceFile),true), "native freed disabled bake reopen failed");
 			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
 			check(cube && !(cube->smoke_sim_enabled > 0) && !(cube->smoke_sim_baked > 0) &&
-				!(global::_app->project_changed > 0), "native disabled cleared baked flag did not reopen");
+				!(global::_app->project_changed > 0) &&
+				volume_simulation_live_update(Scope<obj_timeline>(cube->id),cube->id) == 0 &&
+				read(latentSourceFile) == freedBytes, "native disabled cleared baked flag did not reopen");
+			exactRuntimeSettings();
 			selectCube();
 			action_tl_frame_smoke_bake_free();
-			check(!(global::_app->project_changed > 0) && read(latentDir + "/frame_0.vxsmoke") == cache[0] &&
-				read(latentDir + "/frame_1.vxsmoke") == cache[1] &&
-				read(partialCopyDir + "/frame_0.vxsmoke") == cache[0] &&
-				read(partialCopyDir + "/frame_1.vxsmoke") == cache[1] &&
-				!QFileInfo(latentDir + "/frame_2.vxsmoke").exists() &&
-				!QFileInfo(partialCopyDir + "/frame_2.vxsmoke").exists(),
-				"native unchanged free dirtied project or modified authored cache");
+			check(!(global::_app->project_changed > 0) && read(latentSourceFile) == freedBytes,
+				"native unchanged free dirtied project or modified source");
+			exactRuntimeSettings();
+			exactOwnedCache();
+			action_tl_frame_smoke_enabled(scope,true);
+			check(cube->smoke_sim_enabled > 0 && !(cube->smoke_sim_baked > 0) &&
+				global::_app->project_changed > 0, "native cleared bake reenable changed flags");
+			exactRuntimeSettings();
+			check(project_save(scope) && !(global::_app->project_changed > 0), "native freed bake reenable save failed");
+			QJsonObject expectedReenabled = expectedFreed;
+			expectedReenabled["smoke_sim_enabled"] = true;
+			const QByteArray reenabledBytes = read(latentSourceFile);
+			exactSmokeRow(smokeRow(reenabledBytes),expectedReenabled);
+			check(project_load(scope,StringType(latentSourceFile),true), "native freed bake reenable reopen failed");
+			cube = ObjTypeOpt(obj_timeline,save_id_find(StringType(sid)).ToInt());
+			check(cube && cube->smoke_sim_enabled > 0 && !(cube->smoke_sim_baked > 0) &&
+				!(global::_app->project_changed > 0) && read(latentSourceFile) == reenabledBytes,
+				"native reenabled unbaked settings did not reopen");
+			exactRuntimeSettings();
+			exactOwnedCache();
+			selectCube();
+			action_tl_frame_smoke_enabled(scope,false);
+			check(!(cube->smoke_sim_enabled > 0) && project_save(scope) &&
+				!(global::_app->project_changed > 0), "native reenabled bake restore disabled save failed");
+			exactSmokeRow(smokeRow(read(latentSourceFile)),expectedFreed);
+			exactRuntimeSettings();
+			exactOwnedCache();
+			std::fprintf(stderr,"native Save As freed disabled smoke settings retained through reenable and reopen\n");
 			std::fprintf(stderr,"native latent bake save, reenable, reset and free controls passed\n");
 			std::fflush(stderr);
 			check(project_load(scope,StringType(secondFile),true), "native source reopen failed after partial test");

@@ -12,6 +12,7 @@
 #include <optional>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
 #include <functional>
@@ -1261,6 +1262,18 @@ namespace CppProject
 						{
 							ArrType posbasis = sMat(matrix_parent_position);
 							RealType posbasisdet = posbasis.RealValue(IntType(0)) * (posbasis.RealValue(IntType(5)) * posbasis.RealValue(IntType(10)) - posbasis.RealValue(IntType(6)) * posbasis.RealValue(IntType(9))) - posbasis.RealValue(IntType(1)) * (posbasis.RealValue(IntType(4)) * posbasis.RealValue(IntType(10)) - posbasis.RealValue(IntType(6)) * posbasis.RealValue(IntType(8))) + posbasis.RealValue(IntType(2)) * (posbasis.RealValue(IntType(4)) * posbasis.RealValue(IntType(9)) - posbasis.RealValue(IntType(5)) * posbasis.RealValue(IntType(8)));
+							if (targetposmat.RealValue(MAT_X) == 18 && targetposmat.RealValue(MAT_Y) == 5 && targetposmat.RealValue(MAT_Z) == 20)
+							{
+								std::fprintf(stderr, "COPY_POSITION_BASIS resize=%d inherit_scale=%d inherit_pos=%d det=%.17g basis=", int(sVar(scale_resize)>0), int(sVar(inherit_scale)>0), int(sVar(inherit_position)>0), double(posbasisdet));
+								for (int i=0; i<16; ++i)
+									std::fprintf(stderr, "%s%.17g", i ? "," : "", double(posbasis.RealValue(IntType(i))));
+								std::fprintf(stderr, " parent=");
+								ArrType observedparent = sMat(matrix_parent);
+								for (int i=0; i<16; ++i)
+									std::fprintf(stderr, "%s%.17g", i ? "," : "", double(observedparent.RealValue(IntType(i))));
+								std::fprintf(stderr, " max_x=%d,%.17g\n", int(sVar(value).Value(e_value_LIMIT_POS_MAX_ENABLED_X)>0), double(sVar(value).Value(e_value_LIMIT_POS_MAX_X).ToReal()));
+								std::fflush(stderr);
+							}
 							ArrType constrainedlocalpos;
 							if (abs(posbasisdet) > 0.000001)
 							{

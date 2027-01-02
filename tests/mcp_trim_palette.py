@@ -112,6 +112,40 @@ def probe(case,phase):
     return state,images
 
 
+def wait_cache_identity(report,source):
+    cache=Path(report["cache_path"])
+    assert cache.name==source.name+".packcache" and cache.parent.name=="packcache",(cache,source)
+    expected_size=source.stat().st_size
+    expected_mtime=source.stat().st_mtime_ns//1000000
+    expected_version=report["assets_version"].encode("utf-8")
+    expected_hash=bytes.fromhex(report["midata_sha256"])
+    deadline=time.monotonic()+30
+    last=None
+    while time.monotonic()<deadline:
+        try:
+            with cache.open("rb") as stream:
+                header=stream.read(128)
+            fmt,version_len=struct.unpack_from(">BH",header)
+            assert 0<fmt and 0<version_len<=64
+            end=3+version_len
+            version=header[3:end]
+            hash_len=header[end]
+            assert hash_len==32
+            start=end+1
+            midata_hash=header[start:start+hash_len]
+            size,mtime=struct.unpack_from(">qq",header,start+hash_len)
+            last=(fmt,version.hex(),midata_hash.hex(),size,mtime)
+            if (version==expected_version and midata_hash==expected_hash and
+                    size==expected_size and mtime==expected_mtime):
+                print("NATIVE_TRIM_CACHE_IDENTITY",json.dumps({"file":cache.name,"format":fmt,
+                    "size":size,"mtime_ms":mtime,"assets":report["assets_version"]}),flush=True)
+                return
+        except (OSError,ValueError,IndexError,struct.error,AssertionError):
+            pass
+        time.sleep(.1)
+    raise AssertionError(("native trim cache writer did not publish matching source identity",source.name,last,
+                          expected_size,expected_mtime))
+
 def exercise(directory,case):
     source=directory/(case+".zip")
     make_pack(source,case)
@@ -130,6 +164,9 @@ def exercise(directory,case):
     assert warm_images==cold_images,(case,"first reopen texture mismatch")
     # First save may update local source mtime; a second reopen must hit the stable cache.
     if not warm["cache"]:
+        local=saved.parent/source.name
+        assert local.read_bytes()==original
+        wait_cache_identity(warm,local)
         assert call("project_action",action="open",path=str(saved))["loaded"]
         wait_ready(source.name)
         warm,warm_images=probe(case,"warm")

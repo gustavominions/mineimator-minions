@@ -11,9 +11,57 @@
 #include "Asset/Surface.hpp"
 #include "Render/GraphicsApiHandler.hpp"
 #include "AppHandler.hpp"
+#include <QCryptographicHash>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <limits>
 
 namespace CppProject
 {
+
+	void fog_shadow_atlas_diagnostic(const char* phase, const StringType& key, IntType light, IntType atlas)
+	{
+		if (global::render_width != IntType(256) || global::render_height != IntType(144))
+			return;
+		const auto* surface = FindSurface(atlas);
+		if (!surface || !surface->frameBuffer)
+		{
+			std::fprintf(stderr,"FOG_ATLAS %s key=%s light=%lld pool=%lld sample=%.0f mode=%lld camera=%lld atlas=missing cache=%d\n",
+				phase,qPrintable(key.QStr()),(long long)light,(long long)global::render_surface_pool_current.ToInt(),
+				double(global::render_sample_current),(long long)global::renderer_current.ToInt(),
+				(long long)global::render_camera.ToInt(),int(bool(global::render_shadow_cache_enabled)));
+			return;
+		}
+		auto* fb=surface->frameBuffer;
+		const qint64 pixels=qint64(surface->size.width())*surface->size.height();
+		const auto pixelSize=fb->GetPixelSize(true);
+		if (pixels<=0 || pixels>std::numeric_limits<int>::max()/4 || pixelSize!=4 || fb->format!=surface_r32float)
+			return;
+		QByteArray bytes(int(pixels*4),char(0xff));
+		fb->CopyData(true,reinterpret_cast<uchar*>(bytes.data()));
+		qint64 finite=0, blocked=0;
+		for (qint64 i=0;i<pixels;++i)
+		{
+			float depth;
+			std::memcpy(&depth,bytes.constData()+i*4,4);
+			if (std::isfinite(depth))
+			{
+				++finite;
+				if (depth<1.f)
+					++blocked;
+			}
+		}
+		const auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+		std::fprintf(stderr,"FOG_ATLAS %s key=%s light=%lld pool=%lld sample=%.0f mode=%lld camera=%lld atlas=%lld tex=%lld size=%dx%d finite=%lld blocked=%lld sha=%s cache=%d near=%.17g far=%.17g origin=%.17g,%.17g,%.17g\n",
+			phase,qPrintable(key.QStr()),(long long)light,(long long)global::render_surface_pool_current.ToInt(),
+			double(global::render_sample_current),(long long)global::renderer_current.ToInt(),(long long)global::render_camera.ToInt(),
+			(long long)atlas,(long long)fb->GetColorTexId(),surface->size.width(),surface->size.height(),
+			(long long)finite,(long long)blocked,hash.constData(),int(bool(global::render_shadow_cache_enabled)),
+			double(global::render_light_near),global::render_light_far.ToReal(),
+			global::render_shadow_from.RealValue(X_),global::render_shadow_from.RealValue(Y_),global::render_shadow_from.RealValue(Z_));
+	}
+
 	void render_high_clear_gbuffers()
 	{
 		surface_clear(global::render_surface_specular, c_black);
@@ -936,6 +984,8 @@ namespace CppProject
 						render_world_start_light(self->world_pos, point3D_add(self->world_pos, dir_get_vec3(ZN)), sampleoffset, self->id);
 						render_world_done();
 					}
+					if (render_volumetric_fog_active())
+						fog_shadow_atlas_diagnostic("direct",pointkey,self->id,global::render_surface_point_atlas_buffer.ToInt());
 					global::aa_matrix = global::aa_jitter_matrix;
 					global::render_alpha_hash = global::render_alpha_hash_allowed && global::_app->project_render_alpha_mode > 0;
 					global::render_alpha_hash_force = false;

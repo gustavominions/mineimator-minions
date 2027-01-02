@@ -12,9 +12,12 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <cstdio>
 
 namespace CppProject
 {
+	void fog_shadow_atlas_diagnostic(const char* phase, const StringType& key, IntType light, IntType atlas);
+
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -466,6 +469,19 @@ namespace CppProject
 					areaAxis = vec3_normalize(areaAxis);
 				}
 				
+			}
+			if (idVar(light,type)==e_tl_type_POINT_LIGHT)
+			{
+				const StringType pointkey = StringType("point:") + idVar(light,save_id).ToStr();
+				const bool ready = global::render_shadow_cache_enabled && ds_map_exists(global::render_shadow_cache_ready,pointkey) &&
+					ds_map_exists(global::render_shadow_cache,pointkey);
+				const IntType atlas = ready ? DsMap(global::render_shadow_cache).Value(pointkey).ToInt() : global::render_surface_point_atlas_buffer.ToInt();
+				if (global::render_width == IntType(256) && global::render_height == IntType(144))
+					std::fprintf(stderr,"FOG_ATLAS descriptor key=%s light=%lld pos=%.17g,%.17g,%.17g range=%.17g shadow=%d\n",
+						qPrintable(pointkey.QStr()),(long long)light.ToInt(),idVar(light,world_pos).Value(X_).ToReal(),
+						idVar(light,world_pos).Value(Y_).ToReal(),idVar(light,world_pos).Value(Z_).ToReal(),range.ToReal(),
+						int(idVar(light,shadows)>0));
+				fog_shadow_atlas_diagnostic(ready ? "fog-keyed" : "fog-scratch",pointkey,light.ToInt(),atlas);
 			}
 			RealType offset = fogLightAmount * IntType(20);
 			fogLightData[offset] = idVar(light, world_pos).Value(X_);

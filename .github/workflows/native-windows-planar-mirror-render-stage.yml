@@ -1,0 +1,265 @@
+name: native windows planar mirror historical armor palette baseline
+
+on:
+  push:
+    branches: [planar-mirror-history-integration]
+    paths:
+      - '.github/workflows/native-windows-planar-mirror-render-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-planar-mirror-render-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact planar mirror source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "80299fa93881e3e5317c5bf798324ad99bbb1dca") { throw "wrong baseline parent" }
+          $changes=[string[]]@(git diff --name-only HEAD^1 HEAD)
+          [Array]::Sort($changes,[StringComparer]::Ordinal)
+          if (($changes -join ",") -ne ".github/workflows/native-planar-mirror-render-stage.yml,.github/workflows/native-windows-planar-mirror-render-stage.yml,tests/world_lifecycle.cpp") { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/world_lifecycle.cpp) -ne "2d7273f4cc1e78e1e2595caaf79f6a67d45df963") { throw "wrong source: tests/world_lifecycle.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts51.cpp) -ne "c214a5911c38c902ed2b2b9de7afc202117a7404") { throw "wrong source: CppProject/Generated/Scripts51.cpp" }
+          if ((git rev-parse HEAD:CppProject/Function/PackCache.cpp) -ne "a476ec37dd48665c425f43b6aab685f76c9d8d56") { throw "wrong source: CppProject/Function/PackCache.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts42.cpp) -ne "b4380e53e7540070a2435e610a528c5a4a345bec") { throw "wrong source: CppProject/Generated/Scripts42.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts65.cpp) -ne "80319a8bab4144a3996331d05b1c99045e1a3e6c") { throw "wrong source: CppProject/Generated/Scripts65.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts77.cpp) -ne "61daa1421948d56f4502f510924cc687407c883a") { throw "wrong source: CppProject/Generated/Scripts77.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts79.cpp) -ne "ccb4fe7fa04689ae8ea612880c911e07c3a20f07") { throw "wrong source: CppProject/Generated/Scripts79.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts.hpp) -ne "4765d65cac5bb444467b2c1386fe7aaed665fd77") { throw "wrong source: CppProject/Generated/Scripts.hpp" }
+          if ((git rev-parse HEAD:CppProject/Function/Util.cpp) -ne "0e44d11782edff741b0fd331d49ae1f6c3c96e33") { throw "wrong source: CppProject/Function/Util.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts95.cpp) -ne "b712d37af0c21ec078a0083d94c0f6265460046f") { throw "wrong source: CppProject/Generated/Scripts95.cpp" }
+          if ((git rev-parse HEAD:CppProject/Asset/Sprite.cpp) -ne "3ade4c99250e3066b4b414908491c35e45bff8f4") { throw "wrong source: CppProject/Asset/Sprite.cpp" }
+          if ((git rev-parse HEAD:Assets/Data/Minecraft/1.21.5.midata) -ne "caf23049c8c061b2a5cd3e7d996c04eb4ede1f00") { throw "wrong source: Assets/Data/Minecraft/1.21.5.midata" }
+          if ((git rev-parse HEAD:Assets/Data/Minecraft/26.4.midata) -ne "d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec") { throw "wrong source: Assets/Data/Minecraft/26.4.midata" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d planar mirror rendering
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-planar-mirror-render"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $compiled=Join-Path $env:GITHUB_WORKSPACE "CppProject\Asset\Shaders\Compiled"
+            $shaderSources=@(Get-ChildItem -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "CppProject\Asset\Shaders") -File -Recurse | Where-Object { $_.Extension -in @(".vsh",".fsh",".glsl",".hlsl") })
+            $shaderSources+=Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "CppProject\Asset\ShaderLoadD3D11.cpp")
+            $shaderSources+=Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "CppProject\Asset\Shader.cpp")
+            $latest=$shaderSources | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if (!$latest) { throw "missing source dependency timestamps" }
+            $cacheTime=$latest.LastWriteTimeUtc.AddSeconds(2)
+            Write-Host "PLANAR_CACHE_SOURCE_MAX utc=$($latest.LastWriteTimeUtc.ToString('o')) path=$($latest.FullName) requested_cache_utc=$($cacheTime.ToString('o'))"
+            $mirrorStages=@{"vs"="shader_final_planar_mirror.vsh.d3d";"ps"="shader_final_planar_mirror.fsh.d3d"}
+            $mirrorGit=@{"vs"="45b9c92fefe055dde56957dfeeabfe40918faf66";"ps"="9299c53a2a3a0351a87a08166f6dc436b9d648fd"}
+            $mirrorSha=@{"vs"="dfd62eec31f4d8fd3864427f3a19425b05e4392ebf67e9c3022d89fd60290db2";"ps"="0ea81cbc8b0a4412f2c1baa87c5ffa63c8c133df416c72d1cc6bbdd8fea7d12a"}
+            foreach ($stage in @("vs","ps")) {
+              $cache=Join-Path $compiled $mirrorStages[$stage]
+              if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { throw "missing verified mirror bytecode" }
+              if ((git hash-object $cache) -ne $mirrorGit[$stage] -or (Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -ne $mirrorSha[$stage]) { throw "wrong verified mirror cache: $stage" }
+              (Get-Item -LiteralPath $cache).LastWriteTimeUtc=$cacheTime
+            }
+
+            $variantGit=@{"vsh"="243193896300dd88ef5c4715814c76eb4fd969fa";"fsh"="e213e1a297676a154cf770c0ae25088f8494cc55"}
+            $variantSha=@{"vsh"="0f6efdad16b6a658aa330aecb9f5fffffae7afda13f9dfa2b399b7ea1c4199d4";"fsh"="04dbb3fbc1bd1aa5d6cf71d88b189190f330438de411fb0b59cdc89236502bf5"}
+            $normalGit=@{"vsh"="d8bafda5c39d1b25e0385ce884e38191a2950df3";"fsh"="543aa4151370a0fead8dc5513c98c00aa4b60d49"}
+            foreach ($stage in @("vsh","fsh")) {
+              $normal=Join-Path $compiled "shader_color_fog_lights.$stage.d3d"
+              if ((git hash-object $normal) -ne $normalGit[$stage]) { throw "wrong original preview cache" }
+              (Get-Item -LiteralPath $normal).LastWriteTimeUtc=$cacheTime
+              $variant=Join-Path $compiled "shader_planar_capture.$stage.d3d"
+              if (!(Test-Path -LiteralPath $variant -PathType Leaf)) { throw "missing verified variant cache" }
+              if ((git hash-object $variant) -ne $variantGit[$stage] -or (Get-FileHash -LiteralPath $variant -Algorithm SHA256).Hash.ToLowerInvariant() -ne $variantSha[$stage]) { throw "wrong verified variant cache" }
+              (Get-Item -LiteralPath $variant).LastWriteTimeUtc=$cacheTime
+            }
+            foreach ($name in @("shader_final_planar_mirror","shader_color_fog_lights","shader_planar_capture")) {
+              foreach ($stage in @("vsh","fsh")) {
+                $cache=Get-Item -LiteralPath (Join-Path $compiled "$name.$stage.d3d")
+                if ($cache.LastWriteTimeUtc -le $latest.LastWriteTimeUtc) { throw "cache timestamp not newer than source freshness gate: $name.$stage" }
+                Write-Host "PLANAR_CACHE_BEFORE name=$name kind=$stage utc=$($cache.LastWriteTimeUtc.ToString('o'))"
+              }
+            }
+            $opaquePath=Join-Path $compiled "shader_planar_capture_opaque.fsh.d3d"
+            if (!(Test-Path -LiteralPath $opaquePath -PathType Leaf)) { throw "missing verified opaque variant" }
+            if ((git hash-object $opaquePath) -ne "6048f4b2de94551ade5b04dcd2dd43446338df99" -or (Get-FileHash -LiteralPath $opaquePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne "730995e5d677ab5508fb3ec424b7f36b3126c4f1d6c51b3bc33c824b548fc4be") { throw "wrong verified opaque variant" }
+            (Get-Item -LiteralPath $opaquePath).LastWriteTimeUtc=$cacheTime
+            if ((Get-Item -LiteralPath $opaquePath).LastWriteTimeUtc -le $latest.LastWriteTimeUtc) { throw "opaque cache not newer than source" }
+            Write-Host "PLANAR_CACHE_BEFORE name=shader_planar_capture kind=opaque utc=$((Get-Item -LiteralPath $opaquePath).LastWriteTimeUtc.ToString('o'))"
+            $python=(Get-Command python.exe).Source
+            $failed=$false
+            foreach ($version in @("26.4","1.21.5")) {
+              $cacheFile=Join-Path (Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase") "packcache\$version.zip.packcache"
+              $sourceFile=Join-Path $install "Data\Minecraft\$version.zip"
+              if ((Test-Path -LiteralPath $cacheFile) -or !(Test-Path -LiteralPath $sourceFile)) { throw "fixture source/cache not fresh: $version" }
+              $sourceSha=(Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash
+              $settings=Join-Path $install "Data\settings.midata"
+              @{format=29;assets=@{lastknown="26.4";version=$version}} | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+              foreach ($cachePhase in @("cold","warm")) {
+                $case=Join-Path $run "$version-$cachePhase"
+                New-Item -ItemType Directory -Path $case | Out-Null
+                $env:MINEIMATOR_NATIVE_ARMOR_PALETTE_ROOT=$case
+                $env:MINEIMATOR_NATIVE_ARMOR_PALETTE_VERSION=$version
+                $env:MINEIMATOR_NATIVE_ARMOR_PALETTE_WARM=if ($cachePhase -eq "warm") {"1"} else {"0"}
+                $err=Join-Path $case "editor-error.log"
+                $out=Join-Path $case "editor-out.log"
+                $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+                try {
+                  if (!$proc.WaitForExit(600000)) { throw "native armor fixture timed out: $version $cachePhase" }
+                  $proc.Refresh()
+                  $log=Get-Content -Raw -LiteralPath $err
+                  Write-Host $log
+                  $startup=Get-Content -Raw -LiteralPath $native
+                  if ($startup -notmatch 'Graphics API: D3D11') { throw "missing D3D11 startup" }
+                  if ([regex]::Matches($log,"NATIVE_ARMOR_PALETTE_POSITIVE version=$version").Count -ne 2 -or [regex]::Matches($log,"NATIVE_ARMOR_PALETTE_RESULT version=$version").Count -ne 2) { throw "native armor controls missing" }
+                  if ($version -eq "26.4" -and $proc.ExitCode -ne 0) { throw "modern armor control failed" }
+                  if ($proc.ExitCode -ne 0) { $failed=$true }
+                } finally {
+                  if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+                  if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $case "native.log") }
+                }
+                if ((Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash -ne $sourceSha) { throw "source bytes changed" }
+                if ($cachePhase -eq "cold") { $cacheSha=(Get-FileHash -LiteralPath $cacheFile -Algorithm SHA256).Hash }
+                else {
+                  if (!$startup.Contains("Pack cache loaded") -or (Get-FileHash -LiteralPath $cacheFile -Algorithm SHA256).Hash -ne $cacheSha) { throw "warm cache differs" }
+                  & $python -c 'from pathlib import Path; import sys; a,b=map(Path,sys.argv[1:]); names={p.name for p in a.glob("*.png")}; assert names=={p.name for p in b.glob("*.png")} and len(names)==13; assert all((a/n).read_bytes()==(b/n).read_bytes() for n in names); print("NATIVE_ARMOR_COLD_WARM_EXACT",len(names))' (Join-Path $run "$version-cold") $case
+                  if ($LASTEXITCODE -ne 0) { throw "native armor cold/warm images differ" }
+                }
+              }
+            }
+            if ($failed) { throw "historical armor palette differs from actual source oracle" }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-planar-mirror-render
+          path: |
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/*/*.log
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/*/*.png
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/*/*.json
+            ${{ runner.temp }}/native-d3d-planar-mirror-render/*/cache-*/*.packcache
+          if-no-files-found: warn

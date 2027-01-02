@@ -449,7 +449,12 @@ namespace CppProject
 				if (boundary)
 					ScanPreviewFaces<true>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
 				else
-					ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
+				{
+					auto generateMixed = [&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+						GenerateFaceTrianglesImpl<true>(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+					};
+					ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generateMixed);
+				}
 			}
 
 			// Release views before another chunk reuses the worker storage
@@ -463,66 +468,100 @@ namespace CppProject
 
 	void Chunk::GenerateFaceTriangles(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
 	{
+		GenerateFaceTrianglesImpl<false>(mesh, dir, face, x, y, z, startPos, endPos);
+	}
+
+	template<bool Narrow>
+	void Chunk::GenerateFaceTrianglesImpl(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
+	{
 		const uint32_t& blockData = face.blockData[dir];
 
 		// Make face as big as possible by merging with identical data
 		WorldVec faceOffset = { 0, 0, 0 };
 		WorldVec pos = { x, y, z };
 
-		// Returns whether the current data is equal to another face at a given position in the chunk
-		auto faceMatch = [&](const WorldVec& pos, uint32_t*& outBlockData)
+		bool merge = true;
+		if constexpr(Narrow)
 		{
-			if (pos.x < startPos.x || pos.y < 0 || pos.z < startPos.z ||
-				pos.x == endPos.x || pos.y >= CHUNK_HEIGHT_SIZE || pos.z == endPos.z)
-				return false;
+			const bool alongZ = dir == RIGHT || dir == LEFT;
+			const bool alongY = dir != TOP && dir != BOTTOM;
+			const bool first = alongZ ?
+				(z + 1 < endPos.z && (&face)[faceDataSizeX].blockData[dir] == blockData) :
+				(x + 1 < endPos.x && (&face)[1].blockData[dir] == blockData);
 
-			uint8_t sectionIndex = pos.y / SECTION_SIZE;
-			if (!mesh.faceData[sectionIndex]) // No faces in target section
-				return false;
-
-			uint16_t faceDataIndex = (pos.y & SECTION_SIZEM1) * faceDataSizeXZ + (pos.z - startPos.z) * faceDataSizeX + (pos.x - startPos.x);
-			outBlockData = &mesh.faceData[sectionIndex][faceDataIndex].blockData[dir];
-			
-			return *outBlockData == blockData;
-		};
-
-		// Resize in first direction
-		uint8_t d0;
-		for (d0 = 1; d0 < SECTION_SIZE; d0++)
-		{
-			WorldVec offset = blockFaceMergeVec[dir][0] * d0;
-			uint32_t* offsetBlockData = nullptr;
-			if (!faceMatch(pos + offset, offsetBlockData))
-				break;
-		
-			*offsetBlockData = 0; // Erase data of face
-			faceOffset = offset;
-		}
-		
-		// Resize in second direction
-		uint32_t* offsetBlockData[SECTION_SIZE];
-		for (uint8_t d1 = 1, d2; d1 < SECTION_SIZE; d1++)
-		{
-			WorldVec offset = blockFaceMergeVec[dir][1] * d1;
-			BoolType exit = false;
-			
-			for (d2 = 0; d2 < d0; d2++) // Check faces in first direction
+			if (!first)
 			{
-				if (!faceMatch(pos + offset, offsetBlockData[d2]))
-				{
-					exit = true;
+				bool second;
+				if (!alongY)
+					second = z + 1 < endPos.z && (&face)[faceDataSizeX].blockData[dir] == blockData;
+				else if (y + 1 >= CHUNK_HEIGHT_SIZE)
+					second = false;
+				else if ((y & SECTION_SIZEM1) == SECTION_SIZEM1)
+					second = true; // Leave cross-section probing to the general path.
+				else
+					second = (&face)[faceDataSizeXZ].blockData[dir] == blockData;
+				merge = second;
+			}
+		}
+
+		if (merge)
+		{
+			// Returns whether the current data is equal to another face at a given position in the chunk
+			auto faceMatch = [&](const WorldVec& pos, uint32_t*& outBlockData)
+			{
+				if (pos.x < startPos.x || pos.y < 0 || pos.z < startPos.z ||
+					pos.x == endPos.x || pos.y >= CHUNK_HEIGHT_SIZE || pos.z == endPos.z)
+					return false;
+
+				uint8_t sectionIndex = pos.y / SECTION_SIZE;
+				if (!mesh.faceData[sectionIndex]) // No faces in target section
+					return false;
+
+				uint16_t faceDataIndex = (pos.y & SECTION_SIZEM1) * faceDataSizeXZ + (pos.z - startPos.z) * faceDataSizeX + (pos.x - startPos.x);
+				outBlockData = &mesh.faceData[sectionIndex][faceDataIndex].blockData[dir];
+				
+				return *outBlockData == blockData;
+			};
+
+			// Resize in first direction
+			uint8_t d0;
+			for (d0 = 1; d0 < SECTION_SIZE; d0++)
+			{
+				WorldVec offset = blockFaceMergeVec[dir][0] * d0;
+				uint32_t* offsetBlockData = nullptr;
+				if (!faceMatch(pos + offset, offsetBlockData))
 					break;
-				}
-				offset = offset + blockFaceMergeVec[dir][0];
+			
+				*offsetBlockData = 0; // Erase data of face
+				faceOffset = offset;
 			}
 			
-			if (exit)
-				break;
-			
-			for (uint8_t b = 0; b < d2; b++) // Erase data of row faces
-				*(offsetBlockData[b]) = 0;
-			
-			faceOffset = faceOffset + blockFaceMergeVec[dir][1];
+			// Resize in second direction
+			uint32_t* offsetBlockData[SECTION_SIZE];
+			for (uint8_t d1 = 1, d2; d1 < SECTION_SIZE; d1++)
+			{
+				WorldVec offset = blockFaceMergeVec[dir][1] * d1;
+				BoolType exit = false;
+				
+				for (d2 = 0; d2 < d0; d2++) // Check faces in first direction
+				{
+					if (!faceMatch(pos + offset, offsetBlockData[d2]))
+					{
+						exit = true;
+						break;
+					}
+					offset = offset + blockFaceMergeVec[dir][0];
+				}
+				
+				if (exit)
+					break;
+				
+				for (uint8_t b = 0; b < d2; b++) // Erase data of row faces
+					*(offsetBlockData[b]) = 0;
+				
+				faceOffset = faceOffset + blockFaceMergeVec[dir][1];
+			}
+
 		}
 
 		// Reserve a full quad with geometric growth, without clearing append-only storage

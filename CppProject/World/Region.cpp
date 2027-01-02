@@ -412,9 +412,16 @@ namespace CppProject
 				Chunk::Mesh& chunkMesh = chunk->meshes[m];
 				if (chunkMesh.indices.Size())
 				{
-					CopyRegionMeshPart(mData.mesh.vertexData.data, mData.mesh.indexData.data,
-						chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
-						chunkMesh.indices.Size(), chunkMesh.vertexOffset, chunkMesh.indexOffset);
+					IntType vo=chunkMesh.vertexOffset,io=chunkMesh.indexOffset;
+					chunkMesh.vertices.ForEachPage([&](const WorldVertex* data,IntType count) {
+						std::memcpy(mData.mesh.vertexData.data+vo,data,size_t(count)*sizeof(WorldVertex));
+						vo+=count;
+					});
+					chunkMesh.indices.ForEachPage([&](const uint32_t* data,IntType count) {
+						CopyRegionMeshPart(mData.mesh.vertexData.data,mData.mesh.indexData.data,
+							static_cast<const WorldVertex*>(nullptr),0,data,count,chunkMesh.vertexOffset,io);
+						io+=count;
+					});
 					chunkMesh.vertices.Clear();
 					chunkMesh.indices.Clear();
 				}

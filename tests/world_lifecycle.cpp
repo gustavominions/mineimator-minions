@@ -254,6 +254,17 @@ namespace CppProject
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
 	}
 
+	template<typename T> static QByteArray PreviewTestBytes(const FastVector<T>& data)
+	{
+		return QByteArray(reinterpret_cast<const char*>(data.Data()),int(data.SizeInBytes()));
+	}
+	template<typename Stream> static QByteArray PreviewTestBytes(const Stream& data)
+	{
+		QByteArray bytes;bytes.reserve(int(data.SizeInBytes()));
+		data.ForEachPage([&](const auto* page,IntType n){bytes.append(reinterpret_cast<const char*>(page),int(n*sizeof(*page)));});
+		return bytes;
+	}
+
 	static void CheckUniformPreviewFaces()
 	{
 		auto makeRegion=[](const QString& name) {
@@ -374,8 +385,8 @@ namespace CppProject
 					for(IntType i=0;i<mesh.indices.Size();++i)
 						if(mesh.indices.Value(i)>=uint32_t(mesh.vertices.Size()))throw QString("uniform preview invalid index");
 					indices+=mesh.indices.Size();
-					output.append(QByteArray(reinterpret_cast<const char*>(mesh.vertices.Data()),int(mesh.vertices.SizeInBytes())));
-					output.append(QByteArray(reinterpret_cast<const char*>(mesh.indices.Data()),int(mesh.indices.SizeInBytes())));
+					output.append(PreviewTestBytes(mesh.vertices));
+					output.append(PreviewTestBytes(mesh.indices));
 				}
 			}
 			if(!indices)throw QString("uniform preview fixture empty");

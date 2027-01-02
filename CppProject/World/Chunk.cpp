@@ -525,17 +525,14 @@ namespace CppProject
 			faceOffset = faceOffset + blockFaceMergeVec[dir][1];
 		}
 
-		// Reserve a full quad with geometric growth, without clearing append-only storage
-		if (mesh.vertices.heap.Size() < mesh.vertices.Size() + 4)
-			mesh.vertices.heap.Alloc(std::max(mesh.vertices.Size() + 4, std::max(IntType(256), mesh.vertices.heap.Size() * 2)), false);
-
-		if (mesh.indices.heap.Size() < mesh.indices.Size() + 6)
-			mesh.indices.heap.Alloc(std::max(mesh.indices.Size() + 6, std::max(IntType(384), mesh.indices.heap.Size() * 2)), false);
-
+		WorldVertex* vertices = mesh.vertices.Reserve(4,256);
+		uint32_t* indices = mesh.indices.Reserve(6,384);
+		const IntType vertexBase = mesh.vertices.Size();
+		IntType appended = 0;
 		auto appendVertex = [&](const WorldVec& vertPos) {
-			const IntType index = mesh.vertices.size;
-			new (mesh.vertices.heap.data + index) WorldVertex(regionPos + vertPos, blockData);
-			++mesh.vertices.size;
+			const IntType index = vertexBase + appended;
+			new (vertices + appended) WorldVertex(regionPos + vertPos, blockData);
+			++appended;
 			return uint32_t(index);
 		};
 
@@ -562,14 +559,14 @@ namespace CppProject
 		}
 
 		// Add indices for two triangles
-		uint32_t* indices = mesh.indices.heap.data + mesh.indices.size;
+		mesh.vertices.Commit(appended);
 		indices[0] = index[0];
 		indices[1] = index[1];
 		indices[2] = index[2];
 		indices[3] = index[2];
 		indices[4] = index[3];
 		indices[5] = index[0];
-		mesh.indices.size += 6;
+		mesh.indices.Commit(6);
 	}
 
 	void Chunk::FreePreviewData()

@@ -1,4 +1,5 @@
 #pragma once
+#include "PreviewPagedVector.hpp"
 #include "Generated/Scripts.hpp"
 #include "FastVector.hpp"
 #include "Render/Mesh.hpp"
@@ -569,8 +570,8 @@ namespace CppProject
 			FaceData* faceData[CHUNK_SECTIONS] = {};
 			VertexData* vertexData[CHUNK_SECTIONS + 1] = {};
 			uint8_t faceDirections[CHUNK_SECTIONS] = {};
-			FastVector<WorldVertex> vertices;
-			FastVector<uint32_t> indices;
+			PreviewPagedVector<WorldVertex> vertices;
+			PreviewPagedVector<uint32_t> indices;
 			IntType vertexOffset, indexOffset; // Offset in region mesh
 		} meshes[Region::MeshTypeAmount];
 

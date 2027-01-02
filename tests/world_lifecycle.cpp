@@ -39,6 +39,7 @@
 #include <QDialog>
 #include <QMessageBox>
 #include <QTimer>
+#include <QThread>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QKeyEvent>
@@ -3958,6 +3959,18 @@ namespace CppProject
 			}
 			const auto sourceBytes=read(source);
 			global::_app->project_folder=StringType(folder);global::_app->project_file=StringType(project);global::_app->project_name=StringType("dimension selection");
+			auto finishDeferred=[&](IntType resourceId){
+				QElapsedTimer timer;timer.start();int steps=0;
+				auto* popup=ObjTypeOpt(obj_popup,global::_app->popup_loading);check(popup,"native grass deferred popup missing");
+				while(popup->load_script!=null_)
+				{
+					check(timer.elapsed()<30000&&steps<256&&popup->load_object==resourceId&&!popup->load_wait,"native grass deferred load owner, prompt or timeout");
+					auto* owner=ObjTypeOpt(obj_resource,resourceId);check(owner,"native grass deferred resource missing");
+					global::load_folder=owner->load_directory;
+					script_execute(ScopeAny(owner->id),{popup->load_script});++steps;
+				}
+				check(!load_active(),"native grass deferred load did not finish");return steps;
+			};
 			obj_resource* res=nullptr;
 			if(fixture.direct)
 			{
@@ -3965,6 +3978,9 @@ namespace CppProject
 					point3D(2,64,3),point3D(6,67,7),false,e_block_filter_REMOVE,ArrType(),StringType(".schem"));
 				res=ObjTypeOpt(obj_resource,id);
 				check(res&&res->type==e_res_type_FROM_WORLD&&res->world_regions_dir.QStr()==QDir(world).filePath("region"),"native grass direct world resource missing");
+				const int steps=finishDeferred(id);check(steps>0&&res->ready&&res->block_meshes.Size()>0,"native grass direct deferred mesh missing");
+				project_reset_loaded(scope);
+				std::fprintf(stderr,"GRASS_ALIAS_DIRECT_LOAD case=%s deferred=1 owner=1 ready=1\n",qPrintable(fixture.label));std::fflush(stderr);
 			}
 			else
 			{
@@ -4070,19 +4086,37 @@ namespace CppProject
 				check(!previewPlant[fixture.label]&&geometry==referenceGeometry[airKey]&&image==referenceImages[airKey],"native current unknown grass incorrectly aliased");
 			else allExact=allExact&&previewPlant[fixture.label]==previewPlant[shortKey]&&geometry==referenceGeometry[shortKey]&&image==referenceImages[shortKey];
 			history_clear(scope);update();check(project_save(scope),"native dimension initial project save failed");
+				if(fixture.direct)
+				{
+					const auto snapshot=QDir(folder).filePath(res->filename.ToStr().QStr());
+					QElapsedTimer timer;timer.start();
+					while(!QFileInfo(snapshot).isFile()&&timer.elapsed()<10000)QThread::msleep(5);
+					QByteArray bytes;check(Gzip::Decompress(StringType(snapshot),bytes),"native grass direct world snapshot missing");
+					NbtStream input(bytes);input.stripNamespace=false;NbtCompound doc(input);auto* body=doc.Compound("Schematic");
+					auto* savedBlocks=body->Compound("Blocks");auto* savedPalette=savedBlocks->Compound("Palette");
+					check(body->Int("DataVersion")==fixture.version&&body->Short("Width")==4&&body->Short("Height")==3&&body->Short("Length")==4&&
+						savedPalette->value.size()==(fixture.plant.isEmpty()?2:3),"native grass direct raw snapshot dimensions/version changed");
+					const int a=savedPalette->Int("minecraft:air"),f=savedPalette->Int("minecraft:grass_block"),p=fixture.plant.isEmpty()?a:savedPalette->Int(StringType(QString::fromUtf8(fixture.plant)));
+					const auto& savedData=savedBlocks->ByteArray("Data");
+					check(savedData.Size()==48&&f!=a&&(fixture.plant.isEmpty()||p!=a&&p!=f),"native grass direct raw palette changed");
+					for(int y=64;y<67;++y)for(int z=3;z<7;++z)for(int x=2;x<6;++x)
+						check(uint8_t(savedData.Value((y-64)*16+(z-3)*4+x-2))==(y==64?f:((y==65&&x==3&&z==4)?p:a)),"native grass direct raw block changed");
+					std::fprintf(stderr,"GRASS_ALIAS_DIRECT_SNAPSHOT case=%s source_id=1 version=1 coordinates=1\n",qPrintable(fixture.label));std::fflush(stderr);
+				}
 				const auto initial=read(project);
 				auto parse=[&](const QByteArray& bytes){QJsonParseError e;auto d=QJsonDocument::fromJson(bytes,&e);check(e.error==QJsonParseError::NoError&&d.isObject(),"native dimension project JSON invalid");return d.object();};
-				check(project_load(scope,StringType(project),true),"native dimension first reopen failed");update();draw("first-warm");
+				check(project_load(scope,StringType(project),true),"native dimension first reopen failed");if(fixture.direct)finishDeferred(save_id_find(resSave).ToInt());update();draw("first-warm");
 				check(meshSnapshot()==geometry&&draw("first")==image&&read(source)==sourceBytes&&project_save(scope),"native dimension first reopen changed scene");
 				const auto canonical=read(project);check(parse(initial)==parse(canonical),"native dimension project JSON changed first reopen");
 				auto* r=resource();global::res_edit=r->id;history_clear(scope);
 				action_res_block_settings(scope,r->scenery_tl_all_types,r->scenery_tl_types,r->scenery_integrity,r->scenery_palette,r->scenery_randomize,r->scenery_filter_enabled,r->scenery_filter_mode,array_copy_1d(r->scenery_filter_array));
+				if(fixture.direct)finishDeferred(save_id_find(resSave).ToInt());
 				check(resource()==r&&!load_active()&&global::_app->history_pos==0&&global::_app->history_amount==1&&meshSnapshot()==geometry&&draw("reload")==image,"native dimension resource reload differs");
 				const VarType entry=global::_app->history.Value(0);
-				action_toolbar_undo(scope);check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry,"native dimension undo differs");
-				action_toolbar_redo(scope);check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry&&draw("redo")==image,"native dimension redo differs");
+				action_toolbar_undo(scope);if(fixture.direct)finishDeferred(save_id_find(resSave).ToInt());check(global::_app->history_pos==1&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry,"native dimension undo differs");
+				action_toolbar_redo(scope);if(fixture.direct)finishDeferred(save_id_find(resSave).ToInt());check(global::_app->history_pos==0&&global::_app->history.Value(0)==entry&&meshSnapshot()==geometry&&draw("redo")==image,"native dimension redo differs");
 				check(project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,"native dimension reload changed project or schematic");
-				check(project_load(scope,StringType(project),true),"native dimension second reopen failed");update();draw("second-warm");
+				check(project_load(scope,StringType(project),true),"native dimension second reopen failed");if(fixture.direct)finishDeferred(save_id_find(resSave).ToInt());update();draw("second-warm");
 				check(meshSnapshot()==geometry&&draw("second")==image&&project_save(scope)&&read(project)==canonical&&read(source)==sourceBytes,"native dimension second reopen changed scene or bytes");
 				for(auto it=sources.constBegin();it!=sources.constEnd();++it)check(read(it.key())==it.value(),"native dimension source world modified");
 				

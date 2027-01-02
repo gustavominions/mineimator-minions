@@ -1716,6 +1716,12 @@ jobs:
           for label in air short old old-boundary current-old versionless direct-air direct-short direct-old; do
             grep -Fx "GRASS_ALIAS_LIFECYCLE case=$label coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1" "$run/editor.log"
           done
+          for label in direct-air direct-short direct-old; do
+            grep -Fx "GRASS_ALIAS_DIRECT_LOAD case=$label deferred=1 owner=1 ready=1" "$run/editor.log"
+            grep -Fx "GRASS_ALIAS_DIRECT_SNAPSHOT case=$label source_id=1 version=1 coordinates=1" "$run/editor.log"
+          done
+          test "$(grep -c '^GRASS_ALIAS_DIRECT_LOAD case=' "$run/editor.log")" = 3
+          test "$(grep -c '^GRASS_ALIAS_DIRECT_SNAPSHOT case=' "$run/editor.log")" = 3
           test "$(grep -c '^GRASS_ALIAS_RENDER case=' "$run/editor.log")" = 9
           test "$(grep -c '^GRASS_ALIAS_LIFECYCLE case=' "$run/editor.log")" = 9
           grep -Fx 'GRASS_ALIAS_RESULT exact=1' "$run/editor.log"

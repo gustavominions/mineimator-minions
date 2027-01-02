@@ -463,6 +463,17 @@ namespace CppProject
 			Mesh<WorldVertex> mesh;
 		};
 		MeshData meshData[MeshTypeAmount];
+		struct AggregateProfile
+		{
+			uint64_t inventoryNs=0,allocNs=0,allocCalls=0,allocMoves=0,movedUsed=0,requested=0,oldCapacity=0;
+			uint64_t copyWallNs=0,copyWorkerNs=0,clearWorkerNs=0,vertexBytes=0,indexBytes=0,cleanupNs=0;
+			struct alignas(64) Worker
+			{
+				uint64_t slots=0,chunks=0,vertexBytes=0,indexBytes=0,copyNs=0,clearNs=0,firstNs=0,lastNs=0,firstSlot=0,lastSlot=0,slotBegin=0,slotEnd=0;
+			};
+			Worker workers[MeshTypeAmount][4]={};
+			int team[MeshTypeAmount]={};
+		} previewAggregateProfile;
 
 		static RegionLoader* loader;
 	};
@@ -501,12 +512,21 @@ namespace CppProject
 
 		// Generate triangles to add to the region mesh.
 		void GeneratePreview(Region::GenerateMode mode = Region::FIRST);
+		static void SetPreviewTriangleBenchmark(int variant);
+		static bool PreviewTriangleProfiling();
+		struct TriangleProfile
+		{
+			enum Counter {QUADS,PROBES,BOUNDS,NO_SECTION,MISMATCH,MATCH,FIRST_ERASE,ROW_ERASE,ROW_ATTEMPT,ROW_ACCEPT,VERTEX_FIRST,VERTEX_REUSE,VERTEX_CONFLICT,VERTEX_GROW,INDEX_GROW,VERTEX_RISK,INDEX_RISK,SAMPLED,MERGE_NS,RESERVE_NS,VERTEX_NS,INDEX_NS,VERTEX_ALLOC_NS,INDEX_ALLOC_NS,VERTEX_MOVES,INDEX_MOVES,VERTEX_MOVED_USED,INDEX_MOVED_USED,VERTEX_REQUEST,INDEX_REQUEST,VERTEX_OLD_CAP,INDEX_OLD_CAP,VERTEX_INITIAL_NS,INDEX_INITIAL_NS,COUNT};
+			uint64_t v[COUNT]={};
+			uint32_t phase=0;
+		} previewTriangleProfile;
 
 		// Generate the triangles to render a face in a direction.
 		enum FaceDirection : int;
 		struct Mesh;
 		struct FaceData;
 		void GenerateFaceTriangles(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
+		void GenerateFaceTrianglesProfile(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Free unused preview data.
 		void FreePreviewData();

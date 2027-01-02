@@ -140,12 +140,12 @@ call("select_timelines",save_ids=[companion])
 saved=call("project_action",action="save")
 assert saved["saved"]
 project=Path(saved["path"])
-ids=[camera,hero,companion,key]
+timeline_ids=[camera,hero,companion,key]
 
 def snapshot():
     state=call("get_app_state")
     assert not state["project_changed"] and state["timeline_marker"]==7 and state["selected_save_ids"]==[companion]
-    return state,call("list_timelines"),call("get_timelines",save_ids=ids,include_keyframes=True),call("get_environment"),project.read_bytes()
+    return state,call("list_timelines"),call("get_timelines",save_ids=timeline_ids,include_keyframes=True),call("get_environment"),project.read_bytes()
 
 original=snapshot()
 frames=[0,5.5,10]
@@ -241,13 +241,13 @@ for renderer,samples in (("standard",1),("realistic",2)):
             roi=actual["meter_regions"][0]
             assert roi["name"]=="center" and roi["rect"]==[32,24,160,104]
             a,b=ap[frame,name],bp[frame,name]
-            ids=[y*width+x for y in range(24,104) for x in range(32,160)]
-            diffs=[i for i in ids if a[i]!=b[i]]
+            pixel_indices=[y*width+x for y in range(24,104) for x in range(32,160)]
+            diffs=[i for i in pixel_indices if a[i]!=b[i]]
             assert roi["changed_pixels"]==len(diffs)
             assert roi["changed_bbox"]==([min(i%width for i in diffs),min(i//width for i in diffs),max(i%width for i in diffs)+1,max(i//width for i in diffs)+1] if diffs else None)
-            assert roi["absolute_rgb_code_sum"]==[sum(abs(a[i][k]-b[i][k]) for i in ids) for k in range(3)]
-            assert roi["normalized_mean_absolute_rgb_code_delta"]==[v/(len(ids)*255) for v in roi["absolute_rgb_code_sum"]]
-            assert roi["alpha_changed_pixels"]==sum(a[i][3]!=b[i][3] for i in ids)
+            assert roi["absolute_rgb_code_sum"]==[sum(abs(a[i][k]-b[i][k]) for i in pixel_indices) for k in range(3)]
+            assert roi["normalized_mean_absolute_rgb_code_delta"]==[v/(len(pixel_indices)*255) for v in roi["absolute_rgb_code_sum"]]
+            assert roi["alpha_changed_pixels"]==sum(a[i][3]!=b[i][3] for i in pixel_indices)
     if renderer=="standard":
         corrupt=root/"corrupt-copy"
         shutil.copytree(right,corrupt)

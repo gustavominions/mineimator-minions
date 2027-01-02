@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
-          if ((git hash-object tests/mcp_compare_passes.py) -ne 'bd58226f0f3c14ebefd98808cbc2edb4f70bad05') { throw "wrong stage source: tests/mcp_compare_passes.py" }
+          if ((git hash-object tests/mcp_compare_passes.py) -ne '0ae89b2024690b4051adef7cf88e9e927ab20fc6') { throw "wrong stage source: tests/mcp_compare_passes.py" }
           if ((git hash-object tools/compare_shots.py) -ne 'c8cd2e5ce931a732cb95cf718990c10d49ce7cde') { throw "wrong stage source: tools/compare_shots.py" }
           if ((git hash-object tools/review_shot.py) -ne 'f8c804bf8703728e0b2187a5d3199c88af0c6718') { throw "wrong stage source: tools/review_shot.py" }
           if ((git hash-object CppProject/Mcp/McpServer.cpp) -ne '9f8b3e438200f4b44a82c4610559f2d268479151') { throw "wrong stage source: CppProject/Mcp/McpServer.cpp" }

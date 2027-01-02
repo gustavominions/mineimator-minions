@@ -12,9 +12,76 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <cstring>
+#include "Asset/Surface.hpp"
+#include "Render/HdrExrWriter.hpp"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
 
 namespace CppProject
 {
+
+	static void fog_hdr_diagnostic(IntType surfaceId,IntType admitted)
+	{
+		const QByteArray file=qgetenv("MINEIMATOR_FOG_HDR_DIAGNOSTIC");
+		if (file.isEmpty() || global::render_width!=IntType(160) || global::render_height!=IntType(120))
+			return;
+		auto* surface=FindSurface(surfaceId);
+		if (!surface || !surface->frameBuffer || surface->size!=QSize(160,120))
+			return;
+		auto* fb=surface->frameBuffer;
+		const bool half=fb->format==surface_rgba16float;
+		if (!half && fb->format!=surface_rgba32float)
+			return;
+		const int pixelBytes=half?8:16;
+		if (fb->GetPixelSize(true)!=pixelBytes)
+			return;
+		QByteArray raw(160*120*pixelBytes,char(0xff));
+		fb->CopyData(true,reinterpret_cast<uchar*>(raw.data()));
+		auto read=[&](int index) {
+			if (half)
+			{
+				std::uint16_t bits;
+				std::memcpy(&bits,raw.constData()+index*2,2);
+				return Render::DecodeHalfToFloat(bits);
+			}
+			float f;
+			std::memcpy(&f,raw.constData()+index*4,4);
+			return f;
+		};
+		QJsonArray roi;
+		int finite=0;
+		double minimum=std::numeric_limits<double>::infinity(),maximum=-minimum;
+		for (int y=56;y<65;++y)
+			for (int x=76;x<85;++x)
+				for (int c=0;c<3;++c)
+				{
+					const float value=read((y*160+x)*4+c);
+					if (std::isfinite(value))
+					{
+						++finite;
+						minimum=std::min(minimum,double(value));
+						maximum=std::max(maximum,double(value));
+						roi.append(double(value));
+					}
+					else
+						roi.append(QJsonValue(QJsonValue::Null));
+				}
+		QJsonObject record{{"mode",qint64(global::renderer_current.ToInt())},
+			{"sample",global::render_sample_current},{"pool",QString::number(qint64(global::render_surface_pool_current.ToInt()))},
+			{"surface",QString::number(qint64(surfaceId))},{"hdr0",QString::number(qint64(global::render_surface_hdr.Value(IntType(0)).ToInt()))},
+			{"tex",QString::number(qint64(fb->GetColorTexId()))},{"format",half?"float16":"float32"},{"admitted",qint64(admitted)},
+			{"finite",finite},{"min",minimum},{"max",maximum},{"roi",roi}};
+		QFile output(QString::fromUtf8(file));
+		if (output.open(QIODevice::WriteOnly|QIODevice::Append))
+		{
+			output.write(QJsonDocument(record).toJson(QJsonDocument::Compact));
+			output.write("\n");
+		}
+	}
+
 	RealType render_update_depth_list(VarType owner)
 	{
 		if (global::render_list_default_update)
@@ -700,6 +767,7 @@ namespace CppProject
 			surface_reset_target();
 		}
 		global::render_volumetric_tl = null_;
+		fog_hdr_diagnostic(basesurf.ToInt(),fogLightAmount);
 		return basesurf;
 	}
 	

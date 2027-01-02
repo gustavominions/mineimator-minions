@@ -26,7 +26,8 @@ namespace CppProject
 	RealType tl_update_ik_calculate(ScopeAny self)
 	{
 		auto* timeline = static_cast<obj_timeline*>(Obj(self->id));
-		if (sVar(value).Value(e_value_IK_TARGET) == null_ && !(global::debug_show_bones && sVar(selected) > 0))
+		if ((sVar(value).Value(e_value_IK_TARGET) != null_ && sVar(value).Value(e_value_IK_BLEND) == IntType(0)) ||
+			(sVar(value).Value(e_value_IK_TARGET) == null_ && !(global::debug_show_bones && sVar(selected) > 0)))
 		{
 			BoolType hadtarget = sVar(ik_target_prev) != null_;
 			if (hadtarget || array_length(VarType::CreateRef(sArr(part_joints_matrix))) > IntType(0) || array_length(VarType::CreateRef(sArr(part_joints_pos))) > IntType(0) || array_length(VarType::CreateRef(sArr(part_joints_bone_matrix))) > IntType(0))
@@ -1079,7 +1080,7 @@ namespace CppProject
 				updateflags = (sBool(update_matrix) ? IntType(e_tl_update_ALL) : IntType(sInt(update_value_flags)));
 				transformupdate = (((IntType)updateflags & (IntType)e_tl_update_TRANSFORM) != IntType(0));
 				appearanceupdate = (((IntType)updateflags & (IntType)e_tl_update_APPEARANCE) != IntType(0));
-				hasik = (array_length(VarType::CreateRef(sArr(part_joints_matrix))) > IntType(0) && sVar(value).Value(e_value_IK_TARGET) != null_);
+				hasik = (array_length(VarType::CreateRef(sArr(part_joints_matrix))) > IntType(0) && sVar(value).Value(e_value_IK_TARGET) != null_ && sVar(value).Value(e_value_IK_BLEND) != IntType(0));
 				if (hasik && ((IntType)updateflags & (IntType)e_tl_update_BEND) != IntType(0))
 					transformupdate = true;
 				if (sVar(type) == e_tl_type_MODEL_PART && sVar(value).Value(e_value_MODIFIER_SHAKE) > 0 && sVar(value).Value(e_value_MODIFIER_SHAKE_BEND) > 0)

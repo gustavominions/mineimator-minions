@@ -383,9 +383,15 @@ for c in cases:
     pose(f)
     hips=[world(sid) for sid in legs]
     c["hip_reference"]=hips
+    if c["blend"]==0:
+        c["sole_reference"]=[world(sid) for sid in feet]
     for i,hip in enumerate(hips):
         key(target_ids[i],f,xyz(add(hip,c["target_offset"])))
     key(pole,f,xyz(add(hips[0],c["pole_offset"])))
+zero_case=next(c for c in cases if c["blend"]==0)
+pose(zero_case["frame"])
+save()
+zero_reference_image,_=preview(camera,zero_case["frame"],"solver-zero-reference")
 pose(0)
 for i,leg in enumerate(legs):
     args={"save_id":leg,"frame":0,"ik_target_save_id":target_ids[i],"ik_blend":1,"ik_angle_offset":0}
@@ -413,6 +419,14 @@ def sample(c):
         target=world(target_ids[i])
         assert details["ik_target_save_id"]==target_ids[i] and details["ik_pole_save_id"]==(pole if i==0 else None),details
         assert details["ik_blend"]==c["blend"] and details["ik_angle_offset"]==(c["angle"] if i==0 else 0),details
+        if c["blend"]==0:
+            assert joints==[] and row["soles"][i]==c["sole_reference"][i],(c,i,row,details)
+            assert row["hips"][i]==c["hip_reference"][i],(c,i,row)
+            row["native"].append({"info":details,"target":target,"pole":world(pole) if i==0 else None,
+                                  "endpoint_error":None,"sole_endpoint_error":None,
+                                  "sole_blend_prediction":c["sole_reference"][i],"sole_blend_prediction_error":0,
+                                  "lengths":[],"hip_target_distance":math.dist(row["hips"][i],target)})
+            continue
         assert len(joints)==3 and all(len(p)==3 and all(math.isfinite(v) for v in p) for p in joints),details
         assert math.dist(joints[0],c["hip_reference"][i])<1e-5,(c,i,joints)
         residual=math.dist(row["soles"][i],joints[2])
@@ -474,7 +488,7 @@ def compare_legacy(name,row):
     for i,n in enumerate(row["native"]):
         prev=old["legs"][i]
         assert n["target"]==prev["target"] and n["pole"]==prev["pole"],(name,i,n,prev)
-        if not (name in improved and i==0):
+        if name!="zero_blend" and not (name in improved and i==0):
             assert n["info"]["ik_solved_joints_world"]==prev["joints"] and row["soles"][i]==prev["sole"],(name,i,n,prev,row["soles"][i])
             assert n["endpoint_error"]==prev["endpoint_error"] and n["sole_endpoint_error"]==prev["sole_endpoint_error"],(name,i,n,prev)
 
@@ -502,7 +516,7 @@ for name in improved:
         assert math.dist(p1,prev["joints"][1])>.5,(name,p1,prev)
 for name in ("converged_deeper","converged_angle"):
     assert all(n["endpoint_error"]<.005 for n in by_name[name]["native"]),(name,by_name[name])
-for name in ("partial_blend","zero_blend","collinear_pole"):
+for name in ("partial_blend","collinear_pole"):
     assert all(.2<n["endpoint_error"]<.3 for n in by_name[name]["native"]),(name,by_name[name])
 for name in ("near_extension_reverse_pole","near_extension_angle"):
     actual=by_name[name]
@@ -517,10 +531,11 @@ for n in by_name["nonuniform_guard"]["native"]:
 
 frames=[c["frame"] for c in cases]
 images,framing=take_frames(camera,frames,"solver",eye,feet)
+assert images[zero_case["frame"]]==zero_reference_image,"zero IK influence changed native no-target render"
 assert images[0]!=images[5] and images[0]!=images[45] and images[10]!=images[50],("native pole direction did not change visible pose")
 for c in cases:
     row=by_name[c["name"]]
-    if c["name"] in legacy:
+    if c["name"] in legacy and c["name"]!="zero_blend":
         prior=legacy[c["name"]]["rgb_sha256"]
         assert (digest(images[c["frame"]])!=prior)==(c["name"] in improved),(c,prior,digest(images[c["frame"]]))
     print("native IK convergence product "+json.dumps({"case":c["name"],"frame":c["frame"],

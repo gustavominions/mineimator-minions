@@ -1,0 +1,45 @@
+name: shot sheet unit stage
+
+on:
+  push:
+    branches: [page-mesh-integration]
+    paths:
+      - '.github/workflows/shot-sheet-unit-stage.yml'
+      - 'tools/contact_sheet.py'
+      - 'tests/test_contact_sheet.py'
+      - 'tools/compare_shots.py'
+      - 'tests/test_compare_shots.py'
+      - 'tools/review_shot.py'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: verify exact sources
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object tools/contact_sheet.py)" = 89cfe0800c470045a3d6c778dbf081072a9d7b78
+          test "$(git hash-object tests/test_contact_sheet.py)" = 96cf50c2a3227d75cb39807faa67e1db0cf96e0d
+          test "$(git hash-object tools/compare_shots.py)" = c8cd2e5ce931a732cb95cf718990c10d49ce7cde
+          test "$(git hash-object tests/test_compare_shots.py)" = 71d5e02295e632178fc113c38e4a7fa609cce904
+          test "$(git hash-object tools/review_shot.py)" = f8c804bf8703728e0b2187a5d3199c88af0c6718
+      - name: install image decoder
+        run: python -m pip install Pillow==11.3.0
+      - name: complete comparison unit tests
+        run: python tests/test_compare_shots.py
+      - name: complete contact sheet unit tests
+        run: python tests/test_contact_sheet.py

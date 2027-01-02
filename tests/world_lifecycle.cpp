@@ -15981,6 +15981,150 @@ namespace CppProject
 		}
 	}
 
+	static bool RunNativeParticleSgaAtlasTest()
+	{
+		static const QString root=qEnvironmentVariable("MINEIMATOR_NATIVE_PARTICLE_SGA_ROOT");
+		static const QString version=qEnvironmentVariable("MINEIMATOR_NATIVE_PARTICLE_SGA_VERSION");
+		static QElapsedTimer deadline;
+		static bool done=false;
+		if (root.isEmpty()) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		auto check=[](bool ok,const QString& why) { if (!ok) throw why; };
+		try
+		{
+			check(deadline.elapsed()<120000,"native SGA particle startup timed out");
+			if (!global::_app || load_active() || global::mc_res==null_ || global::_app->window_state!="")
+				return true;
+			auto* mc=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+			if (!mc || !mc->ready) return true;
+			done=true;
+			check(global::_app->setting_minecraft_assets_version.ToStr().QStr()==version,
+				"native SGA asset version differs");
+			check(!mc->pack_cache_loaded,"native SGA fixture must inspect cold source textures");
+			const QDir directory(root);
+			check(QFileInfo(root).isDir() && !QFileInfo(root).isSymLink(),"invalid owned SGA root");
+			auto image=[&](IntType id,const QString& label) {
+				check(sprite_exists(id),"missing native SGA sprite: "+label);
+				const QString path=directory.filePath(label+".png");
+				check(!QFileInfo::exists(path),"native SGA output exists: "+path);
+				const Sprite* sprite=nullptr;
+				for (auto* item:Sprite::allSprites)
+					if (item && item->id==id) { sprite=item; break; }
+				check(sprite && sprite->size.width()>0 && sprite->size.height()>0,"native SGA sprite missing: "+label);
+				QImage cpu(sprite->size,QImage::Format_RGBA8888);
+				for (int y=0;y<cpu.height();++y)
+					for (int x=0;x<cpu.width();++x)
+						cpu.setPixelColor(x,y,sprite->GetPixel(0,QPoint(x,y)));
+				check(cpu.save(directory.filePath(label+"-cpu.png")),"native SGA CPU image write failed: "+label);
+				draw_texture_start();
+				const IntType surf=surface_create({IntType(cpu.width()),IntType(cpu.height())});
+				surface_set_target(surf);
+				draw_clear_alpha(c_black,0.0);
+				gpu_set_blendmode_ext(bm_one,bm_inv_src_alpha);
+				draw_texture_part(id,IntType(0),IntType(0),IntType(0),IntType(0),
+					IntType(cpu.width()),IntType(cpu.height()),IntType(1),IntType(1));
+				gpu_set_blendmode(bm_normal);
+				surface_reset_target();
+				draw_texture_done();
+				surface_save_lib(surf,StringType(path));
+				surface_free(surf);
+				const QImage png=QImage(path).convertToFormat(QImage::Format_RGBA8888);
+				check(!png.isNull(),"native SGA image unreadable: "+label);
+				if (png!=cpu)
+					std::fprintf(stderr,"native SGA explicit GPU/CPU atlas mismatch: %s\n",qPrintable(label));
+				check(png==cpu,"native SGA explicit GPU/CPU texture differs: "+label);
+				return png;
+			};
+			auto inspect=[&](const QString& name,const QStringList& expected) {
+				auto* templ=ObjTypeOpt(obj_particle_template,DsMap(global::particle_template_map).Value(StringType(name)).ToInt());
+				check(templ && templ->frames==IntType(expected.size()) && templ->animated>0,
+					"native particle template shape differs: "+name);
+				const QImage atlas=image(DsMap(mc->particle_texture_atlas_map).Value(StringType(name)).ToInt(),name+"-atlas");
+				QJsonArray actual;
+				for (IntType i=0;i<ds_list_size(templ->texture_list);++i)
+					actual.append(DsList(templ->texture_list).Value(i).ToStr().QStr());
+				int names=0, pixelUvs=0, normalizedUvs=0, width=0, height=0, mismatches=0, positive=0;
+				QVector<QImage> source;
+				for (int i=0;i<expected.size();++i)
+				{
+					const QImage sprite=image(DsMap(mc->particle_texture_map).Value(StringType(expected[i])).ToInt(),
+						name+"-"+QString::number(i));
+					const StringType sourcePath=global::load_assets_startup_dir+mc_textures_directory+
+						StringType(expected[i])+StringType(".png");
+					const QImage original=QImage(sourcePath.QStr()).convertToFormat(QImage::Format_RGBA8888);
+					check(original.size()==sprite.size(),"native SGA packaged source dimensions differ: "+expected[i]);
+					bool visible=false;
+					for (int y=0;y<sprite.height();++y)
+						for (int x=0;x<sprite.width();++x)
+						{
+							const QColor src=original.pixelColor(x,y), actual=sprite.pixelColor(x,y);
+							check(src.alpha()==actual.alpha() && (src.alpha()==0 || src==actual),
+								"native SGA packaged source pixels differ: "+expected[i]);
+							if (actual.alpha()>0) visible=true;
+						}
+					if (visible) ++positive;
+					width+=sprite.width();
+					height=qMax(height,sprite.height());
+					source.append(sprite);
+					if (i<actual.size() && actual[i].toString()==expected[i]) ++names;
+				}
+				int offset=0;
+				for (int i=0;i<source.size();++i)
+				{
+					const auto& sprite=source[i];
+					const VarType uv=DsMap(mc->particle_texture_pixeluvs_map).Value(StringType(expected[i]));
+					if (uv.IsArray() && uv.Arr().Size()==4 && uv.Value(0)==IntType(offset) &&
+						uv.Value(1)==IntType(0) && uv.Value(2)==IntType(sprite.width()) && uv.Value(3)==IntType(sprite.height()))
+						++pixelUvs;
+					const VarType normalized=DsMap(mc->particle_texture_uvs_map).Value(StringType(expected[i]));
+					if (normalized.IsArray() && normalized.Arr().Size()==4 &&
+						normalized.Value(0)==RealType(offset)/width && normalized.Value(1)==IntType(0) &&
+						normalized.Value(2)==RealType(sprite.width())/width &&
+						normalized.Value(3)==RealType(sprite.height())/height)
+						++normalizedUvs;
+					for (int y=0;y<sprite.height();++y)
+						for (int x=0;x<sprite.width();++x)
+							if (offset+x>=atlas.width() || y>=atlas.height() ||
+								atlas.pixelColor(offset+x,y)!=sprite.pixelColor(x,y)) ++mismatches;
+					offset+=sprite.width();
+				}
+				return QJsonObject{{"names",names},{"actual_names",actual},{"pixel_uvs",pixelUvs},
+					{"normalized_uvs",normalizedUvs},{"source_positive",positive},{"mismatches",mismatches},
+					{"atlas_width",atlas.width()},{"atlas_height",atlas.height()},{"expected_width",width},{"expected_height",height}};
+			};
+			QStringList generic,sga;
+			for (int i=0;i<8;++i) generic.append("particle/generic_"+QString::number(i));
+			for (int i=0;i<26;++i) sga.append("particle/sga_"+QString(QChar('a'+i)));
+			const auto digits=inspect("generic",generic), glyphs=inspect("sga",sga);
+			const QJsonObject result{{"version",version},{"generic",digits},{"sga",glyphs}};
+			const QByteArray bytes=QJsonDocument(result).toJson(QJsonDocument::Compact);
+			QFile out(directory.filePath("report.json"));
+			check(out.open(QIODevice::WriteOnly) && out.write(bytes)==bytes.size(),"cannot write SGA report");
+			out.close();
+			std::fprintf(stderr,"NATIVE_PARTICLE_SGA %s\n",bytes.constData()); std::fflush(stderr);
+			auto exact=[](const QJsonObject& r,int count) {
+				return r["names"].toInt()==count && r["pixel_uvs"].toInt()==count && r["normalized_uvs"].toInt()==count &&
+					r["source_positive"].toInt()==count && r["mismatches"].toInt()==0 &&
+					r["atlas_width"]==r["expected_width"] && r["atlas_height"]==r["expected_height"];
+			};
+			check(exact(digits,8),"native numeric particle control differs");
+			std::fprintf(stderr,"native numeric particle atlas and UVs exact\n");
+			check(glyphs["source_positive"].toInt()==26,"native SGA glyph source control differs");
+			std::fprintf(stderr,"native all 26 source glyph sprites visibly present\n");
+			check(exact(glyphs,26),"native SGA atlas glyph names, UVs or pixels differ");
+			std::fprintf(stderr,"native SGA glyph atlas and UVs exact\n");
+			std::fflush(stderr); qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			done=true;
+			std::fprintf(stderr,"native SGA fixture failed: %s\n",qPrintable(error));
+			std::fflush(stderr); qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void RunNativeTrimPaletteProbe()
 	{
 		static const QString root = qEnvironmentVariable("MINEIMATOR_NATIVE_TRIM_PALETTE_ROOT");
@@ -17875,6 +18019,8 @@ static bool RunNativeFilledFrameTest()
 		if (RunNativeOrdinaryReopenIdsTest())
 			return;
 		if (RunNativeScenerySelectionLifecycleTest())
+			return;
+		if (RunNativeParticleSgaAtlasTest())
 			return;
 		RunNativeTrimPaletteProbe();
 		RunNativeLegacySkinMapProbe();

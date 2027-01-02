@@ -205,7 +205,7 @@ namespace CppProject
 						jointpos[i] = point3D_add(jointpos.ValueRef(i - IntType(1)), vec3_mul(vec3_direction(jointpos.Value(i - IntType(1)), jointpos.Value(i)), jointlength.Value(i - IntType(1))));
 					dis = point3D_distance(jointpos.ValueRef(IntType(0)), endpos);
 				}
-				if (haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1))
+				if (sVar(value).Value(e_value_IK_BLEND) == IntType(1))
 				{
 					const VecType origin = jointpos.ValueRef(IntType(0));
 					const VecType target = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET), world_pos));
@@ -228,14 +228,15 @@ namespace CppProject
 							std::abs(vec3_dot(by, bz)) <= tolerance && vec3_dot(vec3_cross(bx, by), bz) > 0.0)
 						{
 							const VecType axis = vec3_div(point3D_sub(target, origin), d);
-							const VecType rawPole = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos));
-							const VecType poleDelta = point3D_sub(rawPole, origin);
+							const bool definedPlane = haspole || vec3_length(vec3_cross(axis, dir2)) > 1e-8;
+							const VecType radialPoint = haspole ? point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos)) : point3D_copy(jointpos.ValueRef(IntType(1)));
+							const VecType poleDelta = point3D_sub(radialPoint, origin);
 							const VecType radial = point3D_sub(poleDelta, vec3_mul(axis, vec3_dot(poleDelta, axis)));
 							const double radialLength = vec3_length(radial);
 							const double poleLength = vec3_length(poleDelta);
 							const double along = (l0 * l0 - l1 * l1 + d * d) / (2.0 * d);
 							const double heightSquared = l0 * l0 - along * along;
-							if (std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
+							if (definedPlane && std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
 								std::isfinite(heightSquared) && radialLength > 1e-8 * std::max(d, poleLength) && heightSquared > 0.0)
 							{
 								const VecType knee = point3D_add(origin, point3D_add(vec3_mul(axis, along),

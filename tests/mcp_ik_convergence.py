@@ -373,7 +373,11 @@ cases=[
     {"frame":45,"name":"near_extension_angle","root_z":-.25,"target_offset":[0,0,-11.75],"pole_offset":[.1,6,-6],"blend":1,"angle":90,"yaw":0},
     {"frame":50,"name":"converged_angle","root_z":-2,"target_offset":[0,0,-10],"pole_offset":[.1,6,-4],"blend":1,"angle":90,"yaw":0},
     {"frame":55,"name":"nonuniform_guard","root_z":-.25,"target_offset":[0,0,-11.75],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0,"scale_x":1.5},
+    {"frame":60,"name":"no_pole_off_axis_positive","root_z":-.25,"target_offset":[0,.25,-11.74734],"pole_offset":[.1,6,-6],"blend":1,"angle":0,"yaw":0},
+    {"frame":65,"name":"no_pole_off_axis_negative","root_z":-.25,"target_offset":[0,-.25,-11.74734],"pole_offset":[.1,-6,-6],"blend":1,"angle":0,"yaw":0},
+    {"frame":70,"name":"no_pole_off_axis_deeper","root_z":-2,"target_offset":[0,3,-10],"pole_offset":[.1,6,-4],"blend":1,"angle":0,"yaw":0},
 ]
+new_cases={"no_pole_off_axis_positive","no_pole_off_axis_negative","no_pole_off_axis_deeper"}
 for c in cases:
     key(actor,c["frame"],{"POS_Z":c["root_z"],"ROT_Z":c["yaw"],"SCA_X":c.get("scale_x",1)})
 target_ids=[controller("native endpoint target "+str(i),p) for i,p in enumerate(neutral)]
@@ -383,7 +387,7 @@ for c in cases:
     pose(f)
     hips=[world(sid) for sid in legs]
     c["hip_reference"]=hips
-    if c["blend"]==0:
+    if c["blend"]==0 or c["name"] in new_cases:
         c["sole_reference"]=[world(sid) for sid in feet]
     for i,hip in enumerate(hips):
         key(target_ids[i],f,xyz(add(hip,c["target_offset"])))
@@ -469,7 +473,7 @@ if opts.baseline_review is not None:
                      "sole":row["soles"][i],"endpoint_error":n["endpoint_error"],
                      "sole_endpoint_error":n["sole_endpoint_error"]} for i,n in enumerate(row["native"])],
             "rgb_sha256":baseline["rgb_sha256"][str(row["frame"])]}
-    assert set(legacy)==set(by_name)-{"nonuniform_guard"},legacy
+    assert set(legacy)==set(by_name)-({"nonuniform_guard"}|new_cases),legacy
 
 improved={"near_extension","near_extension_reverse_pole","near_extension_yaw","near_extension_angle"}
 
@@ -556,3 +560,36 @@ report={"method":"actual native human leg solver world joints/real attached mode
         "legacy_baseline":legacy}
 (root/"solver-convergence-product.json").write_text(json.dumps(report,indent=2)+"\n")
 print("native two-link IK near-extension converges with exact legacy controls and reopen",flush=True)
+
+no_pole_results=[]
+for c in cases:
+    if c["name"] not in new_cases:
+        continue
+    row=by_name[c["name"]]
+    n=row["native"][1]
+    assert n["pole"] is None and n["info"]["ik_blend"]==1
+    p0,p1,p2=n["info"]["ik_solved_joints_world"]
+    raw_target=n["target"]
+    d=math.dist(p0,raw_target)
+    axis=unit(sub(raw_target,p0))
+    reference=unit(sub(c["sole_reference"][1],p0))
+    rest_radial=radial(reference,axis)
+    knee_radial=radial(sub(p1,p0),axis)
+    assert math.sqrt(dot(rest_radial,rest_radial))>.01,(c,rest_radial)
+    assert math.sqrt(dot(knee_radial,knee_radial))>.1,(c,knee_radial)
+    plane_dot=dot(unit(rest_radial),unit(knee_radial))
+    assert plane_dot<-.999,(c,plane_dot,p1,raw_target)
+    assert all(abs(length-6)<1e-5 for length in n["lengths"])
+    assert n["sole_endpoint_error"]<1e-5
+    if c["name"].endswith("deeper"):
+        assert d<11 and n["endpoint_error"]<.005,(c,n)
+    else:
+        assert 11.7<d<12,(c,d)
+    no_pole_results.append({"name":c["name"],"frame":c["frame"],"target_distance":d,
+        "endpoint_error":n["endpoint_error"],"sole_target_error":math.dist(row["soles"][1],raw_target),
+        "signed_plane_dot":plane_dot,"joint_lengths":n["lengths"],"joints":[p0,p1,p2],
+        "rgb_sha256":digest(images[c["frame"]])})
+print("native no-pole off-axis convergence controls "+json.dumps(no_pole_results,sort_keys=True),flush=True)
+(root/"no-pole-off-axis.json").write_text(json.dumps(no_pole_results,indent=2)+"\n")
+assert all(n["endpoint_error"]<1e-8 and n["sole_target_error"]<1e-8 for n in no_pole_results if not n["name"].endswith("deeper")),"reachable noncollinear no-pole IK did not converge to its target"
+print("native noncollinear no-pole IK converges with preserved plane, lengths, soles and render",flush=True)

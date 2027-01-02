@@ -184,7 +184,8 @@ PY
   grep -F 'native neutral copy rotation preserves inherited basis and genuine rotation controls' "$smoke/copy-rotation-neutral.log"
   python3 "$GITHUB_WORKSPACE/tests/mcp_look_at_coincident.py" --disposable-editor "$port" --output-directory "$smoke/look-at-coincident" | tee "$smoke/look-at-coincident.log"
   grep -F 'native exact coincident look-at preserves effective authored orientation, crossing, limits, render and history' "$smoke/look-at-coincident.log"
-  python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_ik_controls.py" --disposable-editor "$port" --bend-output "$smoke/bend-ik-continuity" | tee "$smoke/bend-ik-continuity.log"
+  grep -F 'native Bend-IK blended authored bend continuity exact' "$smoke/bend-ik-continuity.log"
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_sparse_order.py" --disposable-editor "$port" | tee "$smoke/sparse-order.log"

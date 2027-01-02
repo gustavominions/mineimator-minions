@@ -1046,6 +1046,9 @@ jobs:
             ${{ runner.temp }}/editor-smoke/camera-effect-roundtrip.log
             ${{ runner.temp }}/editor-smoke/camera-effect-roundtrip/*.png
             ${{ runner.temp }}/editor-smoke/camera-effect-roundtrip/*.json
+            ${{ runner.temp }}/editor-smoke/bend-ik-continuity.log
+            ${{ runner.temp }}/editor-smoke/bend-ik-continuity/*.png
+            ${{ runner.temp }}/editor-smoke/bend-ik-continuity/*.json
           if-no-files-found: warn
 
       - name: independent native production suites

@@ -586,11 +586,13 @@ namespace CppProject::CameraLens
 					}
 				});
 				auto* exposure = new QLineEdit;
+				exposureInput = exposure;
 				exposure->setObjectName("cameraExposureStops");
 				QJsonObject exposureReading;
 				QString exposureError;
 				if (ReadExposure(camera, frame, exposureReading, exposureError) && exposureReading["stops"].isDouble())
 					exposure->setText(QString::number(exposureReading["stops"].toDouble(), 'g', 17));
+				committedExposure = exposure->text();
 				auto* exposureForm = new QFormLayout;
 				exposureForm->addRow("Exposure (stops)", exposure);
 				layout->addLayout(exposureForm);
@@ -611,7 +613,10 @@ namespace CppProject::CameraLens
 					else if (!ApplyExposures({{Target(), this->frame, stops}}, result, error))
 						exposureStatus->setText(error);
 					else
+					{
+						committedExposure = exposure->text();
 						exposureStatus->setText(result["changed"].toInt() ? "Exposure saved to effect keyframe." : "Exposure is unchanged.");
+					}
 				});
 				auto* exposureApplyKeys = new QPushButton("Apply exposure to selected effect keys");
 				exposureApplyKeys->setObjectName("cameraExposureApplyKeys");
@@ -638,7 +643,12 @@ namespace CppProject::CameraLens
 					if (!ApplyExposures(targets, result, error))
 						exposureStatus->setText(error);
 					else
+					{
+						for (const auto& target : targets)
+							if (target.frame == this->frame)
+								committedExposure = exposure->text();
 						exposureStatus->setText(QString("Exposure saved to selected effect keys (%1 changed).").arg(result["changed"].toInt()));
+					}
 				});
 				auto* focusLabel = new QLabel("Focus at current marker (target pivot)");
 				layout->addWidget(focusLabel);
@@ -677,6 +687,7 @@ namespace CppProject::CameraLens
 							.arg(focus.depth).arg(focus.frame).arg(changed ? "saved" : "unchanged"));
 				});
 				auto* bokeh = new QComboBox;
+				bokehPreset = bokeh;
 				bokeh->setObjectName("cameraBokehShape");
 				bokeh->addItem("Custom", -1);
 				bokeh->addItem("Circular", 0);
@@ -691,6 +702,7 @@ namespace CppProject::CameraLens
 					if (index >= 0)
 						bokeh->setCurrentIndex(index);
 				}
+				committedBokeh = bokeh->currentIndex();
 				auto* bokehForm = new QFormLayout;
 				bokehForm->addRow("Bokeh shape", bokeh);
 				layout->addLayout(bokehForm);
@@ -710,7 +722,10 @@ namespace CppProject::CameraLens
 					else if (!ConfigureDof(Target(), this->frame, QJsonObject{{"blades", blades}}, result, error))
 						bokehStatus->setText(error);
 					else
+					{
+						committedBokeh = bokeh->currentIndex();
 						bokehStatus->setText(result["changed"].toBool() ? "Bokeh shape saved." : "Bokeh shape is unchanged.");
+					}
 				});
 				auto* cut = new QPushButton("Show only this camera at keyframe");
 				cut->setObjectName("cameraCutApply");
@@ -806,10 +821,31 @@ namespace CppProject::CameraLens
 						RememberLens(current.verticalFov);
 					}
 				}
+				RefreshEffects();
 				Preview();
 			}
 
 		private:
+			void RefreshEffects()
+			{
+				QJsonObject reading;
+				QString error;
+				if (exposureInput->text() == committedExposure)
+				{
+					const QString value = ReadExposure(Target(), frame, reading, error) && reading["stops"].isDouble() ?
+						QString::number(reading["stops"].toDouble(), 'g', 17) : QString();
+					exposureInput->setText(value);
+					committedExposure = value;
+				}
+				if (bokehPreset->currentIndex() == committedBokeh)
+				{
+					const int index = ConfigureDof(Target(), frame, {}, reading, error) ?
+						bokehPreset->findData(reading["blades"].toInt()) : -1;
+					bokehPreset->setCurrentIndex(index < 0 ? 0 : index);
+					committedBokeh = bokehPreset->currentIndex();
+				}
+			}
+
 			void RememberLens(double fov)
 			{
 				committedFov = fov;
@@ -857,7 +893,10 @@ namespace CppProject::CameraLens
 			QString saveId;
 			double frame;
 			std::optional<double> committedFov;
-			QString committedFocal, committedSensor;
+			QString committedFocal, committedSensor, committedExposure;
+			int committedBokeh = 0;
+			QLineEdit* exposureInput = nullptr;
+			QComboBox* bokehPreset = nullptr;
 			QComboBox* presets = nullptr;
 			QLineEdit* focal = nullptr;
 			QLineEdit* sensor = nullptr;

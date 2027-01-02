@@ -1,4 +1,5 @@
 #include "World.hpp"
+#include <QRegularExpression>
 #include "Schematic.hpp"
 
 #include "AppHandler.hpp"
@@ -179,21 +180,47 @@ namespace CppProject
 			}, Qt::QueuedConnection);
 	}
 
+	static bool IsRegionFile(const QFileInfo& file)
+	{
+		static const QRegularExpression name("^r\\.-?\\d+\\.-?\\d+\\.(mca|mcr)$");
+		return file.isFile() && file.size() > 0 && name.match(file.fileName()).hasMatch();
+	}
+
+	static bool HasRegionFiles(const QDir& directory)
+	{
+		QDirIterator it(directory);
+		while (it.hasNext())
+		{
+			it.next();
+			if (IsRegionFile(it.fileInfo()))
+				return true;
+		}
+		return false;
+	}
+
+	static QDir RegionDirectory(const QString& path)
+	{
+		QDir directory(path, "*.mca", QDir::Name | QDir::IgnoreCase, QDir::Files | QDir::NoDotAndDotDot);
+		if (!HasRegionFiles(directory))
+			directory.setNameFilters({ "*.mcr" });
+		return directory;
+	}
+
 	void World::Open(QDir regionsDir, const QString& dimension)
 	{
 		DEBUG("Open world " + regionsDir.path());
 
 		Close();
 
-		currentRegionsDir = regionsDir;
+		currentRegionsDir = RegionDirectory(regionsDir.path());
 
 		// Add new regions
-		QDirIterator it(regionsDir);
+		QDirIterator it(currentRegionsDir);
 		Timer tmr;
 		while (it.hasNext())
 		{
 			QString filename = it.next();
-			if (QFile(filename).size())
+			if (IsRegionFile(it.fileInfo()))
 				World::regions.append(new Region(filename, dimension));
 		}
 
@@ -559,21 +586,15 @@ namespace CppProject
 		StringType netherPath = dimensionPath("the_nether", "/DIM-1/region");
 		StringType endPath = dimensionPath("the_end", "/DIM1/region");
 
-		auto regionDirectory = [](const QString& path) {
-			QDir directory(path, "*.mca", QDir::Name | QDir::IgnoreCase, QDir::Files | QDir::NoDotAndDotDot);
-			if (directory.isEmpty())
-				directory.setNameFilters({ "*.mcr" });
-			return directory;
-		};
-		QDir overworldDir = regionDirectory(overworldPath);
-		QDir netherDir = regionDirectory(netherPath);
-		QDir endDir = regionDirectory(endPath);
+		QDir overworldDir = RegionDirectory(overworldPath);
+		QDir netherDir = RegionDirectory(netherPath);
+		QDir endDir = RegionDirectory(endPath);
 
 		info.dimDir["overworld"] = overworldDir;
-		if (netherDir.exists() && !netherDir.isEmpty())
+		if (HasRegionFiles(netherDir))
 			info.dimDir["the_nether"] = netherDir;
 
-		if (endDir.exists() && !endDir.isEmpty())
+		if (HasRegionFiles(endDir))
 			info.dimDir["the_end"] = endDir;
 
 		return true;

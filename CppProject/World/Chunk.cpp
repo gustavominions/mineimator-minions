@@ -420,7 +420,12 @@ namespace CppProject
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
 				if (section->preview.hasBlocks)
-					section->GenerateFaces(mode, startPos, endPos);
+					{
+					if (!section->preview.blockStyleIndices.Size() && section->preview.singleState.IsBlock())
+						section->GenerateFacesUniform(mode, startPos, endPos);
+					else
+						section->GenerateFaces(mode, startPos, endPos);
+				}
 
 		for (Mesh& mesh : meshes)
 		{
@@ -682,6 +687,8 @@ namespace CppProject
 						StringType id = state.section('[', 0, 0);
 						if (id.StartsWith("minecraft:"))
 							id = id.Mid(MINECRAFT_ID_LENGTH);
+						if (IsHistoricalGrassId(id, dataVersion) && !Builder::mcBlockIdObjMap.contains(id))
+							id = "short_grass";
 
 						// Reuse the importer filter, retaining unknown blocks in remove mode
 						if (!Builder::filteredMcBlockIdObjMap.contains(id) &&

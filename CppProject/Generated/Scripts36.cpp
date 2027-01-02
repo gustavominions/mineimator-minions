@@ -7,6 +7,7 @@
 */
 
 #include "Scripts.hpp"
+#include "World/World.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -378,7 +379,7 @@ namespace CppProject
 		return min({ x1, x2 }) + builder_irandom(self, abs(x2 - x1), salt, usez);
 	}
 	
-	ArrType builder_read_block_state(VarType state)
+	static ArrType BuilderReadBlockState(VarType state, VarType dataVersion)
 	{
 		VarType mcid, prop;
 		ArrType vars;
@@ -406,7 +407,7 @@ namespace CppProject
 				{
 					VarType wrapped = DsMap(state).Value(/*""*/ STR(0));
 					if (is_string(wrapped))
-						return builder_read_block_state(wrapped);
+						return BuilderReadBlockState(wrapped, dataVersion);
 				}
 				prop = DsMap(state).Value(/*"Properties"*/ STR(1539));
 				if (!ds_map_valid(prop))
@@ -420,7 +421,15 @@ namespace CppProject
 			return ArrType::From({ null_, IntType(0), false });
 		if (string_pos(/*":"*/ STR(1187), mcid) == IntType(0))
 			mcid = /*"minecraft:"*/ STR(1138) + mcid;
-		VarType block = DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_id_map).Value(mcid);
+		const auto& ids = DsMap(static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->block_id_map);
+		VarType block = ids.Value(mcid);
+		const IntType sourceVersion = is_undefined(dataVersion) ? 0 :
+			(is_real(dataVersion) && dataVersion >= 0 && dataVersion < 3693 && dataVersion == floor(dataVersion) ? dataVersion.ToInt() : -1);
+		if ((is_undefined(block) || block == null_) && IsHistoricalGrassId(mcid.ToStr(), sourceVersion))
+		{
+			mcid = StringType("minecraft:short_grass");
+			block = ids.Value(mcid);
+		}
 		if (is_undefined(block) || block == null_)
 			return ArrType::From({ null_, IntType(0), false });
 		if (idInt(block, id_state_vars_map) != null_ && is_array(DsMap(idInt(block, id_state_vars_map)).Value(mcid)))
@@ -451,6 +460,11 @@ namespace CppProject
 		return ArrType::From({ block, block_get_state_id(block, vars), waterlogged != /*"false"*/ STR(38) && (idVar(block, waterlogged) > 0 || waterlogged == /*"true"*/ STR(30)) });
 	}
 	
+	ArrType builder_read_block_state(VarType state)
+	{
+		return BuilderReadBlockState(state, IntType(0));
+	}
+
 	static VarType block_entity_empty_frame(VarType data, VecType pos, VarType modelId, const VarType& variant)
 	{
 		const auto* model = ObjTypeOpt(obj_model, modelId.ToInt());
@@ -811,7 +825,7 @@ namespace CppProject
 					palettelist = DsMap(region).Value(/*"BlockStatePalette"*/ STR(1559));
 					palette = ArrType::From({});
 					for (IntType i = IntType(0); i < ds_list_size((IntType)(palettelist)); i++)
-						palette[i] = builder_read_block_state(DsList(palettelist).Value(i));
+						palette[i] = BuilderReadBlockState(DsList(palettelist).Value(i), DsMap(map).Value(StringType("MinecraftDataVersion")));
 					offset = DsMap(region).Value(/*"BlockStates"*/ STR(1562));
 					bits = bitcounts.ValueRef(r);
 					volume = size.ValueRef(X_) * size.ValueRef(Y_) * size.ValueRef(Z_);
@@ -999,7 +1013,7 @@ namespace CppProject
 		}
 		palette = ArrType::From({});
 		for (IntType i = IntType(0); i < ds_list_size((IntType)(palettelist)); i++)
-			palette[i] = builder_read_block_state(DsList(palettelist).Value(i));
+			palette[i] = BuilderReadBlockState(DsList(palettelist).Value(i), DsMap(structuremap).Value(StringType("DataVersion")));
 		blocklist = DsMap(structuremap).Value(/*"blocks"*/ STR(1581));
 		if (!ds_list_valid(blocklist))
 		{
@@ -1066,7 +1080,7 @@ namespace CppProject
 					{
 						VarType finalstate = DsMap(blocknbt).Value(/*"final_state"*/ STR(1585));
 						if (is_string(finalstate))
-							state = builder_read_block_state(finalstate);
+							state = BuilderReadBlockState(finalstate, DsMap(structuremap).Value(StringType("DataVersion")));
 					}
 					self->block_current = state.ValueRef(IntType(0));
 					if (self->block_current == null_)
@@ -1194,7 +1208,7 @@ namespace CppProject
 					}
 					slot = array_length(VarType::CreateRef(self->sch_palette_blocks));
 					DsMap(paletteindices)[index] = slot;
-					state = builder_read_block_state(key);
+					state = BuilderReadBlockState(key, DsMap(map).Value(StringType("DataVersion")));
 					self->sch_palette_blocks[slot] = state.ValueRef(IntType(0));
 					self->sch_palette_state_ids[slot] = state.ValueRef(IntType(1));
 					self->sch_palette_waterlogged[slot] = state.ValueRef(IntType(2));

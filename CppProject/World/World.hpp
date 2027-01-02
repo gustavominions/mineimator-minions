@@ -53,6 +53,11 @@ namespace CppProject
 	struct Texture;
 	struct VertexBuffer;
 
+	inline bool IsHistoricalGrassId(const StringType& id, IntType dataVersion)
+	{
+		return dataVersion >= 0 && dataVersion < 3693 && (id == "grass" || id == "minecraft:grass");
+	}
+
 	// World vector with integer x/y/z components.
 	struct WorldVec
 	{
@@ -594,6 +599,7 @@ namespace CppProject
 
 		// Generate the faces of a solid/transparent block in the section.
 		void GenerateFaces(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
+		void GenerateFacesUniform(Region::GenerateMode mode, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Returns the preview state of a block in the section or region.
 		PreviewState GetPreviewState(const WorldVec& pos, Region::GenerateMode mode);

@@ -1685,3 +1685,65 @@ jobs:
             ${{ runner.temp }}/dimension-preview-identity-clean.*/fixtures/dimension-preview-identity-*/**/*.mca
             ${{ runner.temp }}/dimension-preview-identity-clean.*/fixtures/dimension-preview-identity-*/**/level.dat
           if-no-files-found: warn
+
+      - name: native grass alias validation
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/grass-alias-clean.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_GRASS_ALIAS_TEST=1 MINEIMATOR_RETAIN_GRASS_ALIAS=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
+          grep -Fx 'GRASS_ALIAS_PREVIEW current_style=0 expected_block=0' "$run/editor.log"
+          grep -Fx 'GRASS_REGION_INVENTORY case=legacy-fallback count=1 files=r.0.0.mcr discovery=1 custom=1 exact=1' "$run/editor.log"
+          grep -Fx 'GRASS_REGION_FALLBACK raw=1 coordinates=1' "$run/editor.log"
+          for label in direct-air direct-short direct-old; do
+            grep -Fx "GRASS_REGION_INVENTORY case=$label count=1 files=r.0.0.mca discovery=1 custom=1 exact=1" "$run/editor.log"
+          done
+          test "$(grep -c '^GRASS_REGION_INVENTORY case=' "$run/editor.log")" = 4
+          for prefix in '' direct-; do
+            grep -Fx "GRASS_ALIAS_RENDER case=${prefix}air preview=0 geometry_short=0 pixels_short=0 geometry_air=1 pixels_air=1" "$run/editor.log"
+            grep -Fx "GRASS_ALIAS_RENDER case=${prefix}short preview=0 geometry_short=1 pixels_short=1 geometry_air=0 pixels_air=0" "$run/editor.log"
+            grep -Fx "GRASS_ALIAS_RENDER case=${prefix}old preview=0 geometry_short=1 pixels_short=1 geometry_air=0 pixels_air=0" "$run/editor.log"
+          done
+          for label in old-boundary versionless; do
+            grep -Fx "GRASS_ALIAS_RENDER case=$label preview=0 geometry_short=1 pixels_short=1 geometry_air=0 pixels_air=0" "$run/editor.log"
+          done
+          grep -Fx 'GRASS_ALIAS_RENDER case=current-old preview=0 geometry_short=0 pixels_short=0 geometry_air=1 pixels_air=1' "$run/editor.log"
+          for label in air short old old-boundary current-old versionless direct-air direct-short direct-old; do
+            grep -Fx "GRASS_ALIAS_LIFECYCLE case=$label coordinates=1 geometry=1 pixels=1 history=1 full_json=1 second_bytes=1 source=1" "$run/editor.log"
+          done
+          for label in direct-air direct-short direct-old; do
+            grep -Fx "GRASS_ALIAS_DIRECT_LOAD case=$label deferred=1 owner=1 ready=1" "$run/editor.log"
+            grep -Fx "GRASS_ALIAS_DIRECT_SNAPSHOT case=$label source_id=1 version=1 coordinates=1" "$run/editor.log"
+          done
+          test "$(grep -c '^GRASS_ALIAS_DIRECT_LOAD case=' "$run/editor.log")" = 3
+          test "$(grep -c '^GRASS_ALIAS_DIRECT_SNAPSHOT case=' "$run/editor.log")" = 3
+          test "$(grep -c '^GRASS_ALIAS_RENDER case=' "$run/editor.log")" = 9
+          test "$(grep -c '^GRASS_ALIAS_LIFECYCLE case=' "$run/editor.log")" = 9
+          grep -Fx 'GRASS_ALIAS_RESULT exact=1' "$run/editor.log"
+          grep -Fx 'native historical short grass import and exact roundtrip passed' "$run/editor.log"
+          ! grep -F 'native grass alias failed:' "$run/editor.log"
+      - name: save native gl grass evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-grass-alias-clean
+          path: |
+            ${{ runner.temp }}/grass-alias-clean.*/*.log
+            ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/*.schem
+            ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/*.mca
+            ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/*.miproject
+            ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/*.png
+            ${{ runner.temp }}/grass-alias-clean.*/fixtures/grass-alias-*/**/level.dat
+          if-no-files-found: warn

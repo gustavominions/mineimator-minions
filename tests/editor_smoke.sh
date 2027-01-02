@@ -266,6 +266,8 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_channels.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_shader_graph_reuse.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_keyframe_delete_redo.py" --disposable-editor "$port"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_key_create_redo.py" --disposable-editor "$port" --output-directory "$smoke/key-create-redo"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_key_create_redo_refs.py" --disposable-editor "$port" --output-directory "$smoke/key-create-redo-refs"
   python3 "$GITHUB_WORKSPACE/tests/mcp_project_frame_slots.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_delete_keyframes_bulk.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_particle_region.py" --disposable-editor "$port"

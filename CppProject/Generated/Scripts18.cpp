@@ -614,7 +614,10 @@ namespace CppProject
 					{
 						withOne (Object, save_id_find(sArr(tl_create_save_id).Value(t)), self->id)
 						{
-							tl_keyframe_add(self, idVar(self.otherId, marker_pos));
+							const IntType kf = tl_keyframe_add(self, idVar(self.otherId, marker_pos));
+							auto* key = static_cast<obj_keyframe*>(Obj(kf));
+							for (IntType v = 0; v < e_value_amount; v++)
+								key->value[v] = tl_value_find_save_id(v, key->value.Value(v), idArr(self.otherId, save_kf_value)[t].Value(v));
 							sVar(animated) = true;
 							tl_update_values(self);
 						}
@@ -640,10 +643,15 @@ namespace CppProject
 					IntType kf;
 					prevanimated = self->animated;
 					kf = tl_keyframe_add(ScopeAny(self), global::_app->timeline_marker);
-					static_cast<obj_history*>(Obj(hobj))->tl_create_save_id[static_cast<obj_history*>(Obj(hobj))->tl_create_amount] = self->save_id;
-					static_cast<obj_history*>(Obj(hobj))->tl_create_animated[static_cast<obj_history*>(Obj(hobj))->tl_create_amount] = prevanimated;
-					static_cast<obj_history*>(Obj(hobj))->tl_create_index[static_cast<obj_history*>(Obj(hobj))->tl_create_amount] = ds_list_find_index(self->keyframe_list, kf);
-					static_cast<obj_history*>(Obj(hobj))->tl_create_amount++;
+					auto* history = static_cast<obj_history*>(Obj(hobj));
+					const auto* key = static_cast<obj_keyframe*>(Obj(kf));
+					const IntType index = history->tl_create_amount;
+					history->tl_create_save_id[index] = self->save_id;
+					history->tl_create_animated[index] = prevanimated;
+					history->tl_create_index[index] = ds_list_find_index(self->keyframe_list, kf);
+					for (IntType v = 0; v < e_value_amount; v++)
+						history->save_kf_value[index][v] = tl_value_get_save_id(v, key->value.Value(v));
+					history->tl_create_amount++;
 					self->animated = true;
 					self->update_matrix = true;
 				}

@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import sys
 
-from compare_shots import compare_region, decoded_frame, decoded_pass, pass_deltas, pass_manifest_rows, read_bounded, specification
+from compare_shots import background_request, compare_region, decoded_frame, decoded_pass, pass_deltas, pass_manifest_rows, read_bounded, specification
 from contact_sheet import NATIVE_FIELDS, checked_path
 from review_shot import REVIEW_PASSES, meter_histogram, parse_meter_regions, require
 
@@ -96,6 +96,8 @@ def compare_frames(report, read_png, region_args, threshold=None, render_passes=
               "comparison": "adjacent requested frames, fixed screen-space rectangles; no segmentation, motion compensation, camera pose verification, flicker verdict or aesthetic score; renderer declared by review"}
     if threshold is not None:
         result["max_changed_fraction"] = threshold
+    if background_request(report):
+        result["render"]["remove_background"] = True
     if render_passes:
         result["render_passes"] = {"requested": list(render_passes), "intervals": pass_intervals,
             "units": "absolute 8-bit display RGB code differences; normalized mean divides by 255; all rectangle pixels counted",

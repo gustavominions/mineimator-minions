@@ -74,6 +74,25 @@ class CompareShotsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_manifests(self.left, self.right, lambda _: self.left_png, lambda _: self.right_png, Image, ("depth",))
 
+    def test_requested_background_compatibility(self):
+        legacy=self.compare()
+        self.left["render"]["remove_background"]=True
+        def no_read(_):
+            self.fail("background mismatch must fail before image reads")
+        with self.assertRaises(ValueError):
+            compare_manifests(self.left,self.right,no_read,no_read,Image)
+        self.right["render"]["remove_background"]=True
+        actual=self.compare()
+        self.assertTrue(actual["render"].pop("remove_background"))
+        self.assertEqual(actual,legacy)
+        self.right["render"]["remove_background"]="true"
+        with self.assertRaises(ValueError):
+            compare_manifests(self.left,self.right,no_read,no_read,Image)
+        self.right["render"]["remove_background"]=True
+        self.right["render_passes"]={}
+        with self.assertRaises(ValueError):
+            compare_manifests(self.left,self.right,no_read,no_read,Image)
+
     def test_alpha_and_spatial_clipping(self):
         result = self.compare()["frames"][0]
         full, roi = result["full"], result["meter_regions"][0]

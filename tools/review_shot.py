@@ -198,6 +198,10 @@ def review(opts):
     require(len(passes) == len(set(passes)) and all(name in REVIEW_PASSES for name in passes),
             "choose distinct supported render passes")
     require(not passes or opts.renderer != "quick", "render pass review requires standard or realistic rendering")
+    remove_background = getattr(opts, "remove_background", False)
+    require(type(remove_background) is bool, "invalid background removal request")
+    require(not remove_background or not passes, "background removal cannot be combined with render pass review")
+    require(not remove_background or opts.renderer != "quick", "background removal review requires standard or realistic rendering")
 
     regions = parse_meter_regions(getattr(opts, "meter_region", []), opts.width, opts.height)
     image_module = None
@@ -311,9 +315,11 @@ def review(opts):
     rows = []
     pass_rows = []
     for i, frame in enumerate(frames):
-        meta, content = call("render_camera_frame", camera_save_id=opts.camera, frame=frame,
-                             width=opts.width, height=opts.height, renderer=opts.renderer,
-                             samples=opts.samples, scopes=True, tone_histogram=True)
+        render_args = dict(camera_save_id=opts.camera, frame=frame, width=opts.width, height=opts.height,
+                           renderer=opts.renderer, samples=opts.samples, scopes=True, tone_histogram=True)
+        if remove_background:
+            render_args["remove_background"] = True
+        meta, content = call("render_camera_frame", **render_args)
         require(len(content) == 1 and content[0]["type"] == "image" and content[0]["mimeType"] == "image/png",
                 "missing native preview image")
         png = base64.b64decode(content[0]["data"], validate=True)
@@ -349,6 +355,8 @@ def review(opts):
               "camera_save_id": opts.camera, "requested_frames": frames,
               "render": {"width": opts.width, "height": opts.height, "renderer": opts.renderer, "samples": opts.samples},
               "shot_context": before[1], "frames": rows}
+    if remove_background:
+        report["render"]["remove_background"] = True
     if passes:
         report["render_passes"] = {
             "requested": passes, "frames": pass_rows,
@@ -385,6 +393,7 @@ def main():
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--renderer", choices=("quick", "standard", "realistic"), default="standard")
     parser.add_argument("--samples", type=int, default=1)
+    parser.add_argument("--remove-background", action="store_true", help="request native transparent beauty previews")
     parser.add_argument("--render-pass", action="append", choices=REVIEW_PASSES, default=[],
                         help="include an explicit native display-encoded diagnostic pass; repeat for distinct passes")
     parser.add_argument("--motion-target", action="append", default=[], metavar="SAVE_ID",

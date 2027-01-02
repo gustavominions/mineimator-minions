@@ -1,0 +1,218 @@
+name: windows-transparent-shot-review-stage
+
+on:
+  push:
+    branches: [page-mesh-integration]
+    paths:
+      - '.github/workflows/windows-transparent-shot-review-stage.yml'
+      - 'tests/mcp_review_transparent.py'
+      - 'tools/review_shot.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-transparent-shot-review-stage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 110
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git hash-object tests/mcp_review_transparent.py) -ne '75f912832b159199b8b2054c7b8ec35d0b150e24') { throw "wrong stage source: tests/mcp_review_transparent.py" }
+          if ((git hash-object tools/review_shot.py) -ne '4789082d8072da60746a213a4bb62ef617c5e6a5') { throw "wrong stage source: tools/review_shot.py" }
+          if ((git hash-object CppProject/Mcp/McpServer.cpp) -ne '9f8b3e438200f4b44a82c4610559f2d268479151') { throw "wrong stage source: CppProject/Mcp/McpServer.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts67.cpp) -ne '7d1c91b78d69b3fa5e8b95bd59167b84d3c19c7b') { throw "wrong stage source: CppProject/Generated/Scripts67.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts68.cpp) -ne 'a766e549bbadd4a9b5e85208e6d91a250d102f65') { throw "wrong stage source: CppProject/Generated/Scripts68.cpp" }
+          if ((git hash-object CppProject/Generated/Scripts69.cpp) -ne '017af3fff55b46bdc4e9f490aa7f56dfcaeeff5f') { throw "wrong stage source: CppProject/Generated/Scripts69.cpp" }
+          if ((git hash-object tools/compare_shots.py) -ne 'be6058ce37bd0119ea036cfd076b9cbea6c58138') { throw "wrong stage source: tools/compare_shots.py" }
+          if ((git hash-object tools/contact_sheet.py) -ne 'e9fcddbd48124ad588cae786c8005bed2da0a42d') { throw "wrong stage source: tools/contact_sheet.py" }
+          if ((git hash-object tools/compare_frames.py) -ne 'd5483ef0b972a084baf8f47ffd0291899739d13f') { throw "wrong stage source: tools/compare_frames.py" }
+          if ((git hash-object tests/test_compare_shots.py) -ne '93e4a0f1f57a2d919ce95813208e236d14fa013d') { throw "wrong stage source: tests/test_compare_shots.py" }
+          if ((git hash-object tests/test_contact_sheet.py) -ne 'fb76b278e5fd54f458b236a1135d2320051a773f') { throw "wrong stage source: tests/test_contact_sheet.py" }
+          if ((git hash-object tests/test_compare_frames.py) -ne '566d4a7d1081cf022fb69dfda69e5f69ef9685c8') { throw "wrong stage source: tests/test_compare_frames.py" }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: verify review units
+        shell: pwsh
+        run: |
+          python -m pip install Pillow==11.3.0
+          python tests/test_compare_shots.py
+          if ($LASTEXITCODE -ne 0) { throw "comparison units failed" }
+          python tests/test_contact_sheet.py
+          if ($LASTEXITCODE -ne 0) { throw "sheet units failed" }
+          python tests/test_compare_frames.py
+          if ($LASTEXITCODE -ne 0) { throw "temporal units failed" }
+
+      - name: native d3d scene geometry profile
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root="$env:RUNNER_TEMP\native-d3d-scene-geometry-profile"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install="$env:RUNNER_TEMP\editor-install"
+          $app=Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing" }
+          $profile=Join-Path $root "profile"
+          $env:HOME=$profile
+          $env:USERPROFILE=$profile
+          $env:APPDATA=Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+          $env:TEMP=Join-Path $profile "temp"
+          $env:TMP=$env:TEMP
+          $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          $env:QT_HASH_SEED="0"
+          $env:QT_SCALE_FACTOR="1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+          $env:ALSOFT_DRIVERS="null"
+          $env:NO_PROXY="127.0.0.1,localhost"
+          foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS","MINEIMATOR_SMOKE_BAKE_OWNED_ROOT")) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $cpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,CurrentClockSpeed)
+          $cpu | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $root "cpu.json")
+          if ($cpu.Count -gt 0 -and $cpu[0].MaxClockSpeed -gt 0) { $env:MINEIMATOR_PROFILE_NOMINAL_MHZ=[string]$cpu[0].MaxClockSpeed }
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory | ConvertTo-Json | Tee-Object -FilePath (Join-Path $root "memory.json")
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,AdapterCompatibility | ConvertTo-Json | Tee-Object -FilePath (Join-Path $root "graphics.json")
+          $port=47321
+          $stdout=Join-Path $root "editor-out.log"
+          $stderr=Join-Path $root "editor-error.log"
+          $proof=Join-Path $root "fixture.log"
+          $evidence=Join-Path $root "evidence"
+          $projects=Join-Path $root "fixture-projects"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port",$port,"--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $ready=$false
+            $deadline=[DateTime]::UtcNow.AddSeconds(420)
+            while ([DateTime]::UtcNow -lt $deadline) {
+              if ($proc.HasExited) { throw "editor exited: $($proc.ExitCode)" }
+              try {
+                $health=Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -NoProxy -TimeoutSec 2
+                if ($health.ok -eq $true -and $health.app -eq "Mine-imator" -and $health.port -eq $port -and $health.assets_ready -eq $true -and $health.window_state -eq "") { $ready=$true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw "editor not ready" }
+            $native=Join-Path $install "logs\latest.log"
+            $startup=Get-Content -Raw -LiteralPath $native
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+            $health | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $root "health.json")
+            python -u tests/mcp_review_transparent.py --disposable-editor $port --revision $env:GITHUB_SHA --graphics "D3D11 native editor (adapter in logs)" --output-directory $evidence --project-root $projects | Tee-Object -FilePath $proof
+            if ($LASTEXITCODE -ne 0) { throw "native pass fixture failed" }
+            if (!(Select-String -LiteralPath $proof -SimpleMatch 'native transparent review verified exact alpha bundle and background compatibility')) { throw "missing native pass baseline" }
+          } finally {
+            if (!$proc.HasExited) {
+              $proc.Kill()
+              if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            if (!$proc.HasExited) { throw "owned native editor still alive before project cleanup" }
+            if (Test-Path -LiteralPath $projects) {
+              Remove-Item -LiteralPath $projects -Recurse -Force
+              if (Test-Path -LiteralPath $projects) { throw "owned project cleanup incomplete" }
+            }
+            Get-Content -LiteralPath $stderr -Tail 80 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+          }
+      - name: save native d3d geometry evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-transparent-shot-review
+          path: |
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/*.log
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/*.json
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/evidence/**/*.json
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/evidence/*.miproject
+            ${{ runner.temp }}/native-d3d-scene-geometry-profile/evidence/*.nbt
+          if-no-files-found: warn

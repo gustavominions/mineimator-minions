@@ -22,8 +22,16 @@ def read_bounded(path):
         return data
 
 
+def background_request(report):
+    requested = report["render"].get("remove_background", False)
+    require(type(requested) is bool, "invalid requested background removal")
+    require(not requested or "render_passes" not in report, "background removal cannot be combined with render pass review")
+    return requested
+
+
 def specification(report):
     require(type(report["version"]) is int and report["version"] == 1, "unsupported review version")
+    background_request(report)
     camera = report["camera_save_id"]
     frames = report["requested_frames"]
     render = report["render"]
@@ -177,6 +185,8 @@ def pass_deltas(before, after, rect):
 def compare_manifests(before, after, read_before, read_after, image_module, render_passes=()):
     spec = specification(before)
     require(spec == specification(after), "review camera, frames, render settings or meter regions differ")
+    remove_background = background_request(before)
+    require(remove_background == background_request(after), "requested background removal differs")
     camera, frames, width, height, renderer, samples, regions = spec
     results = []
     pass_results = []
@@ -217,6 +227,8 @@ def compare_manifests(before, after, read_before, read_after, image_module, rend
             "units": "8-bit display code values, not physical light or exposure stops",
             "alpha": "zero alpha excluded from meter and clipping; partial alpha counted once",
             "comparison": "same camera id and render settings, not verified camera pose; fixed frame pixels; clipping bounding boxes use half-open frame coordinates; not segmentation, correspondence, causality or an aesthetic score"}
+    if remove_background:
+        result["render"]["remove_background"] = True
     if render_passes:
         result["render_passes"] = {"requested": list(render_passes), "frames": pass_results,
             "units": "absolute 8-bit display RGB code differences; normalized mean divides by 255; all pixels counted",

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from compare_shots import decoded_frame, decoded_pass, pass_manifest_rows, read_bounded, specification
+from compare_shots import background_request, decoded_frame, decoded_pass, pass_manifest_rows, read_bounded, specification
 from review_shot import REVIEW_PASSES, require
 
 THUMBNAIL = (320, 180)
@@ -58,7 +58,10 @@ def make_sheet(report, read_png, columns, render_pass=None):
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     title = wrapped("camera " + camera, measure, font, sheet_width - 2 * PAD)
     settings = f"{renderer} | {width} x {height} | requested samples {samples}"
+    remove_background = background_request(report)
     pass_label = [] if render_pass is None else [f"render pass {render_pass} | display encoded"]
+    if remove_background:
+        pass_label.append("background removal requested")
     header = PAD + (len(title) + 2 + len(pass_label)) * LINE
     cell_height = th + LINE + PAD
     sheet = Image.new("RGB", (sheet_width, header + rows * cell_height + PAD), PAPER)
@@ -101,6 +104,8 @@ def make_sheet(report, read_png, columns, render_pass=None):
               "native_samples": native_samples, "columns": columns, "rows": rows,
               "thumbnail": list(THUMBNAIL), "tiles": tiles,
               "display": "aspect-fit downscaled previews, no crop, alpha composited on #181818; renderer declared by review"}
+    if remove_background:
+        layout["render"]["remove_background"] = True
     if render_pass is not None:
         layout["render_pass"] = render_pass
         layout["display"] += "; native display-encoded diagnostic pass, not metric depth or physical lighting"

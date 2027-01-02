@@ -340,6 +340,8 @@ if [ "$RENDER_TESTS" = true ] && [ "$QA_SCOPE" != project-io ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_light_temperature.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_directional_lighting.py" --disposable-editor "$port" --output-directory "$smoke/directional-lighting" | tee "$smoke/directional-lighting.log"
   grep -F 'native directional lighting fixed-camera key and fill, exact geometry passes and history' "$smoke/directional-lighting.log"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_volumetric_shadow.py" --disposable-editor "$port" --output-directory "$smoke/volumetric-shadow" | tee "$smoke/volumetric-shadow.log"
+  grep -F 'native volumetric shadow capability measured with direct and view-depth controls' "$smoke/volumetric-shadow.log"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_black_light_budget.py" --disposable-editor "$port" --report "$smoke/fog-black-light.json"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_depth_order.py" --disposable-editor "$port" --report "$smoke/fog-depth-order.json"
   "$RUNNER_TEMP/editor-venv/bin/python" "$GITHUB_WORKSPACE/tests/mcp_fog_spot_cone.py" --disposable-editor "$port" --output-directory "$smoke/fog-spot-cone"

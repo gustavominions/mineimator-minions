@@ -7,6 +7,10 @@
 */
 
 #include "Scripts.hpp"
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+#include <QApplication>
+#include <cstdio>
+#endif
 #include "Asset/Buffer.hpp"
 #include <QCryptographicHash>
 
@@ -332,6 +336,15 @@ namespace CppProject
 				
 				if (exists == false && idVar(self.otherId, scenery_download_skins) > 0)
 				{
+#if MINEIMATOR_WORLD_LIFECYCLE_TEST
+					if (!qEnvironmentVariable("MINEIMATOR_NATIVE_SKULL_PROFILE_ROOT").isEmpty())
+					{
+						std::fprintf(stderr,"native skull identity failed: unexpected HTTP download attempt\n");
+						std::fflush(stderr);
+						qApp->exit(1);
+						return;
+					}
+#endif
 					global::_app->http_downloadskin = http_get_file(ds_map_find_value(self->block_skull_texture_map, self->block_skull_texture_name), download_image_file);
 					self->block_skull_download_time = current_time();
 					self->block_skull_download_wait = true;

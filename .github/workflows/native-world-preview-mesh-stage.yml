@@ -1,0 +1,338 @@
+name: native compact preview mesh stages
+
+on:
+  push:
+    branches: [world-preview-benchmark-stage]
+    paths:
+      - '.github/workflows/native-world-preview-mesh-stage.yml'
+      - 'tests/native_preview_mesh_benchmark.hpp'
+
+env:
+  PINNED_SOURCE_SHA: 'fd2151f6ca9912b56ddf6c73eb229c9a3f5147ed'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-world-preview-mesh-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      JOBS: "4"
+      QA_SCOPE: smoke
+      QA_NATIVE_TESTS: 'true'
+      QT_REF: v5.15.19-lts-lgpl
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$PINNED_SOURCE_SHA"
+          test "$(git hash-object CppProject/World/Section.cpp)" = ec016138600b7393024ad89093e8251c621e3bdb
+          test "$(git hash-object CppProject/World/World.hpp)" = cc1f9487f732a57a3ae90adec1246746dad44aef
+          test "$(git hash-object CppProject/World/PreviewFaceMasks.hpp)" = 02a114c650413c7d21acc870429389829eeeda25
+          test "$(git hash-object CppProject/World/Chunk.cpp)" = f6a551a5887543cfb742d4c58bd91f9c98ef8a8c
+          test "$(git hash-object CppProject/World/Preview.cpp)" = 85e9b0a45080c4d3674f89163f9c50fa40d6927a
+          test "$(git hash-object CppProject/World/Region.cpp)" = 64a7c4228e0447bfc1fb0a029c192f0aa6eb8ce0
+          test "$(git hash-object CppProject/World/World.cpp)" = c6d746cbd68138df613f2d637b4cd1b4e97d852e
+          test "$(git hash-object tests/preview_face_scan.cpp)" = a58636bd77c9c414966c861613bc9640b46145f9
+          test "$(git hash-object tests/world_lifecycle.cpp)" = 1e26e3be00a318463cbf21ce61d70e52c95a0c07
+          test "$(git hash-object tests/native_preview_mesh_benchmark.hpp)" = e4c07c1f411b563bdedaba3743f4ea9a89dd89cf
+          test "$(git hash-object tests/report_preview_mesh_benchmark.py)" = 8fb86b29fa352b311a158957023c213c9ac982f9
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl pkg-config clang-19 libomp-19-dev \
+            libssl-dev libzstd-dev libgl-dev libegl-dev libglx-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrender-dev libsm-dev libice-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-util-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-xinerama0-dev libxcb-xkb-dev libxcb-glx0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+            libgl1-mesa-dri libglx-mesa0 xvfb xauth mesa-utils fonts-dejavu-core liblz4-1 libxxhash0 xdotool x11-utils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo "DEV_DIR=$RUNNER_TEMP/mineimator-dev" >> "$GITHUB_ENV"
+
+      - name: identify compiler
+        id: compiler
+        run: |
+          clang++ --version
+          echo "hash=$(clang++ --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-5.15.19-noble-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.sh') }}-v1
+
+      - name: extract bundled dependency sources
+        run: sh Setup.sh Sources
+
+      - name: build pinned static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          qt="$DEV_DIR/Qt/5.15.19"
+          mkdir -p "$qt/build"
+          git clone --depth 1 --branch "$QT_REF" https://code.qt.io/qt/qt5.git "$qt/qt5"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          git -C "$qt/qt5" submodule update --init --depth 1 qtbase
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          cd "$qt/build"
+          "$qt/qt5/configure" \
+            -platform linux-clang -prefix "$qt/install" \
+            -opensource -confirm-license -release -static -opengl desktop \
+            -qt-libpng -qt-libjpeg -qt-zlib -qt-harfbuzz -qt-pcre -qt-doubleconversion \
+            -no-feature-textmarkdownreader -no-feature-textmarkdownwriter -no-feature-bearermanagement \
+            -no-libinput -no-libmd4c -no-icu -no-dbus -no-glib -no-cups \
+            -nomake tests -nomake examples -nomake tools \
+            -openssl-linked -xcb -xcb-xlib -bundled-xcb-xinput
+          make -j"$JOBS" > "$RUNNER_TEMP/qt-build.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-build.log"; exit 1; }
+          make -j1 install > "$RUNNER_TEMP/qt-install.log" 2>&1 || { tail -160 "$RUNNER_TEMP/qt-install.log"; exit 1; }
+
+      - name: verify static qt
+        run: |
+          qt="$DEV_DIR/Qt/5.15.19"
+          test "$(git -C "$qt/qt5" rev-parse HEAD)" = "$QT5_COMMIT"
+          test "$(git -C "$qt/qt5/qtbase" rev-parse HEAD)" = "$QTBASE_COMMIT"
+          test "$("$qt/install/bin/qmake" -query QT_VERSION)" = 5.15.19
+          for lib in Core Gui Widgets Network; do
+            test -f "$qt/install/lib/libQt5${lib}.a"
+          done
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        run: |
+          cmake -S CppProject -B build-editor -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDEV_DIR="$DEV_DIR" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+            -DMINEIMATOR_WORLD_LIFECYCLE_TEST="$QA_NATIVE_TESTS"
+          cmake --build build-editor --parallel "$JOBS"
+          ctest --test-dir build-editor -N | tee "$RUNNER_TEMP/editor-ctest-inventory.log"
+          grep -F 'Total Tests: 49' "$RUNNER_TEMP/editor-ctest-inventory.log"
+          ctest --test-dir build-editor --output-on-failure
+          ldd build-editor/Mine-imator | tee "$RUNNER_TEMP/editor-ldd.log"
+          if grep -E 'not found|libQt5.*\.so' "$RUNNER_TEMP/editor-ldd.log"; then
+            exit 1
+          fi
+
+      - name: native gl preview mesh profile
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/native-world-preview-mesh.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0 OMP_NUM_THREADS=4
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST
+          { lscpu; free -b; grep -m1 'cpu MHz' /proc/cpuinfo; } | tee "$run/hardware.log"
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B | tee "$run/renderer.log"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          MINEIMATOR_NATIVE_PREVIEW_MESH_BENCHMARK=1 MINEIMATOR_RETAIN_PREVIEW_MESH=1 timeout 900 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp --verbose-logs > "$run/editor.log" 2>&1 || { tail -240 "$run/editor.log"; exit 1; }
+          if [ -f logs/latest.log ]; then cp logs/latest.log "$run/native.log"; fi
+          python3 "$GITHUB_WORKSPACE/tests/report_preview_mesh_benchmark.py" "$run/editor.log" "$run/fixtures" | tee "$run/summary.json"
+      - name: save native gl preview mesh evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-preview-mesh
+          path: |
+            ${{ runner.temp }}/native-world-preview-mesh.*/*.log
+            ${{ runner.temp }}/native-world-preview-mesh.*/summary.json
+            ${{ runner.temp }}/native-world-preview-mesh.*/fixtures/preview-mesh-*/preview-*.png
+            ${{ runner.temp }}/native-world-preview-mesh.*/fixtures/preview-mesh-*/empty.png
+            ${{ runner.temp }}/native-world-preview-mesh.*/fixtures/preview-mesh-*/export-*.schem
+            ${{ runner.temp }}/native-world-preview-mesh.*/fixtures/preview-mesh-*/level.dat
+            ${{ runner.temp }}/native-world-preview-mesh.*/fixtures/preview-mesh-*/dimensions/**/r.0.0.mca
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PINNED_SOURCE_SHA }}
+
+      - name: verify exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((git rev-parse HEAD) -ne $env:PINNED_SOURCE_SHA) { throw "wrong pinned source commit" }
+          if ((git hash-object CppProject/World/Section.cpp) -ne 'ec016138600b7393024ad89093e8251c621e3bdb') { throw 'wrong profile source CppProject/World/Section.cpp' }
+          if ((git hash-object CppProject/World/World.hpp) -ne 'cc1f9487f732a57a3ae90adec1246746dad44aef') { throw 'wrong profile source CppProject/World/World.hpp' }
+          if ((git hash-object CppProject/World/PreviewFaceMasks.hpp) -ne '02a114c650413c7d21acc870429389829eeeda25') { throw 'wrong profile source CppProject/World/PreviewFaceMasks.hpp' }
+          if ((git hash-object CppProject/World/Chunk.cpp) -ne 'f6a551a5887543cfb742d4c58bd91f9c98ef8a8c') { throw 'wrong profile source CppProject/World/Chunk.cpp' }
+          if ((git hash-object CppProject/World/Preview.cpp) -ne '85e9b0a45080c4d3674f89163f9c50fa40d6927a') { throw 'wrong profile source CppProject/World/Preview.cpp' }
+          if ((git hash-object CppProject/World/Region.cpp) -ne '64a7c4228e0447bfc1fb0a029c192f0aa6eb8ce0') { throw 'wrong profile source CppProject/World/Region.cpp' }
+          if ((git hash-object CppProject/World/World.cpp) -ne 'c6d746cbd68138df613f2d637b4cd1b4e97d852e') { throw 'wrong profile source CppProject/World/World.cpp' }
+          if ((git hash-object tests/preview_face_scan.cpp) -ne 'a58636bd77c9c414966c861613bc9640b46145f9') { throw 'wrong profile source tests/preview_face_scan.cpp' }
+          if ((git hash-object tests/world_lifecycle.cpp) -ne '1e26e3be00a318463cbf21ce61d70e52c95a0c07') { throw 'wrong profile source tests/world_lifecycle.cpp' }
+          if ((git hash-object tests/native_preview_mesh_benchmark.hpp) -ne 'e4c07c1f411b563bdedaba3743f4ea9a89dd89cf') { throw 'wrong profile source tests/native_preview_mesh_benchmark.hpp' }
+          if ((git hash-object tests/report_preview_mesh_benchmark.py) -ne '8fb86b29fa352b311a158957023c213c9ac982f9') { throw 'wrong profile source tests/report_preview_mesh_benchmark.py' }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: .\Setup.ps1 Sources x64
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+      - name: build and test editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          cmake -S CppProject -B build-editor -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-editor --config RelWithDebInfo --parallel $env:JOBS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-editor -C RelWithDebInfo -N | Tee-Object -FilePath "$env:RUNNER_TEMP\editor-ctest-inventory.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$env:RUNNER_TEMP\editor-ctest-inventory.log" -SimpleMatch "Total Tests: 49")) { throw "wrong CTest inventory" }
+          ctest --test-dir build-editor -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-editor --config RelWithDebInfo --prefix "$env:RUNNER_TEMP\editor-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: native d3d preview mesh profile
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:RUNNER_TEMP\native-world-preview-mesh"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $install = "$env:RUNNER_TEMP\editor-install"
+          $app = Join-Path $install "Mine-imator Minions.exe"
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "installed editor missing" }
+          $profile = Join-Path $root "profile"
+          $env:HOME = $profile
+          $env:USERPROFILE = $profile
+          $env:APPDATA = Join-Path $profile "AppData\Roaming"
+          $env:LOCALAPPDATA = Join-Path $profile "AppData\Local"
+          $env:TEMP = Join-Path $profile "temp"
+          $env:TMP = $env:TEMP
+          $env:HOMEDRIVE = [System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+          $env:HOMEPATH = $profile.Substring($env:HOMEDRIVE.Length)
+          foreach ($dir in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          }
+          $env:QT_HASH_SEED = "0"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_AUTO_SCREEN_SCALE_FACTOR = "0"
+          $env:ALSOFT_DRIVERS = "null"
+          $env:OMP_NUM_THREADS = "4"
+          $env:MINEIMATOR_NATIVE_PREVIEW_MESH_BENCHMARK = "1"
+          $env:MINEIMATOR_RETAIN_PREVIEW_MESH = "1"
+          $env:MINEIMATOR_RENDER_QUEUE_MANIFEST = Join-Path $root "queue.json"
+          Remove-Item Env:MINEIMATOR_MCP_TOKEN -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,CurrentClockSpeed | Format-List | Tee-Object -FilePath (Join-Path $root "hardware.log")
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory | Format-List | Tee-Object -FilePath (Join-Path $root "hardware.log") -Append
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility | Tee-Object -FilePath (Join-Path $root "renderer.log")
+          $stderr=Join-Path $root "editor-error.log"
+          $stdout=Join-Path $root "editor-out.log"
+          $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--no-mcp","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            if (!$proc.WaitForExit(1200000)) { throw "native preview mesh profile timed out" }
+            if ($proc.ExitCode -ne 0) { throw "native preview mesh profile failed: $($proc.ExitCode)" }
+            & python "$env:GITHUB_WORKSPACE\tests\report_preview_mesh_benchmark.py" $stderr $env:TEMP | Tee-Object -FilePath (Join-Path $root "summary.json")
+            if ($LASTEXITCODE -ne 0) { throw "invalid native profile evidence" }
+            $startup=Get-Content -Raw -LiteralPath (Join-Path $install "logs\latest.log")
+            if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            $proc.WaitForExit()
+            Get-Content -LiteralPath $stderr -Tail 240 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {
+              Copy-Item -LiteralPath (Join-Path $install "logs\latest.log") -Destination (Join-Path $root "native.log")
+            }
+          }
+      - name: save native d3d preview mesh evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-preview-mesh
+          path: |
+            ${{ runner.temp }}/native-world-preview-mesh/*.log
+            ${{ runner.temp }}/native-world-preview-mesh/summary.json
+            ${{ runner.temp }}/native-world-preview-mesh/profile/temp/preview-mesh-*/preview-*.png
+            ${{ runner.temp }}/native-world-preview-mesh/profile/temp/preview-mesh-*/empty.png
+            ${{ runner.temp }}/native-world-preview-mesh/profile/temp/preview-mesh-*/export-*.schem
+            ${{ runner.temp }}/native-world-preview-mesh/profile/temp/preview-mesh-*/level.dat
+            ${{ runner.temp }}/native-world-preview-mesh/profile/temp/preview-mesh-*/dimensions/**/r.0.0.mca
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

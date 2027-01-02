@@ -56,6 +56,7 @@
 #include <QFile>
 #include <cstdio>
 #include <exception>
+#include "native_preview_emission_bench.hpp"
 
 namespace CppProject
 {
@@ -16147,6 +16148,7 @@ static bool RunNativeFilledFrameTest()
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativePreviewEmissionBenchmark()) return;
 		if (RunNativeFilledFrameTest())
 			return;
 		if (RunNativeOrdinaryIdReferenceTest())

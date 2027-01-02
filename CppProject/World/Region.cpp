@@ -6,6 +6,7 @@
 #include "Compress.hpp"
 #include "NBT.hpp"
 #include "Render/Mesh.hpp"
+#include <QElapsedTimer>
 #include "AppHandler.hpp"
 #include <atomic>
 #include <limits>
@@ -382,7 +383,8 @@ namespace CppProject
 		uploadMeshProfile={};
 		uint64_t previousCpuCapacity=0;
 		for(const auto& m:meshData)previousCpuCapacity+=uint64_t(m.uploadCpuVertexCapacity)+m.uploadCpuIndexCapacity;
-		const bool segmented=uploadBenchmarkVariant.load(std::memory_order_relaxed)!=0;
+		const int variant=uploadBenchmarkVariant.load(std::memory_order_relaxed);
+		const bool segmented=variant!=0;
 		const bool final=generatedAmount==GenerateModeAmount;
 
 		for (uint8_t m = 0; m < MeshTypeAmount; m++)
@@ -429,12 +431,39 @@ namespace CppProject
 				uploadMeshProfile.allocationCalls+=2;
 				uploadMeshProfile.allocatedBytes+=uint64_t(mData.mesh.vertexData.SizeInBytes())+mData.mesh.indexData.SizeInBytes();
 				IntType vo=0,io=0;
-				for(auto* part:mData.uploadSegments)
+				const IntType mergeBytes=oldVertices*IntType(sizeof(WorldVertex))+oldIndices*IntType(sizeof(uint32_t));
+				const int mergeThreads=std::min(omp_get_max_threads(),4);
+				QElapsedTimer mergeTimer;mergeTimer.start();
+				if(variant==2 && mergeBytes>=4*1024*1024 && mergeThreads>1)
+				{
+					#pragma omp parallel num_threads(mergeThreads)
+					{
+						const IntType lane=omp_get_thread_num(),lanes=omp_get_num_threads();
+						IntType vOffset=0,iOffset=0;
+						for(auto* part:mData.uploadSegments)
+						{
+							const IntType vStart=part->numVertices*lane/lanes,vEnd=part->numVertices*(lane+1)/lanes;
+							const IntType iStart=part->numIndices*lane/lanes,iEnd=part->numIndices*(lane+1)/lanes;
+							if(vEnd>vStart)std::memcpy(mData.mesh.vertexData.data+vOffset+vStart,part->vertexData.Data()+vStart,size_t(vEnd-vStart)*sizeof(WorldVertex));
+							uint32_t* dest=mData.mesh.indexData.data+iOffset+iStart;
+							const uint32_t* source=part->indexData.Data()+iStart;
+							if(iEnd>iStart)
+							{
+								if(!vOffset)std::memcpy(dest,source,size_t(iEnd-iStart)*sizeof(uint32_t));
+								else for(IntType i=0;i<iEnd-iStart;++i)dest[i]=source[i]+uint32_t(vOffset);
+							}
+							vOffset+=part->numVertices;iOffset+=part->numIndices;
+						}
+					}
+					for(auto* part:mData.uploadSegments){vo+=part->numVertices;io+=part->numIndices;}
+				}
+				else for(auto* part:mData.uploadSegments)
 				{
 					CopyRegionMeshPart(mData.mesh.vertexData.data,mData.mesh.indexData.data,part->vertexData.Data(),part->numVertices,part->indexData.Data(),part->numIndices,vo,io);
 					vo+=part->numVertices;io+=part->numIndices;
-					part->vertexData.FreeData();part->indexData.FreeData();
 				}
+				uploadMeshProfile.mergeNs+=uint64_t(mergeTimer.nsecsElapsed());uploadMeshProfile.mergeBytes+=uint64_t(mergeBytes);
+				for(auto* part:mData.uploadSegments){part->vertexData.FreeData();part->indexData.FreeData();}
 				if(vo!=oldVertices||io!=oldIndices)throw QString("preview consolidate size mismatch");
 				mData.uploadCpuVertexCapacity=mData.mesh.vertexData.SizeInBytes();mData.uploadCpuIndexCapacity=mData.mesh.indexData.SizeInBytes();
 				mData.uploadConsolidated=true;mData.changed=true;

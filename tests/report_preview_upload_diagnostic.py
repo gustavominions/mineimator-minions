@@ -13,6 +13,7 @@ cases=("tiny","terrain","dense","mixed")
 passes={}
 results={}
 draws={}
+merges={}
 fields=("generated","changed","total","delta","baseline_upload","cpu_upload","gpu_copy","allocated","retained","peak","padding","cpu_allocated","cpu_retained","cpu_peak","cpu_zero","cpu_calls","cpu_risk","load_ns","mesh_ns","submit_ns","completion_ns")
 for line in lines:
     if line.startswith("PREVIEW_UPLOAD_PASS "):
@@ -20,7 +21,7 @@ for line in lines:
         require(m is not None,"invalid upload pass")
         name,*nums=m.groups()
         batched,compare,sample,variant,n,*values=map(int,nums)
-        require(name in cases and batched in (0,1) and compare==1 and sample<24 and n<(1 if batched else 5),"invalid pass schedule")
+        require(name in cases and batched in (0,1) and compare in ((2,) if batched else (1,2)) and sample<(24 if batched else 16) and n<(1 if batched else 5),"invalid pass schedule")
         kind={"tiny":1,"terrain":1,"dense":0,"mixed":4}[name]
         require(variant==(compare if (sample%4 in (1,2))!=bool((sample//4+batched+kind)&1) else 0),"non-balanced ABBA/BAAB upload schedule")
         key=name,batched,compare,sample
@@ -37,6 +38,14 @@ for line in lines:
         if n==0:require(v["cpu_upload"]==v["total"]+v["padding"] and v["allocated"]==v["retained"] and v["gpu_copy"]==0,"wrong initial upload")
         
         row[n]=v
+    elif line.startswith("PREVIEW_UPLOAD_MERGE "):
+        m=re.fullmatch(r"PREVIEW_UPLOAD_MERGE (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) bytes=(\d+) ns=(\d+)",line)
+        require(m is not None,"invalid preview merge measurement")
+        name,*values=m.groups()
+        batched,compare,sample,variant,n,size,ns=map(int,values)
+        key=name,batched,compare,sample,n
+        require(key not in merges and (size>0)==(ns>0),"missing/duplicate merge measurement")
+        merges[key]=(size,ns)
     elif line.startswith("PREVIEW_UPLOAD_DRAW "):
         m=re.fullmatch(r"PREVIEW_UPLOAD_DRAW (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) draw_ns=(\d+) drawable_segments=(\d+)",line)
         require(m is not None,"invalid preview draws")
@@ -57,7 +66,7 @@ for line in lines:
         results[key]={"variant":variant,"final":final,"unique":unique,"cpu_upload":cpu,"gpu_copy":gpu,
                       "allocated":allocated,"retained":retained,"peak":peak,"padding":padding,"cpu_allocated":cpu_allocated,"cpu_peak":cpu_peak,"cpu_zero":cpu_zero,"cpu_calls":cpu_calls,"cpu_risk":cpu_risk,"source_sha":source,"geometry_sha":geometry}
 
-expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in (1,) for sample in range(24)}
+expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in ((2,) if batched else (1,2)) for sample in range(24 if batched else 16)}
 require(lines.count("PREVIEW_UPLOAD_DONE exact=1")==1 and set(results)==expected and set(passes)==expected,"missing native pass/result")
 root=Path(sys.argv[2]);output={}
 for name in cases:
@@ -69,11 +78,11 @@ for name in cases:
     for path in paths:digest.update(path.read_bytes())
     source=digest.hexdigest();output[name]={}
     for batched in (0,1):
-        n=24
+        n=24 if batched else 16
         output[name][str(batched)]={}
         ref_png={}
         ref_geo=None
-        for compare in (1,):
+        for compare in ((2,) if batched else (1,2)):
             rows=[]
             for sample in range(n):
                 key=name,batched,compare,sample
@@ -81,6 +90,8 @@ for name in cases:
                 require(set(p)==set(range(1 if batched else 5)),"missing actual pass")
                 for i,v in p.items():
                     v["draw_ns"],v["drawable_segments"]=draws[name,batched,compare,sample,i]
+                    v["merge_bytes"],v["merge_ns"]=merges[name,batched,compare,sample,i]
+                    require(v["merge_bytes"]==(v["total"]-v["delta"] if r["variant"] and not batched and i==4 else 0),"wrong final merge bytes")
                 previous=0
                 for i,v in p.items():
                     require(previous+v["delta"]==v["total"],"append inventory changed")
@@ -90,7 +101,7 @@ for name in cases:
                     require(a==b and a.startswith(b"\x89PNG\r\n\x1a\n"),"repeat actual PNG differs")
                     if i in ref_png:require(ref_png[i]==a,"actual A/B PNG file differs")
                     else:ref_png[i]=a
-                    if i==0 and compare==1 and sample==0:
+                    if i==0 and compare==(2 if batched else 1) and sample==0:
                         require(a!=(d/f"preview-{batched}-{compare}-{sample}-{i}-empty.png").read_bytes(),"blank control missing")
                 require(r["source_sha"]==source,"archived source bytes differ")
                 if ref_geo is None:ref_geo=r["geometry_sha"]
@@ -113,6 +124,8 @@ for name in cases:
                 summary[str(variant)]["first_ms"]=median(first(x) for x in selected)
                 summary[str(variant)]["first_p95_ms"]=sorted(first(x) for x in selected)[(95*len(selected)+99)//100-1]
                 summary[str(variant)]["load_ms"]=median(load(x) for x in selected)
+                summary[str(variant)]["merge_bytes"]=median(sum(v["merge_bytes"] for v in x["passes"].values()) for x in selected)
+                summary[str(variant)]["merge_ns"]=median(sum(v["merge_ns"] for v in x["passes"].values()) for x in selected)
                 summary[str(variant)]["draw_ms_per_frame"]=[median(x["passes"][i]["draw_ns"]/3e6 for x in selected) for i in range(1 if batched else 5)]
                 summary[str(variant)]["drawable_segments"]=[median(x["passes"][i]["drawable_segments"] for x in selected) for i in range(1 if batched else 5)]
                 summary[str(variant)]["load_combined_ms"]=median(load(x)+total(x) for x in selected)

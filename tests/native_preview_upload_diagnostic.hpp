@@ -441,11 +441,12 @@ namespace CppProject
 			IntType segments=0;
 			for(auto* region:World::regions)for(const auto& m:region->meshData)
 				if(m.mesh.HasBuffers())++segments;else for(auto* part:m.uploadSegments)if(part->HasBuffers())++segments;
+			std::fprintf(stderr,"PREVIEW_UPLOAD_MERGE %s batched=%d compare=%d sample=%d variant=%d pass=%d bytes=%llu ns=%llu\n",label,int(batched),compare,sample,variant,pass,static_cast<unsigned long long>(cpuProfile.mergeBytes),static_cast<unsigned long long>(cpuProfile.mergeNs));
 			std::fprintf(stderr,"PREVIEW_UPLOAD_DRAW %s batched=%d compare=%d sample=%d variant=%d pass=%d draw_ns=%lld drawable_segments=%lld\n",label,int(batched),compare,sample,variant,pass,static_cast<long long>(drawNs),static_cast<long long>(segments));
 			PreviewMeshCheck(image==draw("b"),"preview upload repeated PNG differs");
 			if(imageReference.size()==pass)imageReference.append(image);
 			else PreviewMeshCheck(imageReference[pass]==image,"preview upload A/B PNG differs");
-			if(pass==0&&compare==1&&sample==0)
+			if(pass==0&&compare==(batched?2:1)&&sample==0)
 			{
 				const auto existing=World::regions;World::regions.clear();const auto blank=draw("empty");World::regions=existing;
 				PreviewMeshCheck(blank!=image,"preview upload visible geometry control failed");
@@ -499,8 +500,8 @@ namespace CppProject
 		{
 			QVector<QVector<QByteArray>> rawReference;
 			QVector<QImage> imageReference;
-			for(int compare=1;compare<=1;++compare)
-			for(int sample=0;sample<24;++sample)
+			for(int compare=batched?2:1;compare<=2;++compare)
+			for(int sample=0;sample<(batched?24:16);++sample)
 			{
 				const bool centered=sample%4==1||sample%4==2;
 				const bool reverse=((sample/4+int(batched)+kind)&1)!=0;

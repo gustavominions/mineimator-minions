@@ -468,7 +468,7 @@ namespace CppProject
 		};
 		MeshData meshData[MeshTypeAmount];
 		struct UploadBenchmarkProfile { uint64_t cpuBytes=0,deviceCopyBytes=0,allocatedBytes=0,retainedBytes=0,peakBytes=0,paddingBytes=0; } uploadBenchmark;
-		struct UploadMeshProfile { uint64_t allocatedBytes=0,retainedBytes=0,peakBytes=0,zeroPaddingBytes=0,allocationCalls=0,prefixAtRisk=0; } uploadMeshProfile;
+		struct UploadMeshProfile { uint64_t allocatedBytes=0,retainedBytes=0,peakBytes=0,zeroPaddingBytes=0,allocationCalls=0,prefixAtRisk=0,mergeBytes=0,mergeNs=0; } uploadMeshProfile;
 		static void SetUploadBenchmarkVariant(int variant);
 
 		static RegionLoader* loader;

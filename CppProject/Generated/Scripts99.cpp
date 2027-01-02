@@ -12,6 +12,7 @@
 #include <optional>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include "Render/MaterialGraphScene.hpp"
 #include "Asset/DataStructure.hpp"
 #include <functional>
@@ -205,7 +206,7 @@ namespace CppProject
 						jointpos[i] = point3D_add(jointpos.ValueRef(i - IntType(1)), vec3_mul(vec3_direction(jointpos.Value(i - IntType(1)), jointpos.Value(i)), jointlength.Value(i - IntType(1))));
 					dis = point3D_distance(jointpos.ValueRef(IntType(0)), endpos);
 				}
-				if (haspole && sVar(value).Value(e_value_IK_BLEND) == IntType(1))
+				if (sVar(value).Value(e_value_IK_BLEND) == IntType(1))
 				{
 					const VecType origin = jointpos.ValueRef(IntType(0));
 					const VecType target = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET), world_pos));
@@ -222,20 +223,29 @@ namespace CppProject
 						const double xx = vec3_dot(bx, bx), yy = vec3_dot(by, by), zz = vec3_dot(bz, bz);
 						const double scale = std::max({xx, yy, zz});
 						const double tolerance = scale * 1e-10;
+						if (std::abs(d-11.75)<0.001)
+						{
+							const VecType diagnosticAxis = vec3_div(point3D_sub(target, origin), d);
+							const VecType diagnosticKnee = point3D_sub(jointpos.ValueRef(IntType(1)), origin);
+							const VecType diagnosticRadial = point3D_sub(diagnosticKnee, vec3_mul(diagnosticAxis, vec3_dot(diagnosticKnee, diagnosticAxis)));
+							std::fprintf(stderr, "native no-pole guard haspole=%d d=%.17g error=%.17g l0=%.17g l1=%.17g xx=%.17g yy=%.17g zz=%.17g xy=%.17g xz=%.17g yz=%.17g det=%.17g cross=%.17g radial=%.17g\n",
+								int(haspole),d,error,l0,l1,xx,yy,zz,vec3_dot(bx,by),vec3_dot(bx,bz),vec3_dot(by,bz),vec3_dot(vec3_cross(bx,by),bz),vec3_length(vec3_cross(diagnosticAxis, dir2)),vec3_length(diagnosticRadial));
+						}
 						if (std::isfinite(xx) && std::isfinite(yy) && std::isfinite(zz) && scale > 0.0 &&
 							std::abs(xx - yy) <= tolerance && std::abs(xx - zz) <= tolerance &&
 							std::abs(vec3_dot(bx, by)) <= tolerance && std::abs(vec3_dot(bx, bz)) <= tolerance &&
 							std::abs(vec3_dot(by, bz)) <= tolerance && vec3_dot(vec3_cross(bx, by), bz) > 0.0)
 						{
 							const VecType axis = vec3_div(point3D_sub(target, origin), d);
-							const VecType rawPole = point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos));
-							const VecType poleDelta = point3D_sub(rawPole, origin);
+							const bool definedPlane = haspole || vec3_length(vec3_cross(axis, dir2)) > 1e-8;
+							const VecType radialPoint = haspole ? point3D_copy(idVar(sVar(value).Value(e_value_IK_TARGET_ANGLE), world_pos)) : point3D_copy(jointpos.ValueRef(IntType(1)));
+							const VecType poleDelta = point3D_sub(radialPoint, origin);
 							const VecType radial = point3D_sub(poleDelta, vec3_mul(axis, vec3_dot(poleDelta, axis)));
 							const double radialLength = vec3_length(radial);
 							const double poleLength = vec3_length(poleDelta);
 							const double along = (l0 * l0 - l1 * l1 + d * d) / (2.0 * d);
 							const double heightSquared = l0 * l0 - along * along;
-							if (std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
+							if (definedPlane && std::isfinite(radialLength) && std::isfinite(poleLength) && std::isfinite(along) &&
 								std::isfinite(heightSquared) && radialLength > 1e-8 * std::max(d, poleLength) && heightSquared > 0.0)
 							{
 								const VecType knee = point3D_add(origin, point3D_add(vec3_mul(axis, along),

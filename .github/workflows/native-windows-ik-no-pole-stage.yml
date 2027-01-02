@@ -1,0 +1,243 @@
+name: native windows ik no pole diagnostic
+
+on:
+  push:
+    branches: [pose-integration]
+    paths:
+      - '.github/workflows/native-windows-ik-no-pole-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-ik-no-pole-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify ik no pole product
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "6612beaf1a07621faa7e288dd27a27c11b88981f") { throw "wrong ik no pole parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD | Sort-Object)
+          if (($changes -join ",") -ne ".github/workflows/native-ik-no-pole-stage.yml,.github/workflows/native-windows-ik-no-pole-stage.yml,CppProject/Generated/Scripts99.cpp,tests/mcp_ik_convergence.py") { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/mcp_ik_convergence.py) -ne "e8ad2926a8dfaa8dec075780e5c927ac165fa2ce") { throw "wrong tests/mcp_ik_convergence.py" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts99.cpp) -ne "f5531145265134a0da6d76381287e86c069e23ad") { throw "wrong CppProject/Generated/Scripts99.cpp" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts100.cpp) -ne "cd3012481f120082bbc985a7c8d747e3dd2fc26b") { throw "wrong CppProject/Generated/Scripts100.cpp" }
+          if ((git rev-parse HEAD:CppProject/Mcp/McpServer.cpp) -ne "9f8b3e438200f4b44a82c4610559f2d268479151") { throw "wrong CppProject/Mcp/McpServer.cpp" }
+          if ((git rev-parse HEAD:tests/mcp_ik_zero_blend.py) -ne "a2ade0daf1ee3c37a47f2b79dd19a80e1b0e5a24") { throw "wrong tests/mcp_ik_zero_blend.py" }
+          if ((git rev-parse HEAD:tests/mcp_ik_controls.py) -ne "67005642680d513e82abab33f7cb33890db8db7c") { throw "wrong tests/mcp_ik_controls.py" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d ik no pole timing
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-ik-no-pole-product"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
+              $ready=$false
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
+                if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
+                curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
+                  if ($null -ne $h -and $h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                    $ready=$true
+                    break
+                  }
+                }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
+              $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_ik_convergence.py"
+              $python=(Get-Command python).Source
+              & $python $test --disposable-editor $port --output-directory $evidence 2>&1 | Tee-Object -FilePath $review
+              if ($LASTEXITCODE -ne 0) { throw "native ik no pole $phase fixture failed: $LASTEXITCODE" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native noncollinear no-pole IK converges with preserved plane, lengths, soles and render")) { throw "missing native ik no pole marker: $phase" }
+              $reference=Join-Path $run "no-pole-reference.json"
+              Set-Content -LiteralPath $reference -Encoding utf8 -Value '{"0":"a4c75fd31fb404e3f010a3af05d97b0453051aa6ec683aa39d5ca541feb3d5d9","5":"f6680455ef1c646f8f8cb885e2a2083da81a3f04899890f5edbb1359f6054bdf","10":"ff1c2d1d53c055ff5eb88aa922eee7820418ad1397a47203a507be6b2ffcb98a","15":"6a167987c3d8748b2ccbc497c6819881dc7f243004364232cc456abbffdfe959","20":"c811cc32e011061831919e8638151f7aab6143df4ee880e6e65f5aa9c926d80c","25":"d6b32012624849a159987a8191c24e398044b0b520598e2d30fcf192bf3bc9c6","30":"dd6e0eb40f895412145d4552d526f49aa3957f76c2ad85e25212ab49b74b66d7","35":"1f26818589379808e60eb846f42ab47f0db116d38c592507fc4cf9a8b5e3c45a","40":"b5f0852159cfa0b463c0fa14c0905ba9c7c95fc24769f8cbed7de7d8e52ef09c","45":"fb91658ff9cac04f1046872825fcdbc648f67812286f73b11699c4c86df6e408","50":"f65add9e8c2dad5883811916dd16606a16f096e78afeace6549df2157296e125","55":"af7969e9ee14fa8407d1e84748082156cc279550eb10fd39f6b2aa436e22212f","60":"691cd32bbdddea6dc94cdbc6d2b2d27a62b353892083f1c62d4ceb6da5d066ca","65":"57b2f162664e9ae1ee552e63bd25e1d348ebc9feb9bdb3ea1e1422f380eecc4e","70":"ad03d5800f6add3d0d03a75da1f569ee1cf0405c7a8ff10b6c97cfdc5316a437"}'
+              & $python -c 'import json,sys; from pathlib import Path; actual=json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["rgb_sha256"]; expected=json.loads(Path(sys.argv[2]).read_text(encoding="utf-8-sig")); assert set(actual)==set(expected); changed=sorted((k for k in actual if actual[k]!=expected[k]),key=int); assert changed==["60","65"],changed; print("native no-pole changed intended 2 frames; other 13 exact",flush=True)' (Join-Path $evidence "solver-convergence-product.json") $reference
+              if ($LASTEXITCODE -ne 0) { throw "no-pole render parity failed" }
+              & $python (Join-Path $env:GITHUB_WORKSPACE "tests\mcp_ik_zero_blend.py") --disposable-editor $port --output-directory (Join-Path $evidence "zero-blend") 2>&1 | Tee-Object -FilePath (Join-Path $run "zero-blend.log")
+              if ($LASTEXITCODE -ne 0 -or !(Get-Content -Raw -LiteralPath (Join-Path $run "zero-blend.log")).Contains("native zero IK blend preserves authored rotations, bend, animated transitions, render and history")) { throw "zero IK control failed" }
+              if ($proc.HasExited) { throw "native editor exited after fixture: $phase" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 ik no pole $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              if (Test-Path -LiteralPath $stderr) { Select-String -LiteralPath $stderr -SimpleMatch "native no-pole guard" | ForEach-Object Line | Sort-Object -Unique | Select-Object -Last 80 }
+              Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-ik-no-pole-product
+          path: |
+            ${{ runner.temp }}/native-d3d-ik-no-pole-product/*/*.log
+            ${{ runner.temp }}/native-d3d-ik-no-pole-product/*/health.json
+            ${{ runner.temp }}/native-d3d-ik-no-pole-product/*/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-ik-no-pole-product/*/evidence/**/*.json
+          if-no-files-found: warn

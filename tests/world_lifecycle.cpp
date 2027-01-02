@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include "Animation/ChannelCurves.hpp"
+#include "Animation/ChannelCurveEditor.hpp"
 #include "Animation/AnimationLayerDialog.hpp"
 #include "Animation/AnimationLayerService.hpp"
 #include "Animation/PoseLibraryDialog.hpp"
@@ -8542,6 +8543,221 @@ namespace CppProject
 		std::fflush(stderr);
 	}
 
+	static void CheckNativeChannelDragAxis(ScopeAny scope)
+	{
+		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
+		QTemporaryDir directory;
+		check(directory.isValid(),"Native curve drag fixture directory failed");
+		const QString file=directory.filePath("channel-drag-axis.miproject");
+		global::_app->project_folder=StringType(directory.path());
+		global::_app->project_name=StringType("channel-drag-axis");
+		global::_app->project_file=StringType(file);
+		const IntType id=new_tl(e_tl_type_CAMERA);
+		auto* tl=ObjTypeOpt(obj_timeline,id);
+		check(tl && !ds_list_size(tl->keyframe_list),"Native curve drag camera missing");
+		tl->animated=true;
+		if (tl->parent!=global::_app->id) tl_set_parent(ScopeAny(id),global::_app->id);
+		check(tl->parent==global::_app->id,"Native curve drag camera not root");
+		const IntType firstId=tl_keyframe_add(ScopeAny(id),0);
+		const IntType lastId=tl_keyframe_add(ScopeAny(id),20);
+		auto* first=ObjTypeOpt(obj_keyframe,firstId);
+		auto* last=ObjTypeOpt(obj_keyframe,lastId);
+		check(first && last && first->position==0 && last->position==20,"Native curve drag keys missing");
+		first->value[e_value_POS_X]=0;
+		last->value[e_value_POS_X]=100;
+		ChannelCurves::Set initial{};
+		initial[0]=ChannelCurves::Bezier{.25,2,.7333333333333333,.4};
+		initial[1]=ChannelCurves::Bezier{.2,.31,.8,.87};
+		first->value[e_value_CHANNEL_CURVES]=StringType(ChannelCurves::Encode(initial));
+		tl_update_list(scope);
+		tl_update_length();
+		project_update_counts();
+		const QString saveId=tl->save_id.ToStr().QStr();
+		auto read=[&](obj_keyframe* key) {
+			ChannelCurves::Set curves{};
+			check(key && ChannelCurves::Decode(key->value.Value(e_value_CHANNEL_CURVES).ToStr().QStr(),curves),
+				"Native curve drag stored curve invalid");
+			check(curves[0].has_value() && curves[1].has_value(),"Native curve drag authored channels missing");
+			return curves;
+		};
+		auto encoded=[&](obj_keyframe* key) { return ChannelCurves::Encode(read(key)); };
+		auto sample=[&](obj_timeline* target,double frame) {
+			global::_app->timeline_marker=RealType(frame);
+			app_update_animate(scope,false,null_,true);
+			return target->world_pos.Value(X_).ToReal();
+		};
+		auto select=[&] {
+			sample(tl,0);
+			tl_deselect_all();
+			tl_keyframe_select(firstId);
+			app_update_tl_edit(scope);
+			check(EditableChannelCurve(tl,first,0),"Native curve drag selected outgoing key not editable");
+		};
+		const QString original=ChannelCurves::Encode(initial);
+		const double originalPose=sample(tl,10);
+		check(std::isfinite(originalPose) && originalPose!=0 && originalPose!=100 &&
+			std::abs(originalPose-100*EvaluateChannelBezier(*initial[0],.5))<1e-4,
+			"Native curve drag original overshoot pose differs");
+		select();
+		check(project_save(scope) && !global::_app->project_changed,"Native curve drag initial save failed");
+		const auto initialHistory=global::_app->history_amount, initialPosition=global::_app->history_pos;
+
+		auto drag=[&](int handle, IntType dx, IntType dy, bool returnOrigin, bool cancel) {
+			select();
+			const QString before=encoded(first);
+			const auto history=global::_app->history_amount, position=global::_app->history_pos;
+			const bool dirty=global::_app->project_changed;
+			const auto curve=*read(first)[0];
+			const RealType gx=100,gy=100,gw=200,gh=100;
+			const RealType hx=gx+gw*(handle==0 ? curve.inX : curve.outX);
+			const RealType rawY=gy+gh*(1-(handle==0 ? curve.inY : curve.outY));
+			const RealType hy=std::clamp(rawY,gy-22+6,gy+gh+22-6);
+			const IntType sx=IntType(std::lround(hx)),sy=IntType(std::lround(hy));
+			check(std::abs(sx-hx)<=.5 && std::abs(sy-hy)<=.5,"Native curve graph hit fixture outside handle");
+			auto& state=ActiveChannelCurveDrag();
+			check(state.handle<0 && global::_app->window_busy==STR(0),"Native curve drag already busy");
+			state.timeline=id; state.keyframe=firstId; state.channel=0; state.handle=handle;
+			state.original=first->value.Value(e_value_CHANNEL_CURVES);
+			state.initial=state.draft=curve;
+			state.x=gx; state.y=gy; state.w=gw; state.h=gh;
+			state.startX=RealType(sx); state.startY=RealType(sy);
+			state.offsetX=state.startX-hx; state.offsetY=state.startY-hy;
+			global::_app->window_busy=ChannelCurveDragBusy();
+			const IntType oldX=gmlGlobal::mouse_x,oldY=gmlGlobal::mouse_y;
+			const BoolType oldLeft=global::_app->mouse_left;
+			global::_app->mouse_left=true;
+			gmlGlobal::mouse_x=sx+dx; gmlGlobal::mouse_y=sy+dy;
+			UpdateChannelCurveDrag(true);
+			check(state.handle==handle && encoded(first)==before && global::_app->history_amount==history &&
+				global::_app->history_pos==position && bool(global::_app->project_changed)==dirty,
+				"Native curve draft committed before release");
+			const auto draft=state.draft;
+			if (returnOrigin) { gmlGlobal::mouse_x=sx; gmlGlobal::mouse_y=sy; }
+			global::_app->mouse_left=false;
+			UpdateChannelCurveDrag(!cancel);
+			gmlGlobal::mouse_x=oldX; gmlGlobal::mouse_y=oldY;
+			global::_app->mouse_left=oldLeft;
+			check(state.handle<0 && global::_app->window_busy==STR(0),"Native curve drag did not finish");
+			if (returnOrigin || cancel || (dx==0 && dy==0))
+				check(encoded(first)==before && global::_app->history_amount==history &&
+					global::_app->history_pos==position && bool(global::_app->project_changed)==dirty,
+					"Native curve no-op or cancelled drag changed authored state");
+			else
+			{
+				check(SameChannelBezier(*read(first)[0],draft) && encoded(first)!=before &&
+					global::_app->history_pos==0 && global::_app->history_amount==history-position+1 &&
+					global::_app->project_changed,"Native curve release did not commit actual draft");
+				check(SameChannelBezier(*read(first)[1],*initial[1]) &&
+					first->value.Value(e_value_POS_X)==0 && last->value.Value(e_value_POS_X)==100,
+					"Native curve drag changed unrelated authored values");
+			}
+			return draft;
+		};
+		drag(0,0,0,false,false);
+		drag(1,20,-10,true,false);
+		drag(1,20,-10,false,true);
+		check(encoded(first)==original && global::_app->history_amount==initialHistory &&
+			global::_app->history_pos==initialPosition && !global::_app->project_changed,
+			"Native curve neutral controls changed history");
+		auto both=drag(1,20,-10,false,false);
+		check(both.inX==initial[0]->inX && both.inY==initial[0]->inY &&
+			both.outX==.83 && both.outY==.5,"Native genuine two-axis drag differs");
+		const QString diagonal=encoded(first);
+		const double diagonalPose=sample(tl,10);
+		check(diagonalPose!=originalPose && global::_app->history_amount==initialHistory+1,
+			"Native two-axis drag did not change pose and history");
+		action_toolbar_undo(scope);
+		check(encoded(first)==original && sample(tl,10)==originalPose,"Native two-axis undo differs");
+		drag(1,20,-10,true,false);
+		drag(1,20,-10,false,true);
+		action_toolbar_redo(scope);
+		check(encoded(first)==diagonal && sample(tl,10)==diagonalPose,"Native two-axis redo differs");
+		action_toolbar_undo(scope);
+		check(encoded(first)==original,"Native two-axis final undo differs");
+
+		const auto horizontal=drag(0,20,0,false,false);
+		check(horizontal.inX==.35 && horizontal.outX==initial[0]->outX && horizontal.outY==initial[0]->outY,
+			"Native horizontal drag did not change only selected handle timing");
+		const QString horizontalActual=encoded(first);
+		const double horizontalPose=sample(tl,10);
+		check(horizontalPose!=originalPose && std::abs(horizontalPose-100*EvaluateChannelBezier(horizontal,.5))<1e-4,
+			"Native horizontal authored curve did not affect actual pose");
+		action_toolbar_undo(scope);
+		check(encoded(first)==original && sample(tl,10)==originalPose,"Native horizontal undo differs");
+		action_toolbar_redo(scope);
+		check(encoded(first)==horizontalActual && sample(tl,10)==horizontalPose,"Native horizontal redo differs");
+
+		const auto vertical=drag(1,0,-10,false,false);
+		check(vertical.outY==.5 && vertical.inX==horizontal.inX && vertical.inY==horizontal.inY,
+			"Native vertical drag did not change only selected handle magnitude");
+		const QString verticalActual=encoded(first);
+		const double verticalPose=sample(tl,10);
+		check(verticalPose!=horizontalPose && std::abs(verticalPose-100*EvaluateChannelBezier(vertical,.5))<1e-4,
+			"Native vertical authored curve did not affect actual pose");
+		action_toolbar_undo(scope);
+		check(encoded(first)==horizontalActual && sample(tl,10)==horizontalPose,"Native vertical undo differs");
+		action_toolbar_redo(scope);
+		check(encoded(first)==verticalActual && sample(tl,10)==verticalPose,"Native vertical redo differs");
+		check(project_save(scope) && !global::_app->project_changed,"Native curve drag final save failed");
+		check(project_load(scope,StringType(file),true),"Native curve drag reopen failed");
+		auto* reopened=ObjTypeOpt(obj_timeline,save_id_find(StringType(saveId)).ToInt());
+		check(reopened && ds_list_size(reopened->keyframe_list)==2,"Native curve drag reopened camera missing");
+		auto* reopenedFirst=ObjTypeOpt(obj_keyframe,DsList(reopened->keyframe_list).Value(0).ToInt());
+		check(encoded(reopenedFirst)==verticalActual && sample(reopened,10)==verticalPose &&
+			!global::_app->project_changed,"Native curve drag reopen changed stored curve or pose");
+		std::fprintf(stderr,"NATIVE_CHANNEL_DRAG_AXIS horizontal_y=%.17g vertical_x=%.17g original_pose=%.17g horizontal_pose=%.17g vertical_pose=%.17g\n",
+			horizontal.inY,vertical.outX,originalPose,horizontalPose,verticalPose);
+		std::fprintf(stderr,"native curve drag neutral, two-axis, history and persistence controls passed\n");
+		check(horizontal.inY==initial[0]->inY && vertical.outX==initial[0]->outX,
+			"Native orthogonal curve drag changed untouched authored axis");
+		std::fprintf(stderr,"native curve drag preserves untouched authored handle axis\n");
+		std::fflush(stderr);
+	}
+
+	static bool RunNativeChannelDragAxisTest()
+	{
+		static const bool enabled=qEnvironmentVariableIntValue("MINEIMATOR_NATIVE_CHANNEL_DRAG_AXIS_TEST")==1;
+		static bool done=false;
+		static QElapsedTimer deadline;
+		if (!enabled) return false;
+		if (done) return true;
+		if (!deadline.isValid()) deadline.start();
+		if (deadline.elapsed()>90000)
+		{
+			done=true;
+			std::fprintf(stderr,"native curve drag startup timeout\n");
+			qApp->exit(1);
+			return true;
+		}
+		if (!global::_app || !Region::loader || load_active() || global::_app->window_state!="" ||
+			global::mc_res==null_ || !World::preview) return true;
+		const auto* mcRes=ObjTypeOpt(obj_resource,global::mc_res.ToInt());
+		if (!mcRes || !mcRes->ready) return true;
+		done=true;
+		try
+		{
+			ScopeAny scope(global::_app->id);
+			popup_close(scope);
+			project_reset(scope);
+			CheckNativeChannelDragAxis(scope);
+			project_reset(scope);
+			qApp->exit(0);
+		}
+		catch (const QString& error)
+		{
+			std::fprintf(stderr,"native curve drag failed: %s\n",qPrintable(error));
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr,"native curve drag failed: %s\n",error.what());
+			std::fflush(stderr);
+			qApp->exit(1);
+		}
+		return true;
+	}
+
 	static void CheckNativeLayerFitEndUi(ScopeAny scope)
 	{
 		auto check=[](bool ok,const QString& error) { if (!ok) throw error; };
@@ -15751,7 +15967,7 @@ static bool RunNativeFilledFrameTest()
 			return;
 		if (RunNativeProjectBackupOwnershipTest() || RunNativeShaderGraphUiTest() || RunNativeCameraLensUiTest() || RunNativeMaterialMapInspectorTest())
 			return;
-		if (RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeViewportExportStateTest() || RunNativeMotionBlurStillTest() || RunNativeRenderQueueDialogTest())
+		if (RunNativeChannelDragAxisTest() || RunNativePoseClampFeedbackTest() || RunNativeLayerFitEndUiTest() || RunNativeLayerMoveToPlayheadUiTest() || RunNativePosePlayheadUiTest() || RunNativeAnimationClipRangeUiTest() || RunNativeKeyframeMoveTest() || RunNativeKeyframePasteTest() || RunNativeResetTemplateTest() || RunNativeViewportExportStateTest() || RunNativeMotionBlurStillTest() || RunNativeRenderQueueDialogTest())
 			return;
 		if (RunNativeMatrixOrderTest())
 			return;

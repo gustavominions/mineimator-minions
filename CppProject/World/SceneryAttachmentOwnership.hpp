@@ -18,7 +18,7 @@ namespace CppProject::SceneryAttachment
 
 	inline bool SupportedItem(const QString& name)
 	{
-		return name=="apple" || name=="diamond";
+		return name=="apple" || name=="diamond" || name=="emerald";
 	}
 
 	inline obj_template* LinkedItem(const obj_template* scenery,const QString& name)

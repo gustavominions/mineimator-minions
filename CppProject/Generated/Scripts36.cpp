@@ -8,6 +8,7 @@
 
 #include "Scripts.hpp"
 #include "World/World.hpp"
+#include "World/SceneryAttachmentOwnership.hpp"
 #include <QHash>
 
 namespace CppProject
@@ -526,8 +527,13 @@ namespace CppProject
 			return {};
 		const auto& map=DsMap(stack.ToInt());
 		const auto id=map.Value(StringType("id"));
-		if ((id!=StringType("minecraft:apple") && id!=StringType("minecraft:diamond")) ||
-			map.Value(StringType("id_NBT_type"))!=e_nbt_TAG_STRING)
+		if (!is_string(id) || map.Value(StringType("id_NBT_type"))!=e_nbt_TAG_STRING)
+			return {};
+		const auto fullName=id.ToStr().QStr();
+		if (!fullName.startsWith("minecraft:"))
+			return {};
+		const auto name=fullName.mid(10);
+		if (!SceneryAttachment::SupportedItem(name))
 			return {};
 		const VarType legacy=map.Value(StringType("Count")),modern=map.Value(StringType("count"));
 		const bool hasLegacy=!is_undefined(legacy),hasModern=!is_undefined(modern);
@@ -558,7 +564,7 @@ namespace CppProject
 				continue;
 			return {};
 		}
-		return id.ToStr().QStr().mid(10);
+		return name;
 	}
 
 	RealType builder_read_entities(Scope<obj_builder> self, VarType entities, VarType offset)

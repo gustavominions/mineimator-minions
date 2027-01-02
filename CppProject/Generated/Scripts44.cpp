@@ -364,7 +364,8 @@ namespace CppProject
 					lastExport.Frame(0);
 					sVar(exportmovie_frame_last_time) = get_timer();
 					global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
-					sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+					sVar(timeline_marker) = ExportJob::SampleFrame(sVar(exportmovie_marker_start).ToReal(), lastExport.frames,
+						sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal());
 					if (lastExport.frames >= lastExport.total)
 					{
 						export_done_movie(self);
@@ -510,7 +511,8 @@ namespace CppProject
 				lastExport.Frame(completedSamples);
 				sVar(exportmovie_frame_last_time) = get_timer();
 				global::current_step += round(60.0 / sVar(exportmovie_framespersecond));
-				sVar(timeline_marker) = sVar(exportmovie_marker_start) + (sReal(exportmovie_frame) / sVar(exportmovie_framespersecond)) * sVar(project_tempo);
+				sVar(timeline_marker) = ExportJob::SampleFrame(sVar(exportmovie_marker_start).ToReal(), lastExport.frames,
+					sVar(project_tempo).ToReal(), sVar(exportmovie_framespersecond).ToReal());
 				if (lastExport.frames >= lastExport.total)
 				{
 					export_done_movie(self);

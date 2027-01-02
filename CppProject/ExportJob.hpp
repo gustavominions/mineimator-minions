@@ -48,18 +48,49 @@ namespace CppProject
 		std::optional<int64_t> camera;
 		std::optional<int64_t> previousCamera;
 
+		static double SampleFrame(double start, uint64_t index, double tempo, double fps)
+		{
+			int tempoExponent, fpsExponent;
+			const double t = std::frexp(tempo, &tempoExponent);
+			const double f = std::frexp(fps, &fpsExponent);
+			return start + std::ldexp((double(index) * t) / f, tempoExponent - fpsExponent);
+		}
+
 		static uint64_t FrameCount(double start, double end, double tempo, double fps)
 		{
 			if (!std::isfinite(tempo) || tempo <= 0 || !std::isfinite(fps) || fps <= 0 ||
 				!std::isfinite(start) || !std::isfinite(end))
 				return 0;
+			if (end <= start)
+				return 1;
 
+			const uint64_t maximum = (uint64_t(1) << 53) - 1;
 			const double span = end - start;
 			const double scaled = span * fps;
-			double count = std::ceil(std::isfinite(scaled) ? scaled / tempo : span / tempo * fps);
-			if (!std::isfinite(count) || count >= 0x1p53)
+			const double estimate = std::ceil(std::isfinite(scaled) ? scaled / tempo : span / tempo * fps);
+			auto included = [&](uint64_t index) { return SampleFrame(start, index, tempo, fps) < end; };
+			uint64_t lower = 0, upper = maximum;
+			if (std::isfinite(estimate) && estimate < 0x1p53)
+			{
+				const uint64_t n = estimate > 1 ? uint64_t(estimate) : 1;
+				if (!included(n - 1))
+					upper = n - 1;
+				else if (!included(n))
+					return n;
+				else
+					lower = n;
+			}
+			if (included(upper))
 				return 0;
-			return count > 1 ? uint64_t(count) : 1;
+			while (upper - lower > 1)
+			{
+				const uint64_t middle = lower + (upper - lower) / 2;
+				if (included(middle))
+					lower = middle;
+				else
+					upper = middle;
+			}
+			return upper;
 		}
 
 		const char* State() const

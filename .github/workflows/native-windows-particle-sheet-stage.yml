@@ -1,0 +1,239 @@
+name: native windows particle sheet animation baseline
+
+on:
+  push:
+    branches: [particle-cap-baseline]
+    paths:
+      - '.github/workflows/native-windows-particle-sheet-stage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-particle-sheet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      JOBS: "4"
+      QT5_COMMIT: dc2ac680fa9d0ef7b0d9520859593d13951bedea
+      QTBASE_COMMIT: c68297f66533200c9ff626b056d096c78b4b94db
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: verify exact particle sheet animation baseline
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
+          if ((git rev-parse HEAD^1) -ne "c9aec554782779e88e75e40e8d7445d4e53dd0ab") { throw "wrong baseline parent" }
+          $changes=@(git diff --name-only HEAD^1 HEAD)
+          if ($LASTEXITCODE -ne 0) { throw "failed to inspect changes" }
+          $expected=@(".github/workflows/native-particle-sheet-stage.yml",".github/workflows/native-windows-particle-sheet-stage.yml","CppProject/Generated/Scripts56.cpp","tests/mcp_particle_sheet.py")
+          if ($changes.Count -ne $expected.Count -or @($changes | Where-Object { $expected -cnotcontains $_ }).Count -ne 0 -or @($expected | Where-Object { $changes -cnotcontains $_ }).Count -ne 0) { throw "unexpected stage changes: $changes" }
+          if ((git rev-parse HEAD:tests/mcp_particle_sheet.py) -ne "0e640efb177924a3e52250f129afe20a441b0f85") { throw "wrong native fixture" }
+          if ((git rev-parse HEAD:CppProject/Generated/Scripts56.cpp) -ne "2942e406a2a689502372ee1ea91d28ecde5a29fb") { throw "wrong diagnostic source" }
+          if ((git rev-parse HEAD:Assets/Particles/Weather/Rain.miparticles) -ne "3c05b32296748faca448a2659d4073543507c009") { throw "wrong stock particle preset" }
+
+      - name: identify compiler
+        id: compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "DEV_DIR=$env:RUNNER_TEMP\mineimator-dev" >> $env:GITHUB_ENV
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          $tool = (Get-Command cl.exe).Source
+          $hash = (Get-FileHash $tool).Hash.Substring(0, 16)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: qt-static-win2022-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Setup.ps1', 'WinUtils.ps1') }}-v1
+
+      - name: extract dependency sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\Setup.ps1 Sources x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: build static qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\Setup.ps1 Qt x64
+
+      - name: verify static qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qt = "$env:DEV_DIR\Qt\5.15.19"
+          if ((git -C "$qt\qt5" rev-parse HEAD) -ne $env:QT5_COMMIT) { throw "wrong qt revision" }
+          if ((git -C "$qt\qt5\qtbase" rev-parse HEAD) -ne $env:QTBASE_COMMIT) { throw "wrong qtbase revision" }
+          if ((& "$qt\install\bin\qmake.exe" -query QT_VERSION) -ne "5.15.19") { throw "wrong qt version" }
+          foreach ($name in @("Core", "Gui", "Widgets", "Network")) {
+            if (!(Test-Path "$qt\install\lib\Qt5$name.lib")) { throw "missing qt library: $name" }
+            if (Test-Path "$qt\install\bin\Qt5$name.dll") { throw "dynamic qt library: $name" }
+          }
+
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ env.DEV_DIR }}/Qt/5.15.19/qt5
+            ${{ env.DEV_DIR }}/Qt/5.15.19/install
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
+
+      - name: build clean native editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\WinUtils.ps1
+          Import-VisualStudioEnvironment -TargetArchitecture x64
+          foreach ($phase in @("clean")) {
+            $checkout = $env:GITHUB_WORKSPACE
+            $build = Join-Path $env:RUNNER_TEMP "shot-meter-build-$phase"
+            $install = Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            cmake -S "$checkout\CppProject" -B $build -G "Visual Studio 17 2022" -A x64 "-DDEV_DIR=$env:DEV_DIR" -DMINEIMATOR_WORLD_LIFECYCLE_TEST=ON
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config RelWithDebInfo --parallel $env:JOBS
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C RelWithDebInfo --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install $build --config RelWithDebInfo --prefix $install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: actual clean d3d particle sheet animation
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "native-d3d-particle-sheet"
+          if (Test-Path -LiteralPath $root) { throw "fixture root already exists" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,AdapterCompatibility
+          $port=47321
+          foreach ($phase in @("clean")) {
+            $run=Join-Path $root $phase
+            $install=Join-Path $env:RUNNER_TEMP "shot-meter-install-$phase"
+            $app=Join-Path $install "Mine-imator Minions.exe"
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw "editor missing: $phase" }
+            $profile=Join-Path $run "profile"
+            $env:HOME=$profile
+            $env:USERPROFILE=$profile
+            $env:APPDATA=Join-Path $profile "AppData\Roaming"
+            $env:LOCALAPPDATA=Join-Path $profile "AppData\Local"
+            $env:TEMP=Join-Path $profile "temp"
+            $env:TMP=$env:TEMP
+            $env:HOMEDRIVE=[System.IO.Path]::GetPathRoot($profile).TrimEnd('\')
+            $env:HOMEPATH=$profile.Substring($env:HOMEDRIVE.Length)
+            foreach ($path in @($env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TEMP)) {
+              New-Item -ItemType Directory -Path $path -Force | Out-Null
+            }
+            $env:MINEIMATOR_NATIVE_PARTICLE_SHEET_TEST="1"
+            $env:QT_HASH_SEED="0"
+            $env:QT_SCALE_FACTOR="1"
+            $env:QT_AUTO_SCREEN_SCALE_FACTOR="0"
+            $env:ALSOFT_DRIVERS="null"
+            $env:NO_PROXY="127.0.0.1,localhost"
+            foreach ($name in @("MINEIMATOR_MCP_TOKEN","MINEIMATOR_WORLD_ATLAS_TEST","MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS")) {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $stderr=Join-Path $run "editor-error.log"
+            $stdout=Join-Path $run "editor-out.log"
+            $health=Join-Path $run "health.json"
+            $review=Join-Path $run "review.log"
+            $native=Join-Path $install "logs\latest.log"
+            $evidence=Join-Path $run "evidence"
+            $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port","$port","--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try {
+              $clock=[System.Diagnostics.Stopwatch]::StartNew()
+              $lastCompileAt=-1.0
+              $lastCompile=""
+              $lastLogSize=-1L
+              $extended=$false
+              $ready=$false
+              while ($clock.Elapsed.TotalSeconds -lt 600) {
+                if ($proc.HasExited) { throw "native editor exited: $phase $($proc.ExitCode)" }
+                try {
+                  if (Test-Path -LiteralPath $native -PathType Leaf) {
+                    $size=(Get-Item -LiteralPath $native).Length
+                    if ($size -ne $lastLogSize) {
+                      $line=Get-Content -LiteralPath $native -Tail 16 -ErrorAction Stop |
+                        Where-Object { $_ -match '\bCompiling \S+ \((vs|ps|gs|cs|hs|ds)_\d+_\d+\)' } |
+                        Select-Object -Last 1
+                      $lastLogSize=$size
+                      if ($line -and $line -ne $lastCompile) {
+                        $lastCompile=$line
+                        $lastCompileAt=$clock.Elapsed.TotalSeconds
+                      }
+                    }
+                  }
+                } catch {
+                  Write-Verbose "native shader progress read deferred: $phase"
+                }
+                curl.exe --noproxy '*' -fs --max-time 2 "http://127.0.0.1:$port/health" -o $health 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  try { $h=Get-Content -Raw -LiteralPath $health | ConvertFrom-Json } catch { $h=$null }
+                  if ($null -ne $h -and $h.ok -eq $true -and $h.app -eq "Mine-imator" -and $h.port -eq $port -and $h.assets_ready -eq $true -and $h.window_state -eq "") {
+                    $ready=$true
+                    break
+                  }
+                }
+                if ($clock.Elapsed.TotalSeconds -ge 240) {
+                  if ($lastCompileAt -lt 0 -or ($clock.Elapsed.TotalSeconds - $lastCompileAt) -gt 120) {
+                    throw "native D3D readiness stalled without recent shader compile progress: $phase ($lastCompile)"
+                  }
+                  if (!$extended) {
+                    Write-Host "native D3D cold shader compile still active after 240s: $phase ($lastCompile)"
+                    $extended=$true
+                  }
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (!$ready) { throw "native D3D readiness hard limit 600s exceeded: $phase ($lastCompile)" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              $test=Join-Path $env:GITHUB_WORKSPACE "tests\mcp_particle_sheet.py"
+              $python=(Get-Command python.exe).Source
+              & $python $test --disposable-editor $port --output-directory $evidence --preset (Join-Path $env:GITHUB_WORKSPACE "Assets\Particles\Weather\Rain.miparticles") --native-log $stderr 2>&1 | Tee-Object -FilePath $review
+              if ($LASTEXITCODE -ne 0) { throw "native particle sheet animation $phase fixture failed: $LASTEXITCODE" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native particle sheet animation disabled finish, pre-terminal, explicit clear and reopen verified")) { throw "missing native positive controls" }
+              if (!(Get-Content -Raw -LiteralPath $review).Contains("native simultaneous particle sheet animation completion clears every finished particle")) { throw "missing native expiry evidence" }
+              if ($proc.HasExited) { throw "native editor exited after fixture: $phase" }
+              $startup=Get-Content -Raw -LiteralPath $native
+              if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual D3D11 startup: $phase" }
+              Write-Host "native D3D11 particle sheet animation $phase passed"
+            } finally {
+              if (!$proc.HasExited) {
+                $proc.Kill()
+                if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit: $phase" }
+              }
+              if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination (Join-Path $run "native.log") }
+              Get-Content -LiteralPath $stderr -Tail 120 -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: save native d3d clean evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-d3d-particle-sheet
+          path: |
+            ${{ runner.temp }}/native-d3d-particle-sheet/*/*.log
+            ${{ runner.temp }}/native-d3d-particle-sheet/*/health.json
+            ${{ runner.temp }}/native-d3d-particle-sheet/*/evidence/**/*.png
+            ${{ runner.temp }}/native-d3d-particle-sheet/*/evidence/**/*.json
+          if-no-files-found: warn

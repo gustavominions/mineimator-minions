@@ -6,6 +6,7 @@
 #include "Compress.hpp"
 #include "NBT.hpp"
 #include "Render/Mesh.hpp"
+#include <chrono>
 
 namespace CppProject
 {
@@ -80,6 +81,12 @@ namespace CppProject
 
 	void Region::Load(const WorldBox& box, SchematicExport* schematic)
 	{
+		previewLoadProfile = {};
+		using ProfileClock = std::chrono::steady_clock;
+		auto elapsed = [](ProfileClock::time_point begin, ProfileClock::time_point end) {
+			return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
+		};
+		const auto readBegin = ProfileClock::now();
 		// Check region box with given selection
 		WorldBox regionBox(pos + WorldVec(0, CHUNK_HEIGHT_MIN, 0), pos + WorldVec(REGION_SIZE, CHUNK_HEIGHT_MAX, REGION_SIZE));
 		if (schematic && schematic->exportOnly)
@@ -298,7 +305,10 @@ namespace CppProject
 		// Create meshes for preview
 		if (!box.active)
 		{
+			const auto generateBegin = ProfileClock::now();
+			previewLoadProfile.readNs = elapsed(readBegin, generateBegin);
 			GeneratePreview(FIRST);
+			previewLoadProfile.generateNs = elapsed(generateBegin, ProfileClock::now());
 
 			// Update neighbors
 			if (Region* right = Find(x + 1, z, LOADED))

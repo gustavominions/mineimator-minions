@@ -2,6 +2,9 @@
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
+#include <chrono>
+#include <atomic>
+#include <new>
 
 namespace CppProject
 {
@@ -272,8 +275,22 @@ namespace CppProject
 				delete section;
 	}
 
+	static std::atomic_int previewTriangleVariant{0};
+
+	void Chunk::SetPreviewTriangleBenchmark(int variant)
+	{
+		previewTriangleVariant.store(variant, std::memory_order_relaxed);
+	}
+
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		previewMeshProfile = {};
+		using ProfileClock = std::chrono::steady_clock;
+		auto elapsed = [](ProfileClock::time_point begin, ProfileClock::time_point end) {
+			return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
+		};
+		const auto prepBegin = ProfileClock::now();
+		const int variant = previewTriangleVariant.load(std::memory_order_relaxed);
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -404,22 +421,44 @@ namespace CppProject
 					if (section->preview.hasBlocks && (m != Region::TRANSPARENT || section->preview.hasTransparent))
 					{
 						mesh.faceData[s] = PreparePreviewData(scratch[m].faceData[s], faceDataSizeTotal);
+						previewMeshProfile.faceBytes += uint64_t(faceDataSizeTotal) * sizeof(FaceData);
 
 						// Allocate vertex data for this section and next (to support Y=16 vertices outside section)
 						if (!mesh.vertexData[s])
+						{
 							mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
+							previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
+						}
 
 						mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
+						previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
 					}
 				}
 			}
 		}
 
+		const auto faceBegin = ProfileClock::now();
+		previewMeshProfile.prepNs = elapsed(prepBegin, faceBegin);
 		// Generate block faces
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
 				if (section->preview.hasBlocks)
 					section->GenerateFaces(mode, startPos, endPos);
+
+		const auto inspectBegin = ProfileClock::now();
+		previewMeshProfile.faceNs = elapsed(faceBegin, inspectBegin);
+		for (const Mesh& mesh : meshes)
+		{
+			for (int s = 0; s < CHUNK_SECTIONS; ++s)
+				if (mesh.faceData[s] && !mesh.faceDirections[s])
+					previewMeshProfile.deadFaceBytes += uint64_t(faceDataSizeTotal) * sizeof(FaceData);
+			for (int s = 0; s <= CHUNK_SECTIONS; ++s)
+				if (mesh.vertexData[s] && !(s < CHUNK_SECTIONS && mesh.faceDirections[s]) &&
+					!(s > 0 && mesh.faceDirections[s - 1]))
+					previewMeshProfile.deadVertexBytes += uint64_t(vertexDataSizeTotal) * sizeof(VertexData);
+		}
+		const auto triangleBegin = ProfileClock::now();
+		previewMeshProfile.inspectNs = elapsed(inspectBegin, triangleBegin);
 
 		for (Mesh& mesh : meshes)
 		{
@@ -436,14 +475,35 @@ namespace CppProject
 				const Section* section = sections[s];
 				const bool boundary = section && !section->preview.blockStyleIndices.Size() &&
 					!(section->preview.singleState.IsWaterlogged() && !section->preview.singleState.IsBlock());
-				auto generate = [&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
-					GenerateFaceTriangles(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+				auto scan = [&](auto generate) {
+					if (boundary)
+						ScanPreviewFaces<true>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
+					else
+						ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
 				};
 				static_assert(RIGHT == 0 && LEFT == 1 && TOP == 2 && BOTTOM == 3 && FRONT == 4 && BACK == 5);
-				if (boundary)
-					ScanPreviewFaces<true>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
-				else
-					ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
+				switch (variant)
+				{
+				case 1:
+					scan([&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+						GenerateFaceTrianglesTrial<true, false>(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+					});
+					break;
+				case 2:
+					scan([&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+						GenerateFaceTrianglesTrial<false, true>(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+					});
+					break;
+				case 3:
+					scan([&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+						GenerateFaceTrianglesTrial<true, true>(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+					});
+					break;
+				default:
+					scan([&](unsigned dir, const FaceData& face, unsigned x, unsigned y, unsigned z) {
+						GenerateFaceTriangles(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
+					});
+				}
 			}
 
 			// Release views before another chunk reuses the worker storage
@@ -453,6 +513,7 @@ namespace CppProject
 			for (VertexData*& data : mesh.vertexData)
 				data = nullptr;
 		}
+		previewMeshProfile.triangleNs = elapsed(triangleBegin, ProfileClock::now());
 	}
 
 	void Chunk::GenerateFaceTriangles(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
@@ -546,6 +607,135 @@ namespace CppProject
 
 			else // Unique, add new
 				index[c] = mesh.vertices.Append({ regionPos + vertPos, blockData });
+		}
+
+		// Add indices for two triangles
+		uint32_t* indices = mesh.indices.heap.data + mesh.indices.size;
+		indices[0] = index[0];
+		indices[1] = index[1];
+		indices[2] = index[2];
+		indices[3] = index[2];
+		indices[4] = index[3];
+		indices[5] = index[0];
+		mesh.indices.size += 6;
+	}
+
+	template<bool Greedy, bool Direct>
+	void Chunk::GenerateFaceTrianglesTrial(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
+	{
+		const uint32_t& blockData = face.blockData[dir];
+
+		// Make face as big as possible by merging with identical data
+		WorldVec faceOffset = { 0, 0, 0 };
+		WorldVec pos = { x, y, z };
+
+		if constexpr (Greedy)
+		{
+			const auto extent = MergePreviewFaces(mesh.faceData, dir, blockData, x, y, z,
+				startPos.x, endPos.x, startPos.z, endPos.z, CHUNK_HEIGHT_SIZE);
+			faceOffset = { IntType(extent.x - 1), IntType(extent.y - 1), IntType(extent.z - 1) };
+		}
+		else
+		{
+			// Returns whether the current data is equal to another face at a given position in the chunk
+			auto faceMatch = [&](const WorldVec& pos, uint32_t*& outBlockData)
+			{
+				if (pos.x < startPos.x || pos.y < 0 || pos.z < startPos.z ||
+					pos.x == endPos.x || pos.y >= CHUNK_HEIGHT_SIZE || pos.z == endPos.z)
+					return false;
+
+				uint8_t sectionIndex = pos.y / SECTION_SIZE;
+				if (!mesh.faceData[sectionIndex]) // No faces in target section
+					return false;
+
+				uint16_t faceDataIndex = (pos.y & SECTION_SIZEM1) * faceDataSizeXZ + (pos.z - startPos.z) * faceDataSizeX + (pos.x - startPos.x);
+				outBlockData = &mesh.faceData[sectionIndex][faceDataIndex].blockData[dir];
+				
+				return *outBlockData == blockData;
+			};
+
+			// Resize in first direction
+			uint8_t d0;
+			for (d0 = 1; d0 < SECTION_SIZE; d0++)
+			{
+				WorldVec offset = blockFaceMergeVec[dir][0] * d0;
+				uint32_t* offsetBlockData = nullptr;
+				if (!faceMatch(pos + offset, offsetBlockData))
+					break;
+			
+				*offsetBlockData = 0; // Erase data of face
+				faceOffset = offset;
+			}
+			
+			// Resize in second direction
+			uint32_t* offsetBlockData[SECTION_SIZE];
+			for (uint8_t d1 = 1, d2; d1 < SECTION_SIZE; d1++)
+			{
+				WorldVec offset = blockFaceMergeVec[dir][1] * d1;
+				BoolType exit = false;
+				
+				for (d2 = 0; d2 < d0; d2++) // Check faces in first direction
+				{
+					if (!faceMatch(pos + offset, offsetBlockData[d2]))
+					{
+						exit = true;
+						break;
+					}
+					offset = offset + blockFaceMergeVec[dir][0];
+				}
+				
+				if (exit)
+					break;
+				
+				for (uint8_t b = 0; b < d2; b++) // Erase data of row faces
+					*(offsetBlockData[b]) = 0;
+				
+				faceOffset = faceOffset + blockFaceMergeVec[dir][1];
+			}
+
+		}
+
+		// Reserve a full quad with geometric growth, without clearing append-only storage
+		if (mesh.vertices.heap.Size() < mesh.vertices.Size() + 4)
+			mesh.vertices.heap.Alloc(std::max(mesh.vertices.Size() + 4, std::max(IntType(256), mesh.vertices.heap.Size() * 2)), false);
+
+		if (mesh.indices.heap.Size() < mesh.indices.Size() + 6)
+			mesh.indices.heap.Alloc(std::max(mesh.indices.Size() + 6, std::max(IntType(384), mesh.indices.heap.Size() * 2)), false);
+
+		auto appendVertex = [&](const WorldVec& vertPos) {
+			if constexpr (Direct)
+			{
+				const auto pos = regionPos + vertPos;
+				const uint32_t packed = (pos.x << 20) | ((pos.y - CHUNK_HEIGHT_MIN) << 10) | pos.z;
+				const IntType index = mesh.vertices.size;
+				new (mesh.vertices.heap.data + index) WorldVertex(packed, blockData);
+				++mesh.vertices.size;
+				return uint32_t(index);
+			}
+			else
+				return uint32_t(mesh.vertices.Append({ regionPos + vertPos, blockData }));
+		};
+
+		// Add vertices of face
+		uint32_t index[4];
+		WorldVec faceSize = faceOffset + 1;
+		for (uint8_t c = 0; c < 4; c++)
+		{
+			const WorldVec& cornerVec = blockFaceOffset[dir][c];
+			WorldVec vertPos = pos + cornerVec * faceSize;
+			IntType vertexDataIndex = (vertPos.y & SECTION_SIZEM1) * vertexDataSizeXZ + (vertPos.z - startPos.z) * vertexDataSizeX + (vertPos.x - startPos.x);
+			VertexData& vertexData = mesh.vertexData[vertPos.y / SECTION_SIZE][vertexDataIndex];
+
+			if (!vertexData.blockData) // First use of vertex
+			{
+				vertexData.blockData = blockData;
+				vertexData.index = index[c] = appendVertex(vertPos);
+			}
+			else if (vertexData.blockData == blockData) // Re-use vertex
+				index[c] = vertexData.index;
+
+			else // Unique, add new
+				index[c] = appendVertex(vertPos);
 		}
 
 		// Add indices for two triangles

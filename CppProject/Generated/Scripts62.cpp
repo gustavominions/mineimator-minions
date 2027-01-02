@@ -1053,7 +1053,16 @@ namespace CppProject
 			{
 				const QString linked=value_get_string(DsMap(map).Value(StringType("generated_apple_template"))).ToStr().QStr();
 				if (SceneryAttachment::ValidOwnerId(linked))
-					self->generated_apple_template=linked;
+					self->generated_frame_templates.insert("apple",linked);
+				const auto links=DsMap(map).Value(StringType("generated_frame_templates"));
+				if (ds_map_valid(links))
+					for (auto key=ds_map_find_first(links.ToInt());!is_undefined(key);key=ds_map_find_next(links.ToInt(),key))
+					{
+						const auto name=key.ToStr().QStr();
+						const auto id=value_get_string(DsMap(links.ToInt()).Value(key)).ToStr().QStr();
+						if (name!="apple" && SceneryAttachment::SupportedItem(name) && SceneryAttachment::ValidOwnerId(id))
+							self->generated_frame_templates.insert(name,id);
+					}
 			}
 			if (self->type == e_temp_type_CHARACTER || self->type == e_temp_type_EQUIPMENT || self->type == e_temp_type_SPECIAL_BLOCK || self->type == e_temp_type_MODEL_PART)
 			{

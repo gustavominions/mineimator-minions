@@ -417,6 +417,40 @@ jobs:
           done
           grep -F 'native filled frame actual import redo, filter, re-extract and reopen passed' "$root/bench.log"
 
+      - name: native plain frame actual import
+        if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/editor-smoke/plain-frame-history"
+          mkdir -p "$root"/{home,config,cache,data,runtime,temp}
+          chmod 700 "$root/runtime"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+          export XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data"
+          export XDG_RUNTIME_DIR="$root/runtime" TMPDIR="$root/temp"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_QPA_PLATFORM=xcb
+          export QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS MINEIMATOR_WORLD_ATLAS_TEST
+          python3 "$GITHUB_WORKSPACE/tests/native_plain_frame_fixture.py" "$root"
+          cd "$GITHUB_WORKSPACE/build-editor"
+          status=0
+          MINEIMATOR_NATIVE_PLAIN_FRAME_ROOT="$root" timeout 240 xvfb-run -a -e "$root/xvfb.log" \
+            -s "-screen 0 1280x720x24 -nolisten tcp +extension GLX" "$PWD/Mine-imator" --gfx gl --no-mcp > "$root/bench.log" 2>&1 || status=$?
+          cat "$root/bench.log"
+          if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$root/native-diagnostics.log"; fi
+          test "$status" = 0 || exit "$status"
+          for layout in sync async; do
+            for stage in import redo reopen filter-undo re-extract duplicate-undo final-reopen; do
+              test "$(grep -Fxc "PLAIN_FRAME case=$layout stage=$stage frames=3 apple=1 diamond=1 empty=1 mount=1 positions=1 source=1 exact=1" "$root/bench.log")" = 1
+            done
+            test "$(grep -Fxc "PLAIN_FRAME_UNDO case=$layout counts=1" "$root/bench.log")" = 1
+            test "$(grep -Fxc "PLAIN_FRAME_REOPEN case=$layout ids=1 source=1" "$root/bench.log")" = 1
+            test "$(grep -Fxc "PLAIN_FRAME_EXTENDED case=$layout filter=1 reextract=1 duplicate=1 authored=1 reopen=1 negatives=1" "$root/bench.log")" = 1
+          done
+          test "$(grep -Fxc 'PLAIN_FRAME_RESULT exact=1' "$root/bench.log")" = 1
+          test "$(grep -Fxc 'native plain frame actual import and lifecycle exact passed' "$root/bench.log")" = 1
+          test "$(grep -c '^PLAIN_FRAME case=' "$root/bench.log")" = 14
+
       - name: native smoke bake failure and recovery
         if: env.QA_NATIVE_TESTS == 'true' && env.QA_SCOPE == 'full'
         timeout-minutes: 5

@@ -418,9 +418,9 @@ namespace CppProject
 	void block_animate(ScopeAny self, IntType root)
 	{
 		const auto* source=ObjTypeOpt(obj_block_tl,self->id);
-		const int appleRotation=source?source->frame_apple_rotation:-1;
-		auto* apple=appleRotation>=0?SceneryAttachment::AppleForGeneration(ObjTypeOpt(obj_timeline,root)):nullptr;
-		if (appleRotation>=0 && !apple)
+		const int itemRotation=source?source->frame_item_rotation:-1;
+		auto* attachment=itemRotation>=0?SceneryAttachment::ItemForGeneration(ObjTypeOpt(obj_timeline,root),source->frame_item_name):nullptr;
+		if (itemRotation>=0 && !attachment)
 			return;
 		const IntType created=(new obj_timeline)->id;
 		withOne (obj_timeline, created, self->id)
@@ -511,7 +511,7 @@ namespace CppProject
 				global::pattern_update.Arr().Append(self->id);
 			}
 		}
-		if (apple)
+		if (attachment)
 		{
 			auto* frame=ObjTypeOpt(obj_timeline,created);
 			auto* part=frame?ObjTypeOpt(obj_timeline,tl_part_find(ScopeAny(frame->id),StringType("item_frame")).ToInt()):nullptr;
@@ -521,8 +521,8 @@ namespace CppProject
 			if (frame && part && frame->model_name==StringType("item_frame") && part->part_of==frame->id &&
 				part->model_part_name==StringType("item_frame") && ds_list_size(frame->part_list)==1)
 			{
-				item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(apple->id)));
-				if (item && item->has_temp && item->temp==apple->id && item->part_of==null_)
+				item=ObjTypeOpt(obj_timeline,temp_animate(ScopeAny(attachment->id)));
+				if (item && item->has_temp && item->temp==attachment->id && item->part_of==null_)
 				{
 					const VarType action=tl_get_parent_action(ScopeAny(item->id),part->id);
 					if (is_array(action) && action.Value(e_parent_action_TARGET)==part->id &&
@@ -532,8 +532,8 @@ namespace CppProject
 					{
 						item->animated=false;
 						tl_set_parent(ScopeAny(item->id),part->id,-IntType(1),false,null_,true);
-						item->value_default[e_value_ROT_Y]=-45*appleRotation;
-						item->value[e_value_ROT_Y]=-45*appleRotation;
+						item->value_default[e_value_ROT_Y]=-45*itemRotation;
+						item->value[e_value_ROT_Y]=-45*itemRotation;
 						item->update_matrix=true;
 						tl_update_values(ScopeAny(item->id));
 						mounted=item->parent==part->id && item->rot_point_custom>0 &&

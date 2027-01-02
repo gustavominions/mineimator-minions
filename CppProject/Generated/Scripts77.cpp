@@ -813,7 +813,7 @@ namespace CppProject
 		{
 			case 78: // open
 			{
-				static_cast<obj_resource*>(Obj(self->id))->has_source_apple_frames=false;
+				static_cast<obj_resource*>(Obj(self->id))->source_frame_items.clear();
 				StringType fn;
 				if (sBool(scenery_models_reload))
 					fn = global::_app->project_folder + /*"/"*/ STR(17) + sVar(filename);
@@ -896,8 +896,12 @@ namespace CppProject
 					if (entitytype == /*""*/ STR(0))
 						continue;
 					const auto entity=static_cast<obj_builder*>(Obj(global::mc_builder))->sch_entities.Value(i);
-					if (array_length(entity)>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
-						static_cast<obj_resource*>(Obj(self->id))->has_source_apple_frames=true;
+					if (array_length(entity)>7 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
+					{
+						const auto name=entity.Value(IntType(7)).ToStr().QStr();
+						auto& items=static_cast<obj_resource*>(Obj(self->id))->source_frame_items;
+						if (!items.contains(name)) items.append(name);
+					}
 					DsMap(sVar(scenery_tl_types_count_map))[entitytype] = value_get_real(DsMap(sVar(scenery_tl_types_count_map)).Value(entitytype), IntType(0)) + IntType(1);
 					static_cast<obj_builder*>(Obj(global::mc_builder))->sch_timeline_amount++;
 				}
@@ -1018,8 +1022,11 @@ namespace CppProject
 						{
 							self->model_name = entity.Value(IntType(0));
 							self->model_state = entity.Value(IntType(1));
-							if (array_length(entity)>6 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
-								self->frame_apple_rotation=entity.Value(IntType(6)).ToInt();
+							if (array_length(entity)>7 && entity.Value(IntType(6)).ToInt()>=0 && entity.Value(IntType(6)).ToInt()<=7)
+							{
+								self->frame_item_rotation=entity.Value(IntType(6)).ToInt();
+								self->frame_item_name=entity.Value(IntType(7)).ToStr().QStr();
+							}
 							self->animated = false;
 							self->animated_parts = ArrType::From({});
 							self->block_build_name = /*""*/ STR(0);
@@ -1155,7 +1162,7 @@ namespace CppProject
 				sBool(ready) = true;
 				auto* attachmentResource=static_cast<obj_resource*>(Obj(self->id));
 				auto* attachmentHistory=ObjTypeOpt(obj_history,attachmentResource->scenery_import_hobj.ToInt());
-				if (attachmentHistory && attachmentResource->has_source_apple_frames)
+				if (attachmentHistory && !attachmentResource->source_frame_items.isEmpty())
 				{
 					obj_template* owner=nullptr;
 					bool ambiguous=false;
@@ -1167,7 +1174,7 @@ namespace CppProject
 							owner=t;
 						}
 					if (owner && !ambiguous)
-						SceneryAttachment::CreateImportApple(owner,attachmentResource,attachmentHistory,true);
+						SceneryAttachment::CreateImportItems(owner,attachmentResource,attachmentHistory,true);
 				}
 				if (sVar(type) == e_res_type_FROM_WORLD)
 					res_update_display_name(self);

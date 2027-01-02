@@ -829,18 +829,18 @@ namespace CppProject
 	{
 		idVar(to, type) = sVar(type);
 		idVar(to, name) = sVar(name);
-		QString association;
+		QMap<QString,QString> association;
 		if (sVar(type)==e_temp_type_SCENERY)
 		{
 			if (const auto* source=ObjTypeOpt(obj_template,self->id))
-				association=source->generated_apple_template;
+				association=source->generated_frame_templates;
 			else if (const auto* source=ObjTypeOpt(obj_history_save,self->id))
-				association=source->generated_apple_template;
+				association=source->generated_frame_templates;
 		}
 		if (auto* dest=ObjTypeOpt(obj_template,to.ToInt()))
-			dest->generated_apple_template=association;
+			dest->generated_frame_templates=association;
 		else if (auto* dest=ObjTypeOpt(obj_history_save,to.ToInt()))
-			dest->generated_apple_template=association;
+			dest->generated_frame_templates=association;
 		switch ((IntType)(sVar(type)))
 		{
 			case e_temp_type_CHARACTER:

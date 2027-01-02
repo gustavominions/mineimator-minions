@@ -356,10 +356,11 @@ namespace CppProject
 						waterlogged = (props->String("waterlogged") == "true");
 				}
 
-				blockStylePalette.Append({
-					Preview::filteredMcBlockIdStyleIndexMap.value(id),
-					(waterlogged || World::filteredMcBlockIdWaterloggedMap.value(id, false))
-				});
+				waterlogged = waterlogged || World::filteredMcBlockIdWaterloggedMap.value(id, false);
+				if (waterlogged && Builder::mcBlockIdObjMap.contains(id) && !Builder::filteredMcBlockIdObjMap.contains(id))
+					waterlogged = false;
+
+				blockStylePalette.Append({ Preview::filteredMcBlockIdStyleIndexMap.value(id), waterlogged });
 			};
 
 			NbtTag* paletteTag = nbt->value.value(paletteName);

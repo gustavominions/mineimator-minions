@@ -1794,3 +1794,49 @@ jobs:
             ${{ runner.temp }}/path-filter-clean.*/fixtures/path-filter-*/**/level.dat
             ${{ runner.temp }}/editor-ctest-inventory.log
           if-no-files-found: warn
+
+      - name: native water filter validation
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/water-filter-clean.XXXXXX")
+          mkdir -p "$run"/{home,config,cache,data,runtime,fixtures}
+          chmod 700 "$run/runtime"
+          export HOME="$run/home" XDG_CONFIG_HOME="$run/config"
+          export XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$run/data"
+          export XDG_RUNTIME_DIR="$run/runtime" QT_QPA_PLATFORM=xcb TMPDIR="$run/fixtures"
+          export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null QT_HASH_SEED=0 QT_SCALE_FACTOR=1 QT_AUTO_SCREEN_SCALE_FACTOR=0
+          export MINEIMATOR_RENDER_QUEUE_MANIFEST="$run/queue.json"
+          unset MINEIMATOR_MCP_TOKEN MINEIMATOR_WORLD_ATLAS_TEST MINEIMATOR_RETAIN_NATIVE_POINT_ATLAS
+          display_args="-screen 0 1280x720x24 -nolisten tcp +extension GLX"
+          xvfb-run -a -e "$run/xvfb-glx.log" -s "$display_args" glxinfo -B
+          cd "$GITHUB_WORKSPACE/build-editor"
+          status=0
+          MINEIMATOR_NATIVE_WATER_FILTER_TEST=1 MINEIMATOR_RETAIN_WATER_FILTER=1 timeout 600 xvfb-run -a -e "$run/xvfb.log" -s "$display_args" \
+            "$PWD/Mine-imator" --gfx gl --no-mcp > "$run/editor.log" 2>&1 || status=$?
+          tail -240 "$run/editor.log"
+          test "$status" = 0
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=all wet_block=1 wet_water=1 dry_block=1 dry_water=0 water_block=1 floor=1 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=remove-slab wet_block=0 wet_water=0 dry_block=0 dry_water=0 water_block=1 floor=1 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=keep-water wet_block=0 wet_water=0 dry_block=0 dry_water=0 water_block=1 floor=0 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=remove-water wet_block=1 wet_water=0 dry_block=1 dry_water=0 water_block=0 floor=1 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=keep-slab wet_block=1 wet_water=0 dry_block=1 dry_water=0 water_block=0 floor=0 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_CASE case=keep-both wet_block=1 wet_water=1 dry_block=1 dry_water=0 water_block=1 floor=0 raw=1 coordinates=1 source=1 exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'WATER_FILTER_RESULT exact=1' "$run/editor.log")" = 1
+          test "$(grep -Fxc 'native water filter exact passed' "$run/editor.log")" = 1
+          test "$(grep -c '^WATER_FILTER_CASE case=' "$run/editor.log")" = 6
+          ! grep -F 'native water filter failed:' "$run/editor.log"
+      - name: save native gl water filter evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-water-filter-clean
+          path: |
+            ${{ runner.temp }}/water-filter-clean.*/*.log
+            ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/*.schem
+            ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/*.mca
+            ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/*.miproject
+            ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/*.png
+            ${{ runner.temp }}/water-filter-clean.*/fixtures/water-filter-*/**/level.dat
+            ${{ runner.temp }}/editor-ctest-inventory.log
+          if-no-files-found: warn

@@ -420,7 +420,12 @@ namespace CppProject
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
 				if (section->preview.hasBlocks)
-					section->GenerateFaces(mode, startPos, endPos);
+					{
+					if (!section->preview.blockStyleIndices.Size() && section->preview.singleState.IsBlock())
+						section->GenerateFacesUniform(mode, startPos, endPos);
+					else
+						section->GenerateFaces(mode, startPos, endPos);
+				}
 
 		for (Mesh& mesh : meshes)
 		{

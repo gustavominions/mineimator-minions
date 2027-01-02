@@ -12,6 +12,7 @@ import sys
 import zlib
 
 MAX_REPLY = 16 * 1024 * 1024
+REVIEW_PASSES = ("depth", "normal", "shadows")
 
 
 def require(ok, message):
@@ -193,6 +194,11 @@ def review(opts):
     require(64 <= opts.width <= 1280 and 64 <= opts.height <= 720, "review resolution must be within 64x64 and 1280x720")
     require(1 <= opts.samples <= 16 and (opts.renderer == "realistic" or opts.samples == 1), "invalid review sample count")
 
+    passes = getattr(opts, "render_pass", [])
+    require(len(passes) == len(set(passes)) and all(name in REVIEW_PASSES for name in passes),
+            "choose distinct supported render passes")
+    require(not passes or opts.renderer != "quick", "render pass review requires standard or realistic rendering")
+
     regions = parse_meter_regions(getattr(opts, "meter_region", []), opts.width, opts.height)
     image_module = None
     if regions:
@@ -303,6 +309,7 @@ def review(opts):
                       "native": native}
     images = []
     rows = []
+    pass_rows = []
     for i, frame in enumerate(frames):
         meta, content = call("render_camera_frame", camera_save_id=opts.camera, frame=frame,
                              width=opts.width, height=opts.height, renderer=opts.renderer,
@@ -317,12 +324,36 @@ def review(opts):
             row["meter_regions"] = meter_frame(png, meta, regions, image_module)
         rows.append(row)
         images.append((filename, png))
+        if passes:
+            require(snapshot() == before, "native editor changed before render pass review")
+            diagnostics = []
+            for name in passes:
+                pass_meta, pass_content = call("render_camera_frame", camera_save_id=opts.camera, frame=frame,
+                                               width=opts.width, height=opts.height, renderer=opts.renderer,
+                                               samples=opts.samples, render_pass=name, scopes=True, tone_histogram=True)
+                require(len(pass_content) == 1 and pass_content[0]["type"] == "image" and
+                        pass_content[0]["mimeType"] == "image/png", "missing native render pass image")
+                pass_png = base64.b64decode(pass_content[0]["data"], validate=True)
+                verify_frame(pass_meta, pass_png, opts.camera, frame, opts.width, opts.height)
+                require(pass_meta.get("render_pass") == name and pass_meta["samples"] == meta["samples"],
+                        "unexpected native render pass or sample count")
+                pass_filename = f"frame-{i + 1:02}-{name}.png"
+                diagnostics.append({"pass": name, "file": pass_filename,
+                                    "sha256": hashlib.sha256(pass_png).hexdigest(), "native": pass_meta})
+                images.append((pass_filename, pass_png))
+                require(snapshot() == before, "native editor changed during render pass review")
+            pass_rows.append({"frame": frame, "passes": diagnostics})
 
     require(snapshot() == before, "native editor changed during shot review")
     report = {"version": 1, "project": before[0]["project_name"], "project_changed": before[0]["project_changed"],
               "camera_save_id": opts.camera, "requested_frames": frames,
               "render": {"width": opts.width, "height": opts.height, "renderer": opts.renderer, "samples": opts.samples},
               "shot_context": before[1], "frames": rows}
+    if passes:
+        report["render_passes"] = {
+            "requested": passes, "frames": pass_rows,
+            "method": "separate native renders at the same explicit camera id, frame and requested render settings",
+            "encoding": "native display-encoded diagnostic pngs, not metric depth, linear lighting or simultaneous buffers"}
     if motion is not None:
         require(motion_state(targets) == target_before, "native motion targets changed during shot review")
         report["motion"] = motion
@@ -354,6 +385,8 @@ def main():
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--renderer", choices=("quick", "standard", "realistic"), default="standard")
     parser.add_argument("--samples", type=int, default=1)
+    parser.add_argument("--render-pass", action="append", choices=REVIEW_PASSES, default=[],
+                        help="include an explicit native display-encoded diagnostic pass; repeat for distinct passes")
     parser.add_argument("--motion-target", action="append", default=[], metavar="SAVE_ID",
                         help="include native world motion samples for this timeline; repeat for multiple targets")
     parser.add_argument("--speed-spike-threshold", type=float, help="world units per second; 0 disables detection")

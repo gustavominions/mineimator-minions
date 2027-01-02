@@ -18,6 +18,7 @@
 #include "Render/CameraLensService.hpp"
 #include <algorithm>
 #include <vector>
+#include <QHash>
 
 namespace CppProject
 {
@@ -616,6 +617,48 @@ namespace CppProject
 		return 0.0;
 	}
 	
+	struct ProjectItemSlotIndex
+	{
+		const ArrType& sheets;
+		QHash<IntType, IntType> byName;
+		bool built = false, valid = true;
+
+		IntType Find(const VarType& name)
+		{
+			if (!name.IsString())
+				return minecraft_assets_texture_picker_slot_find(name, sheets);
+			if (!built)
+			{
+				built = true;
+				IntType inventory = 0;
+				for (IntType i = 0; i < sheets.Size(); ++i)
+				{
+					const auto* list = FindList(sheets.Value(i).ToInt());
+					if (!list) { valid = false; break; }
+					inventory += list->vec.size();
+				}
+				if (valid)
+				{
+					byName.reserve(inventory);
+					IntType slot = 0;
+					for (IntType i = 0; i < sheets.Size() && valid; ++i)
+					{
+						const auto* list = FindList(sheets.Value(i).ToInt());
+						for (const auto& entry : list->vec)
+						{
+							if (!entry.value.IsString()) { valid = false; break; }
+							const IntType id = entry.value.Str().GetId();
+							if (!byName.contains(id))
+								byName.insert(id, slot);
+							++slot;
+						}
+					}
+				}
+			}
+			return valid ? byName.value(name.Str().GetId(), -1) : minecraft_assets_texture_picker_slot_find(name, sheets);
+		}
+	};
+
 	void project_load_update(ScopeAny self)
 	{
 		withAll (obj_resource, self->id)
@@ -675,6 +718,8 @@ namespace CppProject
 			
 			tl_update_list(self);
 		}
+		const auto& itemSheets = static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list;
+		ProjectItemSlotIndex itemSlots{itemSheets};
 		withAll (obj_timeline, self->id)
 		{
 			if (!self->loaded)
@@ -719,9 +764,9 @@ namespace CppProject
 					withOne (obj_keyframe, DsList(self->keyframe_list).Value(i), self->id)
 					{
 						if (self->value.Value(e_value_ITEM_NAME) != /*""*/ STR(0))
-							self->value[e_value_ITEM_SLOT] = minecraft_assets_texture_picker_slot_find(self->value.Value(e_value_ITEM_NAME), static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list);
+							self->value[e_value_ITEM_SLOT] = itemSlots.Find(self->value.Value(e_value_ITEM_NAME));
 						if (self->value.Value(e_value_ITEM_SLOT) < IntType(0))
-							self->value[e_value_ITEM_SLOT] = minecraft_assets_texture_picker_slot_find(default_item, static_cast<obj_minecraft_assets*>(Obj(global::mc_assets))->item_texture_list);
+							self->value[e_value_ITEM_SLOT] = itemSlots.Find(default_item);
 					}
 					
 				}

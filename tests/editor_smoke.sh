@@ -202,6 +202,8 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" != render-export ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_playback_tempo.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_animation_clip.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_pack_persistence.py" --disposable-editor "$port" --legacy-fixture-directory "$smoke/legacy-pack-fixture"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_item_slot_roundtrip.py" --disposable-editor "$port" --output-directory "$smoke/item-slot-roundtrip" | tee "$smoke/item-slot-roundtrip.log"
+  grep -F 'native item inventory first match, missing fallback, exact reopen and undo verified' "$smoke/item-slot-roundtrip.log"
 fi
 if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_world_export.py" --disposable-editor "$port"

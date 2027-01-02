@@ -223,6 +223,7 @@ if [ "$ASSET_TESTS" = true ] && [ "$QA_SCOPE" = full ]; then
   python3 "$GITHUB_WORKSPACE/tests/mcp_camera_occlusion_surface.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_planar_mirror_render.py" --disposable-editor "$port" --output-directory "$smoke/planar-mirror-render"
   python3 "$GITHUB_WORKSPACE/tests/mcp_planar_mirror_clip.py" --disposable-editor "$port" --output-directory "$smoke/planar-mirror-clip"
+  python3 "$GITHUB_WORKSPACE/tests/mcp_planar_mirror_order.py" --disposable-editor "$port" --output-directory "$smoke/planar-mirror-order"
   python3 "$GITHUB_WORKSPACE/tests/mcp_work_camera_roundtrip.py" --disposable-editor "$port" --output-directory "$smoke/work-camera-roundtrip"
   python3 "$GITHUB_WORKSPACE/tests/mcp_review_shot.py" --disposable-editor "$port"
   python3 "$GITHUB_WORKSPACE/tests/mcp_channel_curves.py" --disposable-editor "$port"

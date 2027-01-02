@@ -94,22 +94,13 @@ namespace CppProject
 
 		const RealType mx = (RealType)gmlGlobal::mouse_x, my = (RealType)gmlGlobal::mouse_y;
 		drag.draft = drag.initial;
-		if (mx != drag.startX || my != drag.startY)
-		{
-			const RealType px = std::clamp(std::floor((mx - drag.offsetX - drag.x) / drag.w * 100.0) / 100.0, 0.0, 1.0);
-			const RealType py = std::clamp(std::floor((drag.y + drag.h - my + drag.offsetY) / drag.h * 100.0) / 100.0,
+		auto& px = drag.handle == 0 ? drag.draft.inX : drag.draft.outX;
+		auto& py = drag.handle == 0 ? drag.draft.inY : drag.draft.outY;
+		if (mx != drag.startX)
+			px = std::clamp(std::floor((mx - drag.offsetX - drag.x) / drag.w * 100.0) / 100.0, 0.0, 1.0);
+		if (my != drag.startY)
+			py = std::clamp(std::floor((drag.y + drag.h - my + drag.offsetY) / drag.h * 100.0) / 100.0,
 				-1000000.0, 1000000.0);
-			if (drag.handle == 0)
-			{
-				drag.draft.inX = px;
-				drag.draft.inY = py;
-			}
-			else
-			{
-				drag.draft.outX = px;
-				drag.draft.outY = py;
-			}
-		}
 		if (!global::_app->mouse_left)
 		{
 			const auto finished = drag;

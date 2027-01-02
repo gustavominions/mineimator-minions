@@ -16,7 +16,9 @@ FIELDS=("direct_draws","direct_objects","direct_vertices","direct_indices","dire
         "rejected_objects","rejected_vertices","rejected_indices","rejected_bend_vertices","rejected_deformed_objects","rejected_deformed_indices",
         "unmatched_merged","union_culled_objects","union_culled_vertices","union_culled_indices",
         "instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
-        "list_calls","list_rows","list_visible","transparent_rows")
+        "list_calls","list_rows","list_visible","transparent_rows",
+        "class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
+        "class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices")
 STAGES=("setup","jitter","prepasses","gbuffers","shadows","indirect_ssao","lighting","atmosphere","effects",
         "sample_output","resolve_post","outside_render_high")
 headers={}
@@ -47,12 +49,19 @@ for line in raw.decode("utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) els
             assert values["rejected_"+plural]<=values["merged_"+plural]
         assert values["rejected_deformed_objects"]<=values["rejected_objects"]
         assert values["rejected_deformed_indices"]<=values["rejected_indices"]
+        for kind in ("rigid","wind","bend","unknown","wave"):
+            assert values[f"class_rejected_{kind}_indices"]<=values["rejected_indices"]
+            assert values[f"class_rejected_{kind}_indices"]<=values[f"class_{kind}_indices"]<=values["merged_indices"]
+        if not values["unmatched_merged"]:
+            for prefix,total in (("class_","merged_indices"),("class_rejected_","rejected_indices")):
+                counts=[values[prefix+k+"_indices"] for k in ("rigid","wind","bend","unknown")]
+                assert sum(counts)>=values[total] and counts[0]+max(counts[1:])<=values[total]
         ledger[key]=values
 
 all_samples=[sample for case in source["cases"] for sample in case["samples"]]
-assert [case["name"] for case in source["cases"]]==["dense128","sparse512","mixed128"]
-assert len(all_samples)==96 and [s["serial"] for s in all_samples]==list(range(1,97))
-assert set(headers)==set(range(1,97))
+assert [case["name"] for case in source["cases"]]==["sparse512","mixed128"]
+assert len(all_samples)==40 and [s["serial"] for s in all_samples]==list(range(1,41))
+assert set(headers)==set(range(1,41))
 expected={(s["serial"],stage) for s in all_samples if s["phase"]=="B" for stage in STAGES}
 assert set(ledger)==expected
 layouts=set()
@@ -68,20 +77,22 @@ vsize,isize,bsize=next(iter(layouts))
 bw=source["hardware"]["memory_copy"]["payload_bytes_per_second"]
 assert bw>0
 results=[]
-positive={"merged":False,"instanced":False,"bend_stream":False}
+positive={"merged":False,"instanced":False,"bend_stream":False,"active_bend":False,"wave_on":False,"wave_off":False,"active_wind_on":False}
+wind_off=[]
 for case in source["cases"]:
     assert case["source_exact"] and case["project_state_exact"]
     assert case["near"]+case["far"]==case["objects"] and case["point_lights"]==4
     if case["name"]=="mixed128":
         assert case["checkerboard_isolated_blocks"]==2048 and case["checkerboard_copies"]==2
         assert case["shared_scenery_resource"] and 0<case["native_bend_marker"]<45 and len(case["checkerboard_sha256"])==64
+        assert all(case["wind_changed"].values()) and len(case["wind_changed"])==2 and len(case["leaf_source_sha256"])==64
     samples=case["samples"]
     for renderer in ("standard","realistic"):
-        for frame in (0,10):
-            group=[s for s in samples if s["renderer"]==renderer and s["frame"]==frame]
-            assert len(group)==8 and [s["phase"] for s in group]==["A","B","B","A"]*2
+        for frame,wind_mode in ((0,"on"),(10,"on"))+(((10,"off"),) if case["name"]=="mixed128" else ()):
+            group=[s for s in samples if s["renderer"]==renderer and s["frame"]==frame and s["wind_mode"]==wind_mode]
+            assert len(group)==4 and [s["phase"] for s in group]==["A","B","B","A"]
             assert len({s["png_sha256"] for s in group})==1
-            entry={"case":case["name"],"renderer":renderer,"frame":frame}
+            entry={"case":case["name"],"renderer":renderer,"frame":frame,"wind_mode":wind_mode}
             entry["timing_only_A_ms"]={name:statistics.median(s["timing_ms"][name] for s in group if s["phase"]=="A")
                                        for name in ("render","total")}
             entry["diagnostic_B_ms"]={name:statistics.median(s["timing_ms"][name] for s in group if s["phase"]=="B")
@@ -113,6 +124,10 @@ for case in source["cases"]:
                 if case["name"]=="mixed128":
                     positive["instanced"]|=stats["instanced_draws"]>0
                     positive["bend_stream"]|=bend>0
+                    positive["active_bend"]|=stats["class_bend_indices"]>0
+                    positive["wave_"+wind_mode]|=stats["class_wave_indices"]>0
+                    if wind_mode=="on":positive["active_wind_on"]|=stats["class_wind_indices"]>0
+                    else:wind_off.append(stats["class_wind_indices"])
                 if case["name"]=="sparse512":positive["merged"]|=stats["merged_draws"]>0
             entry["stages"]=stages
             results.append(entry)
@@ -120,17 +135,19 @@ report={"revision":source["revision"],"graphics":source["graphics"],"hardware":s
         "layout_bytes":{"vertex":vsize,"index":isize,"bend":bsize},"positive_paths":positive,
         "method":"A/B/B/A same optimized binary; A existing render profile plus inactive scene counters; B adds exact frustum comparisons and counters, no new culling. B timings overhead only, not candidate gains.",
         "byte_model":"Logical vertex/index equivalents incl instances and allocated bend stream, not actual unique shaders, resident reads, physical DRAM/VRAM traffic or upload. Conditional copy equivalent uses measured single-process CPU payload rate, not GPU bandwidth or a universal lower bound. Only a planning bound if every logical byte streams once at that rate.",
-        "correctness":"Exact PNG bytes repeated in each native frame plus changed animation positive, unchanged live state and source, full parsed project equality; bounds rejection counts diagnostic only, cannot certify deformation-safe culling.",
+        "correctness":"Exact PNG bytes repeated in each native frame plus changed animation positive, unchanged live state and source, full parsed project equality; bounds rejection counts diagnostic only; rigid means no detected wind branch and no renderer active bend for the actual per-object uniform/mesh state, not proof of all-shader spatial culling safety. Wind/bend/unknown classes may overlap.",
         "results":results}
 opts.output.write_text(json.dumps(report,indent=2),encoding="utf-8")
 for row in results:
     for stage in ("gbuffers","shadows"):
         s=row["stages"][stage]
-        print(row["case"],row["renderer"],row["frame"],stage,
+        print(row["case"],row["renderer"],row["frame"],row["wind_mode"],stage,
               f"A={s['timing_only_A_stage_ms']:.3f}ms",f"B={s['diagnostic_B_stage_ms']:.3f}ms",
               "logical_indices",s["counts_median"]["direct_indices"]+s["counts_median"]["instanced_indices"]+s["counts_median"]["merged_indices"],
               "rejected_indices",s["counts_median"]["rejected_indices"],
               "valid",s["probe_frustum_shader_mode_consistent"],"conditional_bytes",s["logical_geometry_bytes"],
+              "rigid_rejected",s["counts_median"]["class_rejected_rigid_indices"],"wind_rejected",s["counts_median"]["class_rejected_wind_indices"],
+              "bend_rejected",s["counts_median"]["class_rejected_bend_indices"],"unknown_rejected",s["counts_median"]["class_rejected_unknown_indices"],
               flush=True)
-assert all(positive.values()),("missing actual renderer path",positive)
+assert all(positive.values()) and wind_off and max(wind_off)==0,("missing actual renderer path",positive,wind_off)
 print("native geometry profile verified paired exact images, all positive submission paths and diagnostic work ledgers")

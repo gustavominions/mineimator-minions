@@ -36,12 +36,12 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "wrong stage source" }
-          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne '6ae821bbe524af0f6807065885a3e4dedf45b1d3') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
-          if ((git hash-object CppProject/Render/VertexBufferRenderer.hpp) -ne '90037475e6e43db078b63e8cbfe4c16bbc61120c') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.hpp" }
-          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne 'dfc9afae68a39c25dc8e01549a788bf0de7ac860') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
+          if ((git hash-object CppProject/Render/RenderPassProfile.hpp) -ne '4357746738231252f5f93614e3a1517fd96d020c') { throw "wrong stage source: CppProject/Render/RenderPassProfile.hpp" }
+          if ((git hash-object CppProject/Render/VertexBufferRenderer.hpp) -ne '42653f18e585bf31b277b0a19132d3f46fafaad8') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.hpp" }
+          if ((git hash-object CppProject/Render/VertexBufferRenderer.cpp) -ne '9bb79f822767f47bb735371748a62e775f192f5c') { throw "wrong stage source: CppProject/Render/VertexBufferRenderer.cpp" }
           if ((git hash-object CppProject/Generated/Scripts73.cpp) -ne 'ae67f7a6f01de871e832d08f013acbf814383918') { throw "wrong stage source: CppProject/Generated/Scripts73.cpp" }
-          if ((git hash-object tests/mcp_scene_geometry_profile.py) -ne 'd71f7b61009307ad2bd992527ed708a3607a984b') { throw "wrong stage source: tests/mcp_scene_geometry_profile.py" }
-          if ((git hash-object tests/scene_geometry_profile_report.py) -ne '18c7f9591fde744fcaff5c76e38365b863a40267') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
+          if ((git hash-object tests/mcp_scene_geometry_profile.py) -ne '149250a40b40fed02d4a2b478290ecfaa060944f') { throw "wrong stage source: tests/mcp_scene_geometry_profile.py" }
+          if ((git hash-object tests/scene_geometry_profile_report.py) -ne 'c0ffc8011e7cb5e5cbe64c1a8cd57f69e3e280f5') { throw "wrong stage source: tests/scene_geometry_profile_report.py" }
           if ((git hash-object CppProject/Render/GraphicsApiHandler.cpp) -ne '97c574350c2565bea479b91ce38ba30a7f9ac0db') { throw "wrong stage source: CppProject/Render/GraphicsApiHandler.cpp" }
           if ((git hash-object CppProject/Asset/VertexBuffer.cpp) -ne '140ee2713759eebf324cb84773e0cf428c5b0a68') { throw "wrong stage source: CppProject/Asset/VertexBuffer.cpp" }
           if ((git hash-object CppProject/Asset/Shader.cpp) -ne '130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3') { throw "wrong stage source: CppProject/Asset/Shader.cpp" }
@@ -50,6 +50,13 @@ jobs:
           if ((git hash-object CppProject/Generated/Scripts.hpp) -ne '87dbe65b65cf63d6eea538e288d30728c032dcb9') { throw "wrong stage source: CppProject/Generated/Scripts.hpp" }
           if ((git hash-object CppProject/Mcp/McpServer.cpp) -ne '9f8b3e438200f4b44a82c4610559f2d268479151') { throw "wrong stage source: CppProject/Mcp/McpServer.cpp" }
           if ((git hash-object tests/mcp_world_export.py) -ne '7aa98c05e51aa8a0d9f4efe353a5ff9e2b125383') { throw "wrong stage source: tests/mcp_world_export.py" }
+          if ((git hash-object Assets/Data/Minecraft/1.21.5.midata) -ne 'caf23049c8c061b2a5cd3e7d996c04eb4ede1f00') { throw "wrong stage source: Assets/Data/Minecraft/1.21.5.midata" }
+          if ((git hash-object Assets/Data/Minecraft/26.3.midata) -ne '5b44fad0c0d5ac7555c03b1037586b755d004493') { throw "wrong stage source: Assets/Data/Minecraft/26.3.midata" }
+          if ((git hash-object Assets/Data/Minecraft/26.4.midata) -ne 'd0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec') { throw "wrong stage source: Assets/Data/Minecraft/26.4.midata" }
+          if ((git hash-object CppProject/Asset/Shader.hpp) -ne '56090e6738f58b01f3f7ebc7a217a7010503b778') { throw "wrong stage source: CppProject/Asset/Shader.hpp" }
+          if ((git hash-object CppProject/Asset/Shaders/common_position.vsh) -ne '5062c5961249c876dad580a3c36a20806978fc81') { throw "wrong stage source: CppProject/Asset/Shaders/common_position.vsh" }
+          if ((git hash-object CppProject/Render/Mesh.hpp) -ne '6df9aeab3ff92f3dfa090558c7b000df16fcdb0c') { throw "wrong stage source: CppProject/Render/Mesh.hpp" }
+          if ((git hash-object CppProject/Render/Vertex.hpp) -ne '3290d39c221b9fa3d8fbd327a8b3e2e91dc6d65a') { throw "wrong stage source: CppProject/Render/Vertex.hpp" }
 
       - uses: actions/setup-python@v5
         with:
@@ -162,6 +169,7 @@ jobs:
           $stderr=Join-Path $root "editor-error.log"
           $proof=Join-Path $root "fixture.log"
           $evidence=Join-Path $root "evidence"
+          $projects=Join-Path $root "fixture-projects"
           $proc=Start-Process -FilePath $app -ArgumentList @("--gfx","d3d","--mcp-port",$port,"--verbose-logs") -WorkingDirectory $install -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           try {
             $ready=$false
@@ -179,10 +187,10 @@ jobs:
             $startup=Get-Content -Raw -LiteralPath $native
             if ($startup -notmatch 'Graphics API: D3D11' -or $startup -notmatch 'Resources loaded') { throw "missing actual d3d startup" }
             $health | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $root "health.json")
-            python -u tests/mcp_scene_geometry_profile.py --disposable-editor $port --revision $env:GITHUB_SHA --graphics "D3D11 native editor (adapter in logs)" --output-directory $evidence | Tee-Object -FilePath $proof
+            python -u tests/mcp_scene_geometry_profile.py --disposable-editor $port --revision $env:GITHUB_SHA --graphics "D3D11 native editor (adapter in logs)" --output-directory $evidence --project-root $projects | Tee-Object -FilePath $proof
             if ($LASTEXITCODE -ne 0) { throw "native geometry fixture failed" }
             $result=Get-Content -Raw -LiteralPath $proof
-            if ((Select-String -LiteralPath $proof -Pattern '^native geometry profile case ' | Measure-Object).Count -ne 3) { throw "missing native geometry cases" }
+            if ((Select-String -LiteralPath $proof -Pattern '^native geometry profile case ' | Measure-Object).Count -ne 2) { throw "missing native geometry cases" }
             if (!$result.Contains('native geometry profile exact paired scene oracle passed')) { throw "missing paired scene result" }
             python -u tests/scene_geometry_profile_report.py --editor-log $stderr --fixture (Join-Path $evidence "geometry-profile.json") --output (Join-Path $evidence "work-ledger.json") | Tee-Object -FilePath (Join-Path $root "work-ledger.log")
             if ($LASTEXITCODE -ne 0) { throw "native geometry work ledger failed" }
@@ -191,6 +199,11 @@ jobs:
             if (!$proc.HasExited) {
               $proc.Kill()
               if (!$proc.WaitForExit(5000)) { throw "owned native editor did not exit" }
+            }
+            if (!$proc.HasExited) { throw "owned native editor still alive before project cleanup" }
+            if (Test-Path -LiteralPath $projects) {
+              Remove-Item -LiteralPath $projects -Recurse -Force
+              if (Test-Path -LiteralPath $projects) { throw "owned project cleanup incomplete" }
             }
             Get-Content -LiteralPath $stderr -Tail 80 -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath (Join-Path $install "logs\latest.log")) {

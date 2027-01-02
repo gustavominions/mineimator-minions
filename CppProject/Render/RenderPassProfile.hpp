@@ -81,7 +81,9 @@ namespace CppProject
 			RejectedObjects,RejectedVertices,RejectedIndices,RejectedBendVertices,RejectedDeformedObjects,RejectedDeformedIndices,
 			UnmatchedMerged,UnionCulledObjects,UnionCulledVertices,UnionCulledIndices,
 			InstanceCulledObjects,InstanceCulledVertices,InstanceCulledIndices,DirectNotSubmitted,
-			ListCalls,ListRows,ListVisible,TransparentRows,SceneCount
+			ListCalls,ListRows,ListVisible,TransparentRows,
+			ClassRigidIndices,ClassWindIndices,ClassBendIndices,ClassUnknownIndices,ClassWaveIndices,
+			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,SceneCount
 		};
 		static constexpr const char* sceneNames[SceneCount] = {
 			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
@@ -90,7 +92,9 @@ namespace CppProject
 			"rejected_objects","rejected_vertices","rejected_indices","rejected_bend_vertices","rejected_deformed_objects","rejected_deformed_indices",
 			"unmatched_merged","union_culled_objects","union_culled_vertices","union_culled_indices",
 			"instance_culled_objects","instance_culled_vertices","instance_culled_indices","direct_not_submitted",
-			"list_calls","list_rows","list_visible","transparent_rows"
+			"list_calls","list_rows","list_visible","transparent_rows",
+			"class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
+			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices"
 		};
 		static bool SceneEnabled() { return active && active->sceneProbe; }
 		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }
@@ -118,6 +122,16 @@ namespace CppProject
 			values[RejectedObjects]+=objects;values[RejectedVertices]+=vertices;values[RejectedIndices]+=indices;
 			if(hasBend)values[RejectedBendVertices]+=vertices;
 			values[RejectedDeformedObjects]+=deformedObjects;values[RejectedDeformedIndices]+=deformedIndices;
+		}
+		static void SceneClassified(const std::uint64_t* all,const std::uint64_t* rejected)
+		{
+			if(!SceneEnabled())return;
+			auto& values=active->ScenePending();
+			for(std::size_t i=0;i<5;++i)
+			{
+				values[ClassRigidIndices+i]+=all[i];
+				values[ClassRejectedRigidIndices+i]+=rejected[i];
+			}
 		}
 		static void SceneCulled(SceneField first,std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices)
 		{

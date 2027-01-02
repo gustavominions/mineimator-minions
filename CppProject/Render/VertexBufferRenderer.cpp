@@ -6,6 +6,7 @@
 #include "GraphicsApiHandler.hpp"
 #include "RenderPassProfile.hpp"
 #include "Generated/Scripts.hpp"
+#include <cmath>
 
 namespace CppProject
 {
@@ -33,6 +34,45 @@ namespace CppProject
 			if(a.x!=b.x||a.y!=b.y||a.z!=b.z||a.w!=b.w)return false;
 		}
 		return true;
+	}
+
+	static bool ProbeFloat(Shader* shader,const char* name,float& value)
+	{
+		if(!shader->useBatching || !shader->batchBufferData || shader->batchBufferObjectSize<=0 ||
+			shader->batchBufferObjectIndex<0 || shader->batchBufferObjectIndex>=shader->batchBufferMaxObjects)return false;
+		const auto index=shader->GetUniformIndex(StringType(name));
+		if(index<0 || index>=shader->uniforms.size())return false;
+		const auto& uniform=shader->uniforms[index];
+		if(uniform.isStatic || uniform.isArray || uniform.type!=Shader::FLOAT ||
+			uniform.bufferSize!=sizeof(float) || uniform.bufferOffset<0 ||
+			uint64_t(uniform.bufferOffset)+sizeof(float)>uint64_t(shader->batchBufferObjectSize))return false;
+		const auto offset=uint64_t(shader->batchBufferObjectIndex)*shader->batchBufferObjectSize+uniform.bufferOffset;
+		if(offset+sizeof(float)>uint64_t(shader->batchBufferSize))return false;
+		memcpy(&value,shader->batchBufferData+offset,sizeof(value));
+		return std::isfinite(value);
+	}
+
+	static void ProbeClassify(const VertexBuffer* buffer,Shader* shader,bool bendActive,uint64_t* all,uint64_t* rejected)
+	{
+		float enable=0,terrain=0,strength=0;
+		bool known=ProbeFloat(shader,"uWindEnable",enable)&&ProbeFloat(shader,"uWindTerrain",terrain)&&
+			ProbeFloat(shader,"uWindStrength",strength) && enable>=0 && terrain>=0 && strength>=0;
+		bool wave=false,wind=false;
+		if(buffer->vertexData.Data() && buffer->vertexData.Size()==buffer->numVertices)
+		{
+			for(IntType i=0;i<buffer->numVertices;++i)
+				wave|=(buffer->vertexData.Value(i).data2 & 3u)!=0;
+		}
+		else known=false;
+		if(known)
+			wind=strength>0 && (enable>0 || (terrain>0 && wave));
+		const bool flags[]={known&&!wind&&!bendActive,known&&wind,bendActive,!known,wave};
+		for(std::size_t i=0;i<5;++i)
+			if(flags[i])
+			{
+				all[i]+=buffer->numIndices;
+				if(rejected)rejected[i]+=buffer->numIndices;
+			}
 	}
 
 	VertexBufferRenderer::VertexBufferRenderer()
@@ -129,13 +169,16 @@ namespace CppProject
 				sceneProbe.serial=serial;
 				ProbeCaptureFrustum(&sceneProbe);
 				sceneProbe.observed=sceneProbe.rejectedObjects=sceneProbe.rejectedVertices=sceneProbe.rejectedIndices=sceneProbe.deformedObjects=sceneProbe.deformedIndices=0;
+				for(int i=0;i<5;++i)sceneProbe.classes[i]=sceneProbe.rejectedClasses[i]=0;
 			}
 			if(sceneProbe.serial==serial&&!ProbeFrustumMatches(&sceneProbe))
 				sceneProbe.serial=0;
 			if(sceneProbe.serial==serial)
 			{
 				++sceneProbe.observed;
-				if(!GFX->IsVisible(worldBounds))
+				const bool rejected=!GFX->IsVisible(worldBounds);
+				ProbeClassify(buffer,GFX->shader,bendActive,sceneProbe.classes,rejected?sceneProbe.rejectedClasses:nullptr);
+				if(rejected)
 				{
 					++sceneProbe.rejectedObjects;
 					sceneProbe.rejectedVertices+=buffer->numVertices;
@@ -247,8 +290,11 @@ namespace CppProject
 			if(Profile::SceneEnabled())
 			{
 				if(sceneProbe.serial==Profile::SceneSerial() && sceneProbe.observed==uint64_t(currentBatch->numObjects) && ProbeFrustumMatches(&sceneProbe))
+				{
+					Profile::SceneClassified(sceneProbe.classes,sceneProbe.rejectedClasses);
 					Profile::SceneRejected(sceneProbe.rejectedObjects,sceneProbe.rejectedVertices,
 						sceneProbe.rejectedIndices,submitBatch->bendBuffer.HasBuffer(),sceneProbe.deformedObjects,sceneProbe.deformedIndices);
+				}
 				else Profile::SceneIncrement(Profile::UnmatchedMerged);
 			}
 		}

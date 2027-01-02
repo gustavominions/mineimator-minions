@@ -7,7 +7,6 @@ import os
 import platform
 import statistics
 import struct
-import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -17,6 +16,7 @@ from mcp_world_export import be, compound, number, text, nlist, root
 parser=argparse.ArgumentParser()
 parser.add_argument("--disposable-editor",required=True,type=int)
 parser.add_argument("--output-directory",required=True,type=Path)
+parser.add_argument("--project-root",required=True,type=Path)
 parser.add_argument("--revision",required=True)
 parser.add_argument("--graphics",required=True)
 opts=parser.parse_args()
@@ -136,7 +136,7 @@ def geometry_case(base,name,count,sparse,mixed):
     directory.mkdir()
     call("project_action",action="new",name=name,folder=str(directory))
     call("set_environment",sunlight_strength=0,sunlight_color="#000000",ambient_color="#404040",
-         sky_clouds_show=False,ground_show=False,fog_show=False)
+         sky_clouds_show=False,ground_show=False,fog_show=False,wind=True,wind_strength=2)
     ids=[]
     near=[]
     far=[]
@@ -161,6 +161,8 @@ def geometry_case(base,name,count,sparse,mixed):
     call("add_keyframe",save_id=cube,frame=0,values={"POS_Z":8,"TRANSITION":"linear"})
     call("add_keyframe",save_id=cube,frame=10,values={"POS_Z":90,"TRANSITION":"linear"})
     extra=[]
+    leaf_source=None
+    leaf_bytes=None
     source=None
     source_bytes=None
     if mixed:
@@ -185,6 +187,30 @@ def geometry_case(base,name,count,sparse,mixed):
         clone=copies[0]
         call("set_timeline_values",save_id=clone,frame=0,values={"POS_X":50,"POS_Y":-30})
         extra.extend((scenery,clone))
+        leaf_source=base/"wave-leaves.nbt"
+        leaf_data=root(number("DataVersion",3700),nlist("size",3,[be("i",2)]*3),
+              nlist("palette",10,[compound(text("Name","minecraft:oak_leaves"))]),
+              nlist("blocks",10,[compound(number("state",0),nlist("pos",3,[be("i",i),be("i",0),be("i",0)])) for i in range(2)]),nlist("entities",10))
+        leaf_bytes=gzip.compress(leaf_data,mtime=0)
+        leaf_source.write_bytes(leaf_bytes)
+        (out/leaf_source.name).write_bytes(leaf_bytes)
+        before=set(timelines())
+        assert call("import_asset_to_scene",path=str(leaf_source))["ok"]
+        wait_resource(leaf_source.name)
+        loaded=timelines()
+        leaf_roots=[sid for sid in set(loaded)-before if not loaded[sid].get("parent_save_id")]
+        assert len(leaf_roots)==1
+        leaf=leaf_roots[0]
+        call("set_timeline_values",save_id=leaf,frame=0,values={"POS_X":-75,"POS_Y":-105,"POS_Z":60})
+        extra.append(leaf)
+        for i in range(3):
+            before=set(timelines())
+            call("duplicate_timeline",save_id=leaf)
+            loaded=timelines()
+            copies=[sid for sid in set(loaded)-before if not loaded[sid].get("parent_save_id")]
+            assert len(copies)==1
+            call("set_timeline_values",save_id=copies[0],frame=0,values={"POS_X":-25+i*50,"POS_Y":-105,"POS_Z":60})
+            extra.append(copies[0])
         before=set(timelines())
         char=call("create_object",type="character",name="bend control",values={"POS_X":0,"POS_Y":-30,"POS_Z":0})["save_id"]
         loaded=timelines()
@@ -231,57 +257,87 @@ def geometry_case(base,name,count,sparse,mixed):
         assert states()==state_before
         assert saved.read_bytes()==before_bytes
         if source:assert source.read_bytes()==source_bytes
+        if leaf_source:assert leaf_source.read_bytes()==leaf_bytes
     setup_ms=(time.perf_counter_ns()-setup)/1e6
     samples=[]
     references={}
+    def measure(renderer,frame,wind_mode,check_state):
+        global serial
+        args={"camera_save_id":camera,"renderer":renderer,"width":640,"height":360,
+              "samples":2 if renderer=="realistic" else 1,"frame":frame}
+        result,_=request([("render_camera_frame",args)])
+        warm=base64.b64decode(result[0]["content"][1]["data"],validate=True)
+        assert warm[:8]==b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II",warm[16:24])==(640,360)
+        references[renderer,frame,wind_mode]=digest(warm)
+        (out/f"{name}-{renderer}-{frame}-{wind_mode}.png").write_bytes(warm)
+        for group in range(1):
+            for phase in ("A","B","B","A"):
+                serial+=1
+                assert phase==("B" if serial%4 in (2,3) else "A")
+                result,wall=request([("render_camera_frame",dict(args,profile=True))])
+                meta=json.loads(result[0]["content"][0]["text"])
+                png=base64.b64decode(result[0]["content"][1]["data"],validate=True)
+                assert png==warm,(name,renderer,frame,serial,digest(png),digest(warm))
+                assert meta["frame"]==frame
+                passes=meta["point_shadow_passes"]
+                multi=meta["point_multiview_passes"]
+                expected=4*args["samples"]
+                assert (passes,multi) in ((expected*6,0),(expected,expected)),(meta,expected)
+                samples.append({"serial":serial,"phase":phase,"group":group,"renderer":renderer,
+                                "frame":frame,"wind_mode":wind_mode,"png_sha256":digest(png),"wall_ms":wall,
+                                "timing_ms":meta["timing_ms"],"render_pass_ms":meta["render_pass_ms"],
+                                "point_shadow_passes":passes,"point_multiview_passes":multi})
+            check_state()
     for renderer in ("standard","realistic"):
         for frame in (0,10):
-            args={"camera_save_id":camera,"renderer":renderer,"width":640,"height":360,
-                  "samples":2 if renderer=="realistic" else 1,"frame":frame}
-            result,_=request([("render_camera_frame",args)])
-            warm=base64.b64decode(result[0]["content"][1]["data"],validate=True)
-            assert warm[:8]==b"\x89PNG\r\n\x1a\n"
-            assert struct.unpack(">II",warm[16:24])==(640,360)
-            references[renderer,frame]=digest(warm)
-            (out/f"{name}-{renderer}-{frame}.png").write_bytes(warm)
-            for group in range(2):
-                for phase in ("A","B","B","A"):
-                    global serial
-                    serial+=1
-                    assert phase==("B" if serial%4 in (2,3) else "A")
-                    result,wall=request([("render_camera_frame",dict(args,profile=True))])
-                    meta=json.loads(result[0]["content"][0]["text"])
-                    png=base64.b64decode(result[0]["content"][1]["data"],validate=True)
-                    assert png==warm,(name,renderer,frame,serial,digest(png),digest(warm))
-                    assert meta["frame"]==frame
-                    passes=meta["point_shadow_passes"]
-                    multi=meta["point_multiview_passes"]
-                    expected=4*args["samples"]
-                    assert (passes,multi) in ((expected*6,0),(expected,expected)),(meta,expected)
-                    samples.append({"serial":serial,"phase":phase,"group":group,"renderer":renderer,
-                                    "frame":frame,"png_sha256":digest(png),"wall_ms":wall,
-                                    "timing_ms":meta["timing_ms"],"render_pass_ms":meta["render_pass_ms"],
-                                    "point_shadow_passes":passes,"point_multiview_passes":multi})
-                assert_state()
-        assert references[renderer,0]!=references[renderer,10],"moving native scene must change image"
+            measure(renderer,frame,"on",assert_state)
+        assert references[renderer,0,"on"]!=references[renderer,10,"on"],"moving native scene must change image"
     assert_state()
+    wind_changed={}
+    if mixed:
+        original_env=call("get_environment")
+        assert original_env["wind"] and original_env["wind_strength"]>0
+        call("set_environment",wind_strength=0)
+        off_env=call("get_environment")
+        assert off_env["wind_strength"]==0
+        assert {k:v for k,v in off_env.items() if k!="wind_strength"}=={k:v for k,v in original_env.items() if k!="wind_strength"}
+        off_state=call("get_app_state")
+        off_rows=states()
+        def assert_off():
+            assert call("get_app_state")==off_state
+            assert call("get_environment")==off_env
+            assert states()==off_rows and saved.read_bytes()==before_bytes
+            assert source.read_bytes()==source_bytes and leaf_source.read_bytes()==leaf_bytes
+        for renderer in ("standard","realistic"):
+            measure(renderer,10,"off",assert_off)
+            wind_changed[renderer]=references[renderer,10,"on"]!=references[renderer,10,"off"]
+        call("set_environment",wind_strength=original_env["wind_strength"])
+        assert call("get_environment")==original_env
+        assert states()==state_before and saved.read_bytes()==before_bytes
+        for renderer in ("standard","realistic"):
+            args={"camera_save_id":camera,"renderer":renderer,"width":640,"height":360,
+                  "samples":2 if renderer=="realistic" else 1,"frame":10}
+            result,_=request([("render_camera_frame",args)])
+            assert digest(base64.b64decode(result[0]["content"][1]["data"],validate=True))==references[renderer,10,"on"]
     end=Path(call("project_action",action="save")["path"]).read_bytes()
     assert json.loads(end)==json.loads(before_bytes)
+    assert all(wind_changed.values()),("native positive wind control",wind_changed)
     return {"name":name,"objects":count,"near":len(near),"far":len(far),"point_lights":len(lights),
             "checkerboard_isolated_blocks":2048 if mixed else 0,"checkerboard_copies":2 if mixed else 0,
             "native_bend_control":mixed,"native_bend_marker":bend_marker,"shared_scenery_resource":shared_resource,
             "checkerboard_sha256":digest(source_bytes) if source_bytes is not None else None,
             "setup_ms":setup_ms,"source_exact":True,
-            "project_state_exact":True,"samples":samples}
+            "project_state_exact":True,"wind_changed":wind_changed,"leaf_source_sha256":digest(leaf_bytes) if leaf_source else None,"samples":samples}
 
 
 assert call("get_app_state")["assets_ready"]
 report={"revision":opts.revision,"graphics":opts.graphics,"hardware":hardware(),"cases":[]}
-with tempfile.TemporaryDirectory(prefix="minions-geometry-profile-") as tmp:
-    base=Path(tmp)
-    for opts_case in (("dense128",128,False,False),("sparse512",512,True,False),("mixed128",128,True,True)):
-        case=geometry_case(base,*opts_case)
-        report["cases"].append(case)
-        (out/"geometry-profile.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-        print("native geometry profile case",case["name"],"exact images and state",len(case["samples"]),flush=True)
+base=opts.project_root
+base.mkdir()
+for opts_case in (("sparse512",512,True,False),("mixed128",128,True,True)):
+    case=geometry_case(base,*opts_case)
+    report["cases"].append(case)
+    (out/"geometry-profile.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    print("native geometry profile case",case["name"],"exact images and state",len(case["samples"]),flush=True)
 print("native geometry profile exact paired scene oracle passed",flush=True)

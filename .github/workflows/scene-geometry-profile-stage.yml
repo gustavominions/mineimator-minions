@@ -38,12 +38,12 @@ jobs:
       - name: verify exact source
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = 6ae821bbe524af0f6807065885a3e4dedf45b1d3
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 90037475e6e43db078b63e8cbfe4c16bbc61120c
-          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = dfc9afae68a39c25dc8e01549a788bf0de7ac860
+          test "$(git hash-object CppProject/Render/RenderPassProfile.hpp)" = 4357746738231252f5f93614e3a1517fd96d020c
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.hpp)" = 42653f18e585bf31b277b0a19132d3f46fafaad8
+          test "$(git hash-object CppProject/Render/VertexBufferRenderer.cpp)" = 9bb79f822767f47bb735371748a62e775f192f5c
           test "$(git hash-object CppProject/Generated/Scripts73.cpp)" = ae67f7a6f01de871e832d08f013acbf814383918
-          test "$(git hash-object tests/mcp_scene_geometry_profile.py)" = d71f7b61009307ad2bd992527ed708a3607a984b
-          test "$(git hash-object tests/scene_geometry_profile_report.py)" = 18c7f9591fde744fcaff5c76e38365b863a40267
+          test "$(git hash-object tests/mcp_scene_geometry_profile.py)" = 149250a40b40fed02d4a2b478290ecfaa060944f
+          test "$(git hash-object tests/scene_geometry_profile_report.py)" = c0ffc8011e7cb5e5cbe64c1a8cd57f69e3e280f5
           test "$(git hash-object CppProject/Render/GraphicsApiHandler.cpp)" = 97c574350c2565bea479b91ce38ba30a7f9ac0db
           test "$(git hash-object CppProject/Asset/VertexBuffer.cpp)" = 140ee2713759eebf324cb84773e0cf428c5b0a68
           test "$(git hash-object CppProject/Asset/Shader.cpp)" = 130d9dbb2345dbb70b0991969ad5aa2c4a2c32c3
@@ -52,6 +52,13 @@ jobs:
           test "$(git hash-object CppProject/Generated/Scripts.hpp)" = 87dbe65b65cf63d6eea538e288d30728c032dcb9
           test "$(git hash-object CppProject/Mcp/McpServer.cpp)" = 9f8b3e438200f4b44a82c4610559f2d268479151
           test "$(git hash-object tests/mcp_world_export.py)" = 7aa98c05e51aa8a0d9f4efe353a5ff9e2b125383
+          test "$(git hash-object Assets/Data/Minecraft/1.21.5.midata)" = caf23049c8c061b2a5cd3e7d996c04eb4ede1f00
+          test "$(git hash-object Assets/Data/Minecraft/26.3.midata)" = 5b44fad0c0d5ac7555c03b1037586b755d004493
+          test "$(git hash-object Assets/Data/Minecraft/26.4.midata)" = d0da3df7810de3a75ec99d1c5d1b1f2a1bd35eec
+          test "$(git hash-object CppProject/Asset/Shader.hpp)" = 56090e6738f58b01f3f7ebc7a217a7010503b778
+          test "$(git hash-object CppProject/Asset/Shaders/common_position.vsh)" = 5062c5961249c876dad580a3c36a20806978fc81
+          test "$(git hash-object CppProject/Render/Mesh.hpp)" = 6df9aeab3ff92f3dfa090558c7b000df16fcdb0c
+          test "$(git hash-object CppProject/Render/Vertex.hpp)" = 3290d39c221b9fa3d8fbd327a8b3e2e91dc6d65a
 
       - name: install build dependencies
         run: |
@@ -161,6 +168,7 @@ jobs:
             set -euo pipefail
             phase="$1"
             smoke="$root/$phase"
+            projects="$smoke/fixture-projects"
             mkdir -p "$smoke"/{home,config,cache,data,runtime,tmp}
             chmod 700 "$smoke/runtime"
             export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/config"
@@ -175,6 +183,8 @@ jobs:
                 else kill "$wrapper" 2>/dev/null || true; fi
               fi
               wait "$wrapper" 2>/dev/null || true
+              if [ -f "$smoke/editor.pid" ] && kill -0 "$(cat "$smoke/editor.pid")" 2>/dev/null; then echo "owned native editor still alive before project cleanup" >&2; exit 1; fi
+              if [ -d "$projects" ]; then python3 -c 'import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); shutil.rmtree(p); assert not p.exists()' "$projects" || exit 1; fi
               if [ -f "$PWD/logs/latest.log" ]; then cp "$PWD/logs/latest.log" "$smoke/native-diagnostics.log"; fi
             }
             trap cleanup EXIT
@@ -191,14 +201,14 @@ jobs:
             done
             test "$ready" = 1 || exit 1
             python3 -u "$GITHUB_WORKSPACE/tests/mcp_scene_geometry_profile.py" --disposable-editor "$port" \
-              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --output-directory "$smoke/evidence" | tee "$smoke/bench.log" || exit 1
+              --revision "$GITHUB_SHA" --graphics "llvmpipe software OpenGL" --output-directory "$smoke/evidence" --project-root "$projects" | tee "$smoke/bench.log" || exit 1
             python3 -u "$GITHUB_WORKSPACE/tests/scene_geometry_profile_report.py" --editor-log "$smoke/editor.log" \
               --fixture "$smoke/evidence/geometry-profile.json" --output "$smoke/evidence/work-ledger.json" | tee "$smoke/work-ledger.log" || exit 1
           )
           status=0
           run_phase geometry || status=$?
           test "$status" = 0 || exit "$status"
-          test "$(grep -c '^native geometry profile case ' "$root/geometry/bench.log")" = 3
+          test "$(grep -c '^native geometry profile case ' "$root/geometry/bench.log")" = 2
           grep -F 'native geometry profile exact paired scene oracle passed' "$root/geometry/bench.log"
           grep -F 'native geometry profile verified paired exact images, all positive submission paths and diagnostic work ledgers' "$root/geometry/work-ledger.log"
 

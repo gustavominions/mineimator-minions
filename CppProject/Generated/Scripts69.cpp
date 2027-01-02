@@ -939,18 +939,22 @@ namespace CppProject
 		ds_list_clear(global::render_planar_mirror_list);
 		if (global::render_planar_capturing)
 			return IntType(0);
-		withAll (obj_timeline, noone)
+		auto& timelines = DsList(global::_app->project_timeline_list);
+		const IntType count = ds_list_size(global::_app->project_timeline_list);
+		IntType selected = 0;
+		for (IntType i = 0; i < count && selected < 4; ++i)
 		{
-			if (self->type == e_tl_type_SURFACE && self->planar_mirror > 0 && self->render_visible > 0 && self->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
+			auto* mirror = ObjTypeOpt(obj_timeline, timelines.Value(i).ToInt());
+			if (mirror && mirror->type == e_tl_type_SURFACE && mirror->planar_mirror > 0 && mirror->render_visible > 0 && mirror->value_inherit.ValueRef(e_value_ALPHA) > IntType(0))
 			{
-				if (ds_list_size(global::render_planar_mirror_list) < IntType(4))
-					ds_list_add({ global::render_planar_mirror_list, self->id });
+				ds_list_add({ global::render_planar_mirror_list, mirror->id });
+				++selected;
 			}
 		}
-		
-		return ds_list_size(global::render_planar_mirror_list);
+		return selected;
 	}
 	
+
 	VarType render_planar_mirrors_composite(VarType finalsurf)
 	{
 		IntType count = ds_list_size(global::render_planar_mirror_list);

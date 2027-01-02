@@ -6,6 +6,9 @@
 #include "Compress.hpp"
 #include "NBT.hpp"
 #include "Render/Mesh.hpp"
+#include "AppHandler.hpp"
+#include <atomic>
+#include <limits>
 
 namespace CppProject
 {
@@ -43,6 +46,7 @@ namespace CppProject
 			mData.numVertices = mData.mesh.numVertices = 0;
 			mData.numIndices = mData.mesh.numIndices = 0;
 			mData.mesh.FreeBuffers();
+			mData.uploadVertexCapacity=mData.uploadIndexCapacity=0;
 			mData.loaded = false;
 		}
 
@@ -433,8 +437,129 @@ namespace CppProject
 		meshStatus = UPDATE_BUFFERS;
 	}
 
+
+	static std::atomic<int> uploadBenchmarkVariant{0};
+	void Region::SetUploadBenchmarkVariant(int variant)
+	{
+		uploadBenchmarkVariant.store(variant,std::memory_order_relaxed);
+	}
+
+	static IntType PreviewAppendCapacity(IntType old,IntType required,IntType align,bool grow,bool final)
+	{
+		const IntType maximum=std::numeric_limits<int>::max();
+		if(required<=0||required>maximum)throw QString("preview append buffer exceeds API size");
+		if(required<=old)return old;
+		if(!grow||final||!old)return required;
+		const IntType extra=old/4;
+		const IntType rounded=extra-(extra%align);
+		if(rounded>maximum-old)return required;
+		return std::max(required,old+rounded);
+	}
+
+#if OS_WINDOWS
+	static void PreviewAppendD3D(ID3D11Buffer*& buffer,UINT bind,const void* data,IntType oldSize,IntType size,IntType& capacity,
+		IntType target,Region::UploadBenchmarkProfile& profile)
+	{
+		if(size<oldSize||oldSize<0||capacity<oldSize||!buffer)throw QString("preview append D3D invalid prefix");
+		if(target>capacity)
+		{
+			D3D11_BUFFER_DESC desc={};
+			desc.BindFlags=bind;desc.ByteWidth=UINT(target);desc.Usage=D3D11_USAGE_DEFAULT;
+			ID3D11Buffer* next=nullptr;
+			if(FAILED(D3DDevice->CreateBuffer(&desc,nullptr,&next))||!next)throw QString("preview append D3D allocation failed");
+			if(oldSize)
+			{
+				const D3D11_BOX box={0,0,0,UINT(oldSize),1,1};
+				D3DContext->CopySubresourceRegion(next,0,0,0,0,buffer,0,&box);
+				profile.deviceCopyBytes+=uint64_t(oldSize);
+			}
+			buffer->Release();buffer=next;capacity=target;
+			profile.allocatedBytes+=uint64_t(target);
+		}
+		if(size>oldSize)
+		{
+			const D3D11_BOX box={UINT(oldSize),0,0,UINT(size),1,1};
+			D3DContext->UpdateSubresource(buffer,0,&box,static_cast<const char*>(data)+oldSize,0,0);
+			profile.cpuBytes+=uint64_t(size-oldSize);
+		}
+	}
+#endif
+
+	static void PreviewAppendGL(QOpenGLBuffer*& buffer,QOpenGLBuffer::Type type,const void* data,IntType oldSize,IntType size,
+		IntType& capacity,IntType target,Region::UploadBenchmarkProfile& profile)
+	{
+		if(size<oldSize||oldSize<0||capacity<oldSize||!buffer)throw QString("preview append GL invalid prefix");
+		if(target>capacity)
+		{
+			auto* next=new QOpenGLBuffer(type);
+			if(!next->create()||!next->bind()){delete next;throw QString("preview append GL allocation failed");}
+			next->allocate(int(target));next->release();
+			if(oldSize)
+			{
+				GLint readBinding=0,writeBinding=0;
+				GFX->glGetIntegerv(GL_COPY_READ_BUFFER_BINDING,&readBinding);
+				GFX->glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING,&writeBinding);
+				GFX->glBindBuffer(GL_COPY_READ_BUFFER,buffer->bufferId());
+				GFX->glBindBuffer(GL_COPY_WRITE_BUFFER,next->bufferId());
+				GFX->glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,0,0,oldSize);
+				GFX->glBindBuffer(GL_COPY_READ_BUFFER,GLuint(readBinding));
+				GFX->glBindBuffer(GL_COPY_WRITE_BUFFER,GLuint(writeBinding));
+				profile.deviceCopyBytes+=uint64_t(oldSize);
+			}
+			Mesh<WorldVertex>::deletedBuffers.append(buffer);buffer=next;capacity=target;
+			profile.allocatedBytes+=uint64_t(target);
+		}
+		if(size>oldSize)
+		{
+			if(!buffer->bind())throw QString("preview append GL suffix bind failed");
+			buffer->write(int(oldSize),static_cast<const char*>(data)+oldSize,int(size-oldSize));
+			buffer->release();profile.cpuBytes+=uint64_t(size-oldSize);
+		}
+	}
+
+	static void PreviewAppendBuffers(Region::MeshData& m,bool grow,bool final,Region::UploadBenchmarkProfile& profile)
+	{
+		auto& mesh=m.mesh;
+		const IntType oldVertex=mesh.numVertices*IntType(sizeof(WorldVertex)),oldIndex=mesh.numIndices*IntType(sizeof(uint32_t));
+		const IntType vertexBytes=mesh.vertexData.SizeInBytes(),indexBytes=mesh.indexData.SizeInBytes();
+		if(vertexBytes<=0||indexBytes<=0||vertexBytes<oldVertex||indexBytes<oldIndex)throw QString("preview append invalid byte inventory");
+		const IntType vertexTarget=PreviewAppendCapacity(m.uploadVertexCapacity,vertexBytes,sizeof(WorldVertex),grow,final);
+		const IntType indexTarget=PreviewAppendCapacity(m.uploadIndexCapacity,indexBytes,sizeof(uint32_t),grow,final);
+		if(!mesh.HasBuffers())
+		{
+			if(oldVertex||oldIndex||m.uploadVertexCapacity||m.uploadIndexCapacity)throw QString("preview append missing old buffers");
+			mesh.numVertices=m.numVertices;mesh.numIndices=m.numIndices;
+			mesh.CreateBuffers(false);
+			m.uploadVertexCapacity=vertexBytes;m.uploadIndexCapacity=indexBytes;
+			profile.cpuBytes+=uint64_t(vertexBytes)+indexBytes;profile.allocatedBytes+=uint64_t(vertexBytes)+indexBytes;
+		}
+		else
+		{
+#if OS_WINDOWS
+			if(IS_D3D11)
+			{
+				PreviewAppendD3D(mesh.d3dVertexBuffer,D3D11_BIND_VERTEX_BUFFER,mesh.vertexData.Data(),oldVertex,vertexBytes,m.uploadVertexCapacity,vertexTarget,profile);
+				PreviewAppendD3D(mesh.d3dIndexBuffer,D3D11_BIND_INDEX_BUFFER,mesh.indexData.Data(),oldIndex,indexBytes,m.uploadIndexCapacity,indexTarget,profile);
+			}
+			else
+#endif
+			if(IS_OPENGL)
+			{
+				PreviewAppendGL(mesh.glVertexBuffer,QOpenGLBuffer::VertexBuffer,mesh.vertexData.Data(),oldVertex,vertexBytes,m.uploadVertexCapacity,vertexTarget,profile);
+				PreviewAppendGL(mesh.glIndexBuffer,QOpenGLBuffer::IndexBuffer,mesh.indexData.Data(),oldIndex,indexBytes,m.uploadIndexCapacity,indexTarget,profile);
+			}
+			else throw QString("preview append renderer missing");
+			mesh.numVertices=m.numVertices;mesh.numIndices=m.numIndices;
+		}
+		if(final){mesh.vertexData.FreeData();mesh.indexData.FreeData();}
+	}
+
 	void Region::UpdateBuffers()
 	{
+		uploadBenchmark={};
+		uint64_t previousCapacity=0;
+		for(const auto& m:meshData)previousCapacity+=uint64_t(m.uploadVertexCapacity)+m.uploadIndexCapacity;
+		const int variant=uploadBenchmarkVariant.load(std::memory_order_relaxed);
 		updateBuffers = true;
 
 		// Create/Update OpenGL buffers, must be done on main thread so this is split from UpdateMesh()
@@ -453,22 +578,28 @@ namespace CppProject
 				continue;
 			}
 
-			// Release old GPU buffers
-			if (mData.mesh.HasBuffers())
-				mData.mesh.FreeBuffers(false);
-
-			// Free CPU data if mesh is fully generated
-			mData.mesh.numVertices = mData.numVertices;
-			mData.mesh.numIndices = mData.numIndices;
-			
 			WorldVec boundsPos = pos + WorldVec(0, CHUNK_HEIGHT_MIN, 0);
 			mData.mesh.bounds = Bounds(boundsPos, boundsPos + VecType(REGION_SIZE, CHUNK_HEIGHT_SIZE, REGION_SIZE));
-			
-			mData.mesh.CreateBuffers(generatedAmount == GenerateModeAmount);
+			if(variant)
+				PreviewAppendBuffers(mData,variant==2,generatedAmount==GenerateModeAmount,uploadBenchmark);
+			else
+			{
+				if (mData.mesh.HasBuffers())
+					mData.mesh.FreeBuffers(false);
+				mData.mesh.numVertices = mData.numVertices;
+				mData.mesh.numIndices = mData.numIndices;
+				mData.uploadVertexCapacity=mData.mesh.vertexData.SizeInBytes();
+				mData.uploadIndexCapacity=mData.mesh.indexData.SizeInBytes();
+				uploadBenchmark.cpuBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
+				uploadBenchmark.allocatedBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
+				mData.mesh.CreateBuffers(generatedAmount == GenerateModeAmount);
+			}
 			
 			mData.changed = false;
 		}
 
+		for(const auto& m:meshData)uploadBenchmark.retainedBytes+=uint64_t(m.uploadVertexCapacity)+m.uploadIndexCapacity;
+		uploadBenchmark.peakBytes=previousCapacity+uploadBenchmark.allocatedBytes;
 		meshStatus = READY;
 		updateBuffers = false;
 	}

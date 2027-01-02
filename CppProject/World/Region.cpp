@@ -427,14 +427,15 @@ namespace CppProject
 			}
 			else if(segmented && final && !mData.uploadSegments.isEmpty()&&!mData.uploadConsolidated)
 			{
-				mData.mesh.vertexData.Alloc(mData.numVertices,false);mData.mesh.indexData.Alloc(mData.numIndices,false);
+				mData.mesh.vertexData.Alloc(variant==3?mData.numVertices-oldVertices:mData.numVertices,false);mData.mesh.indexData.Alloc(mData.numIndices,false);
+				if(variant==3)baseVertex=oldVertices;
 				uploadMeshProfile.allocationCalls+=2;
 				uploadMeshProfile.allocatedBytes+=uint64_t(mData.mesh.vertexData.SizeInBytes())+mData.mesh.indexData.SizeInBytes();
 				IntType vo=0,io=0;
-				const IntType mergeBytes=oldVertices*IntType(sizeof(WorldVertex))+oldIndices*IntType(sizeof(uint32_t));
+				const IntType mergeBytes=(variant==3?0:oldVertices*IntType(sizeof(WorldVertex)))+oldIndices*IntType(sizeof(uint32_t));
 				const int mergeThreads=std::min(omp_get_max_threads(),4);
 				QElapsedTimer mergeTimer;mergeTimer.start();
-				if(variant==2 && mergeBytes>=4*1024*1024 && mergeThreads>1)
+				if(variant>=2 && mergeBytes>=4*1024*1024 && mergeThreads>1)
 				{
 					#pragma omp parallel num_threads(mergeThreads)
 					{
@@ -444,7 +445,7 @@ namespace CppProject
 						{
 							const IntType vStart=part->numVertices*lane/lanes,vEnd=part->numVertices*(lane+1)/lanes;
 							const IntType iStart=part->numIndices*lane/lanes,iEnd=part->numIndices*(lane+1)/lanes;
-							if(vEnd>vStart)std::memcpy(mData.mesh.vertexData.data+vOffset+vStart,part->vertexData.Data()+vStart,size_t(vEnd-vStart)*sizeof(WorldVertex));
+							if(variant!=3&&vEnd>vStart)std::memcpy(mData.mesh.vertexData.data+vOffset+vStart,part->vertexData.Data()+vStart,size_t(vEnd-vStart)*sizeof(WorldVertex));
 							uint32_t* dest=mData.mesh.indexData.data+iOffset+iStart;
 							const uint32_t* source=part->indexData.Data()+iStart;
 							if(iEnd>iStart)
@@ -459,16 +460,19 @@ namespace CppProject
 				}
 				else for(auto* part:mData.uploadSegments)
 				{
-					CopyRegionMeshPart(mData.mesh.vertexData.data,mData.mesh.indexData.data,part->vertexData.Data(),part->numVertices,part->indexData.Data(),part->numIndices,vo,io);
+					if(variant!=3)CopyRegionMeshPart(mData.mesh.vertexData.data,mData.mesh.indexData.data,part->vertexData.Data(),part->numVertices,part->indexData.Data(),part->numIndices,vo,io);
+					else if(!vo)std::memcpy(mData.mesh.indexData.data+io,part->indexData.Data(),size_t(part->numIndices)*sizeof(uint32_t));
+					else for(IntType i=0;i<part->numIndices;++i)mData.mesh.indexData.data[io+i]=part->indexData.Data()[i]+uint32_t(vo);
 					vo+=part->numVertices;io+=part->numIndices;
 				}
 				uploadMeshProfile.mergeNs+=uint64_t(mergeTimer.nsecsElapsed());uploadMeshProfile.mergeBytes+=uint64_t(mergeBytes);
-				for(auto* part:mData.uploadSegments){part->vertexData.FreeData();part->indexData.FreeData();}
+				for(auto* part:mData.uploadSegments){if(variant!=3)part->vertexData.FreeData();part->indexData.FreeData();}
 				if(vo!=oldVertices||io!=oldIndices)throw QString("preview consolidate size mismatch");
 				mData.uploadCpuVertexCapacity=mData.mesh.vertexData.SizeInBytes();mData.uploadCpuIndexCapacity=mData.mesh.indexData.SizeInBytes();
+				if(variant==3)for(auto* part:mData.uploadSegments)mData.uploadCpuVertexCapacity+=part->vertexData.SizeInBytes();
 				mData.uploadConsolidated=true;mData.changed=true;
 			}
-			else if (mData.changed && (!segmented || final))
+			else if (mData.changed && (!segmented || final) && !(variant==3&&mData.uploadConsolidated))
 			{
 				{
 					uploadMeshProfile.prefixAtRisk+=uint64_t(mData.mesh.vertexData.SizeInBytes())+mData.mesh.indexData.SizeInBytes();
@@ -480,6 +484,8 @@ namespace CppProject
 					uploadMeshProfile.allocatedBytes+=uint64_t(mData.uploadCpuVertexCapacity)+mData.uploadCpuIndexCapacity;
 				}
 			}
+
+			if(variant==3&&mData.uploadConsolidated&&!baseVertex&&oldVertices&&mData.numVertices!=oldVertices)throw QString("preview final mesh already consolidated");
 
 			// Copy chunk data to region mesh
 			const IntType copyBytes = (mData.numVertices - oldVertices) * IntType(sizeof(WorldVertex)) +
@@ -495,7 +501,13 @@ namespace CppProject
 				Chunk::Mesh& chunkMesh = chunk->meshes[m];
 				if (chunkMesh.indices.Size())
 				{
-					CopyRegionMeshPart(target->vertexData.data, target->indexData.data,
+					if(variant==3&&mData.uploadConsolidated)
+					{
+						std::memcpy(target->vertexData.data+chunkMesh.vertexOffset-baseVertex,chunkMesh.vertices.Data(),size_t(chunkMesh.vertices.Size())*sizeof(WorldVertex));
+						for(IntType j=0;j<chunkMesh.indices.Size();++j)
+							target->indexData.data[chunkMesh.indexOffset+j]=chunkMesh.indices.Data()[j]+uint32_t(chunkMesh.vertexOffset);
+					}
+					else CopyRegionMeshPart(target->vertexData.data, target->indexData.data,
 						chunkMesh.vertices.Data(), chunkMesh.vertices.Size(), chunkMesh.indices.Data(),
 						chunkMesh.indices.Size(), chunkMesh.vertexOffset-baseVertex, chunkMesh.indexOffset-baseIndex);
 					chunkMesh.vertices.Clear();
@@ -520,9 +532,77 @@ namespace CppProject
 
 
 
+	static void PreviewConsolidateGpu(Region::MeshData& m,Region::UploadBenchmarkProfile& profile)
+	{
+		auto& mesh=m.mesh;
+		const IntType totalVertex=m.numVertices*IntType(sizeof(WorldVertex)),totalIndex=m.numIndices*IntType(sizeof(uint32_t));
+		const IntType suffix=mesh.vertexData.SizeInBytes();
+		IntType offset=0;
+#if OS_WINDOWS
+		if(IS_D3D11)
+		{
+			D3D11_BUFFER_DESC desc={};desc.BindFlags=D3D11_BIND_VERTEX_BUFFER;desc.Usage=D3D11_USAGE_DEFAULT;desc.ByteWidth=UINT(totalVertex);
+			if(FAILED(D3DDevice->CreateBuffer(&desc,nullptr,&mesh.d3dVertexBuffer))||!mesh.d3dVertexBuffer)throw QString("preview final vertex allocation failed");
+			for(auto* part:m.uploadSegments)
+			{
+				const IntType bytes=part->numVertices*IntType(sizeof(WorldVertex));
+				if(part->HasBuffers())
+				{
+					const D3D11_BOX box={0,0,0,UINT(bytes),1,1};
+					D3DContext->CopySubresourceRegion(mesh.d3dVertexBuffer,0,UINT(offset),0,0,part->d3dVertexBuffer,0,&box);profile.deviceCopyBytes+=uint64_t(bytes);
+				}
+				else
+				{
+					const D3D11_BOX box={UINT(offset),0,0,UINT(offset+bytes),1,1};
+					D3DContext->UpdateSubresource(mesh.d3dVertexBuffer,0,&box,part->vertexData.Data(),0,0);profile.cpuBytes+=uint64_t(bytes);
+				}
+				offset+=bytes;
+			}
+			if(suffix){const D3D11_BOX box={UINT(offset),0,0,UINT(offset+suffix),1,1};D3DContext->UpdateSubresource(mesh.d3dVertexBuffer,0,&box,mesh.vertexData.Data(),0,0);}
+			desc.BindFlags=D3D11_BIND_INDEX_BUFFER;desc.ByteWidth=UINT(totalIndex);D3D11_SUBRESOURCE_DATA initial={mesh.indexData.Data(),0,0};
+			if(FAILED(D3DDevice->CreateBuffer(&desc,&initial,&mesh.d3dIndexBuffer))||!mesh.d3dIndexBuffer)throw QString("preview final index allocation failed");
+		}
+		else
+#endif
+		if(IS_OPENGL)
+		{
+			mesh.glVertexBuffer=new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer);
+			if(!mesh.glVertexBuffer->create()||!mesh.glVertexBuffer->bind())throw QString("preview final vertex allocation failed");
+			mesh.glVertexBuffer->allocate(int(totalVertex));mesh.glVertexBuffer->release();
+			GLint rb=0,wb=0;GFX->glGetIntegerv(GL_COPY_READ_BUFFER_BINDING,&rb);GFX->glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING,&wb);
+			GFX->glBindBuffer(GL_COPY_WRITE_BUFFER,mesh.glVertexBuffer->bufferId());
+			for(auto* part:m.uploadSegments)
+			{
+				const IntType bytes=part->numVertices*IntType(sizeof(WorldVertex));
+				if(part->HasBuffers())
+				{
+					GFX->glBindBuffer(GL_COPY_READ_BUFFER,part->glVertexBuffer->bufferId());GFX->glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,0,offset,bytes);
+					profile.deviceCopyBytes+=uint64_t(bytes);
+				}
+				else
+				{
+					GFX->glBufferSubData(GL_COPY_WRITE_BUFFER,offset,bytes,part->vertexData.Data());profile.cpuBytes+=uint64_t(bytes);
+				}
+				offset+=bytes;
+			}
+			if(suffix)GFX->glBufferSubData(GL_COPY_WRITE_BUFFER,offset,suffix,mesh.vertexData.Data());
+			GFX->glBindBuffer(GL_COPY_READ_BUFFER,GLuint(rb));GFX->glBindBuffer(GL_COPY_WRITE_BUFFER,GLuint(wb));
+			mesh.glIndexBuffer=new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer);
+			if(!mesh.glIndexBuffer->create()||!mesh.glIndexBuffer->bind())throw QString("preview final index allocation failed");
+			mesh.glIndexBuffer->allocate(mesh.indexData.Data(),int(totalIndex));mesh.glIndexBuffer->release();
+		}
+		else throw QString("preview final renderer missing");
+		if(offset+suffix!=totalVertex||mesh.indexData.SizeInBytes()!=totalIndex)throw QString("preview final buffer size mismatch");
+		mesh.numVertices=m.numVertices;mesh.numIndices=m.numIndices;
+		m.uploadVertexCapacity=totalVertex;m.uploadIndexCapacity=totalIndex;
+		profile.cpuBytes+=uint64_t(suffix)+totalIndex;profile.allocatedBytes+=uint64_t(totalVertex)+totalIndex;
+		mesh.vertexData.FreeData();mesh.indexData.FreeData();
+	}
+
 	void Region::UpdateBuffers()
 	{
 		uploadBenchmark={};
+		const int variant=uploadBenchmarkVariant.load(std::memory_order_relaxed);
 		uint64_t previousCapacity=0;
 		for(const auto& m:meshData)previousCapacity+=uint64_t(m.uploadVertexCapacity)+m.uploadIndexCapacity;
 		updateBuffers = true;
@@ -554,10 +634,13 @@ namespace CppProject
 					const auto vb=part->vertexData.SizeInBytes(),ib=part->indexData.SizeInBytes();
 					mData.uploadVertexCapacity+=vb;mData.uploadIndexCapacity+=ib;
 					uploadBenchmark.cpuBytes+=uint64_t(vb)+ib;uploadBenchmark.allocatedBytes+=uint64_t(vb)+ib;
+					if(variant==3){part->vertexData.FreeData();mData.uploadCpuVertexCapacity-=vb;}
 				}
 			}
 			else
 			{
+				if(variant==3&&mData.uploadConsolidated)PreviewConsolidateGpu(mData,uploadBenchmark);
+				else {
 				if (mData.mesh.HasBuffers())
 					mData.mesh.FreeBuffers(false);
 				mData.mesh.numVertices = mData.numVertices;
@@ -567,6 +650,7 @@ namespace CppProject
 				uploadBenchmark.cpuBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
 				uploadBenchmark.allocatedBytes+=uint64_t(mData.uploadVertexCapacity)+mData.uploadIndexCapacity;
 				mData.mesh.CreateBuffers(generatedAmount == GenerateModeAmount);
+				}
 				for(auto* part:mData.uploadSegments)delete part;
 				mData.uploadSegments.clear();mData.uploadConsolidated=false;
 				if(generatedAmount==GenerateModeAmount)mData.uploadCpuVertexCapacity=mData.uploadCpuIndexCapacity=0;

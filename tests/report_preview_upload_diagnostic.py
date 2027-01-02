@@ -21,7 +21,7 @@ for line in lines:
         require(m is not None,"invalid upload pass")
         name,*nums=m.groups()
         batched,compare,sample,variant,n,*values=map(int,nums)
-        require(name in cases and batched in (0,1) and compare in ((2,) if batched else (1,2)) and sample<(24 if batched else 16) and n<(1 if batched else 5),"invalid pass schedule")
+        require(name in cases and batched in (0,1) and compare in ((3,) if batched else (2,3)) and sample<(24 if batched else 16) and n<(1 if batched else 5),"invalid pass schedule")
         kind={"tiny":1,"terrain":1,"dense":0,"mixed":4}[name]
         require(variant==(compare if (sample%4 in (1,2))!=bool((sample//4+batched+kind)&1) else 0),"non-balanced ABBA/BAAB upload schedule")
         key=name,batched,compare,sample
@@ -29,23 +29,23 @@ for line in lines:
         require(n not in row,"duplicate upload pass")
         v=dict(zip(fields,values))
         require(v["generated"]==(9 if batched else (1,2,3,6,9)[n]) and 1<=v["changed"]<=2 and v["total"]>=v["baseline_upload"]>=v["delta"]>0,"invalid upload inventory")
-        require(v["cpu_upload"]==(v["delta"] if variant and not batched and n<4 else v["baseline_upload"]) and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
+        require(v["cpu_upload"]+v["gpu_copy"]==(v["delta"] if variant and not batched and n<4 else v["baseline_upload"]) and v["retained"]>=v["total"] and v["peak"]>=v["retained"],"wrong actual CPU upload/capacity")
         require(all(v[x]>0 for x in ("load_ns","mesh_ns","submit_ns","completion_ns")),"invalid measured timings")
-        require(v["cpu_retained"]>=v["total"] and v["cpu_peak"]>=v["cpu_retained"],"wrong CPU capacity")
+        require(v["cpu_peak"]>=v["cpu_retained"],"wrong CPU capacity")
         if variant==0 or batched or n==0:require(v["padding"]==v["cpu_zero"]==0 and v["cpu_retained"]==v["total"],"wrong exact CPU storage")
-        require(v["gpu_copy"]==v["padding"]==v["cpu_zero"]==0 and v["retained"]==v["total"],"wrong exact GPU storage")
+        require(v["padding"]==v["cpu_zero"]==0 and v["retained"]==v["total"],"wrong exact GPU storage")
         if batched:require(v["retained"]==v["total"],"wrong complete upload storage")
         if n==0:require(v["cpu_upload"]==v["total"]+v["padding"] and v["allocated"]==v["retained"] and v["gpu_copy"]==0,"wrong initial upload")
         
         row[n]=v
     elif line.startswith("PREVIEW_UPLOAD_MERGE "):
-        m=re.fullmatch(r"PREVIEW_UPLOAD_MERGE (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) bytes=(\d+) ns=(\d+)",line)
+        m=re.fullmatch(r"PREVIEW_UPLOAD_MERGE (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) missing=(\d+) bytes=(\d+) ns=(\d+)",line)
         require(m is not None,"invalid preview merge measurement")
         name,*values=m.groups()
-        batched,compare,sample,variant,n,size,ns=map(int,values)
+        batched,compare,sample,variant,n,missing,size,ns=map(int,values)
         key=name,batched,compare,sample,n
         require(key not in merges and (size>0)==(ns>0),"missing/duplicate merge measurement")
-        merges[key]=(size,ns)
+        merges[key]=(missing,size,ns)
     elif line.startswith("PREVIEW_UPLOAD_DRAW "):
         m=re.fullmatch(r"PREVIEW_UPLOAD_DRAW (\w+) batched=(\d+) compare=(\d+) sample=(\d+) variant=(\d+) pass=(\d+) draw_ns=(\d+) drawable_segments=(\d+)",line)
         require(m is not None,"invalid preview draws")
@@ -66,7 +66,7 @@ for line in lines:
         results[key]={"variant":variant,"final":final,"unique":unique,"cpu_upload":cpu,"gpu_copy":gpu,
                       "allocated":allocated,"retained":retained,"peak":peak,"padding":padding,"cpu_allocated":cpu_allocated,"cpu_peak":cpu_peak,"cpu_zero":cpu_zero,"cpu_calls":cpu_calls,"cpu_risk":cpu_risk,"source_sha":source,"geometry_sha":geometry}
 
-expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in ((2,) if batched else (1,2)) for sample in range(24 if batched else 16)}
+expected={(name,batched,compare,sample) for name in cases for batched in (0,1) for compare in ((3,) if batched else (2,3)) for sample in range(24 if batched else 16)}
 require(lines.count("PREVIEW_UPLOAD_DONE exact=1")==1 and set(results)==expected and set(passes)==expected,"missing native pass/result")
 root=Path(sys.argv[2]);output={}
 for name in cases:
@@ -82,7 +82,7 @@ for name in cases:
         output[name][str(batched)]={}
         ref_png={}
         ref_geo=None
-        for compare in ((2,) if batched else (1,2)):
+        for compare in ((3,) if batched else (2,3)):
             rows=[]
             for sample in range(n):
                 key=name,batched,compare,sample
@@ -90,8 +90,9 @@ for name in cases:
                 require(set(p)==set(range(1 if batched else 5)),"missing actual pass")
                 for i,v in p.items():
                     v["draw_ns"],v["drawable_segments"]=draws[name,batched,compare,sample,i]
-                    v["merge_bytes"],v["merge_ns"]=merges[name,batched,compare,sample,i]
-                    require(v["merge_bytes"]==(v["total"]-v["delta"] if r["variant"] and not batched and i==4 else 0),"wrong final merge bytes")
+                    v["cpu_missing"],v["merge_bytes"],v["merge_ns"]=merges[name,batched,compare,sample,i]
+                    require(v["cpu_retained"]+v["cpu_missing"]==v["total"] and v["gpu_copy"]==(v["cpu_missing"] if r["variant"]==3 and not batched and i==4 else 0),"wrong GPU/CPU split inventory")
+                    require(v["merge_bytes"]==(v["total"]-v["delta"]-v["cpu_missing"] if r["variant"] and not batched and i==4 else 0),"wrong final merge bytes")
                 previous=0
                 for i,v in p.items():
                     require(previous+v["delta"]==v["total"],"append inventory changed")
@@ -101,7 +102,7 @@ for name in cases:
                     require(a==b and a.startswith(b"\x89PNG\r\n\x1a\n"),"repeat actual PNG differs")
                     if i in ref_png:require(ref_png[i]==a,"actual A/B PNG file differs")
                     else:ref_png[i]=a
-                    if i==0 and compare==(2 if batched else 1) and sample==0:
+                    if i==0 and compare==(3 if batched else 2) and sample==0:
                         require(a!=(d/f"preview-{batched}-{compare}-{sample}-{i}-empty.png").read_bytes(),"blank control missing")
                 require(r["source_sha"]==source,"archived source bytes differ")
                 if ref_geo is None:ref_geo=r["geometry_sha"]

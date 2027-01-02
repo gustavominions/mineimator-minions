@@ -304,16 +304,20 @@ namespace CppProject
 		};
 		check(mesh.glVertexBuffer,vertices,vertexCapacity);check(mesh.glIndexBuffer,indices,indexCapacity);
 	}
-	static QVector<QByteArray> PreviewUploadSnapshot(Region& region)
+	static QVector<QByteArray> PreviewUploadSnapshot(Region& region,const QVector<QByteArray>& previous,int variant)
 	{
 		QVector<QByteArray> result;
-		for(const auto& m:region.meshData)
+		for(int layer=0;layer<Region::MeshTypeAmount;++layer)
 		{
+			const auto& m=region.meshData[layer];
+			const QByteArray oldVertices=previous.isEmpty()?QByteArray():previous[layer*2];
 			QByteArray vertices,indices;
 			uint32_t base=0;
 			auto append=[&](const Mesh<WorldVertex>& mesh) {
-				PreviewMeshCheck(mesh.vertexData.Size()==mesh.numVertices&&mesh.indexData.Size()==mesh.numIndices,"preview segment CPU dimensions differ");
-				vertices.append(reinterpret_cast<const char*>(mesh.vertexData.Data()),int(mesh.numVertices*sizeof(WorldVertex)));
+				PreviewMeshCheck(mesh.indexData.Size()==mesh.numIndices,"preview segment CPU index count differs");
+				const int vb=int(mesh.numVertices*sizeof(WorldVertex));
+				if(variant==3&&!mesh.vertexData.Size()&&mesh.HasBuffers())vertices.append(oldVertices.mid(vertices.size(),vb));
+				else {PreviewMeshCheck(mesh.vertexData.Size()==mesh.numVertices,"preview segment CPU vertex count differs");vertices.append(reinterpret_cast<const char*>(mesh.vertexData.Data()),vb);}
 				const auto indexStart=indices.size();indices.resize(indexStart+int(mesh.numIndices*sizeof(uint32_t)));
 				for(IntType i=0;i<mesh.numIndices;++i)
 				{
@@ -326,13 +330,14 @@ namespace CppProject
 			if(!m.uploadSegments.isEmpty()&&!m.uploadConsolidated)for(auto* part:m.uploadSegments)append(*part);
 			else
 			{
-				PreviewMeshCheck(m.mesh.vertexData.Size()==m.numVertices&&m.mesh.indexData.Size()==m.numIndices,"preview upload CPU dimensions differ");
-				vertices=QByteArray(reinterpret_cast<const char*>(m.mesh.vertexData.Data()),int(m.numVertices*sizeof(WorldVertex)));
+				PreviewMeshCheck(m.mesh.indexData.Size()==m.numIndices,"preview upload CPU index dimensions differ");
+				if(variant==3&&m.uploadConsolidated)vertices=oldVertices;
+				vertices.append(reinterpret_cast<const char*>(m.mesh.vertexData.Data()),int(m.mesh.vertexData.SizeInBytes()));
 				indices=QByteArray(reinterpret_cast<const char*>(m.mesh.indexData.Data()),int(m.numIndices*sizeof(uint32_t)));
 				base=m.numVertices;
 				for(IntType i=0;i<m.numIndices;++i)PreviewMeshCheck(m.mesh.indexData.Value(i)<uint32_t(base),"preview upload index out of range");
 			}
-			PreviewMeshCheck(base==uint32_t(m.numVertices)&&indices.size()==m.numIndices*IntType(sizeof(uint32_t)),"preview segment aggregate dimensions differ");
+			PreviewMeshCheck(base==uint32_t(m.numVertices)&&vertices.size()==m.numVertices*IntType(sizeof(WorldVertex))&&indices.size()==m.numIndices*IntType(sizeof(uint32_t)),"preview segment aggregate dimensions differ");
 			result.append(vertices);result.append(indices);
 		}
 		return result;
@@ -375,8 +380,9 @@ namespace CppProject
 				if(r->meshStatus==Region::UPDATE_MESH)r->UpdateMesh();
 				if(r->meshStatus==Region::UPDATE_BUFFERS)r->UpdateBuffers();
 			}
-			const auto current=PreviewUploadSnapshot(*center);
-			qint64 total=0,delta=0,baselineUpload=0,changed=0;
+			const auto current=PreviewUploadSnapshot(*center,previous,variant);
+			qint64 total=0,delta=0,baselineUpload=0,changed=0,missing=0;
+			if(variant==3&&!previous.isEmpty())for(int n=0;n<previous.size();n+=2)missing+=previous[n].size();
 			for(int n=0;n<current.size();++n)
 			{
 				const auto& bytes=current[n];total+=bytes.size();
@@ -391,12 +397,12 @@ namespace CppProject
 			PreviewUploadWait();timer.restart();center->UpdateBuffers();const qint64 submitNs=timer.nsecsElapsed();
 			timer.restart();PreviewUploadWait();const qint64 completionNs=timer.nsecsElapsed();
 			const auto profile=center->uploadBenchmark;
-			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes==uint64_t((variant&&!batched&&pass<4)?delta:baselineUpload)&&
+			PreviewMeshCheck(center->meshStatus==Region::READY&&profile.cpuBytes+profile.deviceCopyBytes==uint64_t((variant&&!batched&&pass<4)?delta:baselineUpload)&&
 				profile.retainedBytes>=uint64_t(total)&&profile.peakBytes>=profile.retainedBytes,"preview upload profile inventory differs");
-			PreviewMeshCheck(!profile.deviceCopyBytes&&!profile.paddingBytes&&profile.retainedBytes==uint64_t(total),"preview exact GPU capacity differs");
+			PreviewMeshCheck(profile.deviceCopyBytes==uint64_t(variant==3&&!batched&&pass==4?missing:0)&&!profile.paddingBytes&&profile.retainedBytes==uint64_t(total),"preview exact GPU capacity differs");
 			if(batched)PreviewMeshCheck(profile.retainedBytes==uint64_t(total),"preview complete upload capacity differs");
 			if(!pass)PreviewMeshCheck(profile.cpuBytes==uint64_t(total)+profile.paddingBytes&&!profile.deviceCopyBytes&&profile.allocatedBytes==profile.retainedBytes,"preview initial upload differs");
-			PreviewMeshCheck(cpuProfile.retainedBytes>=uint64_t(total)&&cpuProfile.peakBytes>=cpuProfile.retainedBytes,"preview CPU capacity differs");
+			PreviewMeshCheck(cpuProfile.retainedBytes+uint64_t(missing)==uint64_t(total)&&cpuProfile.peakBytes>=cpuProfile.retainedBytes,"preview CPU capacity differs");
 			if(!variant||batched||!pass)PreviewMeshCheck(!profile.paddingBytes&&!cpuProfile.zeroPaddingBytes&&cpuProfile.retainedBytes==uint64_t(total),"preview exact CPU upload control differs");
 			PreviewMeshCheck(!cpuProfile.zeroPaddingBytes,"preview CPU reserve must not clear unused space");
 			for(int m=0;m<Region::MeshTypeAmount;++m)
@@ -407,8 +413,8 @@ namespace CppProject
 					IntType vo=0,io=0;
 					for(auto* part:data.uploadSegments)
 					{
-						const auto vb=part->vertexData.SizeInBytes(),ib=part->indexData.SizeInBytes();
-						PreviewUploadReadback(*part,QByteArray(reinterpret_cast<const char*>(part->vertexData.Data()),int(vb)),
+						const auto vb=part->numVertices*IntType(sizeof(WorldVertex)),ib=part->indexData.SizeInBytes();
+						PreviewUploadReadback(*part,current[m*2].mid(int(vo*sizeof(WorldVertex)),int(vb)),
 							QByteArray(reinterpret_cast<const char*>(part->indexData.Data()),int(ib)),vb,ib,false);
 						vo+=part->numVertices;io+=part->numIndices;
 					}
@@ -441,12 +447,12 @@ namespace CppProject
 			IntType segments=0;
 			for(auto* region:World::regions)for(const auto& m:region->meshData)
 				if(m.mesh.HasBuffers())++segments;else for(auto* part:m.uploadSegments)if(part->HasBuffers())++segments;
-			std::fprintf(stderr,"PREVIEW_UPLOAD_MERGE %s batched=%d compare=%d sample=%d variant=%d pass=%d bytes=%llu ns=%llu\n",label,int(batched),compare,sample,variant,pass,static_cast<unsigned long long>(cpuProfile.mergeBytes),static_cast<unsigned long long>(cpuProfile.mergeNs));
+			std::fprintf(stderr,"PREVIEW_UPLOAD_MERGE %s batched=%d compare=%d sample=%d variant=%d pass=%d missing=%lld bytes=%llu ns=%llu\n",label,int(batched),compare,sample,variant,pass,static_cast<long long>(missing),static_cast<unsigned long long>(cpuProfile.mergeBytes),static_cast<unsigned long long>(cpuProfile.mergeNs));
 			std::fprintf(stderr,"PREVIEW_UPLOAD_DRAW %s batched=%d compare=%d sample=%d variant=%d pass=%d draw_ns=%lld drawable_segments=%lld\n",label,int(batched),compare,sample,variant,pass,static_cast<long long>(drawNs),static_cast<long long>(segments));
 			PreviewMeshCheck(image==draw("b"),"preview upload repeated PNG differs");
 			if(imageReference.size()==pass)imageReference.append(image);
 			else PreviewMeshCheck(imageReference[pass]==image,"preview upload A/B PNG differs");
-			if(pass==0&&compare==(batched?2:1)&&sample==0)
+			if(pass==0&&compare==(batched?3:2)&&sample==0)
 			{
 				const auto existing=World::regions;World::regions.clear();const auto blank=draw("empty");World::regions=existing;
 				PreviewMeshCheck(blank!=image,"preview upload visible geometry control failed");
@@ -500,7 +506,7 @@ namespace CppProject
 		{
 			QVector<QVector<QByteArray>> rawReference;
 			QVector<QImage> imageReference;
-			for(int compare=batched?2:1;compare<=2;++compare)
+			for(int compare=batched?3:2;compare<=3;++compare)
 			for(int sample=0;sample<(batched?24:16);++sample)
 			{
 				const bool centered=sample%4==1||sample%4==2;

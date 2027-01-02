@@ -555,3 +555,155 @@ for renderer,samples in (("standard",1),("realistic",2)):
         assert b["alpha_changed_pixels"]==b["visible_union_changed_pixels"]==0 and not b["above_changed_fraction_limit"]
     assert motion_snapshot()==motion_original and project.read_bytes()==original[3]
 print("native adjacent-frame comparison exact motion and alpha controls, original projects unchanged",flush=True)
+
+detail_cli=cli.with_name("inspect_detail.py")
+units=subprocess.run([sys.executable,str(detail_cli.parents[1]/"tests"/"test_inspect_detail.py")],
+                     capture_output=True,text=True,timeout=90)
+assert units.returncode==0,(units.stdout,units.stderr)
+
+
+def detail_oracle(png,rect):
+    pixels=decoded(png)
+    x0,y0,x1,y1=rect
+    values={}
+    for name,dx,dy in (("horizontal",1,0),("vertical",0,1)):
+        pairs=[]
+        for y in range(y0,y1-dy):
+            for x in range(x0,x1-dx):
+                a,b=pixels[y*width+x],pixels[(y+dy)*width+x+dx]
+                if a[3] and b[3]:
+                    code=lambda p:(2126*p[0]+7152*p[1]+722*p[2]+5000)//10000
+                    pairs.append(abs(code(a)-code(b)))
+        values[name]=pairs
+    values["combined"]=values["horizontal"]+values["vertical"]
+    return {name:{"pairs":len(v),"sum_absolute_luma_code_delta":sum(v),"sum_squared_luma_code_delta":sum(n*n for n in v),
+                  "mean_absolute_luma_code_delta":sum(v)/len(v) if v else None,
+                  "rms_luma_code_delta":math.sqrt(sum(n*n for n in v)/len(v)) if v else None}
+            for name,v in values.items()}
+
+
+def detail_report(directory,requested,name):
+    args=[sys.executable,str(detail_cli),str(directory/"manifest.json")]
+    for region in requested:
+        args.extend(("--region",region["name"],*map(str,region["rect"])))
+    inputs={p:p.read_bytes() for p in directory.iterdir()}
+    manifest=json.loads(inputs[directory/"manifest.json"])
+    result=subprocess.run(args,capture_output=True,text=True,timeout=90)
+    repeat=subprocess.run(args,capture_output=True,text=True,timeout=90)
+    assert result.returncode==repeat.returncode==0 and not result.stderr and not repeat.stderr,(result.stderr,repeat.stderr)
+    assert result.stdout==repeat.stdout
+    report=json.loads(result.stdout)
+    assert report["camera_save_id"]==manifest["camera_save_id"] and report["render"]==manifest["render"]
+    assert report["requested_frames"]==manifest["requested_frames"] and report["regions"]==requested
+    assert report["native_samples"]==manifest["frames"][0]["native"]["samples"]
+    assert len(report["frames"])==len(manifest["frames"])
+    for row,record,frame in zip(report["frames"],manifest["frames"],manifest["requested_frames"]):
+        png=inputs[directory/record["file"]]
+        assert row["frame"]==frame and row["regions"]==[
+            {**region,**detail_oracle(png,region["rect"])} for region in requested]
+    assert {p:p.read_bytes() for p in directory.iterdir()}==inputs
+    (root/(name+"-detail.json")).write_text(result.stdout,encoding="utf-8")
+    return report
+
+
+detail_regions=[{"name":"full","rect":[0,0,width,height]},
+                {"name":"corner","rect":[0,0,8,8]},{"name":"single","rect":[0,0,1,1]}]
+for renderer in ("standard","realistic"):
+    ordinary=detail_report(root/(renderer+"-motion-review"),detail_regions,renderer+"-motion")
+    transparent=detail_report(root/(renderer+"-motion-alpha-review"),detail_regions,renderer+"-alpha")
+    for row,alpha_row in zip(ordinary["frames"],transparent["frames"]):
+        opaque=row["regions"][0]["combined"]
+        alpha=alpha_row["regions"][0]["combined"]
+        assert opaque["pairs"]==(width-1)*height+width*(height-1)
+        assert 0<alpha["pairs"]<opaque["pairs"]
+        assert alpha_row["regions"][1]["combined"]["pairs"]==0
+        assert alpha_row["regions"][1]["combined"]["rms_luma_code_delta"] is None
+        assert row["regions"][2]["combined"]["pairs"]==0
+    assert motion_snapshot()==motion_original
+print("native display detail exact neighbor counts, alpha masking and unchanged inputs",flush=True)
+
+call("project_action",action="new",name="detail focus",folder=str(root/"detail-focus-scene"))
+call("set_playback",marker=0,tempo=24,playing=False)
+call("set_environment",ground_show=False,sky_clouds_show=False,fog_show=False,wind=False,
+     sunlight_strength=0,sunlight_color="#000000",ambient_color="#C0C0C0",sky_color="#101010")
+for renderer in ("standard","realistic"):
+    call("set_render_settings",preset="performance.mirender",renderer=renderer)
+assert call("configure_hdri_environment",indirect_lighting=False)["indirect_lighting"] is False
+focus_camera=call("create_object",type="camera",name="detail camera",
+                  values={"CAM_FOV":45})["save_id"]
+call("camera_look_at",save_id=focus_camera,frame=0,pos=[-80,0,8],target=[0,0,8])
+bars=[]
+for name,x,y,scale in (("near",-36,-15.5,1),("far",20,35,100/44)):
+    for i in range(-2,3):
+        sid=call("create_object",type="cube",name=name+" bar "+str(i),
+                 values={"POS_X":x,"POS_Y":y+i*2.3*scale,"POS_Z":8,
+                         "SCA_X":.025,"SCA_Y":.10*scale,"SCA_Z":.68*scale,
+                         "RGB_MUL":"#eeeeee" if i%2==0 else "#202020","ROUGHNESS":1})["save_id"]
+        call("set_rotation_pivot",save_id=sid,position=[0,0,0],enabled=True)
+        bars.append(sid)
+effect=call("add_camera_effect",camera_save_id=focus_camera,effect="dof",
+            values={"CAM_FX_DOF_DEPTH":44,"CAM_FX_DOF_RANGE":3,
+                    "CAM_FX_DOF_FADE_SIZE":4,"CAM_FX_DOF_BLUR_SIZE":.08})["effect_save_id"]
+call("add_keyframe",save_id=effect,frame=10,values={"CAM_FX_DOF_DEPTH":100,"CAM_FX_DOF_BLUR_SIZE":.08})
+call("add_keyframe",save_id=effect,frame=20,values={"CAM_FX_DOF_BLUR_SIZE":0})
+call("set_playback",marker=7,playing=False)
+call("select_timelines",save_ids=[bars[0]])
+focus_project=Path(call("project_action",action="save")["path"])
+focus_ids=[focus_camera,effect,*bars]
+
+def focus_snapshot():
+    app=call("get_app_state")
+    assert not app["project_changed"] and app["timeline_marker"]==7 and app["selected_save_ids"]==[bars[0]],app
+    return app,call("list_timelines"),call("get_timelines",save_ids=focus_ids,include_keyframes=True),focus_project.read_bytes()
+
+focus_original=focus_snapshot()
+framing=call("get_camera_framing",camera_save_id=focus_camera,target_save_ids=bars,width=width,height=height)
+print("native focus framing "+json.dumps(framing),flush=True)
+assert framing["vertical_fov"]==45 and [row["save_id"] for row in framing["targets"]]==bars
+assert call("get_timeline",save_id=focus_camera)["world_pos"]==[-80,0,8]
+focus_regions=[]
+projected=[]
+for name,depth,targets in (("near",44,framing["targets"][:5]),("far",100,framing["targets"][5:])):
+    assert all(row["status"]=="in_frame" and math.isclose(row["optical_depth"],depth,abs_tol=1e-7)
+               for row in targets),targets
+    points=[tuple(int(v*n) for v,n in zip(row["uv"],(width,height))) for row in targets]
+    x,y=points[2]
+    rect=[x-29,y-24,x+29,y+24]
+    assert 0<=rect[0]<rect[2]<=width and 0<=rect[1]<rect[3]<=height,rect
+    assert all(rect[0]+2<=px<rect[2]-2 and rect[1]+2<=py<rect[3]-2 for px,py in points),points
+    assert len(set(points))==5
+    projected.append(points)
+    focus_regions.append({"name":name,"rect":rect})
+assert max(focus_regions[0]["rect"][0],focus_regions[1]["rect"][0])>=min(focus_regions[0]["rect"][2],focus_regions[1]["rect"][2])
+assert focus_snapshot()==focus_original
+for renderer,samples in (("standard",1),("realistic",2)):
+    sharp=call("render_camera_frame",raw=True,camera_save_id=focus_camera,frame=20,width=width,height=height,
+               renderer=renderer,samples=samples,remove_background=True,scopes=True,tone_histogram=True)
+    sharp_meta=json.loads(sharp["content"][0]["text"])
+    sharp_png=base64.b64decode(sharp["content"][1]["data"],validate=True)
+    review_pixels(sharp_png,sharp_meta)
+    assert sharp_meta["tone_histogram"]["transparent_pixels"]>0
+    (root/(renderer+"-focus-alpha.png")).write_bytes(sharp_png)
+    sharp_pixels=decoded(sharp_png)
+    for region,points in zip(focus_regions,projected):
+        x0,y0,x1,y1=region["rect"]
+        visible=sum(sharp_pixels[y*width+x][3]>0 for y in range(y0,y1) for x in range(x0,x1))
+        assert visible>200,(renderer,region,visible)
+        assert all(any(sharp_pixels[(py+dy)*width+px+dx][3]>0 for dy in range(-2,3) for dx in range(-2,3))
+                   for px,py in points),(renderer,region,points)
+    folder=root/(renderer+"-focus-detail")
+    invoke(folder,focus_camera,[0,10,20],renderer,samples)
+    report=detail_report(folder,focus_regions,renderer+"-focus")
+    near=[row["regions"][0]["combined"]["rms_luma_code_delta"] for row in report["frames"]]
+    far=[row["regions"][1]["combined"]["rms_luma_code_delta"] for row in report["frames"]]
+    print("native focus display contrast "+json.dumps({"renderer":renderer,"near":near,"far":far}),flush=True)
+    assert near[0]>near[1] and far[1]>far[0] and near[0]>0 and far[1]>0 and near[2]>0 and far[2]>0,(renderer,near,far)
+    manifest=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
+    for frame,row in zip((0,10,20),manifest["frames"]):
+        raw=call("render_camera_frame",raw=True,camera_save_id=focus_camera,frame=frame,width=width,height=height,
+                 renderer=renderer,samples=samples,scopes=True,tone_histogram=True)
+        assert json.loads(raw["content"][0]["text"])==row["native"]
+        assert base64.b64decode(raw["content"][1]["data"],validate=True)==(folder/row["file"]).read_bytes()
+    assert focus_snapshot()==focus_original
+assert project.read_bytes()==original[3] and motion_project.read_bytes()==motion_original[3]
+print("native local display contrast follows controlled dof change, exact png and authored state preserved",flush=True)

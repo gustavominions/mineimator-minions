@@ -88,6 +88,7 @@ namespace CppProject
 		void UpdateBuffers();
 
 		BoolType batching = true; // Allow batching of the vertex buffer
+		VertexBoundsInfo boundsInfo;
 		bool valid = true;
 		bool completed = false;
 		tinybvh::BVH bvh;

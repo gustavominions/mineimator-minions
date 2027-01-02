@@ -108,7 +108,7 @@ namespace CppProject::ShadowClipProbe
 		return SeparatedXY(clip);
 	}
 
-	inline bool PointMultiview(const Box& local,const float* model,const float* p,bool d3d)
+	inline bool PointMultiview(const Box& local,const float* model,const float* p,bool d3d,unsigned* masks=nullptr,double* farMargin=nullptr)
 	{
 		if(!LocalInput(local)||!MatrixInput(model))return false;
 		for(int i=0;i<12;++i)if(!Input(p[i]))return false;
@@ -116,6 +116,7 @@ namespace CppProject::ShadowClipProbe
 		const Range x=Add(world[0],{-p[0],-p[0]});
 		const Range y=Add(world[1],{-p[1],-p[1]});
 		const Range z=Add(world[2],{-p[2],-p[2]});
+		bool outside=true;
 		for(int face=0;face<6;++face)
 		{
 			Range vx{},vy{},vz{};
@@ -130,8 +131,16 @@ namespace CppProject::ShadowClipProbe
 			}
 			Box clip={Scale(vx,p[4]),Scale(vy,p[5]),Add(Scale(vz,p[6]),{p[7],p[7]}),vz};
 			for(auto& v:clip){v.lo-=reassociatedTiny;v.hi+=reassociatedTiny;}
-			if(!Separated(clip,d3d))return false;
+			if(farMargin)farMargin[face]=clip[2].lo-clip[3].hi;
+			if(masks)
+			{
+				masks[face]=(clip[0].lo>clip[3].hi?1u:0u)|(clip[0].hi< -clip[3].hi?2u:0u)|
+					(clip[1].lo>clip[3].hi?4u:0u)|(clip[1].hi< -clip[3].hi?8u:0u)|
+					(clip[2].lo>clip[3].hi?16u:0u)|(clip[2].hi<(d3d?0.0:-clip[3].hi)?32u:0u);
+				outside&=masks[face]!=0;
+			}
+			else if(!Separated(clip,d3d))return false;
 		}
-		return true;
+		return outside;
 	}
 }

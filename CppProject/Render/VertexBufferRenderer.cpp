@@ -8,10 +8,47 @@
 #include "Generated/Scripts.hpp"
 #include "ShadowClipIntervalProbe.hpp"
 #include <cmath>
+#include <sstream>
+#include <iomanip>
+#include <locale>
+#include <cstdio>
 
 namespace CppProject
 {
 	static constexpr IntType MAX_BATCH_CACHE_BYTES = 256 * 1024 * 1024;
+
+	static IntType ProbeOffset(Shader* shader,const Shader::UniformState& u,Shader::DataType type,IntType size)
+	{
+		if(u.isStatic || u.isArray || u.type!=type || u.bufferSize!=size || u.bufferOffset<0 ||
+			shader->batchBufferObjectSize<=0 || uint64_t(u.bufferOffset)+size>uint64_t(shader->batchBufferObjectSize))return -1;
+		return u.bufferOffset;
+	}
+
+	static void ProbeFastLayout(VertexBufferRenderer::SceneProbe* probe)
+	{
+		auto* shader=GFX->shader;
+		for(auto& offset:probe->fastWindOffset)offset=-1;
+		probe->fastModelOffset=-1;
+		if(!probe->clipMode || !shader->useBatching)return;
+		const char* names[]={"uWindEnable","uWindTerrain","uWindStrength"};
+		for(int i=0;i<3;++i)
+		{
+			const auto index=shader->GetUniformIndex(StringType(names[i]));
+			if(index>=0 && index<shader->uniforms.size())
+				probe->fastWindOffset[i]=ProbeOffset(shader,shader->uniforms[index],Shader::FLOAT,sizeof(float));
+		}
+		if(shader->matrixState[Shader::M].active)
+			probe->fastModelOffset=ProbeOffset(shader,shader->matrixState[Shader::M].uniform,Shader::MAT4,16*sizeof(float));
+	}
+
+	static const char* ProbeObjectSlot(Shader* shader)
+	{
+		if(!shader->useBatching || !shader->batchBufferData || shader->batchBufferObjectSize<=0 ||
+			shader->batchBufferObjectIndex<0 || shader->batchBufferObjectIndex>=shader->batchBufferMaxObjects || shader->batchBufferSize<=0)return nullptr;
+		const auto offset=uint64_t(shader->batchBufferObjectIndex)*shader->batchBufferObjectSize;
+		if(offset+shader->batchBufferObjectSize>uint64_t(shader->batchBufferSize))return nullptr;
+		return shader->batchBufferData+offset;
+	}
 
 	static void ProbeCaptureFrustum(VertexBufferRenderer::SceneProbe* probe)
 	{
@@ -29,6 +66,14 @@ namespace CppProject
 				GFX->shader->matrixState[Shader::P].current.Copy(probe->clipProjection);
 			}
 			else probe->clipMode=false;
+			const auto began=std::chrono::steady_clock::now();
+			ProbeFastLayout(probe);
+			if(probe->clipMode)
+			{
+				if(probe->pointMultiview)probe->fastPass.Point(probe->clipPoint,IS_D3D11);
+				else probe->fastPass.Single(probe->clipView,probe->clipProjection);
+			}
+			RenderPassProfile::SceneFastPrep(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-began).count());
 		}
 		if(GFX->pointMultiview)probe->pointBounds=GFX->pointBounds;
 		else for(int i=0;i<6;++i)probe->frustum[i]=GFX->frustum[i];
@@ -78,16 +123,18 @@ namespace CppProject
 		return std::isfinite(value);
 	}
 
-	static bool ProbeClassify(const VertexBuffer* buffer,Shader* shader,bool bendActive,uint64_t* all,uint64_t* rejected)
+	static bool ProbeClassify(const VertexBuffer* buffer,Shader* shader,bool bendActive,uint64_t* all,uint64_t* rejected,uint32_t& waveMask)
 	{
 		float enable=0,terrain=0,strength=0;
 		bool known=ProbeFloat(shader,"uWindEnable",enable)&&ProbeFloat(shader,"uWindTerrain",terrain)&&
 			ProbeFloat(shader,"uWindStrength",strength) && enable>=0 && terrain>=0 && strength>=0;
 		bool wave=false,wind=false;
+		waveMask=0;
 		if(buffer->vertexData.Data() && buffer->vertexData.Size()==buffer->numVertices)
 		{
 			for(IntType i=0;i<buffer->numVertices;++i)
-				wave|=(buffer->vertexData.Value(i).data2 & 3u)!=0;
+				waveMask|=buffer->vertexData.Value(i).data2 & 3u;
+			wave=waveMask!=0;
 		}
 		else known=false;
 		if(known)
@@ -102,7 +149,22 @@ namespace CppProject
 		return flags[0];
 	}
 
-	static bool ProbeClipStrict(const VertexBuffer* buffer,const VertexBufferRenderer::SceneProbe& probe)
+	static bool ProbeClassifyFast(const VertexBuffer* buffer,Shader* shader,bool bendActive,const VertexBufferRenderer::SceneProbe& probe)
+	{
+		if(bendActive || !buffer->boundsInfo.finitePositions || !buffer->vertexData.Data() || buffer->vertexData.Size()!=buffer->numVertices)return false;
+		const char* slot=ProbeObjectSlot(shader);
+		if(!slot)return false;
+		float wind[3];
+		for(int i=0;i<3;++i)
+		{
+			if(probe.fastWindOffset[i]<0)return false;
+			memcpy(wind+i,slot+probe.fastWindOffset[i],sizeof(float));
+			if(!std::isfinite(wind[i]) || wind[i]<0)return false;
+		}
+		return wind[2]==0 || (wind[0]==0 && (wind[1]==0 || buffer->boundsInfo.waveMask==0));
+	}
+
+	static bool ProbeClipStrict(const VertexBuffer* buffer,const VertexBufferRenderer::SceneProbe& probe,bool& metadataOk)
 	{
 		using namespace ShadowClipProbe;
 		auto* shader=GFX->shader;
@@ -116,22 +178,127 @@ namespace CppProject
 		const auto offset=uint64_t(shader->batchBufferObjectIndex)*shader->batchBufferObjectSize+u.bufferOffset;
 		if(offset+16*sizeof(float)>uint64_t(shader->batchBufferSize))return false;
 		float model[16];memcpy(model,shader->batchBufferData+offset,sizeof(model));
-		Box bounds={Range{domain,-domain},Range{domain,-domain},Range{domain,-domain},Range{1,1}};
+		const double inf=std::numeric_limits<double>::infinity();
+		Box bounds={Range{inf,-inf},Range{inf,-inf},Range{inf,-inf},Range{1,1}};
 		for(IntType i=0;i<buffer->numVertices;++i)
 		{
 			const auto& v=buffer->vertexData.Value(i);
 			const float xyz[]={v.x,v.y,v.z};
 			for(int axis=0;axis<3;++axis)
 			{
-				if(!Input(xyz[axis]))return false;
+				if(!std::isfinite(xyz[axis])){metadataOk=!buffer->boundsInfo.finitePositions;return false;}
 				bounds[axis].lo=std::min(bounds[axis].lo,double(xyz[axis]));
 				bounds[axis].hi=std::max(bounds[axis].hi,double(xyz[axis]));
 			}
 		}
+		metadataOk=buffer->boundsInfo.finitePositions && !buffer->bounds.empty &&
+			buffer->bounds.minPoint.x<=bounds[0].lo && buffer->bounds.maxPoint.x>=bounds[0].hi &&
+			buffer->bounds.minPoint.y<=bounds[1].lo && buffer->bounds.maxPoint.y>=bounds[1].hi &&
+			buffer->bounds.minPoint.z<=bounds[2].lo && buffer->bounds.maxPoint.z>=bounds[2].hi;
 		if(probe.pointMultiview)return PointMultiview(bounds,model,probe.clipPoint,IS_D3D11);
 		if(!shader->matrixState[Shader::V].active || !shader->matrixState[Shader::P].active ||
 			!shader->matrixState[Shader::V].uniform.isStatic || !shader->matrixState[Shader::P].uniform.isStatic)return false;
 		return SingleView(bounds,model,probe.clipView,probe.clipProjection);
+	}
+
+	static bool ProbeClipFast(const VertexBuffer* buffer,const VertexBufferRenderer::SceneProbe& probe)
+	{
+		using namespace ShadowClipProbe;
+		auto* shader=GFX->shader;
+		if(!probe.clipMode || probe.fastModelOffset<0 || buffer->bounds.empty || !buffer->boundsInfo.finitePositions)return false;
+		const char* slot=ProbeObjectSlot(shader);
+		if(!slot)return false;
+		float model[16];memcpy(model,slot+probe.fastModelOffset,sizeof(model));
+		const auto& a=buffer->bounds.minPoint;const auto& b=buffer->bounds.maxPoint;
+		const Box bounds={Range{a.x,b.x},Range{a.y,b.y},Range{a.z,b.z},Range{1,1}};
+		return FastReject(bounds,model,probe.fastPass);
+	}
+
+	static unsigned ProbeCornerPointFace(const float* model,const float* p,const ShadowClipProbe::Box& box,int face,bool d3d,bool& finite)
+	{
+		unsigned mask=63;
+		for(int corner=0;corner<8;++corner)
+			for(int order=0;order<4;++order)
+			{
+				float local[4]={0,0,0,1},world[3]={};
+				for(int i=0;i<3;++i)local[i]=float((corner>>i)&1?box[i].hi:box[i].lo);
+				for(int r=0;r<3;++r)
+					for(int j=0;j<4;++j)
+					{
+						const int k=(order&1)?3-j:j;
+						world[r]=(order&2)?std::fma(model[k*4+r],local[k],world[r]):world[r]+model[k*4+r]*local[k];
+					}
+				const float x=world[0]-p[0],y=world[1]-p[1],z=world[2]-p[2];
+				auto dot=[&](float a,float b,float c,float d){return (order&2)?std::fma(a,b,c*d):a*b+c*d;};
+				float vx=0,vy=0,vz=0;
+				switch(face)
+				{
+					case 0:vx=y;vy=z;vz=x;break;
+					case 1:vx=-y;vy=z;vz=-x;break;
+					case 2:vx=-x;vy=z;vz=y;break;
+					case 3:vx=x;vy=z;vz=-y;break;
+					case 4:vx=x*p[8];vy=dot(y,p[9],z,p[10]);vz=dot(y,p[11],z,p[3]);break;
+					case 5:vx=x*p[8];vy=dot(y,-p[9],z,p[10]);vz=dot(y,p[11],z,-p[3]);break;
+				}
+				const float cx=vx*p[4],cy=vy*p[5],cz=(order&2)?std::fma(vz,p[6],p[7]):vz*p[6]+p[7];
+				finite&=std::isfinite(cx)&&std::isfinite(cy)&&std::isfinite(cz)&&std::isfinite(vz);
+				mask&=(cx>vz?1u:0u)|(cx< -vz?2u:0u)|(cy>vz?4u:0u)|(cy< -vz?8u:0u)|
+					(cz>vz?16u:0u)|(cz<(d3d?0.0f:-vz)?32u:0u);
+			}
+		return mask;
+	}
+
+	static void ProbePointEvidence(const VertexBuffer* buffer,VertexBufferRenderer::SceneProbe& probe)
+	{
+		using namespace ShadowClipProbe;
+		if(!probe.pointMultiview || !probe.sampleLine.empty())return;
+		const auto serial=RenderPassProfile::SceneSerial();
+		if(probe.sampleSerial!=serial){probe.sampleSerial=serial;probe.sampleCount=0;probe.samplePointValid=false;}
+		if(probe.sampleCount>=8 || (probe.samplePointValid&&!memcmp(probe.samplePoint,probe.clipPoint,sizeof(probe.samplePoint))))return;
+		float model[16]={},host[16]={};
+		GFX->matrixM.Copy(host);
+		const char* slot=ProbeObjectSlot(GFX->shader);
+		const bool rawValid=slot&&probe.fastModelOffset>=0;
+		if(rawValid)memcpy(model,slot+probe.fastModelOffset,sizeof(model));
+		const double inf=std::numeric_limits<double>::infinity();
+		Box raw={Range{inf,-inf},Range{inf,-inf},Range{inf,-inf},Range{1,1}};
+		bool finite=buffer->vertexData.Data()&&buffer->vertexData.Size()==buffer->numVertices&&buffer->numVertices>0;
+		if(finite)for(IntType i=0;i<buffer->numVertices;++i)
+		{
+			const auto& v=buffer->vertexData.Value(i);
+			const float xyz[]={v.x,v.y,v.z};
+			for(int j=0;j<3;++j)
+			{
+				finite&=std::isfinite(xyz[j]);
+				raw[j].lo=std::min(raw[j].lo,double(xyz[j]));
+				raw[j].hi=std::max(raw[j].hi,double(xyz[j]));
+			}
+		}
+		const bool localExact=finite&&!buffer->bounds.empty&&
+			buffer->bounds.minPoint.x==raw[0].lo&&buffer->bounds.maxPoint.x==raw[0].hi&&
+			buffer->bounds.minPoint.y==raw[1].lo&&buffer->bounds.maxPoint.y==raw[1].hi&&
+			buffer->bounds.minPoint.z==raw[2].lo&&buffer->bounds.maxPoint.z==raw[2].hi;
+		unsigned slowMask[6]={},fastMask[6]={},cornerMask[6]={};
+		double oldFar[6]={},fastFar[6]={};
+		bool cornersFinite=finite&&rawValid;
+		if(finite&&rawValid)
+		{
+			PointMultiview(raw,model,probe.clipPoint,IS_D3D11,slowMask,oldFar);
+			FastReject(raw,model,probe.fastPass,fastMask,fastFar);
+			for(int i=0;i<6;++i)cornerMask[i]=ProbeCornerPointFace(model,probe.clipPoint,raw,i,IS_D3D11,cornersFinite);
+		}
+		std::ostringstream line;
+		line.imbue(std::locale::classic());line<<std::setprecision(17);
+		line<<"SCENE_CLIP_SAMPLE serial="<<serial<<" d3d="<<int(IS_D3D11)<<" raw_valid="<<rawValid<<
+			" same_model="<<(rawValid&&!memcmp(model,host,sizeof(model)))<<" finite="<<finite<<" local_exact="<<localExact<<
+			" corners_finite="<<cornersFinite<<" indices="<<buffer->numIndices<<" model_offset="<<probe.fastModelOffset<<
+			" object_slot="<<GFX->shader->batchBufferObjectIndex<<" object_size="<<GFX->shader->batchBufferObjectSize;
+		auto append=[&](const char* label,const auto* data,int count){line<<" "<<label<<"=";for(int i=0;i<count;++i){if(i)line<<",";line<<data[i];}};
+		const double bounds[]={raw[0].lo,raw[0].hi,raw[1].lo,raw[1].hi,raw[2].lo,raw[2].hi};
+		append("point",probe.clipPoint,12);append("model",model,16);append("host",host,16);append("bounds",bounds,6);
+		append("slow_mask",slowMask,6);append("fast_mask",fastMask,6);append("corner_mask",cornerMask,6);
+		append("old_far",oldFar,6);append("fast_far",fastFar,6);
+		probe.sampleLine=line.str();
 	}
 
 	static bool ProbeClipState(const VertexBufferRenderer::SceneProbe& probe)
@@ -243,7 +410,8 @@ namespace CppProject
 				ProbeCaptureFrustum(&sceneProbe);
 				sceneProbe.observed=sceneProbe.rejectedObjects=sceneProbe.rejectedVertices=sceneProbe.rejectedIndices=sceneProbe.deformedObjects=sceneProbe.deformedIndices=0;
 				for(int i=0;i<5;++i)sceneProbe.classes[i]=sceneProbe.rejectedClasses[i]=0;
-				sceneProbe.clipAttempted=sceneProbe.clipStrict=0;
+				sceneProbe.clipAttempted=sceneProbe.clipStrict=sceneProbe.fastStrict=sceneProbe.fastOverlap=0;
+				sceneProbe.sampleLine.clear();
 			}
 			if(sceneProbe.serial==serial&&!ProbeFrustumMatches(&sceneProbe))
 				sceneProbe.serial=0;
@@ -251,16 +419,32 @@ namespace CppProject
 			{
 				++sceneProbe.observed;
 				const bool rejected=!GFX->IsVisible(worldBounds);
-				const bool rigid=ProbeClassify(buffer,GFX->shader,bendActive,sceneProbe.classes,rejected?sceneProbe.rejectedClasses:nullptr);
+				uint32_t waveMask=0;
+				const auto classBegin=std::chrono::steady_clock::now();
+				const bool rigid=ProbeClassify(buffer,GFX->shader,bendActive,sceneProbe.classes,rejected?sceneProbe.rejectedClasses:nullptr,waveMask);
+				const auto fastClassBegin=std::chrono::steady_clock::now();
+				const bool fastRigid=sceneProbe.clipMode?ProbeClassifyFast(buffer,GFX->shader,bendActive,sceneProbe):rigid;
+				const auto classEnd=std::chrono::steady_clock::now();
+				bool mismatch=rigid!=fastRigid || waveMask!=buffer->boundsInfo.waveMask;
 				if(rejected && rigid && sceneProbe.clipMode)
 				{
+					bool metadataOk=true;
 					const auto started=std::chrono::steady_clock::now();
-					const bool strict=ProbeClipStrict(buffer,sceneProbe);
-					const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
-					Profile::SceneClipAttempt(buffer->numIndices,ns);
+					const bool strict=ProbeClipStrict(buffer,sceneProbe,metadataOk);
+					const auto fastStarted=std::chrono::steady_clock::now();
+					const bool fast=fastRigid && ProbeClipFast(buffer,sceneProbe);
+					const auto end=std::chrono::steady_clock::now();
+					Profile::SceneClipAttempt(buffer->numIndices,std::chrono::duration_cast<std::chrono::nanoseconds>(fastStarted-started).count());
+					Profile::SceneFastAttempt(buffer->numIndices,std::chrono::duration_cast<std::chrono::nanoseconds>(end-fastStarted).count());
 					sceneProbe.clipAttempted+=buffer->numIndices;
 					if(strict)sceneProbe.clipStrict+=buffer->numIndices;
+					if(fast)sceneProbe.fastStrict+=buffer->numIndices;
+					if(strict&&fast)sceneProbe.fastOverlap+=buffer->numIndices;
+					mismatch|=!metadataOk;
+					ProbePointEvidence(buffer,sceneProbe);
 				}
+				Profile::SceneClassCost(std::chrono::duration_cast<std::chrono::nanoseconds>(fastClassBegin-classBegin).count(),
+					std::chrono::duration_cast<std::chrono::nanoseconds>(classEnd-fastClassBegin).count(),mismatch);
 				if(rejected)
 				{
 					++sceneProbe.rejectedObjects;
@@ -378,9 +562,19 @@ namespace CppProject
 					if(sceneProbe.clipAttempted)
 					{
 						const auto began=std::chrono::steady_clock::now();
-						const bool stateKnown=!sceneProbe.clipStrict || ProbeClipState(sceneProbe);
+						const bool stateKnown=!(sceneProbe.clipStrict||sceneProbe.fastStrict) || ProbeClipState(sceneProbe);
 						const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-began).count();
 						Profile::SceneClipMatched(sceneProbe.clipAttempted,sceneProbe.clipStrict,stateKnown,ns);
+						if(stateKnown)
+						{
+							Profile::SceneFastMatched(sceneProbe.fastStrict,sceneProbe.fastOverlap,sceneProbe.clipStrict);
+							if(!sceneProbe.sampleLine.empty())
+							{
+								std::fprintf(stderr,"%s\n",sceneProbe.sampleLine.c_str());
+								++sceneProbe.sampleCount;sceneProbe.samplePointValid=true;
+								memcpy(sceneProbe.samplePoint,sceneProbe.clipPoint,sizeof(sceneProbe.samplePoint));
+							}
+						}
 					}
 					Profile::SceneRejected(sceneProbe.rejectedObjects,sceneProbe.rejectedVertices,
 						sceneProbe.rejectedIndices,submitBatch->bendBuffer.HasBuffer(),sceneProbe.deformedObjects,sceneProbe.deformedIndices);

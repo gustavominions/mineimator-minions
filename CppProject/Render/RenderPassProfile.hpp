@@ -84,7 +84,9 @@ namespace CppProject
 			ListCalls,ListRows,ListVisible,TransparentRows,
 			ClassRigidIndices,ClassWindIndices,ClassBendIndices,ClassUnknownIndices,ClassWaveIndices,
 			ClassRejectedRigidIndices,ClassRejectedWindIndices,ClassRejectedBendIndices,ClassRejectedUnknownIndices,ClassRejectedWaveIndices,
-			ClipAttemptObjects,ClipAttemptIndices,ClipAttemptNs,ClipMatchedIndices,ClipStrictIndices,ClipStateUnknownIndices,ClipVerifyNs,SceneCount
+			ClipAttemptObjects,ClipAttemptIndices,ClipAttemptNs,ClipMatchedIndices,ClipStrictIndices,ClipStateUnknownIndices,ClipVerifyNs,
+			FastPrepNs,FastAttemptNs,FastAttemptIndices,FastStrictIndices,FastOverlapIndices,FastOnlyIndices,SlowOnlyIndices,
+			SlowClassNs,FastClassNs,MetadataMismatch,SceneCount
 		};
 		static constexpr const char* sceneNames[SceneCount] = {
 			"direct_draws","direct_objects","direct_vertices","direct_indices","direct_bend_vertices",
@@ -96,7 +98,9 @@ namespace CppProject
 			"list_calls","list_rows","list_visible","transparent_rows",
 			"class_rigid_indices","class_wind_indices","class_bend_indices","class_unknown_indices","class_wave_indices",
 			"class_rejected_rigid_indices","class_rejected_wind_indices","class_rejected_bend_indices","class_rejected_unknown_indices","class_rejected_wave_indices",
-			"clip_attempt_objects","clip_attempt_indices","clip_attempt_ns","clip_matched_indices","clip_strict_indices","clip_state_unknown_indices","clip_verify_ns"
+			"clip_attempt_objects","clip_attempt_indices","clip_attempt_ns","clip_matched_indices","clip_strict_indices","clip_state_unknown_indices","clip_verify_ns",
+			"fast_prep_ns","fast_attempt_ns","fast_attempt_indices","fast_strict_indices","fast_overlap_indices","fast_only_indices","slow_only_indices",
+			"slow_class_ns","fast_class_ns","metadata_mismatch"
 		};
 		static bool SceneEnabled() { return active && active->sceneProbe; }
 		static std::uint64_t SceneSerial() { return SceneEnabled()?active->sceneSerial:0; }
@@ -146,6 +150,27 @@ namespace CppProject
 			auto& v=active->ScenePending();v[ClipMatchedIndices]+=attempted;v[ClipVerifyNs]+=ns;
 			if(stateKnown)v[ClipStrictIndices]+=strict;
 			else v[ClipStateUnknownIndices]+=strict;
+		}
+		static void SceneFastPrep(std::uint64_t ns)
+		{
+			if(SceneEnabled())active->ScenePending()[FastPrepNs]+=ns;
+		}
+		static void SceneFastAttempt(std::uint64_t indices,std::uint64_t ns)
+		{
+			if(!SceneEnabled())return;
+			auto& v=active->ScenePending();v[FastAttemptIndices]+=indices;v[FastAttemptNs]+=ns;
+		}
+		static void SceneFastMatched(std::uint64_t strict,std::uint64_t overlap,std::uint64_t slow)
+		{
+			if(!SceneEnabled())return;
+			auto& v=active->ScenePending();v[FastStrictIndices]+=strict;v[FastOverlapIndices]+=overlap;
+			v[FastOnlyIndices]+=strict-overlap;v[SlowOnlyIndices]+=slow-overlap;
+		}
+		static void SceneClassCost(std::uint64_t slow,std::uint64_t fast,bool mismatch)
+		{
+			if(!SceneEnabled())return;
+			auto& v=active->ScenePending();v[SlowClassNs]+=slow;v[FastClassNs]+=fast;
+			if(mismatch)++v[MetadataMismatch];
 		}
 		static void SceneCulled(SceneField first,std::uint64_t objects,std::uint64_t vertices,std::uint64_t indices)
 		{

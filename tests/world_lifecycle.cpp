@@ -60,6 +60,7 @@
 #include <memory>
 #include <cstdio>
 #include <exception>
+#include "native_preview_mesh_benchmark.hpp"
 
 namespace CppProject
 {
@@ -252,6 +253,78 @@ namespace CppProject
 		check(high, high, 6);
 		check(low, low, 6);
 		std::fprintf(stderr, "preview packed vertex keys and expanded triangles verified\n");
+	}
+
+	static void CheckPreviewVertexReuseDerived()
+	{
+		Region region("r.0.0.mca","overworld");
+		QByteArray data = QByteArray::fromHex(
+			"0a0000"
+			"03000b4461746156657273696f6e00000e74"
+			"03000478506f7300000001"
+			"0300047a506f7300000001"
+			"00");
+		Chunk chunk(&region, data, WorldBox(), 33);
+		if (chunk.error || chunk.regionPos.x != SECTION_SIZE || chunk.regionPos.z != SECTION_SIZE ||
+			chunk.regionPos.y != CHUNK_HEIGHT_MIN)
+			throw QString("synthetic preview chunk initialization failed");
+		chunk.faceDataSizeX = 1;
+		chunk.faceDataSizeXZ = 1;
+		chunk.faceDataSizeTotal = SECTION_SIZE;
+		chunk.vertexDataSizeX = 2;
+		chunk.vertexDataSizeXZ = 4;
+		chunk.vertexDataSizeTotal = SECTION_SIZE * 4;
+		const WorldVec begin(0, 0, 0), end(1, SECTION_SIZE, 1);
+		const uint32_t low = 17, high = (1024u << 6) | low;
+		const WorldVec corners[2][4] = {
+			{{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}},
+			{{1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}}
+		};
+		const unsigned triangles[] = {0, 1, 2, 2, 3, 0};
+		auto check = [&](uint32_t top, uint32_t right, IntType expectedVertices)
+		{
+			Chunk::Mesh probe;
+			Chunk::FaceData faces[SECTION_SIZE] = {};
+			Chunk::VertexData vertices[SECTION_SIZE * 4] = {};
+			probe.faceData[0] = faces;
+			probe.vertexData[0] = vertices;
+			faces[0].blockData[Chunk::TOP] = top;
+			faces[0].blockData[Chunk::RIGHT] = right;
+			probe.vertices.heap.Alloc(4, false);
+			probe.indices.heap.Alloc(6, false);
+			const WorldVertex* vertexStorage = probe.vertices.heap.Data();
+			const uint32_t* indexStorage = probe.indices.heap.Data();
+			chunk.GenerateFaceTrianglesDerived(probe, Chunk::TOP, faces[0], 0, 0, 0, begin, end);
+			if (probe.vertices.heap.Data() != vertexStorage || probe.indices.heap.Data() != indexStorage ||
+				probe.vertices.heap.Size() != 4 || probe.indices.heap.Size() != 6 ||
+				probe.vertices.Size() != 4 || probe.indices.Size() != 6)
+				throw QString("preview reserved quad storage changed");
+			chunk.GenerateFaceTrianglesDerived(probe, Chunk::RIGHT, faces[0], 0, 0, 0, begin, end);
+			if (probe.indices.Size() != 12)
+				throw QString("preview packed key changed triangle count");
+			for (unsigned face = 0; face < 2; face++)
+				for (unsigned j = 0; j < 6; j++)
+				{
+					const uint32_t index = probe.indices.Value(face * 6 + j);
+					if (index >= uint32_t(probe.vertices.Size()))
+						throw QString("preview packed key index out of range");
+					const WorldVertex& vertex = probe.vertices.Value(index);
+					const WorldVec corner = corners[face][triangles[j]];
+					const uint32_t expectedPos = (uint32_t(SECTION_SIZE + corner.x) << 20) |
+						(uint32_t(corner.y) << 10) | uint32_t(SECTION_SIZE + corner.z);
+					const uint32_t expectedData = face ? right : top;
+					if (vertex.pos != expectedPos || vertex.data != expectedData)
+						throw QString("preview packed key face %1 corner %2 expected pos/data %3/%4 got %5/%6")
+							.arg(face).arg(j).arg(expectedPos).arg(expectedData).arg(vertex.pos).arg(vertex.data);
+				}
+			if (probe.vertices.Size() != expectedVertices)
+				throw QString("preview packed key expected %1 vertices, got %2")
+					.arg(qint64(expectedVertices)).arg(qint64(probe.vertices.Size()));
+		};
+		check(high, low, 8);
+		check(high, high, 6);
+		check(low, low, 6);
+		std::fprintf(stderr, "derived preview packed vertex keys and expanded triangles verified\n");
 	}
 
 	static void CheckUniformPreviewFaces()
@@ -16630,6 +16703,7 @@ static bool RunNativeFilledFrameTest()
 
 	void RunWorldLifecycleTest()
 	{
+		if (RunNativePreviewMeshBenchmark()) return;
 		if (RunNativeFilledFrameTest())
 			return;
 		if (RunNativeOrdinaryIdReferenceTest())

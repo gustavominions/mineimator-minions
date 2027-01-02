@@ -100,6 +100,7 @@ namespace CppProject
 	// Compressed block vertex
 	struct WorldVertex
 	{
+		WorldVertex(uint32_t position,uint32_t blockData) noexcept : pos(position),data(blockData) {}
 		WorldVertex(const WorldVec& regionPos, uint32_t blockData) noexcept
 		{
 			pos = (regionPos.x << 20) | ((regionPos.y - CHUNK_HEIGHT_MIN) << 10) | regionPos.z;
@@ -501,12 +502,14 @@ namespace CppProject
 
 		// Generate triangles to add to the region mesh.
 		void GeneratePreview(Region::GenerateMode mode = Region::FIRST);
+		static void SetPreviewTriangleBenchmark(int variant);
 
 		// Generate the triangles to render a face in a direction.
 		enum FaceDirection : int;
 		struct Mesh;
 		struct FaceData;
 		void GenerateFaceTriangles(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
+		void GenerateFaceTrianglesDerived(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Free unused preview data.
 		void FreePreviewData();

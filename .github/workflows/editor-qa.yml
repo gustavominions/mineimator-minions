@@ -40,6 +40,7 @@ on:
     paths:
       - '.github/workflows/editor-qa.yml'
       - 'tests/editor_smoke.sh'
+      - 'tests/mcp_world_export.py'
 
 permissions:
   contents: read

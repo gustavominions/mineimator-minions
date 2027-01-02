@@ -520,29 +520,30 @@ namespace CppProject
 			rotation, point3D(IntType(0))});
 	}
 
-	static bool plain_frame_apple(VarType stack)
+	static QString plain_frame_item(VarType stack)
 	{
 		if (!ds_map_valid(stack))
-			return false;
+			return {};
 		const auto& map=DsMap(stack.ToInt());
-		if (map.Value(StringType("id"))!=StringType("minecraft:apple") ||
+		const auto id=map.Value(StringType("id"));
+		if ((id!=StringType("minecraft:apple") && id!=StringType("minecraft:diamond")) ||
 			map.Value(StringType("id_NBT_type"))!=e_nbt_TAG_STRING)
-			return false;
+			return {};
 		const VarType legacy=map.Value(StringType("Count")),modern=map.Value(StringType("count"));
 		const bool hasLegacy=!is_undefined(legacy),hasModern=!is_undefined(modern);
 		if (hasLegacy && hasModern)
-			return false;
+			return {};
 		if (hasLegacy && (!is_real(legacy) || legacy!=1 || map.Value(StringType("Count_NBT_type"))!=e_nbt_TAG_BYTE))
-			return false;
+			return {};
 		if (hasModern && (!is_real(modern) || modern!=1 || map.Value(StringType("count_NBT_type"))!=e_nbt_TAG_INT))
-			return false;
+			return {};
 		const VarType tag=map.Value(StringType("tag")),components=map.Value(StringType("components"));
 		if (!is_undefined(tag) && (!hasLegacy || !ds_map_valid(tag) || !ds_map_empty(tag.ToInt()) ||
 			map.Value(StringType("tag_NBT_type"))!=e_nbt_TAG_COMPOUND))
-			return false;
+			return {};
 		if (!is_undefined(components) && (hasLegacy || !ds_map_valid(components) || !ds_map_empty(components.ToInt()) ||
 			map.Value(StringType("components_NBT_type"))!=e_nbt_TAG_COMPOUND))
-			return false;
+			return {};
 		for (VarType key=ds_map_find_first(stack.ToInt());!is_undefined(key);key=ds_map_find_next(stack.ToInt(),key))
 		{
 			if (key==StringType("id") || key==StringType("id_NBT_type"))
@@ -555,9 +556,9 @@ namespace CppProject
 				continue;
 			if (!is_undefined(components) && (key==StringType("components") || key==StringType("components_NBT_type")))
 				continue;
-			return false;
+			return {};
 		}
-		return true;
+		return id.ToStr().QStr().mid(10);
 	}
 
 	RealType builder_read_entities(Scope<obj_builder> self, VarType entities, VarType offset)
@@ -606,7 +607,8 @@ namespace CppProject
 			}
 			if (!is_real(entityx) || !is_real(entityy) || !is_real(entityz) || entityx < IntType(0) || entityy < IntType(0) || entityz < IntType(0) || entityx >= self->build_size.IntValue(X_) || entityy >= self->build_size.IntValue(Z_) || entityz >= self->build_size.IntValue(Y_))
 				continue;
-			int appleRotation=-1;
+			int itemRotation=-1;
+			QString frameItem;
 			QString frameKey;
 			if (entityid == StringType("item_frame") || entityid == StringType("glow_item_frame"))
 			{
@@ -621,14 +623,14 @@ namespace CppProject
 					const VarType rotation=DsMap(data).Value(StringType("ItemRotation"));
 					if (entityid!=StringType("item_frame") || (!emptyStack(upper) && !emptyStack(lower)) ||
 						(!is_undefined(invisible) && (!is_real(invisible) || invisible!=0)) ||
-						!plain_frame_apple(emptyStack(upper)?lower:upper) ||
+						(frameItem=plain_frame_item(emptyStack(upper)?lower:upper)).isEmpty() ||
 						(!is_undefined(rotation) && (!is_real(rotation) || rotation<0 || rotation>7 ||
 							rotation.ToReal()!=floor(rotation.ToReal()) || DsMap(data).Value(StringType("ItemRotation_NBT_type"))!=e_nbt_TAG_BYTE)))
 					{
 						++skippedFilled;
 						continue;
 					}
-					appleRotation=is_undefined(rotation)?0:rotation.ToInt();
+					itemRotation=is_undefined(rotation)?0:rotation.ToInt();
 				}
 				else if (value_get_real(DsMap(data).Value(StringType("Invisible")),IntType(0)) > 0)
 				{
@@ -669,10 +671,13 @@ namespace CppProject
 			if (is_array(part))
 			{
 				part[scenery_entity_tl_type_index] = idVar(model, entity_tl_type);
-				if (appleRotation>=0)
-					part[IntType(6)]=IntType(appleRotation);
+				if (itemRotation>=0)
+				{
+					part[IntType(6)]=IntType(itemRotation);
+					part[IntType(7)]=StringType(frameItem);
+				}
 				if (!frameKey.isEmpty() && !seenFrames.contains(frameKey))
-					seenFrames.insert(frameKey,appleRotation>=0?array_length(VarType::CreateRef(self->sch_entities)):-IntType(1));
+					seenFrames.insert(frameKey,itemRotation>=0?array_length(VarType::CreateRef(self->sch_entities)):-IntType(1));
 				self->sch_entities.Append(part);
 			}
 		}

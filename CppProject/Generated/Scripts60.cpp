@@ -535,10 +535,11 @@ namespace CppProject
 				continue;
 			if (!identityBatch && !is_undefined(DsMap(global::save_id_map).Value(self->load_id)))
 				self->save_id = DsMap(global::save_id_map).Value(self->load_id);
-			if (!self->generated_apple_template.isEmpty())
+			for (auto it=self->generated_frame_templates.begin();it!=self->generated_frame_templates.end();)
 			{
-				const QString mapped=value_get_string(DsMap(global::save_id_map).Value(StringType(self->generated_apple_template))).ToStr().QStr();
-				self->generated_apple_template=SceneryAttachment::ValidOwnerId(mapped)?mapped:QString();
+				const auto mapped=value_get_string(DsMap(global::save_id_map).Value(StringType(it.value()))).ToStr().QStr();
+				if (SceneryAttachment::ValidOwnerId(mapped)) { it.value()=mapped; ++it; }
+				else it=self->generated_frame_templates.erase(it);
 			}
 			self->model = save_id_find(DsMap(global::save_id_map).Value(self->model));
 			self->model_tex = save_id_find(DsMap(global::save_id_map).Value(self->model_tex));

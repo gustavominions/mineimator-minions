@@ -126,7 +126,7 @@ namespace CppProject
 				temp_update_rot_point(ScopeAny(self));
 				self->loaded = true;
 				if (auto* resource=ObjTypeOpt(obj_resource,res);resource && resource->ready)
-					SceneryAttachment::CreateImportApple(ObjTypeOpt(obj_template,self->id),resource,ObjTypeOpt(obj_history,hobj.ToInt()),false);
+					SceneryAttachment::CreateImportItems(ObjTypeOpt(obj_template,self->id),resource,ObjTypeOpt(obj_history,hobj.ToInt()),false);
 				withOne (obj_timeline, temp_animate(ScopeAny(self)), self->id)
 				{
 					self->loaded = true;

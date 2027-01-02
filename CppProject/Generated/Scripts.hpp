@@ -11,6 +11,8 @@
 #include "Animation/AnimationLayerDocument.hpp"
 #include "Animation/PoseLibraryDocument.hpp"
 #include <QByteArray>
+#include <QMap>
+#include <QStringList>
 #include <memory>
 
 class QJsonObject;
@@ -4451,7 +4453,8 @@ namespace CppProject
 	
 	struct obj_block_tl: Object
 	{
-		int frame_apple_rotation{-1};
+		int frame_item_rotation{-1};
+		QString frame_item_name;
 		VarType block;
 		VarType block_build_name;
 		VarType block_build_state;
@@ -5636,7 +5639,7 @@ namespace CppProject
 	
 	struct obj_history_save: Object
 	{
-		QString generated_apple_template;
+		QMap<QString,QString> generated_frame_templates;
 		QString generated_attachment_owner;
 		VarType area_disk{false};
 		struct AudioReactiveRef
@@ -7252,7 +7255,7 @@ namespace CppProject
 	
 	struct obj_resource: Object
 	{
-		bool has_source_apple_frames{false};
+		QStringList source_frame_items;
 		VarType save_id;
 		BoolType loaded;
 		VarType creator;
@@ -7731,7 +7734,7 @@ namespace CppProject
 	
 	struct obj_template: Object
 	{
-		QString generated_apple_template;
+		QMap<QString,QString> generated_frame_templates;
 		VarType save_id;
 		VarType model;
 		VarType model_tex;

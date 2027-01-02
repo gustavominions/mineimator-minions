@@ -1039,8 +1039,21 @@ namespace CppProject
 		json_save_var(/*"id"*/ STR(137), sVar(save_id));
 		json_save_var(/*"type"*/ STR(32), DsList(global::temp_type_name_list).Value(sVar(type)));
 		json_save_var(/*"name"*/ STR(1383), json_string_encode(sVar(name)));
-		if (const auto* linked=SceneryAttachment::LinkedApple(ObjTypeOpt(obj_template,self->id));linked && linked->save)
-			json_save_var(StringType("generated_apple_template"),linked->save_id);
+		if (const auto* scenery=ObjTypeOpt(obj_template,self->id);scenery && scenery->type==e_temp_type_SCENERY)
+		{
+			if (const auto* linked=SceneryAttachment::LinkedItem(scenery,"apple");linked && linked->save)
+				json_save_var(StringType("generated_apple_template"),linked->save_id);
+			bool opened=false;
+			for (auto it=scenery->generated_frame_templates.cbegin();it!=scenery->generated_frame_templates.cend();++it)
+			{
+				if (it.key()=="apple") continue;
+				const auto* linked=SceneryAttachment::LinkedItem(scenery,it.key());
+				if (!linked || !linked->save) continue;
+				if (!opened) { json_save_object_start(StringType("generated_frame_templates")); opened=true; }
+				json_save_var(StringType(it.key()),linked->save_id);
+			}
+			if (opened) json_save_object_done();
+		}
 		if (sVar(type) == e_temp_type_CHARACTER || sVar(type) == e_temp_type_EQUIPMENT || sVar(type) == e_temp_type_SPECIAL_BLOCK || sVar(type) == e_temp_type_MODEL_PART)
 		{
 			json_save_var_save_id(/*"model_tex"*/ STR(3361), sVar(model_tex));

@@ -15938,11 +15938,19 @@ namespace CppProject
 				if (!QFileInfo::exists(directory.filePath(label+".request")) || QFileInfo::exists(report))
 					continue;
 				obj_resource* resource=nullptr;
-				const QString filename=QString(pack)+".zip";
+				QFile request(directory.filePath(label+".request"));
+				if (!request.open(QIODevice::ReadOnly)) throw QString("cannot read native skin request");
+				const auto identity=QJsonDocument::fromJson(request.readAll()).object();
+				const QString filename=identity["pack_filename"].toString(), packId=identity["pack_id"].toString(),
+					skinFilename=identity["skin_filename"].toString(), skinId=identity["skin_id"].toString();
+				if (filename.isEmpty() || packId.isEmpty() || skinFilename.isEmpty() || skinId.isEmpty() ||
+					QFileInfo(filename).fileName()!=filename || QFileInfo(skinFilename).fileName()!=skinFilename ||
+					filename.contains('\\') || skinFilename.contains('\\'))
+					throw QString("invalid native skin resource identities");
 				for (IntType id:Object::GetAll(ID_obj_resource))
 				{
 					auto* candidate=ObjTypeOpt(obj_resource,id);
-					if (candidate && candidate->type==e_res_type_PACK && candidate->filename.ToStr().QStr()==filename)
+					if (candidate && candidate->type==e_res_type_PACK && candidate->filename.ToStr().QStr()==filename && candidate->save_id.ToStr().QStr()==packId)
 					{
 						if (resource) throw QString("duplicate legacy skin fixture pack");
 						resource=candidate;
@@ -15953,7 +15961,7 @@ namespace CppProject
 				for (IntType id:Object::GetAll(ID_obj_resource))
 				{
 					auto* candidate=ObjTypeOpt(obj_resource,id);
-					if (candidate && candidate->type==e_res_type_SKIN && candidate->filename.ToStr().QStr()==QString(pack)+".png")
+					if (candidate && candidate->type==e_res_type_SKIN && candidate->filename.ToStr().QStr()==skinFilename && candidate->save_id.ToStr().QStr()==skinId)
 					{
 						if (skin) throw QString("duplicate native standalone skin");
 						skin=candidate;
@@ -15984,7 +15992,7 @@ namespace CppProject
 								expected.setPixelColor(rect[0]-1-x,rect[1]+y,input.pixelColor(rect[2]+x,rect[3]+y));
 				}
 				QJsonObject result{{"pack",filename},{"phase",QString(phase)},{"save_id",resource->save_id.ToStr().QStr()},
-					{"cache",bool(resource->pack_cache_loaded)},{"skin_id",skin->save_id.ToStr().QStr()}};
+					{"cache",bool(resource->pack_cache_loaded)},{"skin_id",skin->save_id.ToStr().QStr()},{"skin",skinFilename}};
 				const IntType maps[]={resource->model_texture_map,resource->model_texture_material_map,resource->model_texture_normal_map};
 				const char* names[]={"diffuse","material","normal","standalone","ordinary"};
 				IntType ids[5];

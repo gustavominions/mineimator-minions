@@ -7,11 +7,14 @@ from mcp_world_export import array, be, compound, container, nlist, number, root
 
 base = Path(sys.argv[1]).resolve()
 assert base.is_dir()
-structure = len(sys.argv) == 3 and sys.argv[2] == 'structure'
-assert len(sys.argv) == (3 if structure else 2)
+options = set(sys.argv[2:])
+assert options <= {'structure', 'emerald'} and len(options) == len(sys.argv[2:])
+structure = 'structure' in options
+emerald = 'emerald' in options
 width, height, length = 16, 26, 16
 blocks = bytearray(bytes([1]) * (width * length) + bytes(width * length * (height - 1)))
-for x in (1, 2, 3, 5, 8, 11, 13, 14, 15):
+supports = (1, 2, 3, 5, 8, 11, 13, 14, 15) + ((6,) if emerald else ())
+for x in supports:
     blocks[16 * width * length + 9 * width + x] = 1
 blocks = bytes(blocks)
 def frame(entity, x, payload):
@@ -33,6 +36,11 @@ for label in ("sync", "async"):
             stack.append(number("count", 1) if modern else number("Count", 1, 1))
             payload += [number("ItemRotation", rotation, 1), container("Item", *stack)]
         entities.append(frame("minecraft:item_frame", x, payload))
+    if emerald:
+        stack = [text("id", "minecraft:emerald"),
+                 number("count", 1) if modern else number("Count", 1, 1)]
+        entities.append(frame("minecraft:item_frame", 6.5, [text("id", "minecraft:item_frame"),
+                              number("Facing", 3, 1), number("ItemRotation", 7, 1), container("Item", *stack)]))
     for kind, x in (("count", 1.5), ("type", 2.5), ("custom", 3.5), ("glow", 13.5),
                     ("invisible", 14.5), ("duplicate", 15.5), ("duplicate", 15.5)):
         entity = "minecraft:glow_item_frame" if kind == "glow" else "minecraft:item_frame"
@@ -51,7 +59,7 @@ for label in ("sync", "async"):
         entities.append(frame(entity, x, payload))
     if structure:
         positions = [(x, 0, z) for z in range(length) for x in range(width)]
-        positions += [(x, 16, 9) for x in (1, 2, 3, 5, 8, 11, 13, 14, 15)]
+        positions += [(x, 16, 9) for x in supports]
         block_entries = [compound(number("state", 0), nlist("pos", 3, [be("i", v) for v in pos]))
                          for pos in positions]
         palette = nlist("palette", 8, [string("minecraft:stone")]) if modern else nlist(

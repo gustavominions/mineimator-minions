@@ -1,4 +1,6 @@
 #include "World.hpp"
+#include <atomic>
+#include <QElapsedTimer>
 #include "NBT.hpp"
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
@@ -273,8 +275,13 @@ namespace CppProject
 				delete section;
 	}
 
+	static std::atomic<int> triangleProfileVariant{0};
+	void Chunk::SetPreviewTriangleBenchmark(int variant){triangleProfileVariant.store(variant,std::memory_order_relaxed);}
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		const int profile=triangleProfileVariant.load(std::memory_order_relaxed);
+		previewTriangleProfile={};
+		previewTriangleProfile.phase=(uint32_t(x)*73u+uint32_t(z)*151u+uint32_t(profile)*107u)&255u;
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -446,7 +453,15 @@ namespace CppProject
 					GenerateFaceTriangles(mesh, FaceDirection(dir), face, x, sy + y, z, startPos, endPos);
 				};
 				static_assert(RIGHT == 0 && LEFT == 1 && TOP == 2 && BOTTOM == 3 && FRONT == 4 && BACK == 5);
-				if (boundary)
+				if(profile)
+				{
+					auto measure=[&](unsigned dir,const FaceData& face,unsigned x,unsigned y,unsigned z) {
+						GenerateFaceTrianglesProfile(mesh,FaceDirection(dir),face,x,sy+y,z,startPos,endPos);
+					};
+					if(boundary)ScanPreviewFaces<true>(faceData,directions,startPos.x,endPos.x,startPos.z,endPos.z,measure);
+					else ScanPreviewFaces<false>(faceData,directions,startPos.x,endPos.x,startPos.z,endPos.z,measure);
+				}
+				else if (boundary)
 					ScanPreviewFaces<true>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
 				else
 					ScanPreviewFaces<false>(faceData, directions, startPos.x, endPos.x, startPos.z, endPos.z, generate);
@@ -570,6 +585,132 @@ namespace CppProject
 		indices[4] = index[3];
 		indices[5] = index[0];
 		mesh.indices.size += 6;
+	}
+
+	void Chunk::GenerateFaceTrianglesProfile(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
+	{
+		using P=TriangleProfile;
+		auto& stats=previewTriangleProfile.v;
+		const bool timed=((stats[P::QUADS]++ + previewTriangleProfile.phase)&255u)==0;
+		QElapsedTimer clock;
+		if(timed){++stats[P::SAMPLED];clock.start();}
+		const uint32_t& blockData = face.blockData[dir];
+
+		// Make face as big as possible by merging with identical data
+		WorldVec faceOffset = { 0, 0, 0 };
+		WorldVec pos = { x, y, z };
+
+		// Returns whether the current data is equal to another face at a given position in the chunk
+		auto faceMatch = [&](const WorldVec& pos, uint32_t*& outBlockData)
+		{
+			++stats[P::PROBES];
+			if (pos.x < startPos.x || pos.y < 0 || pos.z < startPos.z ||
+				pos.x == endPos.x || pos.y >= CHUNK_HEIGHT_SIZE || pos.z == endPos.z)
+				{++stats[P::BOUNDS];return false;}
+
+			uint8_t sectionIndex = pos.y / SECTION_SIZE;
+			if (!mesh.faceData[sectionIndex]) {++stats[P::NO_SECTION];return false;}
+
+			uint16_t faceDataIndex = (pos.y & SECTION_SIZEM1) * faceDataSizeXZ + (pos.z - startPos.z) * faceDataSizeX + (pos.x - startPos.x);
+			outBlockData = &mesh.faceData[sectionIndex][faceDataIndex].blockData[dir];
+			
+			if(*outBlockData==blockData){++stats[P::MATCH];return true;}
+			++stats[P::MISMATCH];return false;
+		};
+
+		// Resize in first direction
+		uint8_t d0;
+		for (d0 = 1; d0 < SECTION_SIZE; d0++)
+		{
+			WorldVec offset = blockFaceMergeVec[dir][0] * d0;
+			uint32_t* offsetBlockData = nullptr;
+			if (!faceMatch(pos + offset, offsetBlockData))
+				break;
+		
+			*offsetBlockData = 0; ++stats[P::FIRST_ERASE]; // Erase data of face
+			faceOffset = offset;
+		}
+		
+		// Resize in second direction
+		uint32_t* offsetBlockData[SECTION_SIZE];
+		for (uint8_t d1 = 1, d2; d1 < SECTION_SIZE; d1++)
+		{
+			++stats[P::ROW_ATTEMPT];
+			WorldVec offset = blockFaceMergeVec[dir][1] * d1;
+			BoolType exit = false;
+			
+			for (d2 = 0; d2 < d0; d2++) // Check faces in first direction
+			{
+				if (!faceMatch(pos + offset, offsetBlockData[d2]))
+				{
+					exit = true;
+					break;
+				}
+				offset = offset + blockFaceMergeVec[dir][0];
+			}
+			
+			if (exit)
+				break;
+			
+			++stats[P::ROW_ACCEPT];stats[P::ROW_ERASE]+=d2;
+			for (uint8_t b = 0; b < d2; b++) // Erase data of row faces
+				*(offsetBlockData[b]) = 0;
+			
+			faceOffset = faceOffset + blockFaceMergeVec[dir][1];
+		}
+
+		if(timed){stats[P::MERGE_NS]+=uint64_t(clock.nsecsElapsed());clock.restart();}
+		// Reserve a full quad with geometric growth, without clearing append-only storage
+		if (mesh.vertices.heap.Size() < mesh.vertices.Size() + 4){
+			++stats[P::VERTEX_GROW];stats[P::VERTEX_RISK]+=uint64_t(mesh.vertices.Size())*sizeof(WorldVertex);
+			mesh.vertices.heap.Alloc(std::max(mesh.vertices.Size() + 4, std::max(IntType(256), mesh.vertices.heap.Size() * 2)), false);
+		}
+
+		if (mesh.indices.heap.Size() < mesh.indices.Size() + 6){
+			++stats[P::INDEX_GROW];stats[P::INDEX_RISK]+=uint64_t(mesh.indices.Size())*sizeof(uint32_t);
+			mesh.indices.heap.Alloc(std::max(mesh.indices.Size() + 6, std::max(IntType(384), mesh.indices.heap.Size() * 2)), false);
+		}
+		if(timed){stats[P::RESERVE_NS]+=uint64_t(clock.nsecsElapsed());clock.restart();}
+
+		auto appendVertex = [&](const WorldVec& vertPos) {
+			const IntType index = mesh.vertices.size;
+			new (mesh.vertices.heap.data + index) WorldVertex(regionPos + vertPos, blockData);
+			++mesh.vertices.size;
+			return uint32_t(index);
+		};
+
+		// Add vertices of face
+		uint32_t index[4];
+		WorldVec faceSize = faceOffset + 1;
+		for (uint8_t c = 0; c < 4; c++)
+		{
+			const WorldVec& cornerVec = blockFaceOffset[dir][c];
+			WorldVec vertPos = pos + cornerVec * faceSize;
+			IntType vertexDataIndex = (vertPos.y & SECTION_SIZEM1) * vertexDataSizeXZ + (vertPos.z - startPos.z) * vertexDataSizeX + (vertPos.x - startPos.x);
+			VertexData& vertexData = mesh.vertexData[vertPos.y / SECTION_SIZE][vertexDataIndex];
+
+			if (!vertexData.blockData) // First use of vertex
+			{
+				++stats[P::VERTEX_FIRST];
+				vertexData.blockData = blockData;
+				vertexData.index = index[c] = appendVertex(vertPos);
+			}
+			else if (vertexData.blockData == blockData) {++stats[P::VERTEX_REUSE];index[c] = vertexData.index;}
+
+			else {++stats[P::VERTEX_CONFLICT];index[c] = appendVertex(vertPos);}
+		}
+
+		if(timed){stats[P::VERTEX_NS]+=uint64_t(clock.nsecsElapsed());clock.restart();}
+		// Add indices for two triangles
+		uint32_t* indices = mesh.indices.heap.data + mesh.indices.size;
+		indices[0] = index[0];
+		indices[1] = index[1];
+		indices[2] = index[2];
+		indices[3] = index[2];
+		indices[4] = index[3];
+		indices[5] = index[0];
+		mesh.indices.size += 6;
+		if(timed)stats[P::INDEX_NS]+=uint64_t(clock.nsecsElapsed());
 	}
 
 	void Chunk::FreePreviewData()

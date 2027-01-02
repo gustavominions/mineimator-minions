@@ -501,12 +501,20 @@ namespace CppProject
 
 		// Generate triangles to add to the region mesh.
 		void GeneratePreview(Region::GenerateMode mode = Region::FIRST);
+		static void SetPreviewTriangleBenchmark(int variant);
+		struct TriangleProfile
+		{
+			enum Counter {QUADS,PROBES,BOUNDS,NO_SECTION,MISMATCH,MATCH,FIRST_ERASE,ROW_ERASE,ROW_ATTEMPT,ROW_ACCEPT,VERTEX_FIRST,VERTEX_REUSE,VERTEX_CONFLICT,VERTEX_GROW,INDEX_GROW,VERTEX_RISK,INDEX_RISK,SAMPLED,MERGE_NS,RESERVE_NS,VERTEX_NS,INDEX_NS,COUNT};
+			uint64_t v[COUNT]={};
+			uint32_t phase=0;
+		} previewTriangleProfile;
 
 		// Generate the triangles to render a face in a direction.
 		enum FaceDirection : int;
 		struct Mesh;
 		struct FaceData;
 		void GenerateFaceTriangles(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
+		void GenerateFaceTrianglesProfile(Mesh& mesh, FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos);
 
 		// Free unused preview data.
 		void FreePreviewData();

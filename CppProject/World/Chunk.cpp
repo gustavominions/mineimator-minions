@@ -3,6 +3,8 @@
 #include "LegacyChunk.hpp"
 #include "PreviewFaceScan.hpp"
 #include <new>
+#include <atomic>
+#include <chrono>
 
 namespace CppProject
 {
@@ -273,8 +275,20 @@ namespace CppProject
 				delete section;
 	}
 
+	static std::atomic<int> previewTriangleVariant{0};
+	void Chunk::SetPreviewTriangleBenchmark(int variant)
+	{
+		previewTriangleVariant.store(variant,std::memory_order_relaxed);
+	}
 	void Chunk::GeneratePreview(Region::GenerateMode mode)
 	{
+		previewMeshProfile={};
+		using Clock=std::chrono::steady_clock;
+		auto elapsed=[](Clock::time_point a,Clock::time_point b) {
+			return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(b-a).count());
+		};
+		const auto prepBegin=Clock::now();
+		const bool uniformBoundary=previewTriangleVariant.load(std::memory_order_relaxed)!=0;
 		// Find start and end XZ in the sections to generate
 		WorldVec startPos = { 0, 0, 0 }, endPos = { SECTION_SIZE, SECTION_SIZE, SECTION_SIZE };
 
@@ -405,23 +419,83 @@ namespace CppProject
 					if (section->preview.hasBlocks && (m != Region::TRANSPARENT || section->preview.hasTransparent))
 					{
 						mesh.faceData[s] = PreparePreviewData(scratch[m].faceData[s], faceDataSizeTotal);
+						previewMeshProfile.faceBytes += uint64_t(faceDataSizeTotal)*sizeof(FaceData);
 
 						// Allocate vertex data for this section and next (to support Y=16 vertices outside section)
 						if (!mesh.vertexData[s])
+						{
 							mesh.vertexData[s] = PreparePreviewData(scratch[m].vertexData[s], vertexDataSizeTotal);
+							previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal)*sizeof(VertexData);
+						}
 
 						mesh.vertexData[s + 1] = PreparePreviewData(scratch[m].vertexData[s + 1], vertexDataSizeTotal);
+						previewMeshProfile.vertexBytes += uint64_t(vertexDataSizeTotal)*sizeof(VertexData);
 					}
 				}
 			}
 		}
 
+		const auto faceBegin=Clock::now();
+		previewMeshProfile.prepNs=elapsed(prepBegin,faceBegin);
 		// Generate block faces
 		for (IntType s = 0; s < CHUNK_SECTIONS; s++)
 			if (Section* section = sections[s])
 				if (section->preview.hasBlocks)
-					section->GenerateFaces(mode, startPos, endPos);
+					{
+					if(uniformBoundary && !section->preview.blockStyleIndices.Size() && section->preview.singleState.IsBlock())
+						section->GenerateFacesUniform(mode,startPos,endPos);
+					else
+						section->GenerateFaces(mode,startPos,endPos);
+				}
 
+		const auto inspectBegin=Clock::now();
+		previewMeshProfile.faceNs=elapsed(faceBegin,inspectBegin);
+		for(const auto* section:sections)
+		{
+			if(!section||!section->preview.hasBlocks||section->preview.blockStyleIndices.Size()||
+				!section->preview.singleState.IsBlock()||
+				(section->preview.hideBedrock&&section->preview.singleBlockStyle==BlockStyle::bedrockStyle))continue;
+			const unsigned nx=unsigned(startPos.x==0)+unsigned(endPos.x==SECTION_SIZE);
+			const unsigned nz=unsigned(startPos.z==0)+unsigned(endPos.z==SECTION_SIZE);
+			const uint64_t exterior=uint64_t(nx)*SECTION_SIZE*(endPos.z-startPos.z)+uint64_t(2)*faceDataSizeXZ+uint64_t(nz)*SECTION_SIZE*faceDataSizeX;
+			const uint64_t visited=faceDataSizeTotal-uint64_t(SECTION_SIZE-2)*(faceDataSizeX-nx)*(endPos.z-startPos.z-nz);
+			previewMeshProfile.uniformExternalProbes+=exterior;
+			previewMeshProfile.uniformInternalProbes+=visited*6-exterior;
+		}
+		for(const auto& mesh:meshes)
+		{
+			for(int s=0;s<CHUNK_SECTIONS;++s)
+			{
+				const uint8_t dir=mesh.faceDirections[s];
+				if(mesh.faceData[s]&&!dir)
+					previewMeshProfile.deadFaceBytes += uint64_t(faceDataSizeTotal)*sizeof(FaceData);
+				if(!dir)continue;
+				const auto* section=sections[s];
+				const bool boundary=section&&!section->preview.blockStyleIndices.Size()&&
+					!(section->preview.singleState.IsWaterlogged()&&!section->preview.singleState.IsBlock());
+				const unsigned groups=unsigned(bool(dir&3))+unsigned(bool(dir&12))+unsigned(bool(dir&48));
+				if(!boundary)
+				{
+					const uint64_t count=uint64_t(groups)*faceDataSizeTotal;
+					previewMeshProfile.scanPairs+=count;
+					previewMeshProfile.mixedScanPairs+=count;
+				}
+				else
+				{
+					const unsigned nx=unsigned(startPos.x==0)+unsigned(endPos.x==SECTION_SIZE);
+					const unsigned nz=unsigned(startPos.z==0)+unsigned(endPos.z==SECTION_SIZE);
+					if(dir&3)previewMeshProfile.scanPairs+=uint64_t(nx)*SECTION_SIZE*(endPos.z-startPos.z);
+					if(dir&12)previewMeshProfile.scanPairs+=uint64_t(2)*faceDataSizeXZ;
+					if(dir&48)previewMeshProfile.scanPairs+=uint64_t(nz)*SECTION_SIZE*faceDataSizeX;
+				}
+			}
+			for(int s=0;s<=CHUNK_SECTIONS;++s)
+				if(mesh.vertexData[s]&&!(s<CHUNK_SECTIONS&&mesh.faceDirections[s])&&
+					!(s>0&&mesh.faceDirections[s-1]))
+					previewMeshProfile.deadVertexBytes+=uint64_t(vertexDataSizeTotal)*sizeof(VertexData);
+		}
+		const auto triangleBegin=Clock::now();
+		previewMeshProfile.inspectNs=elapsed(inspectBegin,triangleBegin);
 		for (Mesh& mesh : meshes)
 		{
 			// Create triangles from faces
@@ -454,6 +528,7 @@ namespace CppProject
 			for (VertexData*& data : mesh.vertexData)
 				data = nullptr;
 		}
+		previewMeshProfile.triangleNs=elapsed(triangleBegin,Clock::now());
 	}
 
 	void Chunk::GenerateFaceTriangles(Mesh& mesh, Chunk::FaceDirection dir, const FaceData& face, uint16_t x, uint16_t y, uint16_t z, const WorldVec& startPos, const WorldVec& endPos)
@@ -566,6 +641,7 @@ namespace CppProject
 		indices[5] = index[0];
 		mesh.indices.size += 6;
 	}
+
 
 	void Chunk::FreePreviewData()
 	{
